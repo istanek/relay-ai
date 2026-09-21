@@ -1,0 +1,226 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { addAttachment, addMessage, closeDb, createConversation, listMessages, listRuns } from "../lib/db.ts";
+import { getBot, saveBot } from "../lib/bots.ts";
+import { estimateTokens } from "../lib/context.ts";
+import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
+import { runChat } from "../lib/llm.ts";
+import { beginRun } from "../lib/runs.ts";
+import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
+import { sseData } from "../lib/sse.ts";
+import { POST as chat } from "../app/api/chat/route.ts";
+import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
+
+const original = { ...process.env }, cleanup = [];
+afterEach(async () => {
+  closeDb(); for (const fn of cleanup.splice(0).reverse()) await fn();
+  for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
+  Object.assign(process.env, original);
+});
+async function setup(handler) {
+  const temp = tempWorkspace(); cleanup.push(() => temp.cleanup());
+  const provider = await fakeProvider(handler); cleanup.push(() => provider.close());
+  useProvider(provider.url, { LLM_CONTEXT_TOKENS: "32768", LLM_MAX_TOKENS: "4096", LLM_ENABLE_THINKING: "true", LLM_CHAT_TEMPLATE_KWARGS: "1", LLM_THINK_FIELD: "1", AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent") });
+  return { root: temp.path, provider };
+}
+function fixtureConversation() {
+  const conversation = createConversation("Output recovery fixture");
+  addMessage(conversation.id, "user", "Create a single HTML file with CSS and a working button. Inspect and verify the file.");
+  return conversation;
+}
+const systemText = body => body.messages.filter(message => message.role === "system").map(message => message.content).join("\n");
+const inputTokens = body => estimateTokens(body.messages) + Math.ceil(Buffer.byteLength(JSON.stringify(body.tools ?? [])) / 3);
+const request = body => new Request("http://localhost/api/chat", { method: "POST", body: JSON.stringify(body) });
+async function drain(response) { for await (const _ of sseData(response.body)) { /* Wait for the durable run. */ } }
+const imageData = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=";
+function attachImages(messageId, count) {
+  for (let index = 0; index < count; index++) addAttachment(messageId, { id: `image-${index}`, kind: "image", name: `image-${index}.png`, mime: "image/png", text: "", data: imageData, note: "" });
+}
+
+test("saved 16k output uses 16k in a 32k context and carries small-write guidance from the first request", async () => {
+  const { root, provider } = await setup((body, response) => reply(response, { content: "Ready to build in complete steps." }));
+  saveHarnessSettings({ ...harnessSettings(), maxOutputTokens: 16384, contextTokens: 32768 });
+  const result = await runChat(fixtureConversation().id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
+  assert.equal(result.status, "completed");
+  const body = provider.requests[0];
+  assert.equal(body.max_tokens, 16384, "The former context/8 cap silently reduced this to 4096");
+  assert.ok(inputTokens(body) + body.max_tokens + 1024 <= 32768, "Tool schemas, actual prompt, output and safety margin fit together");
+  assert.match(systemText(body), /Response budget: 16,384 tokens/);
+  assert.match(systemText(body), /serialized JSON arguments per mutation/);
+  assert.match(systemText(body), /single HTML file/);
+  assert.equal(harnessSettings().maxOutputTokens, 16384);
+});
+
+for (const imageCount of [1, 2, 4]) test(`${imageCount} image attachment(s) reserve their actual input without changing the saved 16k output limit`, async () => {
+  const { root, provider } = await setup((body, response) => {
+    const images = body.messages.flatMap(message => Array.isArray(message.content) ? message.content.filter(part => part.type === "image_url") : []);
+    assert.equal(images.length, imageCount, "All requested visual evidence reaches the model");
+    assert.ok(inputTokens(body) + body.max_tokens + 1024 <= 32768, "Actual input, output and safety margin fit");
+    assert.equal(imageCount === 1 ? body.max_tokens === 16384 : body.max_tokens < 16384, true);
+    assert.ok(body.max_tokens >= 128);
+    assert.match(systemText(body), new RegExp(`Response budget: ${body.max_tokens.toLocaleString("en-US")} tokens`));
+    reply(response, { content: "The supplied images are visible." });
+  });
+  saveHarnessSettings({ ...harnessSettings(), maxOutputTokens: 16384, contextTokens: 32768 });
+  const conversation = createConversation("Visual input budget");
+  const message = addMessage(conversation.id, "user", "Compare the supplied images.");
+  attachImages(message.id, imageCount);
+  const outcome = await runChat(conversation.id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
+  assert.equal(outcome.status, "completed"); assert.equal(provider.requests.length, 1);
+  assert.equal(harnessSettings().maxOutputTokens, 16384);
+});
+
+test("the latest visual tool group fits with old history compacted and output space reserved", async () => {
+  const { root, provider } = await setup((body, response) => {
+    assert.ok(inputTokens(body) + body.max_tokens + 1024 <= 32768);
+    const pixels = body.messages.filter(message => Array.isArray(message.content) && message.content.some(part => part.type === "image_url"));
+    assert.equal(pixels.length, 1);
+    assert.equal(pixels[0].content.filter(part => part.type === "image_url").length, 4);
+    assert.equal(body.messages[body.messages.indexOf(pixels[0]) - 1].role, "tool", "Visual evidence stays after its complete call/result group");
+    assert.ok(body.max_tokens < 16384 && body.max_tokens >= 128);
+    reply(response, { content: "Reviewed the four supplied tool images." });
+  });
+  saveHarnessSettings({ ...harnessSettings(), maxOutputTokens: 16384, contextTokens: 32768 });
+  const conversation = createConversation("Visual tool budget");
+  addMessage(conversation.id, "user", "Earlier discussion " + "long history ".repeat(4000));
+  addMessage(conversation.id, "assistant", "The earlier discussion is complete.");
+  addMessage(conversation.id, "user", "Compare these four screenshots.");
+  addMessage(conversation.id, "assistant", "", { toolCalls: JSON.stringify([{ id: "visual-call", type: "function", function: { name: "view_image", arguments: "{}" } }]) });
+  const result = addMessage(conversation.id, "tool", JSON.stringify({ evidence: "Four image views" }), { toolCallId: "visual-call", name: "view_image", state: "done" });
+  attachImages(result.id, 4);
+  const outcome = await runChat(conversation.id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
+  assert.equal(outcome.status, "completed"); assert.equal(provider.requests.length, 1);
+  assert.equal(harnessSettings().maxOutputTokens, 16384);
+});
+
+test("local llama.cpp recovery disables thinking and finishes a single HTML file through complete small edits", async () => {
+  const skeleton = '<!doctype html>\n<title>Counter</title>\n<style>/* styles */</style>\n<button id="counter">0</button>\n<script>/* behavior */</script>\n';
+  const css = 'button { padding: 1rem; color: navy; }';
+  const script = 'const button = document.getElementById("counter"); button.onclick = () => { button.textContent = String(Number(button.textContent) + 1); };';
+  let file;
+  const { root, provider } = await setup((body, response, count) => {
+    assert.equal(body.max_tokens, 4096);
+    assert.match(systemText(body), /Response budget: 4,096 tokens/);
+    assert.equal(body.chat_template_kwargs.enable_thinking, count === 1);
+    assert.equal(body.think, count === 1);
+    if (count === 1) return reply(response, { thinking: "Planning the application without writing it.", finish: "length" });
+    if (count === 2) return reply(response, { calls: [{ name: "list_files", args: { path: ".", depth: 1 } }] });
+    if (count === 3) return reply(response, { calls: [{ name: "write_file", args: { path: "counter.html", content: skeleton, expected_hash: "" } }] });
+    const last = body.messages.filter(message => message.role === "tool").at(-1);
+    const saved = JSON.parse(last.content);
+    if (count === 4 || count === 5) {
+      assert.equal(saved.verified, true);
+      assert.match(saved.sha256, /^[a-f0-9]{64}$/);
+      assert.ok(existsSync(file), "Each complete mutation has reached disk before the next request");
+      return reply(response, { calls: [{ name: "edit_file", args: { path: "counter.html", expected_hash: saved.sha256,
+        old_text: count === 4 ? "/* styles */" : "/* behavior */", new_text: count === 4 ? css : script } }] });
+    }
+    if (count === 6) return reply(response, { calls: [{ name: "read_file", args: { path: "counter.html" } }] });
+    assert.match(saved.content, /button.onclick/); assert.match(saved.content, /color: navy/);
+    reply(response, { content: "Created and read back counter.html with inline CSS and its button handler." });
+  });
+  file = join(root, "counter.html");
+  const conversation = fixtureConversation();
+  const outcome = await runChat(conversation.id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
+  assert.equal(outcome.status, "completed");
+  assert.equal(readFileSync(file, "utf8"), skeleton.replace("/* styles */", css).replace("/* behavior */", script));
+  assert.equal(provider.requests.length, 7);
+  assert.equal(listMessages(conversation.id).filter(row => row.name === "recover_output").length, 1);
+  assert.equal(outcome.stats.completionTokens, 140, "The exhausted attempt remains in the usage total");
+  assert.equal(harnessSettings().maxOutputTokens, 4096);
+  assert.equal(process.env.LLM_ENABLE_THINKING, "true", "Recovery never changes saved or environment preferences");
+});
+
+test("a second cutoff stays bounded and discards even valid-looking file arguments", async () => {
+  const { root, provider } = await setup((body, response, count) => {
+    if (count === 1) return reply(response, { thinking: "Too much planning.", finish: "length" });
+    assert.equal(body.chat_template_kwargs.enable_thinking, false);
+    reply(response, { calls: [{ name: "write_file", args: { path: "unsafe.html", content: "Apparently complete but cut off by the provider", expected_hash: "" } }], finish: "length" });
+  });
+  const conversation = fixtureConversation();
+  const outcome = await runChat(conversation.id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
+  assert.equal(outcome.status, "budget_exhausted");
+  assert.match(outcome.reason, /No partial tool call was executed/);
+  assert.match(outcome.reason, /One automatic recovery/);
+  assert.equal(provider.requests.length, 2);
+  assert.equal(existsSync(join(root, "unsafe.html")), false);
+  assert.equal(listMessages(conversation.id).filter(row => row.name === "recover_output").length, 1);
+  assert.equal(listMessages(conversation.id).some(row => row.name === "write_file"), false);
+});
+
+test("Continue disables local thinking after a truncated write but an unrelated fresh run restores the preference", async () => {
+  let mode = "cutoff";
+  const { root, provider } = await setup((body, response) => {
+    assert.equal(body.max_tokens, 4096);
+    if (mode === "cutoff") return reply(response, { calls: [{ name: "write_file", args: '{"path":"resume.html","content":"truncated' }], finish: "length" });
+    assert.equal(body.chat_template_kwargs.enable_thinking, mode === "fresh");
+    assert.equal(body.think, mode === "fresh");
+    if (mode === "resume" && !body.messages.some(message => message.role === "tool" && message.name === "write_file")) {
+      assert.match(systemText(body), /No incomplete tool call was executed/);
+      return reply(response, { calls: [{ name: "write_file", args: { path: "resume.html", content: "<!doctype html><title>Resumed</title>", expected_hash: "" } }] });
+    }
+    reply(response, { content: "Done." });
+  });
+  const conversation = createConversation("Continue fixture");
+  const input = { conversationId: conversation.id, endpoint: "test", model: "test-model", message: { content: "Create the HTML file." } };
+  await drain(await chat(request(input)));
+  assert.equal(listRuns(conversation.id).at(-1).status, "budget_exhausted");
+  assert.equal(existsSync(join(root, "resume.html")), false);
+  mode = "resume";
+  await drain(await chat(request({ ...input, resume: true, message: { content: "Continue." } })));
+  assert.equal(listRuns(conversation.id).at(-1).status, "completed");
+  assert.equal(readFileSync(join(root, "resume.html"), "utf8"), "<!doctype html><title>Resumed</title>");
+  mode = "fresh";
+  await runChat(fixtureConversation().id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
+  assert.equal(provider.requests.length, 4);
+  assert.equal(harnessSettings().maxOutputTokens, 4096);
+});
+
+test("a provider-reported smaller context recomputes the effective budget and matching prompt without changing settings", async () => {
+  const { root, provider } = await setup((body, response, count) => {
+    if (count === 1) { response.writeHead(400); return response.end("maximum context length is 16384 tokens"); }
+    assert.equal(body.max_tokens, 4096);
+    assert.match(systemText(body), /Response budget: 4,096 tokens/);
+    assert.doesNotMatch(systemText(body), /Response budget: 16,384 tokens/);
+    assert.ok(inputTokens(body) + body.max_tokens + 1024 <= 16384);
+    reply(response, { content: "Fits the server's actual context window." });
+  });
+  saveHarnessSettings({ ...harnessSettings(), maxOutputTokens: 16384, contextTokens: 32768 });
+  const outcome = await runChat(fixtureConversation().id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
+  assert.equal(outcome.status, "completed");
+  assert.deepEqual(provider.requests.map(body => body.max_tokens), [16384, 4096]);
+  assert.equal(harnessSettings().maxOutputTokens, 16384);
+});
+
+test("handoff recomputes the target output budget and preserves an active recovery strategy", async () => {
+  const { root, provider } = await setup((_body, response, count) => count === 1
+    ? reply(response, { thinking: "Planning too long.", finish: "length" })
+    : reply(response, { calls: [{ name: "handoff_to_bot", args: { bot_id: "coder", reason: "The engineer should finish this." } }] }));
+  const teammate = await fakeProvider((body, response) => {
+    assert.equal(body.max_tokens, 16384, "The teammate's larger context restores the user's configured output budget");
+    assert.equal(body.chat_template_kwargs.enable_thinking, false);
+    assert.match(systemText(body), /Response budget: 16,384 tokens/);
+    reply(response, { content: "The target model can continue with complete small edits." });
+  });
+  cleanup.push(() => teammate.close());
+  Object.assign(process.env, { LLM_ENDPOINTS: "test,teammate", LLM_TEST_CONTEXT_TOKENS: "16384", LLM_TEAMMATE_URL: teammate.url, LLM_TEAMMATE_TYPE: "openai" });
+  saveHarnessSettings({ ...harnessSettings(), maxOutputTokens: 16384, contextTokens: 32768 });
+  saveBot({ ...getBot(), teammates: ["coder"], handoffs: true });
+  saveBot({ ...getBot("coder"), endpoint: "teammate", model: "coder-model" });
+  const conversation = fixtureConversation();
+  const entry = beginRun(conversation.id, root, "test", "test-model");
+  cleanup.push(() => entry.dispose());
+  const work = runChat(conversation.id, () => {}, { endpoint: "test", model: "test-model", workspace: root, runId: entry.run.id, signal: entry.controller.signal });
+  const deadline = Date.now() + 5000;
+  while (!pendingApprovals(conversation.id).length && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+  const approval = pendingApprovals(conversation.id)[0];
+  assert.ok(approval, "The real model transfer waits for user confirmation");
+  decideApproval(approval.id, entry.run.id, true);
+  const outcome = await work;
+  assert.equal(outcome.status, "completed");
+  assert.deepEqual(provider.requests.map(body => body.max_tokens), [4096, 4096]);
+  assert.equal(teammate.requests.length, 1);
+  assert.equal(harnessSettings().maxOutputTokens, 16384);
+});

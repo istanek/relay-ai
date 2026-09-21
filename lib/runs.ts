@@ -3,7 +3,7 @@ import { getBot } from "./bots";
 import { harnessSettings } from "./harnessSettings";
 import type { AgentRun } from "./types";
 
-type ActiveRun = { run: AgentRun; controller: AbortController; dispose: () => void; pauseTimeout: () => () => void };
+type ActiveRun = { run: AgentRun; controller: AbortController; dispose: () => void; pauseTimeout: () => () => void; remainingMs: () => number };
 const shared = globalThis as typeof globalThis & { sparkChatRuns?: Map<string, ActiveRun> };
 const active = () => shared.sparkChatRuns ??= new Map();
 
@@ -32,6 +32,7 @@ export function beginRun(conversationId: string, workspace: string, endpoint: st
   let remaining = seconds * 1000, deadline = Date.now() + remaining, paused = false;
   let timer = setTimeout(expire, remaining);
   const entry: ActiveRun = { run, controller, dispose: () => { clearTimeout(timer); active().delete(run.id); },
+    remainingMs: () => Math.max(0, paused ? remaining : deadline - Date.now()),
     pauseTimeout: () => {
       if (paused) throw new Error("This run is already waiting for approval.");
       paused = true; remaining = Math.max(1, deadline - Date.now()); clearTimeout(timer);

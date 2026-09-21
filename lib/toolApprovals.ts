@@ -4,6 +4,7 @@ import { harnessSettings } from "./harnessSettings";
 import { pauseRunForApproval, stopRun } from "./runs";
 import type { ToolContext } from "./tools";
 import type { ToolApprovalRequest } from "./types";
+import type { BotHandoff } from "./botTypes";
 
 type Pending = { request: ToolApprovalRequest; decide: (approved: boolean) => void };
 const shared = globalThis as typeof globalThis & { sparkToolApprovals?: Map<string, Pending> };
@@ -18,8 +19,31 @@ export function decideApproval(id: string, runId: string, approved: boolean) {
   if (!entry || entry.request.runId !== runId || getRun(runId)?.status !== "running") throw new Error("This approval request has expired or was already answered.");
   // Consume the exact pending request once; callers cannot edit its arguments.
   pending().delete(id);
-  if (!approved) stopRun(runId);
+  if (!approved && !entry.request.handoff) stopRun(runId);
   entry.decide(approved);
+}
+
+/** Responsibility changes always require consent, regardless of coding approval mode. */
+export async function approveBotHandoff(handoff: BotHandoff, context: ToolContext, workspace: string): Promise<boolean> {
+  if (!context.runId) throw new Error("A bot transfer requires an active run and user confirmation.");
+  const { signal, resume } = pauseRunForApproval(context.runId);
+  const request: ToolApprovalRequest = { id: randomUUID(), runId: context.runId, conversationId: context.conversationId,
+    tool: "handoff_to_bot", workspace, args: { bot_id: handoff.to.id, reason: handoff.reason }, handoff: structuredClone(handoff), created: Date.now() };
+  const abortSignal = context.signal ? AbortSignal.any([context.signal, signal]) : signal;
+  try {
+    abortSignal.throwIfAborted();
+    const approved = await new Promise<boolean>((resolve, reject) => {
+      const abort = () => { pending().delete(request.id); reject(abortSignal.reason); };
+      const decide = (value: boolean) => {
+        abortSignal.removeEventListener("abort", abort);
+        if (abortSignal.aborted) reject(abortSignal.reason); else resolve(value);
+      };
+      pending().set(request.id, { request, decide });
+      abortSignal.addEventListener("abort", abort, { once: true });
+    });
+    abortSignal.throwIfAborted();
+    return approved;
+  } finally { pending().delete(request.id); resume(); }
 }
 
 export async function approveCodingAction(tool: string, args: Record<string, unknown>, context: ToolContext, workspace: string): Promise<void> {

@@ -2,6 +2,7 @@ import { resolveEndpoint } from "./provider";
 import { combinedSignal } from "./limits";
 import { MAX_IMAGE_BYTES, imageType, saveImageArtifact } from "./artifacts";
 import { downloadPublicImage } from "./publicDownload";
+import sharp from "sharp";
 
 export const imageGenerationConfigured = () => Boolean(process.env.IMAGE_GENERATOR_ENDPOINT?.trim());
 export function imageGenerationInstruction(): string {
@@ -48,5 +49,9 @@ export async function generateImageBytes(prompt: string, signal?: AbortSignal) {
 }
 export async function generateImage(prompt: string, root: string, signal?: AbortSignal) {
   const { bytes, model, provider } = await generateImageBytes(prompt, signal);
-  return { ...saveImageArtifact(bytes, root), model, provider };
+  const metadata = await sharp(bytes, { limitInputPixels: 40_000_000 }).metadata();
+  const rotated = [5, 6, 7, 8].includes(metadata.orientation || 1);
+  signal?.throwIfAborted();
+  return { ...saveImageArtifact(bytes, root), width: rotated ? metadata.height : metadata.width,
+    height: rotated ? metadata.width : metadata.height, model, provider };
 }

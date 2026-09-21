@@ -34,7 +34,34 @@ test("X Search accepts structured provider citations when inline annotations are
   assert.equal(result.searchCalls, 0, "Missing tool-call metadata is not an invented search count.");
   assert.match(result.evidenceType, /not independently fetched/);
   assert.equal(calls[0].body.model, "gateway/model-id"); assert.equal(calls[0].body.tool_choice, "required");
+  assert.equal(calls[0].body.max_turns, 2);
+  assert.equal("max_tool_calls" in calls[0].body, false);
+  assert.equal("reasoning" in calls[0].body, false, "Do not impose a model-specific option on an unknown gateway model.");
   assert.equal(calls.length, 1);
+});
+
+test("Grok 4.6 research uses the documented turn budget and low reasoning without changing the selected model", async () => {
+  const calls = setup(completed({ citations: [post], usage: { server_side_tool_usage_details: { x_search_calls: 13 } } }));
+  process.env.X_SEARCH_MODEL = "xai/xai/grok-4.6";
+  const result = await searchX({ query: "Model announcement" });
+  assert.equal(calls[0].body.model, "xai/xai/grok-4.6");
+  assert.deepEqual(calls[0].body.reasoning, { effort: "low" });
+  assert.equal(calls[0].body.max_turns, 2);
+  assert.equal(result.searchCalls, 13, "A turn budget does not cap individual search calls; report actual provider usage.");
+  assert.equal(result.sources.length, 1);
+  assert.ok(result.elapsedMs >= 0);
+});
+
+test("usage-only search activity improves diagnostics without admitting an uncited report", async () => {
+  setup(completed({ usage: { server_side_tool_usage_details: { x_search_calls: 7 } } }));
+  await assert.rejects(searchX({ query: "News" }), /provider reported 7 X Search calls.*no cited source URLs/s);
+});
+
+test("completed response call items can omit status, while malformed usage cannot invent activity", async () => {
+  const response = completed({ citations: [post], usage: { server_side_tool_usage_details: { x_search_calls: "13" } } });
+  response.output.unshift({ type: "x_search_call" });
+  setup(response);
+  assert.equal((await searchX({ query: "News" })).searchCalls, 1);
 });
 
 test("X Search combines citation formats while ignoring malformed metadata and failed call counts", async () => {

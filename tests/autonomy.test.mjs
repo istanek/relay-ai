@@ -131,7 +131,13 @@ test("delegated workers execute concurrently, persist evidence, and exclude muta
   const { entry, context } = parent(temp.path);
   const results = await delegateTasks(["A", "B", "C"].map(title => ({ title, prompt: `Research ${title}.` })), context);
   assert.equal(provider.requests.length, 3); assert.equal(results.length, 3); assert.ok(results.every(result => result.status === "completed" && result.answer.includes("Evidence")));
-  assert.equal(delegatedRuns(entry.run.id).length, 3); assert.equal(listConversations().length, 1, "Workers are grouped under the parent, not shown as unrelated chats"); assert.ok(results.every(result => JSON.parse(getRun(result.runId).receipt)));
+  assert.equal(delegatedRuns(entry.run.id).length, 3);
+  const conversations = listConversations();
+  assert.equal(conversations.length, 4, "The parent and its three worker chats remain visible");
+  const workers = conversations.filter(conversation => conversation.delegation);
+  assert.equal(workers.length, 3);
+  assert.ok(workers.every(worker => worker.delegation.parentConversationId === entry.run.conversation_id && worker.delegation.parentRunId === entry.run.id), "Visible workers retain their parent relationship");
+  assert.ok(results.every(result => JSON.parse(getRun(result.runId).receipt)));
   assert.ok(availableTools().some(tool => tool.function.name === "write_file"), "Parent context keeps its tools");
   await asWorker(async () => {
     for (const [name, args] of [["write_file", { path: "no.txt", content: "no", expected_hash: "" }], ["run_command", { command: "echo bad" }], ["delegate_tasks", { tasks: [{ title: "Nested", prompt: "No" }] }]]) {

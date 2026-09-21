@@ -12,8 +12,8 @@ runtime; Node.js is not required to launch it. Choose x64 for Intel/AMD PCs or A
 for Windows on ARM. macOS builds target Apple Silicon and Intel separately and must
 be produced on a Mac or a macOS CI runner.
 
-Version **1.0.2**: [release notes](docs/RELEASE-1.0.2.md) and
-[GitLab downloads](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.0.2).
+Version **1.0.3**: [release notes](docs/RELEASE-1.0.3.md).
+Windows installers are built locally; GitLab release publication is pending.
 
 Open **Settings → Connections** to configure your own model service and credentials.
 Choose a working folder at the bottom of the sidebar. New installations use
@@ -53,6 +53,16 @@ the selected bot's model and retain their sources in local history. See the
 
 Available from **1.0.2**. Update an older installed app to use these controls;
 pulling source alone does not update its executable.
+
+### Agent improvements in 1.0.3
+
+X research uses bounded provider passes and a shared run allowance, leaving time
+for a useful summary. Response generation respects saved limits where context
+capacity permits, with complete incremental coding steps and bounded recovery.
+Workers can receive and view actual image pixels. Their live consultations appear
+under the receiving bot, with links back to the parent task. Recognized requests
+can suggest a suitable specialist before starting; the user confirms the switch
+or keeps the current bot. See the [release notes](docs/RELEASE-1.0.3.md).
 
 ### Desktop improvements in 1.0.2
 

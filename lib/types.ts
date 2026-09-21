@@ -27,8 +27,12 @@ export type ChatMessage = {
   attachments?: Attachment[];
 };
 
+export type ConversationDelegation = { parentConversationId: string; parentRunId: string; parentTitle: string };
+export type ToolStageState = "active" | "queued" | "done" | "error" | "stopped" | "warning";
+
 export type Conversation = {
   bot_id: string;
+  delegation?: ConversationDelegation;
   running?: boolean;
   lastRunStatus?: RunStatus;
   lastRunEnded?: number | null;
@@ -59,7 +63,7 @@ export type RunStats = {
 export type RunStatus = "running" | "completed" | "stopped" | "failed" | "interrupted" | "budget_exhausted" | "needs_review";
 export type PlanStep = { step: string; status: "pending" | "in_progress" | "completed" };
 export type HarnessSettings = { maxRounds: number; maxRunSeconds: number; contextTokens: number; maxOutputTokens: number; reducerEndpoint: string; reducerModel: string; typeSafeEnabled: boolean; typeSafeModel: string; approvalMode: "auto" | "ask" };
-export type ToolApprovalRequest = { id: string; conversationId: string; runId: string; tool: string; workspace: string; args: Record<string, unknown>; created: number };
+export type ToolApprovalRequest = { id: string; conversationId: string; runId: string; tool: string; workspace: string; args: Record<string, unknown>; created: number; handoff?: { from: BotIdentity; to: BotIdentity; reason: string } };
 export type CodeProgress = { id: string; runId: string; root: string; path: string; content: string; phase: "generating" | "saved" | "not-saved"; operation: "write" | "edit"; sha256?: string };
 export type AgentMemoryEntry = { id: string; bot_id: string; scope: string; key: string; value: string; author: "agent" | "user"; source_conversation_id: string | null; source_message_id: string | null; created: number; updated: number };
 export type ConnectionSettings = {
@@ -148,7 +152,8 @@ export type StreamEvent =
       label: string;
       detail?: string;
       icon?: string;
-      state: "active" | "done" | "error" | "stopped" | "warning";
+      attachments?: Attachment[];
+      state: ToolStageState;
     }
   | { type: "thinking"; delta: string }
   // Where the kiosk sent one finished answer card, a chat sends the reply a

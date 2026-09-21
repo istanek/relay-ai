@@ -1,25 +1,26 @@
-import { addMessage, getAgentState, listMessages, listRuns, nextRequestIndex, updateMessage } from "./db";
+import { addAttachment, addMessage, getAgentState, listMessages, listRuns, nextRequestIndex, updateMessage } from "./db";
 import { archiveIfLarge, withHandle } from "./observations";
-import { prepareMessages } from "./context";
+import { requiredInputReserve, prepareMessages } from "./context";
 import { STAGE_ICONS, STAGE_LABELS, executeTool } from "./tools";
 import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, type TurnConfig, type TurnResult } from "./provider";
 import { modelContext, reportedContextLimit } from "./modelContext";
 import { agentSnapshot } from "./agentMemory";
 import { workspaceRoot } from "./workspace";
-import type { Emit, RunStats, RunStatus } from "./types";
+import type { Attachment, Emit, RunStats, RunStatus } from "./types";
 import { classifyFailure } from "./failures";
 import { harnessSettings } from "./harnessSettings";
 import { reviewAnswer } from "./typesafe";
 import { onlyPartialReview } from "./reviewPresentation";
-import { OutputLimitError, outputLimitReason, OUTPUT_RECOVERY_HINT } from "./outputBudget";
-import { isOllamaEndpoint } from "./providerProtocol";
+import { OutputLimitError, effectiveOutputTokens, outputBudgetInstruction, outputLimitReason, reduceOutputReasoning, OUTPUT_RECOVERY_HINT } from "./outputBudget";
 import { codeProgressReporter, endCodeProgress } from "./codeProgress";
 import { isWorker, WORKER_INSTRUCTION } from "./workerPolicy";
 import { conversationTitle } from "./chatTitles";
 import { bots, getBot, personaInstruction } from "./bots";
+import { approveBotHandoff } from "./toolApprovals";
 import { botIdentity, type BotProfile } from "./botTypes";
 import { localModelChanging } from "./localModels";
 import { withGoogleRun, assertGoogleConversationAccess, setGoogleActiveBot, googleAccountInstructions, hasGoogleSources } from "./googleWorkspacePolicy";
+import { withResearchBudget, researchBudgetInstruction } from "./researchBudget";
 export { readConfig, resolveEndpoint, backendQuirks } from "./provider";
 export type { Endpoint, EndpointType, LlmConfig } from "./provider";
 
@@ -42,9 +43,9 @@ export async function summariseTitle(question: string, answer: string, options: 
 
 export type RunOutcome = { status: RunStatus; reason: string; stats: RunStats };
 
-type ChatOptions = { endpoint?: string; model?: string; signal?: AbortSignal; workspace?: string; runId?: string; resume?: boolean; maxRounds?: number; bot?: BotProfile };
+type ChatOptions = { endpoint?: string; model?: string; signal?: AbortSignal; workspace?: string; runId?: string; resume?: boolean; maxRounds?: number; bot?: BotProfile; remainingMs?: () => number };
 export async function runChat(conversationId: string, emit: Emit, options: ChatOptions = {}): Promise<RunOutcome> {
-  return withGoogleRun(conversationId, options.bot?.id ?? getBot().id, () => runChatWithAccounts(conversationId, emit, options));
+  return withResearchBudget(() => withGoogleRun(conversationId, options.bot?.id ?? getBot().id, () => runChatWithAccounts(conversationId, emit, options)));
 }
 
 async function runChatWithAccounts(conversationId: string, emit: Emit, options: ChatOptions): Promise<RunOutcome> {
@@ -55,6 +56,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   if (!model) throw new Error("Choose a model before starting the agent.");
   const root = options.workspace ?? workspaceRoot();
   const cfg: TurnConfig = { endpoint, model, enableThinking: settings.enableThinking, temperature: settings.temperature, maxTokens: settings.maxTokens };
+  // Include the current output budget in normal context accounting, including
+  // the first request and retries after the provider reports a smaller window.
+  const budgetedConfig = (): TurnConfig => ({ ...cfg, agentIdentity: `${cfg.agentIdentity ?? ""}\n\n${outputBudgetInstruction(cfg.maxTokens)}\n\n${researchBudgetInstruction()}` });
   const roster = bots();
   let bot = options.bot ?? getBot(), handoffs = 0;
   const identity = () => {
@@ -64,8 +68,18 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   identity();
   const modelsUsed = new Set([`${endpoint.label}: ${model}`]);
   const capacity = await modelContext(endpoint, model, contextLimit(endpoint), options.signal);
-  Object.assign(cfg, capacity, { contextTokens: capacity.limit, maxTokens: Math.min(cfg.maxTokens, capacity.maxOutputTokens ?? cfg.maxTokens, Math.max(128, Math.floor(capacity.limit / 8))) });
+  Object.assign(cfg, capacity, { contextTokens: capacity.limit, maxTokens: effectiveOutputTokens(settings.maxTokens, capacity.limit, capacity.maxOutputTokens) });
+  let outputCeiling = cfg.maxTokens;
+  const preparedConfig = (requestIndex: number, pressure = 1) => {
+    cfg.maxTokens = outputCeiling;
+    const inputReserve = requiredInputReserve(conversationId, requestIndex, budgetedConfig(), root, pressure);
+    cfg.maxTokens = Math.max(128, Math.min(outputCeiling, cfg.contextTokens! - inputReserve));
+    return budgetedConfig();
+  };
   const started = Date.now();
+  const summaryReserveMs = Math.min(60000, Math.max(1000, (options.remainingMs?.() ?? Infinity) * 0.2));
+  const summaryTimeReached = () => options.remainingMs !== undefined && options.remainingMs() <= summaryReserveMs;
+  const summaryTimeReason = "The run is reserving its remaining time for a closing summary.";
   let promptTokens = 0, completionTokens = 0, generatedChars = 0, rounds = 0, toolCount = 0;
   let servedModel = model, contextTokens = 0, contextWindow = 0;
   let hadProse = false;
@@ -74,7 +88,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   let outputRecoveries = 0;
   const previousRun = options.resume ? listRuns(conversationId).filter(run => run.id !== options.runId).at(-1) : undefined;
   let recoveringOutput = previousRun?.status === "budget_exhausted" && /output token limit|tool arguments were cut off/i.test(previousRun.error);
-  if (recoveringOutput && isOllamaEndpoint(endpoint)) cfg.reasoningEffort = "low";
+  if (recoveringOutput) reduceOutputReasoning(cfg);
   let previousActions = "", repeated = 0;
   let finalReason = "";
   let status: RunStatus = "completed";
@@ -93,10 +107,16 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     // The extra round is a prose-only wrap-up after the action budget is spent.
     for (let round = 0; round <= maxRounds; round += 1) {
       options.signal?.throwIfAborted();
+      if (summaryTimeReached() && !finalReason) finalReason = summaryTimeReason;
       if (round === maxRounds && !finalReason) finalReason = `Reached the limit of ${maxRounds} tool rounds.`;
       const final = Boolean(finalReason);
+      if (final) {
+        outputCeiling = Math.min(outputCeiling, 1024);
+        cfg.skipAuxiliaryReduction = true;
+        reduceOutputReasoning(cfg);
+      }
       const requestIndex = nextRequestIndex(conversationId);
-      let prepared = await prepareMessages(conversationId, requestIndex, cfg, root, options.signal, emit);
+      let prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex), root, options.signal, emit);
       if (isWorker()) prepared.messages.push({ role: "system", content: WORKER_INSTRUCTION });
       if (recoveringOutput) prepared.messages.push({ role: "system", content: OUTPUT_RECOVERY_HINT });
       if (final) prepared.messages.push({ role: "system", content: `${finalReason} Do not call tools. Summarize verified progress, remaining work and blockers. Clearly state that this run ended at a limit; do not claim unfinished work is complete.` });
@@ -128,13 +148,14 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           const smallerCapacity = reported && reported < cfg.contextTokens!;
           if (smallerCapacity) {
             cfg.contextTokens = reported;
-            cfg.maxTokens = Math.min(cfg.maxTokens, Math.max(128, Math.floor(reported / 8)));
+            outputCeiling = effectiveOutputTokens(outputCeiling, reported);
             if (cfg.ollamaContext) cfg.ollamaContext = reported;
           }
           // Provider token counts are authoritative. Retry with a smaller input once.
           // An explicit new capacity already shrinks the budget. A second
           // arbitrary reduction can make even the system prompt stop fitting.
-          prepared = await prepareMessages(conversationId, requestIndex, cfg, root, options.signal, emit, smallerCapacity ? 1 : 0.65);
+          const pressure = smallerCapacity ? 1 : 0.65;
+          prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex, pressure), root, options.signal, emit, pressure);
           if (isWorker()) prepared.messages.push({ role: "system", content: WORKER_INSTRUCTION });
           if (recoveringOutput) prepared.messages.push({ role: "system", content: OUTPUT_RECOVERY_HINT });
           contextTokens = prepared.estimatedTokens; contextWindow = prepared.limit;
@@ -175,9 +196,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         // been issued, and the next request changes strategy instead of looping.
         if (!cutOffTool && !content.trim() && reasoning.trim() && outputRecoveries < 1 && round + 1 < maxRounds) {
           outputRecoveries += 1; recoveringOutput = true;
-          if (isOllamaEndpoint(endpoint)) cfg.reasoningEffort = "low";
+          const reasoningChange = reduceOutputReasoning(cfg);
           const id = `recover_${stored.id}`;
-          const detail = `The model used its ${cfg.maxTokens.toLocaleString("en-US")}-token response budget on reasoning. Retrying once with a request for smaller concrete steps${cfg.reasoningEffort ? " and lower reasoning effort" : ""}; the token limit is unchanged.`;
+          const detail = `The model used its ${cfg.maxTokens.toLocaleString("en-US")}-token response budget on reasoning. Retrying once with a request for smaller concrete steps${reasoningChange}; the token limit is unchanged.`;
           addMessage(conversationId, "assistant", "", { runId: options.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "recover_output", arguments: "{}" } }]) });
           addMessage(conversationId, "tool", JSON.stringify({ detail, instruction: OUTPUT_RECOVERY_HINT, noActionExecuted: true }), { runId: options.runId, name: "recover_output", toolCallId: id, detail, state: "done" });
           emit({ type: "stage", id, label: "Recovering from response limit", detail, icon: "list", state: "done" });
@@ -233,28 +254,52 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         const icon = STAGE_ICONS[name] ?? "search";
         emit({ type: "stage", id: call.id, label, icon, state: "active" });
         let payload: string, detail: string;
+        let images: Attachment[] = [];
         let state: "done" | "error" | "stopped" = "done";
         try {
           options.signal?.throwIfAborted();
+          if (summaryTimeReached()) {
+            finalReason = summaryTimeReason;
+            throw new Error(`${summaryTimeReason} No action was started. Summarize the evidence already available and unfinished work.`);
+          }
           if (looping) throw new Error("Repeated identical tool requests without progress. This action was not repeated.");
           toolCount += 1;
-          const result = await executeTool(name, parseArguments(call.function.arguments), { conversationId, workspace: root, signal: options.signal, emit, runId: options.runId, bot, endpoint: endpoint.id, model,
+          const toolSignal = name === "x_search" && options.remainingMs
+            ? AbortSignal.any([...(options.signal ? [options.signal] : []), AbortSignal.timeout(Math.max(1, Math.floor(options.remainingMs() - summaryReserveMs)))])
+            : options.signal;
+          const result = await executeTool(name, parseArguments(call.function.arguments), { conversationId, workspace: root, signal: toolSignal, emit, runId: options.runId, bot, endpoint: endpoint.id, model,
             handoff: async (id, reason) => {
               if (isWorker() || !bot.handoffs) throw new Error("Automatic handoffs are disabled for this bot.");
               if (turn.toolCalls.length !== 1) throw new Error("Handoff must be the only tool call in a round. Other calls are still handled by the current bot.");
               if (handoffs >= 4) throw new Error("Four handoffs have already been used. Complete the task with the current bot.");
-              const target = roster.find(item => item.id === id);
+              const target = roster.find(item => item.id === id) && getBot(id);
               if (!target || !bot.teammates.includes(id) || id === bot.id) throw new Error("This bot is not an allowed teammate. Check the team settings.");
+              if (!getBot(bot.id).teammates.includes(id)) throw new Error("This bot is no longer an allowed teammate. Check the team settings.");
+              assertGoogleConversationAccess(conversationId, bot.id);
               assertGoogleConversationAccess(conversationId, target.id);
               const nextEndpoint = resolveEndpoint(target.endpoint || endpoint.id), nextModel = target.model || model;
               if (localModelChanging(nextEndpoint.baseUrl)) throw new Error("The teammate's model is still loading.");
+              const handoff = { from: botIdentity(bot), to: botIdentity(target), reason };
+              const approved = await approveBotHandoff(handoff, { conversationId, runId: options.runId, signal: options.signal }, root);
+              if (!approved) {
+                bot = { ...bot, handoffs: false }; identity();
+                throw new Error("The user declined this transfer. Continue the task with the current bot. Do not offer or request another handoff in this run; bounded read-only teammate consultation remains available.");
+              }
+              const currentProfile = getBot(bot.id), latestTarget = getBot(id);
+              if (!currentProfile.handoffs || !currentProfile.teammates.includes(id)) throw new Error("The team settings changed while awaiting confirmation; no transfer was made.");
+              if (latestTarget.endpoint !== target.endpoint || latestTarget.model !== target.model || latestTarget.name !== target.name) throw new Error("The teammate changed while awaiting confirmation; confirm the updated teammate before transferring.");
+              assertGoogleConversationAccess(conversationId, bot.id);
+              assertGoogleConversationAccess(conversationId, target.id);
+              if (localModelChanging(nextEndpoint.baseUrl)) throw new Error("The teammate's model is still loading.");
               const nextCapacity = await modelContext(nextEndpoint, nextModel, contextLimit(nextEndpoint), options.signal);
               options.signal?.throwIfAborted();
-              const handoff = { from: botIdentity(bot), to: botIdentity(target), reason };
+              assertGoogleConversationAccess(conversationId, target.id);
               setGoogleActiveBot(target.id);
               bot = target; handoffs++; endpoint = nextEndpoint; model = nextModel; servedModel = model;
               Object.assign(cfg, { endpoint, model, contextTokens: nextCapacity.limit, ollamaContext: undefined, supportsThinking: undefined, reasoningEffort: undefined, systemMessagesFirst: undefined }, nextCapacity,
-                { maxTokens: Math.min(settings.maxTokens, nextCapacity.maxOutputTokens ?? settings.maxTokens, Math.max(128, Math.floor(nextCapacity.limit / 8))) });
+                { maxTokens: effectiveOutputTokens(settings.maxTokens, nextCapacity.limit, nextCapacity.maxOutputTokens) });
+              outputCeiling = cfg.maxTokens;
+              if (recoveringOutput) reduceOutputReasoning(cfg);
               modelsUsed.add(`${endpoint.label}: ${model}`); identity();
               emit({ type: "handoff", messageId: stored.id, handoff });
               return handoff;
@@ -264,6 +309,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           const outcome = result.result as { error?: unknown; cancelled?: boolean; timedOut?: boolean; exitCode?: number | null } | null;
           if (outcome?.error || outcome?.timedOut || (name === "run_command" && outcome?.exitCode !== 0)) state = "error";
           if (outcome?.cancelled) state = "stopped";
+          options.signal?.throwIfAborted();
+          if (state === "done") images = result.images ?? [];
         } catch (error) {
           detail = error instanceof Error ? error.message : String(error);
           state = options.signal?.aborted ? "stopped" : "error";
@@ -271,8 +318,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         }
         const packed = name === "handoff_to_bot" ? { handle: null } : archiveIfLarge(conversationId, name, payload, requestIndex);
         if (packed.handle) detail += `; saved as ${packed.handle}`;
-        addMessage(conversationId, "tool", withHandle(payload, packed.handle), { toolCallId: call.id, name, detail, runId: options.runId, state, botSnapshot: JSON.stringify(actingBot) });
-        emit({ type: "stage", id: call.id, label, detail, icon, state });
+        const toolMessage = addMessage(conversationId, "tool", withHandle(payload, packed.handle), { toolCallId: call.id, name, detail, runId: options.runId, state, botSnapshot: JSON.stringify(actingBot) });
+        for (const image of images) addAttachment(toolMessage.id, image);
+        emit({ type: "stage", id: call.id, label, detail, icon, state, ...(images.length ? { attachments: images } : {}) });
       }
       // Finish every recorded call with a result, including calls skipped after Stop.
       options.signal?.throwIfAborted();

@@ -1,6 +1,7 @@
 import { createConversation, listConversations, db } from "@/lib/db";
 import { getBot } from "@/lib/bots";
 import type { RunStatus } from "@/lib/types";
+import { assertBotRoutingTransfer, bindBotRoutingTransfer } from "@/lib/botRouting";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,7 +13,7 @@ export async function GET() {
   )`).all() as { conversation_id: string; status: RunStatus; ended: number | null }[]).map(run => [run.conversation_id, run]));
   return Response.json({ conversations: listConversations().map(conversation => ({ ...conversation, running: active.has(conversation.id),
     lastRunStatus: latest.get(conversation.id)?.status, lastRunEnded: latest.get(conversation.id)?.ended ?? null,
-  })) });
+  })) }, { headers: { "cache-control": "no-store" } });
 }
 
 export async function POST(request: Request) {
@@ -21,11 +22,18 @@ export async function POST(request: Request) {
     const body = await request.json().catch(() => ({}));
     title = String(body?.title ?? "").trim();
     botId = getBot(body?.bot_id === undefined ? undefined : String(body.bot_id)).id;
+    if (body?.routingSourceConversationId !== undefined) assertBotRoutingTransfer({ sourceConversationId: body.routingSourceConversationId, targetBotId: botId });
+
+    // Creation and source-account provenance are one operation. A failed grant
+    // recheck must never leave an unbound specialist conversation behind.
+    db().exec("BEGIN IMMEDIATE");
+    try {
+      const conversation = createConversation(title || "New chat", botId);
+      if (body?.routingSourceConversationId !== undefined) bindBotRoutingTransfer(body.routingSourceConversationId, conversation.id);
+      db().exec("COMMIT");
+      return Response.json({ conversation });
+    } catch (error) { db().exec("ROLLBACK"); throw error; }
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
   }
-
-  // The model names it after the first reply. Until then it needs something
-  // to sit under in the list.
-  return Response.json({ conversation: createConversation(title || "New chat", botId) });
 }

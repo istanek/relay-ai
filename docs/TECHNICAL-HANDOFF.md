@@ -8,15 +8,17 @@ Update it when behavior, release status or important limitations change.
 
 - The project is a personal general-purpose agent harness: programming, research,
   documents and local files, with a desktop UI and configurable model services.
-- Source baseline for this handoff: release tag `v1.0.2`, including Google
-  Workspace accounts, desktop feedback fixes and separate bot memory/history.
+- Source baseline for this handoff: version `1.0.3`, including Google
+  Workspace accounts, bounded research, visual consultations, visible worker
+  chats and confirmed specialist suggestions.
   Run `git log -5 --oneline` and `git status --short --branch`
   on arrival; later commits may supersede this snapshot.
-- Windows installers and source/package metadata are **v1.0.2**. See
-  [release notes](RELEASE-1.0.2.md) and the matching GitLab release assets.
+- Windows installers and source/package metadata are **v1.0.3**. See
+  [release notes](RELEASE-1.0.3.md). Installers are built locally in `dist`;
+  publication of the GitLab release is pending explicit confirmation.
   Earlier release tags and their artifacts remain unchanged.
   Pulling source does not update an installed executable or an existing build.
-- v1.0.2 has Windows **x64** (Intel/AMD, not 32-bit x86) and **ARM64** packages.
+- v1.0.3 has Windows **x64** (Intel/AMD, not 32-bit x86) and **ARM64** packages.
   The packaging and validation host is native Windows x64. Native ARM64 execution
   of the new release and interactive install/uninstall wizard behavior still need
   tester coverage. The user explicitly deferred macOS binaries to a later build.
@@ -172,6 +174,43 @@ script uses `.next-release` and architecture-specific staged dependencies.
 macOS packages must be built and validated on a Mac. See [release procedure](RELEASING.md).
 
 ## Verification snapshot and engineering rules
+
+Agent reliability and collaboration in release 1.0.3:
+
+- Read-only diagnostics traced the reported X run to the full 900-second deadline,
+  with 15 outer X requests, five uncited failures and 77 reported internal searches
+  across its ten successful results. Ordinary web/page calls were much faster.
+  `lib/xSearch.ts` now uses documented provider turn/reasoning controls;
+  `lib/researchBudget.ts` bounds passes across a run and its consultations.
+  `runs.ts` exposes remaining execution time without charging approval waits.
+  Closing rounds avoid auxiliary reducers, lower supported reasoning and cap
+  output at 1,024 tokens. Live provider latency is still unverified by mocks.
+- The installed Mia settings selected 16,384 output tokens and 32,768 context,
+  but the old context/8 clamp sent 4,096. Output now fits the model ceiling and
+  actual indispensable input, including documents and image evidence. The saved
+  preference is unchanged. A single recovery favors small complete file edits;
+  incomplete calls still cannot execute.
+- `imageEvidence.ts` validates workspace paths, MIME/content, input bytes and
+  decoded pixels, then provides bounded image attachments. `context.ts` keeps
+  visual tool evidence after its complete call/result group. Delegation validates
+  grants before copying explicit images. Worker chats are discoverable under
+  their own bot and remain read-only, with a parent link and live polling.
+- `botRouting.ts` locally matches clear EN/CZ requests against allowed teammate
+  specialties. Preflight confirmation starts a new bot-owned chat with the current
+  draft and attachments, without copying old messages. Existing account-source
+  restrictions propagate. Failed pre-run requests preserve the composer.
+- Model-requested in-chat handoffs always use `approveBotHandoff`, independently
+  of coding auto-approval. Recipient/grant changes are checked again after the
+  user's decision. Decline preserves the current run and prevents repeated
+  takeover requests. Read-only consultations retain their existing bounds.
+- Verification passed 364/364 regression tests on native Windows x64, TypeScript,
+  the isolated production build/bundle and `scripts/ui-delegated-routing.mjs`.
+  Light/dark/narrow captures were inspected. Tests use isolated profiles and mock
+  models/services; installed settings and live user tasks are preserved.
+- `scripts/ui-packaged.mjs` passed against the x64 1.0.3 package copied outside
+  the checkout, with fresh history/settings, PDF/DOCX/text imports, mock chat and
+  the native encrypted Google credential bridge/API. Native ARM64 execution
+  remains unverified; the separate ARM64 installer uses audited matching binaries.
 
 Desktop feedback included in release 1.0.2 (developed on `fix/desktop-feedback`):
 

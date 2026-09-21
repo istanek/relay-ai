@@ -171,6 +171,25 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-tool-mark { background: var(--sp-inset); color: var(--sp-muted); width: 24px; height: 24px; flex-basis: 24px; border-radius: 7px; }
 .is-running .sp-tool-mark { color: var(--sp-accent); background: var(--sp-selected); }
 .sp-tool-mark.error { color: var(--sp-danger); background: var(--sp-danger-bg); }
+.is-running .sp-tool-mark.queued { color: var(--sp-muted); background: var(--sp-inset); }
+.sp-run-steps [data-state=queued] > span, .sp-run-steps [data-state=queued] small { color: var(--sp-muted); }
+.sp-delegated-session { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--sp-line); background: var(--sp-inset); }
+.sp-delegated-session strong, .sp-delegated-session small { display: block; }
+.sp-delegated-session strong { font-size: 12px; font-weight: 600; }
+.sp-delegated-session small { margin-top: 4px; font-size: 11px; color: var(--sp-muted); }
+.sp-delegated-session button, .sp-worker-open { border: 1px solid var(--sp-line); border-radius: 7px; background: var(--sp-surface); color: var(--sp-ink); padding: 7px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.sp-delegated-session button { flex-shrink: 0; }
+.sp-worker-badge { color: var(--sp-muted); }
+.sp-routing-bot { display: flex; gap: 14px; align-items: center; margin: 18px 0; }
+.sp-routing-bot .sp-bot-avatar { width: 48px; height: 48px; flex: 0 0 48px; font-size: 26px; }
+.sp-routing-bot p { margin: 5px 0 0; color: var(--sp-muted); }
+.sp-routing-prompt footer { flex-wrap: wrap; gap: 10px; }
+.sp-stage-images { margin-top: 8px; font-size: 12px; }
+.sp-stage-images ul { display: flex; gap: 12px; flex-wrap: wrap; list-style: none; padding: 0; }
+.sp-stage-images li { display: grid; gap: 5px; max-width: 280px; }
+.sp-stage-images img { max-width: 100%; max-height: 220px; object-fit: contain; border-radius: 6px; background: var(--sp-inset); }
+.sp-stage-images span { overflow-wrap: anywhere; color: var(--sp-muted); }
+@media (max-width: 600px) { .sp-delegated-session { align-items: flex-start; flex-direction: column; gap: 8px; padding-inline: 12px; } }
 .sp-tool-toggle:hover:not(:disabled) { background: var(--sp-inset); }
 .sp-tool-history { background: var(--sp-surface); }
 .sp-tool-progress { background: var(--sp-selected); }

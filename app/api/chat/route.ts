@@ -6,6 +6,7 @@ import type { Attachment, StreamEvent } from "@/lib/types";
 import { localModelChanging } from "@/lib/localModels";
 import { executeRun } from "@/lib/execution";
 import { getBot } from "@/lib/bots";
+import { assertBotRoutingConversation, keepRunWithCurrentBot } from "@/lib/botRouting";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,6 +17,7 @@ export async function POST(request: Request) {
   const conversationId = String(body?.conversationId ?? "");
   const conversation = getConversation(conversationId);
   if (!conversation) return Response.json({ error: "No such conversation." }, { status: 404 });
+  if (body?.keepCurrentBot !== undefined && typeof body.keepCurrentBot !== "boolean") return Response.json({ error: "Choose whether to keep the current bot." }, { status: 400 });
   if (activeRun(conversationId)) return Response.json({ error: "This conversation already has a running agent." }, { status: 409 });
   const content = String(body?.message?.content ?? "").trim();
   const rawAttachments = body?.message?.attachments ?? [];
@@ -31,6 +33,7 @@ export async function POST(request: Request) {
   let model = "";
   let endpoint, entry;
   try {
+    assertBotRoutingConversation(conversationId);
     const bot = getBot(conversation.bot_id);
     model = bot.model || String(body?.model || readConfig().defaultModel);
     if (!model) throw new Error("Choose a model.");
@@ -38,6 +41,7 @@ export async function POST(request: Request) {
     if (localModelChanging(endpoint.baseUrl)) throw new Error("The local model is loading. Wait for it to finish, or select another server.");
     const previous = body.resume === true ? listRuns(conversationId).at(-1) : undefined;
     entry = beginRun(conversationId, ensureWorkspace(previous?.workspace || workspaceRoot()), endpoint.id, model);
+    if (body.keepCurrentBot === true) keepRunWithCurrentBot(entry.run);
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
   }

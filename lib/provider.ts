@@ -14,7 +14,7 @@ export type Endpoint = { id: string; label: string; baseUrl: string; type: Endpo
 export type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 export type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 export type Message = { role: "system" | "user" | "assistant" | "tool"; content?: string | ContentPart[] | null; tool_calls?: ToolCall[]; tool_call_id?: string; name?: string };
-export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: boolean; reasoningEffort?: "low"; temperature: number; maxTokens: number; contextTokens?: number; ollamaContext?: number; supportsThinking?: boolean; systemMessagesFirst?: boolean; agentIdentity?: string; agentMemory?: string };
+export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: boolean; reasoningEffort?: "low"; temperature: number; maxTokens: number; contextTokens?: number; ollamaContext?: number; supportsThinking?: boolean; systemMessagesFirst?: boolean; agentIdentity?: string; agentMemory?: string; skipAuxiliaryReduction?: boolean };
 export const envKey = (id: string, suffix: string) => `LLM_${id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${suffix}`;
 
 export function readConfig() {

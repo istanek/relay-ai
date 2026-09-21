@@ -2,6 +2,7 @@ import { conversationFamily } from "@/lib/db";
 import {
   deleteConversation,
   getConversation,
+  getConversationDelegation,
   listAttachments,
   listMessages,
   renameConversation,
@@ -51,6 +52,9 @@ export async function GET(_request: Request, context: Context) {
     rows.filter((row) => row.role === "tool").map((row) => [row.tool_call_id, row.detail]),
   );
 
+  const resultByCall = new Map(rows.filter(row => row.role === "tool").map(row => [row.tool_call_id, row]));
+  let pendingCallSeen = false;
+
   const messages = rows
     .filter((row) => row.role !== "tool")
     .map((row) => ({
@@ -73,7 +77,16 @@ export async function GET(_request: Request, context: Context) {
             id: call.id,
             name: call.function.name,
             detail: detailByCall.get(call.id) ?? "",
-            state: rows.find(result => result.role === "tool" && result.tool_call_id === call.id)?.state ?? "active",
+            attachments: byMessage.get(resultByCall.get(call.id)?.id ?? ""),
+            state: (() => {
+              const result = resultByCall.get(call.id);
+              if (result) return result.state;
+              // A persisted batch executes in order. Only its first unfinished
+              // call is running; later calls are waiting for that result.
+              const state = pendingCallSeen ? "queued" : "active";
+              pendingCallSeen = true;
+              return state;
+            })(),
           }))
         : undefined,
     })) satisfies (ChatMessage & {
@@ -81,7 +94,7 @@ export async function GET(_request: Request, context: Context) {
   })[];
 
   const runs = listRuns(id);
-  return Response.json({ conversation, messages, runs, plan: getAgentState(id).plan, contract: getAgentState(id).contract, codePreview: runs[0] ? codeProgress(runs[0].id) : null });
+  return Response.json({ conversation: { ...conversation, delegation: getConversationDelegation(id) }, messages, runs, plan: getAgentState(id).plan, contract: getAgentState(id).contract, codePreview: runs[0] ? codeProgress(runs[0].id) : null }, { headers: { "cache-control": "no-store" } });
 }
 
 export async function PATCH(request: Request, context: Context) {
@@ -90,6 +103,8 @@ export async function PATCH(request: Request, context: Context) {
   if (!getConversation(id)) {
     return Response.json({ error: "No such conversation." }, { status: 404 });
   }
+
+  if (getConversationDelegation(id)) return Response.json({ error: "Delegated worker chats are read-only. Manage this chat from its parent." }, { status: 409 });
 
   const body = await request.json().catch(() => ({}));
   const title = String(body?.title ?? "").trim();
@@ -103,6 +118,7 @@ export async function PATCH(request: Request, context: Context) {
 
 export async function DELETE(_request: Request, context: Context) {
   const { id } = await context.params;
+  if (getConversationDelegation(id)) return Response.json({ error: "Delegated worker chats are read-only. Manage this chat from its parent." }, { status: 409 });
   const { removeJournalFiles, exportAgentMemories } = await import("@/lib/agentMemory");
   const family = conversationFamily(id);
   if (family.some(member => activeRun(member))) return Response.json({ error: "Stop the running agent and its workers before deleting this conversation." }, { status: 409 });

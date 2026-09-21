@@ -21,7 +21,7 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
       if (event.type === "stats") stats = event.stats;
       emit(event);
     }, { endpoint: run.endpoint, model: run.model, workspace: run.workspace, runId: run.id,
-      signal: controller.signal, resume: options.resume, maxRounds: options.maxRounds, bot: run.bot_snapshot ? JSON.parse(run.bot_snapshot) : undefined });
+      signal: controller.signal, remainingMs: entry.remainingMs, resume: options.resume, maxRounds: options.maxRounds, bot: run.bot_snapshot ? JSON.parse(run.bot_snapshot) : undefined });
     controller.signal.throwIfAborted();
     if (["completed", "needs_review"].includes(outcome.status)) await options.beforeFinish?.();
     controller.signal.throwIfAborted();

@@ -18,7 +18,7 @@ import { GET as conversation } from "../app/api/conversations/[id]/route.ts";
 import { POST as botApi } from "../app/api/bots/route.ts";
 import { POST as taskApi } from "../app/api/tasks/route.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
-import { pendingApprovals } from "../lib/toolApprovals.ts";
+import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
 
 const original = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -37,6 +37,12 @@ const request = (path, body, origin) => new Request(`http://localhost/api/${path
 function scheduled(extra = {}) { return createTask({ name: "Cron fixture", prompt: "Do fixture work.", endpoint: "test", model: "test-model", next_run: Date.now(), interval_minutes: 0, bot_id: "researcher", cron: "0 9 * * 1-5", timezone: "Europe/Prague", ...extra }); }
 const iso = values => values.map(value => new Date(value).toISOString());
 async function until(predicate) { for (let i = 0; i < 400; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)); } throw new Error("Condition not reached."); }
+async function approveHandoff(entry) {
+  await until(() => pendingApprovals(entry.run.conversation_id).some(request => request.tool === "handoff_to_bot"));
+  const request = pendingApprovals(entry.run.conversation_id).find(request => request.tool === "handoff_to_bot");
+  assert.equal(request.handoff.to.id, request.args.bot_id);
+  decideApproval(request.id, entry.run.id, true);
+}
 function parent(root, id = "spark") {
   const conv = createConversation("Fixture chat", id), entry = beginRun(conv.id, root, "test", "test-model");
   addMessage(conv.id, "user", "Complete this task and use teammates if helpful.", { runId: entry.run.id });
@@ -95,7 +101,8 @@ test("handoff switches model and personality, retains context and survives reope
   Object.assign(process.env, { LLM_ENDPOINTS: "test,peer", LLM_PEER_URL: teammate.url, LLM_PEER_TYPE: "openai", LLM_PEER_LABEL: "Teammate provider" });
   saveBot({ ...getBot("coder"), model: "code-model", endpoint: "peer" });
   const entry = parent(temp.path), events = [];
-  await executeRun(entry, event => events.push(event));
+  const work = executeRun(entry, event => events.push(event));
+  await approveHandoff(entry); await work;
   assert.equal(provider.requests.length, 1); assert.equal(teammate.requests.length, 1); assert.equal(getRun(entry.run.id).status, "completed");
   assert.equal(events.find(event => event.type === "handoff").handoff.to.name, "Forge");
   const data = await (await conversation(new Request("http://localhost/"), { params: Promise.resolve({ id: entry.run.conversation_id }) })).json();
@@ -119,7 +126,9 @@ test("handoff loops are bounded independently of the run step limit", async () =
     if (count <= 5) return reply(response, { calls: [{ name: "handoff_to_bot", args: { bot_id: count % 2 ? "coder" : "spark", reason: "Fixture transfer." } }] });
     reply(response, { content: "No more transfers." });
   });
-  const entry = parent(temp.path); await executeRun(entry);
+  const entry = parent(temp.path), work = executeRun(entry);
+  for (let i = 0; i < 4; i++) await approveHandoff(entry);
+  await work;
   const transfers = listMessages(entry.run.conversation_id).filter(item => item.name === "handoff_to_bot");
   assert.equal(transfers.filter(item => item.state === "done").length, 4); assert.match(transfers.at(-1).content, /Four handoffs/);
 });
@@ -138,6 +147,7 @@ test("Stop after handoff cancels Ask approval without writing", async () => {
   const { temp } = await setup((_body, response, count) => reply(response, { calls: count === 1 ? [{ name: "handoff_to_bot", args: { bot_id: "coder", reason: "Build the fixture." } }] : [{ name: "write_file", args: { path: "blocked.txt", content: "No", expected_hash: "" } }] }));
   saveHarnessSettings({ ...harnessSettings(), approvalMode: "ask" });
   const entry = parent(temp.path), work = executeRun(entry);
+  await approveHandoff(entry);
   await until(() => pendingApprovals(entry.run.conversation_id).length); stopRun(entry.run.id); await work;
   assert.equal(getRun(entry.run.id).status, "stopped"); assert.equal(existsSync(join(temp.path, "blocked.txt")), false);
 });

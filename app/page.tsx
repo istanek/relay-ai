@@ -11,6 +11,7 @@ import TasksPanel from "./TasksPanel";
 import BotAvatar from "./BotAvatar";
 import BotSettings from "./BotSettings";
 import BotTasks from "./BotTasks";
+import BotRoutingPrompt from "./BotRoutingPrompt";
 import { DEFAULT_BOT, type BotProfile, type BotIdentity, type BotHandoff } from "@/lib/botTypes";
 import AgentSettings from "./AgentSettings";
 import AgentProfile from "./AgentProfile";
@@ -38,9 +39,10 @@ import type {
   AgentRun,
   PlanStep,
   TaskContract,
+  ToolStageState,
 } from "@/lib/types";
 
-type Stage = { id: string; label: string; detail?: string; icon?: string; state: "active" | "done" | "error" | "stopped" | "warning" };
+type Stage = { id: string; label: string; detail?: string; icon?: string; state: ToolStageState; attachments?: Attachment[] };
 
 /**
  * One exchange, kept rather than replaced. Tool stages stay available in the
@@ -63,6 +65,8 @@ type Turn = {
 /** endpoint id and model id, as one value so a <select> can carry it. */
 type Choice = { endpoint: string; model: string };
 type ComposerDraft = { text: string; attachments: Attachment[] };
+type RoutingDecision = { botId: string; question: string; attachments: Attachment[] };
+type RoutingOffer = { bot: BotIdentity; reason: string; question: string; attachments: Attachment[] };
 
 function artifactFromRun(run: AgentRun): ReviewTarget | null {
   if (run.status === "running" || !run.receipt) return null;
@@ -114,7 +118,7 @@ type StoredMessage = ChatMessage & {
   runId?: string;
   reasoning?: string;
   state?: string;
-  toolCalls?: { id: string; name: string; detail?: string; state?: Stage["state"] }[];
+  toolCalls?: { id: string; name: string; detail?: string; state?: Stage["state"]; attachments?: Attachment[] }[];
 };
 
 /** One thing the assistant can actually reach, with its current state. */
@@ -179,6 +183,7 @@ function toTurns(messages: StoredMessage[], runs: AgentRun[] = []): Turn[] {
         label: STAGE_LABELS[call.name] ?? `Running ${call.name}`,
         detail: call.name === "review_answer" && last.run && runHasOnlyPartialReview(last.run) ? "Partial review: favorable judgments on excerpts; full evidence was not verified." : call.detail || undefined,
         icon: STAGE_ICONS[call.name] ?? "search",
+        attachments: call.attachments,
         state: call.name === "review_answer" && last.run && runHasOnlyPartialReview(last.run) ? "done" : call.name === "review_answer" && call.state === "error" ? "warning" : call.state ?? "done",
       });
     }
@@ -225,6 +230,8 @@ export default function Home() {
   const lastBotChats = useRef<Record<string, string>>({});
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [openedConversation, setOpenedConversation] = useState<Conversation | null>(null);
+  const delegation = (openedConversation?.id === activeId ? openedConversation : conversations.find(item => item.id === activeId))?.delegation;
   const [turns, setTurns] = useState<Turn[]>([]);
   const [composers, setComposers] = useState<Record<string, ComposerDraft>>({});
   const composerKey = activeId ?? `new-chat:${activeBotId}`;
@@ -284,6 +291,9 @@ export default function Home() {
   }, []);
   const reviewOpener = useRef<HTMLElement | null>(null);
   const [conversationLoading, setConversationLoading] = useState(false);
+  const [routingChecking, setRoutingChecking] = useState(false);
+  const [routingOffer, setRoutingOffer] = useState<RoutingOffer | null>(null);
+  const routingRequest = useRef<AbortController | null>(null);
   const navigationRef = useRef(0);
   const [workspaceDraft, setWorkspaceDraft] = useState("");
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
@@ -330,7 +340,7 @@ export default function Home() {
     pinnedRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60;
   }, []);
 
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => () => { abortRef.current?.abort(); routingRequest.current?.abort(); }, []);
 
   const loadConversations = useCallback(
     () =>
@@ -601,8 +611,10 @@ export default function Home() {
 
   const detachView = useCallback(() => {
     navigationRef.current += 1;
+    routingRequest.current?.abort(); routingRequest.current = null; setRoutingChecking(false); setRoutingOffer(null);
     abortRef.current?.abort(); abortRef.current = null; streamingRef.current = false;
     setRunning(false); setStopping(false); setRunId(null); setContextInfo(null);
+    setOpenedConversation(null);
     setUploadError(null); setPlan([]); setContract(null); setTurns([]); setReviewTarget(null);
     return navigationRef.current;
   }, []);
@@ -618,6 +630,7 @@ export default function Home() {
       const data: { conversation: Conversation; messages: StoredMessage[]; runs: AgentRun[]; plan: PlanStep[]; contract: TaskContract | null; codePreview?: CodeProgress } = await response.json();
       if (navigation !== navigationRef.current) return;
       setActiveId(id);
+      setOpenedConversation(data.conversation);
       setActiveBotId(data.conversation.bot_id || "spark");
       try { localStorage.setItem("spark-chat.bot", data.conversation.bot_id || "spark"); } catch { /* Optional UI preference. */ }
       lastBotChats.current[data.conversation.bot_id || "spark"] = id;
@@ -700,7 +713,7 @@ export default function Home() {
   );
 
   const attachFiles = useCallback(async (files: FileList | File[] | null) => {
-    if (!files?.length) return;
+    if (!files?.length || delegation || conversationLoading || routingChecking) return;
     uploadsInFlight.current++;
     setUploading(true);
     setUploadError(null);
@@ -725,12 +738,36 @@ export default function Home() {
       setUploading(--uploadsInFlight.current > 0);
       if (fileRef.current) fileRef.current.value = "";
     }
-  }, [setPending]);
+  }, [setPending, delegation, conversationLoading, routingChecking]);
 
-  const send = useCallback(async (override?: string) => {
-    const question = (override ?? draft).trim();
-    const selectedModel = activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice;
-    if ((!question && !pending.length) || running || botSaving || conversationLoading || !selectedModel) return;
+  const send = useCallback(async (override?: string, decision?: RoutingDecision) => {
+    const question = (decision?.question ?? override ?? draft).trim();
+    const attachments = decision?.attachments ?? (override ? [] : pending);
+    const targetBot = decision ? bots.find(bot => bot.id === decision.botId) : activeBot;
+    const selectedModel = targetBot?.endpoint && targetBot.model ? { endpoint: targetBot.endpoint, model: targetBot.model } : choice;
+    if ((!question && !attachments.length) || !targetBot || delegation || running || botSaving || conversationLoading || routingRequest.current || (routingOffer && !decision) || !selectedModel) return;
+
+    if (!override && !decision) {
+      const controller = new AbortController(), navigation = navigationRef.current;
+      routingRequest.current = controller; setRoutingChecking(true);
+      const timeout = setTimeout(() => controller.abort(), 4000);
+      let suggestion: RoutingOffer | null = null;
+      try {
+        const response = await fetch("/api/bots/suggest", { method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal,
+          body: JSON.stringify({ botId: activeBotId, message: question, hasImages: attachments.some(item => item.kind === "image"), ...(activeId ? { conversationId: activeId } : {}) }) });
+        if (response.ok) {
+          const data: { suggestion?: { bot: BotIdentity; reason: string } | null } = await response.json();
+          if (data.suggestion && data.suggestion.bot.id !== activeBotId && bots.some(bot => bot.id === data.suggestion!.bot.id)) suggestion = { ...data.suggestion, question, attachments };
+        }
+      } catch { /* A suggestion is optional; keep the selected bot if unavailable. */ }
+      finally { clearTimeout(timeout); }
+      if (navigation !== navigationRef.current || routingRequest.current !== controller) return;
+      routingRequest.current = null; setRoutingChecking(false);
+      if (suggestion) { setRoutingOffer(suggestion); return; }
+    }
+
+    setRoutingOffer(null);
+    const switchingBot = targetBot.id !== activeBotId;
     navigationRef.current += 1;
     setRunning(true);
     setStopping(false);
@@ -742,21 +779,31 @@ export default function Home() {
 
     // A conversation has to exist before the first message can be stored
     // against it.
-    let conversationId = activeId;
+    let conversationId = switchingBot ? null : activeId;
     if (!conversationId) {
-      const created = await fetch("/api/conversations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ bot_id: activeBotId }) })
-        .then((response) => response.json())
-        .then((data: { conversation: Conversation }) => data.conversation)
-        .catch(() => null);
-      if (!created) { setRunning(false); streamingRef.current = false; return; }
+      let created: Conversation | null = null;
+      try {
+        const response = await fetch("/api/conversations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ bot_id: targetBot.id, ...(switchingBot && activeId ? { routingSourceConversationId: activeId } : {}) }) });
+        const data: { conversation?: Conversation; error?: string } = await response.json();
+        if (!response.ok || !data.conversation) throw new Error(data.error || "Could not create this chat.");
+        created = data.conversation;
+      } catch (error) { if (abortRef.current === controller) setUploadError((error as Error).message); }
+      if (!created) { if (abortRef.current === controller) { setRunning(false); streamingRef.current = false; abortRef.current = null; } return; }
       if (abortRef.current !== controller) return;
       conversationId = created.id;
       setActiveId(created.id);
+      setOpenedConversation(created);
       setConversations((current) => [created, ...current]);
     }
 
+    if (switchingBot) {
+      if (activeId) lastBotChats.current[activeBotId] = activeId;
+      lastBotChats.current[targetBot.id] = conversationId;
+      setActiveBotId(targetBot.id); setTurns([]); setReviewTarget(null);
+      try { localStorage.setItem("spark-chat.bot", targetBot.id); } catch { /* Optional UI preference. */ }
+    }
+
     const turnId = `turn-${Date.now()}`;
-    const attachments = override ? [] : pending;
 
     if (!override) { setDraft(""); setPending([]); }
     setTurns((current) => [
@@ -801,6 +848,7 @@ export default function Home() {
               detail: event.detail ?? stages[existing].detail,
               label: event.label || stages[existing].label,
               icon: event.icon ?? stages[existing].icon,
+              attachments: event.attachments ?? stages[existing].attachments,
             };
             return { ...turn, stages };
           });
@@ -854,6 +902,7 @@ export default function Home() {
       }
     };
 
+    let rejectedBeforeRun = false;
     try {
       const response = await fetch("/api/chat", {
         method: "POST",
@@ -861,6 +910,7 @@ export default function Home() {
         body: JSON.stringify({
           conversationId,
           resume: Boolean(override),
+          ...(decision ? { keepCurrentBot: true } : {}),
           message: { content: question, attachments },
           endpoint: selectedModel.endpoint,
           model: selectedModel.model,
@@ -870,14 +920,21 @@ export default function Home() {
 
       if (!response.ok || !response.body) {
         const payload = await response.json().catch(() => ({}));
+        const message = payload.error ?? `Request failed with status ${response.status}.`;
+        rejectedBeforeRun = !response.ok;
+        if (rejectedBeforeRun && abortRef.current === controller) {
+          setUploadError(message);
+          if (!override) setComposers(current => ({ ...current, [conversationId!]: { text: question, attachments } }));
+        }
         update((turn) => ({
           ...turn,
-          error: payload.error ?? `Request failed with status ${response.status}.`,
+          error: message,
           done: true,
         }));
         return;
       }
 
+      if (abortRef.current === controller) setUploadError(null);
       for await (const payload of sseData(response.body)) {
         try { apply(JSON.parse(payload) as StreamEvent); } catch { /* Ignore malformed frames. */ }
       }
@@ -900,13 +957,13 @@ export default function Home() {
       try {
         const snapshot = await fetch(`/api/conversations/${conversationId}`).then(response => response.json());
         if (navigation === navigationRef.current && !abortRef.current) {
-          setTurns(toTurns(snapshot.messages, snapshot.runs));
+          if (!rejectedBeforeRun) setTurns(toTurns(snapshot.messages, snapshot.runs));
           const active = snapshot.runs.find((run: AgentRun) => run.status === "running");
           setRunning(Boolean(active)); setRunId(active?.id ?? null);
         }
       } catch { /* Last rendered data is still available. */ }
     }
-  }, [activeId, activeBot, activeBotId, botSaving, choice, conversationLoading, draft, loadConversations, pending, running, setDraft, setPending]);
+  }, [activeId, activeBot, activeBotId, bots, botSaving, choice, conversationLoading, delegation, draft, loadConversations, pending, routingOffer, running, setDraft, setPending]);
 
   useEffect(() => {
     const timer = setInterval(() => void loadConversations(), 2000);
@@ -914,7 +971,7 @@ export default function Home() {
   }, [loadConversations]);
 
   const stop = useCallback(async () => {
-    if (!runId || stopping) return;
+    if (!runId || stopping || delegation) return;
     setStopping(true);
     try {
       const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/stop`, { method: "POST" });
@@ -923,31 +980,39 @@ export default function Home() {
       setUploadError((error as Error).message);
       setStopping(false);
     }
-  }, [runId, stopping]);
+  }, [runId, stopping, delegation]);
 
   // Reopening a conversation can observe an existing run without a second agent.
   useEffect(() => {
     if (!running || !activeId || streamingRef.current) return;
-    let cancelled = false;
-    const timer = setInterval(async () => {
+    const controller = new AbortController(), navigation = navigationRef.current;
+    let busy = false;
+    const refresh = async () => {
+      if (busy || document.hidden || controller.signal.aborted) return;
+      busy = true;
       try {
-        const response = await fetch(`/api/conversations/${activeId}`);
+        const response = await fetch(`/api/conversations/${encodeURIComponent(activeId)}`, { signal: controller.signal, cache: "no-store" });
+        if (!response.ok) return;
         const data: { messages: StoredMessage[]; runs: AgentRun[]; plan: PlanStep[]; contract: TaskContract | null; codePreview?: CodeProgress } = await response.json();
-        if (cancelled) return;
+        if (controller.signal.aborted || navigation !== navigationRef.current) return;
         setTurns(toTurns(data.messages, data.runs));
         setPlan(data.plan);
         setContract(data.contract);
         if (data.codePreview) showAutomaticReview(previewTarget(data.codePreview));
         const active = data.runs.find(run => run.status === "running");
         if (!active) {
-          setRunning(false); setStopping(false);
+          setRunning(false); setStopping(false); setRunId(null);
           const completed = data.runs.find(run => run.id === runId);
           const target = completed && artifactFromRun(completed);
           if (target) showAutomaticReview(target);
         }
       } catch { /* Keep the last snapshot until the server returns. */ }
-    }, 1500);
-    return () => { cancelled = true; clearInterval(timer); };
+      finally { busy = false; }
+    };
+    const visible = () => { if (!document.hidden) void refresh(); };
+    const timer = setInterval(() => void refresh(), 1500);
+    document.addEventListener("visibilitychange", visible);
+    return () => { controller.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
   }, [activeId, running, runId, showAutomaticReview]);
 
   const shownRun = [...turns].reverse().find(turn => turn.run)?.run;
@@ -1096,12 +1161,12 @@ export default function Home() {
                     className="sp-rail-item"
                     onClick={() => { setTasksOpen(false); void openConversation(conversation.id); }}
                     disabled={running && !runId}
-                    title={conversation.title}
+                    title={conversation.delegation ? `${conversation.title} · Delegated from ${conversation.delegation.parentTitle}` : conversation.title}
                   >
                     <BotAvatar bot={activeBot} />
-                    <span>{conversation.title}</span>{conversation.running && <small className="sp-background-dot" title="Agent is running" aria-label="Agent is running">●</small>}
+                    <span>{conversation.title}</span>{conversation.delegation && <small className="sp-worker-badge" aria-label="Delegated session" title={`Delegated from ${conversation.delegation.parentTitle}`}>↳</small>}{conversation.running && <small className="sp-background-dot" title="Agent is running" aria-label="Agent is running">●</small>}
                   </button>
-                  <span className="sp-rail-tools">
+                  {!conversation.delegation && <span className="sp-rail-tools">
                     <button
                       type="button"
                       onClick={() => {
@@ -1121,7 +1186,7 @@ export default function Home() {
                     >
                       &times;
                     </button>
-                  </span>
+                  </span>}
                 </div>
               ),
             )}
@@ -1142,6 +1207,10 @@ export default function Home() {
       {agentSettingsOpen && <AgentSettings onBotsImported={setBots} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setAgentSettingsOpen(false); void openConversation(id); }} localModels={localModelsPanel} localConnection={localConnection} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { catalogRequest.current?.abort(); setLocalConnection(null); setSettingsRevision(value => value + 1); }} />}
           <div className={cx("sp-chat-layout", Boolean(reviewTarget) && "sp-chat-reviewing")} hidden={agentSettingsOpen || tasksOpen}>
           <div className="sp-panel">
+            {delegation && <div className="sp-delegated-session" role="region" aria-label="Delegated session">
+              <div><strong>Delegated session · Read-only</strong><small>{running ? "Live work updates here. " : ""}Continue or stop this task in the parent chat.</small></div>
+              <button type="button" onClick={() => void openConversation(delegation.parentConversationId)} title={delegation.parentTitle}>← Back to parent chat</button>
+            </div>}
             <ActivityBar key={activeId || "new-chat"} turns={turns} running={running} elapsed={elapsed} />
             <div className="sp-stream" ref={streamRef} onScroll={onScroll}>
               {turns.length === 0 ? (
@@ -1163,8 +1232,8 @@ export default function Home() {
                       {part.handoff && <div className="sp-handoff" role="status"><BotAvatar bot={part.handoff.from} /><span>{part.handoff.from.name} → {part.handoff.to.name}<small>{part.handoff.reason}</small></span><BotAvatar bot={part.handoff.to} /></div>}
                     </section>)}
 
-                    <RunReceiptView onReviewFile={openReview} run={turn.run} stats={turn.stats} error={turn.error} steps={turn.stages.length} stages={turn.stages}
-                      onContinue={!running && turn === turns.at(-1) ? () => void send("Continue the previous task. First inspect the last action's effects, then finish the remaining work and verify the result.") : undefined} />
+                    <RunReceiptView onReviewFile={openReview} onOpenConversation={id => void openConversation(id)} run={turn.run} stats={turn.stats} error={turn.error} steps={turn.stages.length} stages={turn.stages}
+                      onContinue={!delegation && !running && turn === turns.at(-1) ? () => void send("Continue the previous task. First inspect the last action's effects, then finish the remaining work and verify the result.") : undefined} />
                   </article>
                 ))
               )}
@@ -1177,14 +1246,14 @@ export default function Home() {
               </details>
             )}
             {running && contract && <p className="sp-context-note">Task: {contract.objective}</p>}
-            <div className="sp-composer-wrap">
+            {!delegation && <div className="sp-composer-wrap">
               {running && activeId && runId && <ToolApproval key={`${activeId}:${runId}`} conversationId={activeId} runId={runId} />}
               <div className="sp-composer">
                 {(pending.length > 0 || uploading || uploadError) && <div className="sp-staged">
                   <AttachmentChips items={pending} onRemove={id => setPending(current => current.filter(item => item.id !== id))} />
                   {uploading && <p className="sp-staged-note">Reading…</p>}{uploadError && <p className="sp-staged-error" role="alert">{uploadError}</p>}
                 </div>}
-                <textarea ref={inputRef} className="sp-input" rows={1} value={draft} aria-label="Message" placeholder="Ask anything, or work on a file…" disabled={running || conversationLoading}
+                <textarea ref={inputRef} className="sp-input" rows={1} value={draft} aria-label="Message" placeholder="Ask anything, or work on a file…" disabled={running || conversationLoading || routingChecking}
                   onChange={event => setDraft(event.target.value)}
                   onPaste={event => {
                     const images = Array.from(event.clipboardData.items).filter(item => item.kind === "file" && item.type.startsWith("image/"))
@@ -1197,14 +1266,14 @@ export default function Home() {
                   onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} />
                 <div className="sp-composer-actions">
                   <input ref={fileRef} type="file" multiple hidden accept="image/*,.pdf,.docx,.txt,.md,.csv,.json,.log,.xml,.yaml,.yml" onChange={event => void attachFiles(event.target.files)} />
-                  <button type="button" className="sp-attach" onClick={() => fileRef.current?.click()} disabled={running || uploading} aria-label="Attach files" title="Attach files"><span aria-hidden="true">+</span></button>
+                  <button type="button" className="sp-attach" onClick={() => fileRef.current?.click()} disabled={running || uploading || routingChecking} aria-label="Attach files" title="Attach files"><span aria-hidden="true">+</span></button>
                   <button type="button" className="sp-send" onClick={() => running ? void stop() : void send()}
-                    disabled={running ? stopping || !runId : botSaving || conversationLoading || uploading || (!draft.trim() && !pending.length) || (!activeBot.model && !choice)}
+                    disabled={running ? stopping || !runId : botSaving || conversationLoading || uploading || routingChecking || (!draft.trim() && !pending.length) || (!activeBot.model && !choice)}
                     aria-label={running ? "Stop agent" : "Send message"} title={running ? "Stop agent" : "Send message"}><span aria-hidden="true">{running ? stopping || !runId ? "…" : "■" : "↑"}</span></button>
                 </div>
               </div>
-              <div className="sp-composer-meta"><span>Enter to send · Shift+Enter for a new line</span><span title={contextInfo ? `Approximately ${contextInfo.estimatedTokens.toLocaleString()} / ${contextInfo.limit.toLocaleString()} tokens` : undefined}>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span></div>
-            </div>
+              <div className="sp-composer-meta"><span>{routingChecking ? <span role="status">Checking for a specialist…</span> : "Enter to send · Shift+Enter for a new line"}</span><span title={contextInfo ? `Approximately ${contextInfo.estimatedTokens.toLocaleString()} / ${contextInfo.limit.toLocaleString()} tokens` : undefined}>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span></div>
+            </div>}
           </div>
           {reviewTarget && <CodeReview target={reviewTarget} onClose={closeReview} onEditLockChange={onEditLockChange} notice={reviewNotice} />}
           </div>
@@ -1223,6 +1292,10 @@ export default function Home() {
           <footer><button type="button" disabled={localBusy === "delete"} onClick={() => setDeleteCandidate(null)}>Cancel</button><button type="button" className="sp-delete-model-confirm" disabled={localBusy === "delete"} onClick={() => void deleteModel()}>{localBusy === "delete" ? "Deleting…" : "Delete model files"}</button></footer>
         </div>
       </div>}
+      {routingOffer && <BotRoutingPrompt current={activeBot} suggested={routingOffer.bot} reason={routingOffer.reason}
+        onCancel={() => setRoutingOffer(null)}
+        onKeep={() => void send(undefined, { botId: activeBotId, question: routingOffer.question, attachments: routingOffer.attachments })}
+        onAccept={() => void send(undefined, { botId: routingOffer.bot.id, question: routingOffer.question, attachments: routingOffer.attachments })} />}
       {workspaceOpen && (
         <div className="sp-modal" role="dialog" aria-modal="true" aria-label="Working folder">
           <div className="sp-modal-card">

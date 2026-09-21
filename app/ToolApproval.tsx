@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import type { ToolApprovalRequest } from "@/lib/types";
 import { STAGE_LABELS } from "@/lib/toolMetadata";
+import BotAvatar from "./BotAvatar";
 
 export default function ToolApproval({ conversationId, runId }: { conversationId: string; runId: string }) {
   const [request, setRequest] = useState<ToolApprovalRequest | null>(null);
@@ -33,14 +34,14 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
     finally { setBusy(false); }
   };
   if (!request) return null;
+  const handoff = request.tool === "handoff_to_bot" ? request.handoff : undefined;
   return <section className="sp-tool-approval" aria-label="Approval required">
-    <header><strong>Approval required</strong><span>{STAGE_LABELS[request.tool] || request.tool}</span></header>
-    <p>The agent is waiting. Review this action before it runs.</p>
-    <small>Workspace: {request.workspace}</small>
+    <header><strong>{handoff ? "Transfer this task?" : "Approval required"}</strong><span>{handoff ? `${handoff.from.name} → ${handoff.to.name}` : STAGE_LABELS[request.tool] || request.tool}</span></header>
+    {handoff ? <><div className="sp-routing-bot"><BotAvatar bot={handoff.to} /><div><strong>{handoff.to.name}</strong><p>{handoff.reason}</p></div></div><p>{handoff.to.name} will continue in this chat. Keeping {handoff.from.name} lets the current agent continue.</p></> : <><p>The agent is waiting. Review this action before it runs.</p><small>Workspace: {request.workspace}</small>
     <details open key={request.id}><summary>Action details</summary><div className="sp-approval-arguments">
       {Object.entries(request.args).map(([key, value]) => <div key={key}><strong>{key.replaceAll("_", " ")}</strong><pre>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</pre></div>)}
-    </div></details>
+    </div></details></>}
     {error && <p role="alert">{error}</p>}
-    <footer><button type="button" disabled={busy} onClick={() => void decide(false)}>Reject and stop</button><button type="button" className="sp-approve-once" disabled={busy} onClick={() => void decide(true)}>{busy ? "Saving…" : "Approve once"}</button></footer>
+    <footer><button type="button" disabled={busy} onClick={() => void decide(false)}>{handoff ? `Keep ${handoff.from.name}` : "Reject and stop"}</button><button type="button" className="sp-approve-once" disabled={busy} onClick={() => void decide(true)}>{busy ? "Saving…" : handoff ? `Transfer to ${handoff.to.name}` : "Approve once"}</button></footer>
   </section>;
 }
