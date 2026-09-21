@@ -1,5 +1,6 @@
 import { resolveEndpoint } from "./provider";
 import { combinedSignal, excerpt, wait } from "./limits";
+import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
 
 export type XSearchArgs = { query: string; from_date?: string; to_date?: string; allowed_x_handles?: string[]; excluded_x_handles?: string[] };
 export const xSearchConfigured = () => Boolean(process.env.X_SEARCH_ENDPOINT?.trim());
@@ -47,7 +48,7 @@ export async function searchX(args: XSearchArgs, signal?: AbortSignal) {
     // Retry explicit throttling only; an uncertain network failure may already have incurred search charges.
     for (let attempt = 0; attempt < 2; attempt++) {
       requestSignal.throwIfAborted();
-      response = await fetch(`${endpoint.baseUrl}/responses`, { method: "POST", redirect: "error", signal: requestSignal,
+      response = await taskModelFetch({ purpose: "x_search", endpoint: endpoint.id, model }, `${endpoint.baseUrl}/responses`, { method: "POST", redirect: "error", signal: requestSignal,
         headers: { "content-type": "application/json", authorization: `Bearer ${endpoint.apiKey}` }, body: JSON.stringify(body) });
       if (response.status !== 429 || attempt === 1) break;
       await response.body?.cancel(); await wait(1000, requestSignal);
@@ -57,6 +58,7 @@ export async function searchX(args: XSearchArgs, signal?: AbortSignal) {
       throw new Error(`X Search returned HTTP ${response?.status ?? "unknown"}. ${[400, 404, 422].includes(response?.status ?? 0) ? "This server may not support Responses API with x_search. Do not repeat the same request; check X Search settings or use another configured search service." : "Check the connection, key and provider quota."}`);
     }
     const data: unknown = await response.json();
+    if (isObject(data) && isObject(data.usage)) reportTaskResponseUsage(response, { promptTokens: typeof data.usage.input_tokens === "number" ? data.usage.input_tokens : undefined, completionTokens: typeof data.usage.output_tokens === "number" ? data.usage.output_tokens : undefined });
     requestSignal.throwIfAborted();
     if (!isObject(data) || data.error || data.status !== "completed" || !Array.isArray(data.output)) throw new Error("X Search did not complete. No complete research result was returned.");
     const output = data.output.filter(isObject);

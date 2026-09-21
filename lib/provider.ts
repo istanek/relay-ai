@@ -8,13 +8,15 @@ import { OutputLimitError } from "./outputBudget";
 import { streamAnthropic, completeAnthropic } from "./anthropicChat";
 import { hostedProtocol, isOllamaEndpoint, providerHeaders } from "./providerProtocol";
 import { systemMessagesFirst } from "./messageOrder";
+import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
+import { isTaskBudgetError } from "./taskCoordinator";
 
 export type EndpointType = "ollama" | "openai" | "anthropic";
 export type Endpoint = { id: string; label: string; baseUrl: string; type: EndpointType; apiKey: string; model?: string };
 export type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 export type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 export type Message = { role: "system" | "user" | "assistant" | "tool"; content?: string | ContentPart[] | null; tool_calls?: ToolCall[]; tool_call_id?: string; name?: string };
-export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: boolean; reasoningEffort?: "low"; temperature: number; maxTokens: number; contextTokens?: number; ollamaContext?: number; supportsThinking?: boolean; systemMessagesFirst?: boolean; agentIdentity?: string; agentMemory?: string; skipAuxiliaryReduction?: boolean };
+export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: boolean; reasoningEffort?: "low"; temperature: number; maxTokens: number; contextTokens?: number; ollamaContext?: number; supportsThinking?: boolean; systemMessagesFirst?: boolean; agentIdentity?: string; agentMemory?: string; runtimeInstruction?: string; skipAuxiliaryReduction?: boolean };
 export const envKey = (id: string, suffix: string) => `LLM_${id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${suffix}`;
 
 export function readConfig() {
@@ -85,11 +87,12 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     };
     let response: Response;
     try {
-      response = await fetch(`${cfg.endpoint.baseUrl}/chat/completions`, {
+      response = await taskModelFetch({ purpose: stream ? "chat" : "auxiliary", endpoint: cfg.endpoint.id, model: cfg.model }, `${cfg.endpoint.baseUrl}/chat/completions`, {
         method: "POST", redirect: "error", headers: { "content-type": "application/json", ...providerHeaders(cfg.endpoint) },
         body: JSON.stringify(body), signal,
       });
     } catch (error) {
+      if (isTaskBudgetError(error)) throw error;
       signal?.throwIfAborted();
       if (retries++ < 2) { await wait(300 * retries, signal); continue; }
       throw error;
@@ -133,6 +136,7 @@ export async function streamTurn(messages: Message[], cfg: TurnConfig, options: 
     let parsed;
     try { parsed = JSON.parse(payload); } catch { continue; }
     if (parsed.error) throw new Error(String(parsed.error.message ?? parsed.error));
+    reportTaskResponseUsage(response, { promptTokens: parsed.usage?.prompt_tokens ?? parsed.timings?.prompt_n, completionTokens: parsed.usage?.completion_tokens ?? parsed.timings?.predicted_n });
     result.promptTokens = parsed.usage?.prompt_tokens ?? parsed.timings?.prompt_n ?? result.promptTokens;
     result.completionTokens = parsed.usage?.completion_tokens ?? parsed.timings?.predicted_n ?? result.completionTokens;
     if (typeof parsed.model === "string") result.servedModel = parsed.model;
@@ -172,6 +176,7 @@ export async function completeText(endpoint: Endpoint, model: string, system: st
     { role: "system", content: system }, { role: "user", content: input },
   ], false, combinedSignal(signal, 60000));
   const data = await response.json();
+  reportTaskResponseUsage(response, { promptTokens: data.usage?.prompt_tokens ?? data.timings?.prompt_n, completionTokens: data.usage?.completion_tokens ?? data.timings?.predicted_n });
   if (data.choices?.[0]?.finish_reason === "length") throw new Error("Summary was cut off; using an excerpt instead.");
   return String(data.choices?.[0]?.message?.content ?? "").trim();
 }

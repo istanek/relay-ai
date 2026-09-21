@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { getSetting, setSetting } from "./db";
 import { boundedNumber } from "./limits";
 import { developmentEnvironment } from "./runtimePaths";
+import { runWindowsCommand } from "./windowsJob";
 
 export const WORKSPACE_SETTING = "workspace.root";
 export const MAX_READ_BYTES = 2 * 1024 * 1024;
@@ -102,6 +103,21 @@ export function editWorkspaceFile(path: string, oldText: string, newText: string
   return writeWorkspaceFile(path, file.content.slice(0, first) + newText + file.content.slice(first + oldText.length), root, expectedHash ?? file.sha256);
 }
 
+/** Large blocks can be replaced without echoing their old bytes into a tool call.
+ * A full-file hash is mandatory; line numbers alone are never a write authority. */
+export function editWorkspaceLines(path: string, startLine: number, endLine: number, newText: string, root = workspaceRoot(), expectedHash?: string) {
+  if (!expectedHash || !/^[a-f0-9]{64}$/i.test(expectedHash)) throw new Error("Line-range edits require the full SHA-256 from read_file in expected_hash.");
+  const file = readWorkspaceFile(path, root);
+  if (file.sha256 !== expectedHash) throw new Error("The file changed since it was read. Read it again before writing.");
+  const lines = file.content.split(/(?<=\n)/);
+  if (file.content.endsWith("\n")) lines.push("");
+  if (!Number.isInteger(startLine) || !Number.isInteger(endLine) || startLine < 1 || endLine < startLine || endLine > lines.length) throw new Error(`Choose an inclusive line range within 1–${lines.length}.`);
+  const removed = lines.slice(startLine - 1, endLine).join("");
+  const ending = removed.endsWith("\r\n") ? "\r\n" : removed.endsWith("\n") ? "\n" : "";
+  const replacement = newText && ending && !newText.endsWith("\n") ? newText + ending : newText;
+  return writeWorkspaceFile(path, lines.slice(0, startLine - 1).join("") + replacement + lines.slice(endLine).join(""), root, expectedHash);
+}
+
 export type WorkspaceEntry = { path: string; kind: "file" | "folder"; bytes: number };
 
 export function listWorkspace(path = ".", depth = 3, root = workspaceRoot()): WorkspaceEntry[] {
@@ -131,7 +147,10 @@ export function listWorkspace(path = ".", depth = 3, root = workspaceRoot()): Wo
 
 export function searchWorkspace(query: string, path = ".", root = workspaceRoot()) {
   if (!query) throw new Error("A literal search query is required.");
-  const entries = listWorkspace(path, 20, root);
+  const target = resolveInside(path, root), info = statSync(target);
+  const entries: WorkspaceEntry[] = info.isFile()
+    ? [{ path: displayPath(target, root), kind: "file", bytes: info.size }]
+    : listWorkspace(path, 20, root);
   const matches: { path: string; line: number; text: string }[] = [];
   let scanned = 0;
   for (const entry of entries) {
@@ -151,6 +170,7 @@ export function searchWorkspace(query: string, path = ".", root = workspaceRoot(
 export type CommandResult = {
   command: string; exitCode: number | null; timedOut: boolean; cancelled: boolean;
   stdout: string; stderr: string; ms: number; outputTruncated: boolean; terminationError: string;
+  terminationProof?: { kind: "windows-job"; empty: true; primaryPid: number; started: boolean };
 };
 
 /** Commands are autonomous, bounded and cancellable, but NOT an OS sandbox. */
@@ -158,11 +178,12 @@ export function runWorkspaceCommand(command: string, timeoutMs = commandTimeoutM
   signal?.throwIfAborted();
   ensureWorkspace(root);
   const started = Date.now();
-  const windows = process.platform === "win32";
+  if (process.platform === "win32") {
+    return runWindowsCommand(command, boundedNumber(timeoutMs, 120000, 100, 600000), root, developmentEnvironment(root), signal)
+      .then(result => ({ command, ...result, ms: Date.now() - started }));
+  }
   return new Promise((resolveResult) => {
-    const child = windows
-      ? spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { cwd: root, env: developmentEnvironment(root), windowsHide: true, stdio: ["ignore", "pipe", "pipe"] })
-      : spawn("/bin/sh", ["-c", command], { cwd: root, env: developmentEnvironment(root), detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("/bin/sh", ["-c", command], { cwd: root, env: developmentEnvironment(root), detached: true, stdio: ["ignore", "pipe", "pipe"] });
     const limit = 2 * 1024 * 1024;
     const outputs = { stdout: "", stderr: "" };
     const decoders = { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8") };
@@ -184,23 +205,8 @@ export function runWorkspaceCommand(command: string, timeoutMs = commandTimeoutM
       if (killing || !child.pid) return;
       const pid = child.pid;
       killing = new Promise<void>((done) => {
-        if (!windows) {
-          try { process.kill(-pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
-          done();
-          return;
-        }
-        const killer = spawn("taskkill", ["/pid", String(pid), "/t", "/f"], { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
-        let complaint = "";
-        killer.stderr.on("data", chunk => { complaint = (complaint + chunk.toString()).slice(-1000); });
-        const fallback = (message: string) => {
-          terminationError = `Could not confirm termination of the process tree (PID ${pid}): ${message}. Descendants may still be running.`;
-          child.kill();
-          // Descendants can keep inherited pipes open after their shell exits.
-          child.stdout.destroy(); child.stderr.destroy();
-        };
-        const killTimer = setTimeout(() => { killer.kill(); fallback("taskkill timed out"); done(); }, 5000);
-        killer.on("error", error => { clearTimeout(killTimer); fallback(error.message); done(); });
-        killer.on("close", code => { clearTimeout(killTimer); if (code) fallback(complaint.trim() || `taskkill exited ${code}`); done(); });
+        try { process.kill(-pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
+        done();
       });
     };
     const abort = () => { cancelled = true; kill(); };

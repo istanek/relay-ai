@@ -1,11 +1,18 @@
 # Technical handoff: RTX SPARK AI
 
-Updated 2026-09-21. Start here when continuing development on another computer.
+Updated 2026-09-22. Start here when continuing development on another computer.
 This is the portable engineering context, not a transcript or a user profile.
 Update it when behavior, release status or important limitations change.
 
 ## Current source and release
 
+- Active local candidate: **1.0.4-rc.1**, worktree `sparkai-handoff-fix`, branch
+  `fix/handoff-continuation` above `319e182`, with uncommitted changes. The user
+  subsequently authorized local x64 and ARM64 installers, superseding the earlier
+  instruction to stop at architecture review. No online publication is authorized
+  by that instruction. See [implementation status](ORCHESTRATOR-IMPLEMENTATION-2026-09-22.md)
+  and [current live validation](LIVE-VALIDATION-2026-09-22.md) before using this candidate.
+  The following v1.0.3 release information describes the previously published baseline.
 - The project is a personal general-purpose agent harness: programming, research,
   documents and local files, with a desktop UI and configurable model services.
 - Source baseline for this handoff: version `1.0.3`, including Google
@@ -178,6 +185,56 @@ script uses `.next-release` and architecture-specific staged dependencies.
 macOS packages must be built and validated on a Mac. See [release procedure](RELEASING.md).
 
 ## Verification snapshot and engineering rules
+
+Unreleased desktop/harness follow-up on `fix/handoff-continuation`:
+
+- This source work is based on main `319e182`; it does **not** change the published
+  v1.0.3 installers, release tag or package version. About reads that package version.
+  The user explicitly requested no new installer yet and a detailed architecture
+  document for independent agent review before further implementation/release work.
+  Start that review with [ARCHITECTURE-REVIEW.md](ARCHITECTURE-REVIEW.md), its three
+  technical appendices, [the proposed coordinator](SPARK-ORCHESTRATOR-PROPOSAL.md)
+  and [REVIEW-BRIEF.md](REVIEW-BRIEF.md). Proposed orchestration is not implemented.
+- Approved handoffs carry a durable six-part work packet and explicit recipient
+  state. A narrow detector repairs a stale transfer acknowledgement at most once,
+  including after planning or failed read tools; repeated failure is `needs_review`.
+  This is not a general detector of unsupported completion claims.
+- The new Mia export reproduced a 32k compaction failure after successful file
+  edits. Memory is now fitted using serialized size, and historical large write/edit
+  arguments are projected as opaque references with scoped recall handles. Original
+  records remain intact. A subsequent live stress test caught the model writing a
+  historical excerpt into JSON; the new guard rejects the application's own
+  archived placeholders before file mutation. Removing an existing placeholder
+  through edit_file.old_text remains possible. Single-file search now works as well.
+- Read-only delegated researchers can use X with the existing shared budget.
+  Generic MCP calls invalidate acceptance results and freeze the existing contract
+  after execution, preventing reuse of checks from before an MCP mutation.
+- Deleting/changing chats resets the plan and task presentation; late responses
+  cannot repopulate another view. Saved generated images open the side panel and
+  can be restored from the latest run. About and bot-transfer layout are updated.
+- Google account metadata refresh could remount the editor and discard unsaved bot
+  grants. The UI retains drafts and distinguishes account services from bot access.
+  No grants are added automatically. Disk save/reopen preserves explicit grants;
+  the inspected installed account had no bot grants. Agent instructions now explain
+  built-in Google access instead of treating absent MCP servers as proof of no mail.
+- The complete implementation review and remaining Grok Bot differences are in
+  [HARNESS-REVIEW.md](HARNESS-REVIEW.md). No managed browser/VM, always-on cloud
+  worker or universal semantic completion guarantee has been introduced.
+- A complete native Windows x64 live task used real Ollama Cloud Deepseek,
+  one approved handoff to local Qwen/Mia, actual HTML writes and six acceptance
+  checks. It completed in 209 seconds; a separate browser checked canvas animation,
+  pause/resume, slider input and absence of JavaScript errors. Real delegated X
+  research also completed with one provider search and a returned source URL.
+- Final regression validation passed 391/391 tests. TypeScript and the isolated
+  production build/bundle passed. Real Gmail/Drive/Calendar requests and a complete
+  local Qwen Gmail task passed after the user enabled the missing Google APIs.
+  The larger 32k context stress task still failed: Continue preserved the original
+  history, contract and checker but exhausted another 12 rounds reading without
+  repairing the invalid JSON. Actual Electron confirmed the file remained broken.
+  Passing regression checks do not establish success for that task.
+  These supplement the user's requested actual runtime tests;
+  see [live evidence and remaining limits](LIVE-VALIDATION-2026-09-21.md).
+  Separate profiles/workspaces are used; native ARM64 execution remains untested.
 
 Agent reliability and collaboration in release 1.0.3:
 

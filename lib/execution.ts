@@ -8,15 +8,19 @@ import { backupAgentRun } from "./obsidian";
 import { isWorker } from "./workerPolicy";
 import { getBot } from "./bots";
 import type { Emit, RunStats } from "./types";
+import { bindRunToTask, isTaskBudgetError } from "./taskCoordinator";
+import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
 
 /** Shared lifecycle for interactive chats, scheduled tasks and delegated work. */
 export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit = () => {}, options: {
   resume?: boolean; maxRounds?: number; beforeFinish?: () => Promise<void>;
 } = {}) {
+  return withTaskUsageContext(entry.run.id, async () => {
   const { run, controller, dispose } = entry;
   let stats: RunStats | undefined;
   emit({ type: "run", run });
   try {
+    bindRunToTask(run.id, { resume: options.resume });
     const outcome = await runChat(run.conversation_id, event => {
       if (event.type === "stats") stats = event.stats;
       emit(event);
@@ -33,7 +37,7 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
         if (controller.signal.aborted) break;
         if (!learningEnabled(botId)) continue;
         const bot = getBot(botId);
-        const learned = await learnFromRun(run.conversation_id, run.id, run.workspace, resolveEndpoint(bot.endpoint || run.endpoint), bot.model || run.model, controller.signal, botId);
+        const learned = await withTaskUsagePhase("learning", () => learnFromRun(run.conversation_id, run.id, run.workspace, resolveEndpoint(bot.endpoint || run.endpoint), bot.model || run.model, controller.signal, botId), true);
         if (["nothing-to-learn", "disabled", "history-only", "account-history-only"].includes(learned.status)) continue;
         const id = `learn_${run.id}_${botId}`, detail = learned.status === "unavailable" ? "No lesson saved; memory extraction was unavailable." : `${learned.saved} source-linked lessons saved for this bot`;
         addMessage(run.conversation_id, "assistant", "", { runId: run.id, botSnapshot: JSON.stringify({ id: botId }), toolCalls: JSON.stringify([{ id, type: "function", function: { name: "learn_run", arguments: "{}" } }]) });
@@ -45,7 +49,7 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
   } catch (error) {
     const reason = controller.signal.aborted ? controller.signal.reason : error;
     const message = reason instanceof Error ? reason.message : String(reason);
-    const status = controller.signal.aborted ? (reason?.name === "TimeoutError" ? "budget_exhausted" : "stopped") : "failed";
+    const status = controller.signal.aborted ? (reason?.name === "TimeoutError" ? "budget_exhausted" : "stopped") : isTaskBudgetError(error) ? "budget_exhausted" : "failed";
     finishRun(run.id, status, message, stats);
     if (status === "failed") emit({ type: "error", message });
   } finally {
@@ -59,8 +63,12 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
       const finished = getRun(run.id);
       if (finished) emit({ type: "run", run: finished });
       emit({ type: "done" });
-    } finally { dispose(); }
+    } finally {
+      try { const { releaseWorkspaceWriter } = await import("./toolOperations"); releaseWorkspaceWriter(run.id); }
+      finally { dispose(); }
+    }
   }
   return { run: getRun(run.id)!, answer: listMessages(run.conversation_id)
     .filter(row => row.run_id === run.id && row.role === "assistant" && row.state === "done" && row.content).map(row => row.content).join("\n\n") };
+  });
 }

@@ -61,7 +61,11 @@ try {
     else if (body.action === "update-access") {
       if (rejectNextSave) { rejectNextSave = false; return route.fulfill({ status: 409, json: { error: "Finish or stop active agents before changing Google account access." } }); }
       data.accounts = data.accounts.map(account => account.id === body.id ? { ...account, enabledServices: body.enabledServices, grants: body.grants, calendarIds: body.calendarIds, updatedAt: Date.now() } : account);
-    } else if (body.action === "test-connection") return route.fulfill({ json: { ...data, testResults: data.accounts[0].enabledServices.map(service => ({ service, connected: true })) } });
+    } else if (body.action === "test-connection") {
+      // A real connection check may refresh its token and advance updatedAt.
+      data.accounts = data.accounts.map(account => ({ ...account, updatedAt: account.updatedAt + 1 }));
+      return route.fulfill({ json: { ...data, testResults: data.accounts[0].enabledServices.map(service => ({ service, connected: true })) } });
+    }
     else if (body.action === "disconnect") { data.accounts = []; data.authorization = null; return route.fulfill({ json: { ...data, warning: "Account removed locally. Google revocation could not be confirmed." } }); }
     return route.fulfill({ json: data });
   });
@@ -122,8 +126,32 @@ try {
   await accountCard().getByRole("button", { name: "Save access", exact: true }).click();
   await accounts().getByRole("status").filter({ hasText: "Account access saved." }).waitFor();
   assert.deepEqual(data.accounts[0].enabledServices, ["drive"]); assert.deepEqual(data.accounts[0].grants, [{ botId: "spark", services: ["drive"] }]);
+  await accountCard().getByRole("checkbox", { name: "Forge: Drive & Docs", exact: true }).check();
   await accountCard().getByRole("button", { name: "Test connection", exact: true }).click();
   await accounts().getByRole("status").filter({ hasText: "Drive & Docs: Connected" }).waitFor();
+  assert.equal(await accountCard().getByRole("checkbox", { name: "Forge: Drive & Docs", exact: true }).isChecked(), true, "Refreshing account metadata during a connection check must not discard unsaved bot grants");
+  assert.equal(await accountCard().getByRole("button", { name: "Save access", exact: true }).isDisabled(), false);
+  await accountCard().getByRole("button", { name: "Save access", exact: true }).click();
+  await accounts().getByRole("status").filter({ hasText: "Account access saved." }).waitFor();
+  assert.deepEqual(data.accounts[0].grants, [{ botId: "spark", services: ["drive"] }, { botId: "coder", services: ["drive"] }]);
+  await settings().getByRole("button", { name: "Done", exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await settings().getByRole("button", { name: "Accounts and MCP", exact: true }).click();
+  await accountCard().waitFor();
+  assert.equal(await accountCard().getByRole("checkbox", { name: "Forge: Drive & Docs", exact: true }).isChecked(), true, "Saved grants survive reopening Settings");
+  await accountCard().getByRole("checkbox", { name: "Spark: Drive & Docs", exact: true }).uncheck();
+  await accountCard().getByRole("checkbox", { name: "Forge: Drive & Docs", exact: true }).uncheck();
+  await accountCard().getByRole("button", { name: "Save access", exact: true }).click();
+  await accounts().getByRole("status").filter({ hasText: "Account access saved." }).waitFor();
+  await accountCard().getByText("No bot can use this account yet.", { exact: true }).waitFor();
+  assert.deepEqual(data.accounts[0].grants, [], "No bot is automatically granted access");
+  assert.equal(await accountCard().getByRole("button", { name: "Save access", exact: true }).isDisabled(), true);
+  await accountCard().evaluate(node => node.scrollIntoView({ block: "start" })); await capture("connected-no-bot-access.png");
+  await accountCard().getByRole("checkbox", { name: "Spark: Drive & Docs", exact: true }).check();
+  await accountCard().getByText("Unsaved access changes. Click Save access to apply them.", { exact: true }).waitFor();
+  await accountCard().getByRole("button", { name: "Save access", exact: true }).click();
+  await accounts().getByRole("status").filter({ hasText: "Account access saved." }).waitFor();
+  assert.equal(await accountCard().getByText("No bot can use this account yet.", { exact: true }).count(), 0);
   await accountCard().evaluate(node => node.scrollIntoView({ block: "start" })); await capture("connected-light.png");
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; }); await capture("connected-dark.png");
   await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setContentSize(760, 920); });
@@ -135,7 +163,7 @@ try {
   await accounts().getByRole("status").filter({ hasText: "Account removed locally" }).waitFor();
   await accounts().getByText("No Google account connected", { exact: true }).waitFor();
   assert.ok(!(await page.locator("body").innerText()).includes("private-ui-secret")); assert.deepEqual(errors, []);
-  console.log("PASS: Accounts and MCP navigation, secure-storage empty state, setup/secret clearing, explicit service and bot grants, sign-in/cancel/poll completion, reconnect scopes, save error recovery, minimal connection test, disconnect, light/dark/narrow screenshots. Isolated mocked Google account API only.");
+  console.log("PASS: Accounts and MCP navigation, secure-storage empty state, setup/secret clearing, explicit service and bot grants, sign-in/cancel/poll completion, reconnect scopes, save error recovery, connection refresh preserves unsaved bot grants, saved access survives reopening, clear no-bot-access state without implicit grants, disconnect, light/dark/narrow screenshots. Isolated mocked Google account API only.");
 } catch (error) {
   console.error(log.slice(-4000)); if (app) { const page = await app.firstWindow(); console.error((await page.locator("body").innerText()).slice(-7000)); console.error(errors); } throw error;
 } finally {

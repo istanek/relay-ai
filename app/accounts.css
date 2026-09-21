@@ -4,6 +4,9 @@
 .sp-account-intro p { margin: 5px 0 0; }
 .sp-account-symbol { display: grid; place-items: center; flex: 0 0 40px; height: 40px; border: 1px solid var(--sp-line); background: var(--sp-surface); border-radius: 10px; font-size: 23px; font-weight: 600; color: var(--sp-accent); }
 .sp-account-editor { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: 14px; }
+.sp-account-field-title { display: block; font-size: 12px; }
+.sp-account-access-notice { padding: 12px 14px; border: 1px solid var(--sp-accent); border-radius: 8px; background: var(--sp-selected); color: var(--sp-ink); font-size: 12px; line-height: 1.6; }
+.sp-account-access-notice strong { display: block; }
 .sp-account-services { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .sp-account-services > label { display: flex; align-items: flex-start; gap: 8px; border: 1px solid var(--sp-line); border-radius: 8px; padding: 12px 10px; cursor: pointer; }
 .sp-account-services > label:has(input:checked) { border-color: var(--sp-accent); background: var(--sp-selected); }

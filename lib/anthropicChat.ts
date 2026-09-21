@@ -4,6 +4,8 @@ import { availableTools } from "./tools";
 import { boundedNumber, wait } from "./limits";
 import { sseData } from "./sse";
 import { OutputLimitError } from "./outputBudget";
+import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
+import { isTaskBudgetError } from "./taskCoordinator";
 
 type Block = Record<string, unknown> & { type: string };
 
@@ -50,9 +52,10 @@ async function request(messages: Message[], cfg: TurnConfig, stream: boolean, si
     signal?.throwIfAborted();
     let response: Response;
     try {
-      response = await fetch(`${cfg.endpoint.baseUrl}/messages`, { method: "POST", redirect: "error", signal,
+      response = await taskModelFetch({ purpose: stream ? "chat" : "auxiliary", endpoint: cfg.endpoint.id, model: cfg.model }, `${cfg.endpoint.baseUrl}/messages`, { method: "POST", redirect: "error", signal,
         headers: { "content-type": "application/json", ...providerHeaders(cfg.endpoint) }, body });
     } catch (error) {
+      if (isTaskBudgetError(error)) throw error;
       signal?.throwIfAborted();
       if (attempt === 2) throw error;
       await wait(300 * (attempt + 1), signal); continue;
@@ -88,6 +91,7 @@ export async function streamAnthropic(messages: Message[], cfg: TurnConfig, opti
       result.servedModel = event.message?.model || cfg.model;
       result.promptTokens = usageTokens(event.message?.usage);
       result.completionTokens = event.message?.usage?.output_tokens ?? 0;
+      if (event.message?.usage) reportTaskResponseUsage(response, { promptTokens: event.message.usage.input_tokens !== undefined ? usageTokens(event.message.usage) : undefined, completionTokens: event.message.usage.output_tokens });
     } else if (event.type === "content_block_start") {
       const block = event.content_block;
       if (!started || !Number.isInteger(event.index) || event.index < 0 || event.index >= 128 || blocks.has(event.index)) throw new Error("Invalid Anthropic content block index.");
@@ -121,6 +125,7 @@ export async function streamAnthropic(messages: Message[], cfg: TurnConfig, opti
       if (reason) result.finishReason = reason === "max_tokens" || reason === "model_context_window_exceeded" ? "length" : reason === "tool_use" ? "tool_calls" : reason === "end_turn" || reason === "stop_sequence" ? "stop" : reason;
       if (event.usage?.output_tokens !== undefined) result.completionTokens = event.usage.output_tokens; // cumulative, not a delta
       if (event.usage?.input_tokens !== undefined) result.promptTokens = usageTokens(event.usage);
+      if (event.usage) reportTaskResponseUsage(response, { promptTokens: event.usage.input_tokens !== undefined ? usageTokens(event.usage) : undefined, completionTokens: event.usage.output_tokens });
     } else if (event.type === "message_stop") { stopped = true; break; }
   }
   options.signal?.throwIfAborted();
@@ -145,6 +150,7 @@ export async function completeAnthropic(endpoint: Endpoint, model: string, syste
   const response = await request([{ role: "system", content: system }, { role: "user", content: input }],
     { endpoint, model, maxTokens, enableThinking: false, temperature: 1 }, false, signal);
   const data = await response.json();
+  reportTaskResponseUsage(response, { promptTokens: data.usage?.input_tokens !== undefined ? usageTokens(data.usage) : undefined, completionTokens: data.usage?.output_tokens });
   if (!["end_turn", "stop_sequence"].includes(data.stop_reason)) throw new Error("Claude did not return a complete summary; using an excerpt instead.");
   return (data.content ?? []).filter((block: Block) => block.type === "text").map((block: Block) => String(block.text ?? "")).join("\n").trim();
 }

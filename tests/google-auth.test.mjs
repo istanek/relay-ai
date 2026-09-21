@@ -1,6 +1,8 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { tempWorkspace } from "./helpers.mjs";
 import { closeDb, getSetting, setSetting } from "../lib/db.ts";
 import { deleteGoogleCredential, readGoogleCredential, writeGoogleCredential } from "../lib/googleCredentialStore.ts";
 import { cancelGoogleAuthorization, disconnectGoogleAccount, getGoogleAccount, getGoogleWorkspaceSummary, googleApiRequest, saveGoogleOAuthClient, startGoogleAuthorization, updateGoogleAccountAccess } from "../lib/googleWorkspace.ts";
@@ -80,6 +82,23 @@ test("Google credentials are encrypted and public summaries never return secrets
   assert.throws(() => writeGoogleCredential("other", "secret"), /desktop app/);
   deleteGoogleCredential("account-1");
   assert.equal(getSetting("google_workspace.v1.credential.account-1"), "");
+});
+
+test("explicit bot access persists after reopening storage; enabled services alone never grant a bot", () => {
+  const workspace = tempWorkspace();
+  try {
+    setup(); closeDb(); process.env.SPARK_CHAT_DB = join(workspace.path, "google-access.db");
+    seedAccount({ scopes: Object.values(GOOGLE_SERVICE_SCOPES).flat(), enabled: ["gmail", "drive", "calendar"] });
+    const enabledServices = ["gmail", "drive", "calendar"];
+    updateGoogleAccountAccess("account-1", { enabledServices, grants: [] });
+    closeDb();
+    assert.deepEqual(getGoogleWorkspaceSummary().accounts[0].grants, []);
+    const selected = [{ botId: "spark", services: ["gmail"] }, { botId: "researcher", services: ["drive"] }];
+    updateGoogleAccountAccess("account-1", { enabledServices, grants: selected });
+    closeDb();
+    assert.deepEqual(getGoogleWorkspaceSummary().accounts[0].grants, selected);
+    assert.deepEqual(getGoogleWorkspaceSummary().accounts[0].enabledServices, enabledServices);
+  } finally { closeDb(); workspace.cleanup(); }
 });
 
 test("OAuth requires the desktop vault and client changes cannot replace a connected identity", async () => {

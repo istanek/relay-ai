@@ -3,6 +3,8 @@ import type { Message, TurnConfig, TurnResult, ToolCall, StreamCallbacks } from 
 import { availableTools } from "./tools";
 import { wait } from "./limits";
 import { OutputLimitError } from "./outputBudget";
+import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
+import { isTaskBudgetError } from "./taskCoordinator";
 
 /** Native Ollama supports num_ctx; its OpenAI compatibility endpoint does not. */
 export async function streamOllama(messages: Message[], cfg: TurnConfig, options: StreamCallbacks): Promise<TurnResult> {
@@ -20,14 +22,14 @@ export async function streamOllama(messages: Message[], cfg: TurnConfig, options
   for (let attempt = 0; attempt < 3; attempt++) {
     options.signal?.throwIfAborted();
     try {
-      response = await fetch(`${cfg.endpoint.baseUrl.replace(/\/v1$/, "")}/api/chat`, {
+      response = await taskModelFetch({ purpose: "chat", endpoint: cfg.endpoint.id, model: cfg.model }, `${cfg.endpoint.baseUrl.replace(/\/v1$/, "")}/api/chat`, {
         method: "POST", redirect: "error", signal: options.signal,
         headers: { "content-type": "application/json", ...(cfg.endpoint.apiKey && cfg.endpoint.apiKey !== "not-needed" ? { authorization: `Bearer ${cfg.endpoint.apiKey}` } : {}) },
         body: JSON.stringify({ model: cfg.model, messages: history, stream: true,
           options: { num_ctx: cfg.ollamaContext, num_predict: cfg.maxTokens, temperature: cfg.temperature },
           ...(cfg.supportsThinking ? { think: cfg.reasoningEffort || (/gpt-oss/i.test(cfg.model) ? cfg.enableThinking ? "medium" : "low" : cfg.enableThinking) } : {}), ...(options.useTools !== false ? { tools: availableTools() } : {}) }),
       });
-    } catch (error) { if (attempt === 2 || options.signal?.aborted) throw error; await wait(300 * (attempt + 1), options.signal); continue; }
+    } catch (error) { if (isTaskBudgetError(error) || attempt === 2 || options.signal?.aborted) throw error; await wait(300 * (attempt + 1), options.signal); continue; }
     if (response.ok) break;
     const error = (await response.text()).slice(0, 500);
     if (![429, 502, 503, 504].includes(response.status) || attempt === 2) throw new Error(`Model endpoint returned ${response.status}. ${error}`);
@@ -51,7 +53,7 @@ export async function streamOllama(messages: Message[], cfg: TurnConfig, options
       result.toolCalls.push({ id: call.id || `call_${randomUUID()}`, type: "function", function: { name: String(call.function?.name ?? ""), arguments: args } } as ToolCall);
       options.onToolArguments?.(result.toolCalls.length - 1, String(call.function?.name ?? ""), args, true);
     }
-    if (data.done) { result.finishReason = data.done_reason || "stop"; result.promptTokens = data.prompt_eval_count || 0; result.completionTokens = data.eval_count || 0; }
+    if (data.done) { result.finishReason = data.done_reason || "stop"; result.promptTokens = data.prompt_eval_count || 0; result.completionTokens = data.eval_count || 0; reportTaskResponseUsage(response!, { promptTokens: data.prompt_eval_count, completionTokens: data.eval_count }); }
   };
   try {
     for (;;) {

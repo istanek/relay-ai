@@ -1,5 +1,6 @@
 "use client";
 import WorkerResults from "./WorkerResults";
+import TaskOversight from "./TaskOversight";
 import StageAttachments from "./StageAttachments";
 import { useState } from "react";
 import { ExportObsidianButton } from "./ObsidianSettings";
@@ -25,12 +26,15 @@ export default function RunReceiptView({ run, stats, error, steps, stages = [], 
       <summary>Run details{steps > 0 && ` · ${steps} step${steps === 1 ? "" : "s"}`}{review && <span className="sp-review-note" data-tone={review.tone} title={review.detail}>{review.label}</span>}</summary>
       {stages.length > 0 && <ol className="sp-run-steps" aria-label="Tool history">{stages.map(stage => <li key={stage.id} data-state={stage.state}><span aria-hidden="true">{stage.state === "active" ? "◌" : stage.state === "queued" ? "○" : stage.state === "done" ? "✓" : "!"}</span><div><strong>{stage.label}</strong><small>{stage.state === "queued" ? "Queued · waiting for the preceding step" : stage.detail || (stage.state === "active" ? "Working…" : stage.state === "done" ? "Completed" : stage.state)}</small><StageAttachments attachments={stage.attachments} /></div></li>)}</ol>}
       {open && run && <WorkerResults run={run} onOpenConversation={onOpenConversation} />}
+      {open && run && <TaskOversight run={run} />}
       {run?.status === "running" && <p role="status">The agent is working. Results update here as each step finishes.</p>}
       {run && run.status !== "running" && <ExportObsidianButton kind="report" runId={run.id} label="Export report to Obsidian" />}
       {(run?.error || error) && (run?.error || error) !== receipt?.semanticReview?.detail && <p className="sp-run-error-detail">{run?.error || error}</p>}
       {stats && <p className="sp-stats">{stats.model} on {stats.endpoint} · {stats.completionTokens} tokens{stats.estimated && " (estimated)"} · {stats.tokensPerSecond} tok/s · {(stats.ms / 1000).toFixed(1)}s</p>}
       {(notice || run?.status === "needs_review") && onContinue && <button type="button" className="sp-continue" onClick={onContinue}>Continue task</button>}
       {receipt && <><p>{receipt.changes.length} file changes · {verification ? verification.passed ? `${verification.results.length} checks passed` : "Checks failed" : "No acceptance checks run"}</p>
+    {receipt.task && <small>Recorded task {receipt.task.taskId} · attempt {receipt.task.attempt} · criteria version {receipt.task.contractVersion}</small>}
+    {receipt.operations?.some(operation => ["executing", "outcome_unknown"].includes(operation.state)) && <p role="alert">An action has an unknown outcome. Writing is paused for this workspace until the original operation is reviewed; it will not be repeated automatically.</p>}
     {receipt.contract && <div className="sp-receipt-contract">
       <strong>{receipt.contract.objective}</strong>
       <p>Agent-proposed acceptance criteria:</p>

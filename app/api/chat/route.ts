@@ -7,6 +7,8 @@ import { localModelChanging } from "@/lib/localModels";
 import { executeRun } from "@/lib/execution";
 import { getBot } from "@/lib/bots";
 import { assertBotRoutingConversation, keepRunWithCurrentBot } from "@/lib/botRouting";
+import { resumeTaskOwner } from "@/lib/taskCoordinator";
+import { assertGoogleConversationAccess } from "@/lib/googleWorkspacePolicy";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,14 +35,18 @@ export async function POST(request: Request) {
   let model = "";
   let endpoint, entry;
   try {
-    assertBotRoutingConversation(conversationId);
-    const bot = getBot(conversation.bot_id);
+    const approvedOwner = body.resume === true ? resumeTaskOwner(conversationId) : undefined;
+    if (approvedOwner) assertGoogleConversationAccess(conversationId, approvedOwner);
+    else assertBotRoutingConversation(conversationId);
+    let bot;
+    try { bot = getBot(approvedOwner || conversation.bot_id); }
+    catch (error) { if (approvedOwner) throw new Error("The bot responsible for this task no longer exists. Restore that bot or start a new task with a chosen bot; Continue cannot silently choose a replacement."); throw error; }
     model = bot.model || String(body?.model || readConfig().defaultModel);
     if (!model) throw new Error("Choose a model.");
     endpoint = resolveEndpoint(bot.endpoint || body?.endpoint);
     if (localModelChanging(endpoint.baseUrl)) throw new Error("The local model is loading. Wait for it to finish, or select another server.");
     const previous = body.resume === true ? listRuns(conversationId).at(-1) : undefined;
-    entry = beginRun(conversationId, ensureWorkspace(previous?.workspace || workspaceRoot()), endpoint.id, model);
+    entry = beginRun(conversationId, ensureWorkspace(previous?.workspace || workspaceRoot()), endpoint.id, model, undefined, { resume: body.resume === true, botId: bot.id });
     if (body.keepCurrentBot === true) keepRunWithCurrentBot(entry.run);
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });

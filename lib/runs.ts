@@ -2,6 +2,8 @@ import { db, getRun, getConversation, insertRun, listRuns, newId, repairInterrup
 import { getBot } from "./bots";
 import { harnessSettings } from "./harnessSettings";
 import type { AgentRun } from "./types";
+import { bindRunToTask, resumeTaskOwner } from "./taskCoordinator";
+import { taskTransaction } from "./taskSchema";
 
 type ActiveRun = { run: AgentRun; controller: AbortController; dispose: () => void; pauseTimeout: () => () => void; remainingMs: () => number };
 const shared = globalThis as typeof globalThis & { sparkChatRuns?: Map<string, ActiveRun> };
@@ -12,7 +14,7 @@ export function activeRun(conversationId: string): AgentRun | undefined {
     ?? listRuns(conversationId).find(run => run.status === "running");
 }
 
-export function beginRun(conversationId: string, workspace: string, endpoint: string, model: string, maxSeconds?: number): ActiveRun {
+export function beginRun(conversationId: string, workspace: string, endpoint: string, model: string, maxSeconds?: number, taskOptions: { resume?: boolean; parentRunId?: string; botId?: string } = {}): ActiveRun {
   db();
   if (activeRun(conversationId)) throw new Error("This conversation already has a running agent.");
   if (db().prepare("SELECT 1 FROM delegated_runs d JOIN runs r ON r.id=d.run_id WHERE r.conversation_id=? LIMIT 1").get(conversationId)) {
@@ -22,12 +24,15 @@ export function beginRun(conversationId: string, workspace: string, endpoint: st
   const run: AgentRun = {
     id: newId(), conversation_id: conversationId, workspace, endpoint, model,
     status: "running", started: Date.now(), ended: null, error: "", stats: "",
-    bot_snapshot: JSON.stringify(getBot(getConversation(conversationId)?.bot_id)),
+    bot_snapshot: JSON.stringify(getBot(taskOptions.botId ?? (taskOptions.resume ? resumeTaskOwner(conversationId) : undefined) ?? getConversation(conversationId)?.bot_id)),
   };
   const controller = new AbortController();
   const seconds = Math.min(harnessSettings().maxRunSeconds, maxSeconds ?? Infinity);
-  insertRun(run);
-  db().prepare("UPDATE runs SET bot_snapshot=? WHERE id=?").run(run.bot_snapshot!, run.id);
+  taskTransaction(db(), () => {
+    insertRun(run);
+    db().prepare("UPDATE runs SET bot_snapshot=? WHERE id=?").run(run.bot_snapshot!, run.id);
+    bindRunToTask(run.id, taskOptions);
+  });
   const expire = () => controller.abort(new DOMException(`Run reached its ${seconds}s time limit.`, "TimeoutError"));
   let remaining = seconds * 1000, deadline = Date.now() + remaining, paused = false;
   let timer = setTimeout(expire, remaining);

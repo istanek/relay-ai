@@ -1,6 +1,7 @@
 import { getGoogleAccount, googleApiRequest } from "./googleWorkspace";
 import type { GoogleAccount, GoogleService } from "./googleWorkspaceTypes";
 import type { ToolDefinition, ToolOutcome } from "./tools";
+import { googleResponseError } from "./googleWorkspaceErrors";
 
 type Schema = ToolDefinition["function"]["parameters"];
 const string = (description: string, maxLength = 1000): Schema => ({ type: "string", description, minLength: 1, maxLength });
@@ -169,9 +170,7 @@ export function createGoogleToolRunner(dependencies: Dependencies) {
       catch { active.throwIfAborted(); throw new Error(`${labels[service]} request failed. Check this account's connection and service access in Accounts and MCP.`); }
       active.throwIfAborted();
       if (!response.ok) {
-        await response.body?.cancel();
-        const reason = response.status === 401 ? "Reconnect the account." : response.status === 403 ? "Check that this Google API is enabled and the account has the required service and file permissions." : response.status === 404 ? "The resource was not found or is not accessible." : response.status === 429 ? "Google's request limit was reached; try again later." : "Google could not complete the request; try again later.";
-        throw new Error(`${labels[service]} returned HTTP ${response.status}. ${reason}`);
+        throw new Error(await googleResponseError(service, response));
       }
       return response;
     };

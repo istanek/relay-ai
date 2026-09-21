@@ -23,6 +23,13 @@ For this first version, supply your own Google Cloud OAuth Desktop client:
 5. Review the connected address and service permissions. Use **Test connection**
    to check the enabled APIs without reading message or document bodies.
 
+**Connected** confirms account sign-in, not access for every bot. If **Bot access**
+shows **No bots selected**, select **Gmail** in the **Spark** row (or the desired
+bot/service), then click **Save access**. The upper service checkboxes alone do
+not grant access. A disabled Save button means there are no changed selections,
+additional Google consent is needed, or another account action is in progress.
+An empty MCP list does not mean this built-in Google connection is missing.
+
 The account uses Google's desktop OAuth flow with PKCE and a one-use local
 callback. Passwords stay on Google's sign-in page. OS-protected credential storage
 is available in the desktop main process; a standalone browser development server

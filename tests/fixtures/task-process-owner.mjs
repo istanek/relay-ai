@@ -1,0 +1,10 @@
+import {createConversation,closeDb} from '../../lib/db.ts';
+import {beginRun} from '../../lib/runs.ts';
+import {approveCodingAction,pendingApprovals} from '../../lib/toolApprovals.ts';
+import {harnessSettings,saveHarnessSettings} from '../../lib/harnessSettings.ts';
+saveHarnessSettings({...harnessSettings(),approvalMode:'ask'});
+const conversation=createConversation('Isolated process recovery fixture');
+const entry=beginRun(conversation.id,process.env.AGENT_WORKSPACE,'test','fixture',30);
+void approveCodingAction('write_file',{path:'never-written.txt',content:'Not dispatched'},{conversationId:conversation.id,runId:entry.run.id,workspace:process.env.AGENT_WORKSPACE,signal:entry.controller.signal},process.env.AGENT_WORKSPACE).catch(()=>{});
+process.send({conversationId:conversation.id,runId:entry.run.id,approvalId:pendingApprovals(conversation.id)[0].id});
+process.on('message',message=>{if(message?.action==='exit'){closeDb();process.exit(0);}});

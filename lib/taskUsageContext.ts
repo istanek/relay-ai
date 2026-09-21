@@ -1,0 +1,46 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { reserveTaskRound, settleTaskUsage, type TaskUsage } from "./taskCoordinator";
+
+type UsageContext = { runId: string; purpose?: string; allowCompleted?: boolean };
+type UsageRuntime = { context: AsyncLocalStorage<UsageContext>; responses: WeakMap<Response, string> };
+// Next can include this module in separate server chunks. The run binding and
+// response association must survive those copies in the same Node process.
+const shared = globalThis as typeof globalThis & { sparkChatTaskUsage?: UsageRuntime };
+const runtime = shared.sparkChatTaskUsage ??= { context: new AsyncLocalStorage<UsageContext>(), responses: new WeakMap<Response, string>() };
+const usageContext = runtime.context, responses = runtime.responses;
+
+/** Children override the inherited run ID; concurrent requests keep separate reservations. */
+export function withTaskUsageContext<T>(runId: string, work: () => T): T {
+  return usageContext.run({ runId }, work);
+}
+
+export function withTaskUsagePhase<T>(purpose: string, work: () => T, allowCompleted = false): T {
+  const current = usageContext.getStore();
+  return current ? usageContext.run({ ...current, purpose, allowCompleted }, work) : work();
+}
+
+/** Every dispatched HTTP attempt is reserved, including provider compatibility retries.
+ * No prompt, credentials or response body are copied into this ledger. */
+export async function taskModelFetch(request: Pick<TaskUsage, "purpose" | "endpoint" | "model">, input: string | URL, init: RequestInit): Promise<Response> {
+  init.signal?.throwIfAborted();
+  const current = usageContext.getStore();
+  const requestId = current ? reserveTaskRound(current.runId, { allowCompleted: current.allowCompleted,
+    request: { ...request, purpose: current.purpose || request.purpose } }) : undefined;
+  try {
+    const response = await fetch(input, init);
+    if (requestId) {
+      responses.set(response, requestId);
+      if (!response.ok) settleTaskUsage(requestId, { error: `HTTP ${response.status}` });
+    }
+    return response;
+  } catch (error) {
+    if (requestId) settleTaskUsage(requestId, { error: error instanceof Error ? error.name : "RequestError" });
+    throw error;
+  }
+}
+
+export function reportTaskResponseUsage(response: Response, usage: { promptTokens?: number; completionTokens?: number }) {
+  if (usage.promptTokens === undefined && usage.completionTokens === undefined) return;
+  const requestId = responses.get(response);
+  if (requestId) settleTaskUsage(requestId, { ...usage, reported: true });
+}

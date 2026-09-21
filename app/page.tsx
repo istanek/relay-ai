@@ -229,7 +229,12 @@ export default function Home() {
   const [taskToEdit, setTaskToEdit] = useState<string | undefined>();
   const lastBotChats = useRef<Record<string, string>>({});
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const conversationListRevision = useRef(0);
+  const [activeId, setActiveIdState] = useState<string | null>(null);
+  const activeIdRef = useRef<string | null>(null);
+  const setActiveId = useCallback((id: string | null) => {
+    activeIdRef.current = id; setActiveIdState(id);
+  }, []);
   const [openedConversation, setOpenedConversation] = useState<Conversation | null>(null);
   const delegation = (openedConversation?.id === activeId ? openedConversation : conversations.find(item => item.id === activeId))?.delegation;
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -287,7 +292,9 @@ export default function Home() {
   }, []);
   const showAutomaticReview = useCallback((target: ReviewTarget) => {
     if (reviewLocked.current || (target.kind !== "snippet" && target.runId === closedPreviewRun.current)) return;
-    setReviewTarget(target);
+    setReviewTarget(current => current?.kind === "file" && target.kind === "file" &&
+      current.path === target.path && current.root === target.root && current.runId === target.runId && current.sha256 === target.sha256
+      ? current : target);
   }, []);
   const reviewOpener = useRef<HTMLElement | null>(null);
   const [conversationLoading, setConversationLoading] = useState(false);
@@ -343,14 +350,16 @@ export default function Home() {
   useEffect(() => () => { abortRef.current?.abort(); routingRequest.current?.abort(); }, []);
 
   const loadConversations = useCallback(
-    () =>
-      fetch("/api/conversations")
+    () => {
+      const revision = conversationListRevision.current;
+      return fetch("/api/conversations")
         .then((response) => response.json())
         .then((data: { conversations: Conversation[] }) => {
-          setConversations(data.conversations);
+          if (revision === conversationListRevision.current) setConversations(data.conversations);
           return data.conversations;
         })
-        .catch(() => [] as Conversation[]),
+        .catch(() => [] as Conversation[]);
+    },
     [],
   );
   useEffect(() => {
@@ -610,12 +619,15 @@ export default function Home() {
   }, [saveBotModel]);
 
   const detachView = useCallback(() => {
+    // Invalidate in-flight snapshots and stream callbacks before clearing the
+    // presentation. Detaching the view does not stop a durable background run.
     navigationRef.current += 1;
     routingRequest.current?.abort(); routingRequest.current = null; setRoutingChecking(false); setRoutingOffer(null);
     abortRef.current?.abort(); abortRef.current = null; streamingRef.current = false;
-    setRunning(false); setStopping(false); setRunId(null); setContextInfo(null);
-    setOpenedConversation(null);
+    setRunning(false); setStopping(false); setRunId(null); setContextInfo(null); setElapsed(0);
+    setOpenedConversation(null); setConversationLoading(false);
     setUploadError(null); setPlan([]); setContract(null); setTurns([]); setReviewTarget(null);
+    setReviewNotice(""); closedPreviewRun.current = null; reviewOpener.current = null;
     return navigationRef.current;
   }, []);
 
@@ -641,7 +653,11 @@ export default function Home() {
       const active = data.runs?.find(run => run.status === "running");
       setRunId(active?.id ?? null);
       setRunning(Boolean(active));
-      if (active && data.codePreview) showAutomaticReview(previewTarget(data.codePreview));
+      if (active && data.codePreview?.runId === active.id) showAutomaticReview(previewTarget(data.codePreview));
+      else if (!active && data.runs?.length) {
+        const target = artifactFromRun(data.runs.at(-1)!);
+        if (target) showAutomaticReview(target);
+      }
       setUploadError(null);
       pinnedRef.current = true;
       } catch (error) { if (navigation === navigationRef.current) setUploadError((error as Error).message); }
@@ -653,13 +669,8 @@ export default function Home() {
   const newConversation = useCallback(() => {
     if (!canLeaveEditor()) return;
     setAgentSettingsOpen(false);
-    detachView(); setConversationLoading(false);
+    detachView();
     setActiveId(null);
-    setTurns([]);
-    setUploadError(null);
-    setPlan([]);
-    setContract(null);
-    setContextInfo(null);
     inputRef.current?.focus();
   }, [detachView, canLeaveEditor]);
   const selectBot = (id: string) => {
@@ -680,17 +691,28 @@ export default function Home() {
     async (id: string) => {
       if (running) return;
       if (!canLeaveEditor()) return;
-      const response = await fetch(`/api/conversations/${id}`, { method: "DELETE" });
-      if (!response.ok) { setUploadError("Could not delete this chat. Try again."); return; }
-      setComposers(current => { const next = { ...current }; delete next[id]; return next; });
-      if (activeId === id) {
-        setReviewTarget(null);
-        setActiveId(null);
-        setTurns([]);
+      const navigation = navigationRef.current;
+      try {
+        const response = await fetch(`/api/conversations/${id}`, { method: "DELETE" });
+        if (!response.ok) throw new Error("Could not delete this chat. Try again.");
+        conversationListRevision.current += 1;
+        setConversations(current => current.filter(item => item.id !== id));
+        setComposers(current => { const next = { ...current }; delete next[id]; return next; });
+        for (const botId of Object.keys(lastBotChats.current)) {
+          if (lastBotChats.current[botId] === id) delete lastBotChats.current[botId];
+        }
+        // The user can navigate while DELETE is pending. Clear only the view
+        // that is actually showing the deleted chat when the response arrives.
+        if (activeIdRef.current === id) {
+          detachView(); setActiveId(null);
+          inputRef.current?.focus();
+        }
+        void loadConversations();
+      } catch (error) {
+        if (navigation === navigationRef.current) setUploadError((error as Error).message);
       }
-      void loadConversations();
     },
-    [activeId, loadConversations, running],
+    [canLeaveEditor, detachView, loadConversations, running],
   );
 
   const commitRename = useCallback(
@@ -793,6 +815,7 @@ export default function Home() {
       conversationId = created.id;
       setActiveId(created.id);
       setOpenedConversation(created);
+      conversationListRevision.current += 1;
       setConversations((current) => [created, ...current]);
     }
 
@@ -960,6 +983,12 @@ export default function Home() {
           if (!rejectedBeforeRun) setTurns(toTurns(snapshot.messages, snapshot.runs));
           const active = snapshot.runs.find((run: AgentRun) => run.status === "running");
           setRunning(Boolean(active)); setRunId(active?.id ?? null);
+          if (!rejectedBeforeRun) {
+            const latest = snapshot.runs.at(-1);
+            const target = active && snapshot.codePreview?.runId === active.id ? previewTarget(snapshot.codePreview)
+              : !active && latest ? artifactFromRun(latest) : null;
+            if (target) showAutomaticReview(target);
+          }
         }
       } catch { /* Last rendered data is still available. */ }
     }
@@ -972,13 +1001,16 @@ export default function Home() {
 
   const stop = useCallback(async () => {
     if (!runId || stopping || delegation) return;
+    const navigation = navigationRef.current;
     setStopping(true);
     try {
       const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/stop`, { method: "POST" });
       if (!response.ok) { const data = await response.json(); throw new Error(data.error || "Could not stop this run. Try again."); }
     } catch (error) {
-      setUploadError((error as Error).message);
-      setStopping(false);
+      if (navigation === navigationRef.current) {
+        setUploadError((error as Error).message);
+        setStopping(false);
+      }
     }
   }, [runId, stopping, delegation]);
 
@@ -998,8 +1030,8 @@ export default function Home() {
         setTurns(toTurns(data.messages, data.runs));
         setPlan(data.plan);
         setContract(data.contract);
-        if (data.codePreview) showAutomaticReview(previewTarget(data.codePreview));
         const active = data.runs.find(run => run.status === "running");
+        if (data.codePreview && data.codePreview.runId === (active ?? data.runs.at(-1))?.id) showAutomaticReview(previewTarget(data.codePreview));
         if (!active) {
           setRunning(false); setStopping(false); setRunId(null);
           const completed = data.runs.find(run => run.id === runId);

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { bots } from "@/lib/bots";
 import { db } from "@/lib/db";
 import { sameOriginJson } from "@/lib/http";
+import { googleResponseError } from "@/lib/googleWorkspaceErrors";
 import {
   cancelGoogleAuthorization, disconnectGoogleAccount, getGoogleAccount, getGoogleWorkspaceSummary, googleApiRequest,
   saveGoogleOAuthClient, startGoogleAuthorization, updateGoogleAccountAccess,
@@ -87,8 +88,9 @@ export async function POST(request: Request) {
       const testResults = await Promise.all(account.enabledServices.map(async service => {
         try {
           const response = await googleApiRequest(account.id, checks[service], { signal: request.signal });
+          if (!response.ok) return { service, connected: false, error: await googleResponseError(service, response) };
           await response.body?.cancel();
-          return { service, connected: response.ok, ...(!response.ok ? { error: `Check failed (HTTP ${response.status}). Check the enabled Google API and account permissions.` } : {}) };
+          return { service, connected: true };
         } catch { return { service, connected: false, error: "Check failed. Check your connection and reconnect if needed." }; }
       }));
       return Response.json({ ...summary(), testResults }, { headers });

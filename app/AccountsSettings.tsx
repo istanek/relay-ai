@@ -14,6 +14,7 @@ const serviceChoices: { id: GoogleService; label: string; description: string }[
 ];
 const initialAccess = (): AccessDraft => ({ enabledServices: ["gmail", "drive", "calendar"], grants: [] });
 const pending = (data: AccountsData | null) => ["pending", "exchanging"].includes(data?.authorization?.status || "");
+const accountAccess = (account: GoogleAccount, bots: BotIdentity[]): AccessDraft => ({ enabledServices: account.enabledServices, grants: account.grants.filter(grant => grant.services.length && bots.some(bot => bot.id === grant.botId)) });
 type Action = (body: Record<string, unknown>, notice?: string) => Promise<ActionResult | null>;
 
 function AccessFields({ value, onChange, bots, id }: { value: AccessDraft; onChange: (value: AccessDraft) => void; bots: BotIdentity[]; id: string }) {
@@ -27,13 +28,14 @@ function AccessFields({ value, onChange, bots, id }: { value: AccessDraft; onCha
     onChange({ ...value, grants: [...value.grants.filter(grant => grant.botId !== botId), ...(services.length ? [{ botId, services }] : [])] });
   }
   return <>
+    <div><strong className="sp-account-field-title">Account services</strong><p className="sp-modal-note">Enable services for this account, then choose which bots may use them below.</p></div>
     <div className="sp-account-services" role="group" aria-label="Google services">{serviceChoices.map(service => <label key={service.id}>
       <input type="checkbox" checked={value.enabledServices.includes(service.id)} onChange={event => toggleService(service.id, event.target.checked)} />
       <span><strong>{service.label}</strong><small>{service.description}</small></span>
     </label>)}</div>
     <details className="sp-account-bots" open>
       <summary>Bot access <span>{value.grants.length ? `${value.grants.length} selected` : "No bots selected"}</span></summary>
-      <p className="sp-modal-note">Choose which services each bot may use. Bots without access cannot query this account.</p>
+      <p className="sp-modal-note">Choose services for each bot. Account services alone do not give bots access.</p>
       <div className="sp-account-grants"><table><caption className="sp-account-sr-only">Google service access for each bot</caption><thead><tr><th scope="col">Bot</th>{serviceChoices.map(service => <th scope="col" key={service.id}>{service.label}</th>)}</tr></thead>
         <tbody>{bots.map(bot => <tr key={bot.id}><th scope="row"><span aria-hidden="true">{bot.avatar} </span>{bot.name}</th>{serviceChoices.map(service => <td key={service.id}><input id={`${id}-${bot.id}-${service.id}`} type="checkbox" aria-label={`${bot.name}: ${service.label}`} disabled={!value.enabledServices.includes(service.id)} checked={value.grants.some(grant => grant.botId === bot.id && grant.services.includes(service.id))} onChange={event => toggleGrant(bot.id, service.id, event.target.checked)} /></td>)}</tr>)}</tbody>
       </table></div>
@@ -45,18 +47,33 @@ function AccountCard({ account, bots, busy, signingIn, canConnect, action, conne
   account: GoogleAccount; bots: BotIdentity[]; busy: boolean; signingIn: boolean; canConnect: boolean; action: Action;
   connect: (access: AccessDraft, accountId?: string) => Promise<void>;
 }) {
-  const [access, setAccess] = useState<AccessDraft>({ enabledServices: account.enabledServices, grants: account.grants.filter(grant => bots.some(bot => bot.id === grant.botId)) });
+  const savedAccess = accountAccess(account, bots), savedKey = JSON.stringify(savedAccess);
+  const [access, setAccess] = useState<AccessDraft>(savedAccess);
+  const previousSaved = useRef(savedKey);
+  useEffect(() => {
+    const previous = previousSaved.current;
+    previousSaved.current = savedKey;
+    // Token/status refreshes must not discard the user's unsaved selections.
+    // A pristine form still follows refreshed persisted account settings.
+    setAccess(current => JSON.stringify(current) === previous ? JSON.parse(savedKey) as AccessDraft : current);
+  }, [savedKey]);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const needsConsent = access.enabledServices.some(service => GOOGLE_SERVICE_SCOPES[service].some(scope => !account.grantedScopes.includes(scope)));
-  const changed = JSON.stringify(access) !== JSON.stringify({ enabledServices: account.enabledServices, grants: account.grants });
+  const changed = JSON.stringify(access) !== savedKey;
   return <article className="sp-integration-card sp-account-card" aria-label={`Google account ${account.email}`}>
     <header><div><strong>{account.email}</strong><small>Google Workspace</small></div><span className={`sp-account-status${account.status === "needs_reauth" ? " needs-attention" : ""}`}>{account.status === "connected" ? "Connected" : "Reconnect needed"}</span></header>
+    {!savedAccess.grants.length && <p className="sp-account-access-notice" role="status"><strong>No bot can use this account yet.</strong> Select services for at least one bot under Bot access, then click Save access.</p>}
     <fieldset className="sp-account-editor" disabled={busy || signingIn}>
       <AccessFields value={access} onChange={setAccess} bots={bots} id={account.id} />
+      {changed && <p className="sp-modal-note" role="status">Unsaved access changes. {needsConsent ? "Reconnect to approve the additional services." : "Click Save access to apply them."}</p>}
       {needsConsent && <p className="sp-modal-note">Reconnect to allow the additional services selected above.</p>}
       {account.status === "needs_reauth" && <p className="sp-modal-warn">Google access has expired or was revoked. Reconnect this account to continue.</p>}
       <div className="sp-integration-actions">
-        <button type="button" disabled={!changed || needsConsent} onClick={() => void action({ action: "update-access", id: account.id, ...access, calendarIds: account.calendarIds }, "Account access saved.")}>Save access</button>
+        <button type="button" disabled={!changed || needsConsent} onClick={async () => {
+          const result = await action({ action: "update-access", id: account.id, ...access, calendarIds: account.calendarIds }, "Account access saved.");
+          const saved = result?.accounts.find(item => item.id === account.id);
+          if (saved) setAccess(accountAccess(saved, bots));
+        }}>Save access</button>
         <button type="button" disabled={!canConnect || !access.enabledServices.length} onClick={() => void connect(access, account.id)}>Reconnect</button>
         <button type="button" disabled={!canConnect || !account.enabledServices.length || account.status !== "connected"} onClick={() => void action({ action: "test-connection", id: account.id })}>Test connection</button>
       </div>
@@ -155,10 +172,11 @@ export default function AccountsSettings() {
       {signingIn && <div className="sp-account-authorization" role="status"><strong>{data.authorization?.status === "exchanging" ? "Finishing Google sign-in…" : "Complete sign-in in your browser"}</strong><p className="sp-modal-note">Keep Spark open while you choose your account and approve the selected services.</p><div className="sp-integration-actions">{authorizationUrl && <a href={authorizationUrl} target="_blank" rel="noreferrer">Open Google sign-in</a>}<button type="button" disabled={busy} onClick={() => void action({ action: "cancel-authorization" }, "Google sign-in cancelled.")}>Cancel sign-in</button></div></div>}
       {data.authorization?.status === "error" && <p role="alert" className="sp-modal-warn">{data.authorization.error || "Google sign-in failed. Please try again."}</p>}
       {data.authorization?.status === "expired" && <p className="sp-modal-warn">Google sign-in expired. Start again to connect your account.</p>}
-      {data.accounts.map(account => <AccountCard key={`${account.id}-${account.updatedAt}`} account={account} bots={data.bots} busy={busy} signingIn={signingIn} canConnect={canConnect} action={action} connect={connect} />)}
+      {data.accounts.map(account => <AccountCard key={account.id} account={account} bots={data.bots} busy={busy} signingIn={signingIn} canConnect={canConnect} action={action} connect={connect} />)}
       {!data.accounts.length && !signingIn && <div className="sp-account-empty"><strong>No Google account connected</strong><p className="sp-modal-note">{configured ? "Choose services and bot access below, then sign in with Google." : "Save your Google connection setup above to get started."}</p></div>}
       {!data.accounts.length && !signingIn && <fieldset className="sp-account-editor sp-account-connect" disabled={busy || !canConnect}>
         <AccessFields value={access} onChange={setAccess} bots={data.bots} id="new-google" />
+        {!access.grants.length && <p className="sp-account-access-notice">No bots selected. You can connect now, but no bot will be able to use this account until you select and save its access.</p>}
         <div className="sp-integration-actions"><button type="button" disabled={!access.enabledServices.length} onClick={() => void connect(access)}>Connect Google Workspace</button></div>
       </fieldset>}
     </>}

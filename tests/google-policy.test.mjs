@@ -16,7 +16,7 @@ import { beginRun } from "../lib/runs.ts";
 import { asWorker } from "../lib/workerPolicy.ts";
 import { writeGoogleCredential } from "../lib/googleCredentialStore.ts";
 import { GOOGLE_SERVICE_SCOPES } from "../lib/googleWorkspaceTypes.ts";
-import { withGoogleRun, googleAccountsForBot, assertGoogleToolAccess, assertGoogleConversationAccess,
+import { withGoogleRun, googleAccountsForBot, googleAccountInstructions, assertGoogleToolAccess, assertGoogleConversationAccess,
   recordGoogleSource, hasGoogleSources, setGoogleActiveBot, bindGoogleWorkerConversation,
   inheritGoogleSources, pinGoogleTaskAccounts, bindGoogleTaskConversation } from "../lib/googleWorkspacePolicy.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
@@ -72,6 +72,22 @@ test("Google run contexts remain isolated across concurrent bots", async () => {
   })));
   assert.deepEqual(found, [["gmail", "calendar"], ["drive"]]);
   assert.deepEqual(googleAccountsForBot(), []);
+});
+
+test("a connected account without bot grants gives actionable guidance without exposing the account", () => {
+  const { account, conversation, save } = setup();
+  account.grants = []; save();
+  withGoogleRun(conversation.id, "spark", () => {
+    const instructions = googleAccountInstructions();
+    assert.match(instructions, /Bot access/);
+    assert.match(instructions, /Save access/);
+    assert.match(instructions, /built-in/i);
+    assert.match(instructions, /MCP/);
+    assert.ok(!instructions.includes(account.email));
+    assert.ok(!instructions.includes(account.id));
+    assert.equal(availableTools().some(tool => tool.function.name === "gmail_search"), false);
+    assert.throws(() => assertGoogleToolAccess(account.id, "gmail", conversation.id), /does not have access/);
+  });
 });
 
 test("successful reads record provenance and revocation blocks context before a model request", async () => {

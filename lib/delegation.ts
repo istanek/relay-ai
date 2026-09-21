@@ -73,7 +73,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       const conversation = createConversation(`Worker: ${task.title}`, target.id);
       bindGoogleWorkerConversation(conversation.id);
       inheritGoogleSources(context.conversationId, conversation.id, target.id);
-      const entry = beginRun(conversation.id, parent.workspace, endpoint.id, (task.bot_id ? target.model : "") || context.model || parent.model, 300);
+      const entry = beginRun(conversation.id, parent.workspace, endpoint.id, (task.bot_id ? target.model : "") || context.model || parent.model, 300, { parentRunId: parent.id });
       entries.push({ entry, task });
       db().prepare("INSERT INTO delegated_runs VALUES (?, ?, ?)").run(entry.run.id, parent.id, task.title);
       const message = addMessage(conversation.id, "user", task.prompt, { runId: entry.run.id });
