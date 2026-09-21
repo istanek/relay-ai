@@ -12,8 +12,8 @@ runtime; Node.js is not required to launch it. Choose x64 for Intel/AMD PCs or A
 for Windows on ARM. macOS builds target Apple Silicon and Intel separately and must
 be produced on a Mac or a macOS CI runner.
 
-Version **1.0.1**: [release notes](docs/RELEASE-1.0.1.md) and
-[GitLab downloads](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.0.1).
+Version **1.0.2**: [release notes](docs/RELEASE-1.0.2.md) and
+[GitLab downloads](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.0.2).
 
 Open **Settings → Connections** to configure your own model service and credentials.
 Choose a working folder at the bottom of the sidebar. New installations use
@@ -37,6 +37,37 @@ stored server-side and never returned in settings responses or sent to the chat 
 
 For environment configuration use `SEARCH_PROVIDER=ollama` and
 `SEARCH_OLLAMA_KEY=...`. See the [Ollama web search API documentation](https://docs.ollama.com/capabilities/web-search).
+
+### Google Workspace
+
+**Settings > Accounts and MCP** combines Google account setup and existing MCP
+servers. Connect a Google account using your own Desktop OAuth client, choose
+Gmail, Drive and Calendar, then grant access to specific bots. The desktop app
+opens Google sign-in in your browser and encrypts credentials using OS storage.
+
+Agents can search Gmail, read threads, search Drive, read Google Docs/plain text,
+and read calendar events. They can prepare reply text in chat; sending, mailbox
+drafts and Google document edits are not included yet. Account-derived chats use
+the selected bot's model and retain their sources in local history. See the
+[Google Workspace setup and behavior guide](docs/GOOGLE-WORKSPACE.md).
+
+Available from **1.0.2**. Update an older installed app to use these controls;
+pulling source alone does not update its executable.
+
+### Desktop improvements in 1.0.2
+
+Local template-based models receive correctly ordered system instructions,
+including a fix for Qwen's "System message must be at the beginning" rejection.
+Downloaded run records retain the provider's terminal error. Clipboard images
+can be pasted as attachments; prose blocks keep Copy without code-review controls.
+Bot settings keep Save visible in smaller windows, working/completed indicators
+reflect the latest task, and selected text remains readable in both themes.
+
+Each bot has separate memory notes, an automatic-learning switch and a task
+journal. Optional Obsidian backups retain bot-specific history. Google-derived
+conversations keep source permissions and use metadata-only journals; their
+content is excluded from automatic memory and history backups. See the
+[release notes](docs/RELEASE-1.0.2.md) for the X search and packaging changes.
 
 ### Local models
 
@@ -64,7 +95,7 @@ where supported, context-cache memory are included. Oversized variants are marke
 download-anyway choice. Unknown hardware/metadata remains unverified. This is a
 memory estimate, not a speed benchmark; see [checks and limits](docs/MODEL-COMPATIBILITY.md).
 
-## Bot workspaces and cron (next release)
+## Bot workspaces and cron
 
 Select a bot in the row above the chat. The sidebar shows that bot's conversations;
 its schedules appear directly below the bot row. **Bot settings** configures its
@@ -75,8 +106,9 @@ model, without changing other bots. Existing chats belong to Spark.
 Bots can hand a conversation to an allowed teammate, with a visible transfer and
 an avatar on every reply. They can also request parallel research/reviews from
 named teammates and arbitrate their returned evidence. Teammates use their own
-configured models; defaults inherit the current model. Workspace, memory and tool
-approvals remain shared. See [autonomy and bot behavior](docs/AUTONOMY.md).
+configured models; defaults inherit the current model. Workspace, the SOUL/USER
+profile and tool approvals remain shared. Memory notes, learning preferences and
+journals belong to individual bots. See [autonomy and bot behavior](docs/AUTONOMY.md).
 
 Click **+ Task**, create a task, and choose **Cron (calendar schedule)** for a
 five-field expression such as `0 9 * * 1-5` (weekdays at 09:00). Choose its time
@@ -156,8 +188,8 @@ dependencies, runs checks, builds both Mac variants and opens the output folder.
 ## Scope
 
 - Scheduled tasks require the app/server running and an awake computer.
-- Workers share the selected model/workspace, can only read/search, and return
-  findings to the main agent, which performs authorized changes.
+- Workers use the selected teammate's model and share the workspace, can only
+  read/search, and return findings to the main agent, which performs authorized changes.
 - File tools enforce workspace paths. Shell commands run as the current user;
   they are not an OS sandbox. Choose the approval mode appropriate to the task.
 - Provider usage, including workers, can incur charges. No paid service access,
@@ -166,3 +198,6 @@ dependencies, runs checks, builds both Mac variants and opens the output folder.
 See [autonomy behavior and limits](docs/AUTONOMY.md) and
 [research provenance](docs/RESEARCH-NOTES.md). This repository is currently
 `UNLICENSED`; no public redistribution license is granted.
+
+The [original Google Workspace proposal](docs/GOOGLE-WORKSPACE-PROPOSAL.md)
+records the broader design and later phases beyond the first implementation.

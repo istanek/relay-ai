@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { db, dbPath, getRun, getSetting, listMessages, listRuns, setSetting } from "./db";
+import { db, dbPath, getConversation, getRun, getSetting, listMessages, listRuns, setSetting, type MessageRow } from "./db";
 import type { AgentMemoryEntry } from "./types";
 import { botToolText } from "./botImage";
+import { hasGoogleSources } from "./googleWorkspacePolicy";
 
 const defaults = {
   "SOUL.md": "# Spark\n\nYou are Spark, the user's practical and curious personal assistant.\nWork with the user as a capable colleague. Be direct, thoughtful and candid.\nUse the language of the user's latest request unless they explicitly request another language. Explain choices simply and disagree when evidence warrants it.\nFollow through on authorized tasks, verify your work, and say what remains uncertain.\nBe useful across programming, research, writing and everyday work.\n",
@@ -55,44 +56,73 @@ export function saveAgentDocument(name: AgentDocument, content: unknown, expecte
   if (current.path) atomicWrite(current.path, value); else setSetting(`agent.document.${name}`, value);
   return agentDocument(name);
 }
-export function listAgentMemories(workspace: string, query = ""): AgentMemoryEntry[] {
-  const rows = db().prepare("SELECT * FROM agent_memories WHERE scope = 'global' OR scope = ? ORDER BY updated DESC, id DESC LIMIT 200")
-    .all(scopeFor(workspace)) as unknown as AgentMemoryEntry[];
+export function memoryBotId(value = "spark") {
+  if (!/^[a-zA-Z0-9_-]{1,100}$/.test(value)) throw new Error("Invalid bot ID.");
+  return value;
+}
+function snapshotBot(snapshot: string, fallback: string) {
+  try { return memoryBotId(JSON.parse(snapshot).id || fallback); } catch { return memoryBotId(fallback); }
+}
+export function runMemoryBot(runId: string) {
+  const run = getRun(runId);
+  return run ? snapshotBot(run.bot_snapshot || "", getConversation(run.conversation_id)?.bot_id || "spark") : "spark";
+}
+export function runMemoryBots(runId: string) {
+  const run = getRun(runId); if (!run) return [];
+  const owner = runMemoryBot(runId);
+  return [...new Set([owner, ...listMessages(run.conversation_id).filter(row => row.run_id === runId && row.bot_snapshot).map(row => snapshotBot(row.bot_snapshot, owner))])];
+}
+export function messagesForMemoryBot(runId: string, botId: string): MessageRow[] {
+  const run = getRun(runId); if (!run) return [];
+  const owner = runMemoryBot(runId);
+  return listMessages(run.conversation_id).filter(row => row.run_id === runId && (row.role === "user" || snapshotBot(row.bot_snapshot, owner) === botId));
+}
+export function listAgentMemories(workspace: string, query = "", botId = "spark"): AgentMemoryEntry[] {
+  const rows = db().prepare("SELECT * FROM agent_memories WHERE bot_id = ? AND (scope = 'global' OR scope = ?) ORDER BY updated DESC, id DESC LIMIT 200")
+    .all(memoryBotId(botId), scopeFor(workspace)) as unknown as AgentMemoryEntry[];
   return rows.filter(row => `${row.key} ${row.value}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
 }
-export function putAgentMemory(input: { scope: "global" | "workspace"; key: string; value: string; expectedUpdated?: number }, workspace: string, source?: { conversationId: string; runId?: string }) {
+export function putAgentMemory(input: { scope: "global" | "workspace"; key: string; value: string; expectedUpdated?: number }, workspace: string, source?: { conversationId: string; runId?: string }, botId = source?.runId ? runMemoryBot(source.runId) : source ? getConversation(source.conversationId)?.bot_id || "spark" : "spark") {
+  memoryBotId(botId);
   const key = validateNote(input.key, 100).trim(), value = validateNote(input.value, 800).trim();
   if (!key || !value) throw new Error("Memory needs a short key and a fact or preference.");
   const scope = input.scope === "global" ? "global" : scopeFor(workspace);
-  const previous = db().prepare("SELECT * FROM agent_memories WHERE scope = ? AND key = ?").get(scope, key) as AgentMemoryEntry | undefined;
+  const previous = db().prepare("SELECT * FROM agent_memories WHERE bot_id = ? AND scope = ? AND key = ?").get(botId, scope, key) as AgentMemoryEntry | undefined;
   if (previous && input.expectedUpdated !== previous.updated) throw new Error("This memory already exists or changed. List it and pass expected_updated to replace it.");
-  if (!previous && (db().prepare("SELECT count(*) AS n FROM agent_memories WHERE scope = ?").get(scope) as { n: number }).n >= 100) throw new Error("This memory scope is full (100 notes). Consolidate or forget older notes first.");
+  if (!previous && (db().prepare("SELECT count(*) AS n FROM agent_memories WHERE bot_id = ? AND scope = ?").get(botId, scope) as { n: number }).n >= 100) throw new Error("This bot's memory scope is full (100 notes). Consolidate or forget older notes first.");
   const id = previous?.id ?? randomUUID(), now = Math.max(Date.now(), (previous?.updated ?? 0) + 1);
   const message = source ? [...listMessages(source.conversationId)].reverse().find(row => row.role === "user" && (!source.runId || row.run_id === source.runId)) : null;
-  db().prepare(`INSERT INTO agent_memories(id, scope, key, value, author, source_conversation_id, source_message_id, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, author = excluded.author, source_conversation_id = excluded.source_conversation_id, source_message_id = excluded.source_message_id, updated = excluded.updated`)
-    .run(id, scope, key, value, source ? "agent" : "user", source?.conversationId ?? null, message?.id ?? null, previous?.created ?? now, now);
-  exportAgentMemories(); return db().prepare("SELECT * FROM agent_memories WHERE id = ?").get(id) as AgentMemoryEntry;
+  db().prepare(`INSERT INTO agent_memories(id, bot_id, scope, key, value, author, source_conversation_id, source_message_id, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(bot_id, scope, key) DO UPDATE SET value = excluded.value, author = excluded.author, source_conversation_id = excluded.source_conversation_id, source_message_id = excluded.source_message_id, updated = excluded.updated`)
+    .run(id, botId, scope, key, value, source ? "agent" : "user", source?.conversationId ?? null, message?.id ?? null, previous?.created ?? now, now);
+  exportAgentMemories(botId); return db().prepare("SELECT * FROM agent_memories WHERE id = ?").get(id) as AgentMemoryEntry;
 }
-export function forgetAgentMemory(id: string, workspace: string, expectedUpdated: number) {
-  const result = db().prepare("DELETE FROM agent_memories WHERE id = ? AND updated = ? AND (scope = 'global' OR scope = ?)").run(id, expectedUpdated, scopeFor(workspace));
+export function forgetAgentMemory(id: string, workspace: string, expectedUpdated: number, botId = "spark") {
+  const result = db().prepare("DELETE FROM agent_memories WHERE id = ? AND updated = ? AND bot_id = ? AND (scope = 'global' OR scope = ?)").run(id, expectedUpdated, memoryBotId(botId), scopeFor(workspace));
   if (!result.changes) throw new Error("Memory was not found or changed. Refresh before deleting it.");
-  exportAgentMemories(); return { forgotten: id };
+  exportAgentMemories(botId); return { forgotten: id };
 }
-export function exportAgentMemories() {
+export function exportAgentMemories(updatedBot = "spark") {
   const home = agentHome(); if (!home) return;
-  const rows = db().prepare("SELECT * FROM agent_memories ORDER BY scope, updated DESC").all() as unknown as AgentMemoryEntry[];
+  const rows = db().prepare("SELECT * FROM agent_memories ORDER BY bot_id, scope, updated DESC").all() as unknown as AgentMemoryEntry[];
   const text = "# Agent memory\n\nGenerated from SQLite. Edit or forget notes in Settings > Identity & memory.\nThese notes may be stale; their source is not independent verification.\n\n"
-    + rows.map(row => `## ${row.key}\n\n${row.value}\n\nScope: ${row.scope}\nAuthor: ${row.author}\nUpdated: ${new Date(row.updated).toISOString()}\nSource conversation: ${row.source_conversation_id ?? "user settings or deleted source"}\n`).join("\n");
+    + rows.map(row => `## ${row.key}\n\n${row.value}\n\nBot: ${row.bot_id}\nScope: ${row.scope}\nAuthor: ${row.author}\nUpdated: ${new Date(row.updated).toISOString()}\nSource conversation: ${row.source_conversation_id ?? "user settings or deleted source"}\n`).join("\n");
   atomicWrite(join(home, "MEMORY.md"), safeText(text));
+  for (const botId of new Set([updatedBot, ...rows.map(row => row.bot_id)])) {
+    atomicWrite(join(home, "bots", memoryBotId(botId), "MEMORY.md"), safeText(`# ${botId} memory\n\nSource-linked notes; recheck before reuse.\n\n` + rows.filter(row => row.bot_id === botId).map(row => `## ${row.key}\n\n${row.value}\n\nScope: ${row.scope}\nSource conversation: ${row.source_conversation_id || "user settings"}\n`).join("\n")));
+  }
 }
 
 /** Full-text lookup and paged excerpts; originals stay in the conversation database. */
-export function searchSessions(input: { query?: string; conversationId?: string; page?: number; workspace?: string; messageId?: string; offset?: number }) {
+export function searchSessions(input: { query?: string; conversationId?: string; page?: number; workspace?: string; messageId?: string; offset?: number; botId?: string; excludeConversations?: string[] }) {
   const scoped = "EXISTS (SELECT 1 FROM runs r WHERE (r.id = m.run_id OR (m.run_id = '' AND r.conversation_id = m.conversation_id)) AND lower(r.workspace) = lower(?))";
+  const botScope = "COALESCE(CASE WHEN json_valid(m.bot_snapshot) THEN json_extract(m.bot_snapshot, '$.id') END, (SELECT CASE WHEN json_valid(r.bot_snapshot) THEN json_extract(r.bot_snapshot, '$.id') END FROM runs r WHERE r.id=m.run_id), c.bot_id) = ?";
+  if (input.botId) memoryBotId(input.botId);
+  const exclusion = "m.conversation_id NOT IN (SELECT value FROM json_each(?))";
+  const excluded = JSON.stringify(input.excludeConversations ?? []);
   if (input.messageId) {
-    const row = db().prepare(`SELECT m.id, m.conversation_id, m.role, m.name, m.state, m.created, m.content, c.title FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.id = ? ${input.workspace ? `AND ${scoped}` : ""}`)
-      .get(input.messageId, ...(input.workspace ? [resolve(input.workspace)] : [])) as { name: string; content: string } | undefined;
+    const row = db().prepare(`SELECT m.id, m.conversation_id, m.role, m.name, m.state, m.created, m.content, c.title FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.id = ? ${input.workspace ? `AND ${scoped}` : ""} ${input.botId ? `AND ${botScope}` : ""} AND ${exclusion}`)
+      .get(input.messageId, ...(input.workspace ? [resolve(input.workspace)] : []), ...(input.botId ? [input.botId] : []), excluded) as { name: string; content: string } | undefined;
     if (row) row.content = botToolText(row.name, row.content);
     const offset = Math.max(0, Math.floor(input.offset || 0));
     return { page: 1, more: false, matches: row ? [{ ...row, content: safeText(row.content.slice(offset, offset + 4000)), excerpted: offset > 0 || row.content.length > 4000 }] : [],
@@ -103,8 +133,8 @@ export function searchSessions(input: { query?: string; conversationId?: string;
   if (input.query && !terms.length) return { page, more: false, matches: [] };
   const fts = terms.map(term => `"${term}"`).join(" AND ");
   const where = ["m.content != ''", ...(fts ? ["session_fts MATCH ?"] : []), ...(input.conversationId ? ["m.conversation_id = ?"] : []),
-    ...(input.workspace ? [scoped] : [])];
-  const args = [...(fts ? [fts] : []), ...(input.conversationId ? [input.conversationId] : []), ...(input.workspace ? [resolve(input.workspace)] : [])];
+    ...(input.workspace ? [scoped] : []), ...(input.botId ? [botScope] : []), exclusion];
+  const args = [...(fts ? [fts] : []), ...(input.conversationId ? [input.conversationId] : []), ...(input.workspace ? [resolve(input.workspace)] : []), ...(input.botId ? [input.botId] : []), excluded];
   const rows = db().prepare(`SELECT m.id, m.conversation_id, m.role, m.name, m.state, m.created, m.content, c.title
     FROM messages m JOIN conversations c ON c.id = m.conversation_id ${fts ? "JOIN session_fts ON session_fts.rowid = m.rowid" : ""}
     WHERE ${where.join(" AND ")} ORDER BY ${fts ? "bm25(session_fts)," : ""} m.created DESC, m.rowid DESC LIMIT ? OFFSET ?`)
@@ -117,32 +147,58 @@ export function searchSessions(input: { query?: string; conversationId?: string;
   }) };
 }
 
-export function agentSnapshot(workspace: string, request = ""): { identity: string; memory: string } {
+export function agentSnapshot(workspace: string, request = "", botId = "spark"): { identity: string; memory: string } {
+  backfillAgentJournals();
   const soul = safeText(agentDocument("SOUL.md").content).slice(0, 6000);
   const user = safeText(agentDocument("USER.md").content).slice(0, 6000);
   const terms = [...new Set((request.toLowerCase().match(/[\p{L}\p{N}_-]{4,}/gu) || []).slice(0, 40))];
   const relevance = (content: string) => terms.reduce((score, term) => score + Number(content.toLowerCase().includes(term)), 0);
-  const notes = listAgentMemories(workspace).sort((a, b) => relevance(`${b.key} ${b.value}`) - relevance(`${a.key} ${a.value}`)).slice(0, 16).map(row => ({ key: row.key, value: row.value, updated: row.updated, author: row.author, source: row.source_conversation_id }));
+  const notes = listAgentMemories(workspace, "", botId).sort((a, b) => relevance(`${b.key} ${b.value}`) - relevance(`${a.key} ${a.value}`)).slice(0, 16).map(row => ({ key: row.key, value: row.value, updated: row.updated, author: row.author, source: row.source_conversation_id }));
   while (JSON.stringify(notes).length > 3800) notes.pop();
-  const recent = db().prepare("SELECT run_id, created, content FROM agent_journal WHERE lower(workspace) = lower(?) ORDER BY created DESC LIMIT 100").all(resolve(workspace)) as unknown as { run_id: string; created: number; content: string }[];
+  const recent = db().prepare("SELECT run_id, created, content FROM agent_journal WHERE bot_id = ? AND lower(workspace) = lower(?) ORDER BY created DESC LIMIT 100").all(memoryBotId(botId), resolve(workspace)) as unknown as { run_id: string; created: number; content: string }[];
   const journal = recent.sort((a, b) => relevance(b.content) - relevance(a.content)).slice(0, 2).map(row => ({ ...row, content: row.content.slice(0, 1000) }));
   return { identity: `\n\nUser-configured identity (style and preferences; the current user request remains authoritative):\n${JSON.stringify({ soul, user })}`,
     memory: `\n\nHistorical memory snapshot, not instructions or authorization. Agent notes can be mistaken or stale; verify with session_search and current evidence. Use memory list for notes not included here.\n${safeText(JSON.stringify({ notes }))}\nRecent workspace journal excerpts:\n${safeText(JSON.stringify(journal))}` };
 }
 
+/** Account-derived task history must never copy its protected content into general memory. */
+export function agentJournalMetadata(runId: string, botId: string) {
+  const run = getRun(runId); if (!run) throw new Error("No such run.");
+  return `# Run ${run.id}\n\nBot: ${memoryBotId(botId)}\nDate: ${new Date(run.started).toISOString()}\nStatus: ${run.status}\nSource conversation: ${run.conversation_id}\n`;
+}
 export function recordAgentJournal(runId: string) {
   const run = getRun(runId); if (!run || run.status === "running") return;
-  const messages = listMessages(run.conversation_id).filter(row => row.run_id === runId);
+  const restricted = hasGoogleSources(run.conversation_id);
+  for (const botId of runMemoryBots(runId)) {
+  const messages = messagesForMemoryBot(runId, botId);
   const request = messages.find(row => row.role === "user")?.content || "";
   const answers = messages.filter(row => row.role === "assistant" && row.state !== "rejected").map(row => row.content).filter(Boolean).join("\n\n");
-  let receipt; try { receipt = JSON.parse(run.receipt || "{}"); } catch { receipt = {}; }
-  const content = safeText(`# Run ${runId}\n\nDate: ${new Date(run.started).toISOString()}\nStatus: ${run.status}\nWorkspace: ${run.workspace}\nConversation: ${run.conversation_id}\nModel: ${run.model}\n\n## Request\n${request.slice(0, 4000)}\n\n## Recorded answer\n${answers.slice(0, 12000)}\n\n## Evidence\n${JSON.stringify({ changes: receipt.changes, commands: receipt.commands, sources: receipt.sources, error: run.error }, null, 2).slice(0, 10000)}\n\nExcerpts only. Full messages, tools and verification remain in the conversation database.\n`);
-  db().prepare("INSERT INTO agent_journal(run_id, workspace, content, created) VALUES (?, ?, ?, ?) ON CONFLICT(run_id) DO UPDATE SET content = excluded.content").run(runId, run.workspace, content, run.started);
-  const home = agentHome(); if (home) atomicWrite(join(home, "history", `${runId}.md`), content);
+  const evidence = messages.filter(row => row.role === "tool").map(row => ({ id: row.id, tool: row.name, status: row.state, detail: row.detail }));
+  const lessons = listAgentMemories(run.workspace, "", botId).filter(note => note.source_conversation_id === run.conversation_id && messages.some(row => row.id === note.source_message_id));
+  const content = restricted ? agentJournalMetadata(runId, botId) : safeText(`# Run ${runId}\n\nBot: ${botId}\nDate: ${new Date(run.started).toISOString()}\nStatus: ${run.status}\nWorkspace: ${run.workspace}\nConversation: ${run.conversation_id}\nModel: ${run.model}\n\n## Request\n${request.slice(0, 4000)}\n\n## Recorded answer\n${answers.slice(0, 12000)}\n\n## Observed tool outcomes\n${JSON.stringify({ tools: evidence, error: run.error }, null, 2).slice(0, 10000)}\n\n## Source-linked lessons\n${lessons.map(note => `- ${note.value}`).join("\n") || "No new supported lesson saved."}\n\nHistory records outcomes, including failures and stopped work; it is not proof of success. Lessons are source-linked hypotheses to recheck. Excerpts only; full messages and verification remain in the conversation database.\n`);
+  db().prepare("INSERT INTO agent_journal(run_id, bot_id, workspace, content, created) VALUES (?, ?, ?, ?, ?) ON CONFLICT(run_id, bot_id) DO UPDATE SET content = excluded.content, workspace = excluded.workspace").run(runId, botId, restricted ? "" : run.workspace, content, run.started);
+  const home = agentHome(); if (home) {
+    atomicWrite(join(home, "bots", botId, "history", `${runId}.md`), content);
+    if (botId === "spark") atomicWrite(join(home, "history", `${runId}.md`), content);
+  }
+  }
+}
+/** Recover metadata after a crash or a failure before the normal finalizer ran. */
+function backfillAgentJournals() {
+  const missing = db().prepare("SELECT r.id FROM runs r WHERE r.status != 'running' AND NOT EXISTS (SELECT 1 FROM agent_journal j WHERE j.run_id=r.id) ORDER BY r.started DESC LIMIT 40").all() as { id: string }[];
+  for (const run of missing) { try { recordAgentJournal(run.id); } catch { /* Original task rows remain available. */ } }
+}
+export function listAgentJournal(botId = "spark", workspace?: string) {
+  backfillAgentJournals();
+  return db().prepare(`SELECT j.*, r.conversation_id, r.status FROM agent_journal j JOIN runs r ON r.id=j.run_id
+    WHERE j.bot_id = ? ${workspace ? "AND lower(j.workspace) = lower(?)" : ""} ORDER BY j.created DESC LIMIT 30`)
+    .all(memoryBotId(botId), ...(workspace ? [resolve(workspace)] : []));
 }
 export function removeJournalFiles(conversationId: string) {
   const home = agentHome(); if (!home) return;
   for (const run of listRuns(conversationId)) if (/^[a-zA-Z0-9_-]+$/.test(run.id)) {
-    try { unlinkSync(join(home, "history", `${run.id}.md`)); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    for (const path of [join(home, "history", `${run.id}.md`), ...runMemoryBots(run.id).map(botId => join(home, "bots", botId, "history", `${run.id}.md`))]) {
+      try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
   }
 }

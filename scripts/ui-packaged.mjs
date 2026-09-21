@@ -42,17 +42,79 @@ try {
   const probe = createServer(); await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve)); env.LLAMA_PORT = String(probe.address().port); await new Promise(resolve => probe.close(resolve));
   env.LLAMA_MODEL_DIRS = join(temp.path, "no-external-models");
   app = await _electron.launch({ executablePath: join(copiedBundle, relative(sourceBundle, executable)), cwd: isolated, env, timeout: 60000 });
+  // Hide only this test process. Preserve normal product launch behavior and
+  // keep Chromium painting so the existing capturePage screenshot still works.
+  // Packaged Playwright launches have no pre-main hook: hide any window that
+  // appeared before debugger attachment, then suppress subsequent show calls.
+  await app.evaluate(({ app, BrowserWindow }) => {
+    BrowserWindow.prototype.show = function () {};
+    BrowserWindow.prototype.showInactive = function () {};
+    const hide = window => {
+      window.hide();
+      window.setSkipTaskbar(true);
+      window.webContents.setBackgroundThrottling(false);
+    };
+    for (const window of BrowserWindow.getAllWindows()) hide(window);
+    app.on("browser-window-created", (_event, window) => hide(window));
+  });
   app.process().stdout?.on("data", data => diagnostics = (diagnostics + data).slice(-20000));
   app.process().stderr?.on("data", data => diagnostics = (diagnostics + data).slice(-20000));
   const page = await app.firstWindow(), errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.getByRole("button", { name: "New chat", exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some(window => window.isVisible())), false);
   const base = new URL(page.url()).origin;
   assert.equal((await (await fetch(base + "/api/conversations")).json()).conversations.length, 0);
   assert.equal((await (await fetch(base + "/api/tasks")).json()).tasks.length, 0);
   const info = await app.evaluate(({ app }) => ({ packaged: app.isPackaged, arch: process.arch, version: app.getVersion() }));
   assert.equal(info.packaged, true);
   assert.equal(info.version, JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version);
+  // Exercise the actual packaged main-process bridge and its bundled Next API.
+  // This fixture never signs in, opens Google, or makes a Google API request.
+  const googleSecret = "packaged-google-vault-fixture-only";
+  const vault = await app.evaluate((_electron, fixture) => {
+    const secure = globalThis.__sparkChatGoogleSecureStorage;
+    if (!secure?.isAvailable()) return { available: false };
+    const encrypted = secure.encrypt(fixture);
+    return {
+      available: true,
+      roundtrip: secure.decrypt(encrypted) === fixture,
+      encrypted: encrypted !== fixture && !Buffer.from(encrypted, "base64").toString("utf8").includes(fixture),
+      browserHook: typeof globalThis.__sparkChatOpenGoogleAuthorization === "function",
+    };
+  }, googleSecret);
+  assert.deepEqual(vault, { available: true, roundtrip: true, encrypted: true, browserHook: true });
+  const googleBefore = await (await fetch(base + "/api/accounts")).json();
+  assert.equal(googleBefore.configuration.secureStorageAvailable, true);
+  assert.deepEqual(googleBefore.accounts, []);
+  const googleSaved = await fetch(base + "/api/accounts", {
+    method: "POST", headers: { "content-type": "application/json", origin: base },
+    body: JSON.stringify({ action: "save-client", clientId: "packaged-smoke.apps.googleusercontent.com", clientSecret: googleSecret }),
+  });
+  assert.equal(googleSaved.status, 200);
+  const googlePublic = await googleSaved.json();
+  assert.equal(googlePublic.configuration.clientSecretConfigured, true);
+  assert.ok(!JSON.stringify(googlePublic).includes(googleSecret));
+  assert.deepEqual(Object.keys(googlePublic.configuration).sort(), ["clientId", "clientSecretConfigured", "secureStorageAvailable"]);
+  const persistedVault = await app.evaluate((_electron, fixture) => {
+    const row = globalThis.sparkChatDb.prepare("SELECT value FROM settings WHERE key = ?").get("google_workspace.v1.credential.client");
+    const ciphertext = row?.value;
+    return {
+      encrypted: typeof ciphertext === "string" && ciphertext.length > 0 && !ciphertext.includes(fixture) && !Buffer.from(ciphertext, "base64").toString("utf8").includes(fixture),
+      roundtrip: Boolean(ciphertext && JSON.parse(globalThis.__sparkChatGoogleSecureStorage.decrypt(ciphertext)).secret === fixture),
+    };
+  }, googleSecret);
+  assert.deepEqual(persistedVault, { encrypted: true, roundtrip: true });
+  const rendererGoogle = await page.evaluate(async () => ({
+    vaultExposed: typeof globalThis.__sparkChatGoogleSecureStorage !== "undefined",
+    browserHookExposed: typeof globalThis.__sparkChatOpenGoogleAuthorization !== "undefined",
+    summary: await (await fetch("/api/accounts")).json(),
+  }));
+  assert.equal(rendererGoogle.vaultExposed, false);
+  assert.equal(rendererGoogle.browserHookExposed, false);
+  assert.equal(rendererGoogle.summary.configuration.clientSecretConfigured, true);
+  assert.ok(!JSON.stringify(rendererGoogle.summary).includes(googleSecret));
+  assert.deepEqual(Object.keys(rendererGoogle.summary.configuration).sort(), ["clientId", "clientSecretConfigured", "secureStorageAvailable"]);
   for (const [name, bytes, kind] of [["scan.pdf", scannedPdf(), "image"], ["notes.txt", Buffer.from("Packaged text attachment fixture."), "document"]]) {
     const form = new FormData(); form.append("files", new Blob([bytes]), name);
     const response = await fetch(base + "/api/upload", { method: "POST", body: form });
@@ -79,7 +141,7 @@ try {
   const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
   writeFileSync(join(output, `${info.arch}.png`), Buffer.from(png, "base64"));
   assert.deepEqual(errors, []);
-  console.log(`PASS: packaged ${info.arch} ${info.version}; fresh profile, empty history/tasks, native PDF rendering, DOCX/text upload and mock chat.`);
+  console.log(`PASS: packaged ${info.arch} ${info.version}; fresh profile, empty history/tasks, native Google vault and encrypted credentials, private main-process bridge, public accounts API, native PDF rendering, DOCX/text upload and mock chat.`);
 } catch (error) {
   const output = join(root, "tests/.tmp/ui-packaged"); mkdirSync(output, { recursive: true });
   writeFileSync(join(output, "failure.log"), diagnostics);

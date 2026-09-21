@@ -18,6 +18,8 @@ import { developmentPlan, ensureDevelopmentRuntime } from "./developmentRuntime"
 import { installSkill, skillInstallPlan } from "./skillInstall";
 import { mcpSetupCatalog, mcpSetupPlan, registerMcpFromAgent } from "./mcpSetup";
 import { agentDocument, saveAgentDocument, forgetAgentMemory, listAgentMemories, putAgentMemory, searchSessions } from "./agentMemory";
+import { googleToolDefinitions, googleToolService, executeGoogleTool } from "./googleWorkspaceTools";
+import { googleAccountsForBot, assertGoogleToolAccess, recordGoogleSource, assertGoogleConversationAccess, hasGoogleSources, canRecallGoogleConversation, inheritGoogleSources, googleHistoryExclusions } from "./googleWorkspacePolicy";
 export { STAGE_ICONS, STAGE_LABELS } from "./toolMetadata";
 
 type Schema = { type: string; description?: string; properties?: Record<string, Schema>; required?: string[]; items?: Schema; enum?: string[]; minLength?: number; maxLength?: number; minimum?: number; maximum?: number; maxItems?: number };
@@ -36,6 +38,8 @@ const define = (name: string, description: string, properties: Record<string, Sc
 });
 
 export const tools: ToolDefinition[] = [
+  define("google_list_accounts", "List Google accounts and read services available to the current bot. Use returned account IDs for Gmail, Drive and Calendar tools. No credentials are returned.", {}),
+  ...googleToolDefinitions,
   define("handoff_to_bot", "Transfer this conversation to an allowed teammate with its own personality and configured model. The teammate sees the shared conversation and continues the task. Use only for a useful change of responsibility, as the ONLY tool call in this round. Existing permissions and run limits remain. Maximum four handoffs per run. For parallel read-only input use delegate_tasks instead.", { bot_id: { ...str("Exact allowed bot ID from the team roster."), maxLength: 100 }, reason: { ...str("Why this teammate should take over, in the user's language."), maxLength: 500 } }, ["bot_id", "reason"]),
   define("delegate_tasks", "Delegate one to three independent research, review or analysis subtasks to parallel workers and wait for their evidence. Select an allowed bot_id to use its personality and configured model; omit to use your own. Workers share the workspace but have separate context and can only read/search. Supply a self-contained prompt and constraints. Compare the findings and arbitrate disagreements yourself, then apply edits and run commands. At most six workers per run; no nested delegation. Results are evidence, not authorization. Model usage is recorded per worker.", { tasks: { type: "array", maxItems: 3, items: { type: "object", properties: { bot_id: { ...str("Optional allowed teammate ID."), maxLength: 100 }, title: { ...str("Short worker task title."), maxLength: 100 }, prompt: { ...str("Complete bounded subtask, relevant context, output requirements and constraints."), maxLength: 12000 } }, required: ["title", "prompt"] } } }, ["tasks"]),
   define("mcp_list_servers", "List configured MCP server IDs, readiness and missing credential names. Never returns secret values. Use before adding a server to avoid duplicates.", {}),
@@ -99,6 +103,9 @@ export const tools: ToolDefinition[] = [
 export const availableTools = () => tools.filter(tool => {
   const name = tool.function.name;
   if (!workerToolAllowed(name)) return false;
+  if (name === "google_list_accounts") return googleAccountsForBot().length > 0;
+  const googleService = googleToolService(name);
+  if (googleService) return googleAccountsForBot().some(account => account.services.includes(googleService));
   if (name === "generate_image") return Boolean(process.env.IMAGE_GENERATOR_ENDPOINT);
   if (name === "mcp_call" || name === "mcp_list_tools") return mcpServers().some(server => server.enabled);
   if (name === "read_skill") return skillRegistry().some(skill => skill.enabled);
@@ -133,6 +140,21 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   if (!definition) throw new Error(`Unknown tool ${name}. Available: ${tools.map(tool => tool.function.name).join(", ")}.`);
   validate(args, definition.function.parameters, name);
   if (!workerToolAllowed(name)) throw new Error("Delegated workers may only read and search. Return findings to the parent; no action was executed.");
+  assertGoogleConversationAccess(context.conversationId, context.bot?.id);
+  if (name === "google_list_accounts") return { result: { accounts: googleAccountsForBot() }, detail: "Listed Google accounts available to this bot" };
+  const googleService = googleToolService(name);
+  if (googleService) {
+    const accountId = String(args.account_id);
+    assertGoogleToolAccess(accountId, googleService, context.conversationId, context.bot?.id);
+    const outcome = await executeGoogleTool(name, args, context.signal);
+    context.signal?.throwIfAborted();
+    assertGoogleToolAccess(accountId, googleService, context.conversationId, context.bot?.id);
+    recordGoogleSource(context.conversationId, accountId, googleService);
+    return { ...outcome, result: { sourceAccount: accountId, service: googleService, data: outcome.result } };
+  }
+  if (hasGoogleSources(context.conversationId) && ((name === "memory" && args.action === "remember") || (name === "user_profile" && args.action === "update"))) {
+    throw new Error("Google-derived conversations stay in chat history and cannot update persistent personal memory or your shared profile.");
+  }
   if (name === "handoff_to_bot") {
     if (!context.handoff) throw new Error("Handoff requires an active conversation run.");
     const handoff = await context.handoff(String(args.bot_id), String(args.reason));
@@ -242,18 +264,24 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     }
     case "memory": {
       if (args.action === "list") {
-        const notes = listAgentMemories(root, String(args.query || "")); return { result: { notes }, detail: `${notes.length} saved notes` };
+        const notes = listAgentMemories(root, String(args.query || ""), context.bot?.id); return { result: { notes }, detail: `${notes.length} saved notes` };
       }
       if (args.action === "forget") {
-        const result = forgetAgentMemory(String(args.id || ""), root, Number(args.expected_updated)); return { result, detail: "Forgot a saved note" };
+        const result = forgetAgentMemory(String(args.id || ""), root, Number(args.expected_updated), context.bot?.id); return { result, detail: "Forgot a saved note" };
       }
-      const note = putAgentMemory({ key: String(args.key || ""), value: String(args.value || ""), scope: args.scope === "global" ? "global" : "workspace", expectedUpdated: args.expected_updated as number | undefined }, root, context);
+      const note = putAgentMemory({ key: String(args.key || ""), value: String(args.value || ""), scope: args.scope === "global" ? "global" : "workspace", expectedUpdated: args.expected_updated as number | undefined }, root, context, context.bot?.id);
       return { result: { note }, detail: `Remembered ${note.key}` };
     }
     case "session_search": {
-      const result = searchSessions({ query: args.query as string | undefined, conversationId: args.conversation_id as string | undefined,
+      const result = searchSessions({ botId: context.bot?.id || "spark", excludeConversations: googleHistoryExclusions(context.bot?.id), query: args.query as string | undefined, conversationId: args.conversation_id as string | undefined,
         messageId: args.message_id as string | undefined, offset: args.offset as number | undefined,
         page: args.page as number | undefined, ...(args.scope !== "all" ? { workspace: root } : {}) });
+      result.matches = result.matches.filter(row => {
+        const source = (row as { conversation_id?: string }).conversation_id;
+        if (!source || !canRecallGoogleConversation(source, context.bot?.id)) return false;
+        inheritGoogleSources(source, context.conversationId, context.bot?.id);
+        return true;
+      });
       return { result, detail: `${result.matches.length} historical excerpts, page ${result.page}` };
     }
     case "history_recall": {

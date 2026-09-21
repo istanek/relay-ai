@@ -37,6 +37,7 @@ export default function ModelRecommendations({ disabled, onChoose }: { disabled:
         <div className="sp-recommendation-title"><h4>{entry.name}</h4>{suggested && <span className="sp-starter-badge">{fit?.status === "fits" ? "Recommended" : "Starter pick · verify fit"}</span>}</div>
         <p>{entry.description}</p>
         <div className="sp-model-badges"><span className={`sp-fit-badge ${status}`}>{statusText}</span><span>{entry.quantization}</span>{fit && <span>Checked at {context(fit.contextTokens)} context</span>}</div>
+        {fit?.kvBytes === null && <p className="sp-modal-note">Memory needed for the conversation context could not be estimated for this model. This does not mean loading failed; the model may need more memory than the estimate below.</p>}
         {fit && <details className="sp-recommendation-explanation"><summary>Memory and model details</summary>
           <p>{size(fit.downloadBytes)} download · {fit.estimatedBytes === null ? `at least ${size(fit.weightBytes + fit.overheadBytes)} memory, excluding context cache` : `${size(fit.estimatedBytes)} estimated memory`}</p>
           <p>Model context limit: {context(entry.nativeContext)}. The check uses your current app setting, not the model's maximum.</p>

@@ -53,13 +53,13 @@ export async function registerMcpFromAgent(input: Record<string, unknown>, works
   signal?.throwIfAborted();
   const current = mcpServers().find(item => item.id === server.id)!, requirements = mcpRequirements(current);
   if (requirements.missing.length || requirements.oauth) return { configured: true, connected: false, server: mcpSetupCatalog().find(item => item.id === server.id),
-    next: requirements.oauth ? "OAuth sign-in is not available yet. The server is listed in Settings but is not ready." : `Enter ${requirements.missing.join(", ")} in Settings → MCP servers → ${server.name}, then Save and Connect. Do not send keys in chat.` };
+    next: requirements.oauth ? "OAuth sign-in is not available yet. The server is listed in Settings but is not ready." : `Enter ${requirements.missing.join(", ")} in Settings → Accounts and MCP → MCP servers → ${server.name}, then Save and Connect. Do not send keys in chat.` };
   try {
     const tools = await listMcpTools(server.id, signal);
     return { configured: true, connected: true, server: mcpSetupCatalog().find(item => item.id === server.id), tools: tools.map(tool => ({ name: tool.name, description: tool.description })),
-      next: "The server is available in Settings → MCP servers and can be used in this chat. Discover exact schemas with mcp_list_tools; use mcp_call only within the user's task." };
+      next: "The server is available in Settings → Accounts and MCP → MCP servers and can be used in this chat. Discover exact schemas with mcp_list_tools; use mcp_call only within the user's task." };
   } catch (error) {
     signal?.throwIfAborted();
-    return { configured: true, connected: false, server: mcpSetupCatalog().find(item => item.id === server.id), error: (error as Error).message, next: "Configuration was saved, but connection failed. Diagnose the concrete error; do not report the server as ready. Retry the same configuration or use Settings → MCP servers." };
+    return { configured: true, connected: false, server: mcpSetupCatalog().find(item => item.id === server.id), error: (error as Error).message, next: "Configuration was saved, but connection failed. Diagnose the concrete error; do not report the server as ready. Retry the same configuration or use Settings → Accounts and MCP → MCP servers." };
   }
 }

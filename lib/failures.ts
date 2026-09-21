@@ -1,5 +1,8 @@
 export type FailureClass = "cancelled" | "budget" | "invalid_arguments" | "environment_changed" | "policy" | "transient" | "verification" | "tool_error";
 export function classifyFailure(message: string): { class: FailureClass; recovery: string } {
+  // AbortSignal.timeout says "aborted due to timeout". The limit, not a user
+  // cancellation, is the cause; receipts and recovery guidance must agree.
+  if (/time.?limit|timed? ?out/i.test(message)) return { class: "budget", recovery: "Narrow the action or adjust the relevant limit before retrying." };
   if (/cancel|stopped|abort|interrupt/i.test(message)) return { class: "cancelled", recovery: "Inspect the last action before resuming; it may already have taken effect." };
   if (/budget|time.?limit|timed? ?out|context|token limit|output limit/i.test(message)) return { class: "budget", recovery: "Narrow the action or adjust the relevant limit before retrying." };
   if (/outside|not allowed|permission|EACCES|EPERM|denied/i.test(message)) return { class: "policy", recovery: "Use an authorized path or ask the user; do not bypass the boundary." };

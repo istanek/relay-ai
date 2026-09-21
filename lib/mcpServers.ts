@@ -117,8 +117,8 @@ async function connection(id: string, signal?: AbortSignal): Promise<Session> {
   const server = mcpServers().find(item => item.id === id && item.enabled);
   if (!server) throw new Error("This MCP server is disabled or no longer configured.");
   const requirements = mcpRequirements(server);
-  if (requirements.oauth) throw new Error("OAuth sign-in is not supported yet. The server is saved in Settings → MCP servers, but is not connected.");
-  if (requirements.missing.length) throw new Error(`Add ${requirements.missing.join(", ")} in Settings → MCP servers → ${server.name}. Do not send credentials in chat.`);
+  if (requirements.oauth) throw new Error("OAuth sign-in is not supported yet. The server is saved in Settings → Accounts and MCP → MCP servers, but is not connected.");
+  if (requirements.missing.length) throw new Error(`Add ${requirements.missing.join(", ")} in Settings → Accounts and MCP → MCP servers → ${server.name}. Do not send credentials in chat.`);
   const fingerprint = createHash("sha256").update(JSON.stringify(server)).digest("hex");
   const current = sessions().get(id); if (current?.fingerprint === fingerprint) return current;
   const pending = connecting().get(id); if (pending) return pending;

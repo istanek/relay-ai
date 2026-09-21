@@ -14,12 +14,12 @@ import { onlyPartialReview } from "./reviewPresentation";
 import { OutputLimitError, outputLimitReason, OUTPUT_RECOVERY_HINT } from "./outputBudget";
 import { isOllamaEndpoint } from "./providerProtocol";
 import { codeProgressReporter, endCodeProgress } from "./codeProgress";
-import { learnFromRun, learningEnabled } from "./learning";
 import { isWorker, WORKER_INSTRUCTION } from "./workerPolicy";
 import { conversationTitle } from "./chatTitles";
 import { bots, getBot, personaInstruction } from "./bots";
 import { botIdentity, type BotProfile } from "./botTypes";
 import { localModelChanging } from "./localModels";
+import { withGoogleRun, assertGoogleConversationAccess, setGoogleActiveBot, googleAccountInstructions, hasGoogleSources } from "./googleWorkspacePolicy";
 export { readConfig, resolveEndpoint, backendQuirks } from "./provider";
 export type { Endpoint, EndpointType, LlmConfig } from "./provider";
 
@@ -42,7 +42,12 @@ export async function summariseTitle(question: string, answer: string, options: 
 
 export type RunOutcome = { status: RunStatus; reason: string; stats: RunStats };
 
-export async function runChat(conversationId: string, emit: Emit, options: { endpoint?: string; model?: string; signal?: AbortSignal; workspace?: string; runId?: string; resume?: boolean; maxRounds?: number; bot?: BotProfile } = {}): Promise<RunOutcome> {
+type ChatOptions = { endpoint?: string; model?: string; signal?: AbortSignal; workspace?: string; runId?: string; resume?: boolean; maxRounds?: number; bot?: BotProfile };
+export async function runChat(conversationId: string, emit: Emit, options: ChatOptions = {}): Promise<RunOutcome> {
+  return withGoogleRun(conversationId, options.bot?.id ?? getBot().id, () => runChatWithAccounts(conversationId, emit, options));
+}
+
+async function runChatWithAccounts(conversationId: string, emit: Emit, options: ChatOptions): Promise<RunOutcome> {
   const settings = readConfig();
   const maxRounds = Math.min(settings.maxRounds, options.maxRounds ?? settings.maxRounds);
   let endpoint = resolveEndpoint(options.endpoint);
@@ -50,11 +55,13 @@ export async function runChat(conversationId: string, emit: Emit, options: { end
   if (!model) throw new Error("Choose a model before starting the agent.");
   const root = options.workspace ?? workspaceRoot();
   const cfg: TurnConfig = { endpoint, model, enableThinking: settings.enableThinking, temperature: settings.temperature, maxTokens: settings.maxTokens };
-  const snapshot = agentSnapshot(root, listMessages(conversationId).filter(row => row.role === "user").at(-1)?.content || "");
   const roster = bots();
   let bot = options.bot ?? getBot(), handoffs = 0;
-  const identity = () => { cfg.agentIdentity = snapshot.identity + personaInstruction(bot, roster, isWorker()); };
-  identity(); cfg.agentMemory = snapshot.memory;
+  const identity = () => {
+    const snapshot = agentSnapshot(root, listMessages(conversationId).filter(row => row.role === "user").at(-1)?.content || "", bot.id);
+    cfg.agentIdentity = snapshot.identity + personaInstruction(bot, roster, isWorker()) + googleAccountInstructions(); cfg.agentMemory = snapshot.memory;
+  };
+  identity();
   const modelsUsed = new Set([`${endpoint.label}: ${model}`]);
   const capacity = await modelContext(endpoint, model, contextLimit(endpoint), options.signal);
   Object.assign(cfg, capacity, { contextTokens: capacity.limit, maxTokens: Math.min(cfg.maxTokens, capacity.maxOutputTokens ?? cfg.maxTokens, Math.max(128, Math.floor(capacity.limit / 8))) });
@@ -196,7 +203,7 @@ export async function runChat(conversationId: string, emit: Emit, options: { end
           }
           if (!passed) { retractCandidate(); continue; }
         }
-        if (harnessSettings().typeSafeEnabled && options.runId) {
+        if (harnessSettings().typeSafeEnabled && options.runId && !hasGoogleSources(conversationId)) {
           const id = `jev_${stored.id}`;
           addMessage(conversationId, "assistant", "", { runId: options.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "review_answer", arguments: "{}" } }]) });
           emit({ type: "stage", id, label: "Reviewing the answer with Jev", icon: "chart", state: "active" });
@@ -220,6 +227,7 @@ export async function runChat(conversationId: string, emit: Emit, options: { end
       previousActions = signature;
       const looping = repeated >= 3;
       for (const call of turn.toolCalls) {
+        const actingBot = botIdentity(bot);
         const name = call.function.name;
         const label = STAGE_LABELS[name] ?? `Running ${name}`;
         const icon = STAGE_ICONS[name] ?? "search";
@@ -229,6 +237,7 @@ export async function runChat(conversationId: string, emit: Emit, options: { end
         try {
           options.signal?.throwIfAborted();
           if (looping) throw new Error("Repeated identical tool requests without progress. This action was not repeated.");
+          toolCount += 1;
           const result = await executeTool(name, parseArguments(call.function.arguments), { conversationId, workspace: root, signal: options.signal, emit, runId: options.runId, bot, endpoint: endpoint.id, model,
             handoff: async (id, reason) => {
               if (isWorker() || !bot.handoffs) throw new Error("Automatic handoffs are disabled for this bot.");
@@ -236,19 +245,20 @@ export async function runChat(conversationId: string, emit: Emit, options: { end
               if (handoffs >= 4) throw new Error("Four handoffs have already been used. Complete the task with the current bot.");
               const target = roster.find(item => item.id === id);
               if (!target || !bot.teammates.includes(id) || id === bot.id) throw new Error("This bot is not an allowed teammate. Check the team settings.");
+              assertGoogleConversationAccess(conversationId, target.id);
               const nextEndpoint = resolveEndpoint(target.endpoint || endpoint.id), nextModel = target.model || model;
               if (localModelChanging(nextEndpoint.baseUrl)) throw new Error("The teammate's model is still loading.");
               const nextCapacity = await modelContext(nextEndpoint, nextModel, contextLimit(nextEndpoint), options.signal);
               options.signal?.throwIfAborted();
               const handoff = { from: botIdentity(bot), to: botIdentity(target), reason };
+              setGoogleActiveBot(target.id);
               bot = target; handoffs++; endpoint = nextEndpoint; model = nextModel; servedModel = model;
-              Object.assign(cfg, { endpoint, model, contextTokens: nextCapacity.limit, ollamaContext: undefined, supportsThinking: undefined, reasoningEffort: undefined }, nextCapacity,
+              Object.assign(cfg, { endpoint, model, contextTokens: nextCapacity.limit, ollamaContext: undefined, supportsThinking: undefined, reasoningEffort: undefined, systemMessagesFirst: undefined }, nextCapacity,
                 { maxTokens: Math.min(settings.maxTokens, nextCapacity.maxOutputTokens ?? settings.maxTokens, Math.max(128, Math.floor(nextCapacity.limit / 8))) });
               modelsUsed.add(`${endpoint.label}: ${model}`); identity();
               emit({ type: "handoff", messageId: stored.id, handoff });
               return handoff;
             } });
-          toolCount += 1;
           payload = JSON.stringify(result.result);
           detail = result.detail;
           const outcome = result.result as { error?: unknown; cancelled?: boolean; timedOut?: boolean; exitCode?: number | null } | null;
@@ -261,21 +271,12 @@ export async function runChat(conversationId: string, emit: Emit, options: { end
         }
         const packed = name === "handoff_to_bot" ? { handle: null } : archiveIfLarge(conversationId, name, payload, requestIndex);
         if (packed.handle) detail += `; saved as ${packed.handle}`;
-        addMessage(conversationId, "tool", withHandle(payload, packed.handle), { toolCallId: call.id, name, detail, runId: options.runId, state });
+        addMessage(conversationId, "tool", withHandle(payload, packed.handle), { toolCallId: call.id, name, detail, runId: options.runId, state, botSnapshot: JSON.stringify(actingBot) });
         emit({ type: "stage", id: call.id, label, detail, icon, state });
       }
       // Finish every recorded call with a result, including calls skipped after Stop.
       options.signal?.throwIfAborted();
       if (looping) finalReason = "Stopped a repeated tool-call loop with no progress.";
-    }
-    if (status === "completed" && options.runId && toolCount >= 2 && !isWorker() && learningEnabled()) {
-      const id = `learn_${options.runId}`;
-      emit({ type: "stage", id, label: "Remembering useful lessons", icon: "list", state: "active" });
-      const learned = await learnFromRun(conversationId, options.runId, root, endpoint, model, options.signal);
-      const detail = learned.status === "unavailable" ? "No lesson saved; memory extraction was unavailable." : `${learned.saved} new workspace lessons saved`;
-      addMessage(conversationId, "assistant", "", { runId: options.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "learn_run", arguments: "{}" } }]) });
-      addMessage(conversationId, "tool", JSON.stringify(learned), { runId: options.runId, toolCallId: id, name: "learn_run", detail, state: "done" });
-      emit({ type: "stage", id, label: "Remembering useful lessons", icon: "list", detail, state: "done" });
     }
     return { status, reason: finalReason, stats: stats() };
   } finally {

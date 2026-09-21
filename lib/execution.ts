@@ -1,8 +1,12 @@
-import { finishRun, getRun, listMessages, saveReceipt, touchConversation } from "./db";
+import { addMessage, finishRun, getRun, listMessages, saveReceipt, touchConversation } from "./db";
 import { runChat, resolveEndpoint } from "./llm";
 import { beginRun } from "./runs";
 import { buildReceipt } from "./receipts";
-import { recordAgentJournal } from "./agentMemory";
+import { recordAgentJournal, runMemoryBots } from "./agentMemory";
+import { learnFromRun, learningEnabled } from "./learning";
+import { backupAgentRun } from "./obsidian";
+import { isWorker } from "./workerPolicy";
+import { getBot } from "./bots";
 import type { Emit, RunStats } from "./types";
 
 /** Shared lifecycle for interactive chats, scheduled tasks and delegated work. */
@@ -22,6 +26,22 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
     if (["completed", "needs_review"].includes(outcome.status)) await options.beforeFinish?.();
     controller.signal.throwIfAborted();
     finishRun(run.id, outcome.status, outcome.reason, outcome.stats);
+    if (outcome.status === "completed" && !isWorker()) {
+      // This optional post-task request cannot rewrite the already recorded outcome.
+      try {
+      for (const botId of runMemoryBots(run.id)) {
+        if (controller.signal.aborted) break;
+        if (!learningEnabled(botId)) continue;
+        const bot = getBot(botId);
+        const learned = await learnFromRun(run.conversation_id, run.id, run.workspace, resolveEndpoint(bot.endpoint || run.endpoint), bot.model || run.model, controller.signal, botId);
+        if (["nothing-to-learn", "disabled", "history-only", "account-history-only"].includes(learned.status)) continue;
+        const id = `learn_${run.id}_${botId}`, detail = learned.status === "unavailable" ? "No lesson saved; memory extraction was unavailable." : `${learned.saved} source-linked lessons saved for this bot`;
+        addMessage(run.conversation_id, "assistant", "", { runId: run.id, botSnapshot: JSON.stringify({ id: botId }), toolCalls: JSON.stringify([{ id, type: "function", function: { name: "learn_run", arguments: "{}" } }]) });
+        addMessage(run.conversation_id, "tool", JSON.stringify(learned), { runId: run.id, botSnapshot: JSON.stringify({ id: botId }), toolCallId: id, name: "learn_run", detail, state: "done" });
+        emit({ type: "stage", id, label: "Remembering useful lessons", icon: "list", detail, state: "done" });
+      }
+      } catch { /* Task history and completion remain valid if learning is stopped or unavailable. */ }
+    }
   } catch (error) {
     const reason = controller.signal.aborted ? controller.signal.reason : error;
     const message = reason instanceof Error ? reason.message : String(reason);
@@ -35,6 +55,7 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
       touchConversation(run.conversation_id, run.model, label);
       try { saveReceipt(run.id, buildReceipt(run.id)); } catch { /* Raw evidence is retained. */ }
       try { recordAgentJournal(run.id); } catch { /* Full history is retained in SQLite. */ }
+      try { backupAgentRun(run.id); } catch { /* Optional backups must not affect task completion. */ }
       const finished = getRun(run.id);
       if (finished) emit({ type: "run", run: finished });
       emit({ type: "done" });

@@ -30,6 +30,8 @@ export type ChatMessage = {
 export type Conversation = {
   bot_id: string;
   running?: boolean;
+  lastRunStatus?: RunStatus;
+  lastRunEnded?: number | null;
   id: string;
   title: string;
   model: string;
@@ -59,7 +61,7 @@ export type PlanStep = { step: string; status: "pending" | "in_progress" | "comp
 export type HarnessSettings = { maxRounds: number; maxRunSeconds: number; contextTokens: number; maxOutputTokens: number; reducerEndpoint: string; reducerModel: string; typeSafeEnabled: boolean; typeSafeModel: string; approvalMode: "auto" | "ask" };
 export type ToolApprovalRequest = { id: string; conversationId: string; runId: string; tool: string; workspace: string; args: Record<string, unknown>; created: number };
 export type CodeProgress = { id: string; runId: string; root: string; path: string; content: string; phase: "generating" | "saved" | "not-saved"; operation: "write" | "edit"; sha256?: string };
-export type AgentMemoryEntry = { id: string; scope: string; key: string; value: string; author: "agent" | "user"; source_conversation_id: string | null; source_message_id: string | null; created: number; updated: number };
+export type AgentMemoryEntry = { id: string; bot_id: string; scope: string; key: string; value: string; author: "agent" | "user"; source_conversation_id: string | null; source_message_id: string | null; created: number; updated: number };
 export type ConnectionSettings = {
   endpoints: { id: string; label: string; baseUrl: string; type: "ollama" | "openai" | "anthropic"; model: string; contextTokens: number | null; keyConfigured: boolean; apiKey?: string; removeKey?: boolean }[];
   defaultModel: string;
@@ -100,6 +102,7 @@ export type CheckResult = { check: AcceptanceCheck; passed: boolean; detail: str
 export type Verification = { passed: boolean; results: CheckResult[]; checkedAt: number };
 export type RunReceipt = {
   status: RunStatus; objective: string; userRequest: string; workspace: string;
+  error?: string;
   changes: { path: string; sha256: string; operation: string }[];
   commands: { command: string; exitCode: number | null; timedOut: boolean; cancelled: boolean }[];
   sources: { url: string; title: string }[];
