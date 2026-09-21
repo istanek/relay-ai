@@ -1,11 +1,40 @@
-import type { TurnResult } from "./provider";
+import type { TurnConfig, TurnResult } from "./provider";
+import { hostedProtocol, isOllamaEndpoint } from "./providerProtocol";
 
 export const RECOMMENDED_OUTPUT_TOKENS = 16384;
 
-export const OUTPUT_RECOVERY_HINT = "The previous response hit its output token limit. No incomplete tool call was executed. Use brief reasoning and take the next concrete step now. For coding, create a small working file first, then extend it through separate complete edit_file calls and test it. Do not place a whole large application in one tool call or repeat a long design monologue. Preserve the user's requested scope and finish it incrementally. Inspect existing files before changing them; only actual tool results establish saved progress.";
+/** Leave room for the tool catalog, system instructions and useful input.
+ * prepareMessages separately accounts for the actual prompt and compacts history. */
+export function effectiveOutputTokens(requested: number, context: number, modelMaximum = requested): number {
+  const inputReserve = 12288;
+  return Math.min(requested, modelMaximum, Math.max(128, Math.min(Math.floor(context / 2), context - inputReserve)));
+}
+
+/** A conservative planning target, not a tokenizer or a restriction on file size. */
+export function outputBudgetInstruction(tokens: number): string {
+  const argumentChars = Math.max(80, Math.min(6000, Math.floor(tokens * 0.75 / 100) * 100));
+  return `Response budget: ${tokens.toLocaleString("en-US")} tokens total, shared by reasoning, prose and tool arguments. When creating or editing code, reserve most of this budget for one complete file mutation per response and keep reasoning brief. Aim for no more than about ${argumentChars.toLocaleString("en-US")} characters of serialized JSON arguments per mutation; this is a conservative guide, not an exact token count. Inspect existing files first. Create a small working file first, then add functionality with separate complete edit_file calls using the returned file hash and stable, unique insertion anchors. For a requested single HTML file, keep CSS and JavaScript in that same file and add them incrementally. Preserve all requested functionality across steps; a smaller first write is not a finished deliverable. Never attempt a large application or repeat the whole growing file in one response. Verify the completed result after the incremental edits.`;
+}
+
+/** Run-local recovery only; never changes the user's saved generation settings. */
+export function reduceOutputReasoning(cfg: TurnConfig): string {
+  if (isOllamaEndpoint(cfg.endpoint)) {
+    cfg.reasoningEffort = "low";
+    return " and lower reasoning effort";
+  }
+  if (cfg.endpoint.type === "openai" && !hostedProtocol(cfg.endpoint)) {
+    // llama.cpp consumes enable_thinking through its chat template. Existing
+    // compatibility fallback omits this option if a server explicitly rejects it.
+    cfg.enableThinking = false;
+    return " and thinking disabled where the server supports it";
+  }
+  return "";
+}
+
+export const OUTPUT_RECOVERY_HINT = "The previous response hit its output token limit. No incomplete tool call was executed. Use brief reasoning and take the next concrete step now. For coding, create a small working file first, then extend it through separate complete edit_file calls and test it. Keep each mutation within the response-budget guidance. Do not place a whole large application in one tool call or repeat a long design monologue. Preserve the user's requested scope and finish it incrementally. Inspect existing files before changing them; only actual tool results establish saved progress.";
 
 export function outputLimitReason(tokens: number, cutOffTool = false): string {
-  return `${cutOffTool ? "Tool arguments were cut off. No partial tool call was executed. " : ""}The model reached its per-response output token limit (${tokens.toLocaleString("en-US")} tokens, including reasoning and tool arguments). Increase Generation per response in Settings > Agent > Advanced settings, then continue the task.`;
+  return `${cutOffTool ? "Tool arguments were cut off. No partial tool call was executed. " : ""}The model reached its per-response output token limit (${tokens.toLocaleString("en-US")} tokens, including reasoning and tool arguments). Continue the task with smaller complete edits and brief reasoning. If needed, you can raise Generation per response in Settings > Agent > Advanced settings.`;
 }
 
 /** Preserve usage and text, but never expose truncated actions for execution. */

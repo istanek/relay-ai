@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { AgentRun, PlanStep, RunStats, RunStatus, TaskContract, Verification, RunReceipt } from "./types";
+import type { AgentRun, ConversationDelegation, PlanStep, RunStats, RunStatus, TaskContract, Verification, RunReceipt } from "./types";
 
 /**
  * node:sqlite, built into Node 22. The point of choosing it over
@@ -359,10 +359,25 @@ export const newId = () =>
 
 // --- conversations ----------------------------------------------------------
 
-export function listConversations(): ConversationRow[] {
-  return db()
-    .prepare("SELECT * FROM conversations WHERE id NOT IN (SELECT r.conversation_id FROM delegated_runs d JOIN runs r ON r.id=d.run_id) ORDER BY updated DESC")
-    .all() as unknown as ConversationRow[];
+function conversationDelegations(conversationId?: string) {
+  const query = `SELECT child.conversation_id, parent.conversation_id AS parentConversationId,
+    parent.id AS parentRunId, c.title AS parentTitle FROM delegated_runs d
+    JOIN runs child ON child.id=d.run_id JOIN runs parent ON parent.id=d.parent_run_id
+    JOIN conversations c ON c.id=parent.conversation_id`;
+  return (conversationId === undefined ? db().prepare(query).all() : db().prepare(`${query} WHERE child.conversation_id=?`).all(conversationId)) as (ConversationDelegation & { conversation_id: string })[];
+}
+
+export function getConversationDelegation(id: string): ConversationDelegation | undefined {
+  const row = conversationDelegations(id)[0];
+  if (!row) return undefined;
+  const { conversation_id: _id, ...delegation } = row;
+  return delegation;
+}
+
+export function listConversations(): (ConversationRow & { delegation?: ConversationDelegation })[] {
+  const delegated = new Map(conversationDelegations().map(({ conversation_id, ...parent }) => [conversation_id, parent]));
+  return (db().prepare("SELECT * FROM conversations ORDER BY updated DESC, rowid DESC").all() as ConversationRow[])
+    .map(conversation => ({ ...conversation, ...(delegated.has(conversation.id) ? { delegation: delegated.get(conversation.id) } : {}) }));
 }
 
 export function createConversation(title: string, botId = "spark"): ConversationRow {

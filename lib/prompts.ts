@@ -68,6 +68,11 @@ answer when essential information or authorization is missing.
 Use web search and page tools for current or uncertain facts. For X.com use
 x_search: read-only research with sources, no account actions. Report unsupported
 endpoints; never invent posts or substitute model memory. Keep API keys out of tools.
+Each x_search is an AI-assisted research pass which can perform several searches
+internally. Start with one focused request covering the user's related topics and
+inspect its sources before planning more. For a brief overview, prefer a small
+number of useful sources and a timely synthesis. Request another pass only for a
+specific unresolved gap; avoid scheduling many speculative X searches at once.
 
 ${imageGenerationInstruction()}
 ${mcpInstructions()}

@@ -1,0 +1,63 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
+import { addAttachment, addMessage, closeDb, createConversation, getAgentState, nextRequestIndex } from "../lib/db.ts";
+import { archiveIfLarge } from "../lib/observations.ts";
+import { estimateTokens } from "../lib/context.ts";
+import { runChat } from "../lib/llm.ts";
+import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
+
+const initial = { ...process.env }, cleanup = [];
+afterEach(async () => {
+  for (const dispose of cleanup.splice(0).reverse()) await dispose();
+  closeDb();
+  for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key]; Object.assign(process.env, initial);
+});
+async function setup(handler) {
+  const temp = tempWorkspace(); cleanup.push(() => { closeDb(); temp.cleanup(); });
+  const provider = await fakeProvider(handler); cleanup.push(() => provider.close()); useProvider(provider.url);
+  Object.assign(process.env, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "" });
+  return { root: temp.path, provider };
+}
+
+test("final summary preserves its time reserve by skipping both configured auxiliary reducers", async () => {
+  let auxiliary = 0;
+  const { root, provider } = await setup((body, response) => {
+    if (!body.stream) { auxiliary++; return response.end(JSON.stringify({ choices: [{ message: { content: "Reduced history." } }] })); }
+    assert.equal(body.tools, undefined);
+    assert.ok(body.max_tokens <= 1024);
+    reply(response, { content: "Verified progress remains available; this run reached its time limit." });
+  });
+  saveHarnessSettings({ ...harnessSettings(), contextTokens: 16384, maxOutputTokens: 16384, reducerEndpoint: "test", reducerModel: "reducer-fixture" });
+  const conversation = createConversation("Final summary fixture");
+  for (let i = 0; i < 30; i++) {
+    addMessage(conversation.id, "user", `Earlier requirement ${i}: ${"long historical note ".repeat(150)}`);
+    addMessage(conversation.id, "assistant", "Earlier evidence was reviewed.");
+  }
+  archiveIfLarge(conversation.id, "web_fetch", "Archived research evidence. ".repeat(1000), 0);
+  for (let i = 0; i < 3; i++) nextRequestIndex(conversation.id);
+  addMessage(conversation.id, "user", "Finish with the available evidence.");
+  let budgetReads = 0; const events = [];
+  const outcome = await runChat(conversation.id, event => events.push(event), { endpoint: "test", model: "test-model", workspace: root, remainingMs: () => budgetReads++ === 0 ? 100000 : 1000 });
+  assert.equal(outcome.status, "budget_exhausted"); assert.match(outcome.reason, /closing summary/);
+  assert.equal(auxiliary, 0, "No observation reducer or history summarizer may consume the reserved closing time");
+  assert.equal(provider.requests.length, 1);
+  assert.ok(events.some(event => event.type === "context" && event.omittedMessages > 0));
+  assert.match(getAgentState(conversation.id).memory, /Extractive memory/);
+});
+
+test("large indispensable document input reduces the response ceiling while retaining the saved16k preference", async () => {
+  const { root, provider } = await setup((body, response) => {
+    assert.ok(body.max_tokens < 16384 && body.max_tokens >= 128);
+    const catalog = Math.ceil(Buffer.byteLength(JSON.stringify(body.tools)) / 3);
+    assert.ok(estimateTokens(body.messages) + catalog + body.max_tokens + 1024 <= 32768);
+    assert.match(JSON.stringify(body.messages), /LAST-DOCUMENT-LINE/);
+    reply(response, { content: "The complete supplied document was considered." });
+  });
+  saveHarnessSettings({ ...harnessSettings(), contextTokens: 32768, maxOutputTokens: 16384 });
+  const conversation = createConversation("Large document"), message = addMessage(conversation.id, "user", "Summarize this complete document.");
+  addAttachment(message.id, { id: "document", name: "requirements.txt", mime: "text/plain", kind: "document", text: "Detailed project requirements and constraints. ".repeat(800) + "LAST-DOCUMENT-LINE", data: "", note: "" });
+  const outcome = await runChat(conversation.id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
+  assert.equal(outcome.status, "completed"); assert.equal(provider.requests.length, 1); assert.equal(harnessSettings().maxOutputTokens, 16384);
+});

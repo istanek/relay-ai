@@ -1,6 +1,6 @@
 # Autonomous tasks and delegated agents
 
-Updated for bot workspaces and cron scheduling, 2026-09-21 (next release).
+Updated for 1.0.3, 2026-09-21.
 
 ## Bots and collaboration
 
@@ -20,6 +20,8 @@ may receive work. `handoff_to_bot` transfers the next model round to the named
 teammate, with the shared conversation context, its own model and personality.
 Transfers are serial, limited to four per run and must be the only call in their
 round. The recipient can transfer again only within its own configured roster.
+Each model-requested takeover requires confirmation showing the recipient; this
+is independent of coding auto-approval. Declining keeps the original bot working.
 The visible transfer includes sender, recipient and reason; both live and reopened
 replies show their authors. The chat stays in its original bot's sidebar, and the
 next user turn starts with that bot. Switching bot tabs never stops running work.
@@ -31,6 +33,19 @@ read-only parallel workers; a serial handoff retains the normal interactive tool
 policy. Worker and handoff limits are enforced by code, independent of model
 instructions. Stop and existing Ask approvals continue across a handoff. There is
 no separate bot messaging inbox or independent background conversation loop.
+
+Before a new request starts, local specialty matching can suggest an allowed
+teammate with its icon. Accept opens a new chat containing the draft and its
+attachments; old messages stay in the original conversation. Decline keeps the
+selected bot and disables further takeover attempts for that run. This optional
+matching uses no additional model request and skips ambiguous tasks and
+history-dependent follow-ups. Source-account grants are still enforced.
+
+Every delegated consultation appears under its receiving bot, with live work,
+an Open chat link and a link back to the parent. It is read-only: continue or stop
+the parent. Workers may receive up to four explicitly selected images and use
+`view_image` to read bounded workspace images. Actual pixels reach the selected
+model; merely checking a filename or image hash is not a visual review.
 
 Workspace, personal memory, tools and approval settings are shared between bots;
 bot profiles are not separate accounts or security sandboxes. The local model
@@ -198,6 +213,13 @@ change memory, run commands or invoke arbitrary MCP tools. Parent Stop/timeout
 cancels children. Each worker is limited to eight tool rounds and five minutes,
 also bounded by the parent's remaining lifetime. This is a tool policy, not an
 OS sandbox. Worker token usage remains visible in separate run records.
+
+X research is limited to four passes shared by a run and its consultations, and
+stops after two consecutive failed passes. Provider turns are separately bounded;
+one turn can contain multiple searches. Near the deadline, the harness stops
+starting new actions and requests a short closing summary with lower reasoning
+where supported. A hard timeout can still interrupt an unavailable provider or a
+long non-X tool. Partial results and explicit remaining work are retained.
 
 No user schedules or real paid inference are created by development tests.
 TypeSafe's live fan-out pattern was consulted; deterministic scheduling,

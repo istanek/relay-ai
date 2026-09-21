@@ -1,14 +1,15 @@
 "use client";
 import WorkerResults from "./WorkerResults";
+import StageAttachments from "./StageAttachments";
 import { useState } from "react";
 import { ExportObsidianButton } from "./ObsidianSettings";
-import type { AgentRun, RunReceipt, RunStats } from "@/lib/types";
+import type { AgentRun, Attachment, RunReceipt, RunStats, ToolStageState } from "@/lib/types";
 import type { ReviewFile } from "./CodeReview";
 import { isMarkdown, isImage, OpenHtmlButton } from "./ArtifactPreview";
-type Stage = { id: string; label: string; detail?: string; state: "active" | "done" | "error" | "stopped" | "warning" };
+type Stage = { id: string; label: string; detail?: string; state: ToolStageState; attachments?: Attachment[] };
 import { reviewCriterionLabel, reviewSummary, runNotice } from "@/lib/reviewPresentation";
 
-export default function RunReceiptView({ run, stats, error, steps, stages = [], onContinue, onReviewFile }: { run?: AgentRun; stats?: RunStats | null; error?: string | null; steps: number; stages?: Stage[]; onContinue?: () => void; onReviewFile?: (target: ReviewFile) => void }) {
+export default function RunReceiptView({ run, stats, error, steps, stages = [], onContinue, onReviewFile, onOpenConversation }: { run?: AgentRun; stats?: RunStats | null; error?: string | null; steps: number; stages?: Stage[]; onContinue?: () => void; onReviewFile?: (target: ReviewFile) => void; onOpenConversation?: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   let receipt: RunReceipt | null = null;
   try { receipt = JSON.parse(run?.receipt || "null"); } catch { /* Retain the outcome even without a valid receipt. */ }
@@ -22,8 +23,8 @@ export default function RunReceiptView({ run, stats, error, steps, stages = [], 
     {notice && <div className="sp-run-outcome" data-tone={notice.tone} role="status"><span className="sp-outcome-icon" aria-hidden="true">{notice.tone === "error" ? "!" : notice.tone === "warning" ? "ⓘ" : "○"}</span><span><strong>{notice.title}</strong><span> · {notice.message}</span></span><button type="button" onClick={() => setOpen(value => !value)}>{open ? "Hide details" : "View details"}</button></div>}
     <details className="sp-receipt" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
       <summary>Run details{steps > 0 && ` · ${steps} step${steps === 1 ? "" : "s"}`}{review && <span className="sp-review-note" data-tone={review.tone} title={review.detail}>{review.label}</span>}</summary>
-      {stages.length > 0 && <ol className="sp-run-steps" aria-label="Tool history">{stages.map(stage => <li key={stage.id} data-state={stage.state}><span aria-hidden="true">{stage.state === "active" ? "◌" : stage.state === "done" ? "✓" : "!"}</span><div><strong>{stage.label}</strong><small>{stage.detail || (stage.state === "active" ? "Working…" : stage.state === "done" ? "Completed" : stage.state)}</small></div></li>)}</ol>}
-      {open && run && <WorkerResults run={run} />}
+      {stages.length > 0 && <ol className="sp-run-steps" aria-label="Tool history">{stages.map(stage => <li key={stage.id} data-state={stage.state}><span aria-hidden="true">{stage.state === "active" ? "◌" : stage.state === "queued" ? "○" : stage.state === "done" ? "✓" : "!"}</span><div><strong>{stage.label}</strong><small>{stage.state === "queued" ? "Queued · waiting for the preceding step" : stage.detail || (stage.state === "active" ? "Working…" : stage.state === "done" ? "Completed" : stage.state)}</small><StageAttachments attachments={stage.attachments} /></div></li>)}</ol>}
+      {open && run && <WorkerResults run={run} onOpenConversation={onOpenConversation} />}
       {run?.status === "running" && <p role="status">The agent is working. Results update here as each step finishes.</p>}
       {run && run.status !== "running" && <ExportObsidianButton kind="report" runId={run.id} label="Export report to Obsidian" />}
       {(run?.error || error) && (run?.error || error) !== receipt?.semanticReview?.detail && <p className="sp-run-error-detail">{run?.error || error}</p>}

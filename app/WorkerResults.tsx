@@ -4,7 +4,7 @@ import type { AgentRun } from "@/lib/types";
 import BotAvatar from "./BotAvatar";
 import { DEFAULT_BOT, type BotIdentity } from "@/lib/botTypes";
 type Worker = AgentRun & { title: string; answer: string };
-export default function WorkerResults({ run }: { run: AgentRun }) {
+export default function WorkerResults({ run, onOpenConversation }: { run: AgentRun; onOpenConversation?: (id: string) => void }) {
   const [workers, setWorkers] = useState<Worker[]>([]), [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController(); let busy = false;
@@ -24,6 +24,7 @@ export default function WorkerResults({ run }: { run: AgentRun }) {
   if (!workers.length) return null;
   return <div className="sp-workers" aria-label="Delegated workers"><strong>Delegated workers</strong><p className="sp-modal-note">Workers read and research; the main agent applies changes. Each worker has its own model usage.</p>{workers.map(worker => <details key={worker.id}>
     <summary><BotAvatar bot={worker.bot_snapshot ? JSON.parse(worker.bot_snapshot) as BotIdentity : DEFAULT_BOT} /> {worker.bot_snapshot ? (JSON.parse(worker.bot_snapshot) as BotIdentity).name : "Worker"}: {worker.title} · {worker.status.replaceAll("_", " ")}</summary>
+    {onOpenConversation && <button type="button" className="sp-worker-open" onClick={() => onOpenConversation(worker.conversation_id)}>Open worker chat</button>}
     {worker.error && <p>{worker.error}</p>}<pre>{worker.answer || (worker.status === "running" ? "Working…" : "No final answer was produced.")}</pre>
     {worker.answer.length >= 20000 && <p className="sp-modal-note">Showing the first 20,000 characters. Download the full worker chat for the complete text.</p>}
     {worker.stats && <p className="sp-modal-note">{JSON.parse(worker.stats).completionTokens} output tokens · {JSON.parse(worker.stats).promptTokens} input tokens</p>}

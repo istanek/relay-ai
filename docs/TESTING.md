@@ -38,11 +38,24 @@ the workspace is stored separately. Uninstalling preserves saved app data.
 2. Ask the agent to create a small text file in the test workspace; approve it and
    inspect the file. Try rejecting an action and stopping a running request.
 3. Ask for three independent reviews via `delegate_tasks`. Check **Run details →
-   Delegated workers**, each result and its usage. Workers should not edit files.
+   Delegated workers**, each result and its usage. Open a receiving bot's worker
+   chat while it is running, then return through its parent link. Workers should
+   not edit files. Pass an image and check that its pixels, not just metadata,
+   appear as evidence in the worker's run details.
 4. In **Tasks**, create a one-time task and inspect its history. For a repeating
    task, pause it and use **Run now**; recurrence should remain paused afterward.
 5. Reopen the app and verify saved chats, connection selection and paused tasks.
 6. Preview a test image and upload a small PDF/DOCX to check packaged native dependencies.
+7. Configure teammates with clear specialties. Ask a researcher to generate an
+   image; verify the suggested specialist's icon and confirm or decline. Accept
+   should start a new chat with the same draft/attachments. Decline should keep
+   the current bot, and Cancel should retain the draft without starting work.
+8. Test a broad X news request. Inspect cited sources, request duration and
+   provider search counts. An exhausted allowance should lead to a useful answer
+   with gaps identified rather than an endless series of research requests.
+9. With a 32k local context and 16k generation setting, ask for a single-file HTML
+   artifact. Verify complete incremental file writes, useful recovery if needed,
+   and honest acceptance results. Model quality and speed remain provider-specific.
 
 Scheduled tasks require the app to remain open and the computer awake. Every model
 request uses the tester's provider account, including requests made by workers.

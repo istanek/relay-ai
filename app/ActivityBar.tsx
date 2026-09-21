@@ -1,10 +1,12 @@
 "use client";
 import { useId, useState } from "react";
 import { ICONS, type IconName } from "@/lib/icons";
+import type { Attachment, ToolStageState } from "@/lib/types";
+import StageAttachments from "./StageAttachments";
 
-type Stage = { id: string; label: string; detail?: string; icon?: string; state: "active" | "done" | "error" | "stopped" | "warning" };
+type Stage = { id: string; label: string; detail?: string; icon?: string; state: ToolStageState; attachments?: Attachment[] };
 type Group = { id: string; question: string; stages: Stage[]; done: boolean; run?: { status: string } };
-const stateLabel = { active: "Running", done: "Done", error: "Failed", stopped: "Stopped", warning: "Review" };
+const stateLabel = { active: "Running", queued: "Queued", done: "Done", error: "Failed", stopped: "Stopped", warning: "Review" };
 function Mark({ stage }: { stage?: Stage }) {
   return <span className={`sp-tool-mark ${stage?.state || "active"}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[(stage?.icon || "list") as IconName] || ICONS.list} /></svg></span>;
 }
@@ -28,7 +30,7 @@ export default function ActivityBar({ turns, running, elapsed }: { turns: Group[
       {[...groups].reverse().map(group => <div className="sp-tool-group" key={group.id}>
         <p className="sp-tool-question" title={group.question}>{group.question || "Agent task"}</p>
         <ol>{[...group.stages].reverse().map(stage => <li key={stage.id} data-state={stage.state}>
-          <Mark stage={stage} /><div><header><strong>{stage.label}</strong><small>{stateLabel[stage.state]}</small></header>{stage.detail && <p>{stage.detail}</p>}</div>
+          <Mark stage={stage} /><div><header><strong>{stage.label}</strong><small>{stateLabel[stage.state]}</small></header>{stage.detail && <p>{stage.detail}</p>}<StageAttachments attachments={stage.attachments} /></div>
         </li>)}</ol>
       </div>)}
     </div>}
