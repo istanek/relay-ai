@@ -14,8 +14,12 @@ Update it when behavior, release status or important limitations change.
   Run `git log -5 --oneline` and `git status --short --branch`
   on arrival; later commits may supersede this snapshot.
 - Windows installers and source/package metadata are **v1.0.3**. See
-  [release notes](RELEASE-1.0.3.md). Installers are built locally in `dist`;
-  publication of the GitLab release is pending explicit confirmation.
+  [release notes](RELEASE-1.0.3.md). Installers are available in the
+  [GitLab release](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.0.3)
+  and locally in `dist`. The release tag points to tested source commit
+  `ebebca17db69ed78182f90085eae043e180b4fe5`; subsequent publication documentation
+  updates do not change the installer payloads. Both uploaded installers were
+  downloaded again and verified against their SHA-256 checksums.
   Earlier release tags and their artifacts remain unchanged.
   Pulling source does not update an installed executable or an existing build.
 - v1.0.3 has Windows **x64** (Intel/AMD, not 32-bit x86) and **ARM64** packages.

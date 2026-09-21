@@ -13,7 +13,8 @@ for Windows on ARM. macOS builds target Apple Silicon and Intel separately and m
 be produced on a Mac or a macOS CI runner.
 
 Version **1.0.3**: [release notes](docs/RELEASE-1.0.3.md).
-Windows installers are built locally; GitLab release publication is pending.
+Download the Windows x64 and ARM64 installers from the
+[GitLab release](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.0.3).
 
 Open **Settings → Connections** to configure your own model service and credentials.
 Choose a working folder at the bottom of the sidebar. New installations use
