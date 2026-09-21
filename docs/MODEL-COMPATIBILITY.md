@@ -1,5 +1,70 @@
 # Checking a model before downloading
 
+## Automatic RTX Spark shortlist
+
+Opening **Settings > Local models** automatically shows **This computer** and two
+starting models: **Qwen3.8 27B** and **Qwen3.6 35B-A3B**. The shortlist deliberately
+contains only these two; the existing Hugging Face search remains below it.
+Both use the explicit Unsloth `UD-Q4_K_M` build. This is a reviewed four-bit default,
+not an automatic search for the highest precision or a claim of measured quality.
+Sizes and availability come from Hugging Face and are pinned to an immutable
+revision, rather than copied from a screenshot. **Review download** opens that
+exact build in the existing download panel and performs a fresh fit check. It does
+not start a transfer, install a runtime, change the active model or change context.
+
+The hardware overview shows RAM, available RAM, GPU identity/VRAM where measured,
+disk space and unified memory. NVIDIA RTX Spark N1X is recognized by its specific
+device name in both NVIDIA and Windows fallback probes; its RAM and GPU memory
+are counted once, as for GB10. This does not measure the CUDA allocation limit.
+The existing conservative shared-memory allowance remains in effect.
+
+The two models use hybrid architectures whose context cache is not estimated by
+this implementation. They therefore show **Context memory unverified**, even when
+their weights fit. **Starter pick · verify fit** is provisional: it requires a
+known budget, sufficient current free memory, disk space and at least 4 GiB beyond
+weights plus the normal runtime reserve. Unknown/custom/CPU-only configurations,
+host-RAM shortfalls and occupied memory suppress that provisional pick. The extra
+headroom is a local selection heuristic, not a cache estimate. Among provisional
+candidates, the MoE is the starting preference; the smaller model is the fallback.
+No memory fit or performance benchmark is implied by that preference. The UI
+distinguishes the configured context being checked from the advertised 256K limit.
+
+Only text weights are configured by this flow. Vision projectors, speculative/MTP
+launch options and dynamic context growth are not enabled, and a recent compatible
+llama.cpp build is still required. No image-input or full-context guarantee is
+copied from Hermes. Existing download warnings, disk blocking, explicit overrides
+and runtime setup behavior apply to the selected catalog model as usual.
+
+Only these two repositories are queried. Successful manifests are cached for five
+minutes, failures for 30 seconds, with overlapping manifest requests coalesced.
+Hardware reports are recomputed using the existing bounded probe cache. Refresh
+also refreshes hardware, manifests and bounded GGUF metadata. Cancelling one view
+does not cancel a different caller's shared manifest fetch. Individual failures
+remain visible, the other model remains usable, and manual search remains available.
+There is no model inference, remote executable code or background weight transfer.
+
+The interaction pattern (hardware overview, short catalog with per-model fit and
+size, then broader search) and the two initial file selections were adapted from
+[Hermes local models](https://hermes-agent.nousresearch.com/docs/user-guide/local-models)
+and its [public catalog](https://github.com/NousResearch/hermes-agent/blob/main/hermes_cli/local_runtime/catalog.json),
+reviewed on 2026-09-21. No Hermes implementation code or validation badges were
+copied. The selected repositories were verified directly:
+[Qwen3.8 27B](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) and
+[Qwen3.6 35B-A3B](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF).
+Their then-current four-bit weight sizes were 16,464,440,224 and 22,663,387,424
+bytes respectively, excluding vision adapters. These are remote file metadata,
+not locally measured inference results. Live sizes are used in the app.
+
+Validation of the shortlist: 220 isolated regressions passed; the 18 fit/catalog
+checks passed again after tightening the host-RAM guard. TypeScript and production
+preview build/bundle passed. The extended `scripts/ui-model-fit.mjs` passed
+automatic two-model display, pinned file preselection, no automatic download,
+small-GPU, partial/offline/retry behavior and the existing download-warning flow.
+App-only light/dark captures were inspected. All hardware/model scenarios used
+fixtures, not downloaded models or measured model performance on RTX Spark.
+
+## Manual search and download checks
+
 In **Settings > Local models > Find & download from Hugging Face**, select a
 repository and GGUF variant (or a Safetensors snapshot). The app automatically
 checks the computer running its server and shows a memory assessment before

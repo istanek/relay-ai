@@ -257,6 +257,7 @@ try {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const library = { settings: { directory: join(temp.path,"agent/models"), llamaExecutable: join(temp.path,"missing-server.exe"), runtimeInstalled: false, tokenConfigured: false, native: { platform:"win32", arch:"arm64", automatic:true, install:{phase:"idle",message:"",downloaded:0,total:0} } }, externalModels: [], downloads: [{id:"old-transfer",repo:"Earlier GGUF model",status:"completed",downloaded:2048,total:2048,file:"old.gguf",destination:join(temp.path,"agent/models/old"),error:"",created:Date.now()}] };
   let downloadRequest;
+  await page.route("**/api/model-recommendations*", route => route.fulfill({ status: 503, json: { error: "Catalog disabled in this isolated artifact test." } }));
   await page.route("**/api/model-library", async route => {
     if(route.request().method()==="GET") return route.fulfill({json:library});
     const body=route.request().postDataJSON();

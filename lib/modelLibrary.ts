@@ -12,7 +12,7 @@ import { modelHardware } from "./modelHardware";
 import { assessModelFit } from "./modelFit";
 import { ggufMemoryMetadata } from "./modelMemoryMetadata";
 import { harnessSettings } from "./harnessSettings";
-import type { ModelFit, ModelMemoryMetadata } from "./modelFitTypes";
+import type { HardwareSnapshot, ModelFit, ModelMemoryMetadata } from "./modelFitTypes";
 export { llamaExecutable } from "./nativeRuntime";
 
 export type ModelFormat = "gguf" | "safetensors";
@@ -100,7 +100,7 @@ export function selectModelFiles(manifest: HubManifest, format: ModelFormat, fil
   return parts.sort((a,b) => a.path.localeCompare(b.path));
 }
 const memoryHeaders = new Map<string, ModelMemoryMetadata>();
-async function downloadAssessment(manifest: HubManifest, format: ModelFormat, file: string | undefined, readHeader: boolean, signal?: AbortSignal, refresh = false): Promise<ModelFit> {
+async function downloadAssessment(manifest: HubManifest, format: ModelFormat, file: string | undefined, readHeader: boolean, signal?: AbortSignal, refresh = false, hardware?: HardwareSnapshot): Promise<ModelFit> {
   const selected = selectModelFiles(manifest, format, file), key = `${manifest.repo}@${manifest.revision}/${file || ""}`;
   if (refresh) memoryHeaders.delete(key);
   let metadata = memoryHeaders.get(key) || {};
@@ -121,7 +121,7 @@ async function downloadAssessment(manifest: HubManifest, format: ModelFormat, fi
   }
   signal?.throwIfAborted();
   const context = Math.min(harnessSettings().contextTokens, Math.max(1, Number(process.env.LLAMA_MAX_CTX) || 1000000));
-  const fit = assessModelFit({ hardware: await modelHardware(modelHome(), refresh), weightBytes: selected.filter(f => /\.(gguf|safetensors)$/i.test(f.path)).reduce((sum, f) => sum + f.bytes, 0), downloadBytes: selected.reduce((sum, f) => sum + f.bytes, 0), metadata,
+  const fit = assessModelFit({ hardware: hardware || await modelHardware(modelHome(), refresh), weightBytes: selected.filter(f => /\.(gguf|safetensors)$/i.test(f.path)).reduce((sum, f) => sum + f.bytes, 0), downloadBytes: selected.reduce((sum, f) => sum + f.bytes, 0), metadata,
     contextTokens: context, customRuntime: !!process.env.LLAMA_EXTRA_ARGS?.trim(), cpuOnly: process.env.LLAMA_NGL === "0" });
   signal?.throwIfAborted();
   if (format === "gguf") for (const candidate of manifest.files.filter(f => /\.gguf$/i.test(f.path) && Number(f.path.match(/-(\d+)-of-\d+\.gguf$/i)?.[1] || 1) === 1)) {
@@ -129,6 +129,9 @@ async function downloadAssessment(manifest: HubManifest, format: ModelFormat, fi
   }
   fit.alternatives.sort((a, b) => b.bytes - a.bytes); fit.alternatives = fit.alternatives.slice(0, 5);
   return fit;
+}
+export async function checkModelManifest(manifest: HubManifest, file: string, signal?: AbortSignal, refresh = false, hardware?: HardwareSnapshot) {
+  return downloadAssessment(manifest, "gguf", file, true, signal, refresh, hardware);
 }
 export async function checkModelDownload(repo: string, revision: string, format: ModelFormat, file?: string, signal?: AbortSignal, refresh = false) {
   if (!["gguf", "safetensors"].includes(format) || !/^[a-f0-9]{40}$/.test(revision)) throw new Error("Choose a pinned model variant first.");

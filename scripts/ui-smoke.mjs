@@ -85,6 +85,7 @@ smoke: try {
       ...(downloaded ? [{ file: "C:/models/new-download.gguf", name: "new-download.gguf", bytes: 2048, architecture: "test", trainedContext: 32768, loaded: false }] : [])],
     server: { running: false, ours: false, pid: null, port: 8080, model: null, baseUrl: "http://127.0.0.1:8080/v1", loading: null, error: null }
   } }));
+  await page.route("**/api/model-recommendations*", route => route.fulfill({ status: 503, json: { error: "Catalog disabled in this isolated smoke test." } }));
   await dialog.getByRole("button", { name: "Local models", exact: true }).click();
   await dialog.locator(".sp-local-list").waitFor();
   await dialog.getByText("initial.gguf", { exact: true }).waitFor();

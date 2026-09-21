@@ -12,7 +12,12 @@ const hardware = { checkedAt: Date.now(), platform: "win32", arch: "arm64", cpu:
 const small = { status: "fits", title: "Likely to fit in memory", reasons: ["Fixture: weights and context fit with headroom."], suggestions: [], hardware, downloadBytes: 3 * GiB, weightBytes: 3 * GiB, contextTokens: 32768, kvBytes: GiB, overheadBytes: GiB, estimatedBytes: 5 * GiB, memoryBudget: 7 * GiB, memoryLabel: "Fixture GPU usable VRAM estimate", diskEnough: true, alternatives: [] };
 const large = { ...small, status: "not-recommended", title: "Not recommended for this computer", reasons: ["The model needs 17.6 GiB before context cache; this GPU has 8.0 GiB VRAM."], suggestions: ["Choose a smaller model or a smaller quantized variant."], weightBytes: 16 * GiB, downloadBytes: 16 * GiB, estimatedBytes: 20 * GiB, alternatives: [{ file: "small-Q4.gguf", bytes: 3 * GiB }] };
 const manifest = { repo: "fixture/model", revision: "a".repeat(40), files: [{ path: "large-Q8-00001-of-00002.gguf", bytes: 8 * GiB }, { path: "large-Q8-00002-of-00002.gguf", bytes: 8 * GiB }, { path: "small-Q4.gguf", bytes: 3 * GiB }] };
-let app, server, page, log = "", download, mode = "normal", releaseSlow, notifySlow, checks = 0;
+const sparkHardware = { ...hardware, ramTotal: 48 * GiB, ramAvailable: 42 * GiB, gpus: [{ name: "NVIDIA RTX Spark N1X (fixture)", total: 46 * GiB, free: 40 * GiB, unified: true }], notes: ["Shared RAM and GPU memory are counted once."] };
+const catalog = [
+  { id: "qwen38-27b", name: "Qwen3.8 27B", repo: "unsloth/Qwen3.8-27B-GGUF", file: "Qwen3.8-27B-UD-Q4_K_M.gguf", bytes: 16464440224 },
+  { id: "qwen36-35b", name: "Qwen3.6 35B-A3B", repo: "unsloth/Qwen3.6-35B-A3B-MTP-GGUF", file: "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf", bytes: 22663387424 },
+].map(entry => ({ ...entry, manifest: { repo: entry.repo, revision: "c".repeat(40), files: [{ path: entry.file, bytes: entry.bytes }] }, error: "", assessment: { ...small, hardware: sparkHardware, status: "caution", title: "May fit, with limitations", downloadBytes: entry.bytes, weightBytes: entry.bytes, kvBytes: null, estimatedBytes: null, memoryBudget: 48 * GiB * .7, reasons: ["Context-cache memory is not verified for this hybrid model."], alternatives: [] } }));
+let app, server, page, log = "", download, mode = "normal", recommendationMode = "normal", recommendationRequests = 0, releaseSlow, notifySlow, checks = 0;
 const errors = [];
 const provider = await fakeProvider((_body, response, _n, request) => { assert.equal(request.method, "GET", "UI fit checks must not run inference"); response.end(JSON.stringify({ data: [{ id: "test-model" }] })); }, { metadata: true });
 try {
@@ -30,6 +35,12 @@ try {
   page = await app.firstWindow(); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000); page.on("pageerror", e => errors.push(e.message)); await page.emulateMedia({ reducedMotion: "reduce" });
   const output = join(root, "tests/.tmp/ui-model-fit"); mkdirSync(output, { recursive: true });
   async function capture(name) { await app.evaluate(async ({ BrowserWindow }) => { await BrowserWindow.getAllWindows()[0].webContents.capturePage(); }); await page.waitForTimeout(250); const value = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64")); writeFileSync(join(output, name), Buffer.from(value, "base64")); }
+  await page.route("**/api/model-recommendations*", route => {
+    recommendationRequests++;
+    if (recommendationMode === "offline") return route.fulfill({ status: 503, json: { error: "Fixture catalog offline" } });
+    const models = recommendationMode === "small" ? catalog.map(m => ({ ...m, assessment: large })) : recommendationMode === "partial" ? catalog.map((m, i) => i ? { ...m, manifest: null, assessment: null, error: "Fixture build unavailable" } : m) : catalog;
+    return route.fulfill({ json: { hardware: recommendationMode === "small" ? hardware : sparkHardware, models, suggestedId: recommendationMode === "normal" ? "qwen36-35b" : null, checkedAt: Date.now() } });
+  });
   await page.route("**/api/model-library?*", route => {
     const q = new URL(route.request().url()).searchParams;
     return route.fulfill({ json: q.has("repo") ? manifest : { models: [{ id: manifest.repo, downloads: 1, gated: false }] } });
@@ -39,6 +50,8 @@ try {
     const body = route.request().postDataJSON();
     if (body.action === "check-fit") {
       checks++;
+      const candidate = catalog.find(m => m.repo === body.repo);
+      if (candidate) { assert.equal(body.revision, candidate.manifest.revision); assert.equal(body.file, candidate.file); return route.fulfill({ json: { assessment: candidate.assessment } }); }
       if (mode === "slow") { mode = "normal"; notifySlow(); await new Promise(resolve => { releaseSlow = resolve; }); }
       if (mode === "error") return route.fulfill({ status: 400, json: { error: "Fixture temporary check failure" } });
       const assessment = mode === "disk" ? { ...small, status: "not-recommended", title: "Not enough disk space", diskEnough: false } : mode === "unknown" ? { ...small, status: "unknown", title: "Memory fit is not fully verified", kvBytes: null, estimatedBytes: null, memoryBudget: null } : body.file.startsWith("large") ? large : small;
@@ -49,6 +62,27 @@ try {
     return route.fulfill({ json: {} }); // Never a real runtime or model download.
   });
   await page.getByRole("button", { name: "Settings", exact: true }).click(); await page.getByRole("button", { name: "Local models", exact: true }).click();
+  const recommendations = page.getByRole("region", { name: "Recommended local models", exact: true });
+  const firstModel = recommendations.getByRole("article", { name: "Qwen3.8 27B", exact: true }), secondModel = recommendations.getByRole("article", { name: "Qwen3.6 35B-A3B", exact: true });
+  await recommendations.getByText("Unified memory · counted once", { exact: true }).waitFor(); assert.equal(await recommendations.getByRole("article").count(), 2);
+  assert.equal(await recommendations.getByText("Context memory unverified", { exact: true }).count(), 2); assert.equal(download, undefined);
+  await recommendations.scrollIntoViewIfNeeded(); await capture("recommendations-light.png");
+  await secondModel.getByRole("button", { name: /Review download/ }).click();
+  await page.getByRole("region", { name: "Hardware compatibility", exact: true }).getByText("May fit, with limitations", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("GGUF file", { exact: true }).inputValue(), catalog[1].file); assert.equal(await page.getByLabel("Model runtime", { exact: true }).inputValue(), "llama"); assert.equal(download, undefined);
+  await firstModel.getByRole("button", { name: /Review download/ }).click();
+  await page.getByRole("region", { name: "Hardware compatibility", exact: true }).getByText("May fit, with limitations", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("GGUF file", { exact: true }).inputValue(), catalog[0].file);
+  recommendationMode = "small"; await recommendations.getByRole("button", { name: "Refresh recommendations", exact: true }).click(); await firstModel.getByText("Not recommended for this computer", { exact: true }).waitFor();
+  assert.equal(await recommendations.getByText(/Starter pick/).count(), 0);
+  recommendationMode = "partial"; await recommendations.getByRole("button", { name: "Refresh recommendations", exact: true }).click(); await secondModel.getByText("Fixture build unavailable", { exact: true }).waitFor();
+  assert.equal(await firstModel.getByRole("button", { name: /Review download/ }).isEnabled(), true); assert.equal(await secondModel.getByRole("button", { name: /Review download/ }).isDisabled(), true);
+  recommendationMode = "offline"; await recommendations.getByRole("button", { name: "Refresh recommendations", exact: true }).click(); await recommendations.getByRole("alert").waitFor();
+  assert.equal(await recommendations.getByRole("article").count(), 2); assert.equal(await firstModel.getByRole("button", { name: /Review download/ }).isDisabled(), true);
+  recommendationMode = "normal"; await recommendations.getByRole("button", { name: "Refresh recommendations", exact: true }).click(); await recommendations.getByText("Starter pick · verify fit", { exact: true }).waitFor();
+  assert.equal(recommendationRequests, 5, "recommendations are not refetched by the library's background job polling");
+  await page.getByText("Find & download from Hugging Face", { exact: true }).click(); // Close the panel opened by the recommendation.
+  console.log("Automatic two-model shortlist, unified memory, pinned preselection, weak hardware and retry states passed.");
   await page.getByText("Find & download from Hugging Face", { exact: true }).click();
   await page.getByLabel("Search Hugging Face", { exact: true }).fill("fixture/model"); await page.getByRole("button", { name: "Open repo", exact: true }).click();
   const file = page.getByLabel("GGUF file", { exact: true }), report = page.getByRole("region", { name: "Hardware compatibility", exact: true }), button = page.getByRole("button", { name: "Download & prepare", exact: true }), consent = page.getByRole("checkbox", { name: /I understand this model is not recommended/ });
@@ -73,7 +107,8 @@ try {
   await fetch(base + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "dark" }) }); await page.reload();
   await page.getByRole("button", { name: "Settings", exact: true }).click(); await page.getByRole("button", { name: "Local models", exact: true }).click(); await page.getByText("Find & download from Hugging Face", { exact: true }).click();
   await page.getByLabel("Search Hugging Face", { exact: true }).fill("fixture/model"); await page.getByRole("button", { name: "Open repo", exact: true }).click(); await file.selectOption("small-Q4.gguf"); await report.getByText("Likely to fit in memory", { exact: true }).waitFor(); await report.scrollIntoViewIfNeeded(); await capture("model-fits-dark.png");
-  assert.deepEqual(errors, []); assert.ok(checks >= 10);
+  await page.getByText("Find & download from Hugging Face", { exact: true }).click(); await recommendations.scrollIntoViewIfNeeded(); await capture("recommendations-dark.png");
+  assert.deepEqual(errors, []); assert.ok(checks >= 12);
   console.log("PASS: model suitability UI, full-shard sizes, smaller variants, explicit override, stale/error/disk handling and light/dark themes. No real downloads or inference.");
 } catch (error) { console.error(log.slice(-2000)); if (page) console.error((await page.locator("body").innerText()).slice(-5000)); throw error; }
 finally { releaseSlow?.(); if (app) await app.close(); if (server && server.exitCode === null) { const exited = once(server, "exit"); server.kill(); await exited; } await provider.close(); temp.cleanup(); }

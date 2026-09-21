@@ -4,6 +4,8 @@ import type { DownloadJob, HubManifest, HubModel, ModelFormat } from "@/lib/mode
 import type { RuntimeInstall } from "@/lib/nativeRuntime";
 import type { ModelFit } from "@/lib/modelFitTypes";
 import ModelFitCheck from "./ModelFitCheck";
+import ModelRecommendations from "./ModelRecommendations";
+import type { ModelRecommendation } from "@/lib/modelRecommendationTypes";
 
 const sizes = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GiB` : `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
 const runtimes = [
@@ -24,6 +26,7 @@ export default function ModelLibrary({ onDownloaded }: { onDownloaded: () => voi
   const assessment = fit?.key === fitKey ? fit.assessment : null;
   const [resultsOpen, setResultsOpen] = useState(false), [hasSearched, setHasSearched] = useState(false), [searching, setSearching] = useState(false), [searchError, setSearchError] = useState("");
   const queryInput = useRef<HTMLInputElement>(null);
+  const hubBrowser = useRef<HTMLDetailsElement>(null);
   const lastExe = useRef("");
   const [mutating, setMutating] = useState(false), [error, setError] = useState(""), [exe, setExe] = useState(""), [token, setToken] = useState(""), [saved, setSaved] = useState("");
   const searchController = useRef<AbortController | null>(null), callback = useRef(onDownloaded), finished = useRef(new Set<string>());
@@ -33,6 +36,11 @@ export default function ModelLibrary({ onDownloaded }: { onDownloaded: () => voi
   const resetSearch = () => { searchController.current?.abort(); searchController.current = null; setSearching(false); setSearchError(""); setResults([]); setManifest(null); pickFile(""); setHasSearched(false); setResultsOpen(false); };
   const changeQuery = (value: string) => { setQuery(value); resetSearch(); };
   const selectRuntime = (value: string) => { resetSearch(); setRuntime(value); setFilesOnly(false); };
+  const chooseRecommendation = (model: ModelRecommendation) => {
+    if (!model.manifest || busy) return;
+    resetSearch(); setRuntime("llama"); setFilesOnly(false); setQuery(model.repo); setManifest(model.manifest); pickFile(model.file); setHasSearched(true); setResultsOpen(true);
+    if (hubBrowser.current) { hubBrowser.current.open = true; hubBrowser.current.scrollIntoView({ block: "start" }); }
+  };
   useEffect(() => { callback.current = onDownloaded; }, [onDownloaded]);
   useEffect(() => {
     const controller = new AbortController(); let timer: ReturnType<typeof setTimeout>;
@@ -82,7 +90,8 @@ export default function ModelLibrary({ onDownloaded }: { onDownloaded: () => voi
       <label className="sp-agent-field"><span>Hugging Face read token (optional)</span><input type="password" autoComplete="new-password" value={token} placeholder={settings?.tokenConfigured ? "Saved token" : "For private or gated models"} onChange={event => setToken(event.target.value)} /></label>
       <div className="sp-library-actions"><button type="button" disabled={busy || !token} onClick={() => void post({ action: "settings", token })}>Save token</button>{settings?.tokenConfigured && <button type="button" disabled={busy} onClick={() => void post({ action: "settings", removeToken: true })}>Remove token</button>}<span role="status">{saved}</span></div>
     </details>
-    <details className="sp-hub-browser"><summary>Find & download from Hugging Face</summary>
+    <ModelRecommendations disabled={busy || active || installing} onChoose={chooseRecommendation} />
+    <details ref={hubBrowser} className="sp-hub-browser"><summary>Find & download from Hugging Face</summary>
       <div className="sp-hub-format-filter" role="group" aria-label="Hugging Face format filter">
         <button type="button" aria-pressed={selected.format === "gguf"} onClick={() => selectRuntime("llama")}>For llama.cpp · GGUF</button>
         <button type="button" aria-pressed={selected.format === "safetensors"} onClick={() => selectRuntime("vllm")}>Other servers · Safetensors</button>

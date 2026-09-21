@@ -58,6 +58,7 @@ try {
 
   let notifySlow;
   slowStarted = new Promise(resolve => { notifySlow = resolve; });
+  await page.route("**/api/model-recommendations*", route => route.fulfill({ status: 503, json: { error: "Catalog disabled in this isolated search test." } }));
   await page.route("**/api/model-library?*", async route => {
     const q = new URL(route.request().url()).searchParams;
     if (q.get("search") === "slow") { const gate = new Promise(resolve => { releaseSlow = resolve; }); notifySlow(); await gate; }

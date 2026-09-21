@@ -6,12 +6,13 @@ import type { HardwareSnapshot } from "./modelFitTypes";
 
 type Probe = (executable: string, args: string[]) => Promise<string>;
 const amount = (text: string) => /^\d+(?:\.\d+)?$/.test(text.trim()) && Number(text) > 0 ? Number(text) * 1024 ** 2 : null;
+const nvidiaUnified = (name: string) => /\b(?:GB10|NVIDIA RTX Spark N1X)\b/i.test(name);
 export function parseNvidiaMemory(text: string): HardwareSnapshot["gpus"] {
   return text.split(/\r?\n/).filter(Boolean).flatMap(line => {
     const parts = line.match(/(?:"(?:[^"]|"")*"|[^,]+)(?:,|$)/g)?.map(s => s.replace(/,$/, "").trim().replace(/^"|"$/g, "").replaceAll('""', '"'));
     if (!parts || parts.length !== 3 || !parts[0]) return [];
     const total = amount(parts[1]), free = parts[2].trim() === "0" ? 0 : amount(parts[2]);
-    return [{ name: parts[0].slice(0, 160), total, free: total !== null && free !== null ? Math.min(total, free) : null, unified: /\bGB10\b/i.test(parts[0]) }];
+    return [{ name: parts[0].slice(0, 160), total, free: total !== null && free !== null ? Math.min(total, free) : null, unified: nvidiaUnified(parts[0]) }];
   }).slice(0, 16);
 }
 export async function inspectHardware(input: { platform: string; arch: string; cpu: string; ramTotal: number; ramAvailable: number; diskFree: number | null }, probe: Probe): Promise<HardwareSnapshot> {
@@ -26,7 +27,7 @@ export async function inspectHardware(input: { platform: string; arch: string; c
     try {
       // Win32_VideoController.AdapterRAM is a 32-bit field, so never use it for VRAM capacity.
       const names = await probe(join(process.env.SystemRoot || "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name"]);
-      snapshot.gpus = names.split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 16).map(name => ({ name: name.slice(0, 160), total: null, free: null, unified: false }));
+      snapshot.gpus = names.split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 16).map(name => ({ name: name.slice(0, 160), total: null, free: null, unified: nvidiaUnified(name) }));
     } catch { /* The UI reports unknown rather than declaring no GPU. */ }
   }
   if (!snapshot.gpus.some(g => g.unified || g.total !== null)) snapshot.notes.push("GPU memory could not be measured. This does not mean no GPU is installed. Check the driver or use your server's own hardware information.");

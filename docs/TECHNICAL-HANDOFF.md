@@ -31,6 +31,14 @@ override for unsuitable models. Unknown measurements remain unverified. See
 [model compatibility behavior and limits](MODEL-COMPATIBILITY.md). The current
 implementation does not benchmark speed or guarantee backend/architecture support.
 
+The next-release model picker also shows an automatic two-entry RTX Spark shortlist:
+Qwen3.8 27B and Qwen3.6 35B-A3B, using their explicit Unsloth UD-Q4_K_M builds.
+Hardware, live sizes and provisional fit appear before manual HF search. Review
+download preselects the pinned build and reruns the normal preflight; no automatic
+weight download/model switch. N1X shared memory is counted once. Hybrid context
+memory remains unverified, and image adapters/context growth/MTP setup are not
+automatically enabled. See the compatibility document for selection and cache rules.
+
 ## What is implemented
 
 The v1.0.0 baseline includes persistent chat, model connections, agent tools and
@@ -146,6 +154,16 @@ script uses `.next-release` and architecture-specific staged dependencies.
 macOS packages must be built and validated on a Mac. See [release procedure](RELEASING.md).
 
 ## Verification snapshot and engineering rules
+
+Automatic shortlist: all 220 isolated regressions passed, including seven new
+cases covering the two-entry catalog, N1X recognition, capacity/free-memory
+selection, pinned metadata, caching, partial/offline failures and overlapping
+request cancellation. The 18 relevant checks passed again after tightening the
+host-RAM guard. TypeScript and production preview build/bundle passed. The extended
+`scripts/ui-model-fit.mjs` passed automatic display, pinned preselection, small-GPU,
+partial/offline/retry cases and the existing download-guard scenarios. Light/dark
+app-only captures were inspected. No live inference or real model/runtime download
+was used. Other UI smoke scripts now mock the new catalog endpoint as well.
 
 Hardware-suitability follow-up: all 213 isolated regressions passed, including 11
 new cases. The focused cases passed again after the final host-RAM caution.

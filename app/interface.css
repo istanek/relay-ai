@@ -409,6 +409,22 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-run-steps li > span { color: var(--sp-accent); width: 18px; }.sp-run-steps strong { font-weight: 500; }
 .sp-run-steps small { display: block; overflow-wrap: anywhere; }.sp-run-steps [data-state=error] { color: #c44b50; }
 .sp-model-library { display: grid; gap: 16px; padding-bottom: 24px; margin-bottom: 24px; border-bottom: 1px solid var(--sp-line-strong); }
+.sp-recommendations { display: grid; gap: 16px; border-top: 1px solid var(--sp-line); padding-top: 20px; }
+.sp-recommendations > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.sp-recommendations h3, .sp-recommendations h4, .sp-recommendations p { margin: 0; }
+.sp-recommendations h3 { font-size: 15px; }.sp-recommendations h4 { font-size: 15px; }
+.sp-recommendation-hardware { display: grid; gap: 10px; font-size: 12px; overflow-wrap: anywhere; }
+.sp-model-count, .sp-model-badges span, .sp-starter-badge { padding: 4px 8px; border-radius: 5px; background: var(--sp-surface); border: 1px solid var(--sp-line); font-size: 11px; }
+.sp-model-count { margin-left: 6px; }.sp-model-badges { display: flex; gap: 6px; flex-wrap: wrap; }
+.sp-recommendation-list { display: grid; gap: 14px; }
+.sp-recommendation { display: grid; gap: 12px; padding: 18px; border: 1px solid var(--sp-line-strong); border-radius: 12px; min-width: 0; }
+.sp-recommendation-title { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.sp-recommendation > p, .sp-recommendation-explanation, .sp-recommendation-hardware details { color: var(--sp-muted); font-size: 12px; line-height: 1.65; }
+.sp-recommendation-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 12px; }
+.sp-model-badges .sp-fit-badge { font-weight: 600; background: var(--sp-surface); border: 1px solid var(--sp-line-strong); }
+.sp-model-badges .sp-fit-badge.fits { color: light-dark(#238458, #75d9ac); }.sp-model-badges .sp-fit-badge.caution { color: var(--sp-warning); }.sp-model-badges .sp-fit-badge.not-recommended { color: var(--sp-danger); }
+.sp-starter-badge { color: var(--sp-accent); border-color: var(--sp-accent); }
+.sp-recommendation-explanation p + p { margin-top: 8px; }.sp-recommendations ul { padding-left: 18px; }
 .sp-library-path, .sp-download code { font-size: 12px; overflow-wrap: anywhere; }
 .sp-library-search, .sp-library-actions, .sp-library-import { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .sp-library-search input { flex: 1; min-width: 150px; padding: 10px 12px; border: 1px solid var(--sp-line-strong); border-radius: 8px; background: var(--sp-surface); }
