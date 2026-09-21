@@ -1,0 +1,98 @@
+# Checking a model before downloading
+
+In **Settings > Local models > Find & download from Hugging Face**, select a
+repository and GGUF variant (or a Safetensors snapshot). The app automatically
+checks the computer running its server and shows a memory assessment before
+enabling the download button. This is the app's computer, not a remote model
+server or a browser client's machine.
+
+- **Likely to fit in memory:** recognized context-cache metadata and the current
+  memory readings leave room for weights, estimated cache and a runtime reserve.
+- **May fit, with limitations:** memory is occupied, the cache estimate is
+  incomplete, or CPU-only execution is configured. Read the specific reasons.
+- **Not recommended for this computer:** the estimated requirement exceeds the
+  available capacity budget. Choose a smaller variant, reduce the configured
+  context where applicable, or use a more suitable computer. Explicitly checking
+  **Download anyway** permits downloading for another computer or manual tuning.
+- **Memory fit is not fully verified:** GPU capacity could not be read. Missing
+  evidence never becomes a positive GPU recommendation.
+
+Low disk space disables downloading until resolved. This also remains enforced
+by the downloader. Smaller complete GGUF variants in the same repository are
+offered as alternatives; selecting one performs a new check. Their smaller file
+size alone does not promise a fit. Changing the file, repository, format or
+download mode clears the previous assessment and override. **Refresh check**
+refreshes hardware and metadata. A failed check offers retry. Server-side download
+validation repeats the size assessment and requires an explicit override for a
+negative result before creating a job or preparing a runtime.
+
+## Measurements and estimates
+
+The app reads system RAM/free memory and available disk space. NVIDIA total/free
+VRAM comes from a bounded, read-only `nvidia-smi` query. Unavailable values stay
+unknown. On Windows, CIM can identify other GPUs, but its 32-bit AdapterRAM field
+is deliberately not used as a VRAM measurement. Other GPU backends may therefore
+show unknown memory. Probes have four-second timeouts and a 15-second cache;
+explicit refresh bypasses that cache. No drivers or system settings are changed.
+
+Apple Silicon (including detection under Rosetta) and NVIDIA GB10 are treated as
+unified-memory devices: system RAM is counted once, not added to a fictitious
+separate VRAM pool. The planning allowance is 70% of physical memory; actual Metal
+or CUDA allocation limits are not measured. Multiple discrete GPUs are assessed
+individually using the largest capacity, without assuming their VRAM can be pooled.
+The result names that GPU; placement, backend support and splitting still need a
+compatible runtime configuration.
+
+Download size includes every GGUF shard in the selected variant, or every selected
+file of the Safetensors snapshot. Weight size counts only weight files. A GGUF
+check reads at most a 512 KiB prefix from the pinned Hugging Face revision to parse
+metadata. It uses a Range request, bounds the bytes consumed even when a server
+ignores Range, and cancels the stream afterwards. It does not download or load the
+whole model, run inference, execute repository code or trust model-card instructions.
+Parsed headers are cached for up to 32 variants; a direct download can still use
+the weight-only assessment when no header check was done. Safetensors and unknown
+or hybrid architectures retain an unknown context-cache estimate.
+
+For recognized full-attention GGUF decoder layouts, the F16 cache estimate for
+one context is `layers * KV heads * (key width + value width) * 2 * context`.
+Context follows the app's configured cap, limited by available training metadata.
+The estimate does not model recurrent/MLA/hybrid caches, sliding-window savings,
+parallel requests or custom runtime arguments. Unknown values stay unknown;
+they are not replaced by zero. The provisional runtime reserve is the larger of
+1 GiB and 20% of weight-file size. Discrete GPUs additionally retain the larger of
+512 MiB and 10% of VRAM for other use. CPU-only mode reserves the larger of 4 GiB
+and 20% of RAM. These are local conservative planning rules, not measured peak
+allocations or guarantees published by the hardware/model vendor.
+Low host-RAM headroom also downgrades a positive discrete-GPU result to caution;
+having enough VRAM alone does not establish that loading/buffering will be smooth.
+
+Memory capacity does not establish inference speed. Compute capability, memory
+bandwidth, quantization kernels, model architecture support, batch size and other
+applications matter. The app does not benchmark a model before downloading it,
+automatically unload another application, reduce the saved context, or retune GPU
+offloading. A small GPU may use CPU offload, with additional configuration and
+potentially much slower generation.
+
+Implementation follows the TypeSafe skill's instruction to keep measurements,
+arithmetic and policy in code. No probabilistic judgment or additional model/API
+dependency is used. Live TypeSafe documentation was inaccessible during this
+change; the existing Jev integration remains unchanged.
+
+Sources consulted: [NVIDIA system management interface](https://docs.nvidia.com/deploy/nvidia-smi/index.html)
+documents selective memory queries and unsupported values;
+[NVIDIA DGX Spark specifications](https://www.nvidia.com/en-us/products/workstations/dgx-spark/)
+document GB10 coherent unified memory;
+[Hugging Face memory estimator caveats](https://huggingface.co/docs/accelerate/usage_guides/model_size_estimator#caveats-with-this-calculator)
+explain why weight size alone is insufficient. The app's reserve percentages and
+recommendation thresholds are implementation choices, not claims copied from these
+sources or measurements of model speed.
+
+Validation: 213 isolated regressions passed, including 11 new checks for known and
+unknown GPUs, shared memory, busy VRAM, context length, shard accounting, malformed
+headers, disk capacity and the explicit download override. TypeScript and production
+preview build/bundle passed. `scripts/ui-model-fit.mjs` passed with mocked hardware
+and model endpoints, covering smaller-variant selection, stale responses, backend
+rechecks, unknown/error states, disk blocking and override reset. App-only captures
+were inspected in light and dark themes. No real model download, runtime installation
+or inference was used as a test. Mac/GB10 behavior uses fixtures, not measurements
+on those machines; this is not a cross-platform benchmark certification.

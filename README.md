@@ -38,6 +38,15 @@ stored server-side and never returned in settings responses or sent to the chat 
 For environment configuration use `SEARCH_PROVIDER=ollama` and
 `SEARCH_OLLAMA_KEY=...`. See the [Ollama web search API documentation](https://docs.ollama.com/capabilities/web-search).
 
+### Hugging Face model suitability (next release)
+
+Before downloading a model, **Settings > Local models** checks the selected
+variant against RAM, GPU memory and free disk space. Complete shard sets and,
+where supported, context-cache memory are included. Oversized variants are marked
+**Not recommended for this computer**, with smaller alternatives and an explicit
+download-anyway choice. Unknown hardware/metadata remains unverified. This is a
+memory estimate, not a speed benchmark; see [checks and limits](docs/MODEL-COMPATIBILITY.md).
+
 ## Bot workspaces and cron (next release)
 
 Select a bot in the row above the chat. The sidebar shows that bot's conversations;

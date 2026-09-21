@@ -1,4 +1,4 @@
-import { cancelDownload, hubManifest, librarySettings, listDownloads, saveLibrarySettings, searchHubModels, startModelDownload } from "@/lib/modelLibrary";
+import { cancelDownload, checkModelDownload, ModelFitWarning, hubManifest, librarySettings, listDownloads, saveLibrarySettings, searchHubModels, startModelDownload } from "@/lib/modelLibrary";
 import { changeLocalModel, importLocalModel, listLocalModels } from "@/lib/localModels";
 import { deleteOfflineModel } from "@/lib/offlineModels";
 import { sameOriginJson } from "@/lib/http";
@@ -21,9 +21,10 @@ export async function POST(request: Request) {
     if (body.action === "install-runtime") return Response.json({ native: startRuntimeSetup() });
     if (body.action === "cancel-runtime") return Response.json({ native: cancelRuntimeSetup() });
     if (body.action === "settings") return Response.json({ settings: saveLibrarySettings(body) });
-    if (body.action === "download") return Response.json({ job: await startModelDownload(String(body.repo || ""), String(body.revision || ""), body.format, body.file, { runtime: String(body.runtime || "llama"), autoSetup: body.autoSetup !== false }) });
+    if (body.action === "check-fit") return Response.json({ assessment: await checkModelDownload(String(body.repo || ""), String(body.revision || ""), body.format, body.file, request.signal, body.refresh === true) }, { headers: { "cache-control": "no-store" } });
+    if (body.action === "download") return Response.json({ job: await startModelDownload(String(body.repo || ""), String(body.revision || ""), body.format, body.file, { runtime: String(body.runtime || "llama"), autoSetup: body.autoSetup !== false, acknowledgeRisk: body.acknowledgeRisk === true }) });
     if (body.action === "cancel") return Response.json(cancelDownload(String(body.id || "")));
     if (body.action === "import") return Response.json({ job: await importLocalModel(String(body.file || "")) });
     throw new Error("Unknown model library action.");
-  } catch (error) { return Response.json({ error: (error as Error).message }, { status: 400 }); }
+  } catch (error) { return Response.json({ error: (error as Error).message, ...(error instanceof ModelFitWarning ? { assessment: error.assessment } : {}) }, { status: error instanceof ModelFitWarning ? 409 : 400 }); }
 }

@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { DownloadJob, HubManifest, HubModel, ModelFormat } from "@/lib/modelLibrary";
 import type { RuntimeInstall } from "@/lib/nativeRuntime";
+import type { ModelFit } from "@/lib/modelFitTypes";
+import ModelFitCheck from "./ModelFitCheck";
 
 const sizes = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GiB` : `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
 const runtimes = [
@@ -17,6 +19,9 @@ export default function ModelLibrary({ onDownloaded }: { onDownloaded: () => voi
   const [settings, setSettings] = useState<Settings | null>(null), [jobs, setJobs] = useState<DownloadJob[]>([]), [external, setExternal] = useState<{ file: string; name: string; bytes: number }[]>([]);
   const [query, setQuery] = useState(""), [runtime, setRuntime] = useState("llama"), [results, setResults] = useState<HubModel[]>([]), [manifest, setManifest] = useState<HubManifest | null>(null), [file, setFile] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false), [filesOnly, setFilesOnly] = useState(false);
+  const [fit, setFit] = useState<{ key: string; assessment: ModelFit } | null>(null), [riskAccepted, setRiskAccepted] = useState("");
+  const fitKey = JSON.stringify([manifest?.repo, manifest?.revision, runtime, file, filesOnly]);
+  const assessment = fit?.key === fitKey ? fit.assessment : null;
   const [resultsOpen, setResultsOpen] = useState(false), [hasSearched, setHasSearched] = useState(false), [searching, setSearching] = useState(false), [searchError, setSearchError] = useState("");
   const queryInput = useRef<HTMLInputElement>(null);
   const lastExe = useRef("");
@@ -24,7 +29,8 @@ export default function ModelLibrary({ onDownloaded }: { onDownloaded: () => voi
   const searchController = useRef<AbortController | null>(null), callback = useRef(onDownloaded), finished = useRef(new Set<string>());
   const selected = runtimes.find(item => item.id === runtime)!;
   const busy = mutating || searching;
-  const resetSearch = () => { searchController.current?.abort(); searchController.current = null; setSearching(false); setSearchError(""); setResults([]); setManifest(null); setFile(""); setHasSearched(false); setResultsOpen(false); };
+  const pickFile = (value: string) => { setFit(null); setRiskAccepted(""); setFile(value); };
+  const resetSearch = () => { searchController.current?.abort(); searchController.current = null; setSearching(false); setSearchError(""); setResults([]); setManifest(null); pickFile(""); setHasSearched(false); setResultsOpen(false); };
   const changeQuery = (value: string) => { setQuery(value); resetSearch(); };
   const selectRuntime = (value: string) => { resetSearch(); setRuntime(value); setFilesOnly(false); };
   useEffect(() => { callback.current = onDownloaded; }, [onDownloaded]);
@@ -42,13 +48,13 @@ export default function ModelLibrary({ onDownloaded }: { onDownloaded: () => voi
   }, []);
   const post = async (body: object) => {
     setMutating(true); setError(""); setSaved("");
-    try { const response = await fetch("/api/model-library", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); const data = await response.json(); if (!response.ok) throw new Error(data.error); if (data.job) setJobs(values => [data.job, ...values]); if (data.settings) { setSettings(data.settings); setToken(""); setSaved("Saved"); } if (data.native) setSettings(value => value ? { ...value, native: data.native } : value); }
+    try { const response = await fetch("/api/model-library", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); const data = await response.json(); if (!response.ok) { if (data.assessment) { setFit({ key: fitKey, assessment: data.assessment }); setRiskAccepted(""); } throw new Error(data.error); } if (data.job) setJobs(values => [data.job, ...values]); if (data.settings) { setSettings(data.settings); setToken(""); setSaved("Saved"); } if (data.native) setSettings(value => value ? { ...value, native: data.native } : value); }
     catch (error) { setError((error as Error).message); } finally { setMutating(false); }
   };
   const browse = async (repo?: string) => {
     if (mutating || (!repo && !query.trim())) return;
     searchController.current?.abort(); const controller = new AbortController(); searchController.current = controller;
-    setSearching(true); setSearchError(""); setManifest(null); setFile(""); setHasSearched(true); setResultsOpen(true);
+    setSearching(true); setSearchError(""); setManifest(null); pickFile(""); setHasSearched(true); setResultsOpen(true);
     try {
       const q = repo ? new URLSearchParams({ repo }) : new URLSearchParams({ search: query.trim(), format: selected.format, ...(runtime === "unsloth" ? { author: "unsloth" } : {}) });
       const response = await fetch(`/api/model-library?${q}`, { signal: controller.signal }); const data = await response.json(); if (!response.ok) throw new Error(data.error);
@@ -65,7 +71,6 @@ export default function ModelLibrary({ onDownloaded }: { onDownloaded: () => voi
   const runtimeTitle = managedRuntime ? `Native llama.cpp · ${host}` : `${selected.label.split(" · ")[0]} · separate server`;
   const runtimeNote = managedRuntime ? settings?.runtimeInstalled ? "Your existing llama.cpp server will be reused. Choose Load below to start a downloaded model." : canPrepare ? "The official server and required runtime libraries install in the agent folder before model files download. NVIDIA GPUs use a compatible CUDA build; other devices use CPU. Choose Load below when ready." : "Choose an existing llama-server executable in Runtime & Hugging Face access." : runtime === "vllm" || runtime === "sglang" ? "Automatic native Windows setup is unavailable. Use llama.cpp / Unsloth GGUF on this PC, or connect a separately managed compatible server. Downloading weights does not install that server." : "Install the server separately, import the GGUF there, then add its API in Connections. Choose llama.cpp instead for automatic native setup.";
   const requirements = <div className="sp-runtime-requirement" role="note" aria-label="Runtime requirements"><strong>{runtimeTitle}</strong><p>{runtimeNote}</p>{(!canPrepare || !managedRuntime) && <button type="button" onClick={() => selectRuntime("llama")}>Use native llama.cpp</button>}</div>;
-  const total = manifest?.files.filter(f => selected.format === "safetensors" ? !/\.gguf$/i.test(f.path) : f.path === file).reduce((sum, f) => sum + f.bytes, 0) || 0;
   return <section className="sp-model-library" aria-label="Model library">
     <p className="sp-modal-note">Models stay in the agent's own library.</p><code className="sp-library-path">{settings?.directory || "Loading…"}</code>
     <div className="sp-runtime-summary"><span><strong>{host}</strong><small>{settings?.runtimeInstalled ? "llama.cpp executable found" : "Native llama.cpp installs when needed"}</small></span>{settings?.native?.automatic && !settings.runtimeInstalled && !installing && <button type="button" disabled={busy || active} onClick={() => void post({ action: "install-runtime" })}>Set up native runtime</button>}</div>
@@ -90,11 +95,13 @@ export default function ModelLibrary({ onDownloaded }: { onDownloaded: () => voi
       {hasSearched && <details className="sp-hub-search-results" open={resultsOpen} onToggle={event => setResultsOpen(event.currentTarget.open)}><summary>{searching ? "Searching Hugging Face…" : manifest ? "Repository files" : `Search results (${results.length})`}</summary>
       {searchError ? <p className="sp-modal-warn" role="alert">{searchError}</p> : searching ? <p className="sp-modal-note" role="status">Searching Hugging Face…</p> : manifest ? <div className="sp-hub-files"><div className="sp-library-actions"><strong>{manifest.repo}</strong><a href={`https://huggingface.co/${manifest.repo}`} target="_blank" rel="noreferrer">Model card ↗</a><button type="button" onClick={() => setManifest(null)}>Back</button></div>
         {selected.format === "gguf" && !manifest.files.some(f => /\.gguf$/i.test(f.path)) && <p className="sp-modal-warn" role="status">This repository has no downloadable GGUF files. Choose a GGUF variant of the model for llama.cpp.</p>}
-        {selected.format === "gguf" ? <label className="sp-agent-field"><span>Quantization / file</span><select aria-label="GGUF file" value={file} onChange={event => setFile(event.target.value)}><option value="">Select a GGUF variant</option>{manifest.files.filter(f => /\.gguf$/i.test(f.path) && Number(f.path.match(/-(\d+)-of-\d+\.gguf$/i)?.[1] || 1) === 1).map(f => <option key={f.path} value={f.path}>{f.path} · {sizes(f.bytes)}</option>)}</select></label> : <p>{manifest.files.filter(f => /\.safetensors$/i.test(f.path)).length} weight files plus config and tokenizer</p>}
-        <p className="sp-modal-note">{sizes(total)}{file.match(/-\d+-of-\d+\.gguf$/i) ? " for the first shard; all shards download together" : ""} · revision {manifest.revision.slice(0,12)}</p>
+        {selected.format === "gguf" ? <label className="sp-agent-field"><span>Quantization / file</span><select aria-label="GGUF file" value={file} onChange={event => pickFile(event.target.value)}><option value="">Select a GGUF variant</option>{manifest.files.filter(f => /\.gguf$/i.test(f.path) && Number(f.path.match(/-(\d+)-of-\d+\.gguf$/i)?.[1] || 1) === 1).map(f => <option key={f.path} value={f.path}>{f.path} · {sizes(f.bytes)}</option>)}</select></label> : <p>{manifest.files.filter(f => /\.safetensors$/i.test(f.path)).length} weight files plus config and tokenizer</p>}
+        <p className="sp-modal-note">Revision {manifest.revision.slice(0,12)}</p>
         {requirements}
-        <label className="sp-files-only"><input type="checkbox" checked={filesOnly} onChange={event => setFilesOnly(event.target.checked)} />Download files only — I will manage the server separately</label>
-        <button type="button" disabled={busy || active || installing || (!filesOnly && !canPrepare) || (selected.format === "gguf" && !file)} onClick={() => void post({ action: "download", repo: manifest.repo, revision: manifest.revision, format: selected.format as ModelFormat, file, runtime, autoSetup: !filesOnly })}>{filesOnly ? "Download model files" : "Download & prepare"}</button>
+        <label className="sp-files-only"><input type="checkbox" checked={filesOnly} onChange={event => { setFit(null); setRiskAccepted(""); setFilesOnly(event.target.checked); }} />Download files only — I will manage the server separately</label>
+        {(selected.format === "safetensors" || !!file) && <ModelFitCheck key={fitKey} repo={manifest.repo} revision={manifest.revision} format={selected.format} file={file} fit={assessment} onResult={result => { setFit(result ? { key: fitKey, assessment: result } : null); setRiskAccepted(""); }} onVariant={pickFile} />}
+        {assessment?.status === "not-recommended" && assessment.diskEnough !== false && <label className="sp-files-only"><input type="checkbox" checked={riskAccepted === fitKey} onChange={event => setRiskAccepted(event.target.checked ? fitKey : "")} />I understand this model is not recommended here. Download anyway (for another computer or manual configuration).</label>}
+        <button type="button" disabled={busy || active || installing || !assessment || assessment.diskEnough === false || (assessment.status === "not-recommended" && riskAccepted !== fitKey) || (!filesOnly && !canPrepare) || (selected.format === "gguf" && !file)} onClick={() => void post({ action: "download", repo: manifest.repo, revision: manifest.revision, format: selected.format as ModelFormat, file, runtime, autoSetup: !filesOnly, acknowledgeRisk: riskAccepted === fitKey })}>{filesOnly ? "Download model files" : "Download & prepare"}</button>
       </div> : results.length ? <ul className="sp-hub-results">{results.map(model => <li key={model.id}><button type="button" disabled={busy} onClick={() => void browse(model.id)}><strong>{model.id}</strong><small>{model.downloads.toLocaleString()} downloads{model.gated ? " · requires access" : ""}</small></button></li>)}</ul> : <p className="sp-modal-note" role="status">No models found. Try another name.</p>}
       </details>}
     </details>

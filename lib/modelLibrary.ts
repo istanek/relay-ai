@@ -8,6 +8,11 @@ import { setSetting } from "./db";
 import { resolveInside } from "./workspace";
 import { saveConfigValues, validateApiKey } from "./credentials";
 import { ensureLlamaRuntime, llamaExecutable, nativeRuntimeStatus, runtimeSupport } from "./nativeRuntime";
+import { modelHardware } from "./modelHardware";
+import { assessModelFit } from "./modelFit";
+import { ggufMemoryMetadata } from "./modelMemoryMetadata";
+import { harnessSettings } from "./harnessSettings";
+import type { ModelFit, ModelMemoryMetadata } from "./modelFitTypes";
 export { llamaExecutable } from "./nativeRuntime";
 
 export type ModelFormat = "gguf" | "safetensors";
@@ -45,13 +50,13 @@ const hubOrigin = () => {
   }
   return "https://huggingface.co";
 };
-async function hubFetch(path: string, signal?: AbortSignal, weights = false) {
+async function hubFetch(path: string, signal?: AbortSignal, weights = false, range?: string) {
   let url = new URL(path, hubOrigin());
   for (let redirects = 0; redirects < 6; redirects++) {
     const origin = url.origin;
     const permitted = origin === hubOrigin() || url.protocol === "https:" && /(?:^|\.)(?:huggingface\.co|hf\.co|xethub\.com|cloudfront\.net|amazonaws\.com)$/.test(url.hostname);
     if (!permitted || url.username || url.password) throw new Error("Unexpected Hugging Face download host.");
-    const response = await fetch(url, { redirect: "manual", signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(weights ? 3600000 : 30000)]), headers: origin === hubOrigin() && process.env.HF_TOKEN ? { authorization: `Bearer ${process.env.HF_TOKEN}` } : {} });
+    const response = await fetch(url, { redirect: "manual", signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(weights ? 3600000 : 30000)]), headers: { ...(origin === hubOrigin() && process.env.HF_TOKEN ? { authorization: `Bearer ${process.env.HF_TOKEN}` } : {}), ...(range ? { range } : {}) } });
     if ([301,302,303,307,308].includes(response.status)) {
       const location = response.headers.get("location"); await response.body?.cancel(); if (!location) throw new Error("Invalid download redirect."); url = new URL(location, url); continue;
     }
@@ -93,6 +98,46 @@ export function selectModelFiles(manifest: HubManifest, format: ModelFormat, fil
   const parts = manifest.files.filter(f => { const m = f.path.match(/^(.*)-(\d+)-of-(\d+)\.gguf$/i); return m && m[1] === shard[1] && Number(m[3]) === total; });
   if (parts.length !== total || new Set(parts.map(f => Number(f.path.match(/-(\d+)-of-/)![1]))).size !== total || parts.some(f => { const n = Number(f.path.match(/-(\d+)-of-/)![1]); return n < 1 || n > total; })) throw new Error("The GGUF shard set is incomplete.");
   return parts.sort((a,b) => a.path.localeCompare(b.path));
+}
+const memoryHeaders = new Map<string, ModelMemoryMetadata>();
+async function downloadAssessment(manifest: HubManifest, format: ModelFormat, file: string | undefined, readHeader: boolean, signal?: AbortSignal, refresh = false): Promise<ModelFit> {
+  const selected = selectModelFiles(manifest, format, file), key = `${manifest.repo}@${manifest.revision}/${file || ""}`;
+  if (refresh) memoryHeaders.delete(key);
+  let metadata = memoryHeaders.get(key) || {};
+  if (format === "gguf" && readHeader && !memoryHeaders.has(key)) {
+    try {
+      // Read at most 512 KiB of metadata, never the complete model. Servers that ignore
+      // Range are cancelled after the prefix. Remote code/model instructions are not run.
+      const limit = 512 * 1024, response = await hubFetch(`/${manifest.repo}/resolve/${manifest.revision}/${selected[0].path.split("/").map(encodeURIComponent).join("/")}`, signal, false, `bytes=0-${limit - 1}`);
+      const reader = response.body?.getReader(); if (reader) {
+        const chunks: Uint8Array[] = []; let length = 0;
+        try { while (length < limit) { const { done, value } = await reader.read(); if (done) break; const part = value.subarray(0, limit - length); chunks.push(part); length += part.length; } }
+        finally { await reader.cancel().catch(() => {}); }
+        metadata = ggufMemoryMetadata(Buffer.concat(chunks));
+      }
+      if (memoryHeaders.size >= 32) memoryHeaders.delete(memoryHeaders.keys().next().value!);
+      memoryHeaders.set(key, metadata);
+    } catch { signal?.throwIfAborted(); /* An unverified cache estimate must not become a false green badge. */ }
+  }
+  signal?.throwIfAborted();
+  const context = Math.min(harnessSettings().contextTokens, Math.max(1, Number(process.env.LLAMA_MAX_CTX) || 1000000));
+  const fit = assessModelFit({ hardware: await modelHardware(modelHome(), refresh), weightBytes: selected.filter(f => /\.(gguf|safetensors)$/i.test(f.path)).reduce((sum, f) => sum + f.bytes, 0), downloadBytes: selected.reduce((sum, f) => sum + f.bytes, 0), metadata,
+    contextTokens: context, customRuntime: !!process.env.LLAMA_EXTRA_ARGS?.trim(), cpuOnly: process.env.LLAMA_NGL === "0" });
+  signal?.throwIfAborted();
+  if (format === "gguf") for (const candidate of manifest.files.filter(f => /\.gguf$/i.test(f.path) && Number(f.path.match(/-(\d+)-of-\d+\.gguf$/i)?.[1] || 1) === 1)) {
+    try { const bytes = selectModelFiles(manifest, format, candidate.path).reduce((sum, f) => sum + f.bytes, 0); if (bytes < fit.weightBytes && bytes > 0) fit.alternatives.push({ file: candidate.path, bytes }); } catch { /* Incomplete shards are not alternatives. */ }
+  }
+  fit.alternatives.sort((a, b) => b.bytes - a.bytes); fit.alternatives = fit.alternatives.slice(0, 5);
+  return fit;
+}
+export async function checkModelDownload(repo: string, revision: string, format: ModelFormat, file?: string, signal?: AbortSignal, refresh = false) {
+  if (!["gguf", "safetensors"].includes(format) || !/^[a-f0-9]{40}$/.test(revision)) throw new Error("Choose a pinned model variant first.");
+  const manifest = await hubManifest(repo, revision, signal);
+  return downloadAssessment(manifest, format, file, true, signal, refresh);
+}
+export class ModelFitWarning extends Error {
+  assessment: ModelFit;
+  constructor(assessment: ModelFit) { super("This model is not recommended for this computer. Review the memory check and explicitly choose to download anyway, or pick a smaller model."); this.assessment = assessment; }
 }
 function journal(job: DownloadJob) {
   const directory = join(modelHome(), ".downloads"); mkdirSync(directory, { recursive: true });
@@ -151,7 +196,7 @@ async function downloadFiles(job: DownloadJob & { controller: AbortController },
     for (const file of selected) { try { await unlink(resolveInside(file.path, stage)); } catch { /* absent */ } }
   } finally { journal(job); }
 }
-export async function startModelDownload(repo: string, revision: string, format: ModelFormat, file?: string, options: { runtime?: string; autoSetup?: boolean } = {}) {
+export async function startModelDownload(repo: string, revision: string, format: ModelFormat, file?: string, options: { runtime?: string; autoSetup?: boolean; acknowledgeRisk?: boolean } = {}) {
   if (!["gguf", "safetensors"].includes(format)) throw new Error("Unsupported model format.");
   const support = runtimeSupport(options.runtime || "llama");
   if (options.autoSetup && ((!support.automatic && !existsSync(llamaExecutable())) || !["llama", "unsloth"].includes(options.runtime || "llama"))) throw new Error(support.reason);
@@ -160,6 +205,8 @@ export async function startModelDownload(repo: string, revision: string, format:
   const variant = format === "gguf" ? basename(file!).replace(/-\d+-of-\d+(?=\.gguf$)/i, "").replace(/\.gguf$/i, "") : "safetensors";
   const destination = resolveInside(`${repo}/${manifest.revision.slice(0,12)}/${safeFile(variant)}`, modelHome());
   if (existsSync(destination)) throw new Error("This model version is already installed.");
+  const fit = await downloadAssessment(manifest, format, file, false);
+  if (fit.status === "not-recommended" && !options.acknowledgeRisk) throw new ModelFitWarning(fit);
   const job = newJob(repo, selected.reduce((sum, f) => sum + f.bytes, 0), destination);
   void downloadFiles(job, manifest, selected, format, Boolean(options.autoSetup), options.runtime);
   const { controller: _controller, ...record } = job; return record;

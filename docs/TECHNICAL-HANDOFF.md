@@ -24,10 +24,12 @@ Update it when behavior, release status or important limitations change.
   implementation. Commit `c9de5c8` restores the source helper; build current `main`
   for development. Do not replace the tagged source/release assets silently.
 
-At handoff preparation, another local task was editing model-library UI/API and
-adding model-fit/hardware/memory-metadata helpers. Those uncommitted changes are
-outside this documented baseline and are not included in this documentation-only
-commit. Do not assume they arrived through Git or overwrite another task's work.
+The subsequent hardware-suitability follow-up is implemented in the next-release
+source: Hugging Face downloads now show a RAM/VRAM/disk assessment, complete shard
+sizes, supported GGUF context-cache estimates, smaller variants and an explicit
+override for unsuitable models. Unknown measurements remain unverified. See
+[model compatibility behavior and limits](MODEL-COMPATIBILITY.md). The current
+implementation does not benchmark speed or guarantee backend/architecture support.
 
 ## What is implemented
 
@@ -144,6 +146,12 @@ script uses `.next-release` and architecture-specific staged dependencies.
 macOS packages must be built and validated on a Mac. See [release procedure](RELEASING.md).
 
 ## Verification snapshot and engineering rules
+
+Hardware-suitability follow-up: all 213 isolated regressions passed, including 11
+new cases. The focused cases passed again after the final host-RAM caution.
+TypeScript, production preview build/bundle and `scripts/ui-model-fit.mjs` passed;
+light/dark app-only captures were inspected. Hardware/model endpoints are mocked
+in the new scenarios; no actual model/runtime download or inference was used.
 
 The preceding feature work recorded a passing 200-test suite, then 42 focused
 harness/service/portability checks and 17 memory/learning checks after final avatar

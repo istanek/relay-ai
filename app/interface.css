@@ -446,6 +446,11 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-runtime-summary small { display: block; margin-top: 5px; color: var(--sp-muted); }
 .sp-runtime-requirement progress { display: block; width: 100%; margin: 12px 0; }
 .sp-runtime-requirement button { margin-top: 10px; }
+.sp-model-fit { margin: 16px 0; padding: 16px; border: 1px solid var(--sp-line-strong); border-left: 3px solid var(--sp-muted); border-radius: 10px; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.sp-model-fit.fits { border-left-color: #41b887; }.sp-model-fit.caution { border-left-color: #d69c32; }.sp-model-fit.not-recommended { border-left-color: var(--sp-danger); }
+.sp-model-fit header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }.sp-model-fit header strong { font-size: 14px; }
+.sp-model-fit dl { margin: 14px 0; }.sp-model-fit dl div { display: flex; justify-content: space-between; gap: 16px; padding: 5px 0; border-bottom: 1px solid var(--sp-line); }.sp-model-fit dd { margin: 0; white-space: nowrap; font-weight: 600; }
+.sp-model-fit ul { padding-left: 18px; }.sp-model-fit li { margin: 6px 0; }.sp-model-fit details button { display: block; margin-top: 8px; text-align: left; max-width: 100%; overflow-wrap: anywhere; }
 .sp-files-only { display: flex; align-items: center; gap: 9px; margin: 16px 0; font-size: 13px; }
 .sp-files-only input { width: auto; }
 .sp-local-list > li > div { min-width: 0; }

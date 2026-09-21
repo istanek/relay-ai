@@ -261,6 +261,7 @@ try {
     if(route.request().method()==="GET") return route.fulfill({json:library});
     const body=route.request().postDataJSON();
     if(body.action==="delete-model") return route.continue();
+    if(body.action==="check-fit") return route.fulfill({json:{assessment:{status:"caution",title:"May fit, with limitations",reasons:["Fixture memory estimate"],suggestions:[],hardware:{cpu:"Fixture CPU",ramTotal:32*1024**3,ramAvailable:24*1024**3,diskFree:100*1024**3,gpus:[],notes:[]},downloadBytes:8388608,weightBytes:8388608,contextTokens:32768,kvBytes:null,estimatedBytes:null,overheadBytes:1024**3,memoryBudget:null,memoryLabel:"Unknown GPU",diskEnough:true,alternatives:[]}}});
     if(body.action==="download") { downloadRequest=body; library.settings.native.install={phase:"downloading",message:"Downloading native Windows ARM64 CUDA server",downloaded:1024,total:2048}; const job={id:"new-transfer",repo:body.repo,status:"downloading",phase:"runtime",downloaded:0,total:8388608,file:"",destination:"",error:"",created:Date.now()};library.downloads.unshift(job);return route.fulfill({json:{job}}); }
     if(body.action==="cancel") { library.downloads[0].status="cancelled"; library.downloads[0].error="Download cancelled."; library.settings.native.install.phase="cancelled";library.settings.native.install.message="Runtime setup cancelled.";return route.fulfill({json:{cancelled:true}}); }
     throw new Error(`Unexpected library action ${body.action}`);
@@ -301,6 +302,7 @@ try {
   await settings.getByRole("button", { name: "Search", exact: true }).click();
   await settings.getByRole("button", { name: /unsloth\/example/ }).click();
   await settings.getByLabel("GGUF file").selectOption("example-Q4.gguf");
+  await settings.getByText("May fit, with limitations", {exact:true}).waitFor();
   assert.equal(await settings.getByRole("button", { name: "Download & prepare", exact: true }).isEnabled(), true);
   await shot("model-library.png");
   await settings.getByRole("button",{name:"Download & prepare",exact:true}).click();
@@ -317,6 +319,7 @@ try {
   await settings.getByRole("button",{name:"Open repo",exact:true}).click();
   assert.equal(await settings.getByRole("button",{name:"Download & prepare",exact:true}).isEnabled(),false);
   await settings.getByRole("checkbox",{name:/Download files only/}).check();
+  await settings.getByText("May fit, with limitations", {exact:true}).waitFor();
   assert.equal(await settings.getByRole("button",{name:"Download model files",exact:true}).isEnabled(),true);
   await shot("native-runtime-vllm-explanation.png");
   await settings.getByRole("button", { name: "Appearance", exact: true }).click();
