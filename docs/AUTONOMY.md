@@ -73,6 +73,37 @@ window captures first warm the compositor; reduced motion avoids capturing the
 dialog midway through its entrance animation. These checks validate harness
 behavior, not the quality of a live model's delegation decisions.
 
+## Reviewing task instructions before saving
+
+In the new/edit task form, **Review with [bot]** runs an optional clarity check
+with the task's selected connection and model. It sends the draft instructions,
+schedule, workspace path and the bot's personality; it does not inspect workspace
+files, run tools or create a task. The prompt asks for feedback in the language of
+the instructions. Clear tasks need no rewrite. Ambiguities produce an explanation,
+focused questions and, when possible without guessing, replacement instructions.
+
+**Use suggestion** changes only the editor's instructions. **Keep original**
+discards the proposal. Resolve any open questions in the instructions, then use
+the normal **Create task / Save changes** action. Neither reviewing nor accepting
+a suggestion saves, starts or grants permissions to a task. Editing any draft
+field invalidates the proposal and cancels an in-flight review. Closing the editor
+or pressing **Cancel review** also cancels the request. Failures and invalid or
+truncated model replies leave the draft intact; requests time out after 60 seconds.
+
+The API validates a bounded typed result, and explicit user interaction controls
+the edit. This follows the TypeSafe skill's separation of model judgment from
+authorization. No additional Jev call or cloud dependency was added: the selected
+model generates the assessment and rewrite together. Live TypeSafe documentation
+was inaccessible during this change; existing integration APIs remain unchanged.
+Mock tests verify control flow and storage isolation, not real-model clarity or
+language quality. Generative suggestions still need the user's review.
+
+Validation: all 188 isolated regression tests passed. Seven new review tests cover
+unchanged storage, task-model selection, invalid input/output, truncation, provider
+error privacy and cancellation. The expanded UI check passed for acceptance,
+rejection, stale drafts and clear/question/error states; TypeScript and production
+preview build/bundle passed. No live user schedules or paid inference were used.
+
 ## Execution and reliability
 
 The first release adds one-time and repeating local tasks with saved prompts,

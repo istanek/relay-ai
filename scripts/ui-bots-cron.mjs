@@ -11,8 +11,18 @@ const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorksp
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
 let app, server, log = "";
 const errors = [], inference = [];
+let reviewMode = "suggestion", heldReview;
+const reviews = [], suggestion = "Prepare an engineering brief covering the fixture's decisions and open questions.";
 const provider = await fakeProvider((body, response, _count, request) => {
   if (request.method === "GET") return response.end(JSON.stringify({ data: ["test-model", "code-model", "review-model"].map(id => ({ id })) }));
+  if (body.messages?.[0]?.content?.startsWith("Review the clarity of a proposed autonomous task")) {
+    reviews.push(body);
+    const value = reviewMode === "clear" ? { status: "clear", explanation: "The expected result is clear.", suggestion: null, questions: [] }
+      : { status: "needs_clarification", explanation: "The fixture brief should state its expected contents.", suggestion: reviewMode === "questions" ? null : suggestion, questions: ["Which fixture notes should be used?"] };
+    const send = () => response.end(JSON.stringify({ choices: [{ message: { content: reviewMode === "invalid" ? "Not a review" : JSON.stringify(value) }, finish_reason: "stop" }] }));
+    if (reviewMode === "hold") { heldReview = send; return; }
+    return send();
+  }
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(body).includes("Research fixture") ? "Scout fixture chat" : "Team fixture chat" }, finish_reason: "stop" }] }));
   inference.push(body);
   const prompt = body.messages.findLast(message => message.role === "user")?.content || "";
@@ -39,6 +49,7 @@ try {
   assert.ok(ready, "Isolated UI server must start."); delete env.ELECTRON_RUN_AS_NODE;
   app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")], env: { ...env, SPARK_UI_URL: base, SPARK_UI_PROFILE: join(temp.path, "profile") } });
   const page = await app.firstWindow(); page.on("pageerror", error => errors.push(error.message));
+  page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000);
   await page.emulateMedia({ reducedMotion: "reduce" });
   const output = join(root, "tests/.tmp/ui-bots-cron"); mkdirSync(output, { recursive: true });
   const capture = async name => {
@@ -86,12 +97,38 @@ try {
   assert.equal(await panel().getByLabel("Model", { exact: true }).inputValue(), "code-model");
   await panel().getByLabel("Schedule", { exact: true }).selectOption("cron"); await panel().getByLabel("Time zone", { exact: true }).fill("Europe/Prague");
   await panel().getByLabel("Next scheduled times").waitFor(); await capture("cron-editor.png");
+  const instructions = panel().getByLabel("Instructions", { exact: true }), reviewButton = panel().getByRole("button", { name: "Review with Forge", exact: true });
+  const proposed = panel().getByLabel("Suggested instructions", { exact: true }), originalInstructions = await instructions.inputValue();
+  const inspect = async () => { await reviewButton.click(); await proposed.waitFor(); };
+  await inspect(); assert.equal(await instructions.inputValue(), originalInstructions); assert.equal((await get("/api/tasks")).tasks.length, 0);
+  assert.equal(reviews.at(-1).model, "code-model"); assert.equal(JSON.parse(reviews.at(-1).messages[1].content).task.schedule.kind, "cron");
+  await capture("task-review.png"); await panel().getByRole("button", { name: "Keep original", exact: true }).click(); assert.equal(await instructions.inputValue(), originalInstructions); await proposed.waitFor({ state: "hidden" });
+  console.log("Task review: original kept; checking acceptance and invalidation.");
+  await inspect(); await panel().getByLabel("Model", { exact: true }).fill("review-model"); await proposed.waitFor({ state: "hidden" });
+  await inspect(); assert.equal(reviews.at(-1).model, "review-model"); await panel().getByRole("button", { name: "Use suggestion", exact: true }).click();
+  assert.equal(await instructions.inputValue(), suggestion); assert.equal((await get("/api/tasks")).tasks.length, 0); await proposed.waitFor({ state: "hidden" });
+  reviewMode = "clear"; await reviewButton.click(); await panel().getByText("The bot finds this task clear", { exact: true }).waitFor(); assert.equal(await instructions.inputValue(), suggestion);
+  assert.equal(await panel().getByRole("button", { name: "Use suggestion", exact: true }).count(), 0); await panel().getByRole("button", { name: "Dismiss review", exact: true }).click();
+  reviewMode = "questions"; await reviewButton.click(); await panel().getByText("Which fixture notes should be used?", { exact: true }).waitFor(); assert.equal(await proposed.count(), 0);
+  await panel().getByRole("button", { name: "Dismiss review", exact: true }).click();
+  reviewMode = "invalid"; await reviewButton.click(); await panel().getByRole("alert").filter({ hasText: "did not return a usable review" }).waitFor(); assert.equal(await instructions.inputValue(), suggestion);
+  reviewMode = "hold"; await reviewButton.click();
+  console.log("Task review: clear/questions/error states passed; checking cancellation.");
+  for (let i = 0; i < 100 && !heldReview; i++) await page.waitForTimeout(20); assert.ok(heldReview);
+  await instructions.fill("Newer instructions must survive a late response."); heldReview(); heldReview = null;
+  await page.waitForTimeout(300); assert.equal(await instructions.inputValue(), "Newer instructions must survive a late response."); assert.equal(await proposed.count(), 0);
+  await reviewButton.click(); for (let i = 0; i < 100 && !heldReview; i++) await page.waitForTimeout(20); assert.ok(heldReview);
+  await panel().getByRole("button", { name: "Cancel review", exact: true }).click(); heldReview(); heldReview = null; await page.waitForTimeout(200); assert.equal(await proposed.count(), 0);
+  reviewMode = "suggestion"; await instructions.fill(originalInstructions); await panel().getByLabel("Model", { exact: true }).fill("code-model");
+  await inspect(); await panel().getByRole("button", { name: "Keep original", exact: true }).click();
   await panel().getByRole("button", { name: "Create task", exact: true }).click(); await panel().getByRole("heading", { name: "Daily engineering brief", exact: true }).waitFor();
   const task = (await get("/api/tasks")).tasks[0]; assert.equal(task.bot_id, "coder"); assert.equal(task.model, "code-model"); assert.equal(task.cron, "0 9 * * 1-5");
   await panel().getByRole("button", { name: "Pause schedule", exact: true }).click(); await panel().getByRole("button", { name: "Resume schedule", exact: true }).waitFor();
   await panel().getByRole("button", { name: "Back to chat", exact: true }).click();
   await page.getByLabel("Bot schedules").getByRole("button", { name: /Daily engineering brief/ }).click();
   await panel().getByRole("heading", { name: "Edit Daily engineering brief", exact: true }).waitFor();
+  const savedBeforeReview = (await get("/api/tasks")).tasks[0]; await inspect(); await panel().getByRole("button", { name: "Use suggestion", exact: true }).click();
+  assert.deepEqual((await get("/api/tasks")).tasks[0], savedBeforeReview, "Accepting only edits the draft of an existing task.");
   await panel().getByLabel("Cron expression", { exact: true }).fill("0 15 * * 1"); await panel().getByLabel("Instructions", { exact: true }).fill("Prepare a weekly fixture engineering brief.");
   await panel().getByRole("button", { name: "Save changes", exact: true }).click(); await panel().getByRole("heading", { name: "Edit Daily engineering brief", exact: true }).waitFor({ state: "hidden" });
   const changed = (await get("/api/tasks")).tasks[0]; assert.equal(changed.cron, "0 15 * * 1"); assert.equal(changed.enabled, 0); assert.equal(changed.workspace, temp.path);
@@ -112,8 +149,11 @@ try {
   await page.reload(); assert.equal(await page.locator("html").getAttribute("data-theme"), "dark"); await botTab("Forge").click(); await page.locator(`[data-conversation-id="${finished.history[0].conversation_id}"] > button`).click();
   await page.getByText("Forge completed the fixture.", { exact: true }).waitFor(); await capture("bot-workspace-dark.png");
   await page.getByRole("button", { name: "Configure Forge", exact: true }).click(); await botDialog().waitFor(); await capture("bot-settings-dark.png");
+  await botDialog().getByRole("button", { name: "Cancel", exact: true }).click(); await page.getByLabel("Bot schedules").getByRole("button", { name: /Daily engineering brief/ }).click();
+  await inspect(); await capture("task-review-dark.png"); await panel().getByRole("button", { name: "Cancel", exact: true }).click();
   assert.deepEqual(errors, []);
   console.log("PASS: per-bot models and chat lists, durable avatars/handoff, cron preview/create/edit/pause/run, task ownership and custom bot creation. Isolated mocks only.");
+  console.log("PASS: optional task review, explicit accept/reject, no writes before saving, selected model, clear/questions/error states, stale response rejection and cancellation.");
 } catch (error) {
   console.error(log.slice(-5000));
   if (app) { const page = await app.firstWindow(); console.error((await page.locator("body").innerText()).slice(-7000)); console.error(errors); }

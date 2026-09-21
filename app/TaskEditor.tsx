@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import type { EndpointModels } from "@/lib/types";
 import type { ScheduledTask } from "@/lib/taskTypes";
 import type { BotProfile } from "@/lib/botTypes";
+import type { TaskReviewDraft } from "@/lib/taskReviewTypes";
+import TaskPromptReview from "./TaskPromptReview";
 const localDate = (time = Date.now() + 10 * 60000) => {
   const date = new Date(time);
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -19,6 +21,8 @@ export default function TaskEditor({ task, bot, endpoints, choice, workspace, on
   const [timezone, setTimezone] = useState(task?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const [model, setModel] = useState(task?.model || bot.model || choice?.model || ""), [endpoint, setEndpoint] = useState(task?.endpoint || bot.endpoint || choice?.endpoint || endpoints[0]?.id || "");
   const [busy, setBusy] = useState(false), [preview, setPreview] = useState<number[]>([]), [previewError, setPreviewError] = useState("");
+  const reviewDraft: TaskReviewDraft = { bot_id: bot.id, name, prompt, endpoint, model, workspace: task?.workspace || workspace || "",
+    schedule: { kind: kind as TaskReviewDraft["schedule"]["kind"], start: date, interval, cron, timezone } };
   useEffect(() => {
     setEndpoint(current => current || bot.endpoint || choice?.endpoint || endpoints[0]?.id || "");
     setModel(current => current || bot.model || (choice?.endpoint === endpoint ? choice.model : endpoints.find(item => item.id === endpoint)?.models[0]) || "");
@@ -45,6 +49,7 @@ export default function TaskEditor({ task, bot, endpoints, choice, workspace, on
     <h2>{task ? `Edit ${task.name}` : `New task for ${bot.name}`}</h2>
     <label>Task name<input required maxLength={100} value={name} onChange={event => setName(event.target.value)} placeholder="Morning research brief" /></label>
     <label>Instructions<textarea aria-label="Instructions" required maxLength={20000} rows={4} value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="What should the bot do? Include the result you want and any constraints." /></label>
+    <TaskPromptReview key={JSON.stringify(reviewDraft)} draft={reviewDraft} botName={bot.name} disabled={busy} onAccept={setPrompt} />
     <div className="sp-task-fields"><label>Schedule<select aria-label="Schedule" value={kind} onChange={event => setKind(event.target.value)}><option value="once">Once</option><option value="interval">Repeat at an interval</option><option value="cron">Cron (calendar schedule)</option></select></label>
       {kind !== "cron" && <label>Start time (local)<input type="datetime-local" required value={date} onChange={event => setDate(event.target.value)} /></label>}
       {kind === "interval" && <label>Repeat every (minutes)<input type="number" min={5} max={525600} required value={interval} onChange={event => setIntervalMinutes(Number(event.target.value))} /></label>}
