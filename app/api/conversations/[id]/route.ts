@@ -55,6 +55,14 @@ export async function GET(_request: Request, context: Context) {
     .filter((row) => row.role !== "tool")
     .map((row) => ({
       role: row.role,
+      id: row.id,
+      bot: row.bot_snapshot ? JSON.parse(row.bot_snapshot) : undefined,
+      handoff: (() => {
+        if (!row.tool_calls) return undefined;
+        const ids = (JSON.parse(row.tool_calls) as { id: string }[]).map(call => call.id);
+        const result = rows.find(result => result.name === "handoff_to_bot" && result.state === "done" && ids.includes(result.tool_call_id));
+        try { return result ? JSON.parse(result.content).handoff : undefined; } catch { return undefined; }
+      })(),
       runId: row.run_id,
       reasoning: row.reasoning,
       state: row.state,

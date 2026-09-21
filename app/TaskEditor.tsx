@@ -1,0 +1,61 @@
+"use client";
+import { useEffect, useState } from "react";
+import type { EndpointModels } from "@/lib/types";
+import type { ScheduledTask } from "@/lib/taskTypes";
+import type { BotProfile } from "@/lib/botTypes";
+const localDate = (time = Date.now() + 10 * 60000) => {
+  const date = new Date(time);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+};
+export default function TaskEditor({ task, bot, endpoints, choice, workspace, onSave, onCancel }: {
+  task?: ScheduledTask; bot: BotProfile; endpoints: EndpointModels[]; choice: { endpoint: string; model: string } | null; workspace?: string;
+  onSave: (body: Record<string, unknown>) => Promise<boolean>; onCancel: () => void;
+}) {
+  const [name, setName] = useState(task?.name ?? ""), [prompt, setPrompt] = useState(task?.prompt ?? "");
+  const [date, setDate] = useState(() => localDate(task?.next_run));
+  const [kind, setKind] = useState(task?.cron ? "cron" : task?.interval_minutes ? "interval" : "once");
+  const [interval, setIntervalMinutes] = useState(task?.interval_minutes || 60);
+  const [cron, setCron] = useState(task?.cron || "0 9 * * 1-5");
+  const [timezone, setTimezone] = useState(task?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const [model, setModel] = useState(task?.model || bot.model || choice?.model || ""), [endpoint, setEndpoint] = useState(task?.endpoint || bot.endpoint || choice?.endpoint || endpoints[0]?.id || "");
+  const [busy, setBusy] = useState(false), [preview, setPreview] = useState<number[]>([]), [previewError, setPreviewError] = useState("");
+  useEffect(() => {
+    setEndpoint(current => current || bot.endpoint || choice?.endpoint || endpoints[0]?.id || "");
+    setModel(current => current || bot.model || (choice?.endpoint === endpoint ? choice.model : endpoints.find(item => item.id === endpoint)?.models[0]) || "");
+  }, [bot.endpoint, bot.model, choice, endpoints, endpoint]);
+  useEffect(() => {
+    setPreview([]); setPreviewError("");
+    if (kind !== "cron") return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal, body: JSON.stringify({ action: "preview", cron, timezone }) });
+        const data = await response.json(); if (!response.ok) throw new Error(data.error);
+        if (!controller.signal.aborted) setPreview(data.dates);
+      } catch (error) { if (!controller.signal.aborted) setPreviewError((error as Error).message); }
+    }, 250);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [cron, timezone, kind]);
+  return <form className="sp-task-editor" onSubmit={async event => {
+    event.preventDefault(); setBusy(true);
+    try { await onSave({ action: task ? "update" : "create", id: task?.id, bot_id: bot.id, name, prompt, model, endpoint,
+      next_run: task && date === localDate(task.next_run) ? task.next_run : new Date(date).getTime(), interval_minutes: kind === "interval" ? interval : 0,
+      cron: kind === "cron" ? cron : "", timezone }); } finally { setBusy(false); }
+  }}>
+    <h2>{task ? `Edit ${task.name}` : `New task for ${bot.name}`}</h2>
+    <label>Task name<input required maxLength={100} value={name} onChange={event => setName(event.target.value)} placeholder="Morning research brief" /></label>
+    <label>Instructions<textarea aria-label="Instructions" required maxLength={20000} rows={4} value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="What should the bot do? Include the result you want and any constraints." /></label>
+    <div className="sp-task-fields"><label>Schedule<select aria-label="Schedule" value={kind} onChange={event => setKind(event.target.value)}><option value="once">Once</option><option value="interval">Repeat at an interval</option><option value="cron">Cron (calendar schedule)</option></select></label>
+      {kind !== "cron" && <label>Start time (local)<input type="datetime-local" required value={date} onChange={event => setDate(event.target.value)} /></label>}
+      {kind === "interval" && <label>Repeat every (minutes)<input type="number" min={5} max={525600} required value={interval} onChange={event => setIntervalMinutes(Number(event.target.value))} /></label>}
+      {kind === "cron" && <><label>Cron expression<input required maxLength={120} value={cron} onChange={event => setCron(event.target.value)} placeholder="0 9 * * 1-5" /></label><label>Time zone<input required value={timezone} onChange={event => setTimezone(event.target.value)} placeholder="Europe/Prague" list="task-timezones" /><datalist id="task-timezones">{["Europe/Prague", "UTC", "Europe/London", "America/New_York", "America/Los_Angeles", "Asia/Tokyo"].map(zone => <option key={zone} value={zone} />)}</datalist></label></>}
+    </div>
+    {kind === "cron" && <div className="sp-cron-preview"><p className="sp-modal-note">Minute · hour · day of month · month · day of week. Times follow the selected time zone and daylight saving time.</p><div className="sp-task-actions"><button type="button" onClick={() => setCron("0 9 * * 1-5")}>Weekdays at 09:00</button><button type="button" onClick={() => setCron("0 * * * *")}>Every hour</button><button type="button" onClick={() => setCron("0 9 * * *")}>Daily at 09:00</button></div>
+      {previewError && <p role="alert" className="sp-modal-warn">{previewError}</p>}
+      {!!preview.length && <p aria-label="Next scheduled times">Next: {preview.map(time => new Date(time).toLocaleString(undefined, { timeZone: timezone, timeZoneName: "short" })).join(" · ")}</p>}
+    </div>}
+    <div className="sp-task-fields"><label>Connection<select aria-label="Connection" required value={endpoint} onChange={event => { setEndpoint(event.target.value); setModel(endpoints.find(item => item.id === event.target.value)?.models[0] || ""); }}>{endpoint && !endpoints.some(item => item.id === endpoint) && <option value={endpoint}>{endpoint} (unavailable)</option>}{endpoints.map(item => <option value={item.id} key={item.id}>{item.label}</option>)}</select></label><label>Model<input required list="task-models" value={model} onChange={event => setModel(event.target.value)} /><datalist id="task-models">{(endpoints.find(item => item.id === endpoint)?.models || []).map(item => <option key={item} value={item} />)}</datalist></label></div>
+    <p className="sp-modal-note">Workspace: {task?.workspace || workspace || "Current workspace"}. This folder and model are saved with the task. {task && "Saving keeps its paused or scheduled state."}</p>
+    <div className="sp-task-actions"><button type="submit" disabled={busy || !model || !endpoint || (kind === "cron" && !preview.length)}>{busy ? "Saving…" : task ? "Save changes" : "Create task"}</button><button type="button" disabled={busy} onClick={onCancel}>Cancel</button></div>
+  </form>;
+}

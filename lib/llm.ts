@@ -17,6 +17,9 @@ import { codeProgressReporter, endCodeProgress } from "./codeProgress";
 import { learnFromRun, learningEnabled } from "./learning";
 import { isWorker, WORKER_INSTRUCTION } from "./workerPolicy";
 import { conversationTitle } from "./chatTitles";
+import { bots, getBot, personaInstruction } from "./bots";
+import { botIdentity, type BotProfile } from "./botTypes";
+import { localModelChanging } from "./localModels";
 export { readConfig, resolveEndpoint, backendQuirks } from "./provider";
 export type { Endpoint, EndpointType, LlmConfig } from "./provider";
 
@@ -39,16 +42,20 @@ export async function summariseTitle(question: string, answer: string, options: 
 
 export type RunOutcome = { status: RunStatus; reason: string; stats: RunStats };
 
-export async function runChat(conversationId: string, emit: Emit, options: { endpoint?: string; model?: string; signal?: AbortSignal; workspace?: string; runId?: string; resume?: boolean; maxRounds?: number } = {}): Promise<RunOutcome> {
+export async function runChat(conversationId: string, emit: Emit, options: { endpoint?: string; model?: string; signal?: AbortSignal; workspace?: string; runId?: string; resume?: boolean; maxRounds?: number; bot?: BotProfile } = {}): Promise<RunOutcome> {
   const settings = readConfig();
   const maxRounds = Math.min(settings.maxRounds, options.maxRounds ?? settings.maxRounds);
-  const endpoint = resolveEndpoint(options.endpoint);
-  const model = options.model || settings.defaultModel;
+  let endpoint = resolveEndpoint(options.endpoint);
+  let model = options.model || settings.defaultModel;
   if (!model) throw new Error("Choose a model before starting the agent.");
   const root = options.workspace ?? workspaceRoot();
   const cfg: TurnConfig = { endpoint, model, enableThinking: settings.enableThinking, temperature: settings.temperature, maxTokens: settings.maxTokens };
   const snapshot = agentSnapshot(root, listMessages(conversationId).filter(row => row.role === "user").at(-1)?.content || "");
-  cfg.agentIdentity = snapshot.identity; cfg.agentMemory = snapshot.memory;
+  const roster = bots();
+  let bot = options.bot ?? getBot(), handoffs = 0;
+  const identity = () => { cfg.agentIdentity = snapshot.identity + personaInstruction(bot, roster, isWorker()); };
+  identity(); cfg.agentMemory = snapshot.memory;
+  const modelsUsed = new Set([`${endpoint.label}: ${model}`]);
   const capacity = await modelContext(endpoint, model, contextLimit(endpoint), options.signal);
   Object.assign(cfg, capacity, { contextTokens: capacity.limit, maxTokens: Math.min(cfg.maxTokens, capacity.maxOutputTokens ?? cfg.maxTokens, Math.max(128, Math.floor(capacity.limit / 8))) });
   const started = Date.now();
@@ -68,7 +75,7 @@ export async function runChat(conversationId: string, emit: Emit, options: { end
     const ms = Math.max(1, Date.now() - started);
     const estimated = completionTokens === 0 && generatedChars > 0;
     const tokens = estimated ? Math.ceil(generatedChars / 4) : completionTokens;
-    return { ms, promptTokens, completionTokens: tokens, tokensPerSecond: Number((tokens / (ms / 1000)).toFixed(1)), estimated, model: servedModel, endpoint: endpoint.label,
+    return { ms, promptTokens, completionTokens: tokens, tokensPerSecond: Number((tokens / (ms / 1000)).toFixed(1)), estimated, model: modelsUsed.size > 1 ? [...modelsUsed].join(" → ") : servedModel, endpoint: endpoint.label,
       rounds, toolCalls: toolCount, contextTokens, contextLimit: contextWindow };
   };
   emit({ type: "plan", steps: getAgentState(conversationId).plan });
@@ -88,7 +95,8 @@ export async function runChat(conversationId: string, emit: Emit, options: { end
       if (final) prepared.messages.push({ role: "system", content: `${finalReason} Do not call tools. Summarize verified progress, remaining work and blockers. Clearly state that this run ended at a limit; do not claim unfinished work is complete.` });
       contextTokens = prepared.estimatedTokens;
       contextWindow = prepared.limit;
-      const stored = addMessage(conversationId, "assistant", "", { runId: options.runId, state: "active" });
+      const stored = addMessage(conversationId, "assistant", "", { runId: options.runId, state: "active", botSnapshot: JSON.stringify(botIdentity(bot)) });
+      emit({ type: "speaker", messageId: stored.id, bot: botIdentity(bot) });
       const earlierProse = visibleProse;
       let content = "", reasoning = "", lastSaved = 0, firstDelta = true;
       const checkpoint = (force = false) => {
@@ -144,7 +152,7 @@ export async function runChat(conversationId: string, emit: Emit, options: { end
         visibleProse = earlierProse;
         hadProse = Boolean(earlierProse);
         updateMessage(stored.id, content, reasoning, "", "rejected");
-        emit({ type: "replace_reply", text: earlierProse });
+        emit({ type: "replace_reply", text: earlierProse, rejectedMessageId: stored.id });
       };
       // IDs must be unique across rounds, including models which reuse call_0.
       turn.toolCalls.forEach((call, index) => { call.id = `${stored.id}_${index}`; });
@@ -221,7 +229,25 @@ export async function runChat(conversationId: string, emit: Emit, options: { end
         try {
           options.signal?.throwIfAborted();
           if (looping) throw new Error("Repeated identical tool requests without progress. This action was not repeated.");
-          const result = await executeTool(name, parseArguments(call.function.arguments), { conversationId, workspace: root, signal: options.signal, emit, runId: options.runId });
+          const result = await executeTool(name, parseArguments(call.function.arguments), { conversationId, workspace: root, signal: options.signal, emit, runId: options.runId, bot, endpoint: endpoint.id, model,
+            handoff: async (id, reason) => {
+              if (isWorker() || !bot.handoffs) throw new Error("Automatic handoffs are disabled for this bot.");
+              if (turn.toolCalls.length !== 1) throw new Error("Handoff must be the only tool call in a round. Other calls are still handled by the current bot.");
+              if (handoffs >= 4) throw new Error("Four handoffs have already been used. Complete the task with the current bot.");
+              const target = roster.find(item => item.id === id);
+              if (!target || !bot.teammates.includes(id) || id === bot.id) throw new Error("This bot is not an allowed teammate. Check the team settings.");
+              const nextEndpoint = resolveEndpoint(target.endpoint || endpoint.id), nextModel = target.model || model;
+              if (localModelChanging(nextEndpoint.baseUrl)) throw new Error("The teammate's model is still loading.");
+              const nextCapacity = await modelContext(nextEndpoint, nextModel, contextLimit(nextEndpoint), options.signal);
+              options.signal?.throwIfAborted();
+              const handoff = { from: botIdentity(bot), to: botIdentity(target), reason };
+              bot = target; handoffs++; endpoint = nextEndpoint; model = nextModel; servedModel = model;
+              Object.assign(cfg, { endpoint, model, contextTokens: nextCapacity.limit, ollamaContext: undefined, supportsThinking: undefined, reasoningEffort: undefined }, nextCapacity,
+                { maxTokens: Math.min(settings.maxTokens, nextCapacity.maxOutputTokens ?? settings.maxTokens, Math.max(128, Math.floor(nextCapacity.limit / 8))) });
+              modelsUsed.add(`${endpoint.label}: ${model}`); identity();
+              emit({ type: "handoff", messageId: stored.id, handoff });
+              return handoff;
+            } });
           toolCount += 1;
           payload = JSON.stringify(result.result);
           detail = result.detail;

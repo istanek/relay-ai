@@ -1,4 +1,5 @@
 import { createConversation, listConversations, db } from "@/lib/db";
+import { getBot } from "@/lib/bots";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -9,15 +10,16 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  let title = "";
+  let title = "", botId = "spark";
   try {
     const body = await request.json().catch(() => ({}));
     title = String(body?.title ?? "").trim();
-  } catch {
-    // An empty body is fine; it just means an untitled conversation.
+    botId = getBot(body?.bot_id === undefined ? undefined : String(body.bot_id)).id;
+  } catch (error) {
+    return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
   }
 
   // The model names it after the first reply. Until then it needs something
   // to sit under in the list.
-  return Response.json({ conversation: createConversation(title || "New chat") });
+  return Response.json({ conversation: createConversation(title || "New chat", botId) });
 }

@@ -5,6 +5,8 @@ import { resolveEndpoint } from "./provider";
 import { ensureWorkspace, workspaceRoot } from "./workspace";
 import { localModelChanging } from "./localModels";
 import type { ScheduledTask } from "./taskTypes";
+import { getBot } from "./bots";
+import { nextCron } from "./cronSchedule";
 
 export function scheduledTasks(): ScheduledTask[] {
   return db().prepare("SELECT * FROM scheduled_tasks ORDER BY created DESC, id").all() as ScheduledTask[];
@@ -12,8 +14,7 @@ export function scheduledTasks(): ScheduledTask[] {
 export function taskHistory(id: string) {
   return db().prepare(`SELECT r.* FROM scheduled_task_runs t JOIN runs r ON r.id=t.run_id WHERE t.task_id=? ORDER BY r.started DESC LIMIT 20`).all(id);
 }
-export function createTask(input: Record<string, unknown>) {
-  if (scheduledTasks().length >= 100) throw new Error("The task library is full. Remove a task first.");
+function taskInput(input: Record<string, unknown>) {
   const text = (key: string, max: number) => {
     const value = input[key];
     if (typeof value !== "string" || !value.trim() || value.length > max) throw new Error(`Enter a valid ${key} (up to ${max} characters).`);
@@ -21,15 +22,38 @@ export function createTask(input: Record<string, unknown>) {
   };
   const name = text("name", 100), prompt = text("prompt", 20000), model = text("model", 300);
   const endpoint = resolveEndpoint(text("endpoint", 100));
-  const next = input.next_run, interval = input.interval_minutes;
-  if (typeof next !== "number" || !Number.isSafeInteger(next) || next < Date.now() - 60000 || next > Date.now() + 366 * 86400000) throw new Error("Choose a start time within the next year.");
+  const cron = input.cron === undefined ? "" : typeof input.cron === "string" ? input.cron.trim().replace(/\s+/g, " ") : "invalid";
+  const timezone = input.timezone === undefined ? "UTC" : text("timezone", 100);
+  const botId = getBot(input.bot_id === undefined ? undefined : text("bot_id", 100)).id;
+  const next = cron ? nextCron(cron, timezone, Date.now()) : input.next_run, interval = input.interval_minutes;
+  if (typeof next !== "number" || !Number.isSafeInteger(next) || (!cron && (next < Date.now() - 60000 || next > Date.now() + 366 * 86400000))) throw new Error("Choose a start time within the next year.");
   if (typeof interval !== "number" || !Number.isInteger(interval) || (interval !== 0 && (interval < 5 || interval > 525600))) throw new Error("Repeat interval must be zero (once), or 5 to 525600 minutes.");
+  if (cron && interval) throw new Error("Choose either cron or an interval, not both.");
+  return { name, prompt, model, endpoint: endpoint.id, next, interval, cron, timezone, botId };
+}
+export function createTask(input: Record<string, unknown>) {
+  if (scheduledTasks().length >= 100) throw new Error("The task library is full. Remove a task first.");
+  const value = taskInput(input);
   // Capture the selected workspace now; later settings changes must not redirect a task.
   const workspace = ensureWorkspace(workspaceRoot());
   const id = newId();
-  db().prepare(`INSERT INTO scheduled_tasks (id,name,prompt,workspace,endpoint,model,next_run,interval_minutes,created) VALUES (?,?,?,?,?,?,?,?,?)`)
-    .run(id, name, prompt, workspace, endpoint.id, model, next, interval, Date.now());
+  db().prepare(`INSERT INTO scheduled_tasks (id,name,prompt,workspace,endpoint,model,next_run,interval_minutes,created,cron,timezone,bot_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(id, value.name, value.prompt, workspace, value.endpoint, value.model, value.next, value.interval, Date.now(), value.cron, value.timezone, value.botId);
   return scheduledTasks().find(task => task.id === id)!;
+}
+export function updateTask(id: string, input: Record<string, unknown>) {
+  db().exec("BEGIN IMMEDIATE");
+  try {
+    const task = scheduledTasks().find(item => item.id === id);
+    if (!task) throw new Error("No such task.");
+    if (task.active_run || task.run_requested) throw new Error("Stop or cancel this task before editing it.");
+    // An unchanged past start time is valid when only editing instructions.
+    const value = taskInput({ ...input, next_run: input.next_run === task.next_run ? Math.max(Date.now(), task.next_run) : input.next_run });
+    const sameTiming = value.cron === task.cron && value.timezone === task.timezone && value.interval === task.interval_minutes && (value.cron || input.next_run === task.next_run);
+    db().prepare(`UPDATE scheduled_tasks SET name=?,prompt=?,endpoint=?,model=?,next_run=?,interval_minutes=?,cron=?,timezone=?,bot_id=? WHERE id=?`)
+      .run(value.name, value.prompt, value.endpoint, value.model, sameTiming ? task.next_run : value.next, value.interval, value.cron, value.timezone, value.botId, id);
+    db().exec("COMMIT");
+  } catch (error) { db().exec("ROLLBACK"); throw error; }
 }
 export function changeTask(id: string, action: "pause" | "resume" | "run" | "stop" | "delete") {
   db().exec("BEGIN IMMEDIATE");
@@ -47,7 +71,7 @@ export function changeTask(id: string, action: "pause" | "resume" | "run" | "sto
       if (task.active_run) throw new Error("This task already has an active run.");
       if (action === "run") db().prepare("UPDATE scheduled_tasks SET run_requested=?,last_error='' WHERE id=?").run(Date.now(), id);
       else db().prepare("UPDATE scheduled_tasks SET enabled=1, next_run=?, last_error='' WHERE id=?")
-        .run(Math.max(Date.now(), task.next_run), id);
+        .run(task.cron ? nextCron(task.cron, task.timezone, Date.now()) : Math.max(Date.now(), task.next_run), id);
     } else throw new Error("Unknown task action.");
     db().exec("COMMIT");
   } catch (error) { db().exec("ROLLBACK"); throw error; }
@@ -65,13 +89,14 @@ function claimTask(id: string, now: number) {
     if (db().prepare("SELECT 1 FROM scheduled_tasks t JOIN runs r ON r.id=t.active_run WHERE r.status='running'").get()) { db().exec("COMMIT"); return null; }
     const endpoint = resolveEndpoint(task.endpoint);
     if (localModelChanging(endpoint.baseUrl)) { db().exec("COMMIT"); return null; }
-    const conversation = createConversation(`Task: ${task.name}`);
+    const conversation = createConversation(`Task: ${task.name}`, getBot(task.bot_id).id);
     entry = beginRun(conversation.id, ensureWorkspace(task.workspace), task.endpoint, task.model);
     addMessage(conversation.id, "user", task.prompt, { runId: entry.run.id });
-    const next = task.interval_minutes && task.enabled && task.next_run <= now ? now + task.interval_minutes * 60000 : task.next_run;
+    const recurring = Boolean(task.cron || task.interval_minutes);
+    const next = recurring && task.enabled && task.next_run <= now ? task.cron ? nextCron(task.cron, task.timezone, now) : now + task.interval_minutes * 60000 : task.next_run;
     db().prepare("INSERT INTO scheduled_task_runs VALUES (?,?)").run(task.id, entry.run.id);
     db().prepare("UPDATE scheduled_tasks SET active_run=?,last_run=?,last_error='',next_run=?,enabled=?,run_requested=0 WHERE id=?")
-      .run(entry.run.id, entry.run.id, next, task.interval_minutes ? task.enabled : 0, task.id);
+      .run(entry.run.id, entry.run.id, next, recurring ? task.enabled : 0, task.id);
     db().exec("COMMIT");
     return entry;
   } catch (error) {

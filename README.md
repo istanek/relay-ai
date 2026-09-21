@@ -38,6 +38,25 @@ stored server-side and never returned in settings responses or sent to the chat 
 For environment configuration use `SEARCH_PROVIDER=ollama` and
 `SEARCH_OLLAMA_KEY=...`. See the [Ollama web search API documentation](https://docs.ollama.com/capabilities/web-search).
 
+## Bot workspaces and cron (next release)
+
+Select a bot in the row above the chat. The sidebar shows that bot's conversations;
+its schedules appear directly below the bot row. **Bot settings** configures its
+name, emoji/initials avatar, color, personality, model connection and allowed
+teammates. **+ Bot** adds a profile. The model picker changes the selected bot's
+model, without changing other bots. Existing chats belong to Spark.
+
+Bots can hand a conversation to an allowed teammate, with a visible transfer and
+an avatar on every reply. They can also request parallel research/reviews from
+named teammates and arbitrate their returned evidence. Teammates use their own
+configured models; defaults inherit the current model. Workspace, memory and tool
+approvals remain shared. See [autonomy and bot behavior](docs/AUTONOMY.md).
+
+Click **+ Task**, create a task, and choose **Cron (calendar schedule)** for a
+five-field expression such as `0 9 * * 1-5` (weekdays at 09:00). Choose its time
+zone and check the upcoming dates. Clicking a schedule above the chat opens its
+editor. App and computer must remain running; this does not install an OS service.
+
 ## Develop
 
 Use Node.js 22.13+ (Node 24 LTS recommended) and npm:

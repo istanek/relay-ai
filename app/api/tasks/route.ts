@@ -1,5 +1,6 @@
 import { pendingApprovals } from "@/lib/toolApprovals";
-import { changeTask, createTask, scheduledTasks, startScheduler, taskHistory } from "@/lib/scheduledTasks";
+import { changeTask, createTask, updateTask, scheduledTasks, startScheduler, taskHistory } from "@/lib/scheduledTasks";
+import { cronDates } from "@/lib/cronSchedule";
 import { sameOriginJson } from "@/lib/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,7 +13,9 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     if (!body || typeof body !== "object") throw new Error("Expected task details.");
+    if (body.action === "preview") return Response.json({ dates: cronDates(body.cron, body.timezone) });
     if (body.action === "create") createTask(body);
+    else if (body.action === "update" && typeof body.id === "string") updateTask(body.id, body);
     else if (typeof body.id === "string" && ["pause", "resume", "run", "stop", "delete"].includes(body.action)) changeTask(body.id, body.action);
     else throw new Error("Unknown task action.");
     startScheduler();

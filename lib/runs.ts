@@ -1,4 +1,5 @@
-import { db, getRun, insertRun, listRuns, newId, repairInterruptedCalls } from "./db";
+import { db, getRun, getConversation, insertRun, listRuns, newId, repairInterruptedCalls } from "./db";
+import { getBot } from "./bots";
 import { harnessSettings } from "./harnessSettings";
 import type { AgentRun } from "./types";
 
@@ -21,10 +22,12 @@ export function beginRun(conversationId: string, workspace: string, endpoint: st
   const run: AgentRun = {
     id: newId(), conversation_id: conversationId, workspace, endpoint, model,
     status: "running", started: Date.now(), ended: null, error: "", stats: "",
+    bot_snapshot: JSON.stringify(getBot(getConversation(conversationId)?.bot_id)),
   };
   const controller = new AbortController();
   const seconds = Math.min(harnessSettings().maxRunSeconds, maxSeconds ?? Infinity);
   insertRun(run);
+  db().prepare("UPDATE runs SET bot_snapshot=? WHERE id=?").run(run.bot_snapshot!, run.id);
   const expire = () => controller.abort(new DOMException(`Run reached its ${seconds}s time limit.`, "TimeoutError"));
   let remaining = seconds * 1000, deadline = Date.now() + remaining, paused = false;
   let timer = setTimeout(expire, remaining);

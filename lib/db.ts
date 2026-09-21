@@ -10,6 +10,7 @@ import type { AgentRun, PlanStep, RunStats, RunStatus, TaskContract, Verificatio
  */
 
 export type ConversationRow = {
+  bot_id: string;
   id: string;
   title: string;
   model: string;
@@ -19,6 +20,7 @@ export type ConversationRow = {
 };
 
 export type MessageRow = {
+  bot_snapshot: string;
   id: string;
   conversation_id: string;
   role: "user" | "assistant" | "tool";
@@ -226,6 +228,12 @@ export function db(): DatabaseSync {
   addColumn(handle, "runs", "owner_pid", "INTEGER NOT NULL DEFAULT 0");
   addColumn(handle, "runs", "receipt", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "scheduled_tasks", "run_requested", "INTEGER NOT NULL DEFAULT 0");
+  addColumn(handle, "scheduled_tasks", "cron", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "scheduled_tasks", "timezone", "TEXT NOT NULL DEFAULT 'UTC'");
+  addColumn(handle, "scheduled_tasks", "bot_id", "TEXT NOT NULL DEFAULT 'spark'");
+  addColumn(handle, "conversations", "bot_id", "TEXT NOT NULL DEFAULT 'spark'");
+  addColumn(handle, "messages", "bot_snapshot", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "runs", "bot_snapshot", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "agent_state", "contract", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "agent_state", "verification", "TEXT NOT NULL DEFAULT ''");
 
@@ -320,9 +328,10 @@ export function listConversations(): ConversationRow[] {
     .all() as unknown as ConversationRow[];
 }
 
-export function createConversation(title: string): ConversationRow {
+export function createConversation(title: string, botId = "spark"): ConversationRow {
   const now = Date.now();
   const row: ConversationRow = {
+    bot_id: botId,
     id: newId(),
     title,
     model: "",
@@ -332,9 +341,9 @@ export function createConversation(title: string): ConversationRow {
   };
   db()
     .prepare(
-      "INSERT INTO conversations (id, title, model, endpoint, created, updated) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO conversations (id, title, model, endpoint, created, updated, bot_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
-    .run(row.id, row.title, row.model, row.endpoint, row.created, row.updated);
+    .run(row.id, row.title, row.model, row.endpoint, row.created, row.updated, row.bot_id);
   return row;
 }
 
@@ -384,9 +393,10 @@ export function addMessage(
   conversationId: string,
   role: MessageRow["role"],
   content: string,
-  extra: { toolCalls?: string; toolCallId?: string; name?: string; detail?: string; runId?: string; reasoning?: string; state?: string } = {},
+  extra: { toolCalls?: string; toolCallId?: string; name?: string; detail?: string; runId?: string; reasoning?: string; state?: string; botSnapshot?: string } = {},
 ): MessageRow {
   const row: MessageRow = {
+    bot_snapshot: extra.botSnapshot ?? "",
     id: newId(),
     conversation_id: conversationId,
     role,
@@ -402,8 +412,8 @@ export function addMessage(
   };
   db()
     .prepare(
-      `INSERT INTO messages (id, conversation_id, role, content, created, tool_calls, tool_call_id, name, detail, run_id, reasoning, state)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO messages (id, conversation_id, role, content, created, tool_calls, tool_call_id, name, detail, run_id, reasoning, state, bot_snapshot)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       row.id,
@@ -418,6 +428,7 @@ export function addMessage(
       row.run_id,
       row.reasoning,
       row.state,
+      row.bot_snapshot,
     );
   return row;
 }

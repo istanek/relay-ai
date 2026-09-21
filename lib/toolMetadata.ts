@@ -1,5 +1,6 @@
 /** Shared presentation data; safe to import in the browser. */
 export const STAGE_LABELS: Record<string, string> = {
+  handoff_to_bot: "Handing off to a teammate",
   delegate_tasks: "Working with delegated agents",
   ensure_runtime: "Preparing the development environment",
   install_skill: "Installing a skill",

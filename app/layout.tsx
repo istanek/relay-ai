@@ -4,6 +4,7 @@ import "./globals.css";
 import "./spark.css";
 import "./interface.css";
 import "./tasks.css";
+import "./bots.css";
 import { uiPreferences } from "@/lib/uiPreferences";
 import UiPreferencesProvider from "./UiPreferences";
 

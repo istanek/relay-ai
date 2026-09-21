@@ -1,4 +1,5 @@
 /** One line of the conversation, in the shape the OpenAI chat API expects. */
+import type { BotIdentity, BotHandoff } from "./botTypes";
 export type ChatRole = "system" | "user" | "assistant" | "tool";
 
 /**
@@ -27,6 +28,7 @@ export type ChatMessage = {
 };
 
 export type Conversation = {
+  bot_id: string;
   running?: boolean;
   id: string;
   title: string;
@@ -105,6 +107,7 @@ export type RunReceipt = {
   contract: TaskContract | null; verification: Verification | null; semanticReview: SemanticReview | null; stats: RunStats | null;
 };
 export type AgentRun = {
+  bot_snapshot?: string;
   id: string;
   conversation_id: string;
   status: RunStatus;
@@ -130,6 +133,8 @@ export type EndpointModels = {
 
 /** Everything the UI can receive over the SSE channel. */
 export type StreamEvent =
+  | { type: "speaker"; messageId: string; bot: BotIdentity }
+  | { type: "handoff"; messageId: string; handoff: BotHandoff }
   | { type: "code_preview"; preview: CodeProgress }
   // `icon` names a glyph in lib/icons.ts. Sent with the event rather than
   // worked out on the client from the label: deriving it from wording would
@@ -146,7 +151,7 @@ export type StreamEvent =
   // Where the kiosk sent one finished answer card, a chat sends the reply a
   // token at a time. Everything else in this union is unchanged.
   | { type: "delta"; text: string }
-  | { type: "replace_reply"; text: string }
+  | { type: "replace_reply"; text: string; rejectedMessageId?: string }
   | { type: "stats"; stats: RunStats }
   // The model's own one-line summary of what this conversation is about,
   // asked for once, after the first reply.

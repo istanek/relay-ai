@@ -5,6 +5,7 @@ import { ensureWorkspace, workspaceRoot } from "@/lib/workspace";
 import type { Attachment, StreamEvent } from "@/lib/types";
 import { localModelChanging } from "@/lib/localModels";
 import { executeRun } from "@/lib/execution";
+import { getBot } from "@/lib/bots";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,11 +28,13 @@ export async function POST(request: Request) {
   if (content.length > 200000 || attachments.reduce((n, item) => n + item.text.length + item.data.length, 0) > 30 * 1024 * 1024) {
     return Response.json({ error: "This message is too large. Use smaller attachments." }, { status: 413 });
   }
-  const model = String(body?.model || readConfig().defaultModel);
-  if (!model) return Response.json({ error: "Choose a model." }, { status: 400 });
+  let model = "";
   let endpoint, entry;
   try {
-    endpoint = resolveEndpoint(body?.endpoint);
+    const bot = getBot(conversation.bot_id);
+    model = bot.model || String(body?.model || readConfig().defaultModel);
+    if (!model) throw new Error("Choose a model.");
+    endpoint = resolveEndpoint(bot.endpoint || body?.endpoint);
     if (localModelChanging(endpoint.baseUrl)) throw new Error("The local model is loading. Wait for it to finish, or select another server.");
     const previous = body.resume === true ? listRuns(conversationId).at(-1) : undefined;
     entry = beginRun(conversationId, ensureWorkspace(previous?.workspace || workspaceRoot()), endpoint.id, model);

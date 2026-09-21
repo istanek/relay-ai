@@ -8,6 +8,10 @@ import { ICONS, type IconName } from "@/lib/icons";
 import { STAGE_LABELS, STAGE_ICONS } from "@/lib/toolMetadata";
 import { sseData } from "@/lib/sse";
 import TasksPanel from "./TasksPanel";
+import BotAvatar from "./BotAvatar";
+import BotSettings from "./BotSettings";
+import BotTasks from "./BotTasks";
+import { DEFAULT_BOT, type BotProfile, type BotIdentity, type BotHandoff } from "@/lib/botTypes";
 import AgentSettings from "./AgentSettings";
 import { ExportObsidianButton } from "./ObsidianSettings";
 import ModelPicker from "./ModelPicker";
@@ -41,6 +45,7 @@ type Stage = { id: string; label: string; detail?: string; icon?: string; state:
  * expandable activity history above the conversation.
  */
 type Turn = {
+  responses?: { id: string; bot: BotIdentity; content: string; thinking: string; handoff?: BotHandoff }[];
   id: string;
   question: string;
   attachments: Attachment[];
@@ -101,6 +106,9 @@ function cx(...classes: Array<string | false | null | undefined>) {
 }
 
 type StoredMessage = ChatMessage & {
+  id?: string;
+  bot?: BotIdentity;
+  handoff?: BotHandoff;
   runId?: string;
   reasoning?: string;
   state?: string;
@@ -144,6 +152,7 @@ function toTurns(messages: StoredMessage[], runs: AgentRun[] = []): Turn[] {
         stages: [],
         thinking: "",
         reply: "",
+        responses: [],
         stats: runs.find(run => run.id === message.runId)?.stats ? JSON.parse(runs.find(run => run.id === message.runId)!.stats) : null,
         error: runs.find(run => run.id === message.runId)?.status === "failed" ? runs.find(run => run.id === message.runId)!.error : null,
         done: runs.find(run => run.id === message.runId)?.status !== "running",
@@ -169,6 +178,9 @@ function toTurns(messages: StoredMessage[], runs: AgentRun[] = []): Turn[] {
 
     if (message.content.trim() && message.state !== "rejected") {
       last.reply = last.reply ? `${last.reply}\n\n${message.content}` : message.content;
+    }
+    if (message.role === "assistant" && message.state !== "rejected" && (message.content || message.reasoning || message.handoff || message.state === "active")) {
+      last.responses!.push({ id: message.id || `reply-${last.responses!.length}`, bot: message.bot ?? DEFAULT_BOT, content: message.content, thinking: message.reasoning || "", handoff: message.handoff });
     }
     if (message.reasoning) last.thinking += message.reasoning;
   }
@@ -197,11 +209,18 @@ function AttachmentChips({ items, onRemove }: { items: Attachment[]; onRemove?: 
 }
 
 export default function Home() {
+  const [bots, setBots] = useState<BotProfile[]>([DEFAULT_BOT]);
+  const [activeBotId, setActiveBotId] = useState("spark");
+  const activeBot = bots.find(bot => bot.id === activeBotId) ?? DEFAULT_BOT;
+  const [botEditor, setBotEditor] = useState<BotProfile | "new" | null>(null);
+  const [botSaving, setBotSaving] = useState(false);
+  const [taskToEdit, setTaskToEdit] = useState<string | undefined>();
+  const lastBotChats = useRef<Record<string, string>>({});
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [composers, setComposers] = useState<Record<string, ComposerDraft>>({});
-  const composerKey = activeId ?? "new-chat";
+  const composerKey = activeId ?? `new-chat:${activeBotId}`;
   const draft = composers[composerKey]?.text ?? "";
   const pending = composers[composerKey]?.attachments ?? [];
   const setDraft = useCallback((text: string) => setComposers(current => ({ ...current,
@@ -311,6 +330,15 @@ export default function Home() {
         .catch(() => [] as Conversation[]),
     [],
   );
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/bots", { signal: controller.signal }).then(response => { if (!response.ok) throw new Error(); return response.json(); }).then(data => {
+      if (controller.signal.aborted) return;
+      setBots(data.bots);
+      try { const saved = localStorage.getItem("spark-chat.bot"); if (data.bots.some((bot: BotProfile) => bot.id === saved)) setActiveBotId(saved!); } catch { /* Optional UI preference. */ }
+    }).catch(() => { if (!controller.signal.aborted) setUploadError("Could not load bots. Reload the app to retry."); });
+    return () => controller.abort();
+  }, []);
 
   const rememberChoice = useCallback((picked: Choice) => {
     const raw = encodeChoice(picked);
@@ -322,6 +350,13 @@ export default function Home() {
       if (!response.ok) throw new Error("The selected model could not be saved for the next session.");
     }).catch(() => { setUploadError("The model is selected, but saving it for the next session failed. Select it again to retry."); });
   }, []);
+  const saveBotModel = useCallback(async (picked: Choice) => {
+    setBotSaving(true);
+    try {
+      const response = await fetch("/api/bots", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "model", id: activeBotId, ...picked }) });
+      const data = await response.json(); if (!response.ok) throw new Error(data.error || "Could not save this bot's model."); setBots(data.bots);
+    } catch (error) { setUploadError(String(error)); } finally { setBotSaving(false); }
+  }, [activeBotId]);
 
   useEffect(() => {
     void loadConversations();
@@ -430,12 +465,13 @@ export default function Home() {
             if (served) {
               const picked = { endpoint: local!.id, model: served };
               rememberChoice(picked);
+              void saveBotModel(picked);
             }
           })
           .catch(() => undefined);
       }
     },
-    [refreshLocal, rememberChoice],
+    [refreshLocal, rememberChoice, saveBotModel],
   );
 
   const deleteModel = async () => {
@@ -509,8 +545,8 @@ export default function Home() {
   const chooseModel = useCallback((raw: string) => {
     const picked = decodeChoice(raw);
     if (!picked) return;
-    rememberChoice(picked);
-  }, [rememberChoice]);
+    void saveBotModel(picked);
+  }, [saveBotModel]);
 
   const detachView = useCallback(() => {
     navigationRef.current += 1;
@@ -528,9 +564,12 @@ export default function Home() {
       try {
       const response = await fetch(`/api/conversations/${id}`);
       if (!response.ok) throw new Error("Could not open this conversation.");
-      const data: { messages: StoredMessage[]; runs: AgentRun[]; plan: PlanStep[]; contract: TaskContract | null; codePreview?: CodeProgress } = await response.json();
+      const data: { conversation: Conversation; messages: StoredMessage[]; runs: AgentRun[]; plan: PlanStep[]; contract: TaskContract | null; codePreview?: CodeProgress } = await response.json();
       if (navigation !== navigationRef.current) return;
       setActiveId(id);
+      setActiveBotId(data.conversation.bot_id || "spark");
+      try { localStorage.setItem("spark-chat.bot", data.conversation.bot_id || "spark"); } catch { /* Optional UI preference. */ }
+      lastBotChats.current[data.conversation.bot_id || "spark"] = id;
       setTurns(toTurns(data.messages, data.runs));
       setPlan(data.plan ?? []);
       setContract(data.contract ?? null);
@@ -559,6 +598,19 @@ export default function Home() {
     setContextInfo(null);
     inputRef.current?.focus();
   }, [detachView, canLeaveEditor]);
+  const selectBot = (id: string) => {
+    if (!canLeaveEditor()) return;
+    if (activeId) lastBotChats.current[activeBotId] = activeId;
+    setActiveBotId(id); setTasksOpen(false); setTaskToEdit(undefined);
+    try { localStorage.setItem("spark-chat.bot", id); } catch { /* Optional UI preference. */ }
+    const last = lastBotChats.current[id];
+    if (last && conversations.some(item => item.id === last)) void openConversation(last);
+    else newConversation();
+  };
+  const openBotTasks = (id?: string) => {
+    if (!canLeaveEditor()) return;
+    setTaskToEdit(id); setTasksOpen(true); setAgentSettingsOpen(false);
+  };
 
   const removeConversation = useCallback(
     async (id: string) => {
@@ -625,7 +677,8 @@ export default function Home() {
 
   const send = useCallback(async (override?: string) => {
     const question = (override ?? draft).trim();
-    if ((!question && !pending.length) || running || conversationLoading || !choice) return;
+    const selectedModel = activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice;
+    if ((!question && !pending.length) || running || botSaving || conversationLoading || !selectedModel) return;
     navigationRef.current += 1;
     setRunning(true);
     setStopping(false);
@@ -639,7 +692,7 @@ export default function Home() {
     // against it.
     let conversationId = activeId;
     if (!conversationId) {
-      const created = await fetch("/api/conversations", { method: "POST" })
+      const created = await fetch("/api/conversations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ bot_id: activeBotId }) })
         .then((response) => response.json())
         .then((data: { conversation: Conversation }) => data.conversation)
         .catch(() => null);
@@ -702,13 +755,19 @@ export default function Home() {
           break;
         // The kiosk streamed these and had nowhere to put them.
         case "thinking":
-          update((turn) => ({ ...turn, thinking: turn.thinking + event.delta }));
+          update((turn) => ({ ...turn, thinking: turn.thinking + event.delta, responses: turn.responses?.map((part, index) => index === turn.responses!.length - 1 ? { ...part, thinking: part.thinking + event.delta } : part) }));
           break;
         case "delta":
-          update((turn) => ({ ...turn, reply: turn.reply + event.text }));
+          update((turn) => ({ ...turn, reply: turn.reply + event.text, responses: turn.responses?.map((part, index) => index === turn.responses!.length - 1 ? { ...part, content: part.content + event.text } : part) }));
           break;
         case "replace_reply":
-          update(turn => ({ ...turn, reply: event.text }));
+          update(turn => ({ ...turn, reply: event.text, responses: turn.responses?.filter(part => part.id !== event.rejectedMessageId) }));
+          break;
+        case "speaker":
+          update(turn => ({ ...turn, responses: [...(turn.responses ?? []), { id: event.messageId, bot: event.bot, content: "", thinking: "" }] }));
+          break;
+        case "handoff":
+          update(turn => ({ ...turn, responses: turn.responses?.map(part => part.id === event.messageId ? { ...part, handoff: event.handoff } : part) }));
           break;
         case "stats":
           update((turn) => ({ ...turn, stats: event.stats }));
@@ -751,8 +810,8 @@ export default function Home() {
           conversationId,
           resume: Boolean(override),
           message: { content: question, attachments },
-          endpoint: choice.endpoint,
-          model: choice.model,
+          endpoint: selectedModel.endpoint,
+          model: selectedModel.model,
         }),
         signal: controller.signal,
       });
@@ -795,7 +854,7 @@ export default function Home() {
         }
       } catch { /* Last rendered data is still available. */ }
     }
-  }, [activeId, choice, conversationLoading, draft, loadConversations, pending, running, setDraft, setPending]);
+  }, [activeId, activeBot, activeBotId, botSaving, choice, conversationLoading, draft, loadConversations, pending, running, setDraft, setPending]);
 
   useEffect(() => {
     const timer = setInterval(() => void loadConversations(), 2000);
@@ -927,7 +986,7 @@ export default function Home() {
         <h1 className="sp-page-title">{tasksOpen ? "Tasks" : agentSettingsOpen ? "Settings" : conversations.find(item => item.id === activeId)?.title || "New chat"}</h1>
         {!agentSettingsOpen && !tasksOpen && activeId && <ExportObsidianButton key={activeId} kind="chat" conversationId={activeId} label="Export chat" disabled={running} />}
 
-        <ModelPicker endpoints={endpoints} choice={choice} disabled={running} onChange={picked => chooseModel(encodeChoice(picked))} onRefresh={() => setSettingsRevision(value => value + 1)} onManage={() => { if (canLeaveEditor()) { setTasksOpen(false); setAgentSettingsOpen(true); } }} />
+        <ModelPicker endpoints={endpoints} choice={activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice} disabled={running || botSaving} onChange={picked => chooseModel(encodeChoice(picked))} onRefresh={() => setSettingsRevision(value => value + 1)} onManage={() => { if (canLeaveEditor()) { setTasksOpen(false); setAgentSettingsOpen(true); } }} />
 
 
 
@@ -941,9 +1000,9 @@ export default function Home() {
               <span className="sp-plus" aria-hidden="true">+</span><span>New chat</span>
             </button>
 
-            <button type="button" className="sp-rail-item" aria-current={tasksOpen ? "page" : undefined} onClick={() => { if (canLeaveEditor()) { setTasksOpen(true); setAgentSettingsOpen(false); } }}><Glyph name="list" /><span>Tasks</span></button>
-            <div className="sp-rail-label">Conversations</div>
-            {conversations.map((conversation) =>
+            <button type="button" className="sp-rail-item" aria-current={tasksOpen ? "page" : undefined} onClick={() => openBotTasks()}><Glyph name="list" /><span>Tasks</span></button>
+            <div className="sp-rail-label sp-bot-chat-label"><BotAvatar bot={activeBot} />{activeBot.name} chats</div>
+            {conversations.filter(conversation => (conversation.bot_id || "spark") === activeBotId).map((conversation) =>
               renaming === conversation.id ? (
                 <form key={conversation.id} className="sp-rename-form" onSubmit={event => { event.preventDefault(); void commitRename(conversation.id); }}>
                 <input
@@ -973,7 +1032,7 @@ export default function Home() {
                     disabled={running && !runId}
                     title={conversation.title}
                   >
-                    <Glyph name="list" />
+                    <BotAvatar bot={activeBot} />
                     <span>{conversation.title}</span>{conversation.running && <small className="sp-background-dot" title="Agent is running" aria-label="Agent is running">●</small>}
                   </button>
                   <span className="sp-rail-tools">
@@ -1011,7 +1070,9 @@ export default function Home() {
         </nav>
 
         <main className="sp-main">
-      {tasksOpen && <TasksPanel endpoints={endpoints ?? []} choice={choice} workspace={workspace?.root} onClose={() => setTasksOpen(false)} onOpenConversation={id => { if (canLeaveEditor()) { setTasksOpen(false); void openConversation(id); } }} />}
+          <div className="sp-bot-bar"><nav className="sp-bot-tabs" aria-label="Bots">{bots.map(bot => <button key={bot.id} type="button" aria-pressed={activeBotId === bot.id} disabled={botSaving || (running && !runId)} onClick={() => selectBot(bot.id)} title={bot.description}><BotAvatar bot={bot} /><span>{bot.name}</span>{conversations.some(chat => chat.bot_id === bot.id && chat.running) && <span className="sp-bot-working" aria-label="Bot is working" />}</button>)}<button type="button" onClick={() => setBotEditor("new")} disabled={botSaving}>+ Bot</button></nav><button className="sp-bot-configure" type="button" disabled={botSaving} onClick={() => setBotEditor(activeBot)} aria-label={`Configure ${activeBot.name}`}>Bot settings</button></div>
+          {!agentSettingsOpen && !tasksOpen && <BotTasks key={activeBotId} botId={activeBotId} onOpen={openBotTasks} />}
+      {tasksOpen && <TasksPanel key={`${activeBotId}:${taskToEdit || "list"}`} bot={activeBot} initialTaskId={taskToEdit} endpoints={endpoints ?? []} choice={choice} workspace={workspace?.root} onClose={() => setTasksOpen(false)} onOpenConversation={id => { if (canLeaveEditor()) { setTasksOpen(false); void openConversation(id); } }} />}
       {agentSettingsOpen && <AgentSettings workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setAgentSettingsOpen(false); void openConversation(id); }} localModels={localModelsPanel} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { setSettingsRevision(value => value + 1); }} />}
           <div className={cx("sp-chat-layout", Boolean(reviewTarget) && "sp-chat-reviewing")} hidden={agentSettingsOpen || tasksOpen}>
           <div className="sp-panel">
@@ -1019,9 +1080,9 @@ export default function Home() {
             <div className="sp-stream" ref={streamRef} onScroll={onScroll}>
               {turns.length === 0 ? (
                 <div className="sp-intro">
-                  <span className="sp-intro-spark"><Glyph name="spark" /></span><h1>What shall we work on?</h1>
+                  <span className="sp-intro-spark"><BotAvatar bot={activeBot} /></span><h1>What shall we work on?</h1>
                   <p>
-                    Ask a question, explore an idea, or work on files in your workspace.
+                    {activeBot.name} · {activeBot.description}
                   </p>
                 </div>
               ) : (
@@ -1029,27 +1090,12 @@ export default function Home() {
                   <article className="sp-turn" key={turn.id}>
                     {turn.question && <div className="sp-prompt"><p className="sp-said">{turn.question}</p><div className="sp-message-actions"><CopyCodeButton content={turn.question} label="Copy prompt" /></div></div>}
                     <AttachmentChips items={turn.attachments} />
-                    <div className="sp-author"><Glyph name="spark" /><strong>RTX Spark</strong></div>
-
-                    {turn.thinking && (
-                      <details className="sp-thinking">
-                        <summary>Thinking</summary>
-                        <pre>{turn.thinking}</pre>
-                      </details>
-                    )}
-
-                    {turn.reply && (<>
-                      <div className={cx("sp-reply", !turn.done && "streaming")}>
-                        <Markdown
-                          remarkPlugins={[remarkGfm]}
-                          rehypePlugins={[rehypeHighlight]}
-                          components={{ pre: CodeBlock }}
-                        >
-                          {turn.reply}
-                        </Markdown>
-                      </div>
-                      <div className="sp-message-actions"><CopyCodeButton content={turn.reply} label="Copy response" /></div>
-                    </>)}
+                    {(turn.responses?.length ? turn.responses : [{ id: turn.id, bot: activeBot, content: turn.reply, thinking: turn.thinking }]).map((part, index, parts) => (part.content || part.thinking || part.handoff || (!turn.done && index === parts.length - 1)) && <section key={part.id} className="sp-bot-response" data-bot-id={part.bot.id}>
+                      <div className="sp-author"><BotAvatar bot={part.bot} /><strong>{part.bot.name}</strong>{!turn.done && index === parts.length - 1 && <small>Working</small>}</div>
+                      {part.thinking && <details className="sp-thinking"><summary>Thinking</summary><pre>{part.thinking}</pre></details>}
+                      {part.content && <><div className={cx("sp-reply", !turn.done && index === parts.length - 1 && "streaming")}><Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={{ pre: CodeBlock }}>{part.content}</Markdown></div><div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" /></div></>}
+                      {part.handoff && <div className="sp-handoff" role="status"><BotAvatar bot={part.handoff.from} /><span>{part.handoff.from.name} → {part.handoff.to.name}<small>{part.handoff.reason}</small></span><BotAvatar bot={part.handoff.to} /></div>}
+                    </section>)}
 
                     <RunReceiptView onReviewFile={openReview} run={turn.run} stats={turn.stats} error={turn.error} steps={turn.stages.length} stages={turn.stages}
                       onContinue={!running && turn === turns.at(-1) ? () => void send("Continue the previous task. First inspect the last action's effects, then finish the remaining work and verify the result.") : undefined} />
@@ -1079,7 +1125,7 @@ export default function Home() {
                   <input ref={fileRef} type="file" multiple hidden accept="image/*,.pdf,.docx,.txt,.md,.csv,.json,.log,.xml,.yaml,.yml" onChange={event => void attachFiles(event.target.files)} />
                   <button type="button" className="sp-attach" onClick={() => fileRef.current?.click()} disabled={running || uploading} aria-label="Attach files" title="Attach files"><span aria-hidden="true">+</span></button>
                   <button type="button" className="sp-send" onClick={() => running ? void stop() : void send()}
-                    disabled={running ? stopping || !runId : conversationLoading || uploading || (!draft.trim() && !pending.length) || !choice}
+                    disabled={running ? stopping || !runId : botSaving || conversationLoading || uploading || (!draft.trim() && !pending.length) || (!activeBot.model && !choice)}
                     aria-label={running ? "Stop agent" : "Send message"} title={running ? "Stop agent" : "Send message"}><span aria-hidden="true">{running ? stopping || !runId ? "…" : "■" : "↑"}</span></button>
                 </div>
               </div>
@@ -1091,6 +1137,7 @@ export default function Home() {
         </main>
       </div>
 
+      {botEditor && <BotSettings key={botEditor === "new" ? "new" : botEditor.id} bot={botEditor === "new" ? undefined : botEditor} bots={bots} endpoints={endpoints ?? []} onClose={() => setBotEditor(null)} onSaved={(updated, saved) => { setBots(updated); setBotEditor(null); if (botEditor === "new") { setActiveBotId(saved.id); setTasksOpen(false); try { localStorage.setItem("spark-chat.bot", saved.id); } catch { /* Optional UI preference. */ } newConversation(); } }} />}
       {workspaceBrowserOpen && <WorkspaceBrowser onReviewFile={target => { setWorkspaceBrowserOpen(false); openReview(target); }} runId={shownRun?.id} onClose={() => setWorkspaceBrowserOpen(false)} onChangeFolder={() => { setWorkspaceBrowserOpen(false); setWorkspaceOpen(true); }} />}
       {deleteCandidate && <div className="sp-modal" role="dialog" aria-modal="true" aria-label="Delete downloaded model">
         <div className="sp-modal-card">

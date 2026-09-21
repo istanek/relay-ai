@@ -1,6 +1,79 @@
 # Autonomous tasks and delegated agents
 
-First working release and overnight reliability follow-up, 2026-09-21.
+Updated for bot workspaces and cron scheduling, 2026-09-21 (next release).
+
+## Bots and collaboration
+
+The bot row above the chat switches between independent conversation lists.
+Spark (coordinator), Scout (research), Forge (engineering) and Sage (review) are
+editable starting profiles. Up to 20 profiles can be created in **+ Bot**. Each has
+a name, emoji/initials avatar, color, specialty, personality instructions, optional
+model connection/model and a list of allowed teammates. The model picker saves
+the selection for the current bot. Profiles without a fixed model use the app
+default in direct chats and inherit the current model when called by a teammate.
+Changing a profile applies to new runs; stored author snapshots preserve the
+name/avatar of earlier replies. Existing conversations and schedules migrate to
+Spark without deleting or moving their data.
+
+**Bot settings → Collaboration** controls outgoing handoffs and which teammates
+may receive work. `handoff_to_bot` transfers the next model round to the named
+teammate, with the shared conversation context, its own model and personality.
+Transfers are serial, limited to four per run and must be the only call in their
+round. The recipient can transfer again only within its own configured roster.
+The visible transfer includes sender, recipient and reason; both live and reopened
+replies show their authors. The chat stays in its original bot's sidebar, and the
+next user turn starts with that bot. Switching bot tabs never stops running work.
+
+`delegate_tasks` accepts an optional `bot_id` for each bounded subtask. Allowed
+teammates use their own models and return structured findings, status and usage
+to the caller, which compares evidence and arbitrates disagreements. These are
+read-only parallel workers; a serial handoff retains the normal interactive tool
+policy. Worker and handoff limits are enforced by code, independent of model
+instructions. Stop and existing Ask approvals continue across a handoff. There is
+no separate bot messaging inbox or independent background conversation loop.
+
+Workspace, personal memory, tools and approval settings are shared between bots;
+bot profiles are not separate accounts or security sandboxes. The local model
+chooses collaborators through tools; optional Jev remains a result reviewer, not
+an authorization authority. The TypeSafe skill was applied. Live docs were
+unreachable during this change, so its API was not changed or extended.
+
+## Calendar schedules and editing
+
+Each bot's schedules appear above its chat. Click one to edit, or open its Tasks
+page for run history and controls. One-time dates and elapsed intervals still
+work. Cron adds five numeric fields: minute, hour, day of month, month, day of
+week. Lists, ranges and steps are supported; seconds, hashed randomness and
+special aliases are not. `0 9 * * 1-5` means weekdays at 09:00 in the selected
+IANA time zone. The UI previews three upcoming dates before saving. If both day
+fields are restricted, standard cron OR semantics apply. `cron-parser` 5.10.1
+handles calendar and daylight-saving transitions; see its
+[upstream documentation](https://github.com/harrisiirak/cron-parser).
+
+Edits preserve task identity, history, captured workspace and paused/enabled
+state. Editing instructions alone preserves the next occurrence. Changing the
+schedule computes a new future occurrence. Active/queued tasks must be stopped
+or cancelled before editing. Tasks capture their own model/connection at creation;
+later bot model changes do not silently redirect existing schedules. Their bot
+personality and collaboration settings are loaded when a new occurrence starts.
+Run now preserves future cron timing and does not resume a paused schedule.
+Resume finds the next calendar occurrence. Missed times while the app was closed
+coalesce into one run; claims remain transactional and ordered by due time.
+
+Development validation: 181 isolated regression tests passed, including 13 new
+cases for DST, invalid schedules, data migration, profile persistence, model
+selection, durable handoffs, team policy, bounded loops, Stop/Ask and cron editing.
+No user schedules or paid model requests were used. TypeScript and production
+build/bundle passed. `scripts/ui-bots-cron.mjs` passed against the production
+preview with isolated storage and mock inference: per-bot model settings and
+picker, filtered chat lists, live/reopened handoffs, cron creation/preview/editing,
+pause/manual run, profile creation and remembered selection. Light/dark captures
+use only Electron webContents.capturePage and were visually inspected. Hidden
+window captures first warm the compositor; reduced motion avoids capturing the
+dialog midway through its entrance animation. These checks validate harness
+behavior, not the quality of a live model's delegation decisions.
+
+## Execution and reliability
 
 The first release adds one-time and repeating local tasks with saved prompts,
 workspace/model choices, pause/run-now/stop controls and run history. The server
@@ -24,9 +97,8 @@ concurrency and authorization stay in code. Existing Jev result review is
 retained, with no new semantic routing API or confidence-based permissions.
 
 Open **Tasks** in the sidebar to create a schedule. Each occurrence creates a
-fresh chat, retaining its prompt and actual run status. Repeat choices in the UI
-are 15 minutes, one hour, 24 hours and seven days (elapsed intervals, not local
-wall-clock cron schedules across daylight-saving changes). Run now, pause, resume,
+fresh chat, retaining its prompt and actual run status. Repeats can use elapsed
+intervals (5 to 525600 minutes) or calendar cron schedules. Run now, pause, resume,
 stop and delete are available. Deleting a schedule preserves its completed chats.
 History shows the 20 most recent runs; older chats remain stored. At most 100
 schedules are kept. Missed work is processed in due-date order, one scheduled
@@ -41,7 +113,7 @@ owner process, pauses its interrupted task and lets the next due task proceed.
 The agent discovers `delegate_tasks` in its normal tool catalog. Give it a task
 that benefits from independent research/reviews; it provides self-contained
 worker instructions and receives a structured list of outcomes. Workers use the
-parent's endpoint/model and workspace. Expand **Run details → Delegated workers**
+selected bot's model or inherit the parent's, and share its workspace. Expand **Run details → Delegated workers**
 to inspect answers, statuses and separate token usage. Worker conversations are
 grouped beneath their parent rather than listed as unrelated sidebar chats.
 Deleting the parent chat also removes its worker chats and journal files. Long
@@ -80,10 +152,9 @@ Electron UI suite against that bundle. Dark-theme Tasks and worker-result
 captures were visually inspected. All inference was mocked and storage isolated.
 
 Current boundaries: local scheduling needs the server/app running and an awake
-computer; there is no OS wake service, cron editor or missed-run replay. Schedules
-are currently configured in the Tasks UI, not by a chat tool, and must be recreated
-to change their instructions/model/time. Workers have one level of delegation,
-use the same model and cannot modify files. Separate interactive chats can still
+computer; there is no OS wake service or missed-run replay. Schedules
+are configured and edited in the Tasks UI, not by a chat tool. Workers have one
+level of delegation and cannot modify files. Separate interactive chats can still
 use the workspace concurrently; this is not an exclusive workspace lock. There
 is no monetary cost cap or aggregate parent-plus-worker token budget; each worker's
 model usage is additional and separately recorded. Failed/stopped/interrupted,
