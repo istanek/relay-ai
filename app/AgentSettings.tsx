@@ -26,12 +26,14 @@ const presets: Record<string, Pick<Connection, "label" | "baseUrl" | "type" | "m
   custom: { label: "Custom server", baseUrl: "", type: "openai", model: "" },
 };
 
-function KeyField({ label, configured, value = "", removed = false, onChange }: {
-  label: string; configured: boolean; value?: string; removed?: boolean; onChange: (value: string, removed: boolean) => void;
+const ollamaSearchTest = "$ollama-search";
+
+function KeyField({ label, configured, value = "", removed = false, required = false, onChange }: {
+  label: string; configured: boolean; value?: string; removed?: boolean; required?: boolean; onChange: (value: string, removed: boolean) => void;
 }) {
   return <div className="sp-key-field">
     <label className="sp-agent-field"><span>{label}</span><input type="password" autoComplete="new-password" spellCheck={false} value={value}
-      placeholder={removed ? "Will be removed on save" : configured ? "Saved · enter to replace" : "Enter API key (optional locally)"}
+      placeholder={removed ? "Will be removed on save" : configured ? "Saved · enter to replace" : required ? "Enter API key" : "Enter API key (optional locally)"}
       onChange={event => onChange(event.target.value, false)} /></label>
     {configured && <button type="button" className="sp-settings-link" onClick={() => onChange("", !removed)}>{removed ? "Keep saved key" : "Remove saved key"}</button>}
   </div>;
@@ -100,6 +102,27 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
       setTestResults(current => ({ ...current, [endpoint.id]: data.error || `Connected · ${data.models.length} models available` }));
     } catch (error) { if (!controller.signal.aborted) setTestResults(current => ({ ...current, [endpoint.id]: (error as Error).message })); }
     finally { if (!controller.signal.aborted) setTesting(""); }
+  };
+  const updateSearch = (patch: Partial<ConnectionSettings>) => {
+    if (testing === ollamaSearchTest) { testController.current?.abort(); testController.current = null; setTesting(""); }
+    setTestResults(current => ({ ...current, [ollamaSearchTest]: "" }));
+    setConnections(current => current && ({ ...current, ...patch }));
+  };
+  const testSearch = async () => {
+    if (!connections) return;
+    const controller = new AbortController(); testController.current = controller;
+    setTesting(ollamaSearchTest); setTestResults(current => ({ ...current, [ollamaSearchTest]: "Checking Ollama web search." }));
+    try {
+      const response = await fetch("/api/agent-settings/test-search", { method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal,
+        body: JSON.stringify({ searchProvider: "ollama", ollamaSearchApiKey: connections.ollamaSearchApiKey, removeOllamaSearchKey: connections.removeOllamaSearchKey }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Search connection test failed.");
+      if (!controller.signal.aborted && testController.current === controller) setTestResults(current => ({ ...current, [ollamaSearchTest]: "Connected to Ollama web search. Save settings to use it." }));
+    } catch (error) {
+      if (!controller.signal.aborted && testController.current === controller) setTestResults(current => ({ ...current, [ollamaSearchTest]: (error as Error).message }));
+    } finally {
+      if (testController.current === controller) { testController.current = null; setTesting(""); }
+    }
   };
   const numeric = (key: keyof Pick<HarnessSettings, "maxRounds" | "maxRunSeconds" | "contextTokens" | "maxOutputTokens">, label: string, min: number, max: number) => settings && (
     <label className="sp-agent-field"><span>{label}</span><input type="number" min={min} max={max} value={settings[key]} onChange={event => setSettings({ ...settings, [key]: Number(event.target.value) })} /></label>
@@ -192,7 +215,14 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
           <label className="sp-agent-field"><span>X Search model</span><input value={connections.xSearchModel} onChange={event => setConnections({ ...connections, xSearchModel: event.target.value })} /></label>
           <p className="sp-modal-note">Read posts, profiles and threads with source links.</p><details className="sp-help-details"><summary>Supported connections</summary><p>Uses the selected connection’s key and sends only the search request. Requires Responses API with x_search support. Direct xAI supports it; NVIDIA gateway support has not been verified. Publishing and account actions require a separate X API integration.</p></details>
           <h3>Web search</h3>
-          <label className="sp-agent-field"><span>Search provider</span><select aria-label="Search provider" value={connections.searchProvider} onChange={event => setConnections({ ...connections, searchProvider: event.target.value as ConnectionSettings["searchProvider"] })}><option value="duckduckgo">DuckDuckGo · no key</option><option value="google-cse">Google · Custom Search API</option><option value="google">Google · via Serper</option><option value="brave">Brave Search</option><option value="searxng">SearXNG</option></select></label>
+          <label className="sp-agent-field"><span>Search provider</span><select aria-label="Search provider" value={connections.searchProvider} onChange={event => updateSearch({ searchProvider: event.target.value as ConnectionSettings["searchProvider"] })}><option value="duckduckgo">DuckDuckGo · no key</option><option value="ollama">Ollama</option><option value="google-cse">Google · Custom Search API</option><option value="google">Google · via Serper</option><option value="brave">Brave Search</option><option value="searxng">SearXNG</option></select></label>
+          {connections.searchProvider === "ollama" && <>
+            <KeyField label="Ollama search API key" required configured={Boolean(connections.ollamaSearchKeyConfigured)} value={connections.ollamaSearchApiKey} removed={connections.removeOllamaSearchKey} onChange={(ollamaSearchApiKey, removeOllamaSearchKey) => updateSearch({ ollamaSearchApiKey, removeOllamaSearchKey })} />
+            <p className="sp-modal-note">Uses web search hosted by Ollama with any chat model. Requires an <a href="https://ollama.com/settings/keys" target="_blank" rel="noreferrer">Ollama account API key</a>. Search queries are sent to ollama.com. A local Ollama server alone does not provide this service.</p>
+            <button type="button" className="sp-settings-link" disabled={Boolean(testing)} onClick={() => void testSearch()}>{testing === ollamaSearchTest ? "Testing search..." : "Test Ollama search"}</button>
+            <p className="sp-modal-note">The test sends one sample search for “Ollama” and does not save your changes.</p>
+            {testResults[ollamaSearchTest] && <p className="sp-modal-note" role="status">{testResults[ollamaSearchTest]}</p>}
+          </>}
           {connections.searchProvider === "google-cse" && <><KeyField label="Google Search API key" configured={Boolean(connections.googleKeyConfigured)} value={connections.googleApiKey} removed={connections.removeGoogleKey} onChange={(googleApiKey, removeGoogleKey) => setConnections({ ...connections, googleApiKey, removeGoogleKey })} />
             <label className="sp-agent-field"><span>Search engine ID (cx)</span><input aria-label="Search engine ID (cx)" value={connections.googleSearchEngineId || ""} onChange={event => setConnections({ ...connections, googleSearchEngineId: event.target.value })} /></label>
             <p className="sp-modal-note">100 queries per day are free for existing customers. Results follow your Programmable Search Engine configuration. Google has closed this API to new customers and ends it on January 1, 2027. <a href="https://developers.google.com/custom-search/v1/overview" target="_blank" rel="noreferrer">Google API details</a></p></>}

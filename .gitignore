@@ -22,6 +22,8 @@ data/
 *.pem
 *.key
 credentials*
+# Source helper, not a credentials file.
+!lib/credentials.ts
 tests/.tmp/
 .claude/
 .codex/

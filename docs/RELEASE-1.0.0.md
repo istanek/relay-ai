@@ -33,9 +33,15 @@ release yet, and Windows validation does not establish macOS compatibility.
 On the Mac, install Node.js 24 LTS, clone this repository, then run:
 
 ```sh
-git checkout v1.0.0
+git checkout main
+git pull --ff-only
 bash scripts/build-macos.command
 ```
+
+Build from the current `main` branch: the original `v1.0.0` source tag omitted
+`lib/credentials.ts` because an ignore rule also matched this source helper. It
+is restored on `main`. The Windows installers contain the compiled module and
+are unaffected. A build from `main` includes subsequent development changes.
 
 The script builds separate Apple Silicon and Intel packages into `dist/`. These
 use ad-hoc signing, without Apple notarization. Validate them on the target Mac

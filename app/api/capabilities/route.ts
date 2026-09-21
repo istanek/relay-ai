@@ -31,7 +31,7 @@ export async function GET(request: Request) {
 
   return Response.json({
     capabilities: [
-      { id: "search", icon: "search", label: "Web search", note: searchReady() ? searchProvider() === "google" ? "Google · Serper" : searchProvider() === "google-cse" ? "Google · Custom Search" : searchProvider() : "set up in Settings", ready: searchReady() },
+      { id: "search", icon: "search", label: "Web search", note: searchReady() ? searchProvider() === "google" ? "Google · Serper" : searchProvider() === "google-cse" ? "Google · Custom Search" : searchProvider() === "ollama" ? "Ollama" : searchProvider() : "set up in Settings", ready: searchReady() },
       { id: "x-search", icon: "search", label: "X.com", note: xSearchConfigured() ? "configured · read-only" : "set up in Settings", ready: xSearchConfigured() },
       {
         id: "pages",

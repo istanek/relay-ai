@@ -62,7 +62,10 @@ export type ConnectionSettings = {
   endpoints: { id: string; label: string; baseUrl: string; type: "ollama" | "openai" | "anthropic"; model: string; contextTokens: number | null; keyConfigured: boolean; apiKey?: string; removeKey?: boolean }[];
   defaultModel: string;
   ollamaDiscovery?: boolean;
-  searchProvider: "duckduckgo" | "brave" | "searxng" | "google" | "google-cse";
+  searchProvider: "duckduckgo" | "brave" | "searxng" | "google" | "google-cse" | "ollama";
+  ollamaSearchKeyConfigured?: boolean;
+  ollamaSearchApiKey?: string;
+  removeOllamaSearchKey?: boolean;
   googleKeyConfigured?: boolean;
   googleApiKey?: string;
   removeGoogleKey?: boolean;

@@ -10,7 +10,8 @@ export function connectionSettings(): ConnectionSettings {
       model: endpoint.model || "", contextTokens: Number(process.env[envKey(endpoint.id, "CONTEXT_TOKENS")]) || null, keyConfigured: hasKey(apiKey) })),
     defaultModel: readConfig().defaultModel,
     ollamaDiscovery: process.env.OLLAMA_LAN_DISCOVERY !== "false",
-    searchProvider: (["duckduckgo", "brave", "searxng", "google", "google-cse"].includes(process.env.SEARCH_PROVIDER || "") ? process.env.SEARCH_PROVIDER : "duckduckgo") as ConnectionSettings["searchProvider"],
+    searchProvider: (["duckduckgo", "brave", "searxng", "google", "google-cse", "ollama"].includes(process.env.SEARCH_PROVIDER || "") ? process.env.SEARCH_PROVIDER : "duckduckgo") as ConnectionSettings["searchProvider"],
+    ollamaSearchKeyConfigured: hasKey(process.env.SEARCH_OLLAMA_KEY?.trim()),
     googleKeyConfigured: hasKey(process.env.SEARCH_GOOGLE_KEY), googleSearchEngineId: process.env.SEARCH_GOOGLE_CX || "",
     serperKeyConfigured: hasKey(process.env.SEARCH_SERPER_KEY),
     searxngUrl: process.env.SEARCH_SEARXNG_URL || "", braveKeyConfigured: hasKey(process.env.SEARCH_BRAVE_KEY),
@@ -55,6 +56,13 @@ export function resolveConnectionDraft(value: unknown): Endpoint & { contextToke
     apiKey: draft.removeKey === true ? "" : key || (hasKey(previous?.apiKey) ? previous!.apiKey : "") };
 }
 
+/** Resolve an unsaved search key without changing the active configuration. */
+export function resolveOllamaSearchKey(draft: Pick<ConnectionSettings, "ollamaSearchApiKey" | "removeOllamaSearchKey">): string {
+  const key = draft.ollamaSearchApiKey === undefined ? "" : validateApiKey(draft.ollamaSearchApiKey);
+  if (key && draft.removeOllamaSearchKey === true) throw new Error("Choose either replacing or removing the Ollama search key.");
+  return draft.removeOllamaSearchKey === true ? "" : key || process.env.SEARCH_OLLAMA_KEY?.trim() || "";
+}
+
 /** Validate the complete draft before touching either the file or running config. */
 export function connectionConfigValues(value: unknown): Record<string, string> {
   if (!value || typeof value !== "object") throw new Error("Invalid connections settings.");
@@ -78,8 +86,10 @@ export function connectionConfigValues(value: unknown): Record<string, string> {
   values.OLLAMA_LAN_DISCOVERY = draft.ollamaDiscovery === false ? "false" : "true";
   // The single-endpoint form has now been migrated, including its key.
   values.LLM_API_KEY = "";
-  if (!["duckduckgo", "brave", "searxng", "google", "google-cse"].includes(draft.searchProvider)) throw new Error("Unknown search provider.");
+  if (!["duckduckgo", "brave", "searxng", "google", "google-cse", "ollama"].includes(draft.searchProvider)) throw new Error("Unknown search provider.");
   values.SEARCH_PROVIDER = draft.searchProvider;
+  values.SEARCH_OLLAMA_KEY = resolveOllamaSearchKey(draft);
+  if (draft.searchProvider === "ollama" && !hasKey(values.SEARCH_OLLAMA_KEY)) throw new Error("Enter an Ollama API key for web search, or select another search provider.");
   values.SEARCH_SEARXNG_URL = draft.searxngUrl ? baseUrl(draft.searxngUrl) : "";
   values.SEARCH_BRAVE_KEY = draft.removeBraveKey ? "" : (draft.braveApiKey ? validateApiKey(draft.braveApiKey) : process.env.SEARCH_BRAVE_KEY || "");
   if (draft.removeSerperKey && draft.serperApiKey) throw new Error("Choose either replacing or removing the Serper key.");

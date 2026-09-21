@@ -25,6 +25,19 @@ setup is available for Windows x64/ARM64; other systems can use an existing loca
 or remote inference server. Managed Node/Python development runtimes currently
 target Windows; on macOS install the needed development tools separately.
 
+### Ollama web search
+
+In **Settings → Jev, X & search → Web search**, choose **Ollama**, enter an
+[Ollama account API key](https://ollama.com/settings/keys), optionally use
+**Test Ollama search**, then **Save settings**. Search works independently of
+the selected chat model. It uses Ollama's hosted search service and sends the
+search query to ollama.com; a local Ollama server alone does not provide it.
+The connection test sends one sample query without saving the draft. The key is
+stored server-side and never returned in settings responses or sent to the chat model.
+
+For environment configuration use `SEARCH_PROVIDER=ollama` and
+`SEARCH_OLLAMA_KEY=...`. See the [Ollama web search API documentation](https://docs.ollama.com/capabilities/web-search).
+
 ## Develop
 
 Use Node.js 22.13+ (Node 24 LTS recommended) and npm:

@@ -3,7 +3,7 @@
  *
  * DuckDuckGo's lite endpoint is the default because it needs no key and no
  * account - the app should do something useful the first time it is opened.
- * Brave and SearXNG are there for when that stops being good enough.
+ * Other providers can be selected independently of the chat model.
  */
 
 import { combinedSignal } from "./limits";
@@ -144,7 +144,8 @@ export function searchProvider() {
 
 export function searchReady() {
   const provider = searchProvider();
-  return provider === "google-cse" ? Boolean(process.env.SEARCH_GOOGLE_KEY && process.env.SEARCH_GOOGLE_CX)
+  return provider === "ollama" ? Boolean(process.env.SEARCH_OLLAMA_KEY?.trim() && process.env.SEARCH_OLLAMA_KEY.trim() !== "not-needed")
+    : provider === "google-cse" ? Boolean(process.env.SEARCH_GOOGLE_KEY && process.env.SEARCH_GOOGLE_CX)
     : provider === "google" ? Boolean(process.env.SEARCH_SERPER_KEY) : provider === "brave" ? Boolean(process.env.SEARCH_BRAVE_KEY)
     : provider === "searxng" ? Boolean(process.env.SEARCH_SEARXNG_URL) : true;
 }
@@ -189,9 +190,42 @@ async function searchGoogleCse(query: string, count: number, signal?: AbortSigna
     .slice(0, count).map((entry: { title: string; link: string; snippet?: string }) => ({ title: entry.title, url: entry.link, snippet: String(entry.snippet || "") }));
 }
 
+/** Ollama's hosted search API; model-server URLs and chat credentials are separate. */
+export async function searchOllama(query: string, count = 6, signal?: AbortSignal, key = process.env.SEARCH_OLLAMA_KEY?.trim() || ""): Promise<SearchResult[]> {
+  if (!key || key === "not-needed") throw new Error("Add an Ollama API key in Settings to use Ollama web search.");
+  const text = query.trim();
+  if (!text) throw new Error("Enter a search query.");
+  const limit = Number.isFinite(count) ? Math.max(1, Math.min(10, Math.trunc(count))) : 6;
+  const requestSignal = combinedSignal(signal, TIMEOUT_MS);
+  let response: Response;
+  try {
+    response = await fetch("https://ollama.com/api/web_search", { method: "POST", redirect: "error",
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify({ query: text, max_results: limit }), signal: requestSignal });
+  } catch {
+    requestSignal.throwIfAborted();
+    throw new Error("Could not reach Ollama web search (connection failed).");
+  }
+  if (!response.ok) throw new Error(response.status === 401 || response.status === 403
+    ? "Ollama web search rejected the API key. Check your Ollama account key in Settings."
+    : response.status === 429 ? "Ollama web search reached its quota or rate limit." : `Ollama web search returned ${response.status}.`);
+  let data;
+  try { data = await response.json(); }
+  catch { requestSignal.throwIfAborted(); throw new Error("Ollama web search returned an invalid response."); }
+  if (!Array.isArray(data?.results) || data?.error) throw new Error("Ollama web search returned an invalid result list.");
+  return data.results.filter((entry: { url?: unknown; title?: unknown } | null) => {
+    if (typeof entry?.url !== "string" || typeof entry.title !== "string") return false;
+    try { const url = new URL(entry.url); return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password; }
+    catch { return false; }
+  }).slice(0, limit).map((entry: { title: string; url: string; content?: unknown }) => ({
+    title: entry.title, url: entry.url, snippet: typeof entry.content === "string" ? entry.content : "",
+  }));
+}
+
 export async function search(query: string, count = 6, signal?: AbortSignal): Promise<SearchResult[]> {
   const provider = searchProvider();
 
+  if (provider === "ollama") return searchOllama(query, count, signal);
   if (provider === "google") return searchGoogle(query, count, signal);
   if (provider === "google-cse") return searchGoogleCse(query, count, signal);
 
