@@ -2,6 +2,7 @@
 
 Verze připravená pro lokální ověření na základě hlášených chyb a review od
 Clauda a MoA. Nevytváří nové veřejné vydání ani nemění dřívější release tagy.
+Implementační commit: `7799aa3` na lokální větvi `fix/handoff-continuation`.
 
 ## Změny
 

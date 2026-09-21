@@ -85,10 +85,20 @@ try {
         report.nativeBinaries.push(binary);
         fail(binary.architecture === arch, `${arch} package contains ${binary.architecture} native dependency: ${binary.path}`);
       } else if (/\.exe$/i.test(file) && resolve(file) !== resolve(appExe)) {
-        // Report helpers explicitly; none are silently assumed valid in another architecture.
         const binary = { path: portable(relative(folder, file)), ...machine(file) };
+        if (binary.architecture !== arch) {
+          // Reviewed electron-builder CopyElevateHelper copies one shared NSIS
+          // executable without an architecture argument, even with allowElevation=false.
+          // This exact helper is not a loaded Node/DLL dependency of the app.
+          const reviewedHash = "9b1fbf0c11c520ae714af8aa9af12cfd48503eedecd7398d8992ee94d1b4dc37";
+          const cache = join(root, ".release/builder-cache/nsis-3.0.4.1/nsis-3.0.4.1-1mx3n/elevate.exe");
+          fail(binary.path === "resources/elevate.exe" && binary.architecture === "ia32" && binary.sha256 === reviewedHash
+            && existsSync(cache) && digest(readFileSync(cache)) === reviewedHash,
+          `${arch} helper requires individual compatibility review: ${binary.path} (${binary.architecture})`);
+          binary.compatibilityException = { reason: "Shared 32-bit NSIS helper copied by electron-builder independently of target architecture; per-user installer has allowElevation=false. No app runtime usage or ARM native execution claim.",
+            cachePath: portable(relative(root, cache)), cacheSha256: reviewedHash, source: "node_modules/app-builder-lib/out/targets/nsis/nsisUtil.js:CopyElevateHelper.copy" };
+        }
         report.helperExecutables.push(binary);
-        fail(binary.architecture === arch, `${arch} helper requires individual compatibility review: ${binary.path} (${binary.architecture})`);
       }
     }
     fail(report.nativeBinaries.some(file => file.path.endsWith(".node")), `${arch} contains no native Node dependencies`);

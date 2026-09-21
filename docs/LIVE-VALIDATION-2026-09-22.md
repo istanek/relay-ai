@@ -102,5 +102,34 @@ lokální soubory a skutečné parsery. Doplňují živé běhy; nejsou za ně v
   finanční sazebník a revokace všech odvozených lessons nejsou součástí kandidáta.
   Přesný rozsah je v [implementační zprávě](ORCHESTRATOR-IMPLEMENTATION-2026-09-22.md).
 
-Závěrečné výsledky balení, dalších UI kontrol a plné regresní sady budou
-doplněny po jejich dokončení. Kandidát se nezveřejňuje do GitLabu ani GitHubu.
+## Lokální distribuční soubory
+
+Sestavení `node scripts/release.mjs --win` skončilo úspěšně. Zdrojové změny
+jsou uložené v lokálním commitu `7799aa3`. Instalovaná aplikace nebyla nahrazena,
+instalátory ani větev nebyly zveřejněny do GitLabu nebo GitHubu.
+
+| Varianta | Velikost v bajtech | SHA-256 |
+| --- | ---: | --- |
+| Windows x64 | 172326083 | `cae3636f828a25dbce0cff220cbd3c65d7ae07ee5035f3bd8d56894dc9afa5dd` |
+| Windows ARM64 | 163974360 | `a3ede4516df83bc9ba4e8df02e80deb3fb099f2d765a0b7f806da1d192fa0960` |
+
+Obě varianty jsou v `dist/RTX-Spark-AI-1.0.4-rc.1-windows-<arch>-setup.exe`.
+`dist/SHA256SUMS.txt` umožňuje ověřit právě tyto lokální soubory.
+
+Závěrečný strukturální audit obou variant **PASS**:
+
+- x64: aplikace PE `8664`, všech 10 distribuovaných DLL/NODE odpovídá x64,
+  všech 17 437 souborů payloadu odpovídá manifestu SHA-256.
+- ARM64: aplikace PE `aa64`, všech 10 DLL/NODE odpovídá ARM64,
+  všech 17 436 souborů odpovídá manifestu.
+- Canvas 1.0.9 a sharp 0.35.4 odpovídají lockfile, SHA-512 stažených archivů
+  a skutečným distribuovaným bajtům. Do aplikace se nedostal x64 addon místo ARM.
+- Jedinou výslovně kontrolovanou výjimkou je společný 32bitový
+  `resources/elevate.exe`, který electron-builder přidává k NSIS balíčkům obou
+  architektur. Jeho přesný hash odpovídá uloženému NSIS helperu; nejde o
+  aplikační runtime. Instalátory jsou per-user s `allowElevation:false`.
+- Skutečné instalační EXE prošly `7z t` jako NSIS archivy, exit 0, a jejich
+  hashe odpovídají `SHA256SUMS.txt`. Neproběhla instalace, extrakce do systémových
+  složek ani změna registru. Nativní ARM běh tím není prokázán.
+
+Úplný důkaz: `tests/.tmp/release-arch-proof.json`.

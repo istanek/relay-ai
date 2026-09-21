@@ -7,7 +7,7 @@ Update it when behavior, release status or important limitations change.
 ## Current source and release
 
 - Active local candidate: **1.0.4-rc.1**, worktree `sparkai-handoff-fix`, branch
-  `fix/handoff-continuation` above `319e182`, with uncommitted changes. The user
+  `fix/handoff-continuation`, implementation commit `7799aa3` above `319e182`. The user
   subsequently authorized local x64 and ARM64 installers, superseding the earlier
   instruction to stop at architecture review. No online publication is authorized
   by that instruction. See [implementation status](ORCHESTRATOR-IMPLEMENTATION-2026-09-22.md)

@@ -1,7 +1,7 @@
 # Stav implementace orchestrátora — 22. 9. 2026
 
-Tento dokument popisuje pracovní větev `fix/handoff-continuation` a lokální
-kandidát `1.0.4-rc.1`. Navazuje na
+Tento dokument popisuje pracovní větev `fix/handoff-continuation`, lokální
+implementační commit `7799aa3` a kandidát `1.0.4-rc.1`. Navazuje na
 [vyhodnocení review](ARCHITECTURE-REVIEW-DECISIONS.md). Neznamená, že jsou hotové
 všechny přijaté požadavky, že už proběhlo vydání, ani že deterministické testy
 prokazují spolehlivost konkrétního modelu. Uživatel nyní povolil lokální instalátor;
@@ -286,3 +286,25 @@ Změny nepřidávají záměrnou závislost na x64. To není důkaz fungování 
 Windows ARM64: zde nebyl proveden ARM64 runtime/model/installer smoke. Výběr
 architektury v release/runtime kódu a dřívější mockované selektory jsou jiný druh
 důkazu než spuštění na ARM zařízení.
+
+### Strukturní kontrola lokálních instalátorů
+
+Finální balíčky `1.0.4-rc.1` prošly skriptem
+[audit-release-architecture.mjs](../scripts/audit-release-architecture.mjs).
+Pro x64 odpovídá manifestu všech 17 437 souborů, pro ARM64 všech 17 436.
+PE hlavička aplikace a všech deseti dodaných `.node`/`.dll` souborů v každém
+balíčku odpovídá jeho architektuře. Verze nativních canvas/sharp balíčků,
+SHA-512 archivů z lockfile a skutečně zabalené soubory souhlasí.
+
+Jediná výslovně prověřená výjimka je `resources/elevate.exe`: electron-builder
+kopíruje stejný 32bitový NSIS helper do obou variant. Jeho přesný SHA-256
+`9b1fbf0c11c520ae714af8aa9af12cfd48503eedecd7398d8992ee94d1b4dc37`
+souhlasí s použitou cache nástroje. Není to nativní modul aplikace; instalátor
+zůstává per-user s `allowElevation=false`. Výjimka neplatí pro aplikační EXE,
+DLL ani Node moduly.
+
+Oba výsledné EXE odpovídají `dist/SHA256SUMS.txt`. Existující 7-Zip 26.03
+rozpoznal oba jako NSIS a příkazem `t` ověřil integritu bez extrakce, spuštění
+instalace nebo změny profilu. Lokální podrobný záznam je
+`tests/.tmp/release-arch-proof.json`. Tyto výsledky **neprokazují nativní běh
+na ARM64**; spuštění aplikace a živého modelu má samostatný validační záznam.
