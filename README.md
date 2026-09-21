@@ -70,6 +70,10 @@ Keys, chats, memory, model weights, skill files and workspace files are excluded
 
 ## Develop
 
+Continuing on another computer or with another coding agent? Start with the
+[technical handoff](docs/TECHNICAL-HANDOFF.md) for the source/release status,
+code map, architecture-specific checks and engineering rules.
+
 Use Node.js 22.13+ (Node 24 LTS recommended) and npm:
 
 ```sh
