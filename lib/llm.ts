@@ -259,7 +259,7 @@ export async function runChat(conversationId: string, emit: Emit, options: { end
           state = options.signal?.aborted ? "stopped" : "error";
           payload = JSON.stringify({ error: detail, cancelled: state === "stopped", ...classifyFailure(detail) });
         }
-        const packed = archiveIfLarge(conversationId, name, payload, requestIndex);
+        const packed = name === "handoff_to_bot" ? { handle: null } : archiveIfLarge(conversationId, name, payload, requestIndex);
         if (packed.handle) detail += `; saved as ${packed.handle}`;
         addMessage(conversationId, "tool", withHandle(payload, packed.handle), { toolCallId: call.id, name, detail, runId: options.runId, state });
         emit({ type: "stage", id: call.id, label, detail, icon, state });

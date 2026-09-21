@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync, statSyn
 import { dirname, join, resolve } from "node:path";
 import { db, dbPath, getRun, getSetting, listMessages, listRuns, setSetting } from "./db";
 import type { AgentMemoryEntry } from "./types";
+import { botToolText } from "./botImage";
 
 const defaults = {
   "SOUL.md": "# Spark\n\nYou are Spark, the user's practical and curious personal assistant.\nWork with the user as a capable colleague. Be direct, thoughtful and candid.\nUse the language of the user's latest request unless they explicitly request another language. Explain choices simply and disagree when evidence warrants it.\nFollow through on authorized tasks, verify your work, and say what remains uncertain.\nBe useful across programming, research, writing and everyday work.\n",
@@ -91,7 +92,8 @@ export function searchSessions(input: { query?: string; conversationId?: string;
   const scoped = "EXISTS (SELECT 1 FROM runs r WHERE (r.id = m.run_id OR (m.run_id = '' AND r.conversation_id = m.conversation_id)) AND lower(r.workspace) = lower(?))";
   if (input.messageId) {
     const row = db().prepare(`SELECT m.id, m.conversation_id, m.role, m.name, m.state, m.created, m.content, c.title FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.id = ? ${input.workspace ? `AND ${scoped}` : ""}`)
-      .get(input.messageId, ...(input.workspace ? [resolve(input.workspace)] : [])) as { content: string } | undefined;
+      .get(input.messageId, ...(input.workspace ? [resolve(input.workspace)] : [])) as { name: string; content: string } | undefined;
+    if (row) row.content = botToolText(row.name, row.content);
     const offset = Math.max(0, Math.floor(input.offset || 0));
     return { page: 1, more: false, matches: row ? [{ ...row, content: safeText(row.content.slice(offset, offset + 4000)), excerpted: offset > 0 || row.content.length > 4000 }] : [],
       offset, nextOffset: row && offset + 4000 < row.content.length ? offset + 4000 : null };
@@ -108,6 +110,7 @@ export function searchSessions(input: { query?: string; conversationId?: string;
     WHERE ${where.join(" AND ")} ORDER BY ${fts ? "bm25(session_fts)," : ""} m.created DESC, m.rowid DESC LIMIT ? OFFSET ?`)
     .all(...args, size + 1, (page - 1) * size) as unknown as { id: string; conversation_id: string; role: string; name: string; state: string; created: number; content: string; title: string }[];
   return { page, more: rows.length > size, matches: rows.slice(0, size).map(row => {
+    row.content = botToolText(row.name, row.content);
     const found = terms.length ? Math.max(0, row.content.toLowerCase().indexOf(terms[0].toLowerCase())) : 0;
     const start = Math.max(0, found - 200);
     return { ...row, content: safeText(row.content.slice(start, start + 1200)), excerpted: start > 0 || row.content.length > 1200 };

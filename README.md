@@ -42,7 +42,7 @@ For environment configuration use `SEARCH_PROVIDER=ollama` and
 
 Select a bot in the row above the chat. The sidebar shows that bot's conversations;
 its schedules appear directly below the bot row. **Bot settings** configures its
-name, emoji/initials avatar, color, personality, model connection and allowed
+name, emoji/initials or generated avatar, color, personality, model connection and allowed
 teammates. **+ Bot** adds a profile. The model picker changes the selected bot's
 model, without changing other bots. Existing chats belong to Spark.
 
@@ -56,6 +56,17 @@ Click **+ Task**, create a task, and choose **Cron (calendar schedule)** for a
 five-field expression such as `0 9 * * 1-5` (weekdays at 09:00). Choose its time
 zone and check the upcoming dates. Clicking a schedule above the chat opens its
 editor. App and computer must remain running; this does not install an OS service.
+
+**Bot settings > Generated icon** creates a preview with the configured image
+service. Select **Use this icon**, then save the bot. Only a small 96 x 96 PNG is
+stored; existing avatar display sizes stay the same.
+
+**Settings > Bots & tasks transfer** exports/imports all bot and schedule
+configuration, including icons and teammate links. Import checks destination
+models, local folders and shared dependencies, explains fixes, and offers model
+and folder mappings. Copies are the default; updating matching IDs preserves
+history. Explicit confirmation is required and all imported tasks stay paused.
+Keys, chats, memory, model weights, skill files and workspace files are excluded.
 
 ## Develop
 

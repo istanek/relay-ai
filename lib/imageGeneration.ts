@@ -1,6 +1,6 @@
 import { resolveEndpoint } from "./provider";
 import { combinedSignal } from "./limits";
-import { MAX_IMAGE_BYTES, saveImageArtifact } from "./artifacts";
+import { MAX_IMAGE_BYTES, imageType, saveImageArtifact } from "./artifacts";
 import { downloadPublicImage } from "./publicDownload";
 
 export const imageGenerationConfigured = () => Boolean(process.env.IMAGE_GENERATOR_ENDPOINT?.trim());
@@ -17,7 +17,7 @@ export function imageGenerationPath(value: string): string {
   if (!/^\/[a-zA-Z0-9_/-]+$/.test(value) || value.startsWith("//") || value.includes("..")) throw new Error("Image route must be a relative API path, such as /images/generations.");
   return value;
 }
-export async function generateImage(prompt: string, root: string, signal?: AbortSignal) {
+export async function generateImageBytes(prompt: string, signal?: AbortSignal) {
   if (!imageGenerationConfigured()) throw new Error("Image generation is disabled. Choose a server in Settings → Image generator.");
   const endpoint = resolveEndpoint(process.env.IMAGE_GENERATOR_ENDPOINT);
   if (endpoint.type === "anthropic") throw new Error("The Anthropic Messages API does not provide the configured Images API. Choose an image service in Settings.");
@@ -42,5 +42,11 @@ export async function generateImage(prompt: string, root: string, signal?: Abort
   else if (typeof item?.url === "string") bytes = await downloadPublicImage(item.url, requestSignal);
   else throw new Error("The server returned no image (expected data[0].b64_json or data[0].url).");
   requestSignal.throwIfAborted();
-  return { ...saveImageArtifact(bytes, root), model, provider: endpoint.label };
+  if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) throw new Error("Generated image exceeds 24 MiB or is empty.");
+  imageType(bytes);
+  return { bytes, model, provider: endpoint.label };
+}
+export async function generateImage(prompt: string, root: string, signal?: AbortSignal) {
+  const { bytes, model, provider } = await generateImageBytes(prompt, signal);
+  return { ...saveImageArtifact(bytes, root), model, provider };
 }

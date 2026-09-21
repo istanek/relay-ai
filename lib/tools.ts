@@ -1,4 +1,5 @@
 import { workerToolAllowed } from "./workerPolicy";
+import { botToolText } from "./botImage";
 import type { BotProfile, BotHandoff } from "./botTypes";
 import { RECALL_PAGE_BYTES, recall } from "./observations";
 import { getAgentState, listAttachments, listMessages, listObservations, saveContract, savePlan, saveVerification } from "./db";
@@ -257,7 +258,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     }
     case "history_recall": {
       const query = String(args.query ?? "").toLowerCase();
-      const allRows = listMessages(context.conversationId);
+      const allRows = listMessages(context.conversationId).map(row => ({ ...row, content: botToolText(row.name, row.content) }));
       const attachments = listAttachments(allRows.filter(row => row.role === "user").map(row => row.id));
       const rows = allRows.filter(row => !query || row.content.toLowerCase().includes(query) || attachments.some(file => file.message_id === row.id && `${file.name}\n${file.text}`.toLowerCase().includes(query)));
       const text = rows.map(row => `[${row.id}] ${row.role}${row.name ? ` (${row.name})` : ""}: ${row.content}${attachments.filter(file => file.message_id === row.id).map(file => `\n[attachment ${file.name}] ${file.kind === "document" ? file.text : "[image]"}`).join("")}`).join("\n\n");

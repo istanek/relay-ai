@@ -3,6 +3,7 @@ import { useState } from "react";
 import { DEFAULT_BOT, type BotProfile } from "@/lib/botTypes";
 import type { EndpointModels } from "@/lib/types";
 import BotAvatar from "./BotAvatar";
+import BotIconEditor from "./BotIconEditor";
 export default function BotSettings({ bot, bots, endpoints, onClose, onSaved }: {
   bot?: BotProfile; bots: BotProfile[]; endpoints: EndpointModels[]; onClose: () => void; onSaved: (bots: BotProfile[], saved: BotProfile) => void;
 }) {
@@ -22,6 +23,7 @@ export default function BotSettings({ bot, bots, endpoints, onClose, onSaved }: 
       <label>Name<input required maxLength={40} value={draft.name} onChange={event => set("name", event.target.value)} /></label>
       <div className="sp-task-fields"><label>Avatar (emoji or initials)<input required maxLength={16} value={draft.avatar} onChange={event => set("avatar", event.target.value)} /></label><label>Color<input type="color" value={draft.color} onChange={event => set("color", event.target.value)} /></label></div>
       <label>Specialty<input required maxLength={240} value={draft.description} onChange={event => set("description", event.target.value)} placeholder="What should teammates ask this bot to do?" /></label>
+      <BotIconEditor bot={draft} disabled={busy} onChange={image => set("avatarImage", image)} />
       <label>Personality and instructions<textarea aria-label="Personality and instructions" required rows={4} maxLength={4000} value={draft.instructions} onChange={event => set("instructions", event.target.value)} /></label>
       <div className="sp-task-fields">
         <label>Connection<select aria-label="Connection" value={draft.endpoint} onChange={event => { set("endpoint", event.target.value); set("model", endpoints.find(item => item.id === event.target.value)?.models[0] || ""); }}><option value="">Use app default</option>{draft.endpoint && !endpoints.some(item => item.id === draft.endpoint) && <option value={draft.endpoint}>{draft.endpoint} (unavailable)</option>}{endpoints.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>

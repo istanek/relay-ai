@@ -7,6 +7,7 @@ import { availableTools } from "./tools";
 import type { Emit } from "./types";
 import { harnessSettings } from "./harnessSettings";
 import { reduceCommandLog, hasKnownSecret } from "./evidenceReducer";
+import { botToolText } from "./botImage";
 
 /** Explicitly an estimate: tokenizers and vision encoders differ by provider. */
 export function estimateTokens(messages: Message[]): number {
@@ -75,7 +76,8 @@ function messageUnits(conversationId: string, requestIndex: number, force: boole
         if (!result) throw new Error("An earlier tool call has no result. Stop the other run before continuing.");
         const { handle, content } = splitHandle(result.content);
         unit.ids.push(result.id);
-        unit.messages.push({ role: "tool", tool_call_id: call.id, name: result.name, content: project(content, handle, requestIndex, force) });
+        const projected = project(botToolText(result.name, content), handle, requestIndex, force);
+        unit.messages.push({ role: "tool", tool_call_id: call.id, name: result.name, content: projected });
       }
       units.push(unit);
     }

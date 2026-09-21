@@ -50,7 +50,7 @@ export async function delegateTasks(tasks: { title: string; prompt: string; bot_
       context.emit?.({ type: "stage", id: entry.run.id, label: `${worker.avatar} ${worker.name}: ${task.title}`, detail: `Delegated by ${sender.name}`, state: "active", icon: "list" });
       const result = await asWorker(() => executeRun(entry, () => {}, { maxRounds: 8 }));
       context.emit?.({ type: "stage", id: entry.run.id, label: task.title, detail: `Worker ${result.run.status}`, state: result.run.status === "completed" ? "done" : "warning", icon: "list" });
-      return { title: task.title, bot: botIdentity(worker), runId: result.run.id, conversationId: result.run.conversation_id,
+      return { title: task.title, bot: botIdentity(worker, false), runId: result.run.id, conversationId: result.run.conversation_id,
         status: result.run.status, error: result.run.error, answer: result.answer.slice(0, 18000), truncated: result.answer.length > 18000,
         usage: result.run.stats ? JSON.parse(result.run.stats) : null };
     } catch (error) {

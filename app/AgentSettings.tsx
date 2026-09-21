@@ -8,6 +8,8 @@ import IntegrationsSettings from "./IntegrationsSettings";
 import ObsidianSettings from "./ObsidianSettings";
 import DevelopmentSettings from "./DevelopmentSettings";
 import { useUiPreferences } from "./UiPreferences";
+import BotTransfer from "./BotTransfer";
+import type { BotProfile } from "@/lib/botTypes";
 
 type Connection = ConnectionSettings["endpoints"][number];
 const presets: Record<string, Pick<Connection, "label" | "baseUrl" | "type" | "model">> = {
@@ -39,13 +41,13 @@ function KeyField({ label, configured, value = "", removed = false, required = f
   </div>;
 }
 
-export default function AgentSettings({ endpoints, onClose, onSaved, localModels, onModelsOpen, workspace, onOpenConversation }: { endpoints: EndpointModels[]; onClose: () => void; onSaved: () => void; localModels: ReactNode; onModelsOpen: () => void; workspace?: string; onOpenConversation: (id: string) => void }) {
+export default function AgentSettings({ endpoints, onClose, onSaved, localModels, onModelsOpen, workspace, onOpenConversation, onBotsImported }: { endpoints: EndpointModels[]; onClose: () => void; onSaved: () => void; localModels: ReactNode; onModelsOpen: () => void; workspace?: string; onOpenConversation: (id: string) => void; onBotsImported: (bots: BotProfile[]) => void }) {
   const [settings, setSettings] = useState<HarnessSettings | null>(null);
   const [connections, setConnections] = useState<ConnectionSettings | null>(null);
   const [tab, setTab] = useState("connections");
   const [expandedConnection, setExpandedConnection] = useState<string | null>(null);
   const ui = useUiPreferences();
-  const sections = [["connections", "Connections"], ["local", "Local models"], ["images", "Image generator"], ["services", "Jev, X & search"], ["agent", "Agent"], ["identity", "Identity & memory"], ["mcp", "MCP servers"], ["skills", "Skills"], ["obsidian", "Obsidian"], ["appearance", "Appearance"]];
+  const sections = [["connections", "Connections"], ["local", "Local models"], ["images", "Image generator"], ["services", "Jev, X & search"], ["agent", "Agent"], ["transfer", "Bots & tasks transfer"], ["identity", "Identity & memory"], ["mcp", "MCP servers"], ["skills", "Skills"], ["obsidian", "Obsidian"], ["appearance", "Appearance"]];
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [typeSafeKey, setTypeSafeKey] = useState("");
@@ -141,6 +143,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
       {error && <p className="sp-modal-warn" role="alert">{error}</p>}
       {settings && connections ? <fieldset className="sp-settings-body" disabled={saving}>
         {tab === "local" && localModels}
+        {tab === "transfer" && <BotTransfer endpoints={endpoints} onImported={onBotsImported} />}
         {(tab === "mcp" || tab === "skills") && <IntegrationsSettings key={tab} section={tab} />}
         {tab === "obsidian" && <ObsidianSettings />}
         {tab === "images" && <div className="sp-agent-fields">
@@ -252,7 +255,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
           <p className="sp-modal-note">Agents keep working when you switch chats or reload the page. Keep the application server running. Stop cancels the selected chat's run.</p>
         </div>}
       </fieldset> : <p>Loading settings…</p>}
-      <footer>{["identity", "appearance", "mcp", "skills", "obsidian"].includes(tab) ? <><span>{tab === "appearance" ? "Appearance is saved automatically." : "Each section has its own Save control."}</span><button type="button" onClick={onClose}>Done</button></> : <><span>Keys are stored in the app's local configuration.</span><button type="button" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button></>}</footer>
+      <footer>{["identity", "appearance", "mcp", "skills", "obsidian", "transfer"].includes(tab) ? <><span>{tab === "appearance" ? "Appearance is saved automatically." : "Each section has its own Save control."}</span><button type="button" onClick={onClose}>Done</button></> : <><span>Keys are stored in the app's local configuration.</span><button type="button" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button></>}</footer>
       </div>
     </div>
   </section>;

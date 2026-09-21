@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { excerpt } from "./limits";
 import { splitHandle } from "./observations";
+import { botToolText } from "./botImage";
 type Row = { id: string; name: string; content: string; created: number; state: string; role: string; tool_calls?: string; tool_call_id?: string };
 /** Share a bounded budget across observations instead of clipping every source at 1.8 KB. */
 export function reviewEvidence(rows: Row[], budget = 18000, redact: (text: string) => string = text => text) {
@@ -15,7 +16,7 @@ export function reviewEvidence(rows: Row[], budget = 18000, redact: (text: strin
     } catch { /* Legacy records may not retain valid arguments. Never infer them. */ }
   }
   const all = rows.filter(row => row.role === "tool" && row.name !== "review_answer");
-  const selected = all.slice(-24).map(row => ({ row, original: splitHandle(row.content).content, result: redact(splitHandle(row.content).content) }));
+  const selected = all.slice(-24).map(row => ({ row, original: splitHandle(row.content).content, result: redact(botToolText(row.name, splitHandle(row.content).content)) }));
   const allocated = selected.map(() => 0); let remaining = budget;
   // Water filling keeps short results whole and redistributes their unused space.
   for (;;) {

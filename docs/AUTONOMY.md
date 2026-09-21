@@ -7,7 +7,7 @@ Updated for bot workspaces and cron scheduling, 2026-09-21 (next release).
 The bot row above the chat switches between independent conversation lists.
 Spark (coordinator), Scout (research), Forge (engineering) and Sage (review) are
 editable starting profiles. Up to 20 profiles can be created in **+ Bot**. Each has
-a name, emoji/initials avatar, color, specialty, personality instructions, optional
+a name, emoji/initials or generated avatar, color, specialty, personality instructions, optional
 model connection/model and a list of allowed teammates. The model picker saves
 the selection for the current bot. Profiles without a fixed model use the app
 default in direct chats and inherit the current model when called by a teammate.
@@ -37,6 +37,83 @@ bot profiles are not separate accounts or security sandboxes. The local model
 chooses collaborators through tools; optional Jev remains a result reviewer, not
 an authorization authority. The TypeSafe skill was applied. Live docs were
 unreachable during this change, so its API was not changed or extended.
+
+## Generated bot icons
+
+**Bot settings > Generated icon** uses the saved **Settings > Image generator**
+connection, model and image API settings. Describe an appearance or leave the
+description empty to use the bot's name and specialty. Generation produces a
+preview; **Use this icon** selects it in the draft, and **Save bot** persists it.
+Discarding the preview or cancelling bot settings preserves the saved avatar.
+**Use emoji instead** restores the emoji/initials alternative when saved.
+
+The provider may generate its usual larger image. The server decodes it, crops it
+to a square, removes metadata and stores only a 96 x 96 RGBA PNG, bounded to 64 KiB
+of encoded text. Existing 22-56 CSS-pixel avatar slots keep their sizes. Originals
+are not written to the workspace. Sharp limits decoded input to 16 megapixels;
+the existing image service response limit is retained. Portable avatars accept
+bounded PNG data rather than remote image URLs or SVG. Stored reply/handoff
+snapshots keep their icons; image bytes are omitted from model text context.
+
+Only an explicit Generate action calls the configured provider. Requests are not
+automatically retried, and one icon generation can be active at a time. Cancel
+stops local waiting and requests cancellation; a provider may already have
+generated/billed the image. No extra image service or separate API key is needed.
+
+## Moving bot and task configuration
+
+Open **Settings > Bots & tasks transfer** and choose **Export bots and tasks**.
+The versioned JSON file contains all bot personalities, avatars, model choices,
+handoff permissions and teammate links, plus task instructions, captured model
+and workspace, one-time/interval/cron settings, time zones and enabled state.
+It includes names of shared dependencies for compatibility checking. API keys,
+connection URLs, MCP commands, conversation/run history, personal memory, model
+weights, workspace files and skill files are not included. Known credentials
+embedded in text are redacted, but instructions can still contain private facts:
+review the file before sharing it.
+
+On the destination, import the file, review the instructions, map connections,
+model names and workspace folders, then **Check compatibility**. Checks report
+missing connections, unavailable models, downloaded-but-unloaded matching GGUFs,
+inaccessible folders, invalid cron/time zones, and missing/disabled shared skills,
+integrations, search or image configuration, with suggested fixes. Only saved
+destination connections are contacted, using model catalog requests; imported
+URLs are never used and no inference or tasks run during the check. Foreign or
+network paths must be mapped to a local absolute folder before import.
+
+**Create copies** is the default and gives bots/tasks new IDs while preserving
+their teammate and ownership links. **Update matching IDs** updates matching
+configuration without deleting other bots, tasks, chats or history. Updates are
+blocked while an agent is running or a matching task is active/queued. The report
+lists replacements and requires explicit acceptance. Any mapping/configuration
+change invalidates the preview; confirmation rechecks compatibility. The write
+is transactional and a preview can be confirmed only once.
+
+All imported tasks are **paused**, including previously enabled tasks. Review
+their setup before enabling them in Tasks. One-time and interval start times are
+preserved; enabling an overdue task can start it immediately. Resuming a cron
+schedule computes its next future occurrence. The app retains its own approval
+mode and shared service settings. Bots using the app default inherit the target
+computer's default, with a warning if it differs from the export.
+
+Compatibility is a configuration check, not a live task rehearsal. Catalog
+presence does not verify hardware capacity, tool support, runtime behavior or
+account quota. Copy local files and install skills separately, and review paths
+embedded inside instructions; folder mappings do not rewrite those texts. Missing
+models/services may be imported for later setup with warnings, while malformed
+configuration and invalid schedules block import.
+
+Validation for portability/icons: the 200-test isolated regression suite passed,
+followed by 42 focused harness/service/portability checks and 17 memory/learning
+checks after tightening avatar omission from text consumers (202 tests now in the
+suite). Fourteen new cases cover schema validation, compatibility drift, atomic
+rollback, duplicate confirmation, active/queued-task protection, model/folder
+mappings, credential redaction, icon dimensions, preview-only generation,
+cancellation and overlapping requests. TypeScript passed. The production preview
+build/bundle and `scripts/ui-bot-transfer.mjs` passed with isolated storage and a
+mock image service: preview/discard/save/reload, native Electron export, import
+fixes, explicit approval, paused tasks and portable icons. Light/dark captures use
+only webContents.capturePage. No live inference or user schedules were used.
 
 ## Calendar schedules and editing
 

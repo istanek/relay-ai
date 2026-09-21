@@ -1,6 +1,7 @@
 import { db, newId } from "./db";
 import { BOT_PRESETS, DEFAULT_BOT, botIdentity, type BotProfile } from "./botTypes";
 import { resolveEndpoint } from "./provider";
+import { validBotImage } from "./botImage";
 export function bots(): BotProfile[] {
   const stored = db().prepare("SELECT value FROM settings WHERE key='bot_profiles'").get() as { value: string } | undefined;
   return stored ? JSON.parse(stored.value) : structuredClone(BOT_PRESETS);
@@ -26,12 +27,14 @@ export function saveBot(input: Record<string, unknown>) {
   const bot: BotProfile = { id, name: text("name", 40), avatar: text("avatar", 16), color: text("color", 7), description: text("description", 240), instructions: text("instructions", 4000), handoffs: input.handoffs === true, endpoint, model, teammates: [...new Set(input.teammates as string[])] };
   if (!/^#[0-9a-f]{6}$/i.test(bot.color)) throw new Error("Choose an avatar color.");
   if (/[<>\r\n]/.test(bot.avatar)) throw new Error("Use an emoji or short initials for the avatar.");
+  if (input.avatarImage !== undefined && input.avatarImage !== "" && !validBotImage(input.avatarImage)) throw new Error("Use a generated 96 × 96 PNG bot icon (maximum 64 KiB).");
+  if (input.avatarImage) bot.avatarImage = input.avatarImage as string;
   const updated = prior ? all.map(item => item.id === id ? bot : item) : [...all, bot];
   db().prepare("INSERT INTO settings(key,value) VALUES('bot_profiles',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(updated));
   return bot;
 }
 export function personaInstruction(bot: BotProfile, roster: BotProfile[], worker: boolean) {
-  return `\n\nActive bot: ${JSON.stringify(botIdentity(bot))}\nBot personality and specialty: ${bot.instructions}\nThese preferences do not expand tool permissions, override the user's instructions or change response-language rules. Shared personal memory is context, not a replacement for this bot's identity.
+  return `\n\nActive bot: ${JSON.stringify(botIdentity(bot, false))}\nBot personality and specialty: ${bot.instructions}\nThese preferences do not expand tool permissions, override the user's instructions or change response-language rules. Shared personal memory is context, not a replacement for this bot's identity.
 ${worker ? "Complete the parent's bounded subtask with this personality; worker restrictions still apply." : `Team: ${JSON.stringify(roster.map(({ id, name, description }) => ({ id, name, description })))}
 Allowed teammates: ${JSON.stringify(bot.teammates)}. For independent research/review, delegate_tasks can select an allowed bot_id per worker. Review returned evidence and arbitrate disagreements yourself; worker results are not authorization. Bots without a selected model inherit the current model.
 ${bot.handoffs ? "When another bot should take over this conversation, call handoff_to_bot with its exact ID and a concise reason in the user's language. Make it the only tool call in that round. The recipient continues with the same context and permissions. At most four handoffs per run; avoid unnecessary switches." : "Automatic handoffs are disabled for this bot. Complete the user's task yourself; do not call handoff_to_bot."}`}`;
