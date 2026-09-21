@@ -8,12 +8,12 @@ Update it when behavior, release status or important limitations change.
 
 - The project is a personal general-purpose agent harness: programming, research,
   documents and local files, with a desktop UI and configurable model services.
-- Source baseline for this handoff: `0afad2f` on `main` (bot/task transfer and
-  generated icons). Run `git log -5 --oneline` and `git status --short --branch`
+- Source baseline for this handoff: `aaba2db` plus the Windows x64 local-model
+  lifecycle fix on `fix/windows-x64`. Run `git log -5 --oneline` and `git status --short --branch`
   on arrival; later commits may supersede this snapshot.
 - Published Windows installers are **v1.0.0**, from release commit `7bfa173`.
-  Current `main` contains next-release features. `package.json` still says 1.0.0,
-  so record the source commit/build provenance as well as the displayed version.
+  The Windows x64 fix bumps source/package metadata to **1.0.1**; this is not a
+  published release tag. Record source commit/build provenance as well as version.
   Pulling source does not update an installed executable or an existing build.
 - v1.0.0 has Windows **x64** (Intel/AMD, not 32-bit x86) and **ARM64** packages.
   The original validation host was Windows ARM64: ARM64 ran natively and x64 ran
@@ -146,6 +146,36 @@ script uses `.next-release` and architecture-specific staged dependencies.
 macOS packages must be built and validated on a Mac. See [release procedure](RELEASING.md).
 
 ## Verification snapshot and engineering rules
+
+Windows x64 local-model connection fix (`fix/windows-x64`): a loaded GGUF could be
+serving successfully while absent from the picker, because only the default
+Ollama/cloud connections were configured. Native x64 llama.cpp and its model-list
+endpoint were verified; this was a missing connection, not an ARM64 binary.
+Successful loads now persist an OpenAI-compatible local connection, reusing a
+matching existing connection and preserving other providers. The open Settings
+draft merges the added entry so saving does not remove it or discard draft edits.
+The last successful model is persisted and restored once at server startup.
+Explicit Stop clears restoration; normal app shutdown preserves it. Missing files
+or runtimes are reported without downloading or repeatedly retrying. Only owned
+processes are stopped, and Reload waits for their exit before spawning another.
+Generation checks protect cancellation during preflight, shutdown and readiness
+polling, including stale child callbacks. Readiness requires the expected model,
+not merely an HTTP response. Bounded startup/late-crash diagnostics survive page
+and app reloads. Lightweight status polling refreshes the picker on state changes
+and never changes a cloud selection during automatic restoration.
+
+An installed executable still needs a new build. Existing installs can add a
+llama.cpp connection manually without reloading an already-serving model. The
+complete 236-test suite passed on native Windows x64. The 16 isolated lifecycle
+tests cover startup restoration, intentional Stop/quit,
+foreign services, crashes, stale callbacks and cancellation races. Production
+preview build/TypeScript and `scripts/ui-local-model-connection.mjs` passed in
+native x64 Electron with an isolated profile and mock llama process. UI checks
+include late-crash detection, durable errors, restoring/ready states, preserved
+cloud selection and bounded provider refreshes. An app-only capture was inspected.
+A short live local inference also completed successfully; this does not establish
+the cause of the earlier failed load or guarantee a large model will fit every
+context size. Do not infer an ARM64 mismatch or out-of-memory event without logs.
 
 Hardware-suitability follow-up: all 213 isolated regressions passed, including 11
 new cases. The focused cases passed again after the final host-RAM caution.

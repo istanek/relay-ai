@@ -41,7 +41,7 @@ function KeyField({ label, configured, value = "", removed = false, required = f
   </div>;
 }
 
-export default function AgentSettings({ endpoints, onClose, onSaved, localModels, onModelsOpen, workspace, onOpenConversation, onBotsImported }: { endpoints: EndpointModels[]; onClose: () => void; onSaved: () => void; localModels: ReactNode; onModelsOpen: () => void; workspace?: string; onOpenConversation: (id: string) => void; onBotsImported: (bots: BotProfile[]) => void }) {
+export default function AgentSettings({ endpoints, onClose, onSaved, localModels, localConnection, onModelsOpen, workspace, onOpenConversation, onBotsImported }: { endpoints: EndpointModels[]; onClose: () => void; onSaved: () => void; localModels: ReactNode; localConnection?: Connection | null; onModelsOpen: () => void; workspace?: string; onOpenConversation: (id: string) => void; onBotsImported: (bots: BotProfile[]) => void }) {
   const [settings, setSettings] = useState<HarnessSettings | null>(null);
   const [connections, setConnections] = useState<ConnectionSettings | null>(null);
   const [tab, setTab] = useState("connections");
@@ -67,6 +67,13 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
     }).catch(error => { if (!controller.signal.aborted) setError(error.message); });
     return () => { controller.abort(); testController.current?.abort(); previous?.focus(); };
   }, []);
+  // Loading a model can save a new connection while this editor is open.
+  // Merge that entry so saving this draft retains it and all unrelated edits.
+  useEffect(() => {
+    if (!localConnection) return;
+    setConnections(current => current && !current.endpoints.some(endpoint => endpoint.id === localConnection.id)
+      ? { ...current, endpoints: [...current.endpoints, localConnection] } : current);
+  }, [localConnection]);
   const save = async () => {
     setSaving(true); setError("");
     try {

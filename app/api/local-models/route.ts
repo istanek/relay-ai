@@ -2,6 +2,8 @@ import { changeLocalModel, loadLocalModel, localServerState, stopLocalServer } f
 import { listOfflineModels } from "@/lib/offlineModels";
 import { db } from "@/lib/db";
 import { sameOriginJson } from "@/lib/http";
+import { ensureLocalModelConnection } from "@/lib/localModelConnection";
+import { connectionSettings } from "@/lib/connections";
 
 function busy() { return db().prepare("SELECT id FROM runs WHERE status = 'running' LIMIT 1").get(); }
 
@@ -10,8 +12,12 @@ export const dynamic = "force-dynamic";
 // Loading a 17 GB model off a cold cache is minutes, not seconds.
 export const maxDuration = 900;
 
-export async function GET() {
-  return Response.json({ models: listOfflineModels(), server: await localServerState() });
+export async function GET(request?: Request) {
+  const server = await localServerState();
+  const normalize = (url: string) => url.replace("localhost", "127.0.0.1").replace(/\/+$/, "");
+  const connection = connectionSettings().endpoints.find(item => item.type === "openai" && normalize(item.baseUrl) === normalize(server.baseUrl));
+  const statusOnly = request && new URL(request.url).searchParams.get("status") === "1";
+  return Response.json({ ...(!statusOnly ? { models: listOfflineModels() } : {}), server, connection }, { headers: { "cache-control": "no-store" } });
 }
 
 export async function POST(request: Request) {
@@ -28,8 +34,16 @@ export async function POST(request: Request) {
   try {
     const snapshot = listOfflineModels().find(model => model.file === file && model.format === "safetensors");
     if (snapshot) return Response.json({ error: snapshot.reason }, { status: 409 });
-    const server = await changeLocalModel(() => loadLocalModel(file));
-    return Response.json({ models: listOfflineModels(), server });
+    const result = await changeLocalModel(async () => {
+      const server = await loadLocalModel(file);
+      if (!server.error && server.running && server.model) {
+        const endpoint = ensureLocalModelConnection(server.baseUrl);
+        const connection = connectionSettings().endpoints.find(item => item.id === endpoint.id);
+        return { server, connection };
+      }
+      return { server };
+    });
+    return Response.json({ models: listOfflineModels(), ...result, ...(result.server.error ? { error: result.server.error } : {}) }, { status: result.server.error ? 409 : 200 });
   } catch (error) {
     return Response.json(
       { error: error instanceof Error ? error.message : String(error) },
@@ -41,7 +55,8 @@ export async function POST(request: Request) {
 export async function DELETE() {
   if (busy()) return Response.json({ error: "Wait for background agents to finish before stopping a local model." }, { status: 409 });
   try {
-    const result = await changeLocalModel(() => stopLocalServer());
+    // Stop must also cancel an in-flight Load or startup restore.
+    const result = await stopLocalServer();
     return Response.json({ ...result, models: listOfflineModels(), server: await localServerState() });
   } catch (error) { return Response.json({ error: (error as Error).message }, { status: 409 }); }
 }

@@ -1,0 +1,26 @@
+// An isolated UI fixture: replace only the configured mock llama executable.
+import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
+
+if (process.env.SPARK_TEST_LLAMA_SERVER === "1") {
+  const value = flag => process.argv[process.argv.indexOf(flag) + 1];
+  createServer((request, response) => {
+    if (request.method === "GET" && request.url === "/v1/models") {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ data: [{ id: value("--alias") }] }));
+    } else { response.writeHead(404); response.end("No inference in this fixture."); }
+  }).listen(Number(value("--port")), "127.0.0.1");
+} else {
+  const spawn = childProcess.spawn;
+  childProcess.spawn = (command, args, options) => {
+    if (command === process.execPath && args?.includes("--model")) {
+      return spawn(process.execPath, [fileURLToPath(import.meta.url), ...args], {
+        ...options, env: { ...process.env, SPARK_TEST_LLAMA_SERVER: "1" },
+      });
+    }
+    return spawn(command, args, options);
+  };
+  syncBuiltinESMExports();
+}
