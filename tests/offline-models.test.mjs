@@ -59,5 +59,5 @@ test("Hugging Face filters request GGUF and Safetensors explicitly, and complete
   await searchHubModels("test","gguf");await searchHubModels("test","safetensors");assert.deepEqual(filters,["gguf","safetensors"]);
   const manifest=await hubManifest("owner/model");assert.ok(!manifest.files.some(f=>f.path.endsWith(".gguf")));
   const job=await startModelDownload("owner/model",revision,"safetensors",undefined,{runtime:"vllm",autoSetup:false});for(let i=0;i<200&&listDownloads().find(j=>j.id===job.id)?.status==="downloading";i++)await new Promise(r=>setTimeout(r,10));
-  assert.equal(listDownloads().find(j=>j.id===job.id).status,"completed");assert.equal(listOfflineModels()[0].requestedRuntime,"vllm");
+  const finished=listDownloads().find(j=>j.id===job.id);assert.equal(finished.status,"completed",finished.error);assert.equal(listOfflineModels()[0].requestedRuntime,"vllm");
 });

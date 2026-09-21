@@ -8,30 +8,32 @@ Update it when behavior, release status or important limitations change.
 
 - The project is a personal general-purpose agent harness: programming, research,
   documents and local files, with a desktop UI and configurable model services.
-- Source baseline for this handoff: `aaba2db` plus the Windows x64 local-model
-  lifecycle fix on `fix/windows-x64`. Run `git log -5 --oneline` and `git status --short --branch`
+- Source baseline for this handoff: release tag `v1.0.1`, including the Windows
+  local-model lifecycle fix and RTX Spark shortlist merged in `877064a`.
+  Run `git log -5 --oneline` and `git status --short --branch`
   on arrival; later commits may supersede this snapshot.
-- Published Windows installers are **v1.0.0**, from release commit `7bfa173`.
-  The Windows x64 fix bumps source/package metadata to **1.0.1**; this is not a
-  published release tag. Record source commit/build provenance as well as version.
+- Windows installers and source/package metadata are **v1.0.1**. See
+  [release notes](RELEASE-1.0.1.md) and the matching GitLab release assets.
+  The previous v1.0.0 release and its artifacts remain unchanged.
   Pulling source does not update an installed executable or an existing build.
-- v1.0.0 has Windows **x64** (Intel/AMD, not 32-bit x86) and **ARM64** packages.
-  The original validation host was Windows ARM64: ARM64 ran natively and x64 ran
-  under emulation. Native Intel/AMD behavior and the interactive installer wizard
-  were not established by that smoke test. No macOS binary has been published.
+- v1.0.1 has Windows **x64** (Intel/AMD, not 32-bit x86) and **ARM64** packages.
+  The packaging/smoke host was Windows ARM64: ARM64 ran natively and x64 ran under
+  emulation. The separate local-model fix was source-tested on native x64, but
+  native x64 installer behavior and the interactive installer wizard still need
+  tester coverage. The user explicitly deferred macOS binaries to a later build.
 - The immutable v1.0.0 source tag accidentally omitted `lib/credentials.ts` due
   to an overly broad ignore rule. The Windows installers contain its compiled
   implementation. Commit `c9de5c8` restores the source helper; build current `main`
   for development. Do not replace the tagged source/release assets silently.
 
-The subsequent hardware-suitability follow-up is implemented in the next-release
-source: Hugging Face downloads now show a RAM/VRAM/disk assessment, complete shard
+The hardware-suitability follow-up is included in 1.0.1:
+Hugging Face downloads now show a RAM/VRAM/disk assessment, complete shard
 sizes, supported GGUF context-cache estimates, smaller variants and an explicit
 override for unsuitable models. Unknown measurements remain unverified. See
 [model compatibility behavior and limits](MODEL-COMPATIBILITY.md). The current
 implementation does not benchmark speed or guarantee backend/architecture support.
 
-The next-release model picker also shows an automatic two-entry RTX Spark shortlist:
+The 1.0.1 model picker also shows an automatic two-entry RTX Spark shortlist:
 Qwen3.8 27B and Qwen3.6 35B-A3B, using their explicit Unsloth UD-Q4_K_M builds.
 Hardware, live sizes and provisional fit appear before manual HF search. Review
 download preselects the pinned build and reruns the normal preflight; no automatic
@@ -54,6 +56,9 @@ Commits after v1.0.0 add:
 | `74a68db` | Bot tabs, per-bot models/personality/teammates, serial handoffs, named delegated workers, editable five-field cron schedules. |
 | `de8019b` | Optional task-instruction review; suggestions only replace the draft after explicit acceptance. |
 | `0afad2f` | Bot/task configuration export/import with mappings and compatibility report; generated bot-icon preview/save. |
+| `aaba2db` | Hugging Face hardware/memory/disk assessment before downloading. |
+| `7c17f7a` | Automatic two-model RTX Spark shortlist with pinned four-bit builds. |
+| `88a2f50` | Windows local-model connection registration, startup restoration and runtime lifecycle fixes. |
 
 Important contracts to preserve:
 
@@ -154,6 +159,20 @@ script uses `.next-release` and architecture-specific staged dependencies.
 macOS packages must be built and validated on a Mac. See [release procedure](RELEASING.md).
 
 ## Verification snapshot and engineering rules
+
+Release 1.0.1: a clean dependency install in an isolated checkout reported zero
+npm audit findings. TypeScript, production build/bundle and all 243 merged
+regressions passed. The first suite run had one transient Safetensors download
+fixture failure; an isolated rerun and the full rerun passed. Added assertion
+diagnostics retain the download error if it recurs; no cause was established.
+Model-fit/catalog and local-model lifecycle UI scenarios passed on the merged
+release build. Packaged x64 and ARM64 apps were copied outside the checkout and
+passed fresh-profile, empty history/tasks, mock chat, native scanned-PDF rendering
+and DOCX/text import checks. App-only captures were inspected. Executable/canvas/
+sharp architecture, installer archive integrity and payload audits passed for both.
+The payloads contain 17,377 x64 / 17,376 ARM64 audited files. Tests use fixtures;
+there was no paid inference or real user schedule. Release artifacts are versioned
+under `dist/1.0.1/`; normal `.next` and user profiles were not changed.
 
 Automatic shortlist: all 220 isolated regressions passed, including seven new
 cases covering the two-entry catalog, N1X recognition, capacity/free-memory

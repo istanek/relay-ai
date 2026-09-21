@@ -39,6 +39,7 @@ try {
   app = await _electron.launch({executablePath:join(root,"node_modules/electron/dist/electron.exe"),args:[join(root,"scripts/ui-shell.cjs")],
     env:{...env,SPARK_UI_URL:base,SPARK_UI_PROFILE:join(temp.path,"profile")}});
   page = await app.firstWindow(); page.setDefaultTimeout(20000); page.setDefaultNavigationTimeout(30000);
+  await page.route("**/api/model-recommendations*", route => route.fulfill({ status: 503, json: { error: "Catalog disabled in this isolated runtime test." } }));
   // The fixture window remains hidden; exercise the same polling as a visible app.
   await page.addInitScript(() => Object.defineProperty(document,"hidden",{get:()=>false}));
   await page.reload();
@@ -119,7 +120,8 @@ try {
   assert.ok(statusRequests>=2,"background restore is polled until ready");
   assert.ok(catalogRequests<=3,"runtime polling must not scan all providers on every tick");
   assert.deepEqual(errors,[]);
-  console.log("PASS: native x64 Electron; isolated GGUF load and picker selection, saved connection/draft, late runtime exit detected by polling, durable error after reopening, loading state/buttons, startup restoration preserves cloud choice, bounded catalog refresh. No live inference or model downloads.");
+  const architecture = await app.evaluate(() => process.arch);
+  console.log(`PASS: ${architecture} Electron; isolated GGUF load and picker selection, saved connection/draft, late runtime exit detected by polling, durable error after reopening, loading state/buttons, startup restoration preserves cloud choice, bounded catalog refresh. No live inference or model downloads.`);
 } catch(error) { console.error(log.slice(-2000)); if(page) console.error((await page.locator("body").innerText()).slice(-3500)); throw error; }
 finally {
   if(base) await fetch(base+"/api/local-models",{method:"DELETE",signal:AbortSignal.timeout(5000)}).catch(()=>{});

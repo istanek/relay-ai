@@ -52,8 +52,9 @@ included. Configure your own model/services. The [tester guide](TESTING.md) and
 
 ## Release verification
 
-Release checks cover isolated regression tests, TypeScript, production build,
-source/payload audits and packaged-app smoke tests with fresh profiles and local
-mock providers. Packaged smoke tests exercise chat and native PDF/DOCX/text imports.
+All **243 isolated regression tests**, TypeScript and the production build passed.
+Source/payload audits and packaged-app smoke tests passed with fresh profiles and
+local mock providers. Packaged smoke tests exercised chat and native PDF/DOCX/text
+imports. Installer archive integrity and native binary architecture checks passed.
 Windows ARM64 packages run natively on the packaging host; x64 runs under emulation.
 No paid inference or real user schedules are used for release validation.

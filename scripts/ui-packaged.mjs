@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -34,10 +35,12 @@ try {
   // from the developer's ancestor node_modules directory.
   cpSync(sourceBundle, copiedBundle, { recursive: true, dereference: true });
   const env = { ...process.env };
-  for (const key of Object.keys(env)) if (/^(?:LLM_|TYPESAFE_|AGENT_|SPARK_|OLLAMA_|X_SEARCH_|IMAGE_GENERATOR_|SEARCH_|REDUCER_)|KEY|TOKEN|SECRET|PASSWORD/i.test(key)) delete env[key];
+  for (const key of Object.keys(env)) if (/^(?:LLM_|LLAMA_|TYPESAFE_|AGENT_|SPARK_|OLLAMA_|X_SEARCH_|IMAGE_GENERATOR_|SEARCH_|REDUCER_)|KEY|TOKEN|SECRET|PASSWORD/i.test(key)) delete env[key];
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.NODE_PATH;
   Object.assign(env, { SPARK_CHAT_PROFILE: join(temp.path, "profile"), SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: join(temp.path, "workspace"), OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false", SPARK_MCP_SERVERS: "" });
+  const probe = createServer(); await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve)); env.LLAMA_PORT = String(probe.address().port); await new Promise(resolve => probe.close(resolve));
+  env.LLAMA_MODEL_DIRS = join(temp.path, "no-external-models");
   app = await _electron.launch({ executablePath: join(copiedBundle, relative(sourceBundle, executable)), cwd: isolated, env, timeout: 60000 });
   app.process().stdout?.on("data", data => diagnostics = (diagnostics + data).slice(-20000));
   app.process().stderr?.on("data", data => diagnostics = (diagnostics + data).slice(-20000));
@@ -49,6 +52,7 @@ try {
   assert.equal((await (await fetch(base + "/api/tasks")).json()).tasks.length, 0);
   const info = await app.evaluate(({ app }) => ({ packaged: app.isPackaged, arch: process.arch, version: app.getVersion() }));
   assert.equal(info.packaged, true);
+  assert.equal(info.version, JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version);
   for (const [name, bytes, kind] of [["scan.pdf", scannedPdf(), "image"], ["notes.txt", Buffer.from("Packaged text attachment fixture."), "document"]]) {
     const form = new FormData(); form.append("files", new Blob([bytes]), name);
     const response = await fetch(base + "/api/upload", { method: "POST", body: form });
