@@ -1,0 +1,1400 @@
+/*
+ * The screen, light theme, carried over from the kiosk demo with its `sp-`
+ * prefix intact. Everything here was either lifted from that stylesheet or
+ * written to replace a piece of it that only made sense on a kiosk.
+ *
+ * Known cost, written down in the plan: this design now lives in two places.
+ * When a rule changes here it has to be carried back by hand. One file is
+ * bearable; a second one would be the signal to make a package out of it.
+ */
+
+/* --- the shell ------------------------------------------------------------ */
+
+.sp-shell {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--sp-bg);
+  color: var(--sp-ink);
+  font-size: 15px;
+  overflow: hidden;
+}
+
+.sp-agent-plan { border-top: 1px solid var(--sp-line); padding: 10px 24px; font-size: 13px; max-height: 180px; overflow: auto; }
+.sp-agent-plan summary { cursor: pointer; color: var(--sp-muted); }
+.sp-agent-plan ol { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; }
+.sp-agent-plan li { display: flex; gap: 8px; }
+.sp-agent-plan li[data-status="completed"] { color: var(--sp-muted); }
+.sp-agent-plan li[data-status="in_progress"] { font-weight: 600; }
+.sp-context-note { color: var(--sp-muted); font-size: 11px; margin: 0; padding: 5px 24px; }
+.sp-run-outcome { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--sp-line); border-radius: 8px; font-size: 13px; display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.sp-run-outcome button { flex-shrink: 0; padding: 6px 10px; border: 1px solid var(--sp-line-strong); border-radius: 6px; background: var(--sp-surface); cursor: pointer; }
+.sp-step.failed { color: #a33434; }
+.sp-step.stopped { opacity: .65; }
+.sp-review-note { display: inline-block; margin-left: 10px; font-size: 11px; color: #52717a; }
+.sp-tool-activity { flex: 0 0 auto; border-bottom: 1px solid var(--sp-line-strong); background: #f8fafb; }
+.sp-tool-toggle { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 64px; padding: 11px 20px; border: 0; background: none; color: var(--sp-ink); font: inherit; text-align: left; cursor: pointer; }
+.sp-tool-toggle:disabled { cursor: default; }
+.sp-tool-toggle:hover:not(:disabled) { background: #eff4f5; }
+.sp-tool-toggle:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: -3px; }
+.sp-tool-current { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.sp-tool-current strong { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-tool-current small { font-size: 11px; color: var(--sp-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-tool-meta { display: grid; gap: 4px; justify-items: end; flex-shrink: 0; }
+.sp-tool-meta > small { font-size: 10px; color: var(--sp-muted); }
+.sp-tool-state { font-size: 10px; border-radius: 20px; padding: 2px 7px; background: #edf0f2; color: var(--sp-muted); }
+.sp-tool-state.active { background: #e4f0f1; color: #216b77; }
+.sp-tool-state.error { background: #fae9e6; color: #a33434; }
+.sp-tool-mark { display: grid; place-items: center; flex: 0 0 30px; height: 30px; border-radius: 9px; background: #eaf0f2; color: #4f707c; }
+.sp-tool-mark svg { width: 15px; height: 15px; fill: currentColor; }
+.sp-tool-mark.error { background: #fae9e6; color: #a33434; }
+.sp-tool-mark.stopped { color: var(--sp-muted); }
+.is-running .sp-tool-mark.active { animation: sp-pulse 1.5s ease-in-out infinite; }
+.sp-tool-chevron { width: 14px; height: 14px; flex-shrink: 0; fill: none; stroke: var(--sp-muted); stroke-width: 1.8; transition: transform .15s; }
+.sp-tool-toggle[aria-expanded=true] .sp-tool-chevron { transform: rotate(90deg); }
+.sp-tool-toggle:disabled .sp-tool-chevron { visibility: hidden; }
+.sp-tool-progress { height: 2px; overflow: hidden; background: #e1ebed; }
+.sp-tool-progress i { display: block; width: 35%; height: 100%; background: var(--sp-accent); animation: sp-tool-travel 1.8s ease-in-out infinite alternate; }
+@keyframes sp-tool-travel { from { transform: translateX(-50%); } to { transform: translateX(280%); } }
+.sp-tool-history { border-top: 1px solid var(--sp-line); max-height: min(320px, 35vh); overflow-y: auto; overscroll-behavior: contain; padding: 4px 20px 12px; background: white; }
+.sp-tool-question { margin: 12px 0 6px; font-size: 11px; font-weight: 600; color: var(--sp-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-tool-group + .sp-tool-group { border-top: 1px solid var(--sp-line); margin-top: 10px; }
+.sp-tool-history ol { list-style: none; margin: 0; padding: 0; }
+.sp-tool-history li { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; }
+.sp-tool-history li > div { flex: 1; min-width: 0; }
+.sp-tool-history header { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.sp-tool-history strong { font-size: 12px; font-weight: 500; }
+.sp-tool-history small { font-size: 10px; color: var(--sp-muted); }
+.sp-tool-history p:not(.sp-tool-question) { margin: 3px 0 0; font-size: 11px; line-height: 1.5; color: var(--sp-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sp-tool-history li[data-state=error] strong, .sp-tool-history li[data-state=error] small { color: #a33434; }
+@media (prefers-reduced-motion: reduce) { .sp-tool-progress i, .is-running .sp-tool-mark.active { animation: none; } .sp-tool-chevron { transition: none; } }
+@media (max-width: 600px) { .sp-tool-toggle { padding-inline: 12px; gap: 8px; } .sp-tool-history { padding-inline: 12px; } }
+.sp-agent-settings-button { margin-left: auto; border: 1px solid var(--sp-line-strong); border-radius: 8px; background: var(--sp-surface); padding: 7px 12px; cursor: pointer; font-size: 12px; }
+.sp-agent-settings-button:disabled { opacity: .5; cursor: default; }
+.sp-agent-fields { display: grid; gap: 12px; }
+.sp-agent-field { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 12px; font-size: 13px; }
+.sp-agent-field input, .sp-agent-field select { min-width: 0; width: 100%; padding: 8px; border: 1px solid var(--sp-line-strong); border-radius: 6px; background: var(--sp-surface); color: var(--sp-ink); font: inherit; }
+.sp-receipt { margin-top: 12px; border-top: 1px solid var(--sp-line); padding-top: 10px; font-size: 12px; color: var(--sp-muted); }
+.sp-receipt summary { cursor: pointer; }
+.sp-receipt ul { padding-left: 20px; display: grid; gap: 5px; }
+.sp-receipt code { word-break: break-word; }
+.sp-receipt a { color: var(--sp-accent); }
+.sp-receipt-contract { padding-top: 10px; }
+.sp-agent-field input[type="checkbox"] { width: 18px; height: 18px; justify-self: start; }
+.sp-settings-card { width: min(760px, 96vw) !important; }
+.sp-settings-tabs { display: flex; gap: 6px; margin-top: 20px; border-bottom: 1px solid var(--sp-line); padding-bottom: 16px; }
+.sp-settings-tabs button, .sp-connection-test button { border: 1px solid var(--sp-line-strong); background: var(--sp-surface); color: var(--sp-ink); border-radius: 7px; padding: 8px 12px; cursor: pointer; }
+.sp-settings-tabs button[aria-current="page"] { background: var(--sp-ink); color: var(--sp-surface); }
+.sp-settings-body { margin: 0; padding: 16px 0; border: 0; min-width: 0; }
+.sp-settings-body h3 { font-size: 15px; margin: 14px 0 2px; }
+.sp-connection-card { border: 1px solid var(--sp-line-strong); border-radius: 10px; padding: 16px; display: grid; gap: 12px; }
+.sp-connection-heading, .sp-connection-test { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
+.sp-connection-test span { color: var(--sp-muted); overflow-wrap: anywhere; }
+.sp-settings-link { border: 0; background: transparent; color: var(--sp-muted); text-decoration: underline; font-size: 12px; cursor: pointer; padding: 4px; }
+.sp-key-field > button { display: block; margin: 3px 0 0 auto; }
+.sp-settings-body button:disabled { opacity: .5; cursor: default; }
+@media (max-width: 600px) { .sp-settings-body .sp-agent-field { grid-template-columns: 1fr; gap: 5px; } .sp-connection-heading { align-items: flex-start; } }
+.sp-modal-card { max-height: calc(100vh - 48px); overflow-y: auto; }
+.sp-jev-review { padding: 10px 0; }
+
+/* The prism wash from the design. Purely decorative, behind everything. */
+.sp-shell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(60% 40% at 30% 0%, rgba(255, 214, 153, 0.3), transparent 70%),
+    radial-gradient(50% 40% at 55% 0%, rgba(168, 232, 189, 0.28), transparent 70%),
+    radial-gradient(55% 45% at 72% 0%, rgba(167, 205, 245, 0.28), transparent 72%),
+    radial-gradient(45% 35% at 88% 0%, rgba(226, 182, 233, 0.26), transparent 70%);
+  pointer-events: none;
+}
+
+.sp-shell > * {
+  position: relative;
+}
+
+/* --- the title, and now one thing opposite it ----------------------------- */
+
+/*
+ * The kiosk's comment here read "one title, nothing opposite it", and that was
+ * right for a screen with one model wired in. A client that reaches two of them
+ * has to say which one is answering.
+ */
+.sp-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 24px 40px 6px;
+}
+
+.sp-title {
+  display: block;
+  margin: 0;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--sp-ink);
+}
+
+/* A plain select: it groups by endpoint for free, and it is the one control
+   here that has to stay usable from the keyboard without any code. */
+.sp-picker {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  color: var(--sp-muted);
+}
+
+.sp-picker select {
+  max-width: 280px;
+  padding: 7px 11px;
+  border: 1px solid var(--sp-line-strong);
+  border-radius: 9px;
+  background: var(--sp-surface);
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--sp-ink);
+  cursor: pointer;
+}
+
+.sp-picker select:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.sp-model-control { position: relative; z-index: 30; max-width: min(440px, 52vw); }
+.sp-model-trigger { display: flex; gap: 12px; align-items: center; width: 100%; max-width: 440px; min-width: 230px; padding: 9px 13px; background: rgba(255,255,255,.92); border: 1px solid var(--sp-line-strong); border-radius: 12px; color: var(--sp-ink); cursor: pointer; text-align: left; }
+.sp-model-trigger:disabled { opacity: .65; cursor: default; }
+.sp-model-mark { font-size: 22px; color: var(--sp-muted); }
+.sp-model-current { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.sp-model-current strong { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-model-current small { font-size: 11px; color: var(--sp-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-model-menu { position: absolute; top: calc(100% + 8px); right: 0; width: min(480px, calc(100vw - 48px)); border: 1px solid var(--sp-line-strong); border-radius: 15px; background: #fff; box-shadow: 0 15px 55px #182a3d24; overflow: hidden; }
+.sp-model-search { display: flex; align-items: center; gap: 9px; padding: 13px 16px; border-bottom: 1px solid var(--sp-line-strong); }
+.sp-model-search > span { color: var(--sp-muted); font-size: 22px; }
+.sp-model-search input { width: 100%; border: 0; outline: none; background: none; font: inherit; font-size: 13px; color: var(--sp-ink); }
+.sp-model-options { max-height: min(440px, 60vh); overflow: auto; padding: 7px; overscroll-behavior: contain; }
+.sp-model-group + .sp-model-group { border-top: 1px solid var(--sp-line-strong); margin-top: 6px; }
+.sp-model-group-title { width: 100%; padding: 10px; display: flex; gap: 9px; align-items: center; border: 0; border-radius: 7px; background: none; text-align: left; font: inherit; font-size: 11px; color: var(--sp-muted); cursor: pointer; }
+.sp-model-group-title:hover:not(:disabled), .sp-model-group-title:focus-visible { background: #f2f5f6; }
+.sp-model-group-title:disabled { cursor: default; }
+.sp-model-server { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sp-model-chevron { width: 12px; flex: 0 0 12px; text-align: center; font-size: 17px; transition: transform .15s; }
+.sp-model-group-title[aria-expanded=true] .sp-model-chevron { transform: rotate(90deg); }
+.sp-model-group-title span { font-weight: 600; }
+.sp-model-group-title small { white-space: nowrap; font-size: 10px; }
+.sp-model-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; border: 0; border-radius: 8px; background: none; padding: 10px; color: var(--sp-ink); text-align: left; cursor: pointer; }
+.sp-model-option > span:first-child { min-width: 0; display: grid; gap: 3px; }
+.sp-model-option strong { font-size: 12px; font-weight: 500; overflow-wrap: anywhere; line-height: 1.5; }
+.sp-model-option small { color: var(--sp-muted); font-size: 10px; }
+.sp-model-option:hover, .sp-model-option:focus-visible { background: #f2f5f6; outline: 2px solid #bccdd7; outline-offset: -2px; }
+.sp-model-option[aria-selected=true] { background: #eaf2f4; }
+.sp-model-check { flex: 0 0 16px; color: #236c78; }
+.sp-model-menu footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--sp-line-strong); color: var(--sp-muted); font-size: 11px; }
+.sp-model-menu footer button { background: none; border: 0; font: inherit; color: #226d7c; cursor: pointer; padding: 4px; }
+.sp-model-empty { padding: 15px; font-size: 12px; color: var(--sp-muted); }
+.sp-workspace-chip { display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; max-width: 100%; text-align: left; }
+.sp-workspace-chip em { overflow-wrap: anywhere; }
+.sp-workspace-chip:hover { color: #226d7c; }
+.sp-profile-tabs { display: flex; gap: 7px; margin-block: 14px; }
+.sp-profile-tabs button { padding: 7px 13px; border: 1px solid var(--sp-line-strong); border-radius: 20px; background: white; font: inherit; font-size: 12px; color: var(--sp-muted); cursor: pointer; }
+.sp-profile-tabs button[aria-current] { background: #eaf2f4; color: #1d5863; border-color: #b8d0d5; }
+.sp-profile-editor { display: grid; gap: 8px; font-size: 12px; font-weight: 600; }
+.sp-profile-editor textarea { width: 100%; resize: vertical; border: 1px solid var(--sp-line-strong); border-radius: 9px; padding: 12px; box-sizing: border-box; color: var(--sp-ink); font: 12px/1.7 Consolas, monospace; min-height: 180px; background: #fafbfc; }
+.sp-agent-profile > .sp-modal-note { margin: 0 0 16px; }
+.sp-profile-hint { padding: 10px 12px; margin: 0 0 16px; border-radius: 8px; background: #f1f6f7; color: var(--sp-muted); font-size: 12px; line-height: 1.6; }
+.sp-profile-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-block: 12px; font-size: 12px; color: var(--sp-muted); }
+.sp-profile-actions button, .sp-history-search button, .sp-journal-entry > button { border: 1px solid var(--sp-line-strong); border-radius: 7px; padding: 7px 12px; background: white; color: var(--sp-ink); cursor: pointer; font: inherit; font-size: 12px; }
+.sp-profile-path { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--sp-line-strong); color: var(--sp-muted); font: 11px/1.6 Consolas, monospace; overflow-wrap: anywhere; }
+.sp-memory-form { display: grid; grid-template-columns: 1fr 170px; gap: 10px; }
+.sp-memory-form label { display: grid; gap: 6px; font-size: 12px; }
+.sp-memory-form input, .sp-memory-form select, .sp-memory-form textarea, .sp-history-search input { border: 1px solid var(--sp-line-strong); border-radius: 7px; padding: 8px; font: inherit; color: var(--sp-ink); width: 100%; box-sizing: border-box; background: white; }
+.sp-memory-value { grid-column: 1 / -1; }
+.sp-memory-list article { padding: 14px; border: 1px solid var(--sp-line-strong); border-radius: 10px; margin-block: 10px; }
+.sp-memory-list article > header { display: flex; align-items: baseline; gap: 8px; justify-content: space-between; }
+.sp-memory-list strong { font-size: 13px; }
+.sp-memory-list small, .sp-memory-list footer { font-size: 11px; color: var(--sp-muted); }
+.sp-memory-list p, .sp-history-hit p { font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sp-memory-list article footer { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 12px 16px; border: 0; padding: 4px 0 0; margin: 0; }
+.sp-memory-source, .sp-memory-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.sp-memory-source { gap: 14px; }
+.sp-memory-actions { margin-left: auto; }
+.sp-memory-source time { white-space: nowrap; }
+.sp-memory-list footer button, .sp-history-hit > button { border: 1px solid var(--sp-line-strong); border-radius: 7px; padding: 6px 9px; background: none; cursor: pointer; color: #236a78; font: inherit; }
+.sp-memory-list footer button:disabled { opacity: .55; cursor: default; }
+.sp-history-search { display: flex; gap: 8px; margin-block: 14px; }
+.sp-history-search button { white-space: nowrap; }
+.sp-history-hit { border-bottom: 1px solid var(--sp-line-strong); padding-block: 12px; }
+.sp-history-hit > small { display: block; color: var(--sp-muted); font-size: 11px; }
+.sp-history-hit > button { font-size: 13px; padding-left: 0; }
+.sp-journal-entry { border-bottom: 1px solid var(--sp-line-strong); padding-block: 10px; font-size: 12px; }
+.sp-journal-entry summary { cursor: pointer; margin-bottom: 7px; }
+.sp-journal-entry pre { max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; line-height: 1.6; }
+
+/* The way into the local model dialog, beside the picker it affects. */
+.sp-local-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border: 1px solid var(--sp-line-strong);
+  border-radius: 9px;
+  background: var(--sp-surface);
+  font-size: 13px;
+  color: var(--sp-muted);
+  cursor: pointer;
+}
+
+.sp-local-open:hover:not(:disabled) {
+  color: var(--sp-ink);
+}
+
+.sp-local-open:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.sp-local-open svg {
+  width: 14px;
+  height: 14px;
+  fill: var(--sp-accent);
+}
+
+/* --- the local model dialog ----------------------------------------------- */
+
+.sp-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(21, 25, 28, 0.32);
+}
+
+.sp-modal-card {
+  width: min(560px, 100%);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  padding: 22px 24px;
+  border: 1px solid var(--sp-line);
+  border-radius: 16px;
+  background: var(--sp-surface);
+  box-shadow: 0 24px 60px rgba(21, 25, 28, 0.22);
+  animation: sp-pop 0.16s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-modal-card { animation: none; }
+}
+
+.sp-modal-card > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.sp-modal-card h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.sp-modal-card > header button {
+  border: 0;
+  background: none;
+  font-size: 22px;
+  line-height: 1;
+  color: var(--sp-faint);
+  cursor: pointer;
+}
+
+.sp-modal-note {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--sp-muted);
+}
+
+/* Loading a second model would fight the first for the GPU. */
+.sp-modal-warn {
+  margin: 12px 0 0;
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: rgba(177, 72, 60, 0.07);
+  color: #8e3a30;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.sp-modal-warn code {
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 12.5px;
+}
+
+.sp-local-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 14px; font-size: 14px; }
+.sp-local-toolbar button { padding: 7px 12px; border: 1px solid var(--sp-line-strong); border-radius: 8px; background: var(--sp-surface); color: var(--sp-ink); font: inherit; font-size: 12px; cursor: pointer; }
+.sp-local-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+}
+
+.sp-local-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--sp-line);
+  border-radius: 11px;
+}
+
+.sp-local-list li + li {
+  margin-top: 8px;
+}
+
+.sp-local-list li.loaded {
+  border-color: var(--sp-accent);
+  background: rgba(23, 101, 122, 0.05);
+}
+
+.sp-local-list strong {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sp-local-list small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--sp-faint);
+}
+
+.sp-local-list li button {
+  flex: 0 0 auto;
+  padding: 8px 15px;
+  border: 1px solid var(--sp-line-strong);
+  border-radius: 9px;
+  background: var(--sp-surface);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.sp-local-list li button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.sp-local-empty {
+  color: var(--sp-muted);
+  font-size: 13.5px;
+}
+
+.sp-modal-card > footer, .sp-local-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--sp-line);
+  font-size: 13px;
+  color: var(--sp-muted);
+}
+
+.sp-modal-card > footer button, .sp-local-status button {
+  padding: 8px 15px;
+  border: 1px solid var(--sp-line-strong);
+  border-radius: 9px;
+  background: var(--sp-surface);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* The folder field in the working-folder dialog. */
+.sp-folder-field {
+  display: block;
+  margin-top: 16px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--sp-faint);
+}
+
+.sp-folder-field input {
+  display: block;
+  width: 100%;
+  margin-top: 7px;
+  padding: 10px 13px;
+  border: 1px solid var(--sp-line-strong);
+  border-radius: 10px;
+  background: var(--sp-bg);
+  font: inherit;
+  font-size: 13.5px;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--sp-ink);
+}
+
+.sp-folder-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* --- body: rail + main ---------------------------------------------------- */
+
+.sp-body {
+  flex: 1;
+  display: grid;
+  /* Wider than the kiosk's 190px: that held one-word category names, this
+     holds a sentence the model wrote. */
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 28px;
+  padding: 10px 40px 0;
+  min-height: 0;
+}
+
+/* Where the kiosk had a rail of question categories: the saved conversations. */
+.sp-rail-label {
+  font-size: 11px;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--sp-faint);
+  padding: 10px 14px;
+}
+
+.sp-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+}
+
+.sp-body > nav { display: flex; flex-direction: column; min-height: 0; padding-bottom: 12px; }
+.sp-rail-bottom { margin-top: auto; padding-top: 16px; display: grid; gap: 10px; }
+.sp-rail-bottom .sp-agent-settings-button { margin: 0; width: 100%; text-align: left; padding: 11px 14px; }
+.sp-workspace-location { width: 100%; text-align: left; border: 1px solid var(--sp-line-strong); border-radius: 10px; padding: 12px; background: var(--sp-surface); color: var(--sp-ink); cursor: pointer; }
+.sp-workspace-location > span { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.sp-workspace-location svg { width: 17px; height: 17px; }
+.sp-workspace-location small { display: block; margin-top: 7px; overflow-wrap: anywhere; color: var(--sp-muted); font-size: 11px; line-height: 1.5; }
+.sp-background-dot { color: var(--sp-ink); padding: 3px; font-size: 10px; flex-shrink: 0; }
+.sp-advanced { padding: 12px 0; border-top: 1px solid var(--sp-line-strong); }
+.sp-advanced > summary { cursor: pointer; margin-bottom: 15px; font-weight: 600; }
+.sp-advanced .sp-agent-field { margin-block: 12px; }
+.sp-workspace-card { width: min(1100px, 95vw); max-width: 1100px; }
+.sp-workspace-root { overflow-wrap: anywhere; font-family: monospace; font-size: 13px; color: var(--sp-muted); }
+.sp-file-browser { display: grid; grid-template-columns: 230px minmax(0, 1fr); height: min(58vh, 650px); min-height: 240px; gap: 14px; padding-block: 12px; }
+.sp-file-tree { overflow: auto; border-right: 1px solid var(--sp-line-strong); padding-right: 10px; }
+.sp-file-tree p { font-size: 12px; color: var(--sp-muted); overflow-wrap: anywhere; }
+.sp-file-tree button { display: block; width: 100%; text-align: left; padding: 7px; border: 0; border-radius: 5px; background: none; color: var(--sp-ink); cursor: pointer; overflow-wrap: anywhere; }
+.sp-file-tree button:hover, .sp-file-tree button[aria-current] { background: var(--sp-line-strong); }
+.sp-file-preview { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.sp-file-preview > strong { overflow-wrap: anywhere; font-size: 13px; }
+.sp-file-preview pre, .sp-command-log pre { overflow: auto; background: var(--sp-surface); padding: 14px; font-size: 12px; line-height: 1.6; border: 1px solid var(--sp-line-strong); border-radius: 8px; }
+.sp-file-preview pre { flex: 1; margin-bottom: 0; }
+.sp-file-pages { display: flex; align-items: center; gap: 8px; padding-top: 8px; font-size: 11px; }
+.sp-command-log { min-height: 240px; max-height: 58vh; overflow: auto; }
+.sp-command-log pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 700px) { .sp-file-browser { grid-template-columns: 130px minmax(0, 1fr); } .sp-picker select { max-width: 210px; } .sp-settings-tabs { flex-wrap: wrap; } }
+
+.sp-rail-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: none;
+  font: inherit;
+  color: var(--sp-muted);
+  cursor: pointer;
+  text-align: left;
+}
+
+.sp-rail-item:hover:not(:disabled) {
+  color: var(--sp-ink);
+  background: rgba(255, 255, 255, 0.6);
+}
+
+.sp-rail-item.active {
+  background: var(--sp-surface);
+  border-color: var(--sp-line);
+  color: var(--sp-ink);
+  font-weight: 600;
+  box-shadow: var(--sp-lift);
+}
+
+.sp-rail-item:disabled {
+  cursor: default;
+}
+
+.sp-rail-item svg {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  fill: var(--sp-faint);
+}
+
+.sp-rail-row.active .sp-rail-item {
+  background: var(--sp-surface);
+  border-color: var(--sp-line);
+  color: var(--sp-ink);
+  font-weight: 600;
+  box-shadow: var(--sp-lift);
+}
+
+.sp-rail-item.active svg,
+.sp-rail-row.active .sp-rail-item svg {
+  fill: var(--sp-accent);
+}
+
+/* A title the model wrote is a sentence, not a word. */
+.sp-rail-item span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Rename and delete sit over the right-hand end of the row rather than taking
+   width from a title that has little enough of it already. */
+.sp-rail-row {
+  position: relative;
+  display: flex;
+  border-radius: 11px;
+}
+
+.sp-rail-row .sp-rail-item {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 51px 10px 10px;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  min-height: 51px;
+}
+.sp-rail-row .sp-rail-item > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+.sp-rail-row .sp-rail-item > svg { width: 13px; height: 13px; flex-basis: 13px; }
+
+.sp-rail-tools {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  display: flex;
+  gap: 1px;
+}
+
+.sp-rail-row:hover .sp-rail-tools,
+.sp-rail-row:focus-within .sp-rail-tools {
+  display: flex;
+}
+
+.sp-rail-tools button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--sp-faint);
+  cursor: pointer;
+}
+
+.sp-rail-tools button:hover:not(:disabled) {
+  background: var(--sp-bg);
+  color: var(--sp-ink);
+}
+
+.sp-rail-tools svg {
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
+}
+
+.sp-rail-rename {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--sp-accent);
+  border-radius: 11px;
+  background: var(--sp-surface);
+  font: inherit;
+  font-size: 12px;
+  color: var(--sp-ink);
+}
+.sp-rename-form { display: grid; gap: 5px; padding: 3px; }
+.sp-rename-form > span { display: flex; justify-content: flex-end; gap: 5px; }
+.sp-rename-form button { font: inherit; font-size: 11px; padding: 4px 8px; border: 1px solid var(--sp-line-strong); border-radius: 5px; background: var(--sp-surface); cursor: pointer; }
+
+/* --- the conversation ----------------------------------------------------- */
+
+.sp-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-bottom: 6px;
+}
+
+.sp-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--sp-surface);
+  border: 1px solid var(--sp-line);
+  border-radius: 16px;
+  box-shadow: var(--sp-lift);
+  overflow: hidden;
+}
+
+.sp-stream {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 28px 32px;
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-stream { scroll-behavior: auto; }
+}
+
+.sp-intro {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 100%;
+}
+
+.sp-intro h1 {
+  margin: 0 0 6px;
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.sp-intro p {
+  margin: 0;
+  color: var(--sp-muted);
+}
+
+.sp-turn + .sp-turn {
+  margin-top: 32px;
+  padding-top: 32px;
+  border-top: 1px solid var(--sp-line);
+}
+
+/* What the user asked, as their own line in the conversation. */
+.sp-said {
+  display: inline-block;
+  max-width: 78%;
+  margin-bottom: 16px;
+  padding: 11px 16px;
+  background: var(--sp-said);
+  border-radius: 14px 14px 14px 4px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+/* --- the progress trail --------------------------------------------------- */
+
+/*
+ * Nothing emits a step until phase 4 brings tools back. Carried across now
+ * because it is the same pass over the stylesheet, and because the reducer
+ * that fills it came across with it.
+ */
+.sp-steps {
+  list-style: none;
+  margin: 0 0 18px;
+  padding: 0 0 0 4px;
+}
+
+.sp-step {
+  display: flex;
+  align-items: baseline;
+  gap: 11px;
+  padding: 5px 0;
+  font-size: 14px;
+  color: var(--sp-muted);
+  /* The demo's popover entrance, reused: a step that is being added while you
+     watch should arrive, not blink into place. */
+  animation: sp-pop 0.16s ease-out;
+}
+
+@keyframes sp-pop {
+  from { opacity: 0; transform: scale(0.96) translateY(-4px); }
+  to   { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-step, .sp-chip { animation: none; }
+}
+
+/* The icon of whatever the step reached for, not a bullet. */
+.sp-step-mark {
+  flex: 0 0 26px;
+  display: grid;
+  place-items: center;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--sp-bg);
+  transform: translateY(-4px);
+}
+
+.sp-step-mark svg {
+  width: 14px;
+  height: 14px;
+  fill: var(--sp-faint);
+}
+
+.sp-step.active {
+  color: var(--sp-ink);
+}
+
+.sp-step.active .sp-step-mark {
+  background: rgba(23, 101, 122, 0.1);
+  animation: sp-pulse 1.1s ease-in-out infinite;
+}
+
+.sp-step.active .sp-step-mark svg {
+  fill: var(--sp-accent);
+}
+
+@keyframes sp-pulse {
+  50% { opacity: 0.45; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-step.active .sp-step-mark { animation: none; }
+}
+
+.sp-step b {
+  display: block;
+  margin-top: 2px;
+  font-weight: 400;
+  font-size: 12.5px;
+  color: var(--sp-faint);
+}
+
+/* --- still going ---------------------------------------------------------- */
+
+/*
+ * Lifted from the demo's activity panel. A single question can now cost the
+ * agent a dozen rounds, and the step list alone does not say whether it is
+ * still thinking or has quietly stopped. The bar makes no claim about how far
+ * along it is, which is honest: nothing here knows.
+ */
+.sp-activity {
+  margin: 0 0 20px;
+  padding: 15px 18px;
+  border: 1px solid #d8e4e5;
+  border-radius: 12px;
+  background: #f6faf9;
+}
+
+.sp-activity-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+  font-size: 14px;
+}
+
+.sp-activity-heading span {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--sp-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sp-activity-track {
+  height: 5px;
+  margin: 12px 0 0;
+  border-radius: 8px;
+  background: #dbe7e5;
+  overflow: hidden;
+}
+
+.sp-activity-track i {
+  display: block;
+  width: 35%;
+  height: 100%;
+  border-radius: 8px;
+  background: var(--sp-accent);
+  animation: sp-working 1.8s ease-in-out infinite alternate;
+}
+
+@keyframes sp-working {
+  from { transform: translateX(-100%); }
+  to   { transform: translateX(290%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-activity-track i { animation: none; width: 100%; opacity: 0.6; }
+}
+
+/* --- what the model was working out --------------------------------------- */
+
+/*
+ * The kiosk streamed these tokens and dropped them: the event existed, the
+ * type declared it, and the client had no case for it. Folded shut, because
+ * most of the time it is not what you came to read.
+ */
+.sp-thinking {
+  margin: 0 0 16px;
+  border: 1px solid var(--sp-line);
+  border-radius: 11px;
+  background: var(--sp-bg);
+}
+
+.sp-thinking summary {
+  padding: 9px 14px;
+  font-size: 13px;
+  color: var(--sp-muted);
+  cursor: pointer;
+  list-style: none;
+}
+
+.sp-thinking summary::-webkit-details-marker {
+  display: none;
+}
+
+.sp-thinking summary::before {
+  content: "\25B8";
+  display: inline-block;
+  width: 14px;
+  color: var(--sp-faint);
+}
+
+.sp-thinking[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.sp-thinking pre {
+  margin: 0;
+  padding: 0 14px 12px;
+  max-height: 260px;
+  overflow-y: auto;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--sp-muted);
+  white-space: pre-wrap;
+}
+
+/* --- the reply ------------------------------------------------------------ */
+
+.sp-reply {
+  max-width: 74ch;
+  line-height: 1.6;
+}
+
+.sp-reply > :first-child {
+  margin-top: 0;
+}
+
+.sp-reply > :last-child {
+  margin-bottom: 0;
+}
+
+.sp-reply h1,
+.sp-reply h2 {
+  margin: 22px 0 10px;
+  font-size: 25px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+
+.sp-reply h3 {
+  margin: 20px 0 8px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.sp-reply h4,
+.sp-reply h5,
+.sp-reply h6 {
+  margin: 18px 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.sp-reply p {
+  margin: 0 0 16px;
+  color: var(--sp-muted);
+}
+
+.sp-reply ul,
+.sp-reply ol {
+  margin: 0 0 16px;
+  padding-left: 22px;
+  color: var(--sp-muted);
+}
+
+.sp-reply li {
+  margin-bottom: 5px;
+}
+
+.sp-reply a {
+  color: var(--sp-accent);
+  text-underline-offset: 2px;
+}
+
+.sp-reply hr {
+  margin: 22px 0;
+  border: 0;
+  border-top: 1px solid var(--sp-line);
+}
+
+/* Markdown blockquotes land on the quote rule the kiosk already had. */
+.sp-reply blockquote {
+  margin: 0 0 16px;
+  padding: 2px 0 2px 16px;
+  border-left: 3px solid var(--sp-accent);
+}
+
+.sp-reply blockquote p {
+  margin: 0 0 5px;
+  color: var(--sp-ink);
+}
+
+.sp-reply blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+/* --- code ----------------------------------------------------------------- */
+
+.sp-reply code {
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--sp-bg);
+  font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+  font-size: 13px;
+}
+
+.sp-reply pre {
+  margin: 0 0 16px;
+  /* Right padding leaves the first line clear of the copy button. */
+  padding: 14px 72px 14px 16px;
+  border: 1px solid var(--sp-line);
+  border-radius: 11px;
+  background: var(--sp-bg);
+  overflow-x: auto;
+}
+
+.sp-reply pre code {
+  padding: 0;
+  background: none;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+/* The copy button rides in the corner of the block. Visible from the start
+   rather than hover-only: a control nobody can see is a control nobody uses. */
+.sp-code {
+  position: relative;
+}
+
+.sp-code button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--sp-line-strong);
+  border-radius: 7px;
+  background: var(--sp-surface);
+  font-size: 12px;
+  color: var(--sp-faint);
+  cursor: pointer;
+  opacity: 0.65;
+  transition: opacity 0.12s ease, color 0.12s ease;
+}
+
+.sp-code:hover button,
+.sp-code button:focus-visible {
+  opacity: 1;
+}
+
+.sp-code button:hover {
+  color: var(--sp-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-code button { transition: none; }
+}
+
+@media (hover: none) {
+  .sp-code button { opacity: 1; }
+}
+
+/* --- tables (remark-gfm) -------------------------------------------------- */
+
+.sp-reply table {
+  margin: 0 0 16px;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.sp-reply th,
+.sp-reply td {
+  padding: 7px 12px;
+  border: 1px solid var(--sp-line);
+  text-align: left;
+}
+
+.sp-reply th {
+  background: var(--sp-bg);
+  font-weight: 600;
+}
+
+.sp-reply td {
+  color: var(--sp-muted);
+}
+
+/* While tokens are still arriving, so a pause reads as a pause and not as the
+   end of the answer. */
+.sp-reply.streaming > :last-child::after {
+  content: "";
+  display: inline-block;
+  width: 0.45em;
+  height: 1em;
+  margin-left: 2px;
+  background: var(--sp-accent);
+  vertical-align: -0.12em;
+  animation: sp-caret 1s step-end infinite;
+}
+
+@keyframes sp-caret {
+  50% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-reply.streaming > :last-child::after { animation: none; }
+}
+
+/* Something handed back to look at, with a line saying where it came from.
+   Dormant until attachments arrive in phase 4. */
+.sp-media {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+/* A till slip is tall and narrow. Cap the height rather than the width, or a
+   portrait photograph takes the whole card. */
+.sp-media figure {
+  margin: 0;
+  max-width: 200px;
+}
+
+.sp-media img {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--sp-line);
+  border-radius: 12px;
+  background: var(--sp-bg);
+}
+
+.sp-media figcaption {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--sp-faint);
+}
+
+/* --- when it goes wrong --------------------------------------------------- */
+
+.sp-error p {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 11px;
+  background: rgba(177, 72, 60, 0.07);
+  color: #8e3a30;
+  line-height: 1.6;
+}
+
+.sp-stats {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--sp-faint);
+}
+
+/* --- what was attached ---------------------------------------------------- */
+
+.sp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 0;
+}
+
+.sp-chip {
+  animation: sp-pop 0.16s ease-out;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 320px;
+  padding: 6px 10px;
+  border: 1px solid var(--sp-line);
+  border-radius: 9px;
+  background: var(--sp-bg);
+  font-size: 13px;
+}
+
+.sp-chip svg {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  fill: var(--sp-faint);
+}
+
+.sp-chip span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* What the reading found: page count, size, whether it was a scan. */
+.sp-chip em {
+  flex: 0 0 auto;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--sp-faint);
+}
+
+.sp-chip button {
+  flex: 0 0 auto;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--sp-faint);
+  cursor: pointer;
+}
+
+.sp-chip button:hover {
+  color: var(--sp-ink);
+}
+
+/* Staged above the composer, before the message is sent. */
+.sp-staged {
+  padding: 12px 16px 0;
+  background: var(--sp-surface);
+}
+
+.sp-staged .sp-chips {
+  margin-bottom: 8px;
+}
+
+.sp-staged-note,
+.sp-staged-error {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  color: var(--sp-faint);
+}
+
+.sp-staged-error {
+  color: #8e3a30;
+}
+
+/* --- what it can reach ---------------------------------------------------- */
+
+/*
+ * The kiosk's connector strip, which the plan struck out as "eight connectors
+ * that do not exist". It comes back because now they do: every chip is
+ * something the agent really has, and says what state it is in.
+ */
+.sp-connected {
+  display: flex;
+  /* The chips wrap on a narrow window; the label should stay level with the
+     first row rather than drift to the middle of two. */
+  align-items: flex-start;
+  gap: 16px;
+  padding: 14px 4px 2px;
+}
+
+.sp-connected-label {
+  flex: 0 0 auto;
+  padding-top: 9px;
+  font-size: 11px;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--sp-faint);
+}
+
+.sp-connected ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sp-connected li {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 13px;
+  background: var(--sp-surface);
+  border: 1px solid var(--sp-line);
+  border-radius: 999px;
+  font-size: 13px;
+  color: var(--sp-muted);
+}
+
+.sp-connected svg {
+  width: 15px;
+  height: 15px;
+  fill: var(--sp-accent);
+}
+
+/* Nothing there yet, rather than nothing there at all. */
+.sp-connected li.idle {
+  opacity: 0.55;
+}
+
+.sp-connected li.idle svg {
+  fill: var(--sp-faint);
+}
+
+/* What the chip is currently carrying: the provider, the formats, the count. */
+.sp-connected li em {
+  font-style: normal;
+  color: var(--sp-faint);
+}
+
+/* --- the composer --------------------------------------------------------- */
+
+.sp-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 14px 16px;
+  border-top: 1px solid var(--sp-line);
+  background: var(--sp-surface);
+}
+
+.sp-attach {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border: 1px solid var(--sp-line-strong);
+  border-radius: 12px;
+  background: var(--sp-bg);
+  cursor: pointer;
+}
+
+.sp-attach svg {
+  width: 17px;
+  height: 17px;
+  fill: var(--sp-muted);
+}
+
+.sp-attach:hover:not(:disabled) svg {
+  fill: var(--sp-ink);
+}
+
+.sp-attach:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.sp-input {
+  flex: 1;
+  min-height: 46px;
+  max-height: 200px;
+  padding: 12px 14px;
+  border: 1px solid var(--sp-line-strong);
+  border-radius: 12px;
+  background: var(--sp-bg);
+  font-size: 15px;
+  line-height: 1.45;
+  resize: none;
+}
+
+.sp-input::placeholder {
+  color: var(--sp-faint);
+}
+
+/*
+ * Blue into purple, picking up the wash at the top of the page. Two
+ * backgrounds rather than a border-image: padding-box paints the face,
+ * border-box paints the gradient underneath it, and only the 1.5px the face
+ * does not cover shows through. border-image cannot follow a border-radius,
+ * which this has to.
+ *
+ * Lifted off the kiosk's preset question tiles, which are gone; the one button
+ * left worth spending it on is send.
+ */
+.sp-send {
+  flex: 0 0 auto;
+  padding: 13px 22px;
+  border: 1.5px solid transparent;
+  border-radius: 12px;
+  background:
+    linear-gradient(var(--sp-surface), var(--sp-surface)) padding-box,
+    linear-gradient(135deg, #4c8cff, #8b6fe0 55%, #c07ad8) border-box;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--sp-ink);
+  cursor: pointer;
+  box-shadow: var(--sp-lift);
+  transition: box-shadow 0.15s ease;
+}
+
+.sp-send:hover:not(:disabled) {
+  box-shadow: 0 1px 2px rgba(21, 25, 28, 0.05), 0 10px 28px rgba(108, 118, 224, 0.28);
+}
+
+.sp-send:disabled {
+  opacity: 0.45;
+  cursor: default;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-send { transition: none; }
+}
+
+.sp-hint {
+  padding: 0 40px 14px;
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--sp-faint);
+}
+
+/* --- narrower panels ------------------------------------------------------ */
+
+@media (max-width: 1100px) {
+  .sp-body { grid-template-columns: 190px minmax(0, 1fr); gap: 20px; padding-inline: 24px; }
+  .sp-topbar, .sp-hint { padding-inline: 24px; }
+}

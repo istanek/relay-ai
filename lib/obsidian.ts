@@ -1,0 +1,88 @@
+import { randomUUID, createHash } from "node:crypto";
+import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync, unlinkSync } from "node:fs";
+import { isAbsolute, basename, extname, join, dirname, relative } from "node:path";
+import { getConversation, getRun, getSetting, setSetting, listMessages, listAttachments } from "./db";
+import { resolveInside, workspaceRoot } from "./workspace";
+import type { RunReceipt } from "./types";
+
+export const OBSIDIAN_FOLDERS = ["Reports", "Markdowns", "Code reviews", "Chats", "Assets"];
+const setting = "obsidian.vault";
+export function obsidianVault() { return getSetting(setting) || ""; }
+export function saveObsidianVault(value: unknown) {
+  if (value === "") { setSetting(setting, ""); return ""; }
+  if (typeof value !== "string" || !isAbsolute(value) || !statSync(value).isDirectory()) throw new Error("Choose an existing Obsidian vault folder.");
+  const path = realpathSync(value); setSetting(setting, path); return path;
+}
+const slug = (value: string) => value.replace(/[<>:"/\\|?*\x00-\x1f#\[\]]/g, "-").replace(/\s+/g, " ").trim().slice(0, 90).replace(/[. ]+$/, "") || "Untitled";
+const safeText = (value: string) => value.replace(/[\r\n]/g, " ");
+const fence = (code: string, language = "") => { const ticks = "`".repeat(Math.max(3, ...[...code.matchAll(/`+/g)].map(match => match[0].length + 1))); return `${ticks}${language}\n${code}\n${ticks}`; };
+const link = (from: string, to: string, label: string) => `[${label}](${relative(dirname(from), to).replaceAll("\\", "/").split("/").map(encodeURIComponent).join("/")})`;
+
+export function exportObsidian(input: { kind: "chat" | "report" | "file"; conversationId?: string; runId?: string; file?: string; root?: string }) {
+  const vault = obsidianVault(); if (!vault) throw new Error("Choose your vault in Settings → Obsidian first.");
+  if (!statSync(/* turbopackIgnore: true */ vault).isDirectory() || realpathSync(/* turbopackIgnore: true */ vault) !== vault) throw new Error("The configured vault has moved. Select it again in Settings.");
+  const run = input.runId ? getRun(input.runId) : null;
+  if (input.runId && !run) throw new Error("No such run.");
+  if (run?.status === "running") throw new Error("Finish or stop the run before exporting its result.");
+  const conversationId = run?.conversation_id || input.conversationId;
+  const conversation = conversationId ? getConversation(conversationId) : null;
+  if (conversationId && !conversation) throw new Error("No such chat.");
+  const created = new Date().toISOString(), suffix = `${created.replace(/[:.]/g, "-")} ${randomUUID().slice(0, 8)}`;
+  const files: { path: string; content: string | Buffer }[] = [];
+  const note = (folder: string, title: string) => `${folder}/${slug(title)} ${suffix}.md`;
+  const header = (category: string, title: string) => `---\nsource: RTX Spark AI\ntype: ${JSON.stringify(category)}\ncreated: ${JSON.stringify(created)}\n${conversation ? `chat_id: ${JSON.stringify(conversation.id)}\n` : ""}${run ? `run_id: ${JSON.stringify(run.id)}\n` : ""}---\n\n# ${safeText(title)}\n\n`;
+  let chatPath = "";
+  if (conversation) {
+    chatPath = note("Chats", conversation.title);
+    const messages = listMessages(conversation.id).filter(message => (message.role === "user" || message.role === "assistant") && message.state !== "rejected");
+    const transcript = messages.flatMap(message => {
+      const attachments = listAttachments([message.id]);
+      if (!message.content && !attachments.length) return [];
+      return [`## ${message.role === "user" ? "You" : "Spark"} · ${new Date(message.created).toISOString()}\n\n${message.content}${attachments.length ? `\n\nAttachments (names only): ${attachments.map(item => safeText(item.name)).join(", ")}` : ""}`];
+    }).join("\n\n---\n\n");
+    files.push({ path: chatPath, content: header("chat", conversation.title) + "Visible conversation text. Internal reasoning and raw tool payloads are excluded.\n\n" + transcript });
+  }
+  let mainPath = chatPath;
+  if (input.kind === "report") {
+    if (!run || !conversation) throw new Error("A run is required for a report.");
+    let receipt: RunReceipt | null; try { receipt = JSON.parse(run.receipt || "null"); } catch { receipt = null; }
+    mainPath = note("Reports", receipt?.objective || conversation.title);
+    const parts = [header("report", receipt?.objective || conversation.title), link(mainPath, chatPath, "Source chat"), `\nStatus: **${run.status}**\n\nModel: ${safeText(run.model)}\n\nWorkspace: ${safeText(run.workspace)}`];
+    if (receipt?.contract) parts.push("## Acceptance criteria\n\n" + receipt.contract.acceptance.map(value => `- ${safeText(value)}`).join("\n"));
+    if (receipt?.verification) parts.push("## Checks\n\n" + receipt.verification.results.map(result => `- ${result.passed ? "Passed" : "Failed"}: ${safeText(result.check.description)} — ${safeText(result.detail)}`).join("\n"));
+    if (receipt?.semanticReview) parts.push(`## Semantic review\n\nJev: ${receipt.semanticReview.status}\n\n${receipt.semanticReview.detail}`);
+    if (receipt?.changes.length) parts.push("## Changed files\n\n" + receipt.changes.map(change => `- ${safeText(change.path)} · SHA-256 ${change.sha256}`).join("\n"));
+    if (receipt?.sources.length) parts.push("## Sources\n\n" + receipt.sources.filter(source => /^https?:\/\//i.test(source.url)).map(source => `- ${source.url}`).join("\n"));
+    parts.push("## Result\n\n" + listMessages(conversation.id).filter(message => message.run_id === run.id && message.role === "assistant" && message.content && message.state !== "rejected").map(message => message.content).join("\n\n"));
+    files.push({ path: mainPath, content: parts.join("\n\n") });
+  } else if (input.kind === "file") {
+    const root = run?.workspace || workspaceRoot();
+    if (input.root !== root) throw new Error("The working folder changed. Reopen the file before exporting.");
+    if (!input.file || isAbsolute(input.file) || /(^|[\\/])(\.env[^\\/]*|config\.env|credentials[^\\/]*|[^\\/]+\.(pem|key|p12|db|sqlite))$/i.test(input.file)) throw new Error("Choose a workspace document, image or code file.");
+    const path = resolveInside(input.file, root), stat = statSync(path), ext = extname(path).toLowerCase();
+    if (!stat.isFile() || stat.size > 20 * 1024 * 1024) throw new Error("Exports are limited to 20 MiB per file.");
+    const bytes = readFileSync(path), digest = createHash("sha256").update(bytes).digest("hex");
+    const image = [".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(ext), markdown = [".md", ".markdown"].includes(ext);
+    mainPath = note(image ? "Reports" : markdown ? "Markdowns" : "Code reviews", basename(path));
+    let body = header(image ? "image" : markdown ? "markdown" : "code-review", basename(path));
+    if (chatPath) body += link(mainPath, chatPath, "Source chat") + "\n\n";
+    body += `Source file: ${safeText(input.file)}\n\nSnapshot exported: ${created}\n\nSHA-256: ${digest}\n\n`;
+    if (image) {
+      const asset = `Assets/${slug(basename(path, ext))} ${suffix}${ext}`;
+      files.push({ path: asset, content: bytes }); body += "!" + link(mainPath, asset, "Exported image");
+    } else {
+      if (bytes.length > 2 * 1024 * 1024 || bytes.includes(0)) throw new Error("Text exports are limited to 2 MiB UTF-8 files.");
+      const content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      body += markdown ? content : "Current file snapshot for review; this export does not certify code correctness.\n\n" + fence(content, ext.slice(1).replace(/[^a-z0-9]/g, ""));
+    }
+    files.push({ path: mainPath, content: body });
+  } else if (input.kind !== "chat") throw new Error("Unknown export category.");
+  if (!mainPath) throw new Error("Choose a saved chat or file to export.");
+  if (files.reduce((total, file) => total + Buffer.byteLength(file.content), 0) > 32 * 1024 * 1024) throw new Error("This export exceeds 32 MiB. Export a smaller result.");
+  // Validate every destination before writing. Never replace an existing note.
+  for (const folder of OBSIDIAN_FOLDERS) { const path = resolveInside(folder, vault); mkdirSync(path, { recursive: true }); resolveInside(folder, vault); }
+  const completed: string[] = [];
+  try { for (const file of files) { const path = resolveInside(file.path, vault); writeFileSync(path, file.content, { flag: "wx" }); completed.push(path); } }
+  catch (error) { for (const path of completed) { try { unlinkSync(resolveInside(path, vault)); } catch { /* Keep the original error. */ } } throw error; }
+  return { path: mainPath, files: files.map(file => file.path), vault, bytes: files.reduce((total, file) => total + Buffer.byteLength(file.content), 0) };
+}

@@ -1,0 +1,34 @@
+"use client";
+import { useEffect, useState } from "react";
+
+export async function obsidianAction(body: Record<string, unknown>) {
+  const response = await fetch("/api/obsidian", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const data = await response.json(); if (!response.ok) throw new Error(data.error || "Obsidian export failed."); return data;
+}
+export function ExportObsidianButton({ kind, runId, conversationId, file, root, label = "Export to Obsidian", disabled = false }: { kind: "chat" | "report" | "file"; runId?: string; conversationId?: string; file?: string; root?: string; label?: string; disabled?: boolean }) {
+  const [busy, setBusy] = useState(false), [status, setStatus] = useState(""), [error, setError] = useState(false);
+  return <span className="sp-obsidian-export"><button type="button" disabled={busy || disabled} onClick={async () => {
+    setBusy(true); setStatus(""); setError(false);
+    try { const result = await obsidianAction({ action: "export", kind, runId, conversationId, file, root }); setStatus(`Saved: ${result.path}`); }
+    catch (error) { setError(true); setStatus((error as Error).message); } finally { setBusy(false); }
+  }}>{busy ? "Exporting…" : label}</button>{status && <small role={error ? "alert" : "status"} className={error ? "sp-modal-warn" : ""}>{status}</small>}</span>;
+}
+
+export default function ObsidianSettings() {
+  const [vault, setVault] = useState(""), [canBrowse, setCanBrowse] = useState(false), [status, setStatus] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => { const controller = new AbortController(); void fetch("/api/obsidian", { signal: controller.signal }).then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.error); setVault(data.vault); setCanBrowse(data.canBrowse); setLoaded(true); }).catch(error => { if (!controller.signal.aborted) setError(error.message); }); return () => controller.abort(); }, []);
+  async function act(action: "browse" | "save") {
+    setBusy(true); setError(""); setStatus("");
+    try { const result = await obsidianAction({ action, vault }); if (action === "browse") { if (result.folder) setVault(result.folder); } else { setVault(result.vault); setStatus(result.vault ? "Vault saved. Use Export to Obsidian in a chat, run details or the file panel." : "Export disabled."); } }
+    catch (error) { setError((error as Error).message); } finally { setBusy(false); }
+  }
+  return <fieldset className="sp-integration-settings" disabled={busy || !loaded}>
+    <p className="sp-modal-note">Save results as Markdown in your Obsidian vault. Exports are snapshots made when you click Export; existing notes are never overwritten.</p>
+    <label className="sp-agent-field"><span>Obsidian vault folder</span><input value={vault} onChange={event => setVault(event.target.value)} placeholder="Full path to your existing vault" /></label>
+    <div className="sp-integration-actions">{canBrowse && <button type="button" onClick={() => void act("browse")}>Browse vault</button>}<button type="button" onClick={() => void act("save")}>Save vault</button></div>
+    {error && <p className="sp-modal-warn" role="alert">{error}</p>}{status && <p role="status">{status}</p>}
+    <dl className="sp-obsidian-folders"><dt>Reports</dt><dd>Task results, checks, sources and links to the original conversation.</dd><dt>Markdowns</dt><dd>Exported Markdown documents with source metadata.</dd><dt>Code reviews</dt><dd>Current code snapshots, file hashes and source chat links.</dd><dt>Chats</dt><dd>Readable conversations without internal reasoning or raw tool payloads.</dd><dt>Assets</dt><dd>Images exported from the file panel, linked from their notes.</dd></dl>
+    <p className="sp-modal-note">A report or file export includes its source chat when available. File contents are copied as they are at export time. No Obsidian plugin or API key is needed.</p>
+  </fieldset>;
+}

@@ -1,0 +1,28 @@
+import type { Metadata } from "next";
+import "highlight.js/styles/github.css";
+import "./globals.css";
+import "./spark.css";
+import "./interface.css";
+import "./tasks.css";
+import { uiPreferences } from "@/lib/uiPreferences";
+import UiPreferencesProvider from "./UiPreferences";
+
+export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "RTX SPARK AI",
+  description: "A chat client for Ollama, local or in the cloud.",
+};
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  const preferences = uiPreferences();
+  return (
+    <html lang="en" data-theme={preferences.theme}>
+      <body><UiPreferencesProvider initial={preferences}>{children}</UiPreferencesProvider></body>
+    </html>
+  );
+}

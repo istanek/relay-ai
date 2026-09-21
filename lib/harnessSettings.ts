@@ -1,0 +1,22 @@
+import { getSetting, setSetting } from "./db";
+import { boundedNumber } from "./limits";
+import type { HarnessSettings } from "./types";
+import { RECOMMENDED_OUTPUT_TOKENS } from "./outputBudget";
+
+export function harnessSettings(): HarnessSettings {
+  let saved: Partial<HarnessSettings> = {};
+  try { saved = JSON.parse(getSetting("harness.settings") || "{}"); } catch { /* Use configured defaults. */ }
+  return {
+    maxRounds: boundedNumber(saved.maxRounds ?? process.env.LLM_MAX_ROUNDS, 20, 1, 100),
+    maxRunSeconds: boundedNumber(saved.maxRunSeconds ?? process.env.AGENT_MAX_RUN_SECONDS, 900, 10, 7200),
+    contextTokens: boundedNumber(saved.contextTokens ?? process.env.LLM_CONTEXT_TOKENS, 32768, 4096, 1000000),
+    maxOutputTokens: boundedNumber(saved.maxOutputTokens ?? process.env.LLM_MAX_TOKENS, RECOMMENDED_OUTPUT_TOKENS, 128, 65536),
+    reducerEndpoint: String(saved.reducerEndpoint ?? process.env.REDUCER_ENDPOINT ?? ""),
+    reducerModel: String(saved.reducerModel ?? process.env.REDUCER_MODEL ?? ""),
+    typeSafeEnabled: saved.typeSafeEnabled ?? process.env.TYPESAFE_ENABLED === "true",
+    typeSafeModel: String(saved.typeSafeModel ?? process.env.TYPESAFE_MODEL ?? "jev-latest"),
+    approvalMode: saved.approvalMode === "ask" ? "ask" : "auto",
+  };
+}
+
+export function saveHarnessSettings(settings: HarnessSettings) { setSetting("harness.settings", JSON.stringify(settings)); }

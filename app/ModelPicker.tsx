@@ -1,0 +1,81 @@
+"use client";
+import { useEffect, useId, useRef, useState } from "react";
+import type { EndpointModels } from "@/lib/types";
+import { modelDisplayName, sameModel, type ModelReference } from "@/lib/uiPreferenceTypes";
+import { useUiPreferences } from "./UiPreferences";
+
+export default function ModelPicker({ endpoints, choice, disabled, onChange, onRefresh, onManage }: {
+  endpoints: EndpointModels[] | null; choice: ModelReference | null; disabled: boolean;
+  onChange: (choice: ModelReference) => void; onRefresh: () => void; onManage: () => void;
+}) {
+  const [open, setOpen] = useState(false), [query, setQuery] = useState("");
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const { preferences, saving, error, update } = useUiPreferences();
+  const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), search = useRef<HTMLInputElement>(null);
+  const id = useId(), endpoint = endpoints?.find(item => item.id === choice?.endpoint);
+  const available = Boolean(choice && endpoint?.models.includes(choice.model)), filter = query.toLowerCase().trim();
+  const matches = (model: ModelReference) => `${model.model} ${endpoints?.find(item => item.id === model.endpoint)?.label || model.endpoint}`.toLowerCase().includes(filter);
+  const pinned = preferences.pinnedModels.filter(matches);
+  const groups = (endpoints ?? []).map(item => ({ ...item, total: item.models.length,
+    models: item.models.filter(model => matches({ endpoint: item.id, model })) }))
+    .filter(item => item.models.length || (!filter && !item.total))
+    .sort((a, b) => Number(!a.total) - Number(!b.total));
+  const close = (focus = false) => { setOpen(false); if (focus) trigger.current?.focus(); };
+  useEffect(() => {
+    if (!open) return;
+    search.current?.focus();
+    const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open]);
+  useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
+  const move = (event: React.KeyboardEvent, fromSearch = false) => {
+    if (event.key === "Escape") { event.preventDefault(); close(true); return; }
+    const options = [...(root.current?.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)') ?? [])];
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) || !options.length || (fromSearch && ["Home", "End"].includes(event.key))) return;
+    event.preventDefault();
+    const index = options.indexOf(document.activeElement as HTMLButtonElement);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? options.length - 1 : event.key === "ArrowDown" ? (index + 1) % options.length : (index <= 0 ? options.length : index) - 1;
+    options[next]?.focus();
+  };
+  const row = (model: ModelReference, isPinnedGroup = false) => {
+    const connection = endpoints?.find(item => item.id === model.endpoint), online = Boolean(connection?.models.includes(model.model));
+    const selected = Boolean(choice && sameModel(choice, model)), isPinned = preferences.pinnedModels.some(item => sameModel(item, model));
+    return <div className="sp-model-row" key={JSON.stringify(model)}>
+      <button type="button" role="option" aria-label={model.model} aria-selected={selected} disabled={!online} title={`${model.model}\n${connection?.label || model.endpoint}${online ? "" : " · unavailable"}`} className="sp-model-option" onClick={() => { onChange(model); close(true); }}>
+        <span><strong>{modelDisplayName(model.model)}</strong>{isPinnedGroup && <small>{connection?.label || model.endpoint}{online ? "" : " · unavailable"}</small>}</span>
+        <span className="sp-model-check" aria-hidden="true">{selected ? "✓" : ""}</span>
+      </button>
+      <button type="button" className="sp-model-pin" aria-label={`${isPinned ? "Unpin" : "Pin"} ${model.model} on ${connection?.label || model.endpoint}`} title={isPinned ? "Unpin model" : "Pin model"} aria-pressed={isPinned} disabled={saving || (!isPinned && preferences.pinnedModels.length >= 100)} onClick={() => void update({ pinnedModels: isPinned ? preferences.pinnedModels.filter(item => !sameModel(item, model)) : [...preferences.pinnedModels, model] })}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.3.9-4.6 4.5 1.1 6.3L12 17.4l-5.6 3 1.1-6.3L3 9.6l6.2-.9Z" /></svg>
+      </button>
+    </div>;
+  };
+  return <div className="sp-model-control" ref={root} onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) close(); }}>
+    <button type="button" ref={trigger} className="sp-model-trigger" aria-label="Model" aria-haspopup="dialog" aria-expanded={open} aria-controls={id} disabled={disabled}
+      title={choice ? `${choice.model} · ${endpoint?.label || choice.endpoint}` : "Choose a model"} onClick={() => { setQuery(""); setExpanded({}); setOpen(value => !value); }}>
+      <span className="sp-model-mark" aria-hidden="true">◈</span><span className="sp-model-current"><strong>{choice ? modelDisplayName(choice.model) : endpoints ? "Choose a model" : "Finding models…"}</strong>
+        <small>{choice ? `${endpoint?.label || choice.endpoint}${available ? "" : " · unavailable"}` : "Local and cloud models"}</small></span><span aria-hidden="true">⌄</span>
+    </button>
+    {open && <div id={id} className="sp-model-menu" role="dialog" aria-label="Choose model">
+      <div className="sp-model-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6" /><path d="m15 15 5 5" /></svg><input ref={search} aria-label="Search models" placeholder="Search models or connections…" value={query} onChange={event => { setQuery(event.target.value); setExpanded({}); }} onKeyDown={event => move(event, true)} /></div>
+      {error && <p className="sp-preference-error" role="alert">{error}</p>}
+      <div className="sp-model-options" onKeyDown={event => move(event)}>
+        {pinned.length > 0 && <section className="sp-pinned-models" aria-label="Pinned models"><h3>Pinned</h3><div role="listbox" aria-label="Pinned models">{pinned.map(model => row(model, true))}</div></section>}
+        {groups.length > 0 && <h3 className="sp-picker-section">Connections</h3>}
+        {groups.map(group => {
+          const isExpanded = Boolean(group.models.length && (expanded[group.id] ?? Boolean(filter)));
+          const listId = `${id}-${group.id}`;
+          return <div role="group" aria-label={group.label} key={group.id} className={`sp-model-group${group.total ? "" : " is-offline"}`}>
+            <button type="button" className="sp-model-group-title" aria-expanded={isExpanded} aria-controls={listId} aria-label={`${isExpanded ? "Collapse" : "Expand"} ${group.label}`} disabled={!group.models.length} onClick={() => setExpanded(current => ({ ...current, [group.id]: !isExpanded }))}>
+              <span className="sp-model-chevron" aria-hidden="true">›</span><span className="sp-model-server">{group.label}</span><small>{group.total ? `${filter ? `${group.models.length} of ${group.total}` : group.total} models` : group.error ? "Offline" : "No models"}</small>
+            </button>
+            <div id={listId} role="listbox" aria-label={`${group.label} models`} hidden={!isExpanded}>{isExpanded && group.models.map(model => row({ endpoint: group.id, model }))}</div>
+          </div>;
+        })}
+        {!groups.length && !pinned.length && <p className="sp-model-empty">{filter ? "No matching models." : "No models available. Add a connection in Settings."}</p>}
+      </div>
+      <footer><span>{(endpoints ?? []).reduce((sum, item) => sum + item.models.length, 0)} models · {(endpoints ?? []).filter(item => item.models.length).length} connections</span><button type="button" onClick={onRefresh}>Refresh</button><button type="button" onClick={() => { close(); onManage(); }}>Manage connections</button></footer>
+    </div>}
+  </div>;
+}

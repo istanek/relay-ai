@@ -1,0 +1,29 @@
+import { cancelDownload, hubManifest, librarySettings, listDownloads, saveLibrarySettings, searchHubModels, startModelDownload } from "@/lib/modelLibrary";
+import { changeLocalModel, importLocalModel, listLocalModels } from "@/lib/localModels";
+import { deleteOfflineModel } from "@/lib/offlineModels";
+import { sameOriginJson } from "@/lib/http";
+import { cancelRuntimeSetup, startRuntimeSetup } from "@/lib/nativeRuntime";
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export async function GET(request: Request) {
+  try {
+    const q = new URL(request.url).searchParams;
+    if (q.has("repo")) return Response.json(await hubManifest(q.get("repo")!, "main", request.signal));
+    if (q.has("search")) return Response.json({ models: await searchHubModels(q.get("search")!, q.get("format") === "safetensors" ? "safetensors" : "gguf", q.get("author") || "", request.signal) });
+    return Response.json({ settings: librarySettings(), downloads: listDownloads(), externalModels: listLocalModels().filter(model => !model.file.startsWith(librarySettings().directory)) }, { headers: { "cache-control": "no-store" } });
+  } catch (error) { return Response.json({ error: (error as Error).message }, { status: 400 }); }
+}
+export async function POST(request: Request) {
+  if (!sameOriginJson(request)) return Response.json({ error: "Expected same-origin JSON." }, { status: 403 });
+  try {
+    const body = await request.json();
+    if (body.action === "delete-model") return Response.json(await changeLocalModel(() => deleteOfflineModel(String(body.file || ""))));
+    if (body.action === "install-runtime") return Response.json({ native: startRuntimeSetup() });
+    if (body.action === "cancel-runtime") return Response.json({ native: cancelRuntimeSetup() });
+    if (body.action === "settings") return Response.json({ settings: saveLibrarySettings(body) });
+    if (body.action === "download") return Response.json({ job: await startModelDownload(String(body.repo || ""), String(body.revision || ""), body.format, body.file, { runtime: String(body.runtime || "llama"), autoSetup: body.autoSetup !== false }) });
+    if (body.action === "cancel") return Response.json(cancelDownload(String(body.id || "")));
+    if (body.action === "import") return Response.json({ job: await importLocalModel(String(body.file || "")) });
+    throw new Error("Unknown model library action.");
+  } catch (error) { return Response.json({ error: (error as Error).message }, { status: 400 }); }
+}

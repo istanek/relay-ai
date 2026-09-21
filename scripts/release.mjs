@@ -1,0 +1,158 @@
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build, Platform, Arch } from "electron-builder";
+import { auditRelease, secretNeedles } from "./release-audit.mjs";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8"));
+const work = join(root, ".release"), output = join(root, "dist");
+const platform = process.argv.includes("--mac") ? "darwin" : "win32";
+const requested = process.argv.find(arg => arg.startsWith("--arch="))?.slice(7) || process.env.BUILD_ARCH;
+const arches = requested ? requested.split(",") : ["x64", "arm64"];
+if (arches.some(arch => !["x64", "arm64"].includes(arch))) throw new Error("Architectures must be x64 and/or arm64.");
+if (platform === "darwin" && process.platform !== "darwin") throw new Error("Build macOS installers on a Mac or macOS GitLab runner: npm ci && npm run dist:mac. Windows installers can be built on this host.");
+mkdirSync(work, { recursive: true }); mkdirSync(output, { recursive: true });
+process.env.ELECTRON_BUILDER_CACHE ??= join(work, "builder-cache");
+process.env.ELECTRON_CACHE ??= join(work, "electron-cache");
+
+function run(executable, args, options = {}) {
+  return new Promise((accept, reject) => {
+    const child = spawn(executable, args, { cwd: root, windowsHide: true, stdio: "inherit", ...options });
+    child.once("error", reject); child.once("exit", code => code === 0 ? accept() : reject(new Error(`${executable} failed (${code}).`)));
+  });
+}
+function removeStage(path) {
+  const target = resolve(path), parent = realpathSync(work);
+  if (!target.startsWith(parent + sep) || target === parent) throw new Error("Release cleanup escaped its staging folder.");
+  if (existsSync(target) && !realpathSync(target).startsWith(parent + sep)) throw new Error("Release staging folder was redirected.");
+  rmSync(target, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+}
+
+async function nativePackage(name, destination) {
+  const info = lock.packages[`node_modules/${name}`];
+  if (!info?.resolved?.startsWith("https://registry.npmjs.org/") || !info.integrity?.startsWith("sha512-")) throw new Error(`No locked registry integrity for ${name}`);
+  const archive = join(work, `${name.replaceAll("/", "-").replaceAll("@", "")}-${info.version}.tgz`);
+  let bytes = existsSync(archive) ? readFileSync(archive) : null;
+  const valid = value => value && createHash("sha512").update(value).digest("base64") === info.integrity.slice(7);
+  if (!valid(bytes)) {
+    console.log(`Fetching locked native dependency ${name}@${info.version}`);
+    const response = await fetch(info.resolved, { signal: AbortSignal.timeout(120000) });
+    if (!response.ok) throw new Error(`Native dependency download failed (${response.status}) for ${name}`);
+    bytes = Buffer.from(await response.arrayBuffer());
+    if (!valid(bytes)) throw new Error(`Integrity mismatch for ${name}`);
+    writeFileSync(archive, bytes);
+  }
+  mkdirSync(destination, { recursive: true });
+  await run("tar", ["-xzf", archive, "-C", destination, "--strip-components", "1"]);
+}
+
+if (!process.argv.includes("--skip-build")) {
+  const env = { ...process.env, SPARK_BUILD_DIR: ".next-release" };
+  await run(process.execPath, [join(root, "node_modules/next/dist/bin/next"), "build"], { env });
+  await run(process.execPath, [join(root, "scripts/bundle.mjs")], { env });
+}
+const source = join(root, ".next-release", "standalone");
+if (!existsSync(join(source, "server.js"))) throw new Error("Missing isolated release build. Run without --skip-build first.");
+const secrets = secretNeedles(root);
+for (const arch of arches) {
+  const stage = join(work, `app-${platform}-${arch}`);
+  const server = join(stage, ".next", "standalone");
+  if (!process.argv.includes("--reuse-stage")) {
+  removeStage(stage); mkdirSync(stage, { recursive: true });
+  mkdirSync(server, { recursive: true });
+  // Only runtime entry points and runtime dependencies. Never recursively ship
+  // everything copied by Next's filesystem tracer.
+  for (const name of ["server.js", "package.json", ".next-release", "node_modules", "public"]) {
+    if (!existsSync(join(source, name))) continue;
+    cpSync(join(source, name), join(server, name), { recursive: true, dereference: true, filter: path => {
+      if (lstatSync(path).isSymbolicLink() && !realpathSync(path).startsWith(realpathSync(join(root, "node_modules")) + sep)) throw new Error("Unexpected dependency link outside node_modules.");
+      return !/(?:^|[\\/])(?:cache|\.env(?:\.[^\\/]*)?|config\.env)(?:[\\/]|$)/i.test(path);
+    } });
+  }
+  cpSync(join(root, "electron"), join(stage, "electron"), { recursive: true });
+  mkdirSync(join(stage, "build"));
+  cpSync(join(root, "build/icon.ico"), join(stage, "build/icon.ico"));
+  cpSync(join(root, "build/icon.png"), join(stage, "build/icon.png"));
+  writeFileSync(join(stage, "package.json"), JSON.stringify({ name: manifest.name, version: manifest.version, private: true, type: "module", main: "electron/main.js", description: manifest.description, author: manifest.author, license: manifest.license }, null, 2) + "\n");
+  const modules = join(server, "node_modules");
+  const serverManifest = JSON.parse(readFileSync(join(server, "package.json"), "utf8"));
+  serverManifest.version = manifest.version;
+  writeFileSync(join(server, "package.json"), JSON.stringify(serverManifest, null, 2) + "\n");
+  // Next's traced subsets can omit dynamically loaded files, including
+  // transitive PDF/DOCX dependencies. Copy the complete production dependency
+  // closure; preserve npm's nested version layout and omit development assets.
+  const copied = new Set();
+  const copyRuntime = (name, from = root) => {
+    let cursor = from, sourcePackage;
+    while (true) {
+      const candidate = join(cursor, "node_modules", name);
+      if (existsSync(join(candidate, "package.json"))) { sourcePackage = candidate; break; }
+      const parent = dirname(cursor); if (parent === cursor) throw new Error(`Missing installed runtime dependency: ${name}`); cursor = parent;
+    }
+    if (copied.has(sourcePackage)) return;
+    if (!realpathSync(sourcePackage).startsWith(realpathSync(join(root, "node_modules")) + sep)) throw new Error("A runtime dependency is outside this checkout's node_modules.");
+    copied.add(sourcePackage);
+    const info = JSON.parse(readFileSync(join(sourcePackage, "package.json"), "utf8"));
+    cpSync(sourcePackage, join(modules, relative(join(root, "node_modules"), sourcePackage)), { recursive: true, dereference: true, filter: path => {
+      const name = relative(sourcePackage, path).replaceAll("\\", "/");
+      return !/^(?:node_modules|test|tests|test-data|__tests__|examples|fixtures|docs)(?:\/|$)/.test(name)
+        && !/^dist\/docs(?:\/|$)/.test(name) && !/^(?:AGENTS|CLAUDE)\.md$/i.test(basename(path)) && !path.endsWith(".map");
+    } });
+    for (const dependency of Object.keys(info.dependencies || {})) if (!info.optionalDependencies?.[dependency]) copyRuntime(dependency, sourcePackage);
+  };
+  for (const name of Object.keys(manifest.dependencies)) copyRuntime(name);
+  console.log(`Staged ${copied.size} complete runtime packages for ${arch}.`);
+  for (const scope of ["@napi-rs", "@img"]) {
+    if (!existsSync(join(modules, scope))) continue;
+    for (const name of readdirSync(join(modules, scope))) if (/^(?:canvas-|sharp-)/.test(name)) removeStage(join(modules, scope, name));
+  }
+  const packages = platform === "win32"
+    ? [`@napi-rs/canvas-win32-${arch}-msvc`, `@img/sharp-win32-${arch}`]
+    : [`@napi-rs/canvas-darwin-${arch}`, `@img/sharp-darwin-${arch}`, `@img/sharp-libvips-darwin-${arch}`];
+  for (const name of packages) await nativePackage(name, join(modules, name));
+  }
+  if (JSON.parse(readFileSync(join(stage, "package.json"), "utf8")).version !== manifest.version) throw new Error("The staged app version does not match this release.");
+  const files = auditRelease(stage, secrets);
+  writeFileSync(join(output, `manifest-${platform}-${arch}.json`), JSON.stringify({ version: manifest.version, platform, arch, files }, null, 2));
+  console.log(`Audited ${files.length} files for ${platform} ${arch}.`);
+  let packagedFiles;
+  const config = {
+    appId: "com.istanek.rtx-spark-ai", productName: "RTX SPARK AI", extends: null,
+    electronVersion: lock.packages["node_modules/electron"].version,
+    directories: { app: stage, output, buildResources: join(root, "build") },
+    files: ["electron/**", "build/**", "package.json", "!node_modules/**"],
+    asar: false, npmRebuild: false, nodeGypRebuild: false,
+    win: { icon: join(root, "build/icon.ico"), signExecutable: false, artifactName: "RTX-Spark-AI-${version}-windows-${arch}-setup.${ext}" },
+    nsis: { oneClick: false, perMachine: false, allowElevation: false, allowToChangeInstallationDirectory: true, createDesktopShortcut: true, deleteAppDataOnUninstall: false, runAfterFinish: false },
+    mac: { icon: join(root, "build/icon.png"), category: "public.app-category.productivity", identity: "-", hardenedRuntime: false, notarize: false, artifactName: "RTX-Spark-AI-${version}-macos-${arch}.${ext}" },
+    publish: null,
+    afterPack: async context => {
+      const appFolder = platform === "win32" ? join(context.appOutDir, "resources/app") : join(context.appOutDir, "RTX SPARK AI.app/Contents/Resources/app");
+      // Electron-builder's file filters strip nested node_modules. Preserve
+      // the exact audited Next runtime before the installer/signing steps.
+      cpSync(server, join(appFolder, ".next/standalone"), { recursive: true, dereference: true });
+      packagedFiles = auditRelease(appFolder, secrets);
+      const expected = new Map(files.map(file => [file.path, file.sha256]));
+      for (const file of packagedFiles) {
+        if (!expected.has(file.path)) throw new Error(`Unexpected packaged runtime file: ${file.path}`);
+        if (file.path !== "package.json" && expected.get(file.path) !== file.sha256) throw new Error(`Packaged runtime changed: ${file.path}`);
+        expected.delete(file.path);
+      }
+      if (expected.size) throw new Error(`Packaged runtime is missing ${[...expected.keys()].slice(0, 3).join(", ")}`);
+    },
+  };
+  const target = platform === "win32" ? Platform.WINDOWS : Platform.MAC;
+  await build({ projectDir: root, config, targets: target.createTarget(process.argv.includes("--dir") ? ["dir"] : platform === "win32" ? ["nsis"] : ["dmg", "zip"], arch === "arm64" ? Arch.arm64 : Arch.x64), publish: "never" });
+  // afterPack verified the exact payload before archiving. Windows packaging
+  // leaves it unchanged; macOS signing can change embedded native binaries.
+  if (!packagedFiles) throw new Error("The packaged payload was not audited.");
+  if (platform === "darwin") packagedFiles = auditRelease(join(output, arch === "arm64" ? "mac-arm64" : "mac", "RTX SPARK AI.app/Contents/Resources/app"), secrets);
+  writeFileSync(join(output, `manifest-${platform}-${arch}.json`), JSON.stringify({ version: manifest.version, platform, arch, files: packagedFiles }, null, 2));
+}
+const artifacts = readdirSync(output).filter(name => name.startsWith(`RTX-Spark-AI-${manifest.version}-`) && /\.(?:exe|dmg|zip)$/.test(name));
+writeFileSync(join(output, "SHA256SUMS.txt"), artifacts.map(name => `${createHash("sha256").update(readFileSync(join(output, name))).digest("hex")}  ${name}`).join("\n") + "\n");
+console.log(`Release artifacts and SHA256SUMS.txt are in ${output}`);

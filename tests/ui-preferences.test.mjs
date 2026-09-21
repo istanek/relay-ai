@@ -1,0 +1,82 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { closeDb } from "../lib/db.ts";
+import { uiPreferences, saveUiPreferences } from "../lib/uiPreferences.ts";
+import { PATCH } from "../app/api/ui-preferences/route.ts";
+import { runNotice, reviewSummary } from "../lib/reviewPresentation.ts";
+import { tempWorkspace, useProvider } from "./helpers.mjs";
+const original = { ...process.env }; let temp;
+afterEach(() => {
+  closeDb(); temp?.cleanup(); temp = undefined;
+  for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
+  Object.assign(process.env, original);
+});
+function setup() { temp = tempWorkspace(); useProvider("http://127.0.0.1:1/v1", { SPARK_CHAT_DB: join(temp.path, "preferences.db") }); }
+test("theme, pins and sidebar width survive database reopen and independent preference changes", () => {
+  setup(); assert.deepEqual(uiPreferences(), { theme: "light", pinnedModels: [], sidebarWidth: 224 });
+  const pins = [{ endpoint: "one", model: "same" }, { endpoint: "two", model: "same" }];
+  saveUiPreferences({ pinnedModels: [...pins, pins[0]] }); saveUiPreferences({ theme: "dark" }); saveUiPreferences({ sidebarWidth: 360 }); closeDb();
+  assert.deepEqual(uiPreferences(), { theme: "dark", pinnedModels: pins, sidebarWidth: 360 });
+  saveUiPreferences({ pinnedModels: [pins[1]] }); assert.equal(uiPreferences().theme, "dark");
+  saveUiPreferences({ theme: "system" }); assert.deepEqual(uiPreferences().pinnedModels, [pins[1]]);
+});
+test("invalid UI preferences are rejected atomically without losing saved pins", () => {
+  setup(); saveUiPreferences({ pinnedModels: [{ endpoint: "offline", model: "keep-me" }] });
+  const before = uiPreferences();
+  for (const patch of [{ theme: "blue" }, { theme: ["dark"] }, { theme: "dark", pinnedModels: [{ model: "no endpoint" }] }, { pinnedModels: Array(101).fill({ endpoint: "one", model: "test" }) }, { theme: "dark", sidebarWidth: 0 }, { sidebarWidth: 561 }, { sidebarWidth: 240.5 }, { sidebarWidth: "240" }, { secret: "not-a-setting" }]) assert.throws(() => saveUiPreferences(patch));
+  assert.deepEqual(uiPreferences(), before);
+});
+test("appearance API accepts same-origin changes and rejects cross-origin writes", async () => {
+  setup();
+  const request = (origin, body) => new Request("http://localhost:3211/api/ui-preferences", { method: "PATCH", headers: { host: "127.0.0.1:3211", origin, "content-type": "application/json" }, body: JSON.stringify(body) });
+  assert.equal((await PATCH(request("http://127.0.0.1:3211", { theme: "dark" }))).status, 200);
+  assert.equal((await PATCH(request("https://other.example", { theme: "light" }))).status, 403);
+  assert.equal((await PATCH(request("http://127.0.0.1:3211", { theme: false }))).status, 400);
+  assert.equal(uiPreferences().theme, "dark");
+});
+test("answer notices separate execution failures, inconclusive review and stopped work", () => {
+  const run = { status: "needs_review", error: "Jev uncertain", receipt: JSON.stringify({ semanticReview: { status: "uncertain", coverage: "complete" } }) };
+  assert.equal(runNotice(run), null);
+  assert.equal(reviewSummary(JSON.parse(run.receipt).semanticReview).label, "Jev: inconclusive");
+  assert.equal(runNotice({ ...run, status: "failed" }).tone, "error");
+  assert.equal(runNotice({ ...run, receipt: JSON.stringify({ verification: { passed: false } }) }).title, "Checks failed");
+  assert.equal(runNotice({ ...run, status: "stopped" }).tone, "neutral");
+  assert.equal(runNotice({ ...run, status: "completed", error: "" }), null);
+  assert.equal(runNotice(undefined, "Network unavailable").title, "Task failed");
+  const partial = { status: "uncertain", coverage: "excerpted", probabilities: { addresses_request: .98, unsupported_completion: .02 } };
+  assert.equal(runNotice({ ...run, receipt: JSON.stringify({ semanticReview: partial }) }), null);
+  assert.equal(run.status, "needs_review", "presentation does not change the stored status");
+});
+
+test("Jev abstentions remain visible without yellow alarms; concrete concerns and failed checks stay prominent", () => {
+  const review = { status: "uncertain", coverage: "complete", detail: "Inconclusive", probabilities: { addresses_request: .86, unsupported_completion: .39 } };
+  const run = { status: "needs_review", error: review.detail, receipt: JSON.stringify({ semanticReview: review }) };
+  assert.equal(runNotice(run, review.detail), null);
+  assert.equal(reviewSummary(review).label, "Jev: inconclusive");
+  assert.match(reviewSummary(review).detail, /Possible unsupported completion claim/);
+  assert.match(reviewSummary(review).detail, /not a confirmed error or a verification pass/);
+  assert.equal(reviewSummary({ ...review, status: "supported" }).label, "Jev: checks supported");
+  const unavailable = { ...review, status: "unavailable", detail: "HTTP 401", probabilities: {} };
+  assert.equal(reviewSummary(unavailable).label, "Jev: unavailable");
+  assert.equal(runNotice({ ...run, receipt: JSON.stringify({ semanticReview: unavailable }) }), null);
+  const concern = { ...review, status: "concern", detail: "Jev flagged a completion claim without supporting evidence." };
+  assert.equal(runNotice({ ...run, receipt: JSON.stringify({ semanticReview: concern }) }).message, concern.detail);
+  for (const semanticReview of [review, unavailable, concern]) {
+    assert.equal(runNotice({ ...run, receipt: JSON.stringify({ semanticReview, verification: { passed: false } }) }).title, "Checks failed");
+    assert.equal(runNotice({ ...run, receipt: JSON.stringify({ semanticReview }) }, "Network error").title, "Task failed");
+  }
+  assert.equal(runNotice({ ...run, receipt: "not json" }).title, "Review needed");
+  assert.equal(reviewSummary(null), null);
+});
+
+test("limit notices distinguish output tokens from time, tool rounds and repeated actions", () => {
+  const notice = error => runNotice({ status: "budget_exhausted", error });
+  assert.equal(notice("The response reached its output token limit. Continue to finish it.").title, "Response limit reached");
+  assert.match(notice("The model reached its per-response output token limit (1,200 tokens).").message, /Generation per response/);
+  assert.doesNotMatch(notice("The response reached its output token limit.").message, /more time/);
+  assert.equal(notice("Run reached its 900s time limit.").title, "Time limit reached");
+  assert.equal(notice("Reached the limit of 12 tool rounds.").title, "Step limit reached");
+  assert.equal(notice("Stopped a repeated tool-call loop with no progress.").title, "Repeated actions stopped");
+  assert.match(notice("").message, /details/);
+});

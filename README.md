@@ -1,0 +1,95 @@
+# RTX Spark AI / sparkAI
+
+A personal agent desktop workspace for programming, research, documents and local files.
+The app combines chat, tool execution, saved history and memory, skills/MCP connections,
+scheduled tasks, and parallel read-only research/review workers. Jev review is optional;
+its judgments are evidence, not authorization or a guarantee of correctness.
+
+## Test the desktop app
+
+See [the tester guide](docs/TESTING.md). Windows installers include the app and its
+runtime; Node.js is not required to launch it. Choose x64 for Intel/AMD PCs or ARM64
+for Windows on ARM. macOS builds target Apple Silicon and Intel separately and must
+be produced on a Mac or a macOS CI runner.
+
+Version **1.0.0**: [release notes](docs/RELEASE-1.0.0.md) and
+[GitLab downloads](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.0.0).
+
+Open **Settings → Connections** to configure your own model service and credentials.
+Choose a working folder at the bottom of the sidebar. New installations use
+`Spark Workspace` in the current user's home directory. No developer credentials,
+chat history, personal memory, models or external skills are distributed.
+
+Model providers and optional integrations require their own access. Local model
+setup is available for Windows x64/ARM64; other systems can use an existing local
+or remote inference server. Managed Node/Python development runtimes currently
+target Windows; on macOS install the needed development tools separately.
+
+## Develop
+
+Use Node.js 22.13+ (Node 24 LTS recommended) and npm:
+
+```sh
+npm ci
+npm run dev -- --port 3210
+```
+
+Configuration is optional through the app's Settings, or copy `.env.example` to
+`.env.local` for local development. Never commit credentials or user databases.
+
+```sh
+npm test
+npm run typecheck
+npm run build
+npx electron .
+```
+
+Tests use isolated storage and mock providers; they do not establish the quality of
+a particular external model. Optional Electron UI checks use Playwright; set
+`SPARK_PLAYWRIGHT_MODULE` to its `index.mjs`, then run a script such as
+`node scripts/ui-autonomy.mjs`.
+
+## Build installers
+
+```sh
+# On Windows: separate x64 and ARM64 installers
+npm run dist
+
+# On macOS: separate Apple Silicon and Intel DMG/ZIP packages
+npm run dist:mac
+
+# Build only one architecture
+npm run dist -- --arch=x64
+npm run dist:mac -- --arch=arm64
+```
+
+The release process builds into `.next-release`, stages an explicit set of runtime
+files, installs the target architecture's locked native dependencies with integrity
+verification, checks for private data/known build credentials, then writes artifacts,
+file manifests and `SHA256SUMS.txt` to `dist/`. It leaves the normal `.next` app build
+and user profiles intact. `--skip-build` reuses a release build and is intended only
+for retrying packaging without source changes.
+
+Windows test packages are unsigned; Mac previews use ad-hoc signing without Apple
+notarization. Trusted publisher signing/notarization for wider deployment
+requires the relevant publisher credentials and a macOS build host for Apple.
+The supplied GitLab pipeline has manual Windows/macOS packaging jobs; configure
+runner tags and prerequisites before using them. See [release notes](docs/RELEASING.md).
+
+On your Mac, clone/download this repository, install Node.js 24 LTS if needed,
+then run `bash scripts/build-macos.command` from the repository folder. It installs
+dependencies, runs checks, builds both Mac variants and opens the output folder.
+
+## Scope
+
+- Scheduled tasks require the app/server running and an awake computer.
+- Workers share the selected model/workspace, can only read/search, and return
+  findings to the main agent, which performs authorized changes.
+- File tools enforce workspace paths. Shell commands run as the current user;
+  they are not an OS sandbox. Choose the approval mode appropriate to the task.
+- Provider usage, including workers, can incur charges. No paid service access,
+  downloaded models, external browser CLI or third-party skill is bundled.
+
+See [autonomy behavior and limits](docs/AUTONOMY.md) and
+[research provenance](docs/RESEARCH-NOTES.md). This repository is currently
+`UNLICENSED`; no public redistribution license is granted.

@@ -1,0 +1,332 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from "node:fs";
+import { createServer } from "node:net";
+import { join, dirname } from "node:path";
+import { pathToFileURL, fileURLToPath } from "node:url";
+import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
+const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
+const errors = [], usedPorts = new Set();
+let app, server, page, url;
+
+let releaseImage; const imageGate = new Promise(resolve => { releaseImage = resolve; });
+let releaseCode; const codeGate = new Promise(resolve => { releaseCode = resolve; });
+const markdown = "# Project notes\n\nA **rendered** Markdown artifact.\n\n| Item | Status |\n| --- | --- |\n| Preview | Ready |\n\n<img src=x onerror=\"window.previewExecuted=true\">\n\n```js\nconst n = 42;\n```\n";
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aMioAAAAASUVORK5CYII=", "base64");
+const provider = await fakeProvider(async (body, response, _count, request) => {
+  if (request.method === "GET") return response.end(JSON.stringify({ data: [{ id: "test-model" }] }));
+  if (request.url.endsWith("/images/generations")) { await imageGate; return response.end(JSON.stringify({ data: [{ b64_json: png.toString("base64") }] })); }
+  if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Artifacts" }, finish_reason: "stop" }] }));
+  const result = body.messages.filter(message => message.role === "tool").map(message => ({ name: message.name, data: JSON.parse(message.content) }));
+  if (!result.some(item => item.data.path === "notes.md")) {
+    const args = JSON.stringify({ path: "notes.md", content: markdown }), cut = args.indexOf("\\n");
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Creating notes.md.", tool_calls: [{ index: 0, id: "write_notes", type: "function", function: { name: "write_file", arguments: args.slice(0, cut) } }] } }] })}\n\n`);
+    await codeGate;
+    response.end(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: args.slice(cut) } }] }, finish_reason: "tool_calls" }] })}\n\ndata: [DONE]\n\n`); return;
+  }
+  if (!result.some(item => item.data.path === "index.html")) return reply(response, { calls: [{ name: "write_file", args: { path: "index.html", content: "<!doctype html><h1>Preview test</h1>" } }] });
+  if (!result.some(item => item.name === "generate_image")) return reply(response, { calls: [{ name: "generate_image", args: { prompt: "A sunset" } }] });
+  return reply(response, { content: "Created **notes.md**, **index.html** and a generated image in your workspace." });
+}, { metadata: true });
+const env = { ...process.env, NODE_ENV: "production", HOSTNAME: "127.0.0.1",
+  SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"),
+  SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path, LLAMA_MODEL_DIRS: join(temp.path, "external"),
+  LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_TYPE: "openai", LLM_TEST_LABEL: "NVIDIA test",
+  LLM_TEST_MODEL: "", LLM_MODEL: "test-model", OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false",
+  REDUCER_ENDPOINT: "", REDUCER_MODEL: "", X_SEARCH_ENDPOINT: "", IMAGE_GENERATOR_ENDPOINT: "", LLM_MAX_ROUNDS: "12", LLM_CONTEXT_TOKENS: "32768" };
+for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD/i.test(key)) delete env[key];
+
+async function start() {
+  let port;
+  do {
+    const probe = createServer(); await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve));
+    port = probe.address().port; await new Promise(resolve => probe.close(resolve));
+  } while (usedPorts.has(port));
+  usedPorts.add(port); url = `http://127.0.0.1:${port}`;
+  let log = "", ready = false;
+  server = spawn(process.execPath, [join(root, process.env.SPARK_BUILD_DIR || ".next", "standalone/server.js")], {
+    cwd: root, env: { ...env, PORT: String(port) }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"]
+  });
+  server.stdout.on("data", chunk => log += chunk); server.stderr.on("data", chunk => log += chunk);
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (server.exitCode !== null) throw new Error(log);
+    try { if ((await fetch(url)).ok) { ready = true; break; } } catch { /* startup */ }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.ok(ready, "The isolated server must start.");
+  const electronEnv = { ...env, SPARK_UI_URL: url, SPARK_UI_PROFILE: join(temp.path, "profile") };
+  delete electronEnv.ELECTRON_RUN_AS_NODE;
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")], env: electronEnv });
+  page = await app.firstWindow(); page.on("pageerror", error => errors.push(error.message));
+  await page.waitForFunction(() => document.querySelector('[aria-label="Model"]')?.textContent?.includes("test-model"));
+}
+async function stop() {
+  if (app) { await app.close(); app = null; }
+  if (server && server.exitCode === null) { const exited = once(server, "exit"); server.kill(); await exited; }
+  server = null;
+}
+
+const output = join(root, "tests/.tmp/ui-artifacts");
+const snapshotFolder=join(temp.path,"agent/models/nvidia/example-NVFP4/fixture/safetensors");
+mkdirSync(snapshotFolder,{recursive:true});
+writeFileSync(join(snapshotFolder,"model.safetensors"),"test model weights");
+writeFileSync(join(snapshotFolder,"config.json"),JSON.stringify({model_type:"fixture",quantization_config:{quant_method:"modelopt",quant_algo:"NVFP4"}}));
+writeFileSync(join(snapshotFolder,"spark-model.json"),JSON.stringify({repo:"nvidia/example-NVFP4",revision:"a".repeat(40),format:"safetensors",runtime:"vllm",files:["model.safetensors","config.json"]}));
+async function shot(name) {
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+  mkdirSync(output, { recursive: true }); writeFileSync(join(output, name), Buffer.from(png, "base64"));
+}
+
+try {
+  await start();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  await settings.getByRole("button", { name: "MCP servers", exact: true }).click();
+  await settings.getByRole("button", { name: "Add MCP server", exact: true }).click();
+  await settings.getByLabel("Server name", { exact: true }).fill("Local test tools");
+  await settings.getByLabel("Transport", { exact: true }).selectOption("stdio");
+  await settings.getByLabel("Executable", { exact: true }).fill("node");
+  await settings.getByLabel("Arguments (JSON array)", { exact: true }).fill(JSON.stringify([join(root, "tests/fixtures/mcp-server.mjs")]));
+  await settings.getByRole("button", { name: "Save server", exact: true }).click();
+  await settings.getByRole("button", { name: "Connect / refresh tools", exact: true }).click();
+  await settings.getByText("Connected: echo", { exact: true }).waitFor();
+  await shot("mcp-settings.png");
+  console.log("MCP settings and actual stdio connection passed.");
+  await settings.getByRole("button", { name: "Remove", exact: true }).click(); // closes fixture child before the server exits
+  await settings.getByRole("button", { name: "Skills", exact: true }).click();
+  await settings.getByRole("button", { name: "Add a skill", exact: true }).click();
+  await settings.getByRole("button", { name: "Paste SKILL.md", exact: true }).click();
+  await settings.getByLabel("SKILL.md content", { exact: true }).fill("---\nname: project-notes\ndescription: Write clear project notes and reports.\n---\n\nUse concise Markdown and cite the source conversation.");
+  await settings.getByRole("button", { name: "Add skill", exact: true }).click();
+  await settings.getByRole("button", { name: "Details for project-notes", exact: true }).click();
+  await settings.getByRole("button", { name: "Read skill", exact: true }).click();
+  await settings.locator(".sp-skill-preview").filter({ hasText: "Use concise Markdown" }).waitFor();
+  await shot("skills-settings.png");
+  console.log("Skill import and progressive loading preview passed.");
+  await settings.getByLabel("Enable project-notes", { exact: true }).uncheck();
+  const scriptedSkill = join(temp.path, "scripted-skill"); mkdirSync(join(scriptedSkill, "scripts"), { recursive: true });
+  writeFileSync(join(scriptedSkill, "SKILL.md"), "---\nname: scripted-report\ndescription: Build a report with a helper script.\nallowed-tools: Read Write\n---\nRead scripts/report.mjs before use.");
+  writeFileSync(join(scriptedSkill, "scripts/report.mjs"), "// Test script: inspect only; never run on import.\nconsole.log('report');\n");
+  writeFileSync(join(scriptedSkill, "package.json"), JSON.stringify({ dependencies: { "example-package": "^1" } }));
+  await settings.getByRole("button", { name: "Add a skill", exact: true }).click();
+  await settings.getByRole("button", { name: "Local skill folder", exact: true }).click();
+  await settings.getByLabel("Skill folder", { exact: true }).fill(scriptedSkill);
+  await settings.getByRole("button", { name: "Add skill", exact: true }).click();
+  const scriptedCard = settings.locator(".sp-integration-card").filter({ hasText: "scripted-report" });
+  await scriptedCard.getByRole("button", { name: "Details for scripted-report", exact: true }).click();
+  await scriptedCard.getByText("Review requirements before use", { exact: true }).waitFor();
+  assert.equal(await scriptedCard.getByLabel("Enable scripted-report", { exact: true }).isChecked(), false);
+  await scriptedCard.getByText("Scripts (1)", { exact: true }).click();
+  await scriptedCard.getByRole("button", { name: "Read scripts/report.mjs", exact: true }).click();
+  await settings.locator(".sp-skill-preview").filter({ hasText: "never run on import" }).waitFor();
+  await shot("skill-compatibility.png"); console.log("Scripted skill compatibility report and disabled-by-default import passed.");
+  await settings.getByRole("button", { name: "Obsidian", exact: true }).click();
+  const vault = join(temp.path, "obsidian-vault"); mkdirSync(vault);
+  await settings.getByLabel("Obsidian vault folder", { exact: true }).fill(vault);
+  await settings.getByRole("button", { name: "Save vault", exact: true }).click();
+  await settings.getByText(/Vault saved/).waitFor(); await shot("obsidian-settings.png");
+  console.log("Obsidian vault configuration passed.");
+  await settings.getByRole("button", { name: "Identity & memory", exact: true }).click();
+  await settings.getByRole("button", { name: "Memory", exact: true }).click();
+  await settings.getByLabel("Automatically learn from completed tasks", { exact: true }).uncheck();
+  await settings.getByText("Saved. New runs will use the updated profile and memory.", { exact: true }).waitFor();
+  await shot("automatic-learning.png");
+  console.log("Automatic learning preference passed.");
+  await settings.getByRole("button", { name: "Connections", exact: true }).click();
+  for (const [id, label, address, protocol] of [
+    ["openai", "OpenAI API", "https://api.openai.com/v1", "openai"],
+    ["anthropic", "Anthropic Claude API", "https://api.anthropic.com/v1", "anthropic"],
+    ["xai", "xAI / Grok API", "https://api.x.ai/v1", "openai"],
+    ["openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "openai"],
+  ]) {
+    await settings.getByLabel("Add connection").selectOption(id);
+    const card = settings.getByRole("region", { name: label, exact: true });
+    assert.equal(await card.getByLabel("Server type").inputValue(), protocol);
+    await card.locator(".sp-advanced summary").click();
+    assert.equal(await card.getByLabel("Base URL", { exact: true }).inputValue(), address);
+    await card.getByLabel("Base URL", { exact: true }).fill(provider.url); // isolated test service, no real provider traffic
+    await card.getByLabel("API key", { exact: true }).fill("test-only-" + id);
+    await card.getByRole("button", { name: "Test connection", exact: true }).click();
+    await card.getByText(/Connected.*models available/).waitFor();
+  }
+  await shot("cloud-provider-settings.png");
+  await settings.getByRole("button", { name: "Image generator", exact: true }).click();
+  assert.equal(await settings.getByLabel("Image generator connection").locator('option[value="anthropic"]').count(), 0);
+  await settings.getByLabel("Image generator connection").selectOption("test");
+  assert.equal(await settings.getByLabel("Image model", { exact: true }).inputValue(), "openai/openai/gpt-image-2");
+  await settings.getByLabel("Always use this model for image generation").check();
+  await shot("image-generator-settings.png");
+  await settings.getByRole("button", { name: "Agent", exact: true }).click();
+  await settings.getByText("Development environment", { exact: true }).click();
+  await settings.getByText("Node.js", { exact: true }).waitFor();
+  await settings.getByText("Python", { exact: true }).waitFor();
+  await settings.getByLabel("Coding approvals").selectOption("ask");
+  await shot("coding-approval-settings.png");
+  await settings.getByRole("button", { name: "Save settings", exact: true }).click();
+  await settings.waitFor({ state: "hidden" });
+  const saved = await (await fetch(url + "/api/agent-settings")).json();
+  assert.equal(saved.connections.imageAlwaysUse, true); assert.equal(saved.settings.approvalMode, "ask");
+  assert.equal(saved.connections.endpoints.length, 5); assert.ok(!JSON.stringify(saved).includes("test-only-"));
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await settings.getByRole("button", { name: "Image generator", exact: true }).click();
+  assert.equal(await settings.getByLabel("Always use this model for image generation").isChecked(), true);
+  await settings.getByRole("button", { name: "Close settings", exact: true }).click();
+  const input = page.getByRole("textbox", { name: "Message", exact: true });
+  await input.fill("Create notes.md, index.html and an image.");
+  await page.getByRole("button", { name: "Send message" }).click();
+  const panel = page.getByRole("complementary", { name: "Code review", exact: true });
+  await panel.getByText("Generating code · Not saved yet", { exact: true }).waitFor();
+  assert.match(await panel.locator(".sp-review-source").textContent(), /# Project notes/);
+  assert.equal(existsSync(join(temp.path, "notes.md")), false);
+  await shot("live-code-generation.png"); releaseCode();
+  let approval = page.getByRole("region", { name: "Approval required" });
+  await approval.getByText("notes.md", { exact: true }).waitFor();
+  const activeChat = (await (await fetch(url + "/api/conversations")).json()).conversations.find(chat => chat.running);
+  assert.ok(activeChat);
+  await shot("coding-approval-action.png");
+  // Review survives switching chats; detaching the UI does not approve the action.
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await page.locator(`[data-conversation-id="${activeChat.id}"] .sp-rail-item`).click();
+  await approval.getByText("notes.md", { exact: true }).waitFor();
+  await approval.getByRole("button", { name: "Approve once" }).click();
+  await approval.getByText("index.html", { exact: true }).waitFor();
+  await approval.getByRole("button", { name: "Approve once" }).click();
+  await page.getByRole("button", { name: "Tool activity" }).filter({ hasText: "Generating an image" }).waitFor();
+  await page.locator(".sp-receipt summary").click();
+  await page.locator(".sp-run-steps").getByText("Generating an image", { exact: true }).waitFor();
+  assert.ok(await page.locator(".sp-run-steps li").count() >= 3);
+  await shot("run-details-live.png");
+  releaseImage();
+  await page.getByRole("button", { name: "Review notes.md", exact: true }).waitFor();
+  await panel.locator(".sp-image-preview img").waitFor();
+  assert.equal(await panel.locator(".sp-image-preview img").evaluate(img => img.complete && img.naturalWidth > 0), true);
+  await input.fill("Unsent artifact draft");
+  await page.getByRole("button", { name: "Review notes.md", exact: true }).click();
+  await panel.getByRole("heading", { name: "Project notes" }).waitFor();
+  await panel.getByRole("button", { name: "Edit file", exact: true }).click();
+  const editor = panel.getByRole("textbox", { name: "Edit notes.md", exact: true });
+  await editor.fill(markdown + "\nEdited in the side panel.\n");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await panel.getByText(/Save or cancel editing before/).waitFor();
+  assert.equal(await editor.inputValue(), markdown + "\nEdited in the side panel.\n");
+  await shot("code-editor.png");
+  await panel.getByRole("button", { name: "Save file", exact: true }).click();
+  await panel.getByText("Edited in the side panel.", { exact: true }).waitFor();
+  assert.equal(readFileSync(join(temp.path, "notes.md"), "utf8"), markdown + "\nEdited in the side panel.\n");
+  await panel.getByRole("button", { name: "Edit file", exact: true }).click();
+  await editor.fill("My unsaved edit");
+  writeFileSync(join(temp.path, "notes.md"), markdown + "\nChanged on disk.\n");
+  await panel.getByRole("button", { name: "Save file", exact: true }).click();
+  await panel.getByRole("alert").filter({ hasText: "file changed on disk" }).waitFor();
+  assert.equal(await editor.inputValue(), "My unsaved edit"); assert.match(readFileSync(join(temp.path, "notes.md"), "utf8"), /Changed on disk/);
+  await panel.getByRole("button", { name: "Cancel edit", exact: true }).click();
+  await panel.getByRole("button", { name: "Discard edits", exact: true }).click();
+  writeFileSync(join(temp.path, "notes.md"), markdown);
+  await panel.getByRole("button", { name: "Refresh code file", exact: true }).click();
+  await panel.getByRole("heading", { name: "Project notes" }).waitFor();
+  assert.equal(await panel.locator("table").count(), 1);
+  await panel.getByRole("button", { name: "Export to Obsidian", exact: true }).click();
+  await panel.getByRole("status").filter({ hasText: "Saved: Markdowns/" }).waitFor();
+  assert.ok(readdirSync(join(vault, "Markdowns")).length > 0);
+  await page.getByRole("button", { name: "Export chat", exact: true }).click();
+  await page.locator(".sp-topbar").getByRole("status").filter({ hasText: "Saved: Chats/" }).waitFor();
+  const reportButton = page.getByRole("button", { name: "Export report to Obsidian", exact: true });
+  if (!await reportButton.isVisible()) await page.locator(".sp-receipt summary").click();
+  await reportButton.click(); await page.locator(".sp-receipt").getByRole("status").filter({ hasText: "Saved: Reports/" }).waitFor();
+  assert.ok(readdirSync(join(vault, "Reports")).length > 0);
+  console.log("Obsidian Markdown, chat and report exports passed.");
+  assert.equal(await page.evaluate(() => window.previewExecuted), undefined);
+  await shot("markdown-preview-light.png");
+  await panel.getByRole("button", { name: "Source", exact: true }).click();
+  assert.equal(await panel.locator(".sp-review-source").textContent(), markdown);
+  await panel.getByRole("button", { name: "Preview", exact: true }).click();
+  await panel.getByRole("heading", { name: "Project notes" }).waitFor();
+  let opened = null;
+  await page.route("**/api/artifacts", async route => { opened = route.request().postDataJSON(); await route.fulfill({ json: { opened: true } }); });
+  await page.getByRole("button", { name: "Open index.html in default app", exact: true }).click();
+  assert.equal(opened.file, "index.html"); assert.ok(opened.runId); assert.equal(opened.root, temp.path);
+  assert.equal(await input.inputValue(), "Unsent artifact draft");
+  await page.getByRole("button", { name: "Review index.html", exact: true }).click();
+  await panel.getByRole("button", { name: "Open index.html in default app" }).waitFor();
+  await panel.getByRole("button", { name: "Close code review" }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const library = { settings: { directory: join(temp.path,"agent/models"), llamaExecutable: join(temp.path,"missing-server.exe"), runtimeInstalled: false, tokenConfigured: false, native: { platform:"win32", arch:"arm64", automatic:true, install:{phase:"idle",message:"",downloaded:0,total:0} } }, externalModels: [], downloads: [{id:"old-transfer",repo:"Earlier GGUF model",status:"completed",downloaded:2048,total:2048,file:"old.gguf",destination:join(temp.path,"agent/models/old"),error:"",created:Date.now()}] };
+  let downloadRequest;
+  await page.route("**/api/model-library", async route => {
+    if(route.request().method()==="GET") return route.fulfill({json:library});
+    const body=route.request().postDataJSON();
+    if(body.action==="delete-model") return route.continue();
+    if(body.action==="download") { downloadRequest=body; library.settings.native.install={phase:"downloading",message:"Downloading native Windows ARM64 CUDA server",downloaded:1024,total:2048}; const job={id:"new-transfer",repo:body.repo,status:"downloading",phase:"runtime",downloaded:0,total:8388608,file:"",destination:"",error:"",created:Date.now()};library.downloads.unshift(job);return route.fulfill({json:{job}}); }
+    if(body.action==="cancel") { library.downloads[0].status="cancelled"; library.downloads[0].error="Download cancelled."; library.settings.native.install.phase="cancelled";library.settings.native.install.message="Runtime setup cancelled.";return route.fulfill({json:{cancelled:true}}); }
+    throw new Error(`Unexpected library action ${body.action}`);
+  });
+  await settings.getByRole("button", { name: "Local models", exact: true }).click();
+  const offlineRow=settings.getByRole("list",{name:"Downloaded models"}).locator("li").filter({hasText:"nvidia/example-NVFP4"});
+  await offlineRow.locator("small").filter({hasText:/Safetensors.*NVFP4/}).waitFor();
+  assert.equal(await offlineRow.getByRole("button",{name:"Load",exact:true}).count(),0);
+  await offlineRow.getByText("Model details",{exact:true}).click();
+  await offlineRow.getByText(/managed llama.cpp server loads GGUF only/).waitFor();
+  await offlineRow.scrollIntoViewIfNeeded();await shot("offline-safetensors-visible.png");
+  await settings.getByRole("button",{name:"Delete nvidia/example-NVFP4 from library",exact:true}).click();
+  const deletion=page.getByRole("dialog",{name:"Delete downloaded model",exact:true});
+  await deletion.getByRole("button",{name:"Cancel",exact:true}).click();assert.equal(await offlineRow.count(),1);
+  await settings.getByRole("button",{name:"Delete nvidia/example-NVFP4 from library",exact:true}).click();
+  await shot("offline-model-delete-confirmation.png");
+  await deletion.getByRole("button",{name:"Delete model files",exact:true}).click();await deletion.waitFor({state:"hidden"});await offlineRow.waitFor({state:"detached"});
+  await settings.getByText("Transfer history (1)", {exact:true}).waitFor();
+  assert.equal(await settings.getByText("Earlier GGUF model",{exact:true}).isVisible(),false);
+  await settings.getByText("Transfer history (1)",{exact:true}).click();
+  await settings.getByText("Earlier GGUF model",{exact:true}).waitFor();
+  await new Promise(resolve=>setTimeout(resolve,1700));
+  assert.equal(await settings.locator(".sp-transfer-history").evaluate(el=>el.open),true);
+  await settings.getByText("Transfer history (1)",{exact:true}).click();
+  await settings.getByText("Find & download from Hugging Face", { exact: true }).click();
+  const formatFilter=settings.getByRole("group",{name:"Hugging Face format filter"});
+  assert.equal(await formatFilter.getByRole("button",{name:"For llama.cpp · GGUF",exact:true}).getAttribute("aria-pressed"),"true");
+  await formatFilter.getByRole("button",{name:"Other servers · Safetensors",exact:true}).click();
+  assert.equal(await settings.getByLabel("Model runtime").inputValue(),"vllm");
+  await formatFilter.getByRole("button",{name:"For llama.cpp · GGUF",exact:true}).click();
+  assert.equal(await settings.getByLabel("Model runtime").inputValue(),"llama");
+  await page.route("**/api/model-library?*", async route => {
+    const q = new URL(route.request().url()).searchParams;
+    if (q.has("repo")) return route.fulfill({ json: { repo: "unsloth/example", revision: "a".repeat(40), files: [{path: "example-Q4.gguf",bytes:1024*1024*8},{path:"model.safetensors",bytes:1024*1024*16}] } });
+    assert.equal(q.get("format"), "gguf"); return route.fulfill({ json: { models: [{id:"unsloth/example",downloads:1000,gated:false}] } });
+  });
+  await settings.getByRole("textbox", { name: "Search Hugging Face" }).fill("example");
+  await settings.getByRole("button", { name: "Search", exact: true }).click();
+  await settings.getByRole("button", { name: /unsloth\/example/ }).click();
+  await settings.getByLabel("GGUF file").selectOption("example-Q4.gguf");
+  assert.equal(await settings.getByRole("button", { name: "Download & prepare", exact: true }).isEnabled(), true);
+  await shot("model-library.png");
+  await settings.getByRole("button",{name:"Download & prepare",exact:true}).click();
+  await settings.getByRole("status",{name:"Runtime installation"}).getByText(/Downloading native Windows ARM64/).waitFor();
+  assert.equal(downloadRequest.runtime,"llama");assert.equal(downloadRequest.autoSetup,true);
+  await settings.getByText(/Setting up native runtime before downloading/).waitFor();
+  await shot("native-runtime-progress.png");
+  await settings.getByRole("button",{name:"Cancel download",exact:true}).click();
+  await settings.getByText("Transfer history (2)",{exact:true}).waitFor();
+  assert.equal(await settings.getByRole("region",{name:"Active transfers"}).count(),0);
+  await settings.getByLabel("Model runtime").selectOption("vllm");
+  await settings.getByText(/vLLM does not run natively on Windows/).waitFor();
+  await settings.getByRole("textbox",{name:"Search Hugging Face"}).fill("unsloth/example");
+  await settings.getByRole("button",{name:"Open repo",exact:true}).click();
+  assert.equal(await settings.getByRole("button",{name:"Download & prepare",exact:true}).isEnabled(),false);
+  await settings.getByRole("checkbox",{name:/Download files only/}).check();
+  assert.equal(await settings.getByRole("button",{name:"Download model files",exact:true}).isEnabled(),true);
+  await shot("native-runtime-vllm-explanation.png");
+  await settings.getByRole("button", { name: "Appearance", exact: true }).click();
+  await settings.getByRole("button", { name: "Dark", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  await settings.getByRole("button", { name: "Done", exact: true }).click();
+  await page.getByRole("button", { name: "Review notes.md", exact: true }).click();
+  await panel.getByRole("heading", { name: "Project notes" }).waitFor();
+  await shot("markdown-preview-dark.png");
+  assert.deepEqual(errors, []);
+  console.log("Artifacts UI passed: live tool details, configured image tool and automatic image preview, Markdown preview/source, safe HTML, default-app action, preserved draft, HF runtime filters, light/dark rendering.");
+} catch (error) { if (app && page) await shot("test-failure.png").catch(() => {}); console.error({ error: String(error), errors }); throw error; }
+finally { releaseCode(); releaseImage(); await stop(); await provider.close(); temp.cleanup(); }

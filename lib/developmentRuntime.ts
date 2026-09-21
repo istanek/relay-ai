@@ -1,0 +1,121 @@
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, renameSync, rmSync, statfsSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
+import { agentHome } from "./agentMemory";
+import { setSetting } from "./db";
+import { assertNativePE, extractRuntimeZip, nativeArchitecture, saveVerifiedRuntime } from "./nativeRuntime";
+import { developmentEnvironment, findDevelopmentExecutable, managedExecutable, type DevelopmentRuntime } from "./runtimePaths";
+import { resolveInside } from "./workspace";
+
+// Curated official full distributions (not Python's embeddable distribution).
+// Sources: python.org/ftp/python/3.13.15/windows-3.13.15.json and
+// nodejs.org/dist/v22.23.2/SHASUMS256.txt. Pinning makes approvals reproducible.
+const releases = {
+  python: { version: "3.13.15", hashes: { arm64: "b17017eb390de122e7acfcea0b2f28e3b0f39ba0dc6e46c6fd5fa004fd545875", x64: "6479223746cdfb79d25865110d6f524ac98de081324e119af1dc3ae36bddc7a5" } },
+  node: { version: "22.23.2", hashes: { arm64: "fec025a6da31757e3b6af84c5a1628e9d38442ca99a2161091d78f2fcfa35ef3", x64: "1177b4137ba5adaa56354ae40f1080c7450e8ae09cecb47da459d1c52ac99f97" } },
+};
+type Job = { controller: AbortController; promise: Promise<string> };
+const shared = globalThis as typeof globalThis & { sparkDevelopmentJobs?: Map<string, Job> };
+const jobs = () => shared.sparkDevelopmentJobs ??= new Map();
+export function developmentHome() { const home = agentHome(); if (!home) throw new Error("Agent storage is not configured."); return join(home, "runtimes", "development"); }
+export function developmentRelease(runtime: DevelopmentRuntime, arch = nativeArchitecture()) {
+  if (!(runtime in releases) || !["arm64", "x64"].includes(arch)) throw new Error("Automatic setup supports Python and Node.js on Windows ARM64/x64.");
+  const release = releases[runtime], version = release.version;
+  const filename = runtime === "python" ? `python-${version}-${arch === "x64" ? "amd64" : arch}.zip` : `node-v${version}-win-${arch}.zip`;
+  return { runtime, version, arch, filename, url: runtime === "python" ? `https://www.python.org/ftp/python/${version}/${filename}` : `https://nodejs.org/dist/v${version}/${filename}`, digest: `sha256:${release.hashes[arch as "arm64" | "x64"]}` };
+}
+export function developmentPlan(runtime: DevelopmentRuntime, root: string) {
+  const current = findDevelopmentExecutable(runtime);
+  return { runtime, existingExecutable: current, installIfMissing: process.platform === "win32" && ["arm64", "x64"].includes(nativeArchitecture()) ? developmentRelease(runtime) : null,
+    destination: agentHome() ? developmentHome() : null, projectEnvironment: runtime === "python" ? join(root, ".venv") : null,
+    actions: "Verify the existing runtime; if unavailable, install a verified official portable package. Python also prepares .venv with pip. Project dependencies require separate commands. No global PATH or registry changes." };
+}
+export function developmentStatus() {
+  return { automatic: process.platform === "win32" && ["arm64", "x64"].includes(nativeArchitecture()), arch: nativeArchitecture(),
+    runtimes: (["python", "node"] as const).map(runtime => ({ runtime, path: findDevelopmentExecutable(runtime), managed: Boolean(managedExecutable(runtime)), installing: jobs().has(runtime), version: releases[runtime].version })) };
+}
+export function runDevelopmentHelper(exe: string, args: string[], signal: AbortSignal, root?: string, timeout = 120000, environment?: NodeJS.ProcessEnv): Promise<string> {
+  signal.throwIfAborted();
+  return new Promise((resolveRun, reject) => {
+    const env = environment ? { ...environment } : root ? developmentEnvironment(root) : { ...process.env };
+    // App-host variables must not turn a downloaded Node executable into Electron.
+    delete env.ELECTRON_RUN_AS_NODE; delete env.PYTHONHOME; delete env.PYTHONPATH;
+    const child = spawn(exe, args, { windowsHide: true, cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+    let output = "", stopped = false;
+    const append = (data: Buffer) => { output = (output + data.toString()).slice(-8192); };
+    child.stdout.on("data", append); child.stderr.on("data", append);
+    const stop = () => { stopped = true; if (child.pid && process.platform === "win32") spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true, stdio: "ignore" }).on("error", () => child.kill()); else child.kill(); };
+    const timer = setTimeout(stop, timeout); signal.addEventListener("abort", stop, { once: true });
+    const clean = () => { clearTimeout(timer); signal.removeEventListener("abort", stop); };
+    child.once("error", error => { clean(); reject(error); });
+    child.once("close", code => { clean(); if (signal.aborted) reject(signal.reason); else if (stopped || code !== 0) reject(new Error(stopped ? "Runtime preparation timed out." : `Runtime check failed: ${output.slice(-1600)}`)); else resolveRun(output.trim()); });
+  });
+}
+const run = runDevelopmentHelper;
+async function verify(runtime: DevelopmentRuntime, exe: string, signal: AbortSignal) {
+  if (runtime === "python") return run(exe, ["-I", "-c", "import sys,venv,ensurepip; assert sys.version_info >= (3,10); print(sys.version.split()[0])"], signal);
+  const version = await run(exe, ["--version"], signal);
+  const parsed = version.match(/^v(\d+)\.(\d+)/);
+  if (!parsed || Number(parsed[1]) < 22 || (Number(parsed[1]) === 22 && Number(parsed[2]) < 20)) throw new Error("Node.js 22.20 or newer is required.");
+  await run(exe, [join(dirname(exe), "node_modules", "npm", "bin", "npm-cli.js"), "--version"], signal);
+  return version;
+}
+async function install(runtime: DevelopmentRuntime, signal: AbortSignal): Promise<string> {
+  const existing = findDevelopmentExecutable(runtime);
+  if (existing) { try { await verify(runtime, existing, signal); return existing; } catch { signal.throwIfAborted(); } }
+  if (process.platform !== "win32") throw new Error("Automatic runtime download currently supports Windows only. Configure a working Python/Node installation.");
+  const release = developmentRelease(runtime), home = developmentHome();
+  mkdirSync(home, { recursive: true });
+  if (statfsSync(home).bavail * statfsSync(home).bsize < 1024 ** 3) throw new Error("Runtime setup needs at least 1 GiB free disk space.");
+  const stage = join(home, `.install-${randomUUID()}`), content = join(stage, "content"), archive = join(stage, release.filename);
+  mkdirSync(content, { recursive: true });
+  try {
+    const response = await fetch(release.url, { redirect: "error", signal, headers: { "accept-encoding": "identity" } });
+    const size = Number(response.headers.get("content-length"));
+    if (!response.ok || !Number.isSafeInteger(size) || size < 1 || size > 256 * 1024 ** 2) { await response.body?.cancel(); throw new Error(`Official ${runtime} download is unavailable or has an invalid size (HTTP ${response.status}).`); }
+    await saveVerifiedRuntime(response, archive, { size, digest: release.digest }, signal, () => {});
+    await extractRuntimeZip(archive, content, signal);
+    const source = runtime === "python" ? content : join(content, `node-v${release.version}-win-${release.arch}`);
+    const exe = join(source, `${runtime}.exe`); assertNativePE(exe, release.arch);
+    await verify(runtime, exe, signal); signal.throwIfAborted();
+    const destination = join(home, `${runtime}-${release.version}-${release.arch}-${randomUUID().slice(0, 8)}`);
+    writeFileSync(join(source, "spark-runtime.json"), JSON.stringify({ ...release, installed: Date.now() }));
+    renameSync(source, destination);
+    const installed = join(destination, `${runtime}.exe`); setSetting(`development.${runtime}`, installed); return installed;
+  } finally {
+    if (resolve(stage).startsWith(resolve(home) + sep) && /^\.install-[a-f0-9-]+$/.test(stage.slice(stage.lastIndexOf(sep) + 1)) && existsSync(stage) && !lstatSync(stage).isSymbolicLink()) {
+      try { rmSync(stage, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch { /* Locked staging files remain for later cleanup. */ }
+    }
+  }
+}
+async function exclusive(key: string, signal: AbortSignal, action: (signal: AbortSignal) => Promise<string>) {
+  signal.throwIfAborted();
+  while (jobs().has(key)) {
+    const pending = jobs().get(key)!;
+    await new Promise<void>((done, reject) => {
+      const abort = () => reject(signal.reason); signal.addEventListener("abort", abort, { once: true });
+      pending.promise.then(() => done(), () => done()).finally(() => signal.removeEventListener("abort", abort));
+    });
+    signal.throwIfAborted();
+  }
+  signal.throwIfAborted();
+  const controller = new AbortController(), combined = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(600000)]);
+  const promise = action(combined).finally(() => jobs().delete(key)); jobs().set(key, { promise, controller }); return promise;
+}
+export async function ensureDevelopmentRuntime(runtime: DevelopmentRuntime, root: string, signal = new AbortController().signal) {
+  if (!["python", "node"].includes(runtime)) throw new Error("Unsupported development runtime.");
+  const exe = await exclusive(runtime, signal, current => install(runtime, current));
+  let environment: string | null = null;
+  if (runtime === "python") environment = await exclusive(`venv:${resolve(root).toLowerCase()}`, signal, async current => {
+    const path = resolveInside(".venv", root), python = join(path, process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+    if (existsSync(path)) {
+      if (!existsSync(join(path, "pyvenv.cfg")) || !existsSync(python)) throw new Error("The existing .venv is incomplete. It was preserved; repair or rename it before retrying.");
+    } else { mkdirSync(path); await run(exe, ["-I", "-m", "venv", path], current, root); }
+    await run(python, ["-I", "-m", "pip", "--version"], current, root);
+    return path;
+  });
+  return { runtime, executable: exe, environment, ready: true, next: runtime === "python" ? "run_command now uses the project's .venv. Install required dependencies with python -m pip install ...; then run and verify the task." : "run_command can use node and npm.cmd on Windows. Install dependencies in the project, then build/test. Global tools and system installers are separate actions." };
+}
+export const developmentInstructions = () => "For coding tasks requiring Python or Node.js, call ensure_runtime first. It verifies/reuses installed tools or downloads an official portable Windows runtime, and prepares Python .venv. Subsequent run_command calls use managed runtimes and the project .venv automatically. Install task-specific packages with python -m pip or npm.cmd, respecting approval mode. Never assume setup or package installation succeeded; inspect its result. Other tools/compilers/system installers are not automatically provisioned; report missing compatibility/admin requirements accurately.";
+(globalThis as typeof globalThis & { __sparkChatStopDevelopment?: () => Promise<void> }).__sparkChatStopDevelopment = async () => { const active = [...jobs().values()]; for (const job of active) job.controller.abort(); await Promise.allSettled(active.map(job => job.promise)); };

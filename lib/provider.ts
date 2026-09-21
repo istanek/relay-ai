@@ -1,0 +1,169 @@
+import { boundedNumber, combinedSignal, wait } from "./limits";
+import { sseData } from "./sse";
+import { availableTools } from "./tools";
+import { harnessSettings } from "./harnessSettings";
+import { discoveredEndpoint } from "./ollamaDiscovery";
+import { streamOllama } from "./ollamaChat";
+import { OutputLimitError } from "./outputBudget";
+import { streamAnthropic, completeAnthropic } from "./anthropicChat";
+import { hostedProtocol, isOllamaEndpoint, providerHeaders } from "./providerProtocol";
+
+export type EndpointType = "ollama" | "openai" | "anthropic";
+export type Endpoint = { id: string; label: string; baseUrl: string; type: EndpointType; apiKey: string; model?: string };
+export type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
+export type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+export type Message = { role: "system" | "user" | "assistant" | "tool"; content?: string | ContentPart[] | null; tool_calls?: ToolCall[]; tool_call_id?: string; name?: string };
+export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: boolean; reasoningEffort?: "low"; temperature: number; maxTokens: number; contextTokens?: number; ollamaContext?: number; supportsThinking?: boolean; agentIdentity?: string; agentMemory?: string };
+export const envKey = (id: string, suffix: string) => `LLM_${id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${suffix}`;
+
+export function readConfig() {
+  const settings = harnessSettings();
+  const ids = (process.env.LLM_ENDPOINTS ?? "").split(",").map(id => id.trim()).filter(Boolean);
+  const endpoints: Endpoint[] = ids.length ? ids.map(id => ({
+    id, label: process.env[envKey(id, "LABEL")] ?? id,
+    baseUrl: (process.env[envKey(id, "URL")] ?? "").replace(/\/$/, ""),
+    type: (process.env[envKey(id, "TYPE")] as EndpointType) ?? "openai",
+    apiKey: process.env[envKey(id, "KEY")] || "not-needed",
+    model: process.env[envKey(id, "MODEL")] || "",
+  })).filter(endpoint => endpoint.baseUrl) : [{
+    id: "default", label: "Model", baseUrl: (process.env.LLM_BASE_URL ?? "http://127.0.0.1:11434/v1").replace(/\/$/, ""),
+    type: (process.env.LLM_TYPE as EndpointType) ?? "ollama", apiKey: process.env.LLM_API_KEY || "not-needed",
+  }];
+  for (const endpoint of endpoints) {
+    if (/^NVIDIA(?: ·)? Grok$/i.test(endpoint.label) && /^https:\/\/inference-api\.nvidia\.com\/v1$/i.test(endpoint.baseUrl)) endpoint.label = "NVIDIA Inference";
+  }
+  return { endpoints, defaultModel: process.env.LLM_MODEL ?? "", enableThinking: process.env.LLM_ENABLE_THINKING !== "false",
+    temperature: Number.isFinite(Number(process.env.LLM_TEMPERATURE)) ? Number(process.env.LLM_TEMPERATURE) : 0.3,
+    maxTokens: settings.maxOutputTokens,
+    maxRounds: settings.maxRounds };
+}
+
+export type LlmConfig = ReturnType<typeof readConfig>;
+export function resolveEndpoint(id?: string): Endpoint {
+  const endpoints = readConfig().endpoints;
+  const endpoint = id ? endpoints.find(item => item.id === id) ?? discoveredEndpoint(id) : endpoints[0];
+  if (!endpoint) throw new Error(id ? `Endpoint "${id}" is no longer configured. Choose another endpoint.` : "No endpoint is configured.");
+  return endpoint;
+}
+
+export function contextLimit(endpoint: Endpoint): number {
+  const requested = harnessSettings().contextTokens;
+  return Math.min(requested, boundedNumber(process.env[envKey(endpoint.id, "CONTEXT_TOKENS")], requested, 4096, 1000000));
+}
+
+type Quirks = { chatTemplateKwargs: boolean; thinkField: boolean };
+const quirks = new Map<string, Quirks>();
+const optional = [
+  { key: "chatTemplateKwargs" as const, rejected: /chat_template_kwargs|enable_thinking/ },
+  { key: "thinkField" as const, rejected: /\bthink\b/ },
+];
+function quirksFor(url: string): Quirks {
+  let value = quirks.get(url);
+  if (!value) { value = { chatTemplateKwargs: process.env.LLM_CHAT_TEMPLATE_KWARGS !== "0", thinkField: process.env.LLM_THINK_FIELD !== "0" }; quirks.set(url, value); }
+  return value;
+}
+export const backendQuirks = (url: string) => ({ ...quirksFor(url) });
+
+/** Retry only before a response stream starts, so completed actions are never replayed. */
+async function request(cfg: TurnConfig, messages: Message[], stream: boolean, signal?: AbortSignal, useTools = false): Promise<Response> {
+  const known = quirksFor(cfg.endpoint.baseUrl);
+  const hosted = hostedProtocol(cfg.endpoint);
+  const ollama = isOllamaEndpoint(cfg.endpoint);
+  let retries = 0;
+  for (let attempt = 0; attempt < optional.length + 4; attempt += 1) {
+    signal?.throwIfAborted();
+    const body = {
+      model: cfg.model, messages, stream,
+      ...(hosted === "openai" ? { max_completion_tokens: cfg.maxTokens } : { max_tokens: cfg.maxTokens, temperature: cfg.temperature }),
+      ...(stream ? { stream_options: { include_usage: true } } : {}),
+      ...(useTools ? { tools: availableTools() } : {}),
+      ...(ollama && (cfg.reasoningEffort || !cfg.enableThinking) ? { reasoning_effort: cfg.reasoningEffort || (/gpt-oss/i.test(cfg.model) ? "low" : "none") } : {}),
+      ...(!hosted && !ollama && known.chatTemplateKwargs ? { chat_template_kwargs: { enable_thinking: cfg.enableThinking } } : {}),
+      ...(!hosted && !ollama && known.thinkField ? { think: cfg.enableThinking } : {}),
+    };
+    let response: Response;
+    try {
+      response = await fetch(`${cfg.endpoint.baseUrl}/chat/completions`, {
+        method: "POST", redirect: "error", headers: { "content-type": "application/json", ...providerHeaders(cfg.endpoint) },
+        body: JSON.stringify(body), signal,
+      });
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (retries++ < 2) { await wait(300 * retries, signal); continue; }
+      throw error;
+    }
+    if (response.ok && response.body) return response;
+    const text = await response.text().catch(() => "");
+    const offender = optional.find(field => known[field.key] && field.rejected.test(text.toLowerCase()));
+    if ((response.status === 400 || response.status === 422) && offender) { known[offender.key] = false; continue; }
+    if ([429, 502, 503, 504].includes(response.status) && retries++ < 2) {
+      const retryAfter = response.headers.get("retry-after");
+      const delay = retryAfter && !Number.isNaN(Number(retryAfter)) ? Number(retryAfter) * 1000 : retryAfter ? Date.parse(retryAfter) - Date.now() : 300 * retries;
+      await wait(boundedNumber(delay, 500, 100, 10000), signal);
+      continue;
+    }
+    throw new Error(`Model endpoint returned ${response.status}. ${text.slice(0, 500)}`);
+  }
+  throw new Error("Model endpoint accepted no supported request shape.");
+}
+
+export type TurnResult = {
+  content: string; reasoning: string; toolCalls: ToolCall[]; promptTokens: number; completionTokens: number;
+  generatedChars: number; finishReason: string; servedModel: string;
+};
+
+export type StreamCallbacks = { onDelta: (text: string) => void; onThinking: (text: string) => void; onToolArguments?: (index: number, name: string, raw: string, force?: boolean) => void; signal?: AbortSignal; useTools?: boolean };
+export async function streamTurn(messages: Message[], cfg: TurnConfig, options: StreamCallbacks): Promise<TurnResult> {
+  if (cfg.endpoint.type === "anthropic") return streamAnthropic(messages, cfg, options);
+  if (cfg.ollamaContext) return streamOllama(messages, cfg, options);
+  const response = await request(cfg, messages, true, options.signal, options.useTools ?? true);
+  const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "" };
+  const partials = new Map<number, ToolCall>();
+  for await (const payload of sseData(response.body!)) {
+    options.signal?.throwIfAborted();
+    if (payload.trim() === "[DONE]") break;
+    let parsed;
+    try { parsed = JSON.parse(payload); } catch { continue; }
+    if (parsed.error) throw new Error(String(parsed.error.message ?? parsed.error));
+    result.promptTokens = parsed.usage?.prompt_tokens ?? parsed.timings?.prompt_n ?? result.promptTokens;
+    result.completionTokens = parsed.usage?.completion_tokens ?? parsed.timings?.predicted_n ?? result.completionTokens;
+    if (typeof parsed.model === "string") result.servedModel = parsed.model;
+    result.finishReason = parsed.choices?.[0]?.finish_reason ?? result.finishReason;
+    const delta = parsed.choices?.[0]?.delta;
+    if (!delta) continue;
+    if (typeof delta.content === "string") {
+      result.content += delta.content; result.generatedChars += delta.content.length; options.onDelta(delta.content);
+    }
+    const thinking = delta.reasoning_content ?? delta.reasoning ?? delta.thinking;
+    if (typeof thinking === "string") {
+      result.reasoning += thinking; result.generatedChars += thinking.length; options.onThinking(thinking);
+    }
+    for (const fragment of delta.tool_calls ?? []) {
+      const index = fragment.index ?? 0;
+      if (!Number.isInteger(index) || index < 0 || index >= 32) throw new Error("Model requested too many tool calls in one round (maximum 32).");
+      const call = partials.get(index) ?? { id: fragment.id ?? `call_${index}`, type: "function", function: { name: "", arguments: "" } };
+      if (fragment.id) call.id = fragment.id;
+      if (fragment.function?.name) call.function.name = fragment.function.name;
+      if (fragment.function?.arguments) { call.function.arguments += fragment.function.arguments; result.generatedChars += fragment.function.arguments.length; }
+      if (call.function.arguments.length > 3 * 1024 * 1024) throw new Error("Tool arguments exceed the 3 MiB limit.");
+      partials.set(index, call);
+      options.onToolArguments?.(index, call.function.name, call.function.arguments);
+    }
+  }
+  options.signal?.throwIfAborted();
+  for (const [index, call] of partials) options.onToolArguments?.(index, call.function.name, call.function.arguments, true);
+  if (!result.finishReason) throw new Error("The model stream ended before a completion marker. Partial text was kept; retry to continue.");
+  if (result.finishReason === "length" && partials.size) throw new OutputLimitError(result, cfg.maxTokens);
+  result.toolCalls = [...partials.entries()].sort(([a], [b]) => a - b).map(([, call]) => call);
+  return result;
+}
+
+export async function completeText(endpoint: Endpoint, model: string, system: string, input: string, signal?: AbortSignal, maxTokens = 800): Promise<string> {
+  if (endpoint.type === "anthropic") return completeAnthropic(endpoint, model, system, input, combinedSignal(signal, 60000), maxTokens);
+  const response = await request({ endpoint, model, maxTokens, enableThinking: false, temperature: 0.1 }, [
+    { role: "system", content: system }, { role: "user", content: input },
+  ], false, combinedSignal(signal, 60000));
+  const data = await response.json();
+  if (data.choices?.[0]?.finish_reason === "length") throw new Error("Summary was cut off; using an excerpt instead.");
+  return String(data.choices?.[0]?.message?.content ?? "").trim();
+}

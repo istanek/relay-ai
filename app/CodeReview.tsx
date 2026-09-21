@@ -1,0 +1,122 @@
+"use client";
+
+import { createContext, useEffect, useMemo, useRef, useState } from "react";
+import hljs from "highlight.js/lib/common";
+import { isMarkdown, isImage, OpenHtmlButton, MarkdownPreview, ImagePreview } from "./ArtifactPreview";
+import CodeEditor from "./CodeEditor";
+import { ExportObsidianButton } from "./ObsidianSettings";
+import type { CodeProgress } from "@/lib/types";
+
+export type ReviewFile = { kind: "file"; path: string; root: string; runId?: string; sha256?: string };
+export type ReviewTarget = ReviewFile | { kind: "snippet"; content: string; language: string } | (CodeProgress & { kind: "draft" });
+export const CodeReviewContext = createContext<((target: ReviewTarget) => void) | null>(null);
+
+const extensions: Record<string, string> = {
+  ts: "typescript", tsx: "typescript", js: "javascript", jsx: "javascript", mjs: "javascript", cjs: "javascript",
+  py: "python", rs: "rust", go: "go", sh: "bash", ps1: "powershell", yml: "yaml", md: "markdown",
+  h: "c", hpp: "cpp", cs: "csharp", rb: "ruby", html: "xml", svg: "xml", vue: "xml", svelte: "xml",
+};
+function fileLanguage(path: string) {
+  const name = path.split(/[\\/]/).at(-1)?.toLowerCase() || "";
+  if (name === "dockerfile") return "dockerfile";
+  const extension = name.split(".").at(-1) || "";
+  return extensions[extension] || extension;
+}
+
+export function CopyCodeButton({ content, label = "Copy code" }: { content: string; label?: string }) {
+  const [status, setStatus] = useState("");
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => { setStatus(""); return () => clearTimeout(timer.current); }, [content]);
+  return <button type="button" aria-label={label} title={status || label} onClick={async () => {
+    try { await navigator.clipboard.writeText(content); setStatus("Copied"); }
+    catch { setStatus("Copy failed"); }
+    clearTimeout(timer.current); timer.current = setTimeout(() => setStatus(""), 1800);
+  }}><span aria-live="polite">{status || "Copy"}</span></button>;
+}
+
+function CodeContent({ content, language, startLine = 1, follow = false }: { content: string; language: string; startLine?: number; follow?: boolean }) {
+  const container = useRef<HTMLDivElement>(null), pinned = useRef(true);
+  useEffect(() => { if (follow && pinned.current && container.current) container.current.scrollTop = container.current.scrollHeight; }, [content, follow]);
+  const highlighted = useMemo(() => {
+    if (!hljs.getLanguage(language) || content.length > 150_000) return null;
+    try { return hljs.highlight(content, { language, ignoreIllegals: true }).value; }
+    catch { return null; }
+  }, [content, language]);
+  const numbers = Array.from({ length: content.split("\n").length }, (_, i) => i + startLine).join("\n");
+  return <div ref={container} className="sp-review-code" tabIndex={0} role="region" aria-label="Code content" onScroll={event => { const node = event.currentTarget; pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60; }}>
+    <pre className="sp-review-gutter" aria-hidden="true">{numbers}</pre>
+    <pre className="sp-review-source"><code className="hljs">{highlighted === null ? content :
+      // Only highlight.js output goes into HTML; the highlighter escapes source text.
+      <span dangerouslySetInnerHTML={{ __html: highlighted }} />}</code></pre>
+  </div>;
+}
+
+type FilePage = { root: string; path: string; content: string; startLine: number; totalLines: number; sha256: string };
+function FileReview({ target, onEditLockChange }: { target: ReviewFile; onEditLockChange: (locked: boolean) => void }) {
+  const [editing, setEditing] = useState(false);
+  useEffect(() => () => onEditLockChange(false), [onEditLockChange]);
+  const [preview, setPreview] = useState(isMarkdown(target.path));
+  const [file, setFile] = useState<FilePage | null>(null);
+  const [error, setError] = useState("");
+  const [request, setRequest] = useState({ line: 1, revision: 0 });
+  const firstHash = useRef<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    setFile(null); setError("");
+    const query = new URLSearchParams({ file: target.path, ...(preview ? { preview: "1" } : {}), line: String(request.line), ...(target.runId ? { runId: target.runId } : {}) });
+    void fetch(`/api/workspace?${query}`, { signal: controller.signal, cache: "no-store" }).then(async response => {
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not read this file.");
+      if (data.root !== target.root) throw new Error("The working folder has changed. Reopen the file from Workspace.");
+      if (!controller.signal.aborted) {
+        // A file may shrink while open; return to the beginning instead of
+        // showing only its last line with no way to page back.
+        if (request.line > data.totalLines) { setRequest(value => ({ ...value, line: 1 })); return; }
+        firstHash.current ??= data.sha256; setFile(data);
+      }
+    }).catch(error => { if (!controller.signal.aborted) setError(error.message); });
+    return () => controller.abort();
+  }, [target, request, preview]);
+  const load = (line: number) => { setFile(null); setRequest(value => ({ line, revision: value.revision + 1 })); };
+  const changed = file && file.sha256 !== (target.sha256 || firstHash.current);
+  if (editing) return <CodeEditor target={target} onDone={saved => { setEditing(false); onEditLockChange(false); if (saved) load(1); }} />;
+  return <>
+    <div className="sp-review-toolbar"><span>Current file</span><div>
+      <button type="button" disabled={!file} onClick={() => { onEditLockChange(true); setEditing(true); }}>Edit file</button>
+      {isMarkdown(target.path) && <button type="button" aria-pressed={preview} onClick={() => { setPreview(value => !value); load(1); }}>{preview ? "Source" : "Preview"}</button>}
+      <OpenHtmlButton target={target} />
+      <ExportObsidianButton kind="file" file={target.path} root={target.root} runId={target.runId} disabled={!file} />
+      <button type="button" onClick={() => load(request.line)} aria-label="Refresh code file">Refresh</button>
+      {file && <CopyCodeButton key={`${file.sha256}:${file.startLine}`} content={file.content} label={file.totalLines > 1000 ? "Copy visible lines" : "Copy file code"} />}
+    </div></div>
+    <p className="sp-review-location" title={target.root}>{target.root}</p>
+    {changed && <p className="sp-review-notice" role="status">{target.sha256 ? "This file has changed since this run. Showing its current contents." : "This file has changed since you opened it. Showing its current contents."}</p>}
+    {error ? <div className="sp-review-empty" role="alert">{error}<button type="button" onClick={() => load(request.line)}>Try again</button></div> : file ? <>
+      {preview ? <MarkdownPreview content={file.content} target={target} /> : <CodeContent key={`${file.sha256}:${file.startLine}`} content={file.content} language={fileLanguage(target.path)} startLine={file.startLine} />}
+      <footer className="sp-review-footer">
+        {!preview && file.totalLines > 1000 && <button type="button" disabled={file.startLine <= 1} onClick={() => load(Math.max(1, file.startLine - 1000))}>Previous lines</button>}
+        <span>{preview ? "Preview · " : ""}Lines {file.startLine}–{preview ? file.totalLines : Math.min(file.totalLines, file.startLine + 999)} of {file.totalLines}</span>
+        {file.totalLines > 1000 && <button type="button" disabled={file.startLine + 1000 > file.totalLines} onClick={() => load(file.startLine + 1000)}>Next lines</button>}
+      </footer>
+    </> : <p className="sp-review-empty" role="status">Loading code…</p>}
+  </>;
+}
+
+export default function CodeReview({ target, onClose, onEditLockChange, notice }: { target: ReviewTarget; onClose: () => void; onEditLockChange: (locked: boolean) => void; notice?: string }) {
+  const close = useRef<HTMLButtonElement>(null);
+  const focusKey = target.kind === "file" ? target.path : target.kind === "draft" ? target.id : target.language;
+  useEffect(() => { if (target.kind !== "draft") close.current?.focus(); }, [focusKey]);
+  const title = target.kind !== "snippet" ? target.path : target.language ? `${target.language} snippet` : "Code snippet";
+  return <aside className="sp-code-review" aria-label="Code review" onKeyDown={event => {
+    if (event.key === "Escape") { event.stopPropagation(); onClose(); }
+  }}>
+    <header className="sp-review-header"><div><span>{target.kind === "file" && (isMarkdown(target.path) || isImage(target.path)) ? "File preview" : "Code review"}</span><h2 title={title}>{title}</h2></div>
+      <button ref={close} type="button" onClick={onClose} aria-label="Close code review" title="Close code review">&times;</button>
+    </header>
+    {notice && <p className="sp-review-notice" role="status">{notice}</p>}
+    {target.kind === "draft" ? <><div className="sp-review-toolbar"><span>{target.phase === "not-saved" ? "Generation stopped · Not saved" : target.operation === "edit" ? "Generating a replacement · Not saved yet" : "Generating code · Not saved yet"}</span></div><CodeContent content={target.content} language={fileLanguage(target.path)} follow /><footer className="sp-review-footer">{target.content.split("\n").length} lines · Editing becomes available after the file is written</footer></> : target.kind === "file" && isImage(target.path) ? <ImagePreview key={`${target.root}:${target.path}`} target={target} /> : target.kind === "file" ? <FileReview key={`${target.runId || target.root}:${target.path}`} target={target} onEditLockChange={onEditLockChange} /> : <>
+      <div className="sp-review-toolbar"><span>From this reply · Read only</span><CopyCodeButton content={target.content} label="Copy reviewed code" /></div>
+      <CodeContent content={target.content} language={target.language} />
+    </>}
+  </aside>;
+}

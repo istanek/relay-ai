@@ -1,0 +1,158 @@
+/** One line of the conversation, in the shape the OpenAI chat API expects. */
+export type ChatRole = "system" | "user" | "assistant" | "tool";
+
+/**
+ * Something the user dropped on the composer, after the server has had a look
+ * at it. An image travels to the model as a picture; a document travels as the
+ * text pulled out of it - including a scan, which is read by a vision model
+ * first and arrives here already transcribed.
+ */
+export type Attachment = {
+  id: string;
+  name: string;
+  mime: string;
+  kind: "image" | "document";
+  /** Extracted text, for documents. */
+  text: string;
+  /** data: URL, for images. */
+  data: string;
+  /** Short line for the UI: "4 pages", "scanned, read as 2 images". */
+  note: string;
+};
+
+export type ChatMessage = {
+  role: ChatRole;
+  content: string;
+  attachments?: Attachment[];
+};
+
+export type Conversation = {
+  running?: boolean;
+  id: string;
+  title: string;
+  model: string;
+  endpoint: string;
+  created: number;
+  updated: number;
+};
+
+export type RunStats = {
+  ms: number;
+  completionTokens: number;
+  promptTokens: number;
+  tokensPerSecond: number;
+  /** True when the server reported no usage and the count is derived from text. */
+  estimated: boolean;
+  /** Which model answered, and where it was served from. */
+  model: string;
+  endpoint: string;
+  rounds?: number;
+  toolCalls?: number;
+  contextTokens?: number;
+  contextLimit?: number;
+};
+
+export type RunStatus = "running" | "completed" | "stopped" | "failed" | "interrupted" | "budget_exhausted" | "needs_review";
+export type PlanStep = { step: string; status: "pending" | "in_progress" | "completed" };
+export type HarnessSettings = { maxRounds: number; maxRunSeconds: number; contextTokens: number; maxOutputTokens: number; reducerEndpoint: string; reducerModel: string; typeSafeEnabled: boolean; typeSafeModel: string; approvalMode: "auto" | "ask" };
+export type ToolApprovalRequest = { id: string; conversationId: string; runId: string; tool: string; workspace: string; args: Record<string, unknown>; created: number };
+export type CodeProgress = { id: string; runId: string; root: string; path: string; content: string; phase: "generating" | "saved" | "not-saved"; operation: "write" | "edit"; sha256?: string };
+export type AgentMemoryEntry = { id: string; scope: string; key: string; value: string; author: "agent" | "user"; source_conversation_id: string | null; source_message_id: string | null; created: number; updated: number };
+export type ConnectionSettings = {
+  endpoints: { id: string; label: string; baseUrl: string; type: "ollama" | "openai" | "anthropic"; model: string; contextTokens: number | null; keyConfigured: boolean; apiKey?: string; removeKey?: boolean }[];
+  defaultModel: string;
+  ollamaDiscovery?: boolean;
+  searchProvider: "duckduckgo" | "brave" | "searxng" | "google" | "google-cse";
+  googleKeyConfigured?: boolean;
+  googleApiKey?: string;
+  removeGoogleKey?: boolean;
+  googleSearchEngineId?: string;
+  serperKeyConfigured?: boolean;
+  serperApiKey?: string;
+  removeSerperKey?: boolean;
+  searxngUrl: string;
+  braveKeyConfigured: boolean;
+  braveApiKey?: string;
+  removeBraveKey?: boolean;
+  xSearchEndpoint: string;
+  xSearchModel: string;
+  imageEndpoint?: string;
+  imageModel?: string;
+  imagePath?: string;
+  imageSize?: string;
+  imageAlwaysUse?: boolean;
+};
+export type SemanticReview = {
+  criteria?: Record<string, string>;
+  evidenceBytes?: { supplied: number; original: number; omittedTools: number };
+  status: "supported" | "concern" | "uncertain" | "unavailable";
+  model: string; probabilities: Record<string, number>; coverage: "complete" | "excerpted";
+  detail: string; inputHash: string; ms: number; usage: { input_tokens: number; output_tokens: number } | null;
+};
+export type AcceptanceCheck = { kind: "command" | "file_exists" | "file_contains" | "source_url"; target: string; expected?: string; description: string };
+export type TaskContract = { objective: string; scope: string[]; constraints: string[]; acceptance: string[]; checks: AcceptanceCheck[]; decisions: string[]; risks: string[]; proposedBy: "agent"; runId: string };
+export type CheckResult = { check: AcceptanceCheck; passed: boolean; detail: string; evidence: unknown };
+export type Verification = { passed: boolean; results: CheckResult[]; checkedAt: number };
+export type RunReceipt = {
+  status: RunStatus; objective: string; userRequest: string; workspace: string;
+  changes: { path: string; sha256: string; operation: string }[];
+  commands: { command: string; exitCode: number | null; timedOut: boolean; cancelled: boolean }[];
+  sources: { url: string; title: string }[];
+  failures: { tool: string; class: string; detail: string }[];
+  contract: TaskContract | null; verification: Verification | null; semanticReview: SemanticReview | null; stats: RunStats | null;
+};
+export type AgentRun = {
+  id: string;
+  conversation_id: string;
+  status: RunStatus;
+  workspace: string;
+  endpoint: string;
+  model: string;
+  started: number;
+  ended: number | null;
+  error: string;
+  stats: string;
+  receipt?: string;
+};
+
+/** One endpoint and whatever it is currently serving, for the picker. */
+export type EndpointModels = {
+  id: string;
+  label: string;
+  type: string;
+  baseUrl: string;
+  models: string[];
+  error: string | null;
+};
+
+/** Everything the UI can receive over the SSE channel. */
+export type StreamEvent =
+  | { type: "code_preview"; preview: CodeProgress }
+  // `icon` names a glyph in lib/icons.ts. Sent with the event rather than
+  // worked out on the client from the label: deriving it from wording would
+  // break the first time a label is reworded.
+  | {
+      type: "stage";
+      id: string;
+      label: string;
+      detail?: string;
+      icon?: string;
+      state: "active" | "done" | "error" | "stopped" | "warning";
+    }
+  | { type: "thinking"; delta: string }
+  // Where the kiosk sent one finished answer card, a chat sends the reply a
+  // token at a time. Everything else in this union is unchanged.
+  | { type: "delta"; text: string }
+  | { type: "replace_reply"; text: string }
+  | { type: "stats"; stats: RunStats }
+  // The model's own one-line summary of what this conversation is about,
+  // asked for once, after the first reply.
+  | { type: "title"; title: string }
+  | { type: "run"; run: AgentRun }
+  | { type: "plan"; steps: PlanStep[] }
+  | { type: "contract"; contract: TaskContract }
+  | { type: "context"; estimatedTokens: number; limit: number; omittedMessages: number }
+  | { type: "error"; message: string }
+  | { type: "done" };
+
+export type Emit = (event: StreamEvent) => void;

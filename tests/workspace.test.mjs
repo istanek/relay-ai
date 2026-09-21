@@ -1,0 +1,90 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
+import { readWorkspaceFile, writeWorkspaceFile, editWorkspaceFile, resolveInside, listWorkspace, runWorkspaceCommand } from "../lib/workspace.ts";
+import { tempWorkspace } from "./helpers.mjs";
+
+const cleanups = [];
+afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); });
+const temp = () => { const item = tempWorkspace(); cleanups.push(() => item.cleanup()); return item.path; };
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const quote = text => `'${text.replaceAll("'", "''")}'`;
+const runNode = file => process.platform === "win32" ? `& ${quote(process.execPath)} ${quote(file)}` : `${quote(process.execPath)} ${quote(file)}`;
+
+test("file edits enforce exact matches and stale-write hashes", () => {
+  const root = temp();
+  writeWorkspaceFile("file.txt", "alpha\nbeta\n", root, "");
+  const before = readWorkspaceFile("file.txt", root);
+  writeFileSync(join(root, "file.txt"), "another writer");
+  assert.throws(() => writeWorkspaceFile("file.txt", "overwrite", root, before.sha256), /changed/);
+  assert.equal(readFileSync(join(root, "file.txt"), "utf8"), "another writer");
+  writeWorkspaceFile("file.txt", "alpha alpha", root);
+  assert.throws(() => editWorkspaceFile("file.txt", "alpha", "beta", root), /more than once/);
+  assert.throws(() => editWorkspaceFile("file.txt", "missing", "beta", root), /not found/);
+  const edited = editWorkspaceFile("file.txt", "alpha alpha", "beta", root);
+  assert.equal(edited.verified, true);
+  assert.equal(readWorkspaceFile("file.txt", root).content, "beta");
+});
+
+test("path traversal and directory junctions cannot escape file tools", () => {
+  const root = temp(); const outside = temp();
+  writeFileSync(join(outside, "secret.txt"), "outside");
+  mkdirSync(join(root, "sub"));
+  for (const path of ["../secret.txt", "sub/../../secret.txt", join(outside, "secret.txt")]) {
+    assert.throws(() => resolveInside(path, root), /outside/);
+  }
+  assert.equal(resolveInside("sub/../ok.txt", root), join(root, "ok.txt"));
+  symlinkSync(outside, join(root, "escape"), process.platform === "win32" ? "junction" : "dir");
+  assert.throws(() => readWorkspaceFile("escape/secret.txt", root), /outside/);
+  assert.equal(listWorkspace(".", 20, root).some(entry => entry.path.includes("secret")), false);
+});
+
+test("a pinned workspace remains independent of later default-folder changes", () => {
+  const root = temp(); const other = temp();
+  process.env.AGENT_WORKSPACE = other;
+  writeWorkspaceFile("pinned.txt", "here", root);
+  assert.equal(existsSync(join(other, "pinned.txt")), false);
+  assert.equal(existsSync(join(root, "pinned.txt")), true);
+});
+
+test("command cancellation terminates the spawned process tree before resolving", { timeout: 20000 }, async () => {
+  const root = temp();
+  const worker = join(root, "worker.cjs");
+  const parent = join(root, "parent.cjs");
+  writeFileSync(worker, `require('node:fs').writeFileSync('worker.pid', String(process.pid)); setInterval(() => {}, 1000);`);
+  writeFileSync(parent, `require('node:fs').writeFileSync('parent.pid', String(process.pid)); require('node:child_process').spawn(process.execPath, [${JSON.stringify(worker)}], { stdio: 'inherit', windowsHide: true }); setInterval(() => {}, 1000);`);
+  const controller = new AbortController();
+  const result = runWorkspaceCommand(runNode(parent), 15000, root, controller.signal);
+  let pid;
+  try {
+    const deadline = Date.now() + 8000;
+    while (!existsSync(join(root, "worker.pid")) && Date.now() < deadline) await delay(30);
+    assert.ok(existsSync(join(root, "worker.pid")), "worker should start");
+    pid = Number(readFileSync(join(root, "worker.pid"), "utf8"));
+    controller.abort();
+    const outcome = await result;
+    assert.equal(outcome.cancelled, true);
+    assert.equal(outcome.timedOut, false);
+    let alive = true;
+    const exitDeadline = Date.now() + 2000;
+    while (alive && Date.now() < exitDeadline) {
+      try { process.kill(pid, 0); await delay(30); } catch { alive = false; }
+    }
+    assert.equal(alive, false, "grandchild must be gone when cancellation completes");
+  } finally {
+    controller.abort(); await result;
+    for (const marker of ["parent.pid", "worker.pid"]) {
+      try { process.kill(Number(readFileSync(join(root, marker), "utf8"))); } catch { /* Already gone. */ }
+    }
+  }
+});
+
+test("command timeout returns a bounded result with the timeout status", { timeout: 15000 }, async () => {
+  const root = temp(); const script = join(root, "slow.cjs");
+  writeFileSync(script, "require('node:fs').writeFileSync('slow.pid', String(process.pid)); console.log('started'); setInterval(() => {}, 1000);");
+  const outcome = await runWorkspaceCommand(runNode(script), 800, root);
+  assert.equal(outcome.timedOut, true);
+  assert.equal(outcome.cancelled, false);
+  try { process.kill(Number(readFileSync(join(root, "slow.pid"), "utf8"))); } catch { /* Already gone. */ }
+});

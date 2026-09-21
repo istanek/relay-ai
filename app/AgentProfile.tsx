@@ -1,0 +1,101 @@
+"use client";
+import { useEffect, useState } from "react";
+import type { AgentMemoryEntry } from "@/lib/types";
+type Doc = { name: string; content: string; sha256: string; path: string | null };
+type Journal = { run_id: string; content: string; created: number; conversation_id: string; status: string };
+type Data = { home: string | null; documents: Doc[]; memories: AgentMemoryEntry[]; journal: Journal[]; automaticLearning: boolean };
+type Hit = { id: string; conversation_id: string; title: string; role: string; content: string; state: string; created: number };
+export default function AgentProfile({ workspace, onOpenConversation }: { workspace?: string; onOpenConversation: (id: string) => void }) {
+  const [data, setData] = useState<Data | null>(null), [section, setSection] = useState("soul");
+  const [error, setError] = useState(""), [notice, setNotice] = useState(""), [busy, setBusy] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [drafts, setDrafts] = useState<Record<string, { content: string; sha256: string }>>({});
+  const [note, setNote] = useState<{ key: string; value: string; scope: "global" | "workspace"; expectedUpdated?: number }>({ key: "", value: "", scope: "workspace" });
+  const [query, setQuery] = useState(""), [hits, setHits] = useState<Hit[]>([]), [searched, setSearched] = useState(false), [page, setPage] = useState(1), [more, setMore] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    const url = `/api/agent-memory?${new URLSearchParams(workspace ? { workspace } : {})}`;
+    fetch(url, { signal: controller.signal }).then(async response => { const value = await response.json(); if (!response.ok) throw new Error(value.error); setData(value); })
+      .catch(error => { if (!controller.signal.aborted) setError(error.message); });
+    return () => controller.abort();
+  }, [workspace, revision]);
+  const documentName = section === "user" ? "USER.md" : "SOUL.md";
+  const document = data?.documents.find(item => item.name === documentName);
+  const userDocument = data?.documents.find(item => item.name === "USER.md");
+  const draft = drafts[documentName]?.content ?? document?.content ?? "";
+  const draftHash = drafts[documentName]?.sha256 ?? document?.sha256;
+  const noteBlock = (item: AgentMemoryEntry) => `## ${item.key}\n\n${item.value}`;
+  const inProfile = (item: AgentMemoryEntry) => Boolean(userDocument?.content.includes(noteBlock(item)));
+  const mutate = async (body: Record<string, unknown>) => {
+    const previousLearning = data?.automaticLearning;
+    if (body.action === "learning") setData(current => current && ({ ...current, automaticLearning: body.enabled === true }));
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const response = await fetch("/api/agent-memory", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, workspace }) });
+      const value = await response.json(); if (!response.ok) throw new Error(value.error);
+      if (value.document) {
+        setData(current => current && ({ ...current, documents: current.documents.map(item => item.name === value.document.name ? value.document : item) }));
+        setDrafts(current => {
+          const pending = current[value.document.name];
+          if (!pending || pending.content !== body.content || pending.sha256 !== body.sha256) return current;
+          const next = { ...current }; delete next[value.document.name]; return next;
+        });
+      }
+      setRevision(value => value + 1); setNotice("Saved. New runs will use the updated profile and memory.");
+      if (body.action === "remember") setNote({ key: "", value: "", scope: "workspace" });
+    } catch (error) { setError((error as Error).message); if (body.action === "learning" && previousLearning !== undefined) setData(current => current && ({ ...current, automaticLearning: previousLearning })); }
+    finally { setBusy(false); }
+  };
+  const copyToProfile = (item: AgentMemoryEntry) => {
+    if (!userDocument || inProfile(item)) return;
+    if (drafts["USER.md"] && drafts["USER.md"].content !== userDocument.content) { setError("Save your changes in About you before copying this note."); return; }
+    const content = `${userDocument.content.trimEnd()}\n\n${noteBlock(item)}\n`;
+    if (content.length > 6000) { setError("About you would exceed 6000 characters. Shorten the profile before copying this note."); return; }
+    void mutate({ action: "document", name: "USER.md", content, sha256: userDocument.sha256 });
+  };
+  const search = async (nextPage = 1) => {
+    setBusy(true); setError("");
+    try {
+      const response = await fetch(`/api/agent-memory?${new URLSearchParams({ search: query, page: String(nextPage) })}`);
+      const result = await response.json(); if (!response.ok) throw new Error(result.error);
+      setHits(result.matches); setMore(result.more); setPage(nextPage); setSearched(true);
+    } catch (error) { setError((error as Error).message); } finally { setBusy(false); }
+  };
+  return <div className="sp-agent-profile">
+    <p className="sp-modal-note">A stable identity, useful notes and searchable history across chats. Changes here have their own Save buttons and apply to new runs.</p>
+    <nav className="sp-profile-tabs" aria-label="Agent memory sections">{[["soul", "Soul"], ["user", "About you"], ["memory", "Memory"], ["history", "History"]].map(([id, label]) => <button type="button" key={id} aria-current={section === id ? "page" : undefined} onClick={() => { setSection(id); setError(""); setNotice(""); }}>{label}</button>)}</nav>
+    {error && <p role="alert" className="sp-modal-warn">{error}</p>}{notice && <p role="status" className="sp-modal-note">{notice}</p>}
+    {!data ? <p>Loading agent profile…</p> : <>
+      {["soul", "user"].includes(section) && <>
+        <p className="sp-modal-note">{section === "soul" ? "Set the agent's personality, tone and working style. The agent cannot change this through its memory tool." : "Your language, communication preferences and stable background. You can edit this yourself or ask the agent to get to know you and save your answers here. Leave out passwords and API keys."}</p>
+        {section === "user" && data.memories.length > 0 && <p className="sp-profile-hint">Already answered questions in an earlier chat? Open Memory and use <strong>Copy to About you</strong> on your personal notes. Their original notes and source chats stay available.</p>}
+        <label className="sp-profile-editor"><span>{documentName}</span><textarea aria-label={documentName} rows={10} maxLength={6000} value={draft} onChange={event => setDrafts(current => ({ ...current, [documentName]: { content: event.target.value, sha256: current[documentName]?.sha256 ?? document?.sha256 ?? "" } }))} /></label>
+        <div className="sp-profile-actions"><small>{draft.length}/6000 characters</small><button type="button" disabled={busy || !document || draft === document.content} onClick={() => void mutate({ action: "document", name: documentName, content: draft, sha256: draftHash })}>Save {documentName}</button></div>
+      </>}
+      {section === "memory" && <>
+        <label className="sp-agent-field"><span>Automatically learn from completed tasks</span><input type="checkbox" checked={data.automaticLearning} disabled={busy} onChange={event => void mutate({ action: "learning", enabled: event.target.checked })} /></label>
+        <p className="sp-modal-note">Uses a short extra request to the task's model after multi-step work. Saves up to two source-linked workspace lessons; model-derived notes can be wrong. Relevant notes are recalled for future tasks. History is always saved, even with learning off. This does not train model weights.</p>
+        <p className="sp-modal-note">The agent saves useful facts and project notes here. Your personal profile belongs in About you. You can copy older personal notes there below. Workspace notes apply to this folder; global notes apply everywhere.</p>
+        <div className="sp-memory-form">
+          <label>Topic<input aria-label="Memory topic" maxLength={100} value={note.key} disabled={Boolean(note.expectedUpdated)} onChange={event => setNote({ ...note, key: event.target.value })} /></label>
+          <label>Applies to<select aria-label="Memory scope" disabled={Boolean(note.expectedUpdated)} value={note.scope} onChange={event => setNote({ ...note, scope: event.target.value as "global" | "workspace" })}><option value="workspace">This workspace</option><option value="global">All chats</option></select></label>
+          <label className="sp-memory-value">Note<textarea aria-label="Memory note" maxLength={800} rows={3} value={note.value} onChange={event => setNote({ ...note, value: event.target.value })} /></label>
+        </div>
+        <div className="sp-profile-actions"><span>{note.expectedUpdated ? <button type="button" onClick={() => setNote({ key: "", value: "", scope: "workspace" })}>Cancel edit</button> : ""}</span><button type="button" disabled={busy || !note.key.trim() || !note.value.trim()} onClick={() => void mutate({ action: "remember", ...note })}>{note.expectedUpdated ? "Update note" : "Add note"}</button></div>
+        <div className="sp-memory-list">{data.memories.map(item => <article key={item.id}><header><strong>{item.key}</strong><small>{item.scope === "global" ? "All chats" : "This workspace"} · {item.author === "agent" ? "Agent note" : "Your note"}</small></header><p>{item.value}</p>
+          <footer><span className="sp-memory-source"><time dateTime={new Date(item.updated).toISOString()}>{new Date(item.updated).toLocaleDateString()}</time>{item.source_conversation_id && <button type="button" onClick={() => onOpenConversation(item.source_conversation_id!)}>Source chat</button>}</span><span className="sp-memory-actions"><button type="button" disabled={busy || inProfile(item)} onClick={() => copyToProfile(item)}>{inProfile(item) ? "Copied to About you" : "Copy to About you"}</button><button type="button" disabled={busy} onClick={() => setNote({ key: item.key, value: item.value, scope: item.scope === "global" ? "global" : "workspace", expectedUpdated: item.updated })}>Edit</button><button type="button" disabled={busy} onClick={() => void mutate({ action: "forget", id: item.id, expectedUpdated: item.updated })}>Forget</button></span></footer>
+        </article>)}{!data.memories.length && <p className="sp-modal-note">No saved notes yet. Tell the agent what to remember, or add a note above.</p>}</div>
+      </>}
+      {section === "history" && <>
+        <p className="sp-modal-note">All saved chats can be searched. Each finished run also writes a Markdown journal with its request, recorded answer and evidence. The agent can retrieve older chats itself.</p>
+        <form className="sp-history-search" onSubmit={event => { event.preventDefault(); void search(); }}><input aria-label="Search chat history" placeholder="Find an earlier discussion…" value={query} onChange={event => setQuery(event.target.value)} /><button type="submit" disabled={busy}>Search history</button></form>
+        {hits.map(hit => <article className="sp-history-hit" key={hit.id}><button type="button" onClick={() => onOpenConversation(hit.conversation_id)}>{hit.title}</button><small>{hit.role} · {hit.state} · {new Date(hit.created).toLocaleDateString()}</small><p>{hit.content}</p></article>)}
+        {searched && !hits.length && <p>No matching messages.</p>}
+        {searched && <div className="sp-profile-actions"><button type="button" disabled={busy || page === 1} onClick={() => void search(page - 1)}>Previous</button><span>Page {page}</span><button type="button" disabled={busy || !more} onClick={() => void search(page + 1)}>Next</button></div>}
+        <h3>Recent runs in this workspace</h3>{data.journal.map(item => <details className="sp-journal-entry" key={item.run_id}><summary>{new Date(item.created).toLocaleString()} · {item.status}</summary><button type="button" onClick={() => onOpenConversation(item.conversation_id)}>Open chat</button><pre>{item.content}</pre></details>)}
+        {!data.journal.length && <p className="sp-modal-note">The journal starts with your next run. Earlier chats remain searchable above.</p>}
+      </>}
+      <p className="sp-profile-path">{data.home ? `Agent files: ${data.home}` : "Agent state is stored in the test database."}</p>
+    </>}
+  </div>;
+}

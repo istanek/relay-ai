@@ -1,0 +1,326 @@
+/**
+ * Web search, behind one function so the provider is a config line.
+ *
+ * DuckDuckGo's lite endpoint is the default because it needs no key and no
+ * account - the app should do something useful the first time it is opened.
+ * Brave and SearXNG are there for when that stops being good enough.
+ */
+
+import { combinedSignal } from "./limits";
+
+export type SearchResult = {
+  title: string;
+  url: string;
+  snippet: string;
+};
+
+const UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
+
+const TIMEOUT_MS = 15000;
+
+function decodeEntities(raw: string): string {
+  return raw
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)));
+}
+
+/**
+ * The lite page is a table: a row carrying the link, then a row carrying the
+ * snippet. Adverts mark themselves with their own row class and point at
+ * DuckDuckGo's redirector, so both checks are worth keeping - the class has
+ * changed before, and the redirect is what actually makes a result useless.
+ */
+function parseDuckDuckGo(html: string, count: number): SearchResult[] {
+  const rows = html.split(/<tr\b/i).slice(1);
+  const results: SearchResult[] = [];
+  let pending: SearchResult | null = null;
+
+  for (const row of rows) {
+    const sponsored = /class=["']result-sponsored/i.test(row);
+
+    const href =
+      row.match(/<a[^>]*class=["']result-link["'][^>]*href=["']([^"']+)["']/i)?.[1] ??
+      row.match(/<a[^>]*href=["']([^"']+)["'][^>]*class=["']result-link["']/i)?.[1];
+
+    if (href && !sponsored) {
+      const url = decodeEntities(href);
+      const title = decodeEntities(
+        (row.match(/class=["']result-link["'][^>]*>([\s\S]*?)<\/a>/i)?.[1] ?? "").replace(/<[^>]+>/g, ""),
+      ).trim();
+
+      if (title && !/duckduckgo\.com\/(y\.js|duckduckgo-help-pages)/.test(url)) {
+        pending = { title, url, snippet: "" };
+        results.push(pending);
+      }
+      continue;
+    }
+
+    const snippet = row.match(/class=["']result-snippet["'][^>]*>([\s\S]*?)<\/td>/i);
+    if (snippet && pending && !sponsored) {
+      pending.snippet = decodeEntities(snippet[1].replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
+      pending = null;
+    }
+  }
+
+  return results.slice(0, count);
+}
+
+async function searchDuckDuckGo(query: string, count: number, signal?: AbortSignal): Promise<SearchResult[]> {
+  const response = await fetch("https://lite.duckduckgo.com/lite/", {
+    method: "POST",
+    headers: {
+      "user-agent": UA,
+      "content-type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams({ q: query }),
+    signal: combinedSignal(signal, TIMEOUT_MS),
+  });
+
+  if (!response.ok) throw new Error(`DuckDuckGo returned ${response.status}.`);
+  return parseDuckDuckGo(await response.text(), count);
+}
+
+async function searchBrave(query: string, count: number, key: string, signal?: AbortSignal): Promise<SearchResult[]> {
+  const url = new URL("https://api.search.brave.com/res/v1/web/search");
+  url.searchParams.set("q", query);
+  url.searchParams.set("count", String(count));
+
+  const response = await fetch(url, {
+    headers: { accept: "application/json", "x-subscription-token": key },
+    signal: combinedSignal(signal, TIMEOUT_MS),
+  });
+
+  if (!response.ok) throw new Error(`Brave returned ${response.status}.`);
+  const data = await response.json().catch(() => null);
+
+  return (data?.web?.results ?? [])
+    .slice(0, count)
+    .map((entry: { title?: string; url?: string; description?: string }) => ({
+      title: String(entry.title ?? ""),
+      url: String(entry.url ?? ""),
+      snippet: String(entry.description ?? "").replace(/<[^>]+>/g, ""),
+    }));
+}
+
+async function searchSearxng(query: string, count: number, base: string, signal?: AbortSignal): Promise<SearchResult[]> {
+  const url = new URL(base.replace(/\/$/, "") + "/search");
+  url.searchParams.set("q", query);
+  url.searchParams.set("format", "json");
+
+  const response = await fetch(url, {
+    headers: { accept: "application/json", "user-agent": UA },
+    signal: combinedSignal(signal, TIMEOUT_MS),
+  });
+
+  // SearXNG refuses JSON unless `json` is added to its settings.yml formats -
+  // a 403 here almost always means that, not a bad URL.
+  if (!response.ok) {
+    throw new Error(
+      response.status === 403
+        ? "SearXNG returned 403. Add `json` to the formats list in its settings.yml."
+        : `SearXNG returned ${response.status}.`,
+    );
+  }
+
+  const data = await response.json().catch(() => null);
+  return (data?.results ?? [])
+    .slice(0, count)
+    .map((entry: { title?: string; url?: string; content?: string }) => ({
+      title: String(entry.title ?? ""),
+      url: String(entry.url ?? ""),
+      snippet: String(entry.content ?? ""),
+    }));
+}
+
+export function searchProvider() {
+  return (process.env.SEARCH_PROVIDER ?? "duckduckgo").toLowerCase();
+}
+
+export function searchReady() {
+  const provider = searchProvider();
+  return provider === "google-cse" ? Boolean(process.env.SEARCH_GOOGLE_KEY && process.env.SEARCH_GOOGLE_CX)
+    : provider === "google" ? Boolean(process.env.SEARCH_SERPER_KEY) : provider === "brave" ? Boolean(process.env.SEARCH_BRAVE_KEY)
+    : provider === "searxng" ? Boolean(process.env.SEARCH_SEARXNG_URL) : true;
+}
+
+async function searchGoogle(query: string, count: number, signal?: AbortSignal): Promise<SearchResult[]> {
+  const key = process.env.SEARCH_SERPER_KEY;
+  if (!key) throw new Error("Add a Serper API key in Settings to search Google.");
+  const response = await fetch("https://google.serper.dev/search", { method: "POST", redirect: "error",
+    headers: { "content-type": "application/json", "X-API-KEY": key }, body: JSON.stringify({ q: query, num: Math.max(1, Math.min(10, count)) }),
+    signal: combinedSignal(signal, TIMEOUT_MS) });
+  if (!response.ok) throw new Error(response.status === 401 || response.status === 403 ? "Google search via Serper rejected the API key. Check it in Settings."
+    : response.status === 429 ? "Google search via Serper reached its quota or rate limit." : `Google search via Serper returned ${response.status}.`);
+  const data = await response.json();
+  if (!Array.isArray(data.organic)) {
+    if (data.organic === undefined && !data.message && !data.error && data.searchParameters) return [];
+    throw new Error("Google search via Serper returned an invalid result list.");
+  }
+  return data.organic.filter((entry: { link?: unknown; title?: unknown }) => typeof entry?.link === "string" && /^https?:\/\//i.test(entry.link) && typeof entry.title === "string")
+    .slice(0, count).map((entry: { title: string; link: string; snippet?: string }) => ({ title: entry.title, url: entry.link, snippet: String(entry.snippet || "") }));
+}
+
+async function searchGoogleCse(query: string, count: number, signal?: AbortSignal): Promise<SearchResult[]> {
+  const key = process.env.SEARCH_GOOGLE_KEY, cx = process.env.SEARCH_GOOGLE_CX;
+  if (!key || !cx) throw new Error("Add a Google Custom Search API key and Search engine ID (cx) in Settings.");
+  const url = new URL("https://customsearch.googleapis.com/customsearch/v1");
+  url.search = new URLSearchParams({ key, cx, q: query, num: String(Math.max(1, Math.min(10, count))) }).toString();
+  let response: Response;
+  try { response = await fetch(url, { redirect: "error", signal: combinedSignal(signal, TIMEOUT_MS) }); }
+  catch { signal?.throwIfAborted(); throw new Error("Could not reach Google Custom Search (connection failed or timed out)."); }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const reasons = data?.error?.errors?.map((item: { reason?: string }) => item?.reason) || [];
+    if (response.status === 429 || reasons.some((reason: string) => /quota|limit/i.test(reason))) throw new Error("Google Custom Search quota or rate limit reached. Check the project's daily quota in Google Cloud.");
+    if (response.status === 400 || response.status === 401 || response.status === 403) throw new Error("Google Custom Search rejected this request. Check the API key, engine ID and existing API access in Google Cloud.");
+    throw new Error(`Google Custom Search returned ${response.status}.`);
+  }
+  if (!Array.isArray(data?.items)) {
+    if (data?.searchInformation && data.items === undefined) return [];
+    throw new Error("Google Custom Search returned an invalid result list.");
+  }
+  return data.items.filter((entry: { link?: unknown; title?: unknown }) => typeof entry?.link === "string" && /^https?:\/\//i.test(entry.link) && typeof entry.title === "string")
+    .slice(0, count).map((entry: { title: string; link: string; snippet?: string }) => ({ title: entry.title, url: entry.link, snippet: String(entry.snippet || "") }));
+}
+
+export async function search(query: string, count = 6, signal?: AbortSignal): Promise<SearchResult[]> {
+  const provider = searchProvider();
+
+  if (provider === "google") return searchGoogle(query, count, signal);
+  if (provider === "google-cse") return searchGoogleCse(query, count, signal);
+
+  if (provider === "brave") {
+    const key = process.env.SEARCH_BRAVE_KEY ?? "";
+    if (!key) throw new Error("SEARCH_PROVIDER is brave but SEARCH_BRAVE_KEY is not set.");
+    return searchBrave(query, count, key, signal);
+  }
+
+  if (provider === "searxng") {
+    const base = process.env.SEARCH_SEARXNG_URL ?? "";
+    if (!base) throw new Error("SEARCH_PROVIDER is searxng but SEARCH_SEARXNG_URL is not set.");
+    return searchSearxng(query, count, base, signal);
+  }
+
+  return searchDuckDuckGo(query, count, signal);
+}
+
+function htmlToText(body: string): string {
+  return decodeEntities(
+    body
+      .replace(/<(script|style|noscript|svg|head)\b[\s\S]*?<\/\1>/gi, " ")
+      .replace(/<!--[\s\S]*?-->/g, " ")
+      // Block-level tags become newlines so paragraphs survive as paragraphs.
+      .replace(/<\/(p|div|section|article|li|tr|h[1-6]|blockquote|pre)>/gi, "\n")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<[^>]+>/g, " "),
+  )
+    .replace(/[ \t ]+/g, " ")
+    .replace(/\n\s*\n\s*\n+/g, "\n\n")
+    .split("\n")
+    .map((line) => line.trim())
+    .join("\n")
+    .trim();
+}
+
+const titleOf = (body: string, fallback: string) =>
+  decodeEntities(body.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? fallback).trim();
+
+/**
+ * The window can lend its own Chromium for a page that plain HTTP cannot read.
+ *
+ * The shell installs this when it starts, and nothing else knows it exists: in
+ * `npm run dev` there is no Electron and every page goes over plain HTTP, which
+ * is the fallback anyway. That keeps the rule this project started with - the
+ * logic is on the server and the shell stays replaceable - while still using
+ * the browser that is already sitting in the application.
+ */
+type RenderHook = (url: string, timeoutMs: number, signal?: AbortSignal) => Promise<{ html: string; url: string }>;
+
+const renderHook = () =>
+  (globalThis as { __sparkChatRenderPage?: RenderHook }).__sparkChatRenderPage;
+
+export const canRenderPages = () => Boolean(renderHook());
+
+/** Below this, a page that returned plenty of HTML has almost certainly not run yet. */
+const THIN_TEXT_CHARS = 600;
+
+/**
+ * A page, as text. Plain HTTP first, because it is faster and costs nothing;
+ * the browser only comes out when the answer looks like a bot wall or like
+ * markup that has not been run.
+ */
+export async function fetchPage(target: string, signal?: AbortSignal): Promise<{
+  title: string;
+  text: string;
+  url: string;
+  rendered: boolean;
+}> {
+  const url = new URL(target);
+  if (!/^https?:$/.test(url.protocol)) throw new Error("Only http and https URLs can be fetched.");
+
+  let response: Response | null = null;
+  let body = "";
+  let failure = "";
+
+  try {
+    response = await fetch(url, {
+      headers: { "user-agent": UA, accept: "text/html,application/xhtml+xml,text/plain" },
+      redirect: "follow",
+      signal: combinedSignal(signal, TIMEOUT_MS),
+    });
+    body = await response.text();
+  } catch (error) {
+    signal?.throwIfAborted();
+    failure = error instanceof Error ? error.message : String(error);
+  }
+
+  const type = response?.headers.get("content-type") ?? "";
+
+  if (response?.ok && !/html/i.test(type)) {
+    return { title: url.hostname, text: body, url: response.url, rendered: false };
+  }
+
+  const text = response?.ok ? htmlToText(body) : "";
+
+  // Worth a browser: nothing came back, the server said no, or there is barely
+  // any text but plenty of script - which is what a page that has not run yet
+  // looks like from here.
+  const thin = text.length < THIN_TEXT_CHARS && /<script/i.test(body);
+  const blocked = !response?.ok;
+
+  if ((blocked || thin) && renderHook()) {
+    try {
+      const page = await renderHook()!(url.toString(), 20000, signal);
+      const renderedText = htmlToText(page.html);
+      if (renderedText.length > text.length) {
+        return {
+          title: titleOf(page.html, url.hostname),
+          text: renderedText,
+          url: page.url,
+          rendered: true,
+        };
+      }
+    } catch (error) {
+      signal?.throwIfAborted();
+      // Fall through to whatever plain HTTP managed.
+      failure ||= error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  if (!response) throw new Error(`${url.hostname} could not be reached. ${failure}`.trim());
+  if (!response.ok) {
+    throw new Error(
+      `${url.hostname} returned ${response.status}${
+        renderHook() ? ", and rendering it in the window did not help either" : ""
+      }.`,
+    );
+  }
+
+  return { title: titleOf(body, url.hostname), text, url: response.url, rendered: false };
+}

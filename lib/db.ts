@@ -1,0 +1,582 @@
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { AgentRun, PlanStep, RunStats, RunStatus, TaskContract, Verification, RunReceipt } from "./types";
+
+/**
+ * node:sqlite, built into Node 22. The point of choosing it over
+ * better-sqlite3 is that there is no native module to compile, which on
+ * Windows-on-ARM is not a detail.
+ */
+
+export type ConversationRow = {
+  id: string;
+  title: string;
+  model: string;
+  endpoint: string;
+  created: number;
+  updated: number;
+};
+
+export type MessageRow = {
+  id: string;
+  conversation_id: string;
+  role: "user" | "assistant" | "tool";
+  content: string;
+  created: number;
+  /** JSON array of tool calls, on an assistant message that made them. */
+  tool_calls: string;
+  /** Which call a tool result answers. */
+  tool_call_id: string;
+  /** Tool name, on a tool result. */
+  name: string;
+  /** The one-line summary shown under the step, kept so a reopened
+      conversation shows the same trail the live one did. */
+  detail: string;
+  run_id: string;
+  reasoning: string;
+  state: string;
+};
+
+/**
+ * A tool result too large to keep re-sending. Held whole here; the model sees
+ * it in full for the first couple of provider requests and a handle after
+ * that, and can page back through this row on demand.
+ */
+export type ObservationRow = {
+  handle: string;
+  conversation_id: string;
+  tool: string;
+  bytes: number;
+  content: string;
+  /** Conversation request counter at the moment it was produced. */
+  first_request: number;
+  created: number;
+  summary: string;
+};
+
+export type AttachmentRow = {
+  id: string;
+  message_id: string;
+  name: string;
+  mime: string;
+  /** "image" goes to the model as a picture; "document" as extracted text. */
+  kind: "image" | "document";
+  /** Extracted text, for documents. */
+  text: string;
+  /** data: URL, for images. */
+  data: string;
+};
+
+/**
+ * Next reloads route modules freely in development, so the handle is parked on
+ * globalThis. Two DatabaseSync handles on one file is not fatal, but the
+ * second one holding a stale schema check is a confusing way to find out.
+ */
+const globalForDb = globalThis as unknown as { sparkChatDb?: DatabaseSync };
+
+export function dbPath() {
+  return process.env.SPARK_CHAT_DB ?? join(process.cwd(), "data", "spark-chat.db");
+}
+
+export function db(): DatabaseSync {
+  if (globalForDb.sparkChatDb) return globalForDb.sparkChatDb;
+
+  const path = dbPath();
+  mkdirSync(dirname(path), { recursive: true });
+
+  const handle = new DatabaseSync(path);
+  handle.exec("PRAGMA journal_mode = WAL");
+  handle.exec("PRAGMA foreign_keys = ON");
+
+  handle.exec(`
+    CREATE TABLE IF NOT EXISTS conversations (
+      id       TEXT PRIMARY KEY,
+      title    TEXT NOT NULL,
+      model    TEXT NOT NULL DEFAULT '',
+      endpoint TEXT NOT NULL DEFAULT '',
+      created  INTEGER NOT NULL,
+      updated  INTEGER NOT NULL,
+      -- Counts provider requests, so an observation knows how old it is.
+      requests INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS messages (
+      id              TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+      role            TEXT NOT NULL,
+      content         TEXT NOT NULL,
+      created         INTEGER NOT NULL,
+      tool_calls      TEXT NOT NULL DEFAULT '',
+      tool_call_id    TEXT NOT NULL DEFAULT '',
+      name            TEXT NOT NULL DEFAULT '',
+      detail          TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS observations (
+      handle          TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+      tool            TEXT NOT NULL,
+      bytes           INTEGER NOT NULL,
+      content         TEXT NOT NULL,
+      first_request   INTEGER NOT NULL,
+      created         INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS attachments (
+      id         TEXT PRIMARY KEY,
+      message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+      name       TEXT NOT NULL,
+      mime       TEXT NOT NULL,
+      kind       TEXT NOT NULL,
+      text       TEXT NOT NULL DEFAULT '',
+      data       TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS settings (
+      key   TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS agent_memories (
+      id TEXT PRIMARY KEY,
+      scope TEXT NOT NULL,
+      key TEXT NOT NULL,
+      value TEXT NOT NULL,
+      author TEXT NOT NULL,
+      source_conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+      source_message_id TEXT REFERENCES messages(id) ON DELETE SET NULL,
+      created INTEGER NOT NULL,
+      updated INTEGER NOT NULL,
+      UNIQUE(scope, key)
+    );
+    CREATE TABLE IF NOT EXISTS agent_journal (
+      run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+      workspace TEXT NOT NULL,
+      content TEXT NOT NULL,
+      created INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS runs (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+      status TEXT NOT NULL,
+      workspace TEXT NOT NULL,
+      endpoint TEXT NOT NULL,
+      model TEXT NOT NULL,
+      started INTEGER NOT NULL,
+      ended INTEGER,
+      error TEXT NOT NULL DEFAULT '',
+      stats TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS runs_by_conversation ON runs(conversation_id, started);
+    CREATE TABLE IF NOT EXISTS delegated_runs (
+      run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+      parent_run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      title TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS delegated_parent ON delegated_runs(parent_run_id);
+    CREATE TABLE IF NOT EXISTS scheduled_tasks (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, prompt TEXT NOT NULL, workspace TEXT NOT NULL,
+      endpoint TEXT NOT NULL, model TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+      next_run INTEGER NOT NULL, interval_minutes INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL,
+      active_run TEXT REFERENCES runs(id) ON DELETE SET NULL,
+      last_run TEXT REFERENCES runs(id) ON DELETE SET NULL, last_error TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS scheduled_task_runs (
+      task_id TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
+      run_id TEXT NOT NULL UNIQUE REFERENCES runs(id) ON DELETE CASCADE,
+      PRIMARY KEY (task_id, run_id)
+    );
+    CREATE TABLE IF NOT EXISTS agent_state (
+      conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+      plan TEXT NOT NULL DEFAULT '[]',
+      memory TEXT NOT NULL DEFAULT '',
+      omitted_ids TEXT NOT NULL DEFAULT '[]'
+    );
+    CREATE TABLE IF NOT EXISTS judgments (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      input_hash TEXT NOT NULL,
+      request TEXT NOT NULL,
+      response TEXT NOT NULL,
+      created INTEGER NOT NULL,
+      UNIQUE(run_id, input_hash)
+    );
+
+    CREATE INDEX IF NOT EXISTS messages_by_conversation
+      ON messages(conversation_id, created);
+    CREATE INDEX IF NOT EXISTS attachments_by_message
+      ON attachments(message_id);
+    CREATE INDEX IF NOT EXISTS observations_by_conversation
+      ON observations(conversation_id);
+  `);
+
+  // CREATE TABLE IF NOT EXISTS leaves an older database on its old shape, so
+  // the columns added since have to be put on by hand.
+  addColumn(handle, "conversations", "requests", "INTEGER NOT NULL DEFAULT 0");
+  addColumn(handle, "messages", "tool_calls", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "messages", "tool_call_id", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "messages", "name", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "messages", "detail", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "messages", "run_id", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "messages", "reasoning", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "messages", "state", "TEXT NOT NULL DEFAULT 'done'");
+  addColumn(handle, "observations", "summary", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "runs", "owner_pid", "INTEGER NOT NULL DEFAULT 0");
+  addColumn(handle, "runs", "receipt", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "scheduled_tasks", "run_requested", "INTEGER NOT NULL DEFAULT 0");
+  addColumn(handle, "agent_state", "contract", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "agent_state", "verification", "TEXT NOT NULL DEFAULT ''");
+
+  const indexed = handle.prepare("SELECT name FROM sqlite_master WHERE name = 'session_fts'").get();
+  handle.exec(`
+    CREATE VIRTUAL TABLE IF NOT EXISTS session_fts USING fts5(content, content='messages', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2');
+    CREATE TRIGGER IF NOT EXISTS session_fts_insert AFTER INSERT ON messages BEGIN
+      INSERT INTO session_fts(rowid, content) VALUES (new.rowid, new.content);
+    END;
+    CREATE TRIGGER IF NOT EXISTS session_fts_delete AFTER DELETE ON messages BEGIN
+      INSERT INTO session_fts(session_fts, rowid, content) VALUES ('delete', old.rowid, old.content);
+    END;
+    CREATE TRIGGER IF NOT EXISTS session_fts_update AFTER UPDATE OF content ON messages BEGIN
+      INSERT INTO session_fts(session_fts, rowid, content) VALUES ('delete', old.rowid, old.content);
+      INSERT INTO session_fts(rowid, content) VALUES (new.rowid, new.content);
+    END;
+  `);
+  if (!indexed) handle.exec("INSERT INTO session_fts(session_fts) VALUES ('rebuild')");
+
+  recoverInterruptedRuns(handle);
+  handle.exec("CREATE UNIQUE INDEX IF NOT EXISTS one_active_run ON runs(conversation_id) WHERE status = 'running'");
+
+  globalForDb.sparkChatDb = handle;
+  return handle;
+}
+
+/** Also called by the scheduler: another owner can die after this DB was opened. */
+export function recoverInterruptedRuns(handle: DatabaseSync = db()) {
+  // A second process may open the same database. Recover only owners which died.
+  const unfinished = handle.prepare("SELECT id, owner_pid FROM runs WHERE status = 'running'").all() as { id: string; owner_pid: number }[];
+  for (const run of unfinished) {
+    let alive = run.owner_pid > 0;
+    if (alive) {
+      try { process.kill(run.owner_pid, 0); } catch (error) { alive = (error as NodeJS.ErrnoException).code === "EPERM"; }
+    }
+    if (!alive) handle.prepare("UPDATE runs SET status = 'interrupted', ended = ?, error = ? WHERE id = ? AND status = 'running' AND owner_pid = ?")
+      .run(Date.now(), "The app stopped during this run. Check the last action before continuing.", run.id, run.owner_pid);
+  }
+}
+
+/**
+ * Fold the write-ahead log back into the database and close cleanly.
+ *
+ * WAL survives a crash, but it does not survive everything: this file was
+ * corrupted once by the app being killed hard, repeatedly, mid-write. Closing
+ * on the way out costs nothing and removes the window.
+ */
+export function closeDb() {
+  const handle = globalForDb.sparkChatDb;
+  if (!handle) return;
+  try {
+    handle.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    handle.close();
+  } catch {
+    // Closing a database that is already gone is not worth a crash on exit.
+  }
+  globalForDb.sparkChatDb = undefined;
+}
+
+function addColumn(handle: DatabaseSync, table: string, column: string, definition: string) {
+  const existing = handle.prepare(`PRAGMA table_info(${table})`).all() as unknown as {
+    name: string;
+  }[];
+  if (existing.some((row) => row.name === column)) return;
+  handle.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+}
+
+// --- settings ---------------------------------------------------------------
+
+/** Small things the user changes from the UI and expects to survive a restart. */
+export function getSetting(key: string): string | null {
+  const row = db().prepare("SELECT value FROM settings WHERE key = ?").get(key) as unknown as
+    | { value?: string }
+    | undefined;
+  return row?.value ?? null;
+}
+
+export function setSetting(key: string, value: string) {
+  db()
+    .prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .run(key, value);
+}
+
+export const newId = () =>
+  `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+
+// --- conversations ----------------------------------------------------------
+
+export function listConversations(): ConversationRow[] {
+  return db()
+    .prepare("SELECT * FROM conversations WHERE id NOT IN (SELECT r.conversation_id FROM delegated_runs d JOIN runs r ON r.id=d.run_id) ORDER BY updated DESC")
+    .all() as unknown as ConversationRow[];
+}
+
+export function createConversation(title: string): ConversationRow {
+  const now = Date.now();
+  const row: ConversationRow = {
+    id: newId(),
+    title,
+    model: "",
+    endpoint: "",
+    created: now,
+    updated: now,
+  };
+  db()
+    .prepare(
+      "INSERT INTO conversations (id, title, model, endpoint, created, updated) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .run(row.id, row.title, row.model, row.endpoint, row.created, row.updated);
+  return row;
+}
+
+export function getConversation(id: string): ConversationRow | null {
+  const row = db().prepare("SELECT * FROM conversations WHERE id = ?").get(id);
+  return (row as unknown as ConversationRow) ?? null;
+}
+
+export function renameConversation(id: string, title: string) {
+  db()
+    .prepare("UPDATE conversations SET title = ?, updated = ? WHERE id = ?")
+    .run(title, Date.now(), id);
+}
+
+export function touchConversation(id: string, model: string, endpoint: string) {
+  db()
+    .prepare("UPDATE conversations SET updated = ?, model = ?, endpoint = ? WHERE id = ?")
+    .run(Date.now(), model, endpoint, id);
+}
+
+export function conversationFamily(id: string): string[] {
+  return (db().prepare(`WITH RECURSIVE family(id) AS (
+    SELECT id FROM conversations WHERE id=?
+    UNION SELECT child.conversation_id FROM family f JOIN runs parent ON parent.conversation_id=f.id
+      JOIN delegated_runs d ON d.parent_run_id=parent.id JOIN runs child ON child.id=d.run_id
+  ) SELECT id FROM family`).all(id) as { id: string }[]).map(row => row.id);
+}
+
+export function deleteConversation(id: string) {
+  const family = conversationFamily(id);
+  db().exec("BEGIN IMMEDIATE");
+  try {
+    for (const member of family.reverse()) db().prepare("DELETE FROM conversations WHERE id = ?").run(member);
+    db().exec("COMMIT");
+  } catch (error) { db().exec("ROLLBACK"); throw error; }
+}
+
+// --- messages ---------------------------------------------------------------
+
+export function listMessages(conversationId: string): MessageRow[] {
+  return db()
+    .prepare("SELECT * FROM messages WHERE conversation_id = ? ORDER BY rowid")
+    .all(conversationId) as unknown as MessageRow[];
+}
+
+export function addMessage(
+  conversationId: string,
+  role: MessageRow["role"],
+  content: string,
+  extra: { toolCalls?: string; toolCallId?: string; name?: string; detail?: string; runId?: string; reasoning?: string; state?: string } = {},
+): MessageRow {
+  const row: MessageRow = {
+    id: newId(),
+    conversation_id: conversationId,
+    role,
+    content,
+    created: Date.now(),
+    tool_calls: extra.toolCalls ?? "",
+    tool_call_id: extra.toolCallId ?? "",
+    name: extra.name ?? "",
+    detail: extra.detail ?? "",
+    run_id: extra.runId ?? "",
+    reasoning: extra.reasoning ?? "",
+    state: extra.state ?? "done",
+  };
+  db()
+    .prepare(
+      `INSERT INTO messages (id, conversation_id, role, content, created, tool_calls, tool_call_id, name, detail, run_id, reasoning, state)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      row.id,
+      row.conversation_id,
+      row.role,
+      row.content,
+      row.created,
+      row.tool_calls,
+      row.tool_call_id,
+      row.name,
+      row.detail,
+      row.run_id,
+      row.reasoning,
+      row.state,
+    );
+  return row;
+}
+
+// --- observations -----------------------------------------------------------
+
+/**
+ * The counter ObservationPack ages results against. Bumped once per provider
+ * request, so "sent in full for the next two requests" is a subtraction
+ * rather than a guess.
+ */
+export function nextRequestIndex(conversationId: string): number {
+  db()
+    .prepare("UPDATE conversations SET requests = requests + 1 WHERE id = ?")
+    .run(conversationId);
+  const row = db()
+    .prepare("SELECT requests FROM conversations WHERE id = ?")
+    .get(conversationId) as unknown as { requests?: number } | undefined;
+  return row?.requests ?? 0;
+}
+
+export function currentRequestIndex(conversationId: string): number {
+  const row = db()
+    .prepare("SELECT requests FROM conversations WHERE id = ?")
+    .get(conversationId) as unknown as { requests?: number } | undefined;
+  return row?.requests ?? 0;
+}
+
+export function addObservation(row: Omit<ObservationRow, "created" | "summary">) {
+  db()
+    .prepare(
+      `INSERT INTO observations (handle, conversation_id, tool, bytes, content, first_request, created)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(row.handle, row.conversation_id, row.tool, row.bytes, row.content, row.first_request, Date.now());
+}
+
+export function getObservation(handle: string): ObservationRow | null {
+  const row = db().prepare("SELECT * FROM observations WHERE handle = ?").get(handle);
+  return (row as unknown as ObservationRow) ?? null;
+}
+
+export function listObservations(conversationId: string): ObservationRow[] {
+  return db()
+    .prepare("SELECT * FROM observations WHERE conversation_id = ?")
+    .all(conversationId) as unknown as ObservationRow[];
+}
+
+// --- attachments ------------------------------------------------------------
+
+export function addAttachment(
+  messageId: string,
+  attachment: Omit<AttachmentRow, "id" | "message_id">,
+) {
+  db()
+    .prepare(
+      "INSERT INTO attachments (id, message_id, name, mime, kind, text, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .run(
+      newId(),
+      messageId,
+      attachment.name,
+      attachment.mime,
+      attachment.kind,
+      attachment.text,
+      attachment.data,
+    );
+}
+
+export function listAttachments(messageIds: string[]): AttachmentRow[] {
+  if (!messageIds.length) return [];
+  const holes = messageIds.map(() => "?").join(", ");
+  return db()
+    .prepare(`SELECT * FROM attachments WHERE message_id IN (${holes})`)
+    .all(...messageIds) as unknown as AttachmentRow[];
+}
+
+export function updateMessage(id: string, content: string, reasoning = "", toolCalls = "", state = "done") {
+  db().prepare("UPDATE messages SET content = ?, reasoning = ?, tool_calls = ?, state = ? WHERE id = ?")
+    .run(content, reasoning, toolCalls, state, id);
+}
+
+/** Close unfinished call groups after a crash; never replay an uncertain action. */
+export function repairInterruptedCalls(conversationId: string) {
+  const rows = listMessages(conversationId);
+  const answered = new Set(rows.filter(row => row.role === "tool").map(row => row.tool_call_id));
+  for (const row of rows) {
+    if (row.role !== "assistant" || !row.tool_calls) continue;
+    for (const call of JSON.parse(row.tool_calls) as { id: string; function: { name: string } }[]) {
+      if (answered.has(call.id)) continue;
+      const detail = "Interrupted. The action may have taken effect; inspect the workspace before retrying.";
+      addMessage(conversationId, "tool", JSON.stringify({ error: detail, interrupted: true }), {
+        toolCallId: call.id, name: call.function.name, runId: row.run_id, detail, state: "stopped",
+      });
+    }
+  }
+  db().prepare("UPDATE messages SET state = 'stopped' WHERE conversation_id = ? AND state = 'active'").run(conversationId);
+}
+
+export function insertRun(run: AgentRun) {
+  db().prepare(`INSERT INTO runs (id, conversation_id, status, workspace, endpoint, model, started, owner_pid)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(run.id, run.conversation_id, run.status, run.workspace, run.endpoint, run.model, run.started, process.pid);
+}
+
+export function getRun(id: string): AgentRun | null {
+  return (db().prepare("SELECT * FROM runs WHERE id = ?").get(id) as AgentRun | undefined) ?? null;
+}
+
+export function listRuns(conversationId: string): AgentRun[] {
+  return db().prepare("SELECT * FROM runs WHERE conversation_id = ? ORDER BY rowid").all(conversationId) as AgentRun[];
+}
+
+export function finishRun(id: string, status: RunStatus, error = "", stats?: RunStats) {
+  db().prepare("UPDATE runs SET status = ?, error = ?, stats = ?, ended = ? WHERE id = ?")
+    .run(status, error, stats ? JSON.stringify(stats) : "", Date.now(), id);
+}
+
+export function getAgentState(conversationId: string): { plan: PlanStep[]; memory: string; omittedIds: string[]; contract: TaskContract | null; verification: Verification | null } {
+  const row = db().prepare("SELECT * FROM agent_state WHERE conversation_id = ?").get(conversationId) as
+    { plan: string; memory: string; omitted_ids: string; contract: string; verification: string } | undefined;
+  return row ? { plan: JSON.parse(row.plan), memory: row.memory, omittedIds: JSON.parse(row.omitted_ids),
+    contract: row.contract ? JSON.parse(row.contract) : null, verification: row.verification ? JSON.parse(row.verification) : null }
+    : { plan: [], memory: "", omittedIds: [], contract: null, verification: null };
+}
+
+export function savePlan(conversationId: string, steps: PlanStep[]) {
+  db().prepare(`INSERT INTO agent_state (conversation_id, plan) VALUES (?, ?)
+    ON CONFLICT(conversation_id) DO UPDATE SET plan = excluded.plan`).run(conversationId, JSON.stringify(steps));
+}
+
+export function saveMemory(conversationId: string, memory: string, omittedIds: string[]) {
+  db().prepare(`INSERT INTO agent_state (conversation_id, memory, omitted_ids) VALUES (?, ?, ?)
+    ON CONFLICT(conversation_id) DO UPDATE SET memory = excluded.memory, omitted_ids = excluded.omitted_ids`)
+    .run(conversationId, memory, JSON.stringify(omittedIds));
+}
+
+export function saveObservationSummary(handle: string, summary: string) {
+  db().prepare("UPDATE observations SET summary = ? WHERE handle = ?").run(summary, handle);
+}
+
+export function saveContract(conversationId: string, contract: TaskContract | null) {
+  db().prepare(`INSERT INTO agent_state (conversation_id, contract) VALUES (?, ?)
+    ON CONFLICT(conversation_id) DO UPDATE SET contract = excluded.contract, verification = ''`).run(conversationId, contract ? JSON.stringify(contract) : "");
+}
+
+export function saveVerification(conversationId: string, verification: Verification | null) {
+  db().prepare("UPDATE agent_state SET verification = ? WHERE conversation_id = ?").run(verification ? JSON.stringify(verification) : "", conversationId);
+}
+
+export function saveReceipt(runId: string, receipt: RunReceipt) {
+  db().prepare("UPDATE runs SET receipt = ? WHERE id = ?").run(JSON.stringify(receipt), runId);
+}
+
+export function getJudgment(runId: string, inputHash?: string): { request: string; response: string } | null {
+  return (inputHash ? db().prepare("SELECT request, response FROM judgments WHERE run_id = ? AND input_hash = ?").get(runId, inputHash)
+    : db().prepare("SELECT request, response FROM judgments WHERE run_id = ? ORDER BY rowid DESC LIMIT 1").get(runId)) as { request: string; response: string } | null ?? null;
+}
+
+export function saveJudgment(runId: string, inputHash: string, request: unknown, response: unknown) {
+  db().prepare("INSERT OR REPLACE INTO judgments (id, run_id, input_hash, request, response, created) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(newId(), runId, inputHash, JSON.stringify(request), JSON.stringify(response), Date.now());
+}

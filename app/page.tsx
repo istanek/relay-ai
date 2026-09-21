@@ -1,0 +1,1165 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import Markdown from "react-markdown";
+import rehypeHighlight from "rehype-highlight";
+import remarkGfm from "remark-gfm";
+import { ICONS, type IconName } from "@/lib/icons";
+import { STAGE_LABELS, STAGE_ICONS } from "@/lib/toolMetadata";
+import { sseData } from "@/lib/sse";
+import TasksPanel from "./TasksPanel";
+import AgentSettings from "./AgentSettings";
+import { ExportObsidianButton } from "./ObsidianSettings";
+import ModelPicker from "./ModelPicker";
+import ResizableChatLayout from "./ResizableChatLayout";
+import ActivityBar from "./ActivityBar";
+import WorkspaceBrowser from "./WorkspaceBrowser";
+import RunReceiptView from "./RunReceiptView";
+import ModelLibrary from "./ModelLibrary";
+import ToolApproval from "./ToolApproval";
+import type { OfflineModel as LocalModel } from "@/lib/offlineModels";
+import CodeBlock from "./CodeBlock";
+import CodeReview, { CodeReviewContext, CopyCodeButton, type ReviewTarget } from "./CodeReview";
+import { runHasOnlyPartialReview } from "@/lib/reviewPresentation";
+import type {
+  Attachment,
+  ChatMessage,
+  Conversation,
+  EndpointModels,
+  RunStats,
+  StreamEvent,
+  CodeProgress,
+  AgentRun,
+  PlanStep,
+  TaskContract,
+} from "@/lib/types";
+
+type Stage = { id: string; label: string; detail?: string; icon?: string; state: "active" | "done" | "error" | "stopped" | "warning" };
+
+/**
+ * One exchange, kept rather than replaced. Tool stages stay available in the
+ * expandable activity history above the conversation.
+ */
+type Turn = {
+  id: string;
+  question: string;
+  attachments: Attachment[];
+  stages: Stage[];
+  thinking: string;
+  reply: string;
+  stats: RunStats | null;
+  error: string | null;
+  done: boolean;
+  run?: AgentRun;
+};
+
+/** endpoint id and model id, as one value so a <select> can carry it. */
+type Choice = { endpoint: string; model: string };
+type ComposerDraft = { text: string; attachments: Attachment[] };
+
+function artifactFromRun(run: AgentRun): ReviewTarget | null {
+  if (run.status === "running" || !run.receipt) return null;
+  try {
+    const change = JSON.parse(run.receipt).changes?.findLast((item: { path: string }) => /\.(md|markdown|png|jpe?g|webp|gif)$/i.test(item.path));
+    return change ? { kind: "file", path: change.path, root: run.workspace, runId: run.id, sha256: change.sha256 } : null;
+  } catch { return null; }
+}
+
+function previewTarget(preview: CodeProgress): ReviewTarget {
+  return preview.phase === "saved" ? { kind: "file", path: preview.path, root: preview.root, runId: preview.runId, sha256: preview.sha256 } : { ...preview, kind: "draft" };
+}
+
+const CHOICE_KEY = "spark-chat.choice";
+
+/** JSON rather than a delimiter: model ids are free to contain anything. */
+const encodeChoice = (choice: Choice) => JSON.stringify(choice);
+
+function decodeChoice(raw: string | null): Choice | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<Choice>;
+    return parsed.endpoint && parsed.model
+      ? { endpoint: parsed.endpoint, model: parsed.model }
+      : null;
+  } catch {
+    // An older, differently encoded value. Fall back to the first model.
+    return null;
+  }
+}
+
+function Glyph({ name }: { name?: string }) {
+  const path = ICONS[(name ?? "search") as IconName] ?? ICONS.search;
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d={path} />
+    </svg>
+  );
+}
+
+function cx(...classes: Array<string | false | null | undefined>) {
+  return classes.filter(Boolean).join(" ");
+}
+
+type StoredMessage = ChatMessage & {
+  runId?: string;
+  reasoning?: string;
+  state?: string;
+  toolCalls?: { id: string; name: string; detail?: string; state?: Stage["state"] }[];
+};
+
+/** One thing the assistant can actually reach, with its current state. */
+
+type LocalServer = {
+  running: boolean;
+  ours: boolean;
+  pid: number | null;
+  port: number;
+  model: string | null;
+  baseUrl: string;
+  loading: string | null;
+  error: string | null;
+};
+
+const gb = (bytes: number) => `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GiB`;
+
+/** Where the agent writes and runs things. */
+type Workspace = { root: string; files: number; canBrowse: boolean };
+
+/** Just the last part of a path, for a button that has no room for the rest. */
+const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+
+/**
+ * A user turn can now span several assistant messages - the rounds the agent
+ * took - so prose accumulates and tool calls become the step trail.
+ */
+function toTurns(messages: StoredMessage[], runs: AgentRun[] = []): Turn[] {
+  const turns: Turn[] = [];
+
+  for (const message of messages) {
+    if (message.role === "user") {
+      turns.push({
+        id: `turn-${turns.length}`,
+        question: message.content,
+        attachments: message.attachments ?? [],
+        stages: [],
+        thinking: "",
+        reply: "",
+        stats: runs.find(run => run.id === message.runId)?.stats ? JSON.parse(runs.find(run => run.id === message.runId)!.stats) : null,
+        error: runs.find(run => run.id === message.runId)?.status === "failed" ? runs.find(run => run.id === message.runId)!.error : null,
+        done: runs.find(run => run.id === message.runId)?.status !== "running",
+        run: runs.find(run => run.id === message.runId),
+      });
+      continue;
+    }
+
+    // An assistant message with no question before it would mean a corrupt
+    // thread; drop it rather than render a reply to nothing.
+    const last = turns[turns.length - 1];
+    if (!last) continue;
+
+    for (const call of message.toolCalls ?? []) {
+      last.stages.push({
+        id: call.id,
+        label: STAGE_LABELS[call.name] ?? `Running ${call.name}`,
+        detail: call.name === "review_answer" && last.run && runHasOnlyPartialReview(last.run) ? "Partial review: favorable judgments on excerpts; full evidence was not verified." : call.detail || undefined,
+        icon: STAGE_ICONS[call.name] ?? "search",
+        state: call.name === "review_answer" && last.run && runHasOnlyPartialReview(last.run) ? "done" : call.name === "review_answer" && call.state === "error" ? "warning" : call.state ?? "done",
+      });
+    }
+
+    if (message.content.trim() && message.state !== "rejected") {
+      last.reply = last.reply ? `${last.reply}\n\n${message.content}` : message.content;
+    }
+    if (message.reasoning) last.thinking += message.reasoning;
+  }
+
+  return turns;
+}
+
+function AttachmentChips({ items, onRemove }: { items: Attachment[]; onRemove?: (id: string) => void }) {
+  if (!items.length) return null;
+  return (
+    <ul className="sp-chips">
+      {items.map((item) => (
+        <li key={item.id} className="sp-chip">
+          <Glyph name={item.kind === "image" ? "photo" : "docs"} />
+          <span>{item.name}</span>
+          {item.note && <em>{item.note}</em>}
+          {onRemove && (
+            <button type="button" onClick={() => onRemove(item.id)} aria-label={`Remove ${item.name}`}>
+              &times;
+            </button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export default function Home() {
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [composers, setComposers] = useState<Record<string, ComposerDraft>>({});
+  const composerKey = activeId ?? "new-chat";
+  const draft = composers[composerKey]?.text ?? "";
+  const pending = composers[composerKey]?.attachments ?? [];
+  const setDraft = useCallback((text: string) => setComposers(current => ({ ...current,
+    [composerKey]: { text, attachments: current[composerKey]?.attachments ?? [] } })), [composerKey]);
+  const setPending = useCallback((value: React.SetStateAction<Attachment[]>) => setComposers(current => ({ ...current,
+    [composerKey]: { text: current[composerKey]?.text ?? "", attachments: typeof value === "function" ? value(current[composerKey]?.attachments ?? []) : value } })), [composerKey]);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [running, setRunning] = useState(false);
+  const [agentSettingsOpen, setAgentSettingsOpen] = useState(false);
+  const [tasksOpen, setTasksOpen] = useState(false);
+  const [settingsRevision, setSettingsRevision] = useState(0);
+  const [stopping, setStopping] = useState(false);
+  const [runId, setRunId] = useState<string | null>(null);
+  const [plan, setPlan] = useState<PlanStep[]>([]);
+  const [contract, setContract] = useState<TaskContract | null>(null);
+  const [contextInfo, setContextInfo] = useState<{ estimatedTokens: number; limit: number; omittedMessages: number } | null>(null);
+  const streamingRef = useRef(false);
+  const [endpoints, setEndpoints] = useState<EndpointModels[] | null>(null);
+  const [choice, setChoice] = useState<Choice | null>(null);
+  const modelSaveRef = useRef<Promise<void>>(Promise.resolve());
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [renameSaving, setRenameSaving] = useState(false);
+  const [localModels, setLocalModels] = useState<LocalModel[]>([]);
+  const [localServer, setLocalServer] = useState<LocalServer | null>(null);
+  const [localBusy, setLocalBusy] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [localRefreshing, setLocalRefreshing] = useState(false);
+  const [localScanError, setLocalScanError] = useState<string | null>(null);
+  const [deleteCandidate, setDeleteCandidate] = useState<LocalModel | null>(null);
+  const [deleteError, setDeleteError] = useState("");
+  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [workspaceBrowserOpen, setWorkspaceBrowserOpen] = useState(false);
+  const [reviewTarget, setReviewTarget] = useState<ReviewTarget | null>(null);
+  const reviewLocked = useRef(false);
+  const closedPreviewRun = useRef<string | null>(null);
+  const [reviewNotice, setReviewNotice] = useState("");
+  const onEditLockChange = useCallback((locked: boolean) => { reviewLocked.current = locked; if (!locked) setReviewNotice(""); }, []);
+  const canLeaveEditor = useCallback(() => {
+    if (!reviewLocked.current) return true;
+    setReviewNotice("Save or cancel editing before closing this file or changing views. Your edits are still here."); return false;
+  }, []);
+  const showAutomaticReview = useCallback((target: ReviewTarget) => {
+    if (reviewLocked.current || (target.kind !== "snippet" && target.runId === closedPreviewRun.current)) return;
+    setReviewTarget(target);
+  }, []);
+  const reviewOpener = useRef<HTMLElement | null>(null);
+  const [conversationLoading, setConversationLoading] = useState(false);
+  const navigationRef = useRef(0);
+  const [workspaceDraft, setWorkspaceDraft] = useState("");
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  /** Seconds the current run has been going, for the working panel. */
+  const [elapsed, setElapsed] = useState(0);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const streamRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const openReview = useCallback((target: ReviewTarget) => {
+    if (!canLeaveEditor()) return;
+    closedPreviewRun.current = null; setReviewNotice("");
+    reviewOpener.current = document.activeElement as HTMLElement | null;
+    setReviewTarget(target); setAgentSettingsOpen(false);
+  }, [canLeaveEditor]);
+  const closeReview = useCallback(() => {
+    if (!canLeaveEditor()) return;
+    if (reviewTarget && reviewTarget.kind !== "snippet") closedPreviewRun.current = reviewTarget.runId || null;
+    setReviewTarget(null);
+    requestAnimationFrame(() => {
+      const opener = reviewOpener.current;
+      if (opener?.isConnected && opener !== document.body && !opener.closest("[hidden]")) opener.focus();
+      else inputRef.current?.focus();
+    });
+  }, [canLeaveEditor, reviewTarget]);
+  useEffect(() => {
+    const node = inputRef.current;
+    if (node) { node.style.height = "auto"; node.style.height = `${Math.min(node.scrollHeight, 200)}px`; }
+  }, [draft, activeId, agentSettingsOpen]);
+
+  // Follow the text down while it is being written, but stop following the
+  // moment the reader scrolls up to re-read something.
+  const pinnedRef = useRef(true);
+  useEffect(() => {
+    const node = streamRef.current;
+    if (!node || !pinnedRef.current) return;
+    node.scrollTop = node.scrollHeight;
+  });
+
+  const onScroll = useCallback(() => {
+    const node = streamRef.current;
+    if (!node) return;
+    pinnedRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60;
+  }, []);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  const loadConversations = useCallback(
+    () =>
+      fetch("/api/conversations")
+        .then((response) => response.json())
+        .then((data: { conversations: Conversation[] }) => {
+          setConversations(data.conversations);
+          return data.conversations;
+        })
+        .catch(() => [] as Conversation[]),
+    [],
+  );
+
+  const rememberChoice = useCallback((picked: Choice) => {
+    const raw = encodeChoice(picked);
+    setChoice(picked);
+    try { localStorage.setItem(CHOICE_KEY, raw); } catch { /* Server-side storage is authoritative. */ }
+    // Serialize rapid selections so a slow earlier save cannot replace the last one.
+    modelSaveRef.current = modelSaveRef.current.then(async () => {
+      const response = await fetch("/api/model-choice", { method: "POST", headers: { "content-type": "application/json" }, body: raw, keepalive: true });
+      if (!response.ok) throw new Error("The selected model could not be saved for the next session.");
+    }).catch(() => { setUploadError("The model is selected, but saving it for the next session failed. Select it again to retry."); });
+  }, []);
+
+  useEffect(() => {
+    void loadConversations();
+  }, [loadConversations]);
+
+  // A run can take a dozen rounds, and a still screen reads as a hung one.
+  useEffect(() => {
+    if (!running) {
+      setElapsed(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = setInterval(() => setElapsed(Math.round((Date.now() - started) / 1000)), 500);
+    return () => clearInterval(timer);
+  }, [running]);
+
+  /**
+   * Refresh available models without silently choosing a different provider.
+   * A disappeared selection remains explicitly marked unavailable.
+   */
+  useEffect(() => {
+    let cancelled = false;
+
+    const refresh = () => fetch("/api/models")
+      .then((response) => response.json())
+      .then((data: { endpoints: EndpointModels[]; savedChoice?: Choice | null }) => {
+        if (cancelled) return;
+        setEndpoints(data.endpoints);
+
+        const available = data.endpoints.flatMap((endpoint) =>
+          endpoint.models.map((model) => ({ endpoint: endpoint.id, model })),
+        );
+        let remembered: Choice | null = null;
+        try { remembered = decodeChoice(localStorage.getItem(CHOICE_KEY)); } catch { /* Storage may be disabled. */ }
+        const restored = data.savedChoice || remembered || available[0] || null;
+        setChoice(current => current || restored);
+        if (!data.savedChoice && remembered) rememberChoice(remembered);
+      })
+      .catch(() => {
+        if (!cancelled) setEndpoints([]);
+      });
+
+    void refresh();
+    const timer = setInterval(() => void refresh(), 60000);
+    return () => {
+      clearInterval(timer);
+      cancelled = true;
+    };
+  }, [settingsRevision, rememberChoice]);
+
+  const refreshLocal = useCallback(async () => {
+    setLocalRefreshing(true); setLocalScanError(null);
+    try {
+      const response = await fetch("/api/local-models", { cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not refresh local models. Try again.");
+      setLocalModels(data.models); setLocalServer(data.server);
+      return data;
+    } catch (error) { setLocalScanError((error as Error).message); return null; }
+    finally { setLocalRefreshing(false); }
+  }, []);
+
+
+  /**
+   * Loading is minutes for a 17 GB file, so the dialog stays open and says so
+   * rather than pretending the click did nothing.
+   */
+  const loadLocal = useCallback(
+    async (model: LocalModel) => {
+      setLocalBusy(model.file);
+      setLocalError(null);
+      let loadedBaseUrl = "";
+      try {
+        const response = await fetch("/api/local-models", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ file: model.file }),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          setLocalError(data.error ?? `Loading failed with status ${response.status}.`);
+        } else {
+          setLocalModels(data.models);
+          setLocalServer(data.server);
+          if (data.server?.error) setLocalError(data.server.error);
+          else if (data.server?.running) loadedBaseUrl = data.server.baseUrl;
+        }
+      } catch (caught) {
+        setLocalError((caught as Error).message);
+      } finally {
+        setLocalBusy(null);
+        // The picker lists what each endpoint serves, which has just changed.
+        void refreshLocal();
+        void fetch("/api/models")
+          .then((r) => r.json())
+          .then((data: { endpoints: EndpointModels[] }) => {
+            setEndpoints(data.endpoints);
+            // Loading a model *is* choosing it. Without this the old name stays
+            // in state while the select, having no option to match it, quietly
+            // displays a different one - so the picker and what gets sent drift
+            // apart.
+            if (!loadedBaseUrl) return;
+            const normalized = (url: string) => url.replace("localhost", "127.0.0.1").replace(/\/$/, "");
+            const local = data.endpoints.find((endpoint) => normalized(endpoint.baseUrl) === normalized(loadedBaseUrl));
+            const served = local?.models[0];
+            if (served) {
+              const picked = { endpoint: local!.id, model: served };
+              rememberChoice(picked);
+            }
+          })
+          .catch(() => undefined);
+      }
+    },
+    [refreshLocal, rememberChoice],
+  );
+
+  const deleteModel = async () => {
+    if (!deleteCandidate) return;
+    setLocalBusy("delete"); setDeleteError("");
+    try {
+      const response = await fetch("/api/model-library", { method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({action:"delete-model",file:deleteCandidate.file}) });
+      const data = await response.json(); if (!response.ok) throw new Error(data.error || "Could not delete model files.");
+      setDeleteCandidate(null); await refreshLocal();
+    } catch (error) { setDeleteError((error as Error).message); }
+    finally { setLocalBusy(null); }
+  };
+
+  const stopLocal = useCallback(async () => {
+    setLocalBusy("stop");
+    setLocalError(null);
+    try {
+      const response = await fetch("/api/local-models", { method: "DELETE" });
+      const data = await response.json(); if (!response.ok) throw new Error(data.error);
+      setLocalModels(data.models);
+      setLocalServer(data.server);
+      setSettingsRevision(value => value + 1);
+    } catch (error) {
+      setLocalError((error as Error).message);
+    } finally {
+      setLocalBusy(null);
+    }
+  }, []);
+
+  const refreshWorkspace = useCallback(
+    () =>
+      fetch("/api/workspace")
+        .then((response) => response.json())
+        .then((data: Workspace) => {
+          setWorkspace(data);
+          setWorkspaceDraft(data.root);
+          return data;
+        })
+        .catch(() => null),
+    [],
+  );
+
+  useEffect(() => {
+    void refreshWorkspace();
+  }, [refreshWorkspace]);
+
+  const saveWorkspace = useCallback(
+    async (options: { browse?: boolean; folder?: string }) => {
+      setWorkspaceError(null);
+      try {
+        const response = await fetch("/api/workspace", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(options),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          setWorkspaceError(data.error ?? `Failed with status ${response.status}.`);
+          return;
+        }
+        setWorkspace(data);
+        setWorkspaceDraft(data.root);
+        if (!data.cancelled) setWorkspaceOpen(false);
+      } catch (caught) {
+        setWorkspaceError((caught as Error).message);
+      }
+    },
+    [],
+  );
+
+  const chooseModel = useCallback((raw: string) => {
+    const picked = decodeChoice(raw);
+    if (!picked) return;
+    rememberChoice(picked);
+  }, [rememberChoice]);
+
+  const detachView = useCallback(() => {
+    navigationRef.current += 1;
+    abortRef.current?.abort(); abortRef.current = null; streamingRef.current = false;
+    setRunning(false); setStopping(false); setRunId(null); setContextInfo(null);
+    setUploadError(null); setPlan([]); setContract(null); setTurns([]); setReviewTarget(null);
+    return navigationRef.current;
+  }, []);
+
+  const openConversation = useCallback(
+    async (id: string) => {
+      if (!canLeaveEditor()) return;
+      setAgentSettingsOpen(false);
+      const navigation = detachView(); setActiveId(id); setConversationLoading(true);
+      try {
+      const response = await fetch(`/api/conversations/${id}`);
+      if (!response.ok) throw new Error("Could not open this conversation.");
+      const data: { messages: StoredMessage[]; runs: AgentRun[]; plan: PlanStep[]; contract: TaskContract | null; codePreview?: CodeProgress } = await response.json();
+      if (navigation !== navigationRef.current) return;
+      setActiveId(id);
+      setTurns(toTurns(data.messages, data.runs));
+      setPlan(data.plan ?? []);
+      setContract(data.contract ?? null);
+      setContextInfo(null);
+      const active = data.runs?.find(run => run.status === "running");
+      setRunId(active?.id ?? null);
+      setRunning(Boolean(active));
+      if (active && data.codePreview) showAutomaticReview(previewTarget(data.codePreview));
+      setUploadError(null);
+      pinnedRef.current = true;
+      } catch (error) { if (navigation === navigationRef.current) setUploadError((error as Error).message); }
+      finally { if (navigation === navigationRef.current) setConversationLoading(false); }
+    },
+    [detachView, canLeaveEditor, showAutomaticReview],
+  );
+
+  const newConversation = useCallback(() => {
+    if (!canLeaveEditor()) return;
+    setAgentSettingsOpen(false);
+    detachView(); setConversationLoading(false);
+    setActiveId(null);
+    setTurns([]);
+    setUploadError(null);
+    setPlan([]);
+    setContract(null);
+    setContextInfo(null);
+    inputRef.current?.focus();
+  }, [detachView, canLeaveEditor]);
+
+  const removeConversation = useCallback(
+    async (id: string) => {
+      if (running) return;
+      if (!canLeaveEditor()) return;
+      const response = await fetch(`/api/conversations/${id}`, { method: "DELETE" });
+      if (!response.ok) { setUploadError("Could not delete this chat. Try again."); return; }
+      setComposers(current => { const next = { ...current }; delete next[id]; return next; });
+      if (activeId === id) {
+        setReviewTarget(null);
+        setActiveId(null);
+        setTurns([]);
+      }
+      void loadConversations();
+    },
+    [activeId, loadConversations, running],
+  );
+
+  const commitRename = useCallback(
+    async (id: string) => {
+      const title = renameDraft.trim();
+      if (!title || renameSaving) return;
+      setRenameSaving(true);
+      try {
+      const response = await fetch(`/api/conversations/${id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title }),
+      });
+      if (!response.ok) throw new Error("Could not rename this chat. Try again.");
+      setRenaming(null); await loadConversations();
+      } catch (error) { setUploadError((error as Error).message); }
+      finally { setRenameSaving(false); }
+    },
+    [loadConversations, renameDraft, renameSaving],
+  );
+
+  const attachFiles = useCallback(async (files: FileList | null) => {
+    if (!files?.length) return;
+    setUploading(true);
+    setUploadError(null);
+
+    const form = new FormData();
+    for (const file of Array.from(files)) form.append("files", file);
+
+    try {
+      const response = await fetch("/api/upload", { method: "POST", body: form });
+      const data: { attachments?: Attachment[]; failures?: string[]; error?: string } =
+        await response.json();
+
+      if (!response.ok) {
+        setUploadError(data.error ?? `Upload failed with status ${response.status}.`);
+        return;
+      }
+      if (data.attachments?.length) setPending((current) => [...current, ...data.attachments!]);
+      if (data.failures?.length) setUploadError(data.failures.join(" "));
+    } catch (caught) {
+      setUploadError((caught as Error).message);
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }, [setPending]);
+
+  const send = useCallback(async (override?: string) => {
+    const question = (override ?? draft).trim();
+    if ((!question && !pending.length) || running || conversationLoading || !choice) return;
+    navigationRef.current += 1;
+    setRunning(true);
+    setStopping(false);
+    setRunId(null);
+    if (!override) { setContract(null); setPlan([]); }
+    streamingRef.current = true;
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    // A conversation has to exist before the first message can be stored
+    // against it.
+    let conversationId = activeId;
+    if (!conversationId) {
+      const created = await fetch("/api/conversations", { method: "POST" })
+        .then((response) => response.json())
+        .then((data: { conversation: Conversation }) => data.conversation)
+        .catch(() => null);
+      if (!created) { setRunning(false); streamingRef.current = false; return; }
+      if (abortRef.current !== controller) return;
+      conversationId = created.id;
+      setActiveId(created.id);
+      setConversations((current) => [created, ...current]);
+    }
+
+    const turnId = `turn-${Date.now()}`;
+    const attachments = override ? [] : pending;
+
+    if (!override) { setDraft(""); setPending([]); }
+    setTurns((current) => [
+      ...current,
+      {
+        id: turnId,
+        question,
+        attachments,
+        stages: [],
+        thinking: "",
+        reply: "",
+        stats: null,
+        error: null,
+        done: false,
+      },
+    ]);
+    setRunning(true);
+    pinnedRef.current = true;
+
+    const update = (change: (turn: Turn) => Turn) => {
+      if (abortRef.current === controller) setTurns((current) => current.map((turn) => (turn.id === turnId ? change(turn) : turn)));
+    };
+
+    const apply = (event: StreamEvent) => {
+      if (abortRef.current !== controller) return;
+      switch (event.type) {
+        case "code_preview":
+          showAutomaticReview(previewTarget(event.preview));
+          break;
+        case "stage":
+          update((turn) => {
+            const existing = turn.stages.findIndex((stage) => stage.id === event.id);
+            if (existing === -1) {
+              return event.state === "done"
+                ? turn
+                : { ...turn, stages: [...turn.stages, { ...event }] };
+            }
+            const stages = [...turn.stages];
+            stages[existing] = {
+              ...stages[existing],
+              state: event.state,
+              detail: event.detail ?? stages[existing].detail,
+              label: event.label || stages[existing].label,
+              icon: event.icon ?? stages[existing].icon,
+            };
+            return { ...turn, stages };
+          });
+          break;
+        // The kiosk streamed these and had nowhere to put them.
+        case "thinking":
+          update((turn) => ({ ...turn, thinking: turn.thinking + event.delta }));
+          break;
+        case "delta":
+          update((turn) => ({ ...turn, reply: turn.reply + event.text }));
+          break;
+        case "replace_reply":
+          update(turn => ({ ...turn, reply: event.text }));
+          break;
+        case "stats":
+          update((turn) => ({ ...turn, stats: event.stats }));
+          break;
+        case "run":
+          setRunId(event.run.id);
+          update(turn => ({ ...turn, run: event.run, done: event.run.status !== "running" }));
+          { const target = artifactFromRun(event.run); if (target) showAutomaticReview(target); }
+          break;
+        case "plan":
+          setPlan(event.steps);
+          break;
+        case "contract":
+          setContract(event.contract);
+          break;
+        case "context":
+          setContextInfo(event);
+          break;
+        case "title":
+          setConversations((current) =>
+            current.map((item) =>
+              item.id === conversationId ? { ...item, title: event.title } : item,
+            ),
+          );
+          break;
+        case "error":
+          update((turn) => ({ ...turn, error: event.message }));
+          break;
+        case "done":
+          update((turn) => ({ ...turn, done: true }));
+          break;
+      }
+    };
+
+    try {
+      const response = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          conversationId,
+          resume: Boolean(override),
+          message: { content: question, attachments },
+          endpoint: choice.endpoint,
+          model: choice.model,
+        }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok || !response.body) {
+        const payload = await response.json().catch(() => ({}));
+        update((turn) => ({
+          ...turn,
+          error: payload.error ?? `Request failed with status ${response.status}.`,
+          done: true,
+        }));
+        return;
+      }
+
+      for await (const payload of sseData(response.body)) {
+        try { apply(JSON.parse(payload) as StreamEvent); } catch { /* Ignore malformed frames. */ }
+      }
+    } catch (caught) {
+      if ((caught as Error).name !== "AbortError") {
+        update((turn) => ({ ...turn, error: (caught as Error).message, done: true }));
+      }
+    } finally {
+      void loadConversations();
+      if (abortRef.current !== controller) return;
+      update(turn => ({ ...turn, done: true }));
+      abortRef.current = null;
+      streamingRef.current = false;
+      setRunning(false);
+      setStopping(false);
+      void loadConversations();
+      inputRef.current?.focus();
+      // A dropped observer connection can be recovered from the durable run.
+      const navigation = navigationRef.current;
+      try {
+        const snapshot = await fetch(`/api/conversations/${conversationId}`).then(response => response.json());
+        if (navigation === navigationRef.current && !abortRef.current) {
+          setTurns(toTurns(snapshot.messages, snapshot.runs));
+          const active = snapshot.runs.find((run: AgentRun) => run.status === "running");
+          setRunning(Boolean(active)); setRunId(active?.id ?? null);
+        }
+      } catch { /* Last rendered data is still available. */ }
+    }
+  }, [activeId, choice, conversationLoading, draft, loadConversations, pending, running, setDraft, setPending]);
+
+  useEffect(() => {
+    const timer = setInterval(() => void loadConversations(), 2000);
+    return () => clearInterval(timer);
+  }, [loadConversations]);
+
+  const stop = useCallback(async () => {
+    if (!runId || stopping) return;
+    setStopping(true);
+    try {
+      const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/stop`, { method: "POST" });
+      if (!response.ok) { const data = await response.json(); throw new Error(data.error || "Could not stop this run. Try again."); }
+    } catch (error) {
+      setUploadError((error as Error).message);
+      setStopping(false);
+    }
+  }, [runId, stopping]);
+
+  // Reopening a conversation can observe an existing run without a second agent.
+  useEffect(() => {
+    if (!running || !activeId || streamingRef.current) return;
+    let cancelled = false;
+    const timer = setInterval(async () => {
+      try {
+        const response = await fetch(`/api/conversations/${activeId}`);
+        const data: { messages: StoredMessage[]; runs: AgentRun[]; plan: PlanStep[]; contract: TaskContract | null; codePreview?: CodeProgress } = await response.json();
+        if (cancelled) return;
+        setTurns(toTurns(data.messages, data.runs));
+        setPlan(data.plan);
+        setContract(data.contract);
+        if (data.codePreview) showAutomaticReview(previewTarget(data.codePreview));
+        const active = data.runs.find(run => run.status === "running");
+        if (!active) {
+          setRunning(false); setStopping(false);
+          const completed = data.runs.find(run => run.id === runId);
+          const target = completed && artifactFromRun(completed);
+          if (target) showAutomaticReview(target);
+        }
+      } catch { /* Keep the last snapshot until the server returns. */ }
+    }, 1500);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [activeId, running, runId, showAutomaticReview]);
+
+  const shownRun = [...turns].reverse().find(turn => turn.run)?.run;
+  const localModelsPanel = <>
+            <ModelLibrary onDownloaded={() => void refreshLocal()} />
+            <div className="sp-local-toolbar"><strong>Downloaded models</strong><button type="button" aria-label="Refresh local models" disabled={localRefreshing || Boolean(localBusy)} onClick={() => void refreshLocal()}>{localRefreshing ? "Refreshing…" : "Refresh"}</button></div>
+            <p className="sp-modal-note">All saved models are listed here. GGUF loads locally with llama.cpp; other formats show their server requirements.</p>
+            <p className="sp-modal-note">Uses the context window saved in Agent settings, capped by the model and any server configuration limit. Reload a loaded model to apply a new context size.</p>
+            <p className="sp-modal-note">
+              Files found on this machine. Loading one starts llama-server on port{" "}
+              {localServer?.port ?? "?"}, which is what the <strong>Local</strong> endpoint talks to.
+            </p>
+
+            {/* A server this app did not start is not its to stop: it is
+                holding the port and, more to the point, the GPU. */}
+            {localServer?.running && !localServer.ours && (
+              <p className="sp-modal-warn">
+                Something already serving on port {localServer.port}
+                {localServer.model ? ` (${localServer.model})` : ""}, started outside this app.
+                Stop it with <code>serveroff</code> first — nothing here will kill it for you.
+              </p>
+            )}
+
+            {localError && <p className="sp-modal-warn">{localError}</p>}
+            {localScanError && <p className="sp-modal-warn" role="alert">{localScanError}</p>}
+
+            <ul className="sp-local-list" aria-label="Downloaded models">
+              {localModels.map((model) => (
+                <li key={model.file} className={cx(model.loaded && "loaded")}>
+                  <div>
+                    <strong>{model.name}</strong>
+                    <small>
+                      {gb(model.bytes)}
+                      {` · ${model.format === "safetensors" ? "Safetensors" : "GGUF"}`}
+                      {model.quantization && ` · ${model.quantization}`}
+                      {model.architecture && ` · ${model.architecture}`}
+                      {model.trainedContext > 0 &&
+                        ` · trained to ${(model.trainedContext / 1024).toFixed(0)}k ctx`}
+                    </small>
+                    {model.format === "safetensors" && <>
+                      <span className="sp-model-availability">{model.availability === "incomplete" ? "Incomplete download" : "Separate server required · Cannot load with llama.cpp"}</span>
+                      <details className="sp-model-requirements"><summary>Model details</summary>
+                        <p>{model.reason}</p>
+                        {model.requestedRuntime && <p>Selected server: {model.requestedRuntime === "vllm" ? "vLLM" : "SGLang"}. Check its support for this model before serving.</p>}
+                        <code>{model.file}</code>
+                        {model.repo && <a href={`https://huggingface.co/${model.repo}`} target="_blank" rel="noreferrer">Model card and serving instructions ↗</a>}
+                      </details>
+                    </>}
+                  </div>
+                  <div className="sp-model-actions">{model.format !== "safetensors" && <button
+                    type="button"
+                    onClick={() => void loadLocal(model)}
+                    disabled={Boolean(localBusy)}
+                  >
+                    {localBusy === model.file ? "Loading…" : model.loaded ? "Reload" : "Load"}
+                  </button>}
+                  {model.deleteDirectory && <button type="button" aria-label={`Delete ${model.name} from library`} disabled={Boolean(localBusy) || model.loaded || running} onClick={() => { setDeleteError(""); setDeleteCandidate(model); }}>Delete</button>}
+                  </div>
+                </li>
+              ))}
+              {localModels.length === 0 && (
+                <li className="sp-local-empty">
+                  No downloaded models yet. Find a model on Hugging Face above, or import an existing GGUF file.
+                </li>
+              )}
+            </ul>
+
+            <footer className="sp-local-status">
+              <span>
+                {localServer?.ours
+                  ? `Serving ${localServer.model ?? "…"} (pid ${localServer.pid})`
+                  : localServer?.running
+                    ? `Port ${localServer.port} is busy`
+                    : "Nothing loaded"}
+              </span>
+              {localServer?.ours && (
+                <button type="button" onClick={() => void stopLocal()} disabled={Boolean(localBusy)}>
+                  {localBusy === "stop" ? "Stopping…" : "Stop"}
+                </button>
+              )}
+            </footer>
+  </>;
+
+  return (
+    <CodeReviewContext.Provider value={openReview}>
+    <ResizableChatLayout>
+      <header className="sp-topbar">
+        <h1 className="sp-page-title">{tasksOpen ? "Tasks" : agentSettingsOpen ? "Settings" : conversations.find(item => item.id === activeId)?.title || "New chat"}</h1>
+        {!agentSettingsOpen && !tasksOpen && activeId && <ExportObsidianButton key={activeId} kind="chat" conversationId={activeId} label="Export chat" disabled={running} />}
+
+        <ModelPicker endpoints={endpoints} choice={choice} disabled={running} onChange={picked => chooseModel(encodeChoice(picked))} onRefresh={() => setSettingsRevision(value => value + 1)} onManage={() => { if (canLeaveEditor()) { setTasksOpen(false); setAgentSettingsOpen(true); } }} />
+
+
+
+      </header>
+
+      <div className="sp-body">
+        <nav id="conversation-sidebar" className="sp-sidebar" aria-label="Chats">
+          <div className="sp-brand"><span><Glyph name="spark" /></span><strong>RTX SPARK AI</strong></div>
+          <div className="sp-rail">
+            <button type="button" className="sp-rail-item sp-new-chat" onClick={() => { setTasksOpen(false); newConversation(); }} disabled={running && !runId}>
+              <span className="sp-plus" aria-hidden="true">+</span><span>New chat</span>
+            </button>
+
+            <button type="button" className="sp-rail-item" aria-current={tasksOpen ? "page" : undefined} onClick={() => { if (canLeaveEditor()) { setTasksOpen(true); setAgentSettingsOpen(false); } }}><Glyph name="list" /><span>Tasks</span></button>
+            <div className="sp-rail-label">Conversations</div>
+            {conversations.map((conversation) =>
+              renaming === conversation.id ? (
+                <form key={conversation.id} className="sp-rename-form" onSubmit={event => { event.preventDefault(); void commitRename(conversation.id); }}>
+                <input
+                  className="sp-rail-rename"
+                  aria-label="Chat name"
+                  value={renameDraft}
+                  maxLength={120}
+                  disabled={renameSaving}
+                  autoFocus
+                  onChange={(event) => setRenameDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") { event.preventDefault(); setRenaming(null); }
+                  }}
+                />
+                <span><button type="submit" disabled={renameSaving || !renameDraft.trim()} aria-label="Save chat name">Save</button><button type="button" disabled={renameSaving} onClick={() => setRenaming(null)}>Cancel</button></span>
+                </form>
+              ) : (
+                <div
+                  key={conversation.id}
+                  data-conversation-id={conversation.id}
+                  className={cx("sp-rail-row", !agentSettingsOpen && activeId === conversation.id && "active")}
+                >
+                  <button
+                    type="button"
+                    className="sp-rail-item"
+                    onClick={() => { setTasksOpen(false); void openConversation(conversation.id); }}
+                    disabled={running && !runId}
+                    title={conversation.title}
+                  >
+                    <Glyph name="list" />
+                    <span>{conversation.title}</span>{conversation.running && <small className="sp-background-dot" title="Agent is running" aria-label="Agent is running">●</small>}
+                  </button>
+                  <span className="sp-rail-tools">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRenameDraft(conversation.title);
+                        setRenaming(conversation.id);
+                      }}
+                      title="Rename chat"
+                      aria-label={`Rename ${conversation.title}`}
+                    >
+                      <Glyph name="pencil" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void removeConversation(conversation.id)}
+                      disabled={running}
+                      aria-label={`Delete ${conversation.title}`}
+                    >
+                      &times;
+                    </button>
+                  </span>
+                </div>
+              ),
+            )}
+          </div>
+          <div className="sp-rail-bottom">
+
+            <button type="button" className="sp-sidebar-workspace" aria-label="Browse workspace" onClick={() => setWorkspaceBrowserOpen(true)} title={shownRun?.workspace || workspace?.root || "Choose a working folder"}>
+              <Glyph name="folder" /><span><strong>{(shownRun?.workspace || workspace?.root || "Workspace").split(/[\\/]/).filter(Boolean).at(-1)}</strong><small>{shownRun?.workspace || workspace?.root || "Choose a working folder"}</small></span>
+            </button>
+            <button className="sp-agent-settings-button" aria-current={agentSettingsOpen ? "page" : undefined} type="button" onClick={() => { if (canLeaveEditor()) { setTasksOpen(false); setAgentSettingsOpen(true); } }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6M15 14v6" /></svg>Settings</button>
+          </div>
+        </nav>
+
+        <main className="sp-main">
+      {tasksOpen && <TasksPanel endpoints={endpoints ?? []} choice={choice} workspace={workspace?.root} onClose={() => setTasksOpen(false)} onOpenConversation={id => { if (canLeaveEditor()) { setTasksOpen(false); void openConversation(id); } }} />}
+      {agentSettingsOpen && <AgentSettings workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setAgentSettingsOpen(false); void openConversation(id); }} localModels={localModelsPanel} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { setSettingsRevision(value => value + 1); }} />}
+          <div className={cx("sp-chat-layout", Boolean(reviewTarget) && "sp-chat-reviewing")} hidden={agentSettingsOpen || tasksOpen}>
+          <div className="sp-panel">
+            <ActivityBar key={activeId || "new-chat"} turns={turns} running={running} elapsed={elapsed} />
+            <div className="sp-stream" ref={streamRef} onScroll={onScroll}>
+              {turns.length === 0 ? (
+                <div className="sp-intro">
+                  <span className="sp-intro-spark"><Glyph name="spark" /></span><h1>What shall we work on?</h1>
+                  <p>
+                    Ask a question, explore an idea, or work on files in your workspace.
+                  </p>
+                </div>
+              ) : (
+                turns.map((turn) => (
+                  <article className="sp-turn" key={turn.id}>
+                    {turn.question && <div className="sp-prompt"><p className="sp-said">{turn.question}</p><div className="sp-message-actions"><CopyCodeButton content={turn.question} label="Copy prompt" /></div></div>}
+                    <AttachmentChips items={turn.attachments} />
+                    <div className="sp-author"><Glyph name="spark" /><strong>RTX Spark</strong></div>
+
+                    {turn.thinking && (
+                      <details className="sp-thinking">
+                        <summary>Thinking</summary>
+                        <pre>{turn.thinking}</pre>
+                      </details>
+                    )}
+
+                    {turn.reply && (<>
+                      <div className={cx("sp-reply", !turn.done && "streaming")}>
+                        <Markdown
+                          remarkPlugins={[remarkGfm]}
+                          rehypePlugins={[rehypeHighlight]}
+                          components={{ pre: CodeBlock }}
+                        >
+                          {turn.reply}
+                        </Markdown>
+                      </div>
+                      <div className="sp-message-actions"><CopyCodeButton content={turn.reply} label="Copy response" /></div>
+                    </>)}
+
+                    <RunReceiptView onReviewFile={openReview} run={turn.run} stats={turn.stats} error={turn.error} steps={turn.stages.length} stages={turn.stages}
+                      onContinue={!running && turn === turns.at(-1) ? () => void send("Continue the previous task. First inspect the last action's effects, then finish the remaining work and verify the result.") : undefined} />
+                  </article>
+                ))
+              )}
+            </div>
+
+            {plan.length > 0 && (
+              <details className="sp-agent-plan" open={running}>
+                <summary>Plan · {plan.filter(step => step.status === "completed").length}/{plan.length} complete</summary>
+                <ol>{plan.map((step, index) => <li key={index} data-status={step.status}><span>{step.status === "completed" ? "✓" : step.status === "in_progress" ? "→" : "○"}</span>{step.step}</li>)}</ol>
+              </details>
+            )}
+            {running && contract && <p className="sp-context-note">Task: {contract.objective}</p>}
+            <div className="sp-composer-wrap">
+              {running && activeId && runId && <ToolApproval key={`${activeId}:${runId}`} conversationId={activeId} runId={runId} />}
+              <div className="sp-composer">
+                {(pending.length > 0 || uploading || uploadError) && <div className="sp-staged">
+                  <AttachmentChips items={pending} onRemove={id => setPending(current => current.filter(item => item.id !== id))} />
+                  {uploading && <p className="sp-staged-note">Reading…</p>}{uploadError && <p className="sp-staged-error" role="alert">{uploadError}</p>}
+                </div>}
+                <textarea ref={inputRef} className="sp-input" rows={1} value={draft} aria-label="Message" placeholder="Ask anything, or work on a file…" disabled={running || conversationLoading}
+                  onChange={event => setDraft(event.target.value)}
+                  onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} />
+                <div className="sp-composer-actions">
+                  <input ref={fileRef} type="file" multiple hidden accept="image/*,.pdf,.docx,.txt,.md,.csv,.json,.log,.xml,.yaml,.yml" onChange={event => void attachFiles(event.target.files)} />
+                  <button type="button" className="sp-attach" onClick={() => fileRef.current?.click()} disabled={running || uploading} aria-label="Attach files" title="Attach files"><span aria-hidden="true">+</span></button>
+                  <button type="button" className="sp-send" onClick={() => running ? void stop() : void send()}
+                    disabled={running ? stopping || !runId : conversationLoading || uploading || (!draft.trim() && !pending.length) || !choice}
+                    aria-label={running ? "Stop agent" : "Send message"} title={running ? "Stop agent" : "Send message"}><span aria-hidden="true">{running ? stopping || !runId ? "…" : "■" : "↑"}</span></button>
+                </div>
+              </div>
+              <div className="sp-composer-meta"><span>Enter to send · Shift+Enter for a new line</span><span title={contextInfo ? `Approximately ${contextInfo.estimatedTokens.toLocaleString()} / ${contextInfo.limit.toLocaleString()} tokens` : undefined}>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span></div>
+            </div>
+          </div>
+          {reviewTarget && <CodeReview target={reviewTarget} onClose={closeReview} onEditLockChange={onEditLockChange} notice={reviewNotice} />}
+          </div>
+        </main>
+      </div>
+
+      {workspaceBrowserOpen && <WorkspaceBrowser onReviewFile={target => { setWorkspaceBrowserOpen(false); openReview(target); }} runId={shownRun?.id} onClose={() => setWorkspaceBrowserOpen(false)} onChangeFolder={() => { setWorkspaceBrowserOpen(false); setWorkspaceOpen(true); }} />}
+      {deleteCandidate && <div className="sp-modal" role="dialog" aria-modal="true" aria-label="Delete downloaded model">
+        <div className="sp-modal-card">
+          <header><h2>Delete downloaded model?</h2><button type="button" aria-label="Close delete confirmation" disabled={localBusy === "delete"} onClick={() => setDeleteCandidate(null)}>×</button></header>
+          <p><strong>{deleteCandidate.name}</strong> · {gb(deleteCandidate.bytes)}</p>
+          <p className="sp-modal-note">This permanently removes this library copy, including all weight shards and its supporting files. Copies outside the agent's library are kept and may still appear as external models.</p>
+          <code className="sp-delete-model-path">{deleteCandidate.deleteDirectory}</code>
+          {deleteError && <p role="alert" className="sp-modal-warn">{deleteError}</p>}
+          <footer><button type="button" disabled={localBusy === "delete"} onClick={() => setDeleteCandidate(null)}>Cancel</button><button type="button" className="sp-delete-model-confirm" disabled={localBusy === "delete"} onClick={() => void deleteModel()}>{localBusy === "delete" ? "Deleting…" : "Delete model files"}</button></footer>
+        </div>
+      </div>}
+      {workspaceOpen && (
+        <div className="sp-modal" role="dialog" aria-modal="true" aria-label="Working folder">
+          <div className="sp-modal-card">
+            <header>
+              <h2>Working folder</h2>
+              <button type="button" onClick={() => setWorkspaceOpen(false)} aria-label="Close">
+                &times;
+              </button>
+            </header>
+
+            <p className="sp-modal-note">
+              File tools use this folder. Commands start here with your account permissions.
+              Existing runs keep their original folder.
+            </p>
+
+            {/* Worth saying plainly: picking a real project here means the
+                agent can overwrite it. */}
+            <p className="sp-modal-warn">
+              Whatever you choose becomes writable. A command it runs starts here but is not
+              otherwise fenced in, so point it at a folder you would not mind it changing.
+            </p>
+
+            {workspaceError && <p className="sp-modal-warn">{workspaceError}</p>}
+
+            <label className="sp-folder-field">
+              <span>Folder</span>
+              <input
+                value={workspaceDraft}
+                spellCheck={false}
+                onChange={(event) => setWorkspaceDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") void saveWorkspace({ folder: workspaceDraft });
+                }}
+              />
+            </label>
+
+            <footer>
+              <span>
+                {workspace
+                  ? `${workspace.files} file${workspace.files === 1 ? "" : "s"} in there now`
+                  : ""}
+              </span>
+              <span className="sp-folder-actions">
+                {workspace?.canBrowse && (
+                  <button type="button" onClick={() => void saveWorkspace({ browse: true })}>
+                    Browse…
+                  </button>
+                )}
+                <button type="button" onClick={() => void saveWorkspace({ folder: workspaceDraft })}>
+                  Use this folder
+                </button>
+              </span>
+            </footer>
+          </div>
+        </div>
+      )}
+
+    </ResizableChatLayout>
+    </CodeReviewContext.Provider>
+  );
+}

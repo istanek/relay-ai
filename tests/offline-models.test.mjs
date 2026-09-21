@@ -1,0 +1,63 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync, existsSync, unlinkSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
+import { createServer } from "node:http";
+import { closeDb, createConversation, finishRun } from "../lib/db.ts";
+import { beginRun } from "../lib/runs.ts";
+import { listOfflineModels, deleteOfflineModel } from "../lib/offlineModels.ts";
+import { modelHome, hubManifest, startModelDownload, listDownloads, searchHubModels } from "../lib/modelLibrary.ts";
+import { GET, POST as loadModel } from "../app/api/local-models/route.ts";
+import { POST as libraryAction } from "../app/api/model-library/route.ts";
+import { fakeProvider, tempWorkspace } from "./helpers.mjs";
+const initial={...process.env}, cleanups=[];
+afterEach(async()=>{for(const cleanup of cleanups.splice(0).reverse())await cleanup();closeDb();delete globalThis.sparkChatLlama;delete globalThis.sparkModelDownloads;for(const key of Object.keys(process.env))if(!(key in initial))delete process.env[key];Object.assign(process.env,initial);});
+async function setup() {
+  const temp=tempWorkspace();cleanups.push(()=>{closeDb();temp.cleanup();});Object.assign(process.env,{SPARK_CHAT_DB:join(temp.path,"db.sqlite"),SPARK_AGENT_HOME:join(temp.path,"agent"),LLAMA_MODEL_DIRS:join(temp.path,"external"),NODE_ENV:"test"});
+  const server=createServer((_q,r)=>{r.destroy();});await new Promise(r=>server.listen(0,"127.0.0.1",r));process.env.LLAMA_PORT=String(server.address().port);cleanups.push(()=>new Promise(r=>{server.closeAllConnections();server.close(r);}));return temp.path;
+}
+function snapshot(folder=join(modelHome(),"nvidia","example-NVFP4","a".repeat(12),"safetensors"),extras={}) {
+  mkdirSync(folder,{recursive:true});const files=["config.json","model-00001-of-00002.safetensors","model-00002-of-00002.safetensors"];
+  writeFileSync(join(folder,files[1]),"first shard");writeFileSync(join(folder,files[2]),"second shard");writeFileSync(join(folder,"config.json"),JSON.stringify({model_type:"qwen3_5_moe",quantization_config:{quant_method:"modelopt",quant_algo:"NVFP4"}}));
+  writeFileSync(join(folder,"spark-model.json"),JSON.stringify({format:"safetensors",repo:"nvidia/example-NVFP4",revision:"a".repeat(40),files,...extras}));return folder;
+}
+const request=body=>new Request("http://localhost/api/model-library",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+test("offline inventory lists a complete older Safetensors snapshot alongside GGUF, not shards or transfer journals",async()=>{
+  await setup();const folder=snapshot(),gguf=join(modelHome(),"small.gguf");writeFileSync(gguf,"GGUF fixture");snapshot(join(modelHome(),".downloads","unfinished"));
+  mkdirSync(join(modelHome(),".downloads"),{recursive:true});writeFileSync(join(modelHome(),".downloads","stale.json"),JSON.stringify({status:"completed",destination:"missing-folder"}));
+  const models=listOfflineModels();assert.equal(models.length,2);const saved=models.find(m=>m.format==="safetensors");assert.equal(saved.file,folder);assert.equal(saved.name,"nvidia/example-NVFP4");assert.equal(saved.quantization,"NVFP4");assert.equal(saved.availability,"external-server");assert.equal(saved.deleteDirectory,folder);assert.match(saved.reason,/llama.cpp server loads GGUF only/);
+  assert.equal(models.find(m=>m.format==="gguf").availability,"loadable");assert.equal((await(await GET()).json()).models.length,2);
+  const load=await loadModel(request({file:folder}));assert.equal(load.status,409);assert.match((await load.json()).error,/Safetensors/);
+  unlinkSync(join(folder,"model-00002-of-00002.safetensors"));assert.equal(listOfflineModels().find(m=>m.file===folder).availability,"incomplete");
+});
+test("snapshot inventory confines manifest paths and does not follow links",async()=>{
+  const root=await setup(),outside=join(root,"outside");mkdirSync(outside);writeFileSync(join(outside,"secret.safetensors"),"outside");const folder=snapshot(undefined,{files:["model-00001-of-00002.safetensors","../../../../../outside/secret.safetensors"]});
+  const saved=listOfflineModels()[0];assert.equal(saved.availability,"incomplete");assert.equal(saved.bytes,11);
+  symlinkSync(outside,join(modelHome(),"linked"),process.platform==="win32"?"junction":"dir");assert.equal(listOfflineModels().length,1);
+  assert.ok(existsSync(join(folder,"spark-model.json")));
+});
+test("delete removes one managed snapshot with all shards, preserves siblings and refuses external paths",async()=>{
+  const root=await setup(),folder=snapshot(),sibling=snapshot(join(modelHome(),"other","snapshot"));const external=join(root,"external");mkdirSync(external);writeFileSync(join(external,"original.gguf"),"GGUF");
+  await assert.rejects(deleteOfflineModel(join(external,"original.gguf")),/Only downloaded/);await assert.rejects(deleteOfflineModel(modelHome()),/Only downloaded/);
+  const response=await libraryAction(request({action:"delete-model",file:folder}));assert.equal(response.status,200);assert.equal((await response.json()).deleted,true);assert.equal(existsSync(folder),false);assert.ok(existsSync(sibling));assert.ok(existsSync(join(external,"original.gguf")));
+  assert.equal((await(await GET()).json()).models.some(m=>m.file===folder),false);
+});
+test("deleting an imported GGUF preserves its original and active/foreign requests cannot delete models",async()=>{
+  const root=await setup(),folder=join(modelHome(),"imported","sample"),original=join(root,"original.gguf");mkdirSync(folder,{recursive:true});writeFileSync(original,"GGUF original");const file=join(folder,"model.gguf");writeFileSync(file,"GGUF copy");writeFileSync(join(folder,"spark-model.json"),JSON.stringify({importedFrom:[original]}));
+  globalThis.sparkChatLlama={pid:process.pid,file,loading:null,error:null};await assert.rejects(deleteOfflineModel(file),/Stop the local/);delete globalThis.sparkChatLlama;
+  const foreign=new Request(request({action:"delete-model",file}),{headers:{origin:"https://evil.example","content-type":"application/json"}});assert.equal((await libraryAction(foreign)).status,403);assert.ok(existsSync(file));
+  const conversation=createConversation("guard"),entry=beginRun(conversation.id,root,"test","test-model");try {assert.equal((await libraryAction(request({action:"delete-model",file}))).status,400);}finally {finishRun(entry.run.id,"completed");entry.dispose();}
+  await deleteOfflineModel(file);assert.equal(existsSync(folder),false);assert.equal(existsSync(original),true);
+});
+test("Hugging Face filters request GGUF and Safetensors explicitly, and complete Safetensors downloads enter inventory",async()=>{
+  await setup();const revision="b".repeat(40);const files={"config.json":Buffer.from('{"model_type":"fixture"}'),"model.safetensors":Buffer.from("weights")};const filters=[];
+  const server=await fakeProvider((_body,response,_n,req)=>{
+    if(req.url.startsWith("/api/models?")){filters.push(new URL(req.url,"http://localhost").searchParams.get("filter"));return response.end(JSON.stringify([{id:"owner/model",downloads:1}]));}
+    if(req.url.startsWith("/api/models/"))return response.end(JSON.stringify({sha:revision,siblings:Object.entries(files).map(([rfilename,b])=>({rfilename,size:b.length}))}));
+    response.end(files[req.url.split("/").at(-1)]);
+  },{metadata:true});cleanups.push(()=>server.close());process.env.SPARK_HF_TEST_URL=new URL(server.url).origin;
+  await searchHubModels("test","gguf");await searchHubModels("test","safetensors");assert.deepEqual(filters,["gguf","safetensors"]);
+  const manifest=await hubManifest("owner/model");assert.ok(!manifest.files.some(f=>f.path.endsWith(".gguf")));
+  const job=await startModelDownload("owner/model",revision,"safetensors",undefined,{runtime:"vllm",autoSetup:false});for(let i=0;i<200&&listDownloads().find(j=>j.id===job.id)?.status==="downloading";i++)await new Promise(r=>setTimeout(r,10));
+  assert.equal(listDownloads().find(j=>j.id===job.id).status,"completed");assert.equal(listOfflineModels()[0].requestedRuntime,"vllm");
+});

@@ -1,0 +1,71 @@
+import { randomUUID } from "node:crypto";
+import type { Message, TurnConfig, TurnResult, ToolCall, StreamCallbacks } from "./provider";
+import { availableTools } from "./tools";
+import { wait } from "./limits";
+import { OutputLimitError } from "./outputBudget";
+
+/** Native Ollama supports num_ctx; its OpenAI compatibility endpoint does not. */
+export async function streamOllama(messages: Message[], cfg: TurnConfig, options: StreamCallbacks): Promise<TurnResult> {
+  const names = new Map(messages.flatMap(message => (message.tool_calls ?? []).map(call => [call.id, call.function.name] as const)));
+  const history = messages.map(message => ({ role: message.role,
+    content: Array.isArray(message.content) ? message.content.filter(part => part.type === "text").map(part => part.text).join("\n") : message.content ?? "",
+    ...(Array.isArray(message.content) ? { images: message.content.filter(part => part.type === "image_url").map(part => {
+      const match = /^data:image\/[^;]+;base64,(.+)$/s.exec(part.image_url.url);
+      if (!match) throw new Error("Ollama images must be attached as local image data."); return match[1];
+    }) } : {}),
+    ...(message.tool_call_id ? { tool_name: names.get(message.tool_call_id) ?? message.name, tool_call_id: message.tool_call_id } : {}),
+    ...(message.tool_calls ? { tool_calls: message.tool_calls.map(call => ({ id: call.id, type: "function", function: { name: call.function.name, arguments: JSON.parse(call.function.arguments) } })) } : {}),
+  }));
+  let response: Response | undefined;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    options.signal?.throwIfAborted();
+    try {
+      response = await fetch(`${cfg.endpoint.baseUrl.replace(/\/v1$/, "")}/api/chat`, {
+        method: "POST", redirect: "error", signal: options.signal,
+        headers: { "content-type": "application/json", ...(cfg.endpoint.apiKey && cfg.endpoint.apiKey !== "not-needed" ? { authorization: `Bearer ${cfg.endpoint.apiKey}` } : {}) },
+        body: JSON.stringify({ model: cfg.model, messages: history, stream: true,
+          options: { num_ctx: cfg.ollamaContext, num_predict: cfg.maxTokens, temperature: cfg.temperature },
+          ...(cfg.supportsThinking ? { think: cfg.reasoningEffort || (/gpt-oss/i.test(cfg.model) ? cfg.enableThinking ? "medium" : "low" : cfg.enableThinking) } : {}), ...(options.useTools !== false ? { tools: availableTools() } : {}) }),
+      });
+    } catch (error) { if (attempt === 2 || options.signal?.aborted) throw error; await wait(300 * (attempt + 1), options.signal); continue; }
+    if (response.ok) break;
+    const error = (await response.text()).slice(0, 500);
+    if (![429, 502, 503, 504].includes(response.status) || attempt === 2) throw new Error(`Model endpoint returned ${response.status}. ${error}`);
+    await wait(300 * (attempt + 1), options.signal);
+  }
+  if (!response?.ok || !response.body) throw new Error("Ollama returned no stream.");
+  const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "" };
+  const reader = response.body.getReader(), decoder = new TextDecoder(); let buffer = "";
+  const accept = (line: string) => {
+    if (line.length > 4 * 1024 * 1024) throw new Error("Ollama stream frame too large.");
+    if (!line.trim()) return;
+    const data = JSON.parse(line);
+    if (data.error) throw new Error(String(data.error));
+    if (typeof data.model === "string") result.servedModel = data.model;
+    if (typeof data.message?.content === "string") { result.content += data.message.content; result.generatedChars += data.message.content.length; options.onDelta(data.message.content); }
+    if (typeof data.message?.thinking === "string") { result.reasoning += data.message.thinking; result.generatedChars += data.message.thinking.length; options.onThinking(data.message.thinking); }
+    for (const call of data.message?.tool_calls ?? []) {
+      if (result.toolCalls.length >= 32) throw new Error("Too many tool calls (maximum 32).");
+      const args = JSON.stringify(call.function?.arguments ?? {});
+      if (args.length > 3 * 1024 * 1024) throw new Error("Tool arguments exceed the 3 MiB limit.");
+      result.toolCalls.push({ id: call.id || `call_${randomUUID()}`, type: "function", function: { name: String(call.function?.name ?? ""), arguments: args } } as ToolCall);
+      options.onToolArguments?.(result.toolCalls.length - 1, String(call.function?.name ?? ""), args, true);
+    }
+    if (data.done) { result.finishReason = data.done_reason || "stop"; result.promptTokens = data.prompt_eval_count || 0; result.completionTokens = data.eval_count || 0; }
+  };
+  try {
+    for (;;) {
+      options.signal?.throwIfAborted();
+      const part = await reader.read();
+      buffer += part.done ? decoder.decode() : decoder.decode(part.value, { stream: true });
+      let newline;
+      while ((newline = buffer.indexOf("\n")) >= 0) { accept(buffer.slice(0, newline)); buffer = buffer.slice(newline + 1); }
+      if (buffer.length > 4 * 1024 * 1024) throw new Error("Ollama stream frame too large.");
+      if (part.done) { accept(buffer); break; }
+    }
+  } finally { await reader.cancel().catch(() => {}); }
+  options.signal?.throwIfAborted();
+  if (!result.finishReason) throw new Error("Ollama stream ended before completion. Partial text was kept.");
+  if (result.finishReason === "length" && result.toolCalls.length) throw new OutputLimitError(result, cfg.maxTokens);
+  return result;
+}

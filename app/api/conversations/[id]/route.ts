@@ -1,0 +1,105 @@
+import { conversationFamily } from "@/lib/db";
+import {
+  deleteConversation,
+  getConversation,
+  listAttachments,
+  listMessages,
+  renameConversation,
+  listRuns,
+  getAgentState,
+  repairInterruptedCalls,
+} from "@/lib/db";
+import type { Attachment, ChatMessage } from "@/lib/types";
+import { activeRun } from "@/lib/runs";
+import { codeProgress } from "@/lib/codeProgress";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+type Context = { params: Promise<{ id: string }> };
+
+export async function GET(_request: Request, context: Context) {
+  const { id } = await context.params;
+
+  const conversation = getConversation(id);
+  if (!conversation) {
+    return Response.json({ error: "No such conversation." }, { status: 404 });
+  }
+
+  if (!activeRun(id)) repairInterruptedCalls(id);
+  const rows = listMessages(id);
+  const attachments = listAttachments(rows.map((row) => row.id));
+
+  const byMessage = new Map<string, Attachment[]>();
+  for (const row of attachments) {
+    const list = byMessage.get(row.message_id) ?? [];
+    list.push({
+      id: row.id,
+      name: row.name,
+      mime: row.mime,
+      kind: row.kind,
+      text: row.text,
+      data: row.data,
+      note: "",
+    });
+    byMessage.set(row.message_id, list);
+  }
+
+  // A tool result row carries the line that was shown under its step. The
+  // payload itself is for the model; the summary is for the reader.
+  const detailByCall = new Map(
+    rows.filter((row) => row.role === "tool").map((row) => [row.tool_call_id, row.detail]),
+  );
+
+  const messages = rows
+    .filter((row) => row.role !== "tool")
+    .map((row) => ({
+      role: row.role,
+      runId: row.run_id,
+      reasoning: row.reasoning,
+      state: row.state,
+      content: row.content,
+      attachments: byMessage.get(row.id),
+      toolCalls: row.tool_calls
+        ? (JSON.parse(row.tool_calls) as { id: string; function: { name: string } }[]).map((call) => ({
+            id: call.id,
+            name: call.function.name,
+            detail: detailByCall.get(call.id) ?? "",
+            state: rows.find(result => result.role === "tool" && result.tool_call_id === call.id)?.state ?? "active",
+          }))
+        : undefined,
+    })) satisfies (ChatMessage & {
+    toolCalls?: { id: string; name: string; detail: string }[];
+  })[];
+
+  const runs = listRuns(id);
+  return Response.json({ conversation, messages, runs, plan: getAgentState(id).plan, contract: getAgentState(id).contract, codePreview: runs[0] ? codeProgress(runs[0].id) : null });
+}
+
+export async function PATCH(request: Request, context: Context) {
+  const { id } = await context.params;
+
+  if (!getConversation(id)) {
+    return Response.json({ error: "No such conversation." }, { status: 404 });
+  }
+
+  const body = await request.json().catch(() => ({}));
+  const title = String(body?.title ?? "").trim();
+  if (!title) {
+    return Response.json({ error: "A title is required." }, { status: 400 });
+  }
+
+  renameConversation(id, title.slice(0, 120));
+  return Response.json({ conversation: getConversation(id) });
+}
+
+export async function DELETE(_request: Request, context: Context) {
+  const { id } = await context.params;
+  const { removeJournalFiles, exportAgentMemories } = await import("@/lib/agentMemory");
+  const family = conversationFamily(id);
+  if (family.some(member => activeRun(member))) return Response.json({ error: "Stop the running agent and its workers before deleting this conversation." }, { status: 409 });
+  for (const member of family) removeJournalFiles(member);
+  deleteConversation(id);
+  exportAgentMemories();
+  return Response.json({ ok: true });
+}

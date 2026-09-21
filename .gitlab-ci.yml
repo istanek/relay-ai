@@ -1,0 +1,49 @@
+stages:
+  - package
+
+variables:
+  WINDOWS_RUNNER_TAG: windows
+  MACOS_RUNNER_TAG: macos
+
+windows-preview:
+  stage: package
+  tags:
+    - $WINDOWS_RUNNER_TAG
+  when: manual
+  parallel:
+    matrix:
+      - BUILD_ARCH: [x64, arm64]
+  script:
+    - npm ci
+    - npm test
+    - npm run typecheck
+    - npm run dist
+  artifacts:
+    name: windows-$BUILD_ARCH-$CI_COMMIT_SHORT_SHA
+    expire_in: 30 days
+    paths:
+      - dist/*.exe
+      - dist/SHA256SUMS.txt
+      - dist/manifest-*.json
+
+macos-preview:
+  stage: package
+  tags:
+    - $MACOS_RUNNER_TAG
+  when: manual
+  parallel:
+    matrix:
+      - BUILD_ARCH: [arm64, x64]
+  script:
+    - npm ci
+    - npm test
+    - npm run typecheck
+    - npm run dist:mac
+  artifacts:
+    name: macos-$BUILD_ARCH-$CI_COMMIT_SHORT_SHA
+    expire_in: 30 days
+    paths:
+      - dist/*.dmg
+      - dist/*.zip
+      - dist/SHA256SUMS.txt
+      - dist/manifest-*.json

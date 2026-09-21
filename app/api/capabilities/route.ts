@@ -1,0 +1,65 @@
+import { listObservations } from "@/lib/db";
+import { canRenderPages, searchProvider, searchReady } from "@/lib/search";
+import { listWorkspace, workspaceRoot } from "@/lib/workspace";
+import { xSearchConfigured } from "@/lib/xSearch";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+/**
+ * What the assistant can actually reach, right now.
+ *
+ * The kiosk had a strip like this and it was decoration: seven labels for
+ * sources that did not exist. Here every line is something the agent really
+ * has, and carries its own state - which is the only reason it earns the space
+ * back.
+ */
+function workspaceNote() {
+  try {
+    const entries = listWorkspace(".", 2);
+    const files = entries.filter((entry) => entry.kind === "file").length;
+    return files ? `${files} file${files === 1 ? "" : "s"}` : "empty";
+  } catch {
+    return workspaceRoot();
+  }
+}
+
+export async function GET(request: Request) {
+  const conversationId = new URL(request.url).searchParams.get("conversation") ?? "";
+  const observations = conversationId ? listObservations(conversationId) : [];
+  const archived = observations.reduce((total, row) => total + row.bytes, 0);
+
+  return Response.json({
+    capabilities: [
+      { id: "search", icon: "search", label: "Web search", note: searchReady() ? searchProvider() === "google" ? "Google · Serper" : searchProvider() === "google-cse" ? "Google · Custom Search" : searchProvider() : "set up in Settings", ready: searchReady() },
+      { id: "x-search", icon: "search", label: "X.com", note: xSearchConfigured() ? "configured · read-only" : "set up in Settings", ready: xSearchConfigured() },
+      {
+        id: "pages",
+        icon: "docs",
+        label: "Web pages",
+        // Plain HTTP always works; the window's own Chromium is the fallback
+        // for anything that will not read without running first.
+        note: canRenderPages() ? "rendered when needed" : "plain http",
+        ready: true,
+      },
+      { id: "files", icon: "folder", label: "Your files", note: "pdf, word, images, text", ready: true },
+      {
+        id: "workspace",
+        icon: "draft",
+        label: "Workspace",
+        // The one folder it can write to and run things in.
+        note: workspaceNote(),
+        ready: true,
+      },
+      {
+        id: "archive",
+        icon: "list",
+        label: "Kept results",
+        note: observations.length
+          ? `${observations.length} · ${(archived / 1024).toFixed(0)} KB`
+          : "nothing yet",
+        ready: observations.length > 0,
+      },
+    ],
+  });
+}

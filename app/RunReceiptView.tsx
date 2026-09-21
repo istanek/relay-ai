@@ -1,0 +1,57 @@
+"use client";
+import WorkerResults from "./WorkerResults";
+import { useState } from "react";
+import { ExportObsidianButton } from "./ObsidianSettings";
+import type { AgentRun, RunReceipt, RunStats } from "@/lib/types";
+import type { ReviewFile } from "./CodeReview";
+import { isMarkdown, isImage, OpenHtmlButton } from "./ArtifactPreview";
+type Stage = { id: string; label: string; detail?: string; state: "active" | "done" | "error" | "stopped" | "warning" };
+import { reviewCriterionLabel, reviewSummary, runNotice } from "@/lib/reviewPresentation";
+
+export default function RunReceiptView({ run, stats, error, steps, stages = [], onContinue, onReviewFile }: { run?: AgentRun; stats?: RunStats | null; error?: string | null; steps: number; stages?: Stage[]; onContinue?: () => void; onReviewFile?: (target: ReviewFile) => void }) {
+  const [open, setOpen] = useState(false);
+  let receipt: RunReceipt | null = null;
+  try { receipt = JSON.parse(run?.receipt || "null"); } catch { /* Retain the outcome even without a valid receipt. */ }
+  const sources = Array.from(new Map((receipt?.sources ?? []).map(source => [source.url, source])).values());
+  const verification = receipt?.verification, notice = runNotice(run, error), review = reviewSummary(receipt?.semanticReview);
+  if (!run && !stats && !error) return null;
+  return <div className="sp-run-result">
+    {!!receipt?.changes.length && run && onReviewFile && <div className="sp-changed-files" aria-label="Changed files">{Array.from(new Map(receipt.changes.map(change => [change.path, change])).values()).map(change =>
+      <div className="sp-artifact-chip" key={change.path}><button type="button" className="sp-review-file" title={change.path} aria-label={`Review ${change.path}`} onClick={() => onReviewFile({ kind: "file", path: change.path, root: run.workspace, runId: run.id, sha256: change.sha256 })}><span aria-hidden="true">‹/›</span><span>{change.path}</span><small>{isMarkdown(change.path) || isImage(change.path) ? "Preview" : "Review"}</small></button><OpenHtmlButton target={{ kind: "file", path: change.path, root: run.workspace, runId: run.id }} /></div>
+    )}</div>}
+    {notice && <div className="sp-run-outcome" data-tone={notice.tone} role="status"><span className="sp-outcome-icon" aria-hidden="true">{notice.tone === "error" ? "!" : notice.tone === "warning" ? "ⓘ" : "○"}</span><span><strong>{notice.title}</strong><span> · {notice.message}</span></span><button type="button" onClick={() => setOpen(value => !value)}>{open ? "Hide details" : "View details"}</button></div>}
+    <details className="sp-receipt" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary>Run details{steps > 0 && ` · ${steps} step${steps === 1 ? "" : "s"}`}{review && <span className="sp-review-note" data-tone={review.tone} title={review.detail}>{review.label}</span>}</summary>
+      {stages.length > 0 && <ol className="sp-run-steps" aria-label="Tool history">{stages.map(stage => <li key={stage.id} data-state={stage.state}><span aria-hidden="true">{stage.state === "active" ? "◌" : stage.state === "done" ? "✓" : "!"}</span><div><strong>{stage.label}</strong><small>{stage.detail || (stage.state === "active" ? "Working…" : stage.state === "done" ? "Completed" : stage.state)}</small></div></li>)}</ol>}
+      {open && run && <WorkerResults run={run} />}
+      {run?.status === "running" && <p role="status">The agent is working. Results update here as each step finishes.</p>}
+      {run && run.status !== "running" && <ExportObsidianButton kind="report" runId={run.id} label="Export report to Obsidian" />}
+      {(run?.error || error) && (run?.error || error) !== receipt?.semanticReview?.detail && <p className="sp-run-error-detail">{run?.error || error}</p>}
+      {stats && <p className="sp-stats">{stats.model} on {stats.endpoint} · {stats.completionTokens} tokens{stats.estimated && " (estimated)"} · {stats.tokensPerSecond} tok/s · {(stats.ms / 1000).toFixed(1)}s</p>}
+      {(notice || run?.status === "needs_review") && onContinue && <button type="button" className="sp-continue" onClick={onContinue}>Continue task</button>}
+      {receipt && <><p>{receipt.changes.length} file changes · {verification ? verification.passed ? `${verification.results.length} checks passed` : "Checks failed" : "No acceptance checks run"}</p>
+    {receipt.contract && <div className="sp-receipt-contract">
+      <strong>{receipt.contract.objective}</strong>
+      <p>Agent-proposed acceptance criteria:</p>
+      <ul>{receipt.contract.acceptance.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul>
+      {!!receipt.contract.constraints.length && <p>Constraints: {receipt.contract.constraints.join("; ")}</p>}
+      {!!receipt.contract.risks.length && <p>Open risks: {receipt.contract.risks.join("; ")}</p>}
+    </div>}
+    {receipt.changes.length > 0 && <ul>{receipt.changes.map((change, index) => <li key={index}><code>{change.path}</code> · SHA-256 {change.sha256.slice(0, 12)}</li>)}</ul>}
+    {receipt.commands.length > 0 && <ul>{receipt.commands.map((command, index) => <li key={index}><code>{command.command.slice(0, 300)}</code> · exit {command.exitCode ?? "unknown"}{command.timedOut ? " · timed out" : ""}{command.cancelled ? " · cancelled" : ""}</li>)}</ul>}
+    {verification && <ul>{verification.results.map((result, index) => <li key={index}>{result.passed ? "✓" : "✗"} {result.check.description}: {result.detail}</li>)}</ul>}
+    {receipt.semanticReview && <div className="sp-jev-review">
+      <strong>{review?.label}</strong><p>{review?.detail}</p>
+      {(receipt.semanticReview.status === "unavailable" || receipt.semanticReview.status === "concern") && review?.detail !== receipt.semanticReview.detail && <p>{receipt.semanticReview.detail}</p>}
+      <ul>{Object.entries(receipt.semanticReview.probabilities).map(([name, value]) => <li key={name}>{reviewCriterionLabel(name, receipt.semanticReview)}: {(value * 100).toFixed(1)}% probability of yes</li>)}</ul>
+      <p className="sp-modal-note">These probabilities describe the criteria above, not the probability that the answer is true.</p>
+      {receipt.semanticReview.evidenceBytes && <p>Tool result text supplied to Jev: {receipt.semanticReview.evidenceBytes.supplied.toLocaleString()} / {receipt.semanticReview.evidenceBytes.original.toLocaleString()} bytes{receipt.semanticReview.evidenceBytes.omittedTools > 0 ? ` · ${receipt.semanticReview.evidenceBytes.omittedTools} earlier tools omitted` : ""}.</p>}
+      <small>{receipt.semanticReview.model} · {receipt.semanticReview.ms} ms · evidence {receipt.semanticReview.coverage}</small>
+    </div>}
+    {sources.length > 0 && <ul>{sources.map((source, index) => <li key={index}><a href={source.url} target="_blank" rel="noreferrer">{source.title && !/^\d+$/.test(source.title.trim()) ? source.title : source.url.replace(/^https?:\/\//, "")}</a></li>)}</ul>}
+    {receipt.failures.length > 0 && <p>{receipt.failures.length} failed or interrupted actions are retained in the record.</p>}
+    <a href={`/api/runs/${encodeURIComponent(run!.id)}/receipt`} download>Download full run record</a>
+      </>}
+    </details>
+  </div>;
+}

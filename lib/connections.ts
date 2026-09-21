@@ -1,0 +1,108 @@
+import { readConfig, envKey, type Endpoint } from "./provider";
+import { validateApiKey } from "./credentials";
+import type { ConnectionSettings } from "./types";
+import { imageGenerationPath } from "./imageGeneration";
+
+const hasKey = (key?: string) => Boolean(key && key !== "not-needed");
+export function connectionSettings(): ConnectionSettings {
+  return {
+    endpoints: readConfig().endpoints.map(({ apiKey, ...endpoint }) => ({ ...endpoint,
+      model: endpoint.model || "", contextTokens: Number(process.env[envKey(endpoint.id, "CONTEXT_TOKENS")]) || null, keyConfigured: hasKey(apiKey) })),
+    defaultModel: readConfig().defaultModel,
+    ollamaDiscovery: process.env.OLLAMA_LAN_DISCOVERY !== "false",
+    searchProvider: (["duckduckgo", "brave", "searxng", "google", "google-cse"].includes(process.env.SEARCH_PROVIDER || "") ? process.env.SEARCH_PROVIDER : "duckduckgo") as ConnectionSettings["searchProvider"],
+    googleKeyConfigured: hasKey(process.env.SEARCH_GOOGLE_KEY), googleSearchEngineId: process.env.SEARCH_GOOGLE_CX || "",
+    serperKeyConfigured: hasKey(process.env.SEARCH_SERPER_KEY),
+    searxngUrl: process.env.SEARCH_SEARXNG_URL || "", braveKeyConfigured: hasKey(process.env.SEARCH_BRAVE_KEY),
+    xSearchEndpoint: process.env.X_SEARCH_ENDPOINT || "", xSearchModel: process.env.X_SEARCH_MODEL || "xai/xai/grok-4.6",
+    imageEndpoint: process.env.IMAGE_GENERATOR_ENDPOINT || "", imageModel: process.env.IMAGE_GENERATOR_MODEL || "openai/openai/gpt-image-2",
+    imagePath: process.env.IMAGE_GENERATOR_PATH || "/images/generations", imageSize: process.env.IMAGE_GENERATOR_SIZE || "1024x1024",
+    imageAlwaysUse: process.env.IMAGE_GENERATOR_ALWAYS_USE === "true",
+  };
+}
+
+function configText(value: unknown, label: string, max = 512): string {
+  if (typeof value !== "string" || value.length > max || /[\r\n\0#$'"`\\]/.test(value)) throw new Error(`${label} contains unsupported characters or is too long.`);
+  return value.trim();
+}
+function baseUrl(value: unknown): string {
+  const raw = configText(value, "Server URL", 2048);
+  let url: URL;
+  try { url = new URL(raw); } catch { throw new Error("Enter a full server URL, including http:// or https://."); }
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error("Use an HTTP(S) server URL without credentials, query parameters or fragments.");
+  return raw.replace(/\/+$/, "");
+}
+
+export function resolveConnectionDraft(value: unknown): Endpoint & { contextTokens: number | null } {
+  if (!value || typeof value !== "object") throw new Error("Invalid model connection.");
+  const draft = value as Record<string, unknown>;
+  const id = configText(draft.id, "Connection ID", 64);
+  if (!/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(id)) throw new Error("Connection IDs must start with a letter and contain only letters, numbers, hyphens or underscores.");
+  const label = configText(draft.label, "Connection name", 100);
+  if (!label) throw new Error("Give each connection a name.");
+  if (!["openai", "ollama", "anthropic"].includes(String(draft.type))) throw new Error("Choose Ollama, Anthropic or an OpenAI-compatible server.");
+  const url = baseUrl(draft.baseUrl);
+  const previous = readConfig().endpoints.find(endpoint => endpoint.id === id);
+  const key = draft.apiKey === undefined ? "" : validateApiKey(draft.apiKey);
+  if (key && draft.removeKey === true) throw new Error("Choose either replacing or removing the key.");
+  if (previous && hasKey(previous.apiKey) && new URL(previous.baseUrl).origin !== new URL(url).origin && !key && draft.removeKey !== true) {
+    throw new Error("The server address changed. Enter the key again or remove it before using the new server.");
+  }
+  const contextTokens = draft.contextTokens ?? null;
+  if (contextTokens !== null && (!Number.isInteger(contextTokens) || Number(contextTokens) < 4096 || Number(contextTokens) > 1000000)) throw new Error("Endpoint context must be 4,096–1,000,000 tokens, or empty for the default.");
+  return { id, label, baseUrl: url, type: draft.type as Endpoint["type"], contextTokens: contextTokens as number | null,
+    model: configText(draft.model ?? "", "Model ID"),
+    apiKey: draft.removeKey === true ? "" : key || (hasKey(previous?.apiKey) ? previous!.apiKey : "") };
+}
+
+/** Validate the complete draft before touching either the file or running config. */
+export function connectionConfigValues(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object") throw new Error("Invalid connections settings.");
+  const draft = value as ConnectionSettings;
+  if (!Array.isArray(draft.endpoints) || !draft.endpoints.length || draft.endpoints.length > 16) throw new Error("Configure between 1 and 16 model connections.");
+  const endpoints = draft.endpoints.map(resolveConnectionDraft);
+  if (new Set(endpoints.map(endpoint => envKey(endpoint.id, "URL"))).size !== endpoints.length) throw new Error("Each connection needs a unique ID.");
+  const values: Record<string, string> = {};
+  // Clear removed entries too, so old secrets cannot reappear through a fallback file.
+  for (const previous of readConfig().endpoints) {
+    if (!endpoints.some(endpoint => endpoint.id === previous.id)) for (const suffix of ["URL", "TYPE", "LABEL", "KEY", "CONTEXT_TOKENS", "MODEL"]) values[envKey(previous.id, suffix)] = "";
+  }
+  for (const endpoint of endpoints) {
+    Object.assign(values, { [envKey(endpoint.id, "URL")]: endpoint.baseUrl, [envKey(endpoint.id, "LABEL")]: endpoint.label,
+      [envKey(endpoint.id, "TYPE")]: endpoint.type, [envKey(endpoint.id, "KEY")]: endpoint.apiKey,
+      [envKey(endpoint.id, "MODEL")]: endpoint.model || "",
+      [envKey(endpoint.id, "CONTEXT_TOKENS")]: endpoint.contextTokens === null ? "" : String(endpoint.contextTokens) });
+  }
+  values.LLM_ENDPOINTS = endpoints.map(endpoint => endpoint.id).join(",");
+  values.LLM_MODEL = configText(draft.defaultModel, "Default model");
+  values.OLLAMA_LAN_DISCOVERY = draft.ollamaDiscovery === false ? "false" : "true";
+  // The single-endpoint form has now been migrated, including its key.
+  values.LLM_API_KEY = "";
+  if (!["duckduckgo", "brave", "searxng", "google", "google-cse"].includes(draft.searchProvider)) throw new Error("Unknown search provider.");
+  values.SEARCH_PROVIDER = draft.searchProvider;
+  values.SEARCH_SEARXNG_URL = draft.searxngUrl ? baseUrl(draft.searxngUrl) : "";
+  values.SEARCH_BRAVE_KEY = draft.removeBraveKey ? "" : (draft.braveApiKey ? validateApiKey(draft.braveApiKey) : process.env.SEARCH_BRAVE_KEY || "");
+  if (draft.removeSerperKey && draft.serperApiKey) throw new Error("Choose either replacing or removing the Serper key.");
+  values.SEARCH_SERPER_KEY = draft.removeSerperKey ? "" : (draft.serperApiKey ? validateApiKey(draft.serperApiKey) : process.env.SEARCH_SERPER_KEY || "");
+  if (draft.searchProvider === "google" && !values.SEARCH_SERPER_KEY) throw new Error("Enter a Serper API key to search Google, or select another search provider.");
+  if (draft.removeGoogleKey && draft.googleApiKey) throw new Error("Choose either replacing or removing the Google key.");
+  values.SEARCH_GOOGLE_KEY = draft.removeGoogleKey ? "" : (draft.googleApiKey ? validateApiKey(draft.googleApiKey) : process.env.SEARCH_GOOGLE_KEY || "");
+  values.SEARCH_GOOGLE_CX = configText(draft.googleSearchEngineId ?? process.env.SEARCH_GOOGLE_CX ?? "", "Search engine ID", 256);
+  if (draft.searchProvider === "google-cse" && (!values.SEARCH_GOOGLE_KEY || !values.SEARCH_GOOGLE_CX)) throw new Error("Google Custom Search requires an API key and Search engine ID (cx).");
+  if (draft.searchProvider === "brave" && !values.SEARCH_BRAVE_KEY) throw new Error("Enter the Brave Search API key.");
+  if (draft.searchProvider === "searxng" && !values.SEARCH_SEARXNG_URL) throw new Error("Enter the SearXNG server URL.");
+  values.X_SEARCH_ENDPOINT = configText(draft.xSearchEndpoint ?? "", "X Search connection", 64);
+  values.X_SEARCH_MODEL = configText(draft.xSearchModel || "xai/xai/grok-4.6", "X Search model");
+  if (values.X_SEARCH_ENDPOINT && !endpoints.some(endpoint => endpoint.id === values.X_SEARCH_ENDPOINT)) throw new Error("Select an existing connection for X Search, or disable it.");
+  if (endpoints.find(endpoint => endpoint.id === values.X_SEARCH_ENDPOINT)?.type === "anthropic") throw new Error("X Search requires an xAI-compatible connection, not the Anthropic Messages API.");
+  values.IMAGE_GENERATOR_ENDPOINT = configText(draft.imageEndpoint ?? process.env.IMAGE_GENERATOR_ENDPOINT ?? "", "Image generator connection", 64);
+  values.IMAGE_GENERATOR_MODEL = configText(draft.imageModel || process.env.IMAGE_GENERATOR_MODEL || "openai/openai/gpt-image-2", "Image model");
+  values.IMAGE_GENERATOR_PATH = imageGenerationPath(draft.imagePath || process.env.IMAGE_GENERATOR_PATH || "/images/generations");
+  values.IMAGE_GENERATOR_SIZE = configText(draft.imageSize || process.env.IMAGE_GENERATOR_SIZE || "1024x1024", "Image size", 32);
+  if (draft.imageAlwaysUse !== undefined && typeof draft.imageAlwaysUse !== "boolean") throw new Error("Image generation preference must be a checkbox value.");
+  values.IMAGE_GENERATOR_ALWAYS_USE = String(draft.imageAlwaysUse ?? (process.env.IMAGE_GENERATOR_ALWAYS_USE === "true"));
+  if (!["1024x1024", "1536x1024", "1024x1536", "auto"].includes(values.IMAGE_GENERATOR_SIZE)) throw new Error("Choose a supported image size.");
+  if (values.IMAGE_GENERATOR_ENDPOINT && !endpoints.some(endpoint => endpoint.id === values.IMAGE_GENERATOR_ENDPOINT)) throw new Error("Select an existing image generator connection, or disable it.");
+  if (endpoints.find(endpoint => endpoint.id === values.IMAGE_GENERATOR_ENDPOINT)?.type === "anthropic") throw new Error("Image generation requires an Images API connection, not the Anthropic Messages API.");
+  return values;
+}

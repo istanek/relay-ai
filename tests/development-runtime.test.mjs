@@ -1,0 +1,81 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, writeFileSync, readdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { join, delimiter } from "node:path";
+import { closeDb, setSetting } from "../lib/db.ts";
+import { developmentEnvironment } from "../lib/runtimePaths.ts";
+import { developmentRelease, developmentHome, ensureDevelopmentRuntime } from "../lib/developmentRuntime.ts";
+import { tempWorkspace } from "./helpers.mjs";
+import { skillInstallPlan, downloadSkillSource } from "../lib/skillInstall.ts";
+const initial = { ...process.env }, originalFetch = globalThis.fetch, cleanups = [];
+afterEach(async () => { await globalThis.__sparkChatStopDevelopment?.(); closeDb(); globalThis.fetch = originalFetch; for (const fn of cleanups.splice(0).reverse()) fn(); for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key]; Object.assign(process.env, initial); });
+function setup() { const temp = tempWorkspace(); cleanups.push(() => temp.cleanup()); Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", SPARK_AGENT_HOME: join(temp.path, "agent") }); return temp.path; }
+test("Skill installer accepts only a concrete public repository and one exact skill, never shell input", () => {
+  setup(); const plan = skillInstallPlan("https://github.com/mattpocock/skills", "grill-me");
+  assert.equal(plan.source, "mattpocock/skills");
+  assert.equal(skillInstallPlan("mattpocock/skills.git", "grill-me").repository, plan.repository);
+  for (const repo of ["https://evil.example/skills", "https://github.com/a/b?token=secret", "https://user:pass@github.com/a/b", "a/b;whoami", "a/../b"]) assert.throws(() => skillInstallPlan(repo, "grill-me"), /repository/);
+  for (const skill of ["*", "../outside", "--global", "grill-me;whoami"]) assert.throws(() => skillInstallPlan("a/b", skill), /exact skill/);
+});
+test("Official development releases select native architecture with a pinned integrity hash", () => {
+  for (const runtime of ["python", "node"]) for (const arch of ["arm64", "x64"]) {
+    const release = developmentRelease(runtime, arch); assert.match(release.digest, /^sha256:[a-f0-9]{64}$/);
+    assert.equal(new URL(release.url).hostname, runtime === "python" ? "www.python.org" : "nodejs.org");
+    assert.equal(release.arch, arch); assert.ok(release.filename.includes(arch === "x64" && runtime === "python" ? "amd64" : arch));
+  }
+  assert.throws(() => developmentRelease("node", "ia32"), /ARM64/);
+});
+test("Skill download pins a commit, preserves resources, checks hashes and rejects selected symlinks", async () => {
+  const root = setup(), bytes = Buffer.from("---\nname: grill-me\ndescription: Test\n---\nInstructions"), commit = "a".repeat(40);
+  const file = { path: "skills/grill-me/SKILL.md", type: "blob", mode: "100644", size: bytes.length, sha: createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex") };
+  let corrupt = false, link = false;
+  globalThis.fetch = async url => {
+    if (String(url).endsWith("/commits/HEAD")) return Response.json({ sha: commit });
+    if (String(url).includes("/git/trees/")) { assert.ok(String(url).includes(commit)); return Response.json({ sha: "b".repeat(40), tree: [{ ...file, mode: link ? "120000" : file.mode }, { path: "unrelated/link", type: "blob", mode: "120000" }] }); }
+    assert.equal(String(url), `https://raw.githubusercontent.com/owner/repo/${commit}/skills/grill-me/SKILL.md`); return new Response(corrupt ? "bad" : bytes);
+  };
+  const result = await downloadSkillSource("owner/repo", "grill-me", join(root, "good"), new AbortController().signal);
+  assert.equal(result.revision, commit); assert.equal(readFileSync(join(result.folder, "SKILL.md"), "utf8"), bytes.toString());
+  corrupt = true; await assert.rejects(downloadSkillSource("owner/repo", "grill-me", join(root, "bad"), new AbortController().signal), /integrity/);
+  link = true; await assert.rejects(downloadSkillSource("owner/repo", "grill-me", join(root, "link"), new AbortController().signal), /links/);
+});
+function skillZip(entries) {
+  const local = [], central = []; let offset = 0;
+  for (const { name, body = "text", attributes = 0 } of entries) {
+    const n = Buffer.from(name), b = Buffer.from(body), h = Buffer.alloc(30), c = Buffer.alloc(46); let crc = 0xffffffff;
+    for (const value of b) { crc ^= value; for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0); } crc = (crc ^ 0xffffffff) >>> 0;
+    h.writeUInt32LE(0x04034b50); h.writeUInt16LE(20, 4); h.writeUInt32LE(crc, 14); h.writeUInt32LE(b.length, 18); h.writeUInt32LE(b.length, 22); h.writeUInt16LE(n.length, 26); local.push(h, n, b);
+    c.writeUInt32LE(0x02014b50); c.writeUInt16LE(0x314, 4); c.writeUInt16LE(20, 6); c.writeUInt32LE(crc, 16); c.writeUInt32LE(b.length, 20); c.writeUInt32LE(b.length, 24); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(attributes >>> 0, 38); c.writeUInt32LE(offset, 42); central.push(c, n); offset += h.length + n.length + b.length;
+  }
+  const directory = Buffer.concat(central), end = Buffer.alloc(22), comment = Buffer.from("a".repeat(40));
+  end.writeUInt32LE(0x06054b50); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(directory.length, 12); end.writeUInt32LE(offset, 16); end.writeUInt16LE(comment.length, 20);
+  return Buffer.concat([...local, directory, end, comment]);
+}
+test("Rate-limited GitHub falls back to the selected ZIP folder without extracting unrelated links or unsafe resources", { skip: process.platform !== "win32" }, async () => {
+  const root = setup(); let entries = [{ name: "repo/skills/grill-me/SKILL.md", body: "Instructions" }, { name: "repo/unrelated/link", attributes: 0xa1ff0000 }];
+  globalThis.fetch = async url => String(url).startsWith("https://api.github.com/") ? new Response("limited", { status: 403 }) : new Response(skillZip(entries));
+  const result = await downloadSkillSource("owner/repo", "grill-me", join(root, "good"), new AbortController().signal);
+  assert.equal(result.revision, "a".repeat(40)); assert.equal(readFileSync(join(result.folder, "SKILL.md"), "utf8"), "Instructions");
+  assert.deepEqual(readdirSync(result.folder), ["SKILL.md"]);
+  entries = [entries[0], { name: "repo/skills/grill-me/../../escaped.txt" }];
+  await assert.rejects(downloadSkillSource("owner/repo", "grill-me", join(root, "unsafe"), new AbortController().signal), /Unsafe/);
+  entries = [entries[0], { name: "repo/skills/grill-me/link", attributes: 0xa1ff0000 }];
+  await assert.rejects(downloadSkillSource("owner/repo", "grill-me", join(root, "link"), new AbortController().signal), /links/);
+});
+test("Command environments prepend managed runtimes and only this project's venv without changing global PATH", () => {
+  const root = setup(), node = join(root, "managed", "node.exe"), venv = join(root, ".venv"), bin = join(venv, process.platform === "win32" ? "Scripts" : "bin");
+  mkdirSync(join(root, "managed")); writeFileSync(node, "placeholder"); setSetting("development.node", node);
+  mkdirSync(bin, { recursive: true }); writeFileSync(join(venv, "pyvenv.cfg"), "home=example"); writeFileSync(join(bin, process.platform === "win32" ? "python.exe" : "python"), "placeholder");
+  const before = process.env.PATH, env = developmentEnvironment(root);
+  assert.equal(env.PATH.split(delimiter)[0], bin); assert.equal(env.VIRTUAL_ENV, venv); assert.equal(process.env.PATH, before);
+  assert.equal(developmentEnvironment(join(root, "other")).VIRTUAL_ENV, initial.VIRTUAL_ENV);
+});
+test("Corrupt runtime download never executes or activates, and its staging folder is cleaned", { skip: process.platform !== "win32" }, async () => {
+  setup(); process.env.PATH = ""; let calls = 0;
+  globalThis.fetch = async (url, options) => { calls++; assert.match(String(url), /^https:\/\/www\.python\.org\//); assert.equal(options.redirect, "error"); return new Response("corrupt", { headers: { "content-length": "7" } }); };
+  await assert.rejects(ensureDevelopmentRuntime("python", process.env.SPARK_AGENT_HOME), /integrity/);
+  assert.equal(calls, 1); assert.deepEqual(readdirSync(developmentHome()), []);
+  assert.equal(existsSync(join(process.env.SPARK_AGENT_HOME, ".venv")), false);
+  const aborted = new AbortController(); aborted.abort(); await assert.rejects(ensureDevelopmentRuntime("node", process.env.SPARK_AGENT_HOME, aborted.signal), /abort/i); assert.equal(calls, 1);
+});

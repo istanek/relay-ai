@@ -1,0 +1,87 @@
+import { addAttachment, addMessage, finishRun, getConversation, listMessages, listRuns, renameConversation, saveContract, savePlan, saveVerification } from "@/lib/db";
+import { readConfig, resolveEndpoint, summariseTitle } from "@/lib/llm";
+import { activeRun, beginRun } from "@/lib/runs";
+import { ensureWorkspace, workspaceRoot } from "@/lib/workspace";
+import type { Attachment, StreamEvent } from "@/lib/types";
+import { localModelChanging } from "@/lib/localModels";
+import { executeRun } from "@/lib/execution";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function POST(request: Request) {
+  let body;
+  try { body = await request.json(); } catch { return Response.json({ error: "Expected a JSON body." }, { status: 400 }); }
+  const conversationId = String(body?.conversationId ?? "");
+  const conversation = getConversation(conversationId);
+  if (!conversation) return Response.json({ error: "No such conversation." }, { status: 404 });
+  if (activeRun(conversationId)) return Response.json({ error: "This conversation already has a running agent." }, { status: 409 });
+  const content = String(body?.message?.content ?? "").trim();
+  const rawAttachments = body?.message?.attachments ?? [];
+  if (!Array.isArray(rawAttachments) || rawAttachments.length > 20) return Response.json({ error: "At most 20 attachments are allowed." }, { status: 400 });
+  const attachments: Attachment[] = rawAttachments.filter(entry => entry && typeof entry === "object").map(entry => ({
+    id: String(entry.id ?? ""), name: String(entry.name ?? "file"), mime: String(entry.mime ?? ""),
+    kind: entry.kind === "image" ? "image" : "document", text: String(entry.text ?? ""), data: String(entry.data ?? ""), note: "",
+  }));
+  if (!content && !attachments.length) return Response.json({ error: "A message or attachment is required." }, { status: 400 });
+  if (content.length > 200000 || attachments.reduce((n, item) => n + item.text.length + item.data.length, 0) > 30 * 1024 * 1024) {
+    return Response.json({ error: "This message is too large. Use smaller attachments." }, { status: 413 });
+  }
+  const model = String(body?.model || readConfig().defaultModel);
+  if (!model) return Response.json({ error: "Choose a model." }, { status: 400 });
+  let endpoint, entry;
+  try {
+    endpoint = resolveEndpoint(body?.endpoint);
+    if (localModelChanging(endpoint.baseUrl)) throw new Error("The local model is loading. Wait for it to finish, or select another server.");
+    const previous = body.resume === true ? listRuns(conversationId).at(-1) : undefined;
+    entry = beginRun(conversationId, ensureWorkspace(previous?.workspace || workspaceRoot()), endpoint.id, model);
+  } catch (error) {
+    return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+  }
+  const { run, controller: runController, dispose } = entry;
+  const priorCount = listMessages(conversationId).length;
+  try {
+    if (body.resume !== true) { saveContract(conversationId, null); savePlan(conversationId, []); }
+    saveVerification(conversationId, null);
+    const message = addMessage(conversationId, "user", content, { runId: run.id });
+    for (const file of attachments) addAttachment(message.id, file);
+  } catch (error) {
+    finishRun(run.id, "failed", String(error)); dispose();
+    return Response.json({ error: "Could not save the message." }, { status: 500 });
+  }
+  // The server owns the run. Navigation only detaches its stream observer.
+  let closed = false;
+  const disconnected = () => { closed = true; };
+  request.signal.addEventListener("abort", disconnected, { once: true });
+  if (request.signal.aborted) disconnected();
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const emit = (event: StreamEvent) => {
+        if (closed) return;
+        try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`)); }
+        catch { closed = true; }
+      };
+      try {
+        await executeRun(entry, emit, { resume: body.resume === true, beforeFinish: async () => {
+          if (priorCount === 0 && getConversation(conversationId)?.title === "New chat") {
+            try {
+              const answer = listMessages(conversationId).filter(row => row.role === "assistant").map(row => row.content).join("\n");
+              const title = await summariseTitle(content, answer, { endpoint: endpoint.id, model, signal: runController.signal });
+              if (title && getConversation(conversationId)?.title === "New chat") { renameConversation(conversationId, title); emit({ type: "title", title }); }
+            } catch { /* Keep a readable fallback title. */ }
+          }
+        } });
+        if (priorCount === 0 && getConversation(conversationId)?.title === "New chat") renameConversation(conversationId, content.slice(0, 70) || "Attachment");
+      } finally {
+        request.signal.removeEventListener("abort", disconnected);
+        if (!closed) { closed = true; controller.close(); }
+      }
+    },
+    cancel() { closed = true; disconnected(); },
+  });
+  return new Response(stream, { headers: {
+    "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform",
+    connection: "keep-alive", "x-accel-buffering": "no",
+  } });
+}

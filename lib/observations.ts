@@ -1,0 +1,57 @@
+import { addObservation, getObservation, newId } from "./db";
+import { boundedNumber, excerpt } from "./limits";
+
+export const PACK_THRESHOLD_BYTES = 10 * 1024;
+export const FULL_REQUESTS = 2;
+export const EXCERPT_BYTES = 1024;
+export const RECALL_PAGE_BYTES = 4 * 1024;
+
+/** JSON contains escaped newlines. Bound bytes, not physical lines. */
+export function packedView(handle: string, bytes: number, content: string, summary = ""): string {
+  if (bytes <= EXCERPT_BYTES) return content;
+  const pages = Math.ceil(bytes / RECALL_PAGE_BYTES);
+  return [
+    `[observation ${handle} - ${bytes} bytes, ${pages} pages]`,
+    `This is an excerpt, not complete JSON. Use obs_recall with handle "${handle}" and page 1 to ${pages} for original evidence.`,
+    ...(summary ? [`${summary.includes('"marker":"verified_log_receipt"') ? "Verified log excerpts (selection may be incomplete)" : "Model-generated evidence summary (verify against the original)"}:\n${excerpt(summary, 4096)}`] : []),
+    excerpt(content, EXCERPT_BYTES),
+  ].join("\n\n");
+}
+
+export function archiveIfLarge(conversationId: string, tool: string, content: string, requestIndex: number) {
+  const bytes = Buffer.byteLength(content, "utf8");
+  if (bytes < PACK_THRESHOLD_BYTES) return { content, handle: null, bytes };
+  const handle = `obs_${newId()}`;
+  addObservation({ handle, conversation_id: conversationId, tool, bytes, content, first_request: requestIndex });
+  return { content, handle, bytes };
+}
+
+export function project(storedContent: string, handle: string | null, currentRequest: number, force = false): string {
+  if (!handle) return storedContent;
+  const observation = getObservation(handle);
+  if (!observation) return storedContent;
+  if (!force && currentRequest - observation.first_request <= FULL_REQUESTS) return observation.content;
+  if (!force && observation.tool === "run_command" && observation.summary.startsWith("[reduction_unavailable]")) return observation.content;
+  return packedView(observation.handle, observation.bytes, observation.content, observation.summary);
+}
+
+export function recall(handle: string, page: number, conversationId?: string) {
+  const observation = getObservation(handle);
+  if (!observation || (conversationId && observation.conversation_id !== conversationId)) return null;
+  const pages = Math.max(1, Math.ceil(observation.bytes / RECALL_PAGE_BYTES));
+  const wanted = boundedNumber(page, 1, 1, pages);
+  const buffer = Buffer.from(observation.content, "utf8");
+  let start = (wanted - 1) * RECALL_PAGE_BYTES;
+  let end = Math.min(buffer.length, wanted * RECALL_PAGE_BYTES);
+  // Neighbouring pages share the adjusted boundary; all pages reconstruct the original.
+  while (start > 0 && (buffer[start] & 0xc0) === 0x80) start -= 1;
+  while (end < buffer.length && end > start && (buffer[end] & 0xc0) === 0x80) end -= 1;
+  return { handle, page: wanted, pages, bytes: observation.bytes, tool: observation.tool, text: buffer.subarray(start, end).toString("utf8") };
+}
+
+const MARKER = /^@@obs:([A-Za-z0-9_]+)@@\n/;
+export const withHandle = (content: string, handle: string | null) => handle ? `@@obs:${handle}@@\n${content}` : content;
+export function splitHandle(stored: string): { handle: string | null; content: string } {
+  const found = stored.match(MARKER);
+  return found ? { handle: found[1], content: stored.slice(found[0].length) } : { handle: null, content: stored };
+}

@@ -1,0 +1,15 @@
+.sp-tasks { height:100%; overflow:auto; padding:32px; max-width:1100px; margin:0 auto; width:100%; box-sizing:border-box; }
+.sp-tasks > header, .sp-task-card > header { display:flex; align-items:center; justify-content:space-between; gap:20px; }
+.sp-tasks h1 { margin:0; font-size:26px; }.sp-tasks h2 { font-size:17px; margin:0; }
+.sp-tasks button, .sp-tasks input, .sp-tasks select, .sp-tasks textarea { font:inherit; color:inherit; background:var(--sp-surface, transparent); border:1px solid var(--sp-line); border-radius:8px; padding:9px 12px; }
+.sp-tasks button { cursor:pointer; }.sp-tasks button:disabled { opacity:.5; cursor:default; }
+.sp-tasks button:hover:not(:disabled) { background:#9875e71a; }.sp-tasks input:focus-visible, .sp-tasks textarea:focus-visible, .sp-tasks button:focus-visible, .sp-tasks select:focus-visible { outline:2px solid #ad8fe8; outline-offset:2px; }
+.sp-task-create { margin:24px 0; padding:20px; border:1px solid var(--sp-line); border-radius:12px; }
+.sp-task-create summary, .sp-task-card summary { cursor:pointer; }.sp-task-create form { display:grid; gap:16px; margin-top:20px; }
+.sp-task-create label { display:grid; gap:7px; font-size:14px; }.sp-task-create textarea { resize:vertical; min-height:100px; }.sp-task-create input, .sp-task-create select { min-width:0; width:100%; box-sizing:border-box; }
+.sp-task-fields { display:grid; grid-template-columns:1fr 1fr; gap:16px; }.sp-task-create button[type=submit] { justify-self:start; background:#9670dc; color:#fff; }
+.sp-task-list { display:grid; gap:16px; }.sp-task-card { padding:22px; border:1px solid var(--sp-line); border-radius:12px; }.sp-task-card header span { color:#b29bd8; font-size:13px; }
+.sp-rail-item[aria-current=page] { background:var(--sp-selected); color:var(--sp-accent); border-radius:8px; }
+.sp-task-prompt { white-space:pre-wrap; overflow-wrap:anywhere; }.sp-task-workspace { display:block; overflow-wrap:anywhere; opacity:.7; }.sp-task-actions { display:flex; flex-wrap:wrap; gap:8px; margin:18px 0; }.sp-task-card li { margin:8px 0; }
+.sp-workers { margin:16px 0; padding:12px; border:1px solid #8884; border-radius:8px; }.sp-workers details { margin:12px 0; }.sp-workers pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:400px; overflow:auto; font:inherit; }
+@media(max-width:700px) { .sp-tasks { padding:18px; }.sp-task-fields { grid-template-columns:1fr; }.sp-tasks > header { align-items:flex-start; } }

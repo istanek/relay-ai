@@ -1,0 +1,229 @@
+"use client";
+import { RECOMMENDED_OUTPUT_TOKENS } from "@/lib/outputBudget";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { ConnectionSettings, EndpointModels, HarnessSettings } from "@/lib/types";
+import ContextSelect from "./ContextSelect";
+import AgentProfile from "./AgentProfile";
+import IntegrationsSettings from "./IntegrationsSettings";
+import ObsidianSettings from "./ObsidianSettings";
+import DevelopmentSettings from "./DevelopmentSettings";
+import { useUiPreferences } from "./UiPreferences";
+
+type Connection = ConnectionSettings["endpoints"][number];
+const presets: Record<string, Pick<Connection, "label" | "baseUrl" | "type" | "model">> = {
+  openai: { label: "OpenAI API", baseUrl: "https://api.openai.com/v1", type: "openai", model: "" },
+  anthropic: { label: "Anthropic Claude API", baseUrl: "https://api.anthropic.com/v1", type: "anthropic", model: "" },
+  openrouter: { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", type: "openai", model: "" },
+  llama: { label: "llama.cpp", baseUrl: "http://127.0.0.1:8080/v1", type: "openai", model: "" },
+  vllm: { label: "vLLM", baseUrl: "http://127.0.0.1:8000/v1", type: "openai", model: "" },
+  unsloth: { label: "Unsloth / llama.cpp", baseUrl: "http://127.0.0.1:8001/v1", type: "openai", model: "" },
+  lmstudio: { label: "LM Studio", baseUrl: "http://127.0.0.1:1234/v1", type: "openai", model: "" },
+  sglang: { label: "SGLang", baseUrl: "http://127.0.0.1:30000/v1", type: "openai", model: "" },
+  local: { label: "Local Ollama", baseUrl: "http://127.0.0.1:11434/v1", type: "ollama", model: "" },
+  cloud: { label: "Ollama Cloud", baseUrl: "https://ollama.com/v1", type: "ollama", model: "" },
+  nvidia: { label: "NVIDIA Inference", baseUrl: "https://inference-api.nvidia.com/v1", type: "openai", model: "xai/xai/grok-4.6" },
+  xai: { label: "xAI / Grok API", baseUrl: "https://api.x.ai/v1", type: "openai", model: "grok-4.6" },
+  custom: { label: "Custom server", baseUrl: "", type: "openai", model: "" },
+};
+
+function KeyField({ label, configured, value = "", removed = false, onChange }: {
+  label: string; configured: boolean; value?: string; removed?: boolean; onChange: (value: string, removed: boolean) => void;
+}) {
+  return <div className="sp-key-field">
+    <label className="sp-agent-field"><span>{label}</span><input type="password" autoComplete="new-password" spellCheck={false} value={value}
+      placeholder={removed ? "Will be removed on save" : configured ? "Saved · enter to replace" : "Enter API key (optional locally)"}
+      onChange={event => onChange(event.target.value, false)} /></label>
+    {configured && <button type="button" className="sp-settings-link" onClick={() => onChange("", !removed)}>{removed ? "Keep saved key" : "Remove saved key"}</button>}
+  </div>;
+}
+
+export default function AgentSettings({ endpoints, onClose, onSaved, localModels, onModelsOpen, workspace, onOpenConversation }: { endpoints: EndpointModels[]; onClose: () => void; onSaved: () => void; localModels: ReactNode; onModelsOpen: () => void; workspace?: string; onOpenConversation: (id: string) => void }) {
+  const [settings, setSettings] = useState<HarnessSettings | null>(null);
+  const [connections, setConnections] = useState<ConnectionSettings | null>(null);
+  const [tab, setTab] = useState("connections");
+  const [expandedConnection, setExpandedConnection] = useState<string | null>(null);
+  const ui = useUiPreferences();
+  const sections = [["connections", "Connections"], ["local", "Local models"], ["images", "Image generator"], ["services", "Jev, X & search"], ["agent", "Agent"], ["identity", "Identity & memory"], ["mcp", "MCP servers"], ["skills", "Skills"], ["obsidian", "Obsidian"], ["appearance", "Appearance"]];
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [typeSafeKey, setTypeSafeKey] = useState("");
+  const [removeTypeSafeKey, setRemoveTypeSafeKey] = useState(false);
+  const [keyConfigured, setKeyConfigured] = useState(false);
+  const [testResults, setTestResults] = useState<Record<string, string>>({});
+  const [testing, setTesting] = useState("");
+  const card = useRef<HTMLDivElement>(null);
+  const testController = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const previous = document.activeElement as HTMLElement | null;
+    card.current?.focus();
+    fetch("/api/agent-settings", { signal: controller.signal }).then(async response => {
+      const data = await response.json(); if (!response.ok) throw new Error(data.error);
+      setSettings(data.settings); setConnections(data.connections); setKeyConfigured(data.typeSafeKeyConfigured);
+    }).catch(error => { if (!controller.signal.aborted) setError(error.message); });
+    return () => { controller.abort(); testController.current?.abort(); previous?.focus(); };
+  }, []);
+  const save = async () => {
+    setSaving(true); setError("");
+    try {
+      const response = await fetch("/api/agent-settings", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...settings, connections, removeTypeSafeKey, ...(typeSafeKey ? { typeSafeApiKey: typeSafeKey } : {}) }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      setTypeSafeKey(""); onSaved(); onClose();
+    } catch (error) { setError((error as Error).message); }
+    finally { setSaving(false); }
+  };
+  const updateConnection = (id: string, patch: Partial<Connection>) => {
+    setConnections(current => current && ({ ...current, endpoints: current.endpoints.map(endpoint => endpoint.id === id ? { ...endpoint, ...patch } : endpoint) }));
+    setTestResults(current => ({ ...current, [id]: "" }));
+  };
+  const addConnection = (preset: string, forXSearch = false) => {
+    if (!connections || !presets[preset]) return;
+    if (forXSearch) {
+      const existing = connections.endpoints.find(endpoint => endpoint.baseUrl.replace(/\/+$/, "") === presets[preset].baseUrl);
+      if (existing) { setExpandedConnection(existing.id); setConnections({ ...connections, xSearchEndpoint: existing.id, xSearchModel: existing.model || presets[preset].model }); return; }
+    }
+    if (connections.endpoints.length >= 16) { setError("Remove an unused connection before adding another."); return; }
+    let id = preset; let index = 2;
+    while (connections.endpoints.some(endpoint => endpoint.id === id)) id = `${preset}_${index++}`;
+    setExpandedConnection(id);
+    setConnections({ ...connections, endpoints: [...connections.endpoints, { ...presets[preset], id, keyConfigured: false, contextTokens: null }],
+      ...(forXSearch ? { xSearchEndpoint: id, xSearchModel: presets[preset].model } : {}) });
+  };
+  const testConnection = async (endpoint: Connection) => {
+    const controller = new AbortController(); testController.current = controller;
+    setTesting(endpoint.id); setTestResults(current => ({ ...current, [endpoint.id]: "Checking model list…" }));
+    try {
+      const response = await fetch("/api/agent-settings/test", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(endpoint), signal: controller.signal });
+      const data = await response.json();
+      setTestResults(current => ({ ...current, [endpoint.id]: data.error || `Connected · ${data.models.length} models available` }));
+    } catch (error) { if (!controller.signal.aborted) setTestResults(current => ({ ...current, [endpoint.id]: (error as Error).message })); }
+    finally { if (!controller.signal.aborted) setTesting(""); }
+  };
+  const numeric = (key: keyof Pick<HarnessSettings, "maxRounds" | "maxRunSeconds" | "contextTokens" | "maxOutputTokens">, label: string, min: number, max: number) => settings && (
+    <label className="sp-agent-field"><span>{label}</span><input type="number" min={min} max={max} value={settings[key]} onChange={event => setSettings({ ...settings, [key]: Number(event.target.value) })} /></label>
+  );
+  const selected = settings?.reducerEndpoint ? JSON.stringify([settings.reducerEndpoint, settings.reducerModel]) : "";
+  const xConnection = connections?.endpoints.find(endpoint => endpoint.id === connections.xSearchEndpoint);
+  const choices = (connections?.endpoints ?? []).flatMap(endpoint => [...new Set([...(endpoints.find(item => item.id === endpoint.id)?.models ?? []), endpoint.model].filter(Boolean))]
+    .map(model => ({ value: JSON.stringify([endpoint.id, model]), label: `${endpoint.label} / ${model}` })));
+
+  return <section className="sp-settings-view" role="region" aria-label="Settings" onKeyDown={event => { if (event.key === "Escape" && !saving) onClose(); }}>
+    <div className="sp-settings-card" ref={card} tabIndex={-1}>
+      <nav className="sp-settings-tabs" aria-label="Settings sections">{sections.map(([id, label]) =>
+        <button type="button" key={id} aria-current={tab === id ? "page" : undefined} onClick={() => { setTab(id); if (id === "local") onModelsOpen(); }}>{label}</button>)}</nav>
+      <div className="sp-settings-content">
+      <header><h2>{sections.find(([id]) => id === tab)?.[1]}</h2><button type="button" onClick={onClose} aria-label="Close settings" disabled={saving}>×</button></header>
+      {error && <p className="sp-modal-warn" role="alert">{error}</p>}
+      {settings && connections ? <fieldset className="sp-settings-body" disabled={saving}>
+        {tab === "local" && localModels}
+        {(tab === "mcp" || tab === "skills") && <IntegrationsSettings key={tab} section={tab} />}
+        {tab === "obsidian" && <ObsidianSettings />}
+        {tab === "images" && <div className="sp-agent-fields">
+          <p className="sp-modal-note">Let the agent create images and save them in the workspace. Uses the selected connection's API key.</p>
+          <label className="sp-agent-field"><span>Image generator connection</span><select aria-label="Image generator connection" value={connections.imageEndpoint || ""} onChange={event => setConnections({ ...connections, imageEndpoint: event.target.value })}><option value="">Disabled</option>{connections.endpoints.filter(endpoint => endpoint.type !== "anthropic").map(endpoint => <option key={endpoint.id} value={endpoint.id}>{endpoint.label}</option>)}</select></label>
+          {(() => { const endpoint = connections.endpoints.find(item => item.id === connections.imageEndpoint); return endpoint && <KeyField label="Image generator API key" configured={endpoint.keyConfigured} value={endpoint.apiKey} removed={endpoint.removeKey} onChange={(apiKey, removeKey) => updateConnection(endpoint.id, { apiKey, removeKey })} />; })()}
+          <label className="sp-agent-field"><span>Image model</span><input aria-label="Image model" value={connections.imageModel || ""} placeholder="openai/openai/gpt-image-2" onChange={event => setConnections({ ...connections, imageModel: event.target.value })} /></label>
+          <label className="sp-agent-field"><span>Always use this model for image generation</span><input type="checkbox" checked={connections.imageAlwaysUse === true} disabled={!connections.imageEndpoint} onChange={event => setConnections({ ...connections, imageAlwaysUse: event.target.checked })} /></label>
+          <p className="sp-modal-note">When enabled, the agent is instructed to use this image service for picture requests, regardless of the chat model. Requests for drawing code or diagrams still follow your instructions.</p>
+          <label className="sp-agent-field"><span>Image size</span><select value={connections.imageSize || "1024x1024"} onChange={event => setConnections({ ...connections, imageSize: event.target.value })}>{["1024x1024", "1536x1024", "1024x1536", "auto"].map(size => <option key={size}>{size}</option>)}</select></label>
+          <details className="sp-advanced"><summary>API route</summary><label className="sp-agent-field"><span>Path after the connection's base URL</span><input aria-label="Image API route" value={connections.imagePath || "/images/generations"} onChange={event => setConnections({ ...connections, imagePath: event.target.value })} /></label><p className="sp-modal-note">Uses the Images API with prompt, n and size. The server must support this model and route. A chat-completions URL expects a different request format.</p></details>
+          <p className="sp-modal-note">After saving, ask for an image in any chat. Generation can incur provider charges.</p>
+        </div>}
+        {tab === "identity" && <AgentProfile workspace={workspace} onOpenConversation={onOpenConversation} />}
+        {tab === "appearance" && <div className="sp-appearance">
+          <p className="sp-modal-note">Choose how Spark looks. Your preference is saved automatically.</p>
+          <div className="sp-theme-options" role="group" aria-label="Color theme">{(["light", "dark", "system"] as const).map(theme => <button type="button" key={theme} aria-pressed={ui.preferences.theme === theme} disabled={ui.saving} onClick={() => void ui.update({ theme })}>
+            <span className={`sp-theme-preview ${theme}`} aria-hidden="true"><i /><span><b /><b /><b /></span></span>
+            {theme === "light" ? "Light" : theme === "dark" ? "Dark" : "System"}
+          </button>)}</div>
+          {ui.error && <p className="sp-preference-error" role="alert">{ui.error}</p>}
+          <p className="sp-modal-note">{ui.saving ? "Saving…" : "Applies to the whole app, including chats, settings and code."}</p>
+        </div>}
+        {tab === "connections" && <div className="sp-agent-fields">
+          <div className="sp-connections-intro"><p className="sp-modal-note">Manage where your models run. Keys stay on this device.</p>
+            <label className="sp-add-connection"><span>Add connection</span><select aria-label="Add connection" value="" disabled={connections.endpoints.length >= 16} onChange={event => addConnection(event.target.value)}><option value="">+ Add</option>{Object.entries(presets).map(([id, preset]) => <option value={id} key={id}>{preset.label}</option>)}</select></label>
+          </div>
+          {connections.endpoints.map(endpoint => {
+            const expanded = expandedConnection === endpoint.id, discovered = endpoints.find(item => item.id === endpoint.id);
+            let address = endpoint.baseUrl; try { address = new URL(address).host; } catch { /* A new connection can have no URL yet. */ }
+            return <section className={`sp-connection-card${expanded ? " is-expanded" : ""}`} key={endpoint.id} aria-label={endpoint.label}>
+              <button type="button" className="sp-connection-heading" aria-expanded={expanded} aria-controls={`connection-${endpoint.id}`} onClick={() => setExpandedConnection(expanded ? null : endpoint.id)}>
+                <span className="sp-connection-symbol" aria-hidden="true">{endpoint.type === "ollama" ? "◈" : "▣"}</span><span><strong>{endpoint.label}</strong><small>{address || "Set a server URL"}{discovered?.models.length ? ` · ${discovered.models.length} models` : ""}</small></span>
+                {discovered?.error && !discovered.models.length && <em>Offline</em>}<span className="sp-connection-chevron" aria-hidden="true">⌄</span>
+              </button>
+              {expanded && <div className="sp-connection-editor" id={`connection-${endpoint.id}`}>
+                <div className="sp-field-pair">
+                  <label className="sp-agent-field"><span>Name</span><input value={endpoint.label} onChange={event => updateConnection(endpoint.id, { label: event.target.value })} /></label>
+                  <label className="sp-agent-field"><span>Server type</span><select aria-label="Server type" value={endpoint.type} onChange={event => updateConnection(endpoint.id, { type: event.target.value as Connection["type"] })}><option value="ollama">Ollama</option><option value="openai">OpenAI-compatible</option><option value="anthropic">Anthropic Messages API</option></select></label>
+                </div>
+                <KeyField label="API key" configured={endpoint.keyConfigured} value={endpoint.apiKey} removed={endpoint.removeKey} onChange={(apiKey, removeKey) => updateConnection(endpoint.id, { apiKey, removeKey })} />
+                <details className="sp-advanced" open={!endpoint.baseUrl || undefined}><summary>Advanced options</summary>
+                  <label className="sp-agent-field"><span>Base URL</span><input type="url" placeholder="https://server.example/v1" value={endpoint.baseUrl} onChange={event => updateConnection(endpoint.id, { baseUrl: event.target.value })} /></label>
+                  <label className="sp-agent-field"><span>Model ID (optional)</span><input value={endpoint.model} placeholder="Auto-discover available models" onChange={event => updateConnection(endpoint.id, { model: event.target.value })} /></label>
+                  <ContextSelect label="Server context cap (optional)" value={endpoint.contextTokens} optional onChange={contextTokens => updateConnection(endpoint.id, { contextTokens })} />
+                  <p className="sp-modal-note">A manual model ID stays available even if the server does not list it.</p>
+                </details>
+                <div className="sp-connection-test"><button type="button" disabled={Boolean(testing)} onClick={() => void testConnection(endpoint)}>{testing === endpoint.id ? "Checking…" : "Test connection"}</button><span role="status">{testResults[endpoint.id]}</span>
+                  <button type="button" className="sp-settings-link" disabled={connections.endpoints.length === 1} onClick={() => setConnections({ ...connections, endpoints: connections.endpoints.filter(item => item.id !== endpoint.id), xSearchEndpoint: connections.xSearchEndpoint === endpoint.id ? "" : connections.xSearchEndpoint, imageEndpoint: connections.imageEndpoint === endpoint.id ? "" : connections.imageEndpoint })}>Remove connection</button>
+                </div>
+              </div>}
+            </section>;
+          })}
+          <label className="sp-check-field"><input type="checkbox" checked={connections.ollamaDiscovery !== false} onChange={event => setConnections({ ...connections, ollamaDiscovery: event.target.checked })} /><span>Find Ollama on the local network<small>Available models appear in the model picker.</small></span></label>
+          <details className="sp-help-details"><summary>Network discovery details</summary><p>Checks this computer and up to two nearby private network segments on port 11434. Ollama must allow network connections. Add other servers by URL in Advanced options.</p></details>
+        </div>}
+        {tab === "services" && <div className="sp-agent-fields">
+          <h3>Jev · TypeSafe</h3>
+          <label className="sp-agent-field"><span>Review completed answers</span><input type="checkbox" checked={settings.typeSafeEnabled} onChange={event => setSettings({ ...settings, typeSafeEnabled: event.target.checked })} /></label>
+          <KeyField label="TypeSafe API key" configured={keyConfigured} value={typeSafeKey} removed={removeTypeSafeKey} onChange={(key, removed) => { setTypeSafeKey(key); setRemoveTypeSafeKey(removed); if (removed) setSettings({ ...settings, typeSafeEnabled: false }); }} />
+          <label className="sp-agent-field"><span>Jev model</span><input value={settings.typeSafeModel} onChange={event => setSettings({ ...settings, typeSafeModel: event.target.value })} /></label>
+          <p className="sp-modal-note">Jev compares the answer with tool results and task criteria. Inconclusive checks appear in Run details; specific concerns are highlighted.</p>
+          <details className="sp-help-details"><summary>What Jev reviews</summary><p>Jev receives the request, recent conversation context, draft answer and bounded tool evidence. Known application secrets are redacted. It does not search the web itself or independently confirm that a news report is true. It cannot inspect images. Builds and file checks are verified by the tools that run them.</p><p>A supported judgment applies only to the supplied criteria and evidence. An inconclusive judgment is neither a pass nor a confirmed error. The current probability thresholds are conservative defaults, not a measured accuracy guarantee.</p></details>
+          <h3>X.com research</h3>
+          <div className="sp-profile-actions"><button type="button" onClick={() => addConnection("nvidia", true)}>Use NVIDIA Inference</button><button type="button" onClick={() => addConnection("xai", true)}>Use direct xAI</button></div>
+          <label className="sp-agent-field"><span>X Search connection</span><select aria-label="X Search connection" value={connections.xSearchEndpoint} onChange={event => {
+            const endpoint = connections.endpoints.find(item => item.id === event.target.value);
+            setConnections({ ...connections, xSearchEndpoint: event.target.value, xSearchModel: endpoint?.model || connections.xSearchModel });
+          }}><option value="">Disabled</option>{connections.endpoints.filter(endpoint => endpoint.type !== "anthropic").map(endpoint => <option key={endpoint.id} value={endpoint.id}>{endpoint.label}</option>)}</select></label>
+          {xConnection && <><KeyField label="API key for X Search" configured={xConnection.keyConfigured} value={xConnection.apiKey} removed={xConnection.removeKey} onChange={(apiKey, removeKey) => updateConnection(xConnection.id, { apiKey, removeKey })} />
+            <p className="sp-modal-note">{xConnection.label} · {xConnection.baseUrl}. This is the same key as in Connections; changes here update that connection.</p></>}
+          <label className="sp-agent-field"><span>X Search model</span><input value={connections.xSearchModel} onChange={event => setConnections({ ...connections, xSearchModel: event.target.value })} /></label>
+          <p className="sp-modal-note">Read posts, profiles and threads with source links.</p><details className="sp-help-details"><summary>Supported connections</summary><p>Uses the selected connection’s key and sends only the search request. Requires Responses API with x_search support. Direct xAI supports it; NVIDIA gateway support has not been verified. Publishing and account actions require a separate X API integration.</p></details>
+          <h3>Web search</h3>
+          <label className="sp-agent-field"><span>Search provider</span><select aria-label="Search provider" value={connections.searchProvider} onChange={event => setConnections({ ...connections, searchProvider: event.target.value as ConnectionSettings["searchProvider"] })}><option value="duckduckgo">DuckDuckGo · no key</option><option value="google-cse">Google · Custom Search API</option><option value="google">Google · via Serper</option><option value="brave">Brave Search</option><option value="searxng">SearXNG</option></select></label>
+          {connections.searchProvider === "google-cse" && <><KeyField label="Google Search API key" configured={Boolean(connections.googleKeyConfigured)} value={connections.googleApiKey} removed={connections.removeGoogleKey} onChange={(googleApiKey, removeGoogleKey) => setConnections({ ...connections, googleApiKey, removeGoogleKey })} />
+            <label className="sp-agent-field"><span>Search engine ID (cx)</span><input aria-label="Search engine ID (cx)" value={connections.googleSearchEngineId || ""} onChange={event => setConnections({ ...connections, googleSearchEngineId: event.target.value })} /></label>
+            <p className="sp-modal-note">100 queries per day are free for existing customers. Results follow your Programmable Search Engine configuration. Google has closed this API to new customers and ends it on January 1, 2027. <a href="https://developers.google.com/custom-search/v1/overview" target="_blank" rel="noreferrer">Google API details</a></p></>}
+          {connections.searchProvider === "google" && <><KeyField label="Serper API key" configured={Boolean(connections.serperKeyConfigured)} value={connections.serperApiKey} removed={connections.removeSerperKey} onChange={(serperApiKey, removeSerperKey) => setConnections({ ...connections, serperApiKey, removeSerperKey })} />
+            <p className="sp-modal-note">Google results are retrieved through <a href="https://serper.dev" target="_blank" rel="noreferrer">Serper</a>, a separate service. Use its API key, not a Gemini or Google Cloud key. Only the search query is sent to this service. Google's original Custom Search API is closed to new customers.</p></>}
+          {connections.searchProvider === "brave" && <KeyField label="Brave API key" configured={connections.braveKeyConfigured} value={connections.braveApiKey} removed={connections.removeBraveKey} onChange={(braveApiKey, removeBraveKey) => setConnections({ ...connections, braveApiKey, removeBraveKey })} />}
+          {connections.searchProvider === "searxng" && <label className="sp-agent-field"><span>SearXNG URL</span><input type="url" value={connections.searxngUrl} onChange={event => setConnections({ ...connections, searxngUrl: event.target.value })} /></label>}
+        </div>}
+        {tab === "agent" && <div className="sp-agent-fields">
+          <p className="sp-modal-note">Ready to use with the defaults. Choose a model in the top-right corner and describe your task. The agent chooses its tools and works in the selected workspace.</p>
+          <label className="sp-agent-field"><span>Coding approvals</span><select value={settings.approvalMode || "auto"} onChange={event => setSettings({ ...settings, approvalMode: event.target.value as HarnessSettings["approvalMode"] })}><option value="auto">Auto approval</option><option value="ask">Ask for approval</option></select></label>
+          <p className="sp-modal-note">Ask pauses before file writes, edits, commands, runtime setup and MCP calls. You see the action and choose Approve once or Reject and stop. Reading files does not need approval. Auto runs these actions directly with your account permissions.</p>
+          <DevelopmentSettings />
+          <ContextSelect value={settings.contextTokens} onChange={contextTokens => setSettings({ ...settings, contextTokens: contextTokens || 32768 })} />
+          <p className="sp-modal-note">32k is a practical starting point. Larger windows hold more history and need more memory. The agent uses the smaller of your choice and the capacity reported by the model or loaded server. Optional connection caps can lower it further. Servers that do not report a limit use this value until they report one in an error.</p>
+          <details className="sp-advanced"><summary>Advanced settings</summary>
+          {numeric("maxRounds", "Tool rounds per run", 1, 100)}{numeric("maxRunSeconds", "Time per run (seconds)", 10, 7200)}
+          {numeric("maxOutputTokens", "Generation per response (tokens)", 128, 65536)}
+          <p className="sp-modal-note">The generation limit applies to each model response, including thinking and tool arguments such as file contents. 16k is recommended for coding; a small limit can stop the model before it writes a file. It is reduced automatically for smaller context windows. Time and tool rounds limit the whole run.</p>
+          <label className="sp-agent-field"><span>History summaries (optional)</span><select aria-label="History summaries (optional)" value={selected} onChange={event => {
+            const [reducerEndpoint, reducerModel] = event.target.value ? JSON.parse(event.target.value) : ["", ""];
+            setSettings({ ...settings, reducerEndpoint, reducerModel });
+          }}><option value="">Excerpts only · no extra model</option>{selected && !choices.some(choice => choice.value === selected) && <option value={selected}>{settings.reducerEndpoint} / {settings.reducerModel} (unavailable)</option>}{choices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}</select></label>
+          <p className="sp-modal-note">When enabled, older evidence and conversation excerpts are sent to this model for summaries. Full history remains on this machine. Commands run with your account permissions.</p>
+          <button type="button" className="sp-settings-link" onClick={() => setSettings({ ...settings, maxRounds: 20, maxRunSeconds: 900, maxOutputTokens: RECOMMENDED_OUTPUT_TOKENS, reducerEndpoint: "", reducerModel: "" })}>Restore recommended limits</button>
+          </details>
+          <p className="sp-modal-note">Agents keep working when you switch chats or reload the page. Keep the application server running. Stop cancels the selected chat's run.</p>
+        </div>}
+      </fieldset> : <p>Loading settings…</p>}
+      <footer>{["identity", "appearance", "mcp", "skills", "obsidian"].includes(tab) ? <><span>{tab === "appearance" ? "Appearance is saved automatically." : "Each section has its own Save control."}</span><button type="button" onClick={onClose}>Done</button></> : <><span>Keys are stored in the app's local configuration.</span><button type="button" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button></>}</footer>
+      </div>
+    </div>
+  </section>;
+}

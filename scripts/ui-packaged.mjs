@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { tempWorkspace, fakeProvider, reply } from "../tests/helpers.mjs";
+import JSZip from "jszip";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const executable = resolve(process.argv[2] || "dist/win-arm64-unpacked/RTX SPARK AI.exe");
+const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
+const temp = tempWorkspace(); let app, diagnostics = "";
+const isolated = mkdtempSync(join(tmpdir(), "spark-packaged-"));
+const sourceBundle = process.platform === "darwin" ? resolve(dirname(executable), "../..") : dirname(executable);
+const copiedBundle = join(isolated, basename(sourceBundle));
+const provider = await fakeProvider(async (body, response, _count, request) => {
+  if (request.method === "GET") return response.end(JSON.stringify({ data: [{ id: "test-model" }] }));
+  if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Packaged app check" }, finish_reason: "stop" }] }));
+  return reply(response, { content: "The packaged app is connected to the isolated mock provider." });
+}, { metadata: true });
+
+function scannedPdf() {
+  const stream = "0.2 0.4 0.8 rg 10 10 80 80 re f";
+  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> /Contents 4 0 R >>", `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`];
+  let text = "%PDF-1.4\n", offsets = [0];
+  objects.forEach((object, index) => { offsets.push(Buffer.byteLength(text)); text += `${index + 1} 0 obj\n${object}\nendobj\n`; });
+  const xref = Buffer.byteLength(text);
+  text += `xref\n0 5\n0000000000 65535 f \n${offsets.slice(1).map(offset => `${String(offset).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(text);
+}
+
+try {
+  // Test outside the checkout: a missing dependency must not silently resolve
+  // from the developer's ancestor node_modules directory.
+  cpSync(sourceBundle, copiedBundle, { recursive: true, dereference: true });
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) if (/^(?:LLM_|TYPESAFE_|AGENT_|SPARK_|OLLAMA_|X_SEARCH_|IMAGE_GENERATOR_|SEARCH_|REDUCER_)|KEY|TOKEN|SECRET|PASSWORD/i.test(key)) delete env[key];
+  delete env.ELECTRON_RUN_AS_NODE;
+  delete env.NODE_PATH;
+  Object.assign(env, { SPARK_CHAT_PROFILE: join(temp.path, "profile"), SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: join(temp.path, "workspace"), OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false", SPARK_MCP_SERVERS: "" });
+  app = await _electron.launch({ executablePath: join(copiedBundle, relative(sourceBundle, executable)), cwd: isolated, env, timeout: 60000 });
+  app.process().stdout?.on("data", data => diagnostics = (diagnostics + data).slice(-20000));
+  app.process().stderr?.on("data", data => diagnostics = (diagnostics + data).slice(-20000));
+  const page = await app.firstWindow(), errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.getByRole("button", { name: "New chat", exact: true }).waitFor({ timeout: 30000 });
+  const base = new URL(page.url()).origin;
+  assert.equal((await (await fetch(base + "/api/conversations")).json()).conversations.length, 0);
+  assert.equal((await (await fetch(base + "/api/tasks")).json()).tasks.length, 0);
+  const info = await app.evaluate(({ app }) => ({ packaged: app.isPackaged, arch: process.arch, version: app.getVersion() }));
+  assert.equal(info.packaged, true);
+  for (const [name, bytes, kind] of [["scan.pdf", scannedPdf(), "image"], ["notes.txt", Buffer.from("Packaged text attachment fixture."), "document"]]) {
+    const form = new FormData(); form.append("files", new Blob([bytes]), name);
+    const response = await fetch(base + "/api/upload", { method: "POST", body: form });
+    assert.equal(response.status, 200);
+    const uploaded = await response.json(); assert.deepEqual(uploaded.failures, []); assert.equal(uploaded.attachments[0].kind, kind);
+    if (kind === "image") assert.match(uploaded.attachments[0].data, /^data:image\/png;base64,/);
+  }
+  const document = new JSZip();
+  document.file("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+  document.file("_rels/.rels", '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+  document.file("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Packaged Word attachment fixture.</w:t></w:r></w:p></w:body></w:document>');
+  const form = new FormData(); form.append("files", new Blob([await document.generateAsync({ type: "nodebuffer" })]), "fixture.docx");
+  const word = await (await fetch(base + "/api/upload", { method: "POST", body: form })).json();
+  assert.deepEqual(word.failures, []); assert.match(word.attachments[0].text, /Packaged Word attachment/);
+  const settings = await (await fetch(base + "/api/agent-settings")).json();
+  const configured = await fetch(base + "/api/agent-settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...settings.settings, contextTokens: 131072, connections: { ...settings.connections, defaultModel: "test-model", ollamaDiscovery: false, endpoints: [{ id: "test", label: "Packaged test", baseUrl: provider.url, type: "openai", model: "test-model", apiKey: "" }] } }) });
+  assert.equal(configured.status, 200, await configured.text());
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Model"]')?.textContent?.includes("test-model"));
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("Check this packaged test app.");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await page.getByText("The packaged app is connected to the isolated mock provider.", { exact: true }).waitFor({ timeout: 30000 });
+  const output = join(root, "tests/.tmp/ui-packaged"); mkdirSync(output, { recursive: true });
+  const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+  writeFileSync(join(output, `${info.arch}.png`), Buffer.from(png, "base64"));
+  assert.deepEqual(errors, []);
+  console.log(`PASS: packaged ${info.arch} ${info.version}; fresh profile, empty history/tasks, native PDF rendering, DOCX/text upload and mock chat.`);
+} catch (error) {
+  const output = join(root, "tests/.tmp/ui-packaged"); mkdirSync(output, { recursive: true });
+  writeFileSync(join(output, "failure.log"), diagnostics);
+  console.error(diagnostics.slice(-8000)); throw error;
+} finally {
+  if (app) await app.close(); await provider.close(); temp.cleanup();
+  const base = realpathSync(tmpdir());
+  if (!realpathSync(isolated).startsWith(base + sep) || !basename(isolated).startsWith("spark-packaged-")) throw new Error("Unsafe packaged fixture cleanup path.");
+  rmSync(isolated, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+}

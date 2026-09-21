@@ -1,0 +1,206 @@
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statfsSync, writeFileSync, rmSync, lstatSync } from "node:fs";
+import { open, unlink } from "node:fs/promises";
+import { join, resolve, sep } from "node:path";
+import { tmpdir } from "node:os";
+import { agentHome } from "./agentMemory";
+import { getSetting, setSetting } from "./db";
+
+type Asset = { name: string; size: number; digest: string; browser_download_url: string };
+type Release = { tag_name: string; draft?: boolean; prerelease?: boolean; assets: Asset[] };
+export type RuntimeInstall = { phase: "idle" | "checking" | "downloading" | "extracting" | "verifying" | "ready" | "failed" | "cancelled"; message: string; downloaded: number; total: number; backend?: string; release?: string; error?: string };
+const globalRuntime = globalThis as typeof globalThis & { sparkNativeRuntime?: { state: RuntimeInstall; promise?: Promise<string>; controller?: AbortController } };
+const manager = () => globalRuntime.sparkNativeRuntime ??= { state: { phase: "idle", message: "", downloaded: 0, total: 0 } };
+export const runtimeHome = () => join(agentHome() || join(tmpdir(), `spark-chat-ephemeral-${process.pid}`), "runtimes", "llama.cpp");
+export function nativeArchitecture() {
+  const arch = process.platform === "win32" ? process.env.PROCESSOR_ARCHITEW6432 || process.env.PROCESSOR_ARCHITECTURE || process.arch : process.arch;
+  return /^(arm64|aarch64)$/i.test(arch) ? "arm64" : /^(amd64|x64)$/i.test(arch) ? "x64" : arch.toLowerCase();
+}
+export function runtimeSupport(runtime: string, platform: string = process.platform, arch = nativeArchitecture()) {
+  if (!["llama", "unsloth", "vllm", "sglang", "ollama", "lmstudio"].includes(runtime)) throw new Error("Unknown inference runtime.");
+  if (runtime === "llama" || runtime === "unsloth") return { automatic: platform === "win32" && ["arm64", "x64"].includes(arch), reason: "Automatic native llama.cpp setup supports Windows ARM64 and x64. Other systems need an existing llama-server." };
+  return { automatic: false, reason: runtime === "vllm" || runtime === "sglang" ? `${runtime === "vllm" ? "vLLM" : "SGLang"} needs a separately managed compatible server. Native Windows installation is not supported here. Use llama.cpp / Unsloth GGUF on this PC, or add a remote API in Connections.` : `Install ${runtime === "ollama" ? "Ollama" : "LM Studio"} separately and import the model there, or select llama.cpp for automatic native setup.` };
+}
+export function llamaExecutable() {
+  const saved = getSetting("models.llamaExecutable") || process.env.LLAMA_SERVER_EXE;
+  if (saved) return saved;
+  const portable = join(runtimeHome(), process.platform === "win32" ? "llama-server.exe" : "llama-server");
+  const legacy = ["C:", "llama", "llama-server.exe"].join("\\");
+  return existsSync(/* turbopackIgnore: true */ portable) ? portable : process.platform === "win32" && existsSync(/* turbopackIgnore: true */ legacy) ? legacy : portable;
+}
+export function nativeRuntimeStatus() {
+  return { platform: process.platform, arch: nativeArchitecture(), automatic: runtimeSupport("llama").automatic, install: { ...manager().state } };
+}
+function command(exe: string, args: string[], signal: AbortSignal, env?: NodeJS.ProcessEnv, timeout = 30000): Promise<string> {
+  return new Promise((resolveCommand, reject) => execFile(exe, args, { windowsHide: true, timeout, signal, maxBuffer: 1024 * 1024, env }, (error, stdout, stderr) => error ? reject(new Error(signal.aborted ? "Runtime setup cancelled." : `${exe.endsWith("llama-server.exe") ? "llama-server" : "Runtime helper"} could not run: ${String(stderr || error.message).slice(-1200)}`)) : resolveCommand(stdout + stderr)));
+}
+const powerShell = () => join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+async function cudaVersion(signal: AbortSignal) {
+  try {
+    const output = await command("nvidia-smi", [], signal);
+    const version = output.match(/CUDA(?: UMD)? Version:\s*(\d+)\.(\d+)/i);
+    if (!version) throw new Error("Could not read the NVIDIA driver's CUDA version.");
+    return Number(version[1]) + Number(version[2]) / 100;
+  } catch (error) {
+    signal.throwIfAborted();
+    // Missing nvidia-smi is normal on non-NVIDIA machines. Detect NVIDIA via CIM
+    // before choosing CPU so a broken driver does not silently disable the GPU.
+    const names = await command(powerShell(), ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name"], signal);
+    if (/NVIDIA/i.test(names)) throw new Error("NVIDIA GPU detected, but its CUDA driver could not be checked. Install/update the NVIDIA driver, then retry runtime setup.");
+    return null;
+  }
+}
+export function chooseWindowsAssets(releases: Release[], arch: string, cuda: number | null) {
+  if (!["arm64", "x64"].includes(arch)) throw new Error("No native Windows build for this architecture.");
+  for (const release of releases) {
+    // Upstream publishes its numbered binary builds as GitHub pre-releases.
+    // Select only these official bNNNN builds, never arbitrary preview tags.
+    if (release.draft || !/^b\d+$/.test(release.tag_name) || !Array.isArray(release.assets)) continue;
+    const candidates = release.assets.flatMap(asset => {
+      const match = asset.name.match(new RegExp(`^llama-${release.tag_name}-bin-win-(cpu|cuda-(\\d+)\\.(\\d+))-${arch}\\.zip$`));
+      if (!match) return [];
+      const version = match[1] === "cpu" ? 0 : Number(match[2]) + Number(match[3]) / 100;
+      return (cuda === null ? !version : version && version <= cuda) ? [{ asset, version, backend: match[1] }] : [];
+    }).sort((a,b) => b.version - a.version);
+    for (const candidate of candidates) {
+      const dependencies = candidate.version ? release.assets.find(asset => asset.name === `cudart-llama-bin-win-${candidate.backend}-${arch}.zip`) : undefined;
+      if (candidate.version && !dependencies) continue;
+      const assets = [candidate.asset, ...(dependencies ? [dependencies] : [])];
+      if (assets.some(a => !/^sha256:[a-f0-9]{64}$/.test(a.digest || "") || !Number.isSafeInteger(a.size) || a.size <= 0 || a.size > 2 * 1024 ** 3 || a.browser_download_url !== `https://github.com/ggml-org/llama.cpp/releases/download/${release.tag_name}/${a.name}`)) continue;
+      return { release: release.tag_name, backend: candidate.backend, assets };
+    }
+  }
+  throw new Error(cuda === null ? `No verified native Windows ${arch} CPU release is available.` : `No verified native Windows ${arch} CUDA release matches this driver. Update the NVIDIA driver or choose your own compatible llama-server executable.`);
+}
+async function officialFetch(address: string, signal: AbortSignal) {
+  let url = new URL(address);
+  for (let redirects = 0; redirects < 6; redirects++) {
+    if (url.protocol !== "https:" || url.username || url.password || !["api.github.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"].includes(url.hostname)) throw new Error("Unexpected runtime download host.");
+    const response = await fetch(url, { redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(1800000)]), headers: { "user-agent": "RTX-Spark-runtime-installer", accept: "application/vnd.github+json" } });
+    if ([301,302,303,307,308].includes(response.status)) { const location = response.headers.get("location"); await response.body?.cancel(); if (!location) throw new Error("Missing runtime download location."); url = new URL(location, url); continue; }
+    if (!response.ok) { await response.body?.cancel(); throw new Error(`Official runtime download returned HTTP ${response.status}. Retry later or choose an existing llama-server executable.`); }
+    return response;
+  }
+  throw new Error("Too many runtime download redirects.");
+}
+export async function saveVerifiedRuntime(response: Response, path: string, asset: Pick<Asset, "size" | "digest">, signal: AbortSignal, progress: (bytes: number) => void) {
+  if (!response.body || !/^sha256:[a-f0-9]{64}$/.test(asset.digest)) throw new Error("Runtime download lacks a SHA-256 checksum or content.");
+  const handle = await open(path, "wx"), reader = response.body.getReader(), hash = createHash("sha256"); let count = 0;
+  try {
+    for (;;) { signal.throwIfAborted(); const {done,value} = await reader.read(); if (done) break; count += value.length; if (count > asset.size) throw new Error("Runtime archive exceeds its declared size."); hash.update(value); await handle.writeFile(value); progress(value.length); }
+    signal.throwIfAborted();
+    if (count !== asset.size || `sha256:${hash.digest("hex")}` !== asset.digest) throw new Error("Runtime archive failed its integrity check.");
+  } finally { await reader.cancel().catch(() => {}); await handle.close(); }
+}
+// Fixed script, paths passed as environment values, never interpolated as code.
+// Validate every entry before extracting; no links, absolute paths or overwrites.
+const extractScript = String.raw`
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$root = [IO.Path]::GetFullPath($env:SPARK_RUNTIME_STAGE).TrimEnd('\') + '\'
+$archive = [IO.Compression.ZipFile]::OpenRead($env:SPARK_RUNTIME_ARCHIVE)
+try {
+  $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  $total = [long]0
+  if ($archive.Entries.Count -gt 10000) { throw 'Too many runtime files' }
+  foreach ($entry in $archive.Entries) {
+    $name = $entry.FullName.Replace('\', '/')
+    if (!$name -or $name.StartsWith('/') -or $name.Contains(':') -or $name.Contains([char]0)) { throw 'Unsafe runtime archive path' }
+    foreach ($part in $name.TrimEnd('/').Split('/')) { if (!$part -or $part -match '^\.{1,2}$|[. ]$|^(?i:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)' -or $part.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0) { throw 'Unsafe runtime archive path' } }
+    if ((($entry.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000 -or ($entry.ExternalAttributes -band 0x400) -ne 0) { throw 'Runtime archive links are not allowed' }
+    $target = [IO.Path]::GetFullPath([IO.Path]::Combine($root, $name))
+    if (!$target.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) -or !$seen.Add($target) -or [IO.File]::Exists($target)) { throw 'Runtime archive path collision' }
+    $total += $entry.Length
+    if ($total -gt 8GB) { throw 'Runtime archive is too large' }
+  }
+  foreach ($entry in $archive.Entries) {
+    $target = [IO.Path]::GetFullPath([IO.Path]::Combine($root, $entry.FullName))
+    # npm bundles deeply nested dependencies. Use extended Windows paths after
+    # validation so extraction does not depend on the system LongPathsEnabled flag.
+    $target = if ($target.StartsWith('\\')) { '\\?\UNC\' + $target.Substring(2) } else { '\\?\' + $target }
+    if ($entry.FullName.EndsWith('/') -or $entry.FullName.EndsWith('\')) { [IO.Directory]::CreateDirectory($target) | Out-Null; continue }
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $false)
+  }
+} finally { $archive.Dispose() }
+`;
+export async function extractRuntimeZip(archive: string, stage: string, signal: AbortSignal) {
+  await command(powerShell(), ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(extractScript, "utf16le").toString("base64")], signal, { ...process.env, SPARK_RUNTIME_ARCHIVE: archive, SPARK_RUNTIME_STAGE: stage }, 120000);
+}
+export function assertNativePE(path: string, arch: string) {
+  const bytes = readFileSync(/* turbopackIgnore: true */ path), offset = bytes.length >= 64 ? bytes.readUInt32LE(60) : -1;
+  if (bytes.subarray(0,2).toString() !== "MZ" || offset < 64 || offset + 6 > bytes.length || bytes.readUInt32LE(offset) !== 0x4550 || bytes.readUInt16LE(offset + 4) !== (arch === "arm64" ? 0xaa64 : 0x8664)) throw new Error(`The runtime is not a native Windows ${arch} executable.`);
+}
+function findServer(folder: string): string {
+  const found: string[] = [];
+  const visit = (path: string, depth: number) => { if (depth > 5) return; for (const item of readdirSync(/* turbopackIgnore: true */ path, { withFileTypes: true })) { const target = join(path,item.name); if (item.isSymbolicLink()) throw new Error("Unexpected runtime link."); if (item.isDirectory()) visit(target, depth + 1); else if (item.name === "llama-server.exe") found.push(target); } };
+  visit(folder,0); if (found.length !== 1) throw new Error("The official package does not contain exactly one llama-server executable."); return found[0];
+}
+async function install(signal: AbortSignal) {
+  const current = manager(), savedPath = getSetting("models.llamaExecutable"), arch = nativeArchitecture();
+  const update = (value: Partial<RuntimeInstall>) => { Object.assign(current.state,value); signal.throwIfAborted(); };
+  let stage = "";
+  try {
+    update({phase:"checking",message:`Checking native Windows ${arch} runtime and NVIDIA driver`});
+    if (!runtimeSupport("llama").automatic) throw new Error(runtimeSupport("llama").reason);
+    const cuda = await cudaVersion(signal);
+    const response = await officialFetch("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10",signal);
+    const releases = await response.json(); if (!Array.isArray(releases)) throw new Error("Invalid official runtime catalog.");
+    const selected = chooseWindowsAssets(releases,arch,cuda);
+    mkdirSync(runtimeHome(),{recursive:true});
+    const total = selected.assets.reduce((sum,a) => sum + a.size,0), disk = statfsSync(runtimeHome());
+    if (disk.bavail * disk.bsize < total * 5 + 256 * 1024 ** 2) throw new Error("Not enough disk space for runtime setup.");
+    stage = join(runtimeHome(),`.install-${randomUUID()}`); mkdirSync(stage);
+    const content = join(stage,"runtime"); mkdirSync(content);
+    update({phase:"downloading",total,backend:selected.backend,release:selected.release});
+    for (const asset of selected.assets) {
+      update({phase:"downloading",message:`Downloading ${asset.name}`});
+      const path = join(stage,asset.name);
+      await saveVerifiedRuntime(await officialFetch(asset.browser_download_url,signal),path,asset,signal,bytes => { current.state.downloaded += bytes; });
+      update({phase:"extracting",message:`Installing ${asset.name}`});
+      await extractRuntimeZip(path,content,signal); await unlink(path);
+    }
+    const exe = findServer(content); assertNativePE(exe,arch);
+    update({phase:"verifying",message:`Checking llama.cpp · Windows ${arch} · ${selected.backend}`});
+    await command(exe,["--version"],signal);
+    if (selected.backend.startsWith("cuda")) { const devices = await command(exe,["--list-devices"],signal); if (!/CUDA\d+:/i.test(devices)) throw new Error("The installed runtime cannot see a CUDA device. Check the NVIDIA driver; setup was not activated."); }
+    signal.throwIfAborted();
+    if (getSetting("models.llamaExecutable") !== savedPath) throw new Error("The runtime path changed during setup. Retry to use the new setting.");
+    const destination = join(runtimeHome(),`${selected.release}-${selected.backend}-${arch}-${randomUUID().slice(0,8)}`);
+    writeFileSync(join(content,"spark-runtime.json"),JSON.stringify({release:selected.release,arch,backend:selected.backend,assets:selected.assets.map(a=>({name:a.name,digest:a.digest})),installed:Date.now()}));
+    renameSync(content,destination);
+    const installed = join(destination,exe.slice(content.length + 1)); setSetting("models.llamaExecutable",installed);
+    update({phase:"ready",message:`Ready · Windows ${arch} · ${selected.backend}`}); return installed;
+  } catch (error) {
+    current.state.phase = signal.aborted ? "cancelled" : "failed"; current.state.error = signal.aborted ? "Runtime setup cancelled." : (error as Error).message; current.state.message = current.state.error; throw error;
+  } finally {
+    // Only our unique staging folder, verified beneath the managed runtime root.
+    if (stage && existsSync(stage) && resolve(stage).startsWith(resolve(runtimeHome()) + sep) && /^\.install-[a-f0-9-]+$/.test(stage.slice(stage.lastIndexOf(sep)+1)) && !lstatSync(stage).isSymbolicLink()) {
+      try { rmSync(/* turbopackIgnore: true */ stage,{recursive:true,force:true,maxRetries:3,retryDelay:100}); } catch { /* An antivirus lock can leave this hidden staging folder for manual cleanup. */ }
+    }
+  }
+}
+export function ensureLlamaRuntime(signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted();
+  const current = manager();
+  if (!current.promise && existsSync(/* turbopackIgnore: true */ llamaExecutable())) return Promise.resolve(llamaExecutable());
+  if (current.promise) {
+    if (!signal) return current.promise;
+    // A waiting model download can cancel without interrupting independent setup.
+    return new Promise((resolveWait,reject) => {
+      const abort = () => reject(new Error("Model download cancelled during runtime setup."));
+      signal.addEventListener("abort",abort,{once:true});
+      current.promise!.then(resolveWait,reject).finally(() => signal.removeEventListener("abort",abort));
+    });
+  }
+  current.state = { phase:"checking",message:"Preparing native llama.cpp",downloaded:0,total:0 };
+  const controller = new AbortController(); current.controller = controller;
+  const abort = () => controller.abort(); signal?.addEventListener("abort",abort,{once:true});
+  current.promise = install(controller.signal).finally(() => { signal?.removeEventListener("abort",abort); current.promise = undefined; current.controller = undefined; });
+  return current.promise;
+}
+export function startRuntimeSetup() { void ensureLlamaRuntime().catch(() => {}); return nativeRuntimeStatus(); }
+export function cancelRuntimeSetup() { manager().controller?.abort(); return nativeRuntimeStatus(); }
+export async function stopRuntimeSetup() { manager().controller?.abort(); await manager().promise?.catch(() => {}); }
+(globalThis as typeof globalThis & { __sparkChatStopRuntime?: () => Promise<void> }).__sparkChatStopRuntime = stopRuntimeSetup;

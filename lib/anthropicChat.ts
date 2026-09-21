@@ -1,0 +1,150 @@
+import type { Endpoint, Message, ToolCall, TurnConfig, TurnResult, StreamCallbacks } from "./provider";
+import { providerHeaders } from "./providerProtocol";
+import { availableTools } from "./tools";
+import { boundedNumber, wait } from "./limits";
+import { sseData } from "./sse";
+import { OutputLimitError } from "./outputBudget";
+
+type Block = Record<string, unknown> & { type: string };
+
+function contentBlocks(content: Message["content"]): Block[] {
+  if (!Array.isArray(content)) return content ? [{ type: "text", text: content }] : [];
+  return content.flatMap<Block>(part => {
+    if (part.type === "text") return part.text ? [{ type: "text", text: part.text }] : [];
+    const url = part.image_url.url;
+    const data = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=\r\n]+)$/.exec(url);
+    if (data) return [{ type: "image", source: { type: "base64", media_type: data[1], data: data[2] } }];
+    if (/^https?:\/\//.test(url)) return [{ type: "image", source: { type: "url", url } }];
+    throw new Error("Claude images must be PNG, JPEG, GIF or WebP attachments, or HTTP(S) image URLs.");
+  });
+}
+
+/** Convert the durable common history, including parallel tool result groups. */
+function history(messages: Message[]) {
+  const system: Block[] = [];
+  const turns: { role: "user" | "assistant"; content: Block[] }[] = [];
+  for (const message of messages) {
+    if (message.role === "system") { system.push(...contentBlocks(message.content)); continue; }
+    const role = message.role === "assistant" ? "assistant" : "user";
+    const content = message.role === "tool"
+      ? [{ type: "tool_result", tool_use_id: message.tool_call_id, content: contentBlocks(message.content) }]
+      : [...contentBlocks(message.content), ...(message.tool_calls ?? []).map(call => ({
+        type: "tool_use", id: call.id, name: call.function.name, input: JSON.parse(call.function.arguments || "{}"),
+      }))];
+    if (!content.length) continue;
+    const last = turns.at(-1);
+    if (last?.role === role) last.content.push(...content);
+    else turns.push({ role, content });
+  }
+  return { ...(system.length ? { system } : {}), messages: turns };
+}
+
+async function request(messages: Message[], cfg: TurnConfig, stream: boolean, signal?: AbortSignal, useTools = false) {
+  const body = JSON.stringify({ model: cfg.model, max_tokens: cfg.maxTokens, stream, ...history(messages),
+    // Extended thinking needs signed native blocks persisted across tool rounds.
+    // Keep this adapter in standard mode until that separate capability is supported.
+    thinking: { type: "disabled" },
+    ...(useTools ? { tools: availableTools().map(({ function: tool }) => ({ name: tool.name, description: tool.description, input_schema: tool.parameters })) } : {}),
+  });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    signal?.throwIfAborted();
+    let response: Response;
+    try {
+      response = await fetch(`${cfg.endpoint.baseUrl}/messages`, { method: "POST", redirect: "error", signal,
+        headers: { "content-type": "application/json", ...providerHeaders(cfg.endpoint) }, body });
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (attempt === 2) throw error;
+      await wait(300 * (attempt + 1), signal); continue;
+    }
+    if (response.ok && response.body) return response;
+    const detail = (await response.text()).replaceAll(cfg.endpoint.apiKey, "[redacted]").slice(0, 500);
+    if ([429, 500, 502, 503, 504, 529].includes(response.status) && attempt < 2) {
+      await wait(boundedNumber(Number(response.headers.get("retry-after")) * 1000, 500, 100, 10000), signal); continue;
+    }
+    throw new Error(`Anthropic returned ${response.status}. ${detail}`);
+  }
+  throw new Error("Anthropic returned no response.");
+}
+
+type PartialBlock = { type: string; call?: ToolCall; json: string; input: unknown; closed: boolean };
+const usageTokens = (usage: Record<string, number> | undefined) => usage
+  ? (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0) : 0;
+
+export async function streamAnthropic(messages: Message[], cfg: TurnConfig, options: StreamCallbacks): Promise<TurnResult> {
+  const response = await request(messages, cfg, true, options.signal, options.useTools !== false);
+  const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "" };
+  const blocks = new Map<number, PartialBlock>();
+  let stopped = false, started = false, toolCount = 0;
+  const appendText = (text: string) => { result.content += text; result.generatedChars += text.length; options.onDelta(text); };
+  for await (const payload of sseData(response.body!)) {
+    options.signal?.throwIfAborted();
+    if (payload.length > 4 * 1024 * 1024) throw new Error("Anthropic stream frame too large.");
+    const event = JSON.parse(payload);
+    if (event.type === "error") throw new Error(`Anthropic stream error: ${String(event.error?.message ?? event.error?.type ?? "unknown error").replaceAll(cfg.endpoint.apiKey, "[redacted]").slice(0, 500)}`);
+    if (event.type === "message_start") {
+      if (started) throw new Error("Anthropic sent a duplicate message start.");
+      started = true;
+      result.servedModel = event.message?.model || cfg.model;
+      result.promptTokens = usageTokens(event.message?.usage);
+      result.completionTokens = event.message?.usage?.output_tokens ?? 0;
+    } else if (event.type === "content_block_start") {
+      const block = event.content_block;
+      if (!started || !Number.isInteger(event.index) || event.index < 0 || event.index >= 128 || blocks.has(event.index)) throw new Error("Invalid Anthropic content block index.");
+      const partial: PartialBlock = { type: block?.type, json: "", input: block?.input ?? {}, closed: false };
+      if (block?.type === "tool_use") {
+        if (++toolCount > 32) throw new Error("Model requested too many tool calls in one round (maximum 32).");
+        if (!block.id || !block.name) throw new Error("Anthropic tool call has no ID or name.");
+        partial.call = { id: block.id, type: "function", function: { name: block.name, arguments: "" } };
+      } else if (block?.type !== "text") {
+        // Fail before executing actions rather than silently lose signed/unknown blocks.
+        throw new Error(`Unsupported Anthropic content block: ${String(block?.type)}.`);
+      }
+      blocks.set(event.index, partial);
+      if (block.type === "text" && block.text) appendText(block.text);
+    } else if (event.type === "content_block_delta") {
+      const block = blocks.get(event.index), delta = event.delta;
+      if (!block || block.closed) throw new Error("Anthropic delta has no open content block.");
+      if (delta?.type === "text_delta" && block.type === "text" && typeof delta.text === "string") appendText(delta.text);
+      else if (delta?.type === "input_json_delta" && block.call && typeof delta.partial_json === "string") {
+        block.json += delta.partial_json; result.generatedChars += delta.partial_json.length;
+        if (block.json.length > 3 * 1024 * 1024) throw new Error("Tool arguments exceed the 3 MiB limit.");
+        options.onToolArguments?.(event.index, block.call.function.name, block.json);
+      } else if (delta?.type !== "citations_delta") throw new Error("Unsupported Anthropic content delta.");
+    } else if (event.type === "content_block_stop") {
+      const block = blocks.get(event.index);
+      if (!block || block.closed) throw new Error("Anthropic stopped an unknown content block.");
+      block.closed = true;
+      if (block.call) options.onToolArguments?.(event.index, block.call.function.name, block.json || JSON.stringify(block.input), true);
+    } else if (event.type === "message_delta") {
+      const reason = event.delta?.stop_reason;
+      if (reason) result.finishReason = reason === "max_tokens" || reason === "model_context_window_exceeded" ? "length" : reason === "tool_use" ? "tool_calls" : reason === "end_turn" || reason === "stop_sequence" ? "stop" : reason;
+      if (event.usage?.output_tokens !== undefined) result.completionTokens = event.usage.output_tokens; // cumulative, not a delta
+      if (event.usage?.input_tokens !== undefined) result.promptTokens = usageTokens(event.usage);
+    } else if (event.type === "message_stop") { stopped = true; break; }
+  }
+  options.signal?.throwIfAborted();
+  if (!started || !stopped || !result.finishReason) throw new Error("The Anthropic stream ended before a completion marker. Partial text was kept; retry to continue.");
+  if (result.finishReason === "length" && toolCount) throw new OutputLimitError(result, cfg.maxTokens);
+  if (result.finishReason === "refusal") throw new Error("Claude declined this request.");
+  if (!["stop", "tool_calls", "length"].includes(result.finishReason)) throw new Error(`Claude did not finish this turn (${result.finishReason}).`);
+  for (const [, block] of [...blocks.entries()].sort(([a], [b]) => a - b)) {
+    if (!block.closed) throw new Error("Anthropic stream ended with an incomplete content block.");
+    if (!block.call) continue;
+    const input = block.json ? JSON.parse(block.json) : block.input;
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Tool arguments must be a JSON object.");
+    block.call.function.arguments = JSON.stringify(input);
+    if (block.call.function.arguments.length > 3 * 1024 * 1024) throw new Error("Tool arguments exceed the 3 MiB limit.");
+    result.toolCalls.push(block.call);
+  }
+  if (result.toolCalls.length && (options.useTools === false || result.finishReason !== "tool_calls")) throw new Error("Claude returned tool calls outside a completed tool turn.");
+  return result;
+}
+
+export async function completeAnthropic(endpoint: Endpoint, model: string, system: string, input: string, signal: AbortSignal, maxTokens: number): Promise<string> {
+  const response = await request([{ role: "system", content: system }, { role: "user", content: input }],
+    { endpoint, model, maxTokens, enableThinking: false, temperature: 1 }, false, signal);
+  const data = await response.json();
+  if (!["end_turn", "stop_sequence"].includes(data.stop_reason)) throw new Error("Claude did not return a complete summary; using an excerpt instead.");
+  return (data.content ?? []).filter((block: Block) => block.type === "text").map((block: Block) => String(block.text ?? "")).join("\n").trim();
+}

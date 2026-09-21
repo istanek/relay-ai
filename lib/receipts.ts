@@ -1,0 +1,26 @@
+import { getAgentState, getJudgment, getRun, listMessages } from "./db";
+import { splitHandle } from "./observations";
+import { classifyFailure } from "./failures";
+import type { RunReceipt } from "./types";
+
+export function buildReceipt(runId: string): RunReceipt {
+  const run = getRun(runId);
+  if (!run) throw new Error("No such run.");
+  const messages = listMessages(run.conversation_id).filter(row => row.run_id === runId);
+  const state = getAgentState(run.conversation_id);
+  const receipt: RunReceipt = { status: run.status, objective: state.contract?.objective ?? "", userRequest: messages.find(row => row.role === "user")?.content ?? "",
+    workspace: run.workspace, changes: [], commands: [], sources: [], failures: [], contract: state.contract,
+    verification: state.verification, semanticReview: getJudgment(runId) ? JSON.parse(getJudgment(runId)!.response) : null, stats: run.stats ? JSON.parse(run.stats) : null };
+  for (const message of messages) {
+    if (message.role !== "tool") continue;
+    let result;
+    try { result = JSON.parse(splitHandle(message.content).content); } catch { continue; }
+    if (message.state === "error" || message.state === "stopped") receipt.failures.push({ tool: message.name, class: classifyFailure(message.detail).class, detail: message.detail });
+    if (["write_file", "edit_file", "generate_image"].includes(message.name) && result.verified) receipt.changes.push({ path: result.path, sha256: result.sha256, operation: message.name });
+    if (message.name === "run_command") receipt.commands.push({ command: result.command, exitCode: result.exitCode, timedOut: result.timedOut, cancelled: result.cancelled });
+    if (["write_file", "edit_file"].includes(message.name) && result.verification) receipt.commands.push({ command: result.verification.command, exitCode: result.verification.exitCode, timedOut: Boolean(result.verification.timedOut), cancelled: Boolean(result.verification.cancelled) });
+    if (message.name === "fetch_page" && result.url && result.text) receipt.sources.push({ url: result.url, title: result.title });
+    if (message.name === "x_search" && Array.isArray(result.sources)) receipt.sources.push(...result.sources);
+  }
+  return receipt;
+}

@@ -1,0 +1,280 @@
+import { app, BrowserWindow, Menu, dialog, shell } from "electron";
+import { createServer } from "node:net";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { pathToFileURL } from "node:url";
+
+/**
+ * The window, and the server under it.
+ *
+ * The app needs a running Node: API routes, SQLite, the calls to the model. So
+ * this is not a static page in a frame - inside the window there is a local
+ * HTTP server with a webview over it. Electron is the shell because its main
+ * process *is* Node, so the server runs in here rather than beside it.
+ *
+ * Nothing in the page knows it is in Electron. That was the rule from the
+ * start, and it is what keeps the shell replaceable.
+ */
+
+const here = dirname(fileURLToPath(import.meta.url));
+const projectRoot = join(here, "..");
+const standalone = join(projectRoot, ".next", "standalone");
+
+// A separate profile supports isolated packaged-app checks without touching a
+// tester's or developer's existing history. Normal launches keep their profile.
+if (process.env.SPARK_CHAT_PROFILE) app.setPath("userData", process.env.SPARK_CHAT_PROFILE);
+
+/** In development the Next dev server is already running; just point at it. */
+const devUrl = process.env.SPARK_CHAT_DEV_URL;
+if (!app.requestSingleInstanceLock()) app.exit(0);
+app.on("second-instance", () => {
+  const window = BrowserWindow.getAllWindows().find(view => view.isVisible());
+  if (window) { if (window.isMinimized()) window.restore(); window.focus(); }
+});
+
+/** An ephemeral port, so two copies of the app never fight over one. */
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+/**
+ * Endpoints and keys live next to the user's data, not inside the installed
+ * app: changing which model answers should not mean reinstalling. A file
+ * shipped with the build is the fallback.
+ */
+function loadConfig() {
+  const candidates = [
+    join(app.getPath("userData"), "config.env"),
+    ...(!app.isPackaged ? [join(projectRoot, ".env.local")] : []),
+  ];
+
+  for (const path of candidates) {
+    if (!existsSync(path)) continue;
+    for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
+      if (/^\s*#/.test(line) || !line.includes("=")) continue;
+      const index = line.indexOf("=");
+      const key = line.slice(0, index).trim();
+      const value = line.slice(index + 1).trim();
+      // The first file found wins for any key it sets.
+      if (key && process.env[key] === undefined) process.env[key] = value;
+    }
+  }
+}
+
+async function waitForServer(url, timeoutMs = 30000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(2000) });
+      if (response.ok || response.status === 404) return true;
+    } catch {
+      // Not up yet.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  return false;
+}
+
+/**
+ * Chromium is already in here, so a page that plain HTTP cannot read - one that
+ * only exists after its JavaScript runs, or one behind a bot wall - can be
+ * loaded properly and handed back as markup.
+ *
+ * Offscreen, no node integration, its own empty session so nothing it sets can
+ * touch the user's real browser or persist between calls. The server picks this
+ * up off globalThis and does without it when it is not there.
+ */
+function installPageRenderer() {
+  globalThis.__sparkChatRenderPage = async (url, timeoutMs = 20000, signal) => {
+    signal?.throwIfAborted();
+    const view = new BrowserWindow({
+      show: false,
+      width: 1280,
+      height: 900,
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        // A throwaway partition: no cookies or storage carried in or out.
+        partition: `spark-chat-render-${Date.now()}`,
+        images: false,
+      },
+    });
+
+    const abort = () => { if (!view.isDestroyed()) view.destroy(); };
+    signal?.addEventListener("abort", abort, { once: true });
+    let timer;
+    try {
+      const loaded = view.loadURL(url);
+      const timeout = new Promise((_, reject) =>
+        timer = setTimeout(() => reject(new Error(`Rendering ${url} timed out.`)), timeoutMs),
+      );
+      await Promise.race([loaded, timeout]);
+
+      // Give client-side rendering a moment to put something on the page.
+      await Promise.race([
+        new Promise((resolve) => setTimeout(resolve, 1200)),
+        timeout.catch(() => undefined),
+      ]);
+
+      const html = await view.webContents.executeJavaScript(
+        "document.documentElement.outerHTML",
+        true,
+      );
+      return { html, url: view.webContents.getURL() || url };
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      if (!view.isDestroyed()) view.destroy();
+    }
+  };
+}
+
+/**
+ * A real folder picker, which only the shell can put on screen. The server
+ * calls this when the user asks to browse, and does without it when it is not
+ * there - under `npm run dev` the path gets typed instead.
+ */
+function installFolderPicker() {
+  globalThis.__sparkChatOpenFile = (path) => shell.openPath(path);
+  globalThis.__sparkChatPickFolder = async (current) => {
+    const parent = BrowserWindow.getAllWindows()[0];
+    const result = await dialog.showOpenDialog(parent, {
+      title: "Choose the agent's workspace",
+      defaultPath: current,
+      properties: ["openDirectory", "createDirectory"],
+    });
+    return result.canceled ? null : (result.filePaths[0] ?? null);
+  };
+}
+
+async function startServer() {
+  if (devUrl) return devUrl;
+
+  const port = await freePort();
+
+  // The standalone server resolves .next/static and public relative to its own
+  // directory, and reads the port out of the environment.
+  process.env.PORT = String(port);
+  process.env.HOSTNAME = "127.0.0.1";
+  process.chdir(standalone);
+
+  await import(pathToFileURL(join(standalone, "server.js")).href);
+
+  const url = `http://127.0.0.1:${port}`;
+  if (!(await waitForServer(url))) {
+    throw new Error(`The local server did not answer on ${url}.`);
+  }
+  // Printed so the server inside the window can be reached from outside it.
+  console.log(`[spark-chat] serving ${url}`);
+  return url;
+}
+
+function createWindow(url) {
+  const window = new BrowserWindow({
+    width: 1180,
+    height: 820,
+    minWidth: 720,
+    minHeight: 520,
+    backgroundColor: "#eceef0",
+    title: "RTX SPARK AI",
+    icon: join(projectRoot, "build", process.platform === "darwin" ? "icon.png" : "icon.ico"),
+    show: false,
+    webPreferences: {
+      // The page talks to its own server over HTTP and needs nothing from
+      // Electron, so it gets nothing from Electron.
+      nodeIntegration: false,
+      contextIsolation: true,
+    },
+  });
+
+  // No menu bar: this is an app window, not a browser.
+  Menu.setApplicationMenu(null);
+
+  window.once("ready-to-show", () => window.show());
+  void window.loadURL(url);
+
+  // Anything aiming at another site opens in the real browser rather than
+  // turning this window into one.
+  window.webContents.setWindowOpenHandler(({ url: target }) => {
+    void shell.openExternal(target);
+    return { action: "deny" };
+  });
+
+  return window;
+}
+
+function showFailure(error) {
+  const window = new BrowserWindow({ width: 640, height: 320, title: "RTX SPARK AI" });
+  Menu.setApplicationMenu(null);
+  const message = String(error?.message ?? error).replace(/[<>&]/g, "");
+  void window.loadURL(
+    "data:text/html;charset=utf-8," +
+      encodeURIComponent(
+        `<body style="font:14px Inter,'Segoe UI',sans-serif;background:#eceef0;color:#15191c;padding:28px">
+           <h1 style="font-size:19px;margin:0 0 10px">The app could not start</h1>
+           <p style="color:#5c666e;line-height:1.6">${message}</p>
+         </body>`,
+      ),
+  );
+}
+
+app.whenReady().then(async () => {
+  process.env.SPARK_CHAT_CONFIG_FILE ??= join(app.getPath("userData"), "config.env");
+  loadConfig();
+
+  if (!devUrl) {
+    // Keep the database with the user's other data, not inside the installed
+    // application directory, which may not even be writable.
+    process.env.SPARK_CHAT_DB ??= join(app.getPath("userData"), "spark-chat.db");
+  }
+
+  // Installed before the server starts, so the very first tool call can use them.
+  installPageRenderer();
+  installFolderPicker();
+
+  try {
+    const url = await startServer();
+    createWindow(url);
+  } catch (error) {
+    showFailure(error);
+  }
+
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) void startServer().then(createWindow);
+  });
+});
+
+/**
+ * Fold the write-ahead log back in before the process goes away. The database
+ * module is inside the server bundle, so it is reached the same way the routes
+ * reach it - through the global the server parked it on.
+ */
+let readyToQuit = false;
+let shutdownStarted = false;
+app.on("before-quit", (event) => {
+  if (!readyToQuit && (globalThis.__sparkChatShutdown || globalThis.__sparkChatStopDownloads || globalThis.__sparkChatStopRuntime || globalThis.__sparkChatStopMcp || globalThis.__sparkChatStopDevelopment)) {
+    event.preventDefault();
+    if (!shutdownStarted) {
+      shutdownStarted = true;
+      Promise.all([globalThis.__sparkChatShutdown?.(), globalThis.__sparkChatStopDownloads?.(), globalThis.__sparkChatStopRuntime?.(), globalThis.__sparkChatStopMcp?.(), globalThis.__sparkChatStopDevelopment?.()]).finally(() => { readyToQuit = true; app.quit(); });
+    }
+    return;
+  }
+  try {
+    globalThis.sparkChatDb?.exec?.("PRAGMA wal_checkpoint(TRUNCATE)");
+    globalThis.sparkChatDb?.close?.();
+  } catch {
+    // Nothing useful to do on the way out.
+  }
+});
+
+app.on("window-all-closed", () => app.quit());

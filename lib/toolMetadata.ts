@@ -1,0 +1,33 @@
+/** Shared presentation data; safe to import in the browser. */
+export const STAGE_LABELS: Record<string, string> = {
+  delegate_tasks: "Working with delegated agents",
+  ensure_runtime: "Preparing the development environment",
+  install_skill: "Installing a skill",
+  install_mcp_server: "Setting up an MCP server", mcp_list_servers: "Checking MCP connections",
+  mcp_list_tools: "Discovering MCP tools", mcp_call: "Using an MCP tool", read_skill: "Reading a skill",
+  learn_run: "Remembering useful lessons",
+  generate_image: "Generating an image",
+  web_search: "Searching the web", fetch_page: "Reading a page", obs_recall: "Recalling an earlier result",
+  list_files: "Looking through the workspace", read_file: "Reading a file", write_file: "Writing a file",
+  run_command: "Running a command", edit_file: "Editing a file", search_files: "Searching files",
+  update_plan: "Updating the plan", history_recall: "Recalling conversation history",
+  set_task_contract: "Defining the task", verify_task: "Checking completion",
+  review_answer: "Reviewing the answer with Jev",
+  recover_output: "Recovering from response limit",
+  x_search: "Researching X.com",
+  memory: "Updating long-term memory", session_search: "Searching past chats", user_profile: "Working with your profile",
+};
+export const STAGE_ICONS: Record<string, string> = {
+  ensure_runtime: "chart",
+  install_skill: "docs",
+  install_mcp_server: "chart", mcp_list_servers: "list",
+  mcp_list_tools: "list", mcp_call: "chart", read_skill: "docs",
+  generate_image: "photo",
+  web_search: "search", fetch_page: "docs", obs_recall: "list", list_files: "folder", read_file: "docs",
+  write_file: "draft", run_command: "chart", edit_file: "draft", search_files: "search", update_plan: "list", history_recall: "list",
+  set_task_contract: "list", verify_task: "chart",
+  review_answer: "chart",
+  recover_output: "list",
+  x_search: "search",
+  memory: "list", session_search: "search", user_profile: "list",
+};

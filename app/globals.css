@@ -1,0 +1,35 @@
+/*
+ * The base the kiosk inherited from its own globals.css, written light from the
+ * start rather than as a dark theme with a light one painted over it. Thirty
+ * lines is all spark.css ever actually needed from that file.
+ */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background: #eceef0;
+  color-scheme: light;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  font-family: Inter, "Segoe UI", Arial, Helvetica, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+textarea {
+  color: inherit;
+  font: inherit;
+}
+
+button:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #17657a;
+  outline-offset: 2px;
+}

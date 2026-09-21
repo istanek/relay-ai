@@ -1,0 +1,74 @@
+import { db, getRun, insertRun, listRuns, newId, repairInterruptedCalls } from "./db";
+import { harnessSettings } from "./harnessSettings";
+import type { AgentRun } from "./types";
+
+type ActiveRun = { run: AgentRun; controller: AbortController; dispose: () => void; pauseTimeout: () => () => void };
+const shared = globalThis as typeof globalThis & { sparkChatRuns?: Map<string, ActiveRun> };
+const active = () => shared.sparkChatRuns ??= new Map();
+
+export function activeRun(conversationId: string): AgentRun | undefined {
+  return [...active().values()].find(entry => entry.run.conversation_id === conversationId)?.run
+    ?? listRuns(conversationId).find(run => run.status === "running");
+}
+
+export function beginRun(conversationId: string, workspace: string, endpoint: string, model: string, maxSeconds?: number): ActiveRun {
+  db();
+  if (activeRun(conversationId)) throw new Error("This conversation already has a running agent.");
+  if (db().prepare("SELECT 1 FROM delegated_runs d JOIN runs r ON r.id=d.run_id WHERE r.conversation_id=? LIMIT 1").get(conversationId)) {
+    throw new Error("Delegated worker chats are read-only. Continue the parent task instead.");
+  }
+  repairInterruptedCalls(conversationId);
+  const run: AgentRun = {
+    id: newId(), conversation_id: conversationId, workspace, endpoint, model,
+    status: "running", started: Date.now(), ended: null, error: "", stats: "",
+  };
+  const controller = new AbortController();
+  const seconds = Math.min(harnessSettings().maxRunSeconds, maxSeconds ?? Infinity);
+  insertRun(run);
+  const expire = () => controller.abort(new DOMException(`Run reached its ${seconds}s time limit.`, "TimeoutError"));
+  let remaining = seconds * 1000, deadline = Date.now() + remaining, paused = false;
+  let timer = setTimeout(expire, remaining);
+  const entry: ActiveRun = { run, controller, dispose: () => { clearTimeout(timer); active().delete(run.id); },
+    pauseTimeout: () => {
+      if (paused) throw new Error("This run is already waiting for approval.");
+      paused = true; remaining = Math.max(1, deadline - Date.now()); clearTimeout(timer);
+      let resumed = false;
+      return () => { if (resumed) return; resumed = true; paused = false;
+        if (!controller.signal.aborted && active().has(run.id)) { deadline = Date.now() + remaining; timer = setTimeout(expire, remaining); }
+      };
+    } };
+  active().set(run.id, entry);
+  return entry;
+}
+
+/** User review time does not consume the agent's execution budget. */
+export function pauseRunForApproval(id: string): { signal: AbortSignal; resume: () => void } {
+  const entry = active().get(id);
+  if (!entry || entry.controller.signal.aborted) throw new Error("This run cannot request approval because it is no longer active.");
+  return { signal: entry.controller.signal, resume: entry.pauseTimeout() };
+}
+
+export function stopRun(id: string): AgentRun | null {
+  const stored = getRun(id);
+  if (stored?.status === "running" && !active().has(id)) throw new Error("This run belongs to another app process. Stop it in that window.");
+  active().get(id)?.controller.abort(new DOMException("Stopped by the user.", "AbortError"));
+  return getRun(id);
+}
+
+export function stopAllRuns() {
+  for (const entry of active().values()) entry.controller.abort(new DOMException("The app is closing.", "AbortError"));
+}
+
+(globalThis as typeof globalThis & { __sparkChatStopRuns?: () => void }).__sparkChatStopRuns = stopAllRuns;
+
+async function shutdown() {
+  (globalThis as typeof globalThis & { __sparkStopScheduler?: () => void }).__sparkStopScheduler?.();
+  stopAllRuns();
+  const { stopModelDownloads } = await import("./modelLibrary");
+  await stopModelDownloads();
+  const deadline = Date.now() + 10000;
+  while (active().size && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+  const { disconnectMcp } = await import("./mcpServers");
+  await disconnectMcp();
+}
+(globalThis as typeof globalThis & { __sparkChatShutdown?: () => Promise<void> }).__sparkChatShutdown = shutdown;

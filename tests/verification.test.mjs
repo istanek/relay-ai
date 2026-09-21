@@ -1,0 +1,64 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { closeDb, createConversation, addMessage, listMessages, getAgentState, getRun, saveContract, finishRun, saveReceipt } from "../lib/db.ts";
+import { beginRun } from "../lib/runs.ts";
+import { executeTool } from "../lib/tools.ts";
+import { runChat } from "../lib/llm.ts";
+import { buildReceipt } from "../lib/receipts.ts";
+import { fakeProvider, reply, useProvider, tempWorkspace } from "./helpers.mjs";
+const cleanups = [];
+afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); closeDb(); });
+function setup() {
+  useProvider("http://127.0.0.1:1/v1");
+  const root = tempWorkspace(); cleanups.push(() => root.cleanup());
+  const conv = createConversation("Verification");
+  const entry = beginRun(conv.id, root.path, "test", "test-model");
+  cleanups.push(() => { if (getRun(entry.run.id)?.status === "running") finishRun(entry.run.id, "failed"); entry.dispose(); });
+  addMessage(conv.id, "user", "Create report.txt containing verified result", { runId: entry.run.id });
+  return { conv, entry, context: { conversationId: conv.id, runId: entry.run.id, workspace: root.path }, options: { endpoint: "test", model: "test-model", workspace: root.path, runId: entry.run.id } };
+}
+const contract = { objective: "Create verified report", scope: ["report.txt"], constraints: [], acceptance: ["Report contains verified result"],
+  checks: [{ kind: "file_contains", target: "report.txt", expected: "verified result", description: "Expected result is present" }], decisions: [], risks: [] };
+
+test("deterministic completion gate retracts a false final answer, repairs work and persists its receipt", async () => {
+  const { conv, entry, context, options } = setup();
+  await executeTool("set_task_contract", contract, context);
+  const fake = await fakeProvider((_body, response, count) => {
+    if (count === 1) reply(response, { content: "Everything is done." });
+    else if (count === 2) reply(response, { calls: [{ name: "write_file", args: { path: "report.txt", content: "verified result" } }] });
+    else reply(response, { content: "Report created and checked." });
+  }); cleanups.push(() => fake.close()); process.env.LLM_TEST_URL = fake.url;
+  const events = []; const outcome = await runChat(conv.id, event => events.push(event), options);
+  assert.equal(outcome.status, "completed"); assert.equal(getAgentState(conv.id).verification.passed, true);
+  assert.ok(events.some(event => event.type === "replace_reply"));
+  assert.equal(listMessages(conv.id).find(row => row.content === "Everything is done.").state, "rejected");
+  finishRun(entry.run.id, outcome.status, outcome.reason, outcome.stats);
+  const receipt = buildReceipt(entry.run.id); saveReceipt(entry.run.id, receipt);
+  assert.equal(receipt.changes[0].path, "report.txt"); assert.equal(receipt.verification.passed, true);
+  assert.ok(JSON.parse(getRun(entry.run.id).receipt).changes[0].sha256);
+  await assert.rejects(executeTool("set_task_contract", { ...contract, checks: [] }, context), /frozen/);
+});
+
+test("fused write and command report a real failing check while retaining successful file evidence", async () => {
+  const { context } = setup();
+  const result = await executeTool("write_file", { path: "report.txt", content: "verified result", expected_hash: "", verify_command: "exit 7", verify_timeout_seconds: 5 }, context);
+  assert.equal(result.result.verified, true); assert.equal(result.result.verification.exitCode, 7);
+  assert.ok(result.result.error); assert.equal(readFileSync(join(context.workspace, "report.txt"), "utf8"), "verified result");
+  await assert.rejects(executeTool("write_file", { path: "report.txt", content: "bad", expected_hash: "", verify_command: "exit 0" }, context), /changed/);
+});
+
+test("Jev concerns trigger at most one repair; repeated concerns finish as needs_review", async () => {
+  const { conv, entry, options } = setup();
+  const model = await fakeProvider((_body, response, count) => reply(response, { content: `Claimed success attempt ${count}` }));
+  cleanups.push(() => model.close()); process.env.LLM_TEST_URL = model.url;
+  const judge = await fakeProvider((body, response) => response.end(JSON.stringify({ model: "jev-test", answers: Object.fromEntries(Object.keys(body.questions).map(id => [id, { type: "noul", noul: .99 }])) })));
+  cleanups.push(() => judge.close()); process.env.TYPESAFE_BASE_URL = judge.url; process.env.TYPESAFE_API_KEY = "fake-jev-key"; process.env.TYPESAFE_ENABLED = "true";
+  const outcome = await runChat(conv.id, () => {}, options);
+  assert.equal(outcome.status, "needs_review"); assert.equal(model.requests.length, 2); assert.equal(judge.requests.length, 2);
+  finishRun(entry.run.id, outcome.status, outcome.reason, outcome.stats);
+  assert.equal(buildReceipt(entry.run.id).semanticReview.status, "concern");
+  const calls = listMessages(conv.id).filter(row => row.role === "assistant" && row.tool_calls).flatMap(row => JSON.parse(row.tool_calls));
+  for (const call of calls) assert.ok(listMessages(conv.id).some(row => row.tool_call_id === call.id));
+});

@@ -1,0 +1,58 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tempWorkspace, useProvider } from "./helpers.mjs";
+import { createConversation, closeDb, finishRun } from "../lib/db.ts";
+import { beginRun } from "../lib/runs.ts";
+import { partialStrings, codeProgressReporter, codeProgress, endCodeProgress } from "../lib/codeProgress.ts";
+import { GET, PATCH } from "../app/api/workspace/route.ts";
+const cleanups = [], initial = { ...process.env };
+afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); closeDb(); delete globalThis.sparkCodeProgress;
+  for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key]; Object.assign(process.env, initial); });
+function setup() { const temp = tempWorkspace(); cleanups.push(() => temp.cleanup()); useProvider("http://127.0.0.1:1/v1"); process.env.AGENT_WORKSPACE = temp.path; return temp.path; }
+const request = body => new Request("http://localhost/api/workspace", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+test("Partial JSON previews decode escaped code without guessing incomplete escapes or nested keys", () => {
+  const raw = JSON.stringify({ path: "src/hello.py", content: 'print("Hello")\n# Žluťoučký\n\\end', verify_timeout_seconds: 5 });
+  assert.deepEqual(partialStrings(raw), { path: "src/hello.py", content: 'print("Hello")\n# Žluťoučký\n\\end' });
+  assert.deepEqual(partialStrings('{"path":"a.py","content":"first\\nsecond\\u01'), { path: "a.py", content: "first\nsecond" });
+  assert.deepEqual(partialStrings('{"path":"a.py","content":"first\\nsecond\\u010d'), { path: "a.py", content: "first\nsecondč" });
+  assert.deepEqual(partialStrings('{"outer":{"path":"fake","content":"no"}}'), {});
+  const injected = JSON.stringify({ path: "real.txt", content: '\"path\":\"fake\",\"content\":\"not a field' });
+  assert.equal(partialStrings(injected).path, "real.txt");
+});
+
+test("Code previews stay informational; an interrupted partial action is never saved", () => {
+  const root = setup(), events = [], report = codeProgressReporter("run", root, "turn", event => events.push(event));
+  report(0, "write_file", '{"path":"partial.py","content":"print(', true);
+  assert.equal(codeProgress("run").content, "print("); assert.equal(codeProgress("run").phase, "generating");
+  assert.equal(existsSync(join(root, "partial.py")), false); endCodeProgress("run", event => events.push(event));
+  assert.equal(events.at(-1).preview.phase, "not-saved");
+  report(1, "run_command", '{"path":"not-code","content":"ignored"}', true);
+  assert.equal(events.length, 2);
+});
+
+test("The editor saves full files with hash checking and rejects stale edits, traversal and foreign requests", async () => {
+  const root = setup(), path = join(root, "edit.py"); writeFileSync(path, "# start\n" + "print(1)\n".repeat(1300));
+  const file = await (await GET(new Request("http://localhost/api/workspace?file=edit.py&edit=1"))).json();
+  assert.equal(file.truncated, false); assert.equal(file.totalLines, 1302);
+  const body = { root, file: "edit.py", content: "print(2)\n", expectedHash: file.sha256 };
+  assert.equal((await PATCH(new Request(request(body), { headers: { origin: "https://foreign.example", "content-type": "application/json" } }))).status, 403);
+  assert.equal((await PATCH(request({ ...body, file: "../outside.py" }))).status, 400);
+  assert.equal((await PATCH(request({ ...body, expectedHash: "" }))).status, 400);
+  assert.equal((await PATCH(request(body))).status, 200); assert.equal(readFileSync(path, "utf8"), "print(2)\n");
+  assert.equal((await PATCH(request({ ...body, content: "stale" }))).status, 409); assert.equal(readFileSync(path, "utf8"), "print(2)\n");
+});
+
+test("Editing uses the run's pinned workspace and refuses to race a live coding run", async () => {
+  const root = setup(), conv = createConversation("Editor"), entry = beginRun(conv.id, root, "test", "test-model");
+  cleanups.push(() => { finishRun(entry.run.id, "completed"); entry.dispose(); });
+  writeFileSync(join(root, "main.py"), "print(1)");
+  const file = await (await GET(new Request(`http://localhost/api/workspace?file=main.py&edit=1&runId=${entry.run.id}`))).json();
+  const body = { root, file: "main.py", content: "print(2)", expectedHash: file.sha256, runId: entry.run.id };
+  assert.equal((await PATCH(request(body))).status, 409); assert.equal(readFileSync(join(root, "main.py"), "utf8"), "print(1)");
+  finishRun(entry.run.id, "completed"); entry.dispose(); process.env.AGENT_WORKSPACE = join(root, "new-workspace");
+  assert.equal((await PATCH(request(body))).status, 200); assert.equal(readFileSync(join(root, "main.py"), "utf8"), "print(2)");
+  assert.equal((await PATCH(request({ ...body, runId: "missing" }))).status, 404);
+});
