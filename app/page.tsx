@@ -30,6 +30,7 @@ import type {
   ChatMessage,
   Conversation,
   EndpointModels,
+  ConnectionSettings,
   RunStats,
   StreamEvent,
   CodeProgress,
@@ -119,6 +120,7 @@ type StoredMessage = ChatMessage & {
 
 type LocalServer = {
   running: boolean;
+  occupied?: boolean;
   ours: boolean;
   pid: number | null;
   port: number;
@@ -126,7 +128,11 @@ type LocalServer = {
   baseUrl: string;
   loading: string | null;
   error: string | null;
+  restoring?: boolean;
 };
+
+type ModelCatalog = { endpoints: EndpointModels[]; savedChoice?: Choice | null };
+type LocalSnapshot = { models?: LocalModel[]; server: LocalServer; connection?: ConnectionSettings["endpoints"][number] };
 
 const gb = (bytes: number) => `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GiB`;
 
@@ -233,6 +239,9 @@ export default function Home() {
   const [agentSettingsOpen, setAgentSettingsOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [settingsRevision, setSettingsRevision] = useState(0);
+  const catalogRequest = useRef<AbortController | null>(null);
+  const localReadRevision = useRef(0);
+  const localStatusKey = useRef<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const [runId, setRunId] = useState<string | null>(null);
   const [plan, setPlan] = useState<PlanStep[]>([]);
@@ -247,6 +256,8 @@ export default function Home() {
   const [renameSaving, setRenameSaving] = useState(false);
   const [localModels, setLocalModels] = useState<LocalModel[]>([]);
   const [localServer, setLocalServer] = useState<LocalServer | null>(null);
+  const localServerRef = useRef<LocalServer | null>(null);
+  const [localConnection, setLocalConnection] = useState<ConnectionSettings["endpoints"][number] | null>(null);
   const [localBusy, setLocalBusy] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [localRefreshing, setLocalRefreshing] = useState(false);
@@ -377,13 +388,15 @@ export default function Home() {
    * Refresh available models without silently choosing a different provider.
    * A disappeared selection remains explicitly marked unavailable.
    */
-  useEffect(() => {
-    let cancelled = false;
-
-    const refresh = () => fetch("/api/models")
-      .then((response) => response.json())
-      .then((data: { endpoints: EndpointModels[]; savedChoice?: Choice | null }) => {
-        if (cancelled) return;
+  const refreshModels = useCallback(async (): Promise<ModelCatalog | null> => {
+    catalogRequest.current?.abort();
+    const controller = new AbortController();
+    catalogRequest.current = controller;
+    try {
+        const response = await fetch("/api/models", { signal: controller.signal, cache: "no-store" });
+        if (!response.ok) throw new Error("Could not refresh models.");
+        const data: ModelCatalog = await response.json();
+        if (controller.signal.aborted) return null;
         setEndpoints(data.endpoints);
 
         const available = data.endpoints.flatMap((endpoint) =>
@@ -394,30 +407,39 @@ export default function Home() {
         const restored = data.savedChoice || remembered || available[0] || null;
         setChoice(current => current || restored);
         if (!data.savedChoice && remembered) rememberChoice(remembered);
-      })
-      .catch(() => {
-        if (!cancelled) setEndpoints([]);
-      });
+        return data;
+    } catch { return null; } // Keep the last catalog during temporary transport failures.
+  }, [rememberChoice]);
 
-    void refresh();
-    const timer = setInterval(() => void refresh(), 60000);
+  useEffect(() => {
+    void refreshModels();
+    const timer = setInterval(() => { if (!document.hidden) void refreshModels(); }, 60000);
     return () => {
       clearInterval(timer);
-      cancelled = true;
+      catalogRequest.current?.abort();
     };
-  }, [settingsRevision, rememberChoice]);
+  }, [settingsRevision, refreshModels]);
+
+  const applyLocalSnapshot = useCallback((data: LocalSnapshot) => {
+    localServerRef.current = data.server;
+    setLocalServer(data.server);
+    setLocalModels(current => (data.models ?? current).map(model => ({ ...model,
+      loaded: model.loaded && model.format !== "safetensors" && data.server.ours && data.server.running && !data.server.loading && data.server.model === model.name,
+    })));
+  }, []);
 
   const refreshLocal = useCallback(async () => {
+    const revision = ++localReadRevision.current;
     setLocalRefreshing(true); setLocalScanError(null);
     try {
       const response = await fetch("/api/local-models", { cache: "no-store" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not refresh local models. Try again.");
-      setLocalModels(data.models); setLocalServer(data.server);
+      applyLocalSnapshot(revision === localReadRevision.current ? data : { ...data, server: localServerRef.current ?? data.server });
       return data;
-    } catch (error) { setLocalScanError((error as Error).message); return null; }
+    } catch (error) { if (revision === localReadRevision.current) setLocalScanError((error as Error).message); return null; }
     finally { setLocalRefreshing(false); }
-  }, []);
+  }, [applyLocalSnapshot]);
 
 
   /**
@@ -428,7 +450,8 @@ export default function Home() {
     async (model: LocalModel) => {
       setLocalBusy(model.file);
       setLocalError(null);
-      let loadedBaseUrl = "";
+      ++localReadRevision.current;
+      let loadedChoice: Choice | null = null;
       try {
         const response = await fetch("/api/local-models", {
           method: "POST",
@@ -436,42 +459,30 @@ export default function Home() {
           body: JSON.stringify({ file: model.file }),
         });
         const data = await response.json();
+        ++localReadRevision.current;
         if (!response.ok) {
           setLocalError(data.error ?? `Loading failed with status ${response.status}.`);
         } else {
-          setLocalModels(data.models);
-          setLocalServer(data.server);
+          applyLocalSnapshot(data);
+          if (data.connection) setLocalConnection(data.connection);
           if (data.server?.error) setLocalError(data.server.error);
-          else if (data.server?.running) loadedBaseUrl = data.server.baseUrl;
+          else if (data.server?.running && !data.server.loading && data.connection && data.server.model) {
+            loadedChoice = { endpoint: data.connection.id, model: data.server.model };
+          }
         }
       } catch (caught) {
         setLocalError((caught as Error).message);
       } finally {
-        setLocalBusy(null);
+        setLocalBusy(current => current === model.file ? null : current);
         // The picker lists what each endpoint serves, which has just changed.
         void refreshLocal();
-        void fetch("/api/models")
-          .then((r) => r.json())
-          .then((data: { endpoints: EndpointModels[] }) => {
-            setEndpoints(data.endpoints);
-            // Loading a model *is* choosing it. Without this the old name stays
-            // in state while the select, having no option to match it, quietly
-            // displays a different one - so the picker and what gets sent drift
-            // apart.
-            if (!loadedBaseUrl) return;
-            const normalized = (url: string) => url.replace("localhost", "127.0.0.1").replace(/\/$/, "");
-            const local = data.endpoints.find((endpoint) => normalized(endpoint.baseUrl) === normalized(loadedBaseUrl));
-            const served = local?.models[0];
-            if (served) {
-              const picked = { endpoint: local!.id, model: served };
-              rememberChoice(picked);
-              void saveBotModel(picked);
-            }
-          })
-          .catch(() => undefined);
+        // Only an explicit Load changes the selected model. Startup restoration
+        // and status polling preserve the user's current cloud/local choice.
+        if (loadedChoice) { rememberChoice(loadedChoice); void saveBotModel(loadedChoice); }
+        void refreshModels();
       }
     },
-    [refreshLocal, rememberChoice, saveBotModel],
+    [applyLocalSnapshot, refreshLocal, refreshModels, rememberChoice, saveBotModel],
   );
 
   const deleteModel = async () => {
@@ -488,18 +499,56 @@ export default function Home() {
   const stopLocal = useCallback(async () => {
     setLocalBusy("stop");
     setLocalError(null);
+    ++localReadRevision.current;
     try {
       const response = await fetch("/api/local-models", { method: "DELETE" });
       const data = await response.json(); if (!response.ok) throw new Error(data.error);
-      setLocalModels(data.models);
-      setLocalServer(data.server);
+      ++localReadRevision.current;
+      applyLocalSnapshot(data);
       setSettingsRevision(value => value + 1);
     } catch (error) {
       setLocalError((error as Error).message);
     } finally {
       setLocalBusy(null);
     }
-  }, []);
+  }, [applyLocalSnapshot]);
+
+  const selectedEndpoint = endpoints?.find(endpoint => endpoint.id === (activeBot.endpoint || choice?.endpoint));
+  const selectedLocal = Boolean(selectedEndpoint?.type === "openai" && /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::|\/)/.test(selectedEndpoint.baseUrl));
+  const localLoading = Boolean(localServer?.loading);
+  const watchLocal = agentSettingsOpen || selectedLocal || localLoading || Boolean(localBusy);
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let controller: AbortController | undefined;
+    let pollSequence = 0;
+    const poll = async () => {
+      if (document.hidden) { if (watchLocal) timer = setTimeout(poll, 10000); return; }
+      const revision = ++localReadRevision.current;
+      const sequence = ++pollSequence;
+      controller = new AbortController();
+      try {
+        const response = await fetch("/api/local-models?status=1", { cache: "no-store", signal: controller.signal });
+        if (!response.ok) throw new Error("Could not check local model status.");
+        const data: LocalSnapshot = await response.json();
+        if (cancelled || revision !== localReadRevision.current) return;
+        applyLocalSnapshot(data);
+        const key = JSON.stringify([data.server.running, data.server.ours, data.server.model, data.server.loading, data.server.error]);
+        const previous = localStatusKey.current;
+        localStatusKey.current = key;
+        // Refresh providers only on a readiness change, never on every status poll.
+        if (!data.server.loading && key !== previous && (previous !== null || data.server.ours)) {
+          void refreshModels();
+          if (data.server.running && data.server.ours) void refreshLocal();
+        }
+      } catch { /* Keep the last status while the app's local API reconnects. */ }
+      finally { if (!cancelled && sequence === pollSequence && watchLocal) timer = setTimeout(poll, localLoading ? 2500 : 10000); }
+    };
+    void poll();
+    const visible = () => { if (!document.hidden) { clearTimeout(timer); controller?.abort(); void poll(); } };
+    document.addEventListener("visibilitychange", visible);
+    return () => { cancelled = true; clearTimeout(timer); controller?.abort(); document.removeEventListener("visibilitychange", visible); };
+  }, [watchLocal, localLoading, applyLocalSnapshot, refreshModels, refreshLocal]);
 
   const refreshWorkspace = useCallback(
     () =>
@@ -899,11 +948,15 @@ export default function Home() {
   }, [activeId, running, runId, showAutomaticReview]);
 
   const shownRun = [...turns].reverse().find(turn => turn.run)?.run;
+  const localChanging = Boolean(localBusy || localServer?.loading);
+  const loadingLocalName = localServer?.loading || localModels.find(model => model.file === localBusy)?.name;
+  const localFailure = localServer?.error || localError;
   const localModelsPanel = <>
             <ModelLibrary onDownloaded={() => void refreshLocal()} />
-            <div className="sp-local-toolbar"><strong>Downloaded models</strong><button type="button" aria-label="Refresh local models" disabled={localRefreshing || Boolean(localBusy)} onClick={() => void refreshLocal()}>{localRefreshing ? "Refreshing…" : "Refresh"}</button></div>
+            <div className="sp-local-toolbar"><strong>Downloaded models</strong><button type="button" aria-label="Refresh local models" disabled={localRefreshing || localChanging} onClick={() => void refreshLocal()}>{localRefreshing ? "Refreshing…" : "Refresh"}</button></div>
             <p className="sp-modal-note">All saved models are listed here. GGUF loads locally with llama.cpp; other formats show their server requirements.</p>
             <p className="sp-modal-note">Uses the context window saved in Agent settings, capped by the model and any server configuration limit. Reload a loaded model to apply a new context size.</p>
+            <p className="sp-modal-note">The last successfully loaded model loads again when the app starts. Stop turns off this automatic loading until you load a model again.</p>
             <p className="sp-modal-note">
               Files found on this machine. Loading one starts llama-server on port{" "}
               {localServer?.port ?? "?"}, which is what the <strong>Local</strong> endpoint talks to.
@@ -911,15 +964,15 @@ export default function Home() {
 
             {/* A server this app did not start is not its to stop: it is
                 holding the port and, more to the point, the GPU. */}
-            {localServer?.running && !localServer.ours && (
+            {(localServer?.occupied || localServer?.running) && !localServer?.ours && !localServer?.loading && (
               <p className="sp-modal-warn">
-                Something already serving on port {localServer.port}
+                Another server is using port {localServer!.port}
                 {localServer.model ? ` (${localServer.model})` : ""}, started outside this app.
-                Stop it with <code>serveroff</code> first — nothing here will kill it for you.
+                Stop it in the app that started it before loading a local model.
               </p>
             )}
 
-            {localError && <p className="sp-modal-warn">{localError}</p>}
+            {localFailure && <p className="sp-modal-warn" role="alert">{localFailure}</p>}
             {localScanError && <p className="sp-modal-warn" role="alert">{localScanError}</p>}
 
             <ul className="sp-local-list" aria-label="Downloaded models">
@@ -948,11 +1001,11 @@ export default function Home() {
                   <div className="sp-model-actions">{model.format !== "safetensors" && <button
                     type="button"
                     onClick={() => void loadLocal(model)}
-                    disabled={Boolean(localBusy)}
+                    disabled={localChanging}
                   >
-                    {localBusy === model.file ? "Loading…" : model.loaded ? "Reload" : "Load"}
+                    {localBusy === model.file || localServer?.loading === model.name ? "Loading…" : model.loaded ? "Reload" : "Load"}
                   </button>}
-                  {model.deleteDirectory && <button type="button" aria-label={`Delete ${model.name} from library`} disabled={Boolean(localBusy) || model.loaded || running} onClick={() => { setDeleteError(""); setDeleteCandidate(model); }}>Delete</button>}
+                  {model.deleteDirectory && <button type="button" aria-label={`Delete ${model.name} from library`} disabled={localChanging || model.loaded || running} onClick={() => { setDeleteError(""); setDeleteCandidate(model); }}>Delete</button>}
                   </div>
                 </li>
               ))}
@@ -964,15 +1017,19 @@ export default function Home() {
             </ul>
 
             <footer className="sp-local-status">
-              <span>
-                {localServer?.ours
+              <span role="status">
+                {localBusy === "stop" ? "Stopping local model…" : loadingLocalName
+                  ? `${localServer?.restoring ? "Restoring" : "Loading"} ${loadingLocalName}…`
+                  : localServer?.ours && localServer.running && localServer.model
                   ? `Serving ${localServer.model ?? "…"} (pid ${localServer.pid})`
-                  : localServer?.running
+                  : localServer?.ours
+                    ? "Local model is not responding"
+                  : localServer?.occupied || localServer?.running
                     ? `Port ${localServer.port} is busy`
                     : "Nothing loaded"}
               </span>
-              {localServer?.ours && (
-                <button type="button" onClick={() => void stopLocal()} disabled={Boolean(localBusy)}>
+              {(localServer?.ours || localServer?.loading) && (
+                <button type="button" onClick={() => void stopLocal()} disabled={localBusy === "stop" || localBusy === "delete"}>
                   {localBusy === "stop" ? "Stopping…" : "Stop"}
                 </button>
               )}
@@ -986,7 +1043,7 @@ export default function Home() {
         <h1 className="sp-page-title">{tasksOpen ? "Tasks" : agentSettingsOpen ? "Settings" : conversations.find(item => item.id === activeId)?.title || "New chat"}</h1>
         {!agentSettingsOpen && !tasksOpen && activeId && <ExportObsidianButton key={activeId} kind="chat" conversationId={activeId} label="Export chat" disabled={running} />}
 
-        <ModelPicker endpoints={endpoints} choice={activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice} disabled={running || botSaving} onChange={picked => chooseModel(encodeChoice(picked))} onRefresh={() => setSettingsRevision(value => value + 1)} onManage={() => { if (canLeaveEditor()) { setTasksOpen(false); setAgentSettingsOpen(true); } }} />
+        <ModelPicker endpoints={endpoints} localServer={localServer} choice={activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice} disabled={running || botSaving} onChange={picked => chooseModel(encodeChoice(picked))} onRefresh={() => setSettingsRevision(value => value + 1)} onManage={() => { if (canLeaveEditor()) { setTasksOpen(false); setAgentSettingsOpen(true); } }} />
 
 
 
@@ -1073,7 +1130,7 @@ export default function Home() {
           <div className="sp-bot-bar"><nav className="sp-bot-tabs" aria-label="Bots">{bots.map(bot => <button key={bot.id} type="button" aria-pressed={activeBotId === bot.id} disabled={botSaving || (running && !runId)} onClick={() => selectBot(bot.id)} title={bot.description}><BotAvatar bot={bot} /><span>{bot.name}</span>{conversations.some(chat => chat.bot_id === bot.id && chat.running) && <span className="sp-bot-working" aria-label="Bot is working" />}</button>)}<button type="button" onClick={() => setBotEditor("new")} disabled={botSaving}>+ Bot</button></nav><button className="sp-bot-configure" type="button" disabled={botSaving} onClick={() => setBotEditor(activeBot)} aria-label={`Configure ${activeBot.name}`}>Bot settings</button></div>
           {!agentSettingsOpen && !tasksOpen && <BotTasks key={activeBotId} botId={activeBotId} onOpen={openBotTasks} />}
       {tasksOpen && <TasksPanel key={`${activeBotId}:${taskToEdit || "list"}`} bot={activeBot} initialTaskId={taskToEdit} endpoints={endpoints ?? []} choice={choice} workspace={workspace?.root} onClose={() => setTasksOpen(false)} onOpenConversation={id => { if (canLeaveEditor()) { setTasksOpen(false); void openConversation(id); } }} />}
-      {agentSettingsOpen && <AgentSettings onBotsImported={setBots} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setAgentSettingsOpen(false); void openConversation(id); }} localModels={localModelsPanel} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { setSettingsRevision(value => value + 1); }} />}
+      {agentSettingsOpen && <AgentSettings onBotsImported={setBots} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setAgentSettingsOpen(false); void openConversation(id); }} localModels={localModelsPanel} localConnection={localConnection} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { catalogRequest.current?.abort(); setLocalConnection(null); setSettingsRevision(value => value + 1); }} />}
           <div className={cx("sp-chat-layout", Boolean(reviewTarget) && "sp-chat-reviewing")} hidden={agentSettingsOpen || tasksOpen}>
           <div className="sp-panel">
             <ActivityBar key={activeId || "new-chat"} turns={turns} running={running} elapsed={elapsed} />

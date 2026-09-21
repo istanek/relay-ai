@@ -12,8 +12,8 @@ runtime; Node.js is not required to launch it. Choose x64 for Intel/AMD PCs or A
 for Windows on ARM. macOS builds target Apple Silicon and Intel separately and must
 be produced on a Mac or a macOS CI runner.
 
-Version **1.0.0**: [release notes](docs/RELEASE-1.0.0.md) and
-[GitLab downloads](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.0.0).
+Version **1.0.1**: [release notes](docs/RELEASE-1.0.1.md) and
+[GitLab downloads](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.0.1).
 
 Open **Settings → Connections** to configure your own model service and credentials.
 Choose a working folder at the bottom of the sidebar. New installations use
@@ -38,7 +38,24 @@ stored server-side and never returned in settings responses or sent to the chat 
 For environment configuration use `SEARCH_PROVIDER=ollama` and
 `SEARCH_OLLAMA_KEY=...`. See the [Ollama web search API documentation](https://docs.ollama.com/capabilities/web-search).
 
-### Hugging Face model suitability (next release)
+### Local models
+
+Loading a downloaded GGUF also adds its **Local · llama.cpp** connection to the
+model picker, or reuses an existing OpenAI-compatible connection at that address.
+Other connections and unsaved Settings edits are preserved. On older builds,
+if a model says **Serving** but is missing from the picker, add a **llama.cpp**
+connection in **Settings > Connections** (default `http://127.0.0.1:8080/v1`),
+save, then refresh the model picker. The default Ollama connection uses a different
+port and does not list models loaded by llama.cpp.
+
+The last successfully loaded model is restored when the app starts. **Stop**
+disables that restoration until another successful **Load**. Reload waits for
+the previous server to exit, and Stop also cancels loading. A model is shown as
+serving only after it answers with the expected model; startup and later failures
+remain visible in Local models. Restoration preserves the selected chat provider
+and never downloads a missing runtime or replaces a server started elsewhere.
+
+### Hugging Face model suitability
 
 Before downloading a model, **Settings > Local models** checks the selected
 variant against RAM, GPU memory and free disk space. Complete shard sets and,

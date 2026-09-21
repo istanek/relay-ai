@@ -261,11 +261,11 @@ app.whenReady().then(async () => {
 let readyToQuit = false;
 let shutdownStarted = false;
 app.on("before-quit", (event) => {
-  if (!readyToQuit && (globalThis.__sparkChatShutdown || globalThis.__sparkChatStopDownloads || globalThis.__sparkChatStopRuntime || globalThis.__sparkChatStopMcp || globalThis.__sparkChatStopDevelopment)) {
+  if (!readyToQuit && (globalThis.__sparkChatShutdown || globalThis.__sparkChatStopDownloads || globalThis.__sparkChatStopRuntime || globalThis.__sparkChatStopMcp || globalThis.__sparkChatStopDevelopment || globalThis.__sparkChatStopLocalModel)) {
     event.preventDefault();
     if (!shutdownStarted) {
       shutdownStarted = true;
-      Promise.all([globalThis.__sparkChatShutdown?.(), globalThis.__sparkChatStopDownloads?.(), globalThis.__sparkChatStopRuntime?.(), globalThis.__sparkChatStopMcp?.(), globalThis.__sparkChatStopDevelopment?.()]).finally(() => { readyToQuit = true; app.quit(); });
+      Promise.all([globalThis.__sparkChatShutdown?.(), globalThis.__sparkChatStopDownloads?.(), globalThis.__sparkChatStopRuntime?.(), globalThis.__sparkChatStopMcp?.(), globalThis.__sparkChatStopDevelopment?.(), globalThis.__sparkChatStopLocalModel?.()]).catch(() => {}).finally(() => { readyToQuit = true; app.quit(); });
     }
     return;
   }

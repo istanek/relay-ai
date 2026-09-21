@@ -41,12 +41,18 @@ test("disconnect detaches an observer while separate chats run and Stop remains 
   const secondRun = listRuns(second.id)[0]; assert.equal(secondRun.status, "running");
   const rows = (await (await conversations()).json()).conversations;
   assert.ok(rows.filter(row => row.running).length === 2);
-  await stop(new Request("http://localhost", { method: "POST" }), { params: Promise.resolve({ id: firstRun.id }) });
-  for (let i = 0; i < 100 && listRuns(first.id)[0].status === "running"; i++) await new Promise(resolve => setTimeout(resolve, 10));
-  assert.equal(listRuns(first.id)[0].status, "stopped"); assert.equal(listRuns(second.id)[0].status, "running");
-  await stop(new Request("http://localhost", { method: "POST" }), { params: Promise.resolve({ id: secondRun.id }) });
-  for (let i = 0; i < 100 && listRuns(second.id)[0].status === "running"; i++) await new Promise(resolve => setTimeout(resolve, 10));
-  assert.equal(listRuns(second.id)[0].status, "stopped");
+  const stopAndWait = async (conversationId, runId) => {
+    const response = await stop(new Request("http://localhost", { method: "POST" }), { params: Promise.resolve({ id: runId }) });
+    assert.equal(response.status, 200);
+    // Stop acknowledges the abort before the provider stream and durable run
+    // finish closing. Allow slower Windows/build workers without a fixed sleep.
+    const deadline = Date.now() + 5000;
+    while (listRuns(conversationId)[0].status === "running" && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(listRuns(conversationId)[0].status, "stopped");
+  };
+  await stopAndWait(first.id, firstRun.id);
+  assert.equal(listRuns(second.id)[0].status, "running");
+  await stopAndWait(second.id, secondRun.id);
   assert.equal(listMessages(first.id).at(-1).content, "Still working");
 });
 

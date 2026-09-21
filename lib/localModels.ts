@@ -1,18 +1,20 @@
 import { spawn } from "node:child_process";
 import { existsSync, openSync, readSync, closeSync, readdirSync, statSync, lstatSync, readFileSync } from "node:fs";
 import { basename, join, dirname } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { harnessSettings } from "./harnessSettings";
-import { db } from "./db";
+import { db, getSetting, setSetting } from "./db";
 import { modelHome, llamaExecutable, importModelFiles } from "./modelLibrary";
 import { ensureLlamaRuntime } from "./nativeRuntime";
+import { ensureLocalModelConnection } from "./localModelConnection";
 
 const changes = globalThis as typeof globalThis & { sparkLocalModelChanging?: boolean };
 export function localModelChanging(baseUrl: string) {
   const url = new URL(baseUrl);
-  return Boolean(changes.sparkLocalModelChanging && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) && Number(url.port) === llamaPort());
+  return Boolean((changes.sparkLocalModelChanging || state().stopping) && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) && Number(url.port) === llamaPort());
 }
 export async function changeLocalModel<T>(operation: () => Promise<T> | T): Promise<T> {
-  if (changes.sparkLocalModelChanging) throw new Error("A local model change is already in progress.");
+  if (changes.sparkLocalModelChanging || state().stopping) throw new Error("A local model change is already in progress.");
   if (db().prepare("SELECT id FROM runs WHERE status = 'running' LIMIT 1").get()) throw new Error("Wait for background agents to finish before changing a local model.");
   changes.sparkLocalModelChanging = true;
   try { return await operation(); } finally { changes.sparkLocalModelChanging = false; }
@@ -47,6 +49,7 @@ export type LocalModel = {
 
 export type LocalServerState = {
   running: boolean;
+  occupied: boolean;
   /** True when this app started it, which is the only case it may stop it. */
   ours: boolean;
   pid: number | null;
@@ -56,14 +59,27 @@ export type LocalServerState = {
   /** Set while a model is being loaded. */
   loading: string | null;
   error: string | null;
+  restoring: boolean;
 };
 
+type LlamaState = {
+  pid: number | null; file: string | null; loading: string | null; error: string | null;
+  generation?: number; controller?: AbortController; stopping?: Promise<{ stopped: boolean; reason?: string }>;
+  restoring?: boolean; restoreStarted?: boolean; restorePromise?: Promise<void>;
+};
 const globalForLlama = globalThis as unknown as {
-  sparkChatLlama?: { pid: number | null; file: string | null; loading: string | null; error: string | null };
+  sparkChatLlama?: LlamaState;
 };
 
 const state = () =>
-  (globalForLlama.sparkChatLlama ??= { pid: null, file: null, loading: null, error: null });
+  (globalForLlama.sparkChatLlama ??= { pid: null, file: null, loading: null, error: getSetting("models.lastError") || null });
+
+function reportFailure(message: string, clearSelection = true) {
+  const current = state();
+  current.error = message.slice(0, 2000);
+  setSetting("models.lastError", current.error);
+  if (clearSelection) setSetting("models.lastLoadedFile", "");
+}
 
 export const llamaPort = () => Number(process.env.LLAMA_PORT ?? 8080);
 export const llamaBaseUrl = () => `http://127.0.0.1:${llamaPort()}/v1`;
@@ -94,9 +110,9 @@ const isShardTail = (name: string) => Number(name.match(/-(\d+)-of-\d+\.gguf$/i)
 
 const NEWLINE_RE = /\r?\n/;
 /** Lines from llama-server worth keeping while it decides whether to start. */
-const COMPLAINT_RE = /error|failed|invalid|unknown|unrecognized/i;
+const COMPLAINT_RE = /error|failed|invalid|unknown|unrecognized|out of memory|allocat|CUDA|assert|fatal/i;
 /** The ones that actually say why it refused. */
-const FATAL_RE = /invalid ggml type|error loading model|failed to load|unknown argument|unrecognized/i;
+const FATAL_RE = /invalid ggml type|error loading model|failed to load|unknown argument|unrecognized|out of memory|cuda.*error|failed.*alloc|assert|fatal/i;
 /** llama-server prefixes every line with a timestamp, level and source. */
 const PREFIX_RE = /^\S+\s+[EWI]\s+\S+:\s*/;
 
@@ -228,7 +244,7 @@ export function listLocalModels(): LocalModel[] {
         bytes,
         architecture: header.architecture,
         trainedContext: header.trainedContext,
-        loaded: state().file === file,
+        loaded: state().file === file && !state().loading && !state().error && isAlive(state().pid),
         server: executable,
       });
     }
@@ -247,12 +263,13 @@ function isAlive(pid: number | null): boolean {
   }
 }
 
-async function portAnswers(): Promise<{ up: boolean; model: string | null }> {
+async function portAnswers(signal?: AbortSignal): Promise<{ up: boolean; model: string | null }> {
   try {
-    const response = await fetch(`${llamaBaseUrl()}/models`, { signal: AbortSignal.timeout(2500) });
-    if (!response.ok) return { up: true, model: null };
+    const response = await fetch(`${llamaBaseUrl()}/models`, { redirect: "error", signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(2500)]) : AbortSignal.timeout(2500) });
+    if (!response.ok) { await response.body?.cancel(); return { up: true, model: null }; }
     const data = await response.json().catch(() => null);
-    return { up: true, model: data?.data?.[0]?.id ?? null };
+    const model = data?.data?.[0]?.id;
+    return { up: true, model: typeof model === "string" && model ? model : null };
   } catch {
     return { up: false, model: null };
   }
@@ -262,6 +279,7 @@ export async function localServerState(): Promise<LocalServerState> {
   const current = state();
   const ours = isAlive(current.pid);
   if (!ours) {
+    if (current.pid && !current.stopping && !current.error) reportFailure("The local model server stopped unexpectedly. Load the model again; if it fails, check available GPU memory or use a smaller model.");
     current.pid = null;
     current.file = null;
   }
@@ -269,7 +287,8 @@ export async function localServerState(): Promise<LocalServerState> {
   const probe = await portAnswers();
 
   return {
-    running: probe.up,
+    running: Boolean(probe.model) && !current.loading,
+    occupied: probe.up,
     ours,
     pid: ours ? current.pid : null,
     port: llamaPort(),
@@ -277,6 +296,7 @@ export async function localServerState(): Promise<LocalServerState> {
     baseUrl: llamaBaseUrl(),
     loading: current.loading,
     error: current.error,
+    restoring: Boolean(current.restoring),
   };
 }
 
@@ -306,36 +326,59 @@ function baseArgs(model: LocalModel): string[] {
   ];
 }
 
-export function stopLocalServer(): { stopped: boolean; reason?: string } {
+export function stopLocalServer({ preserveSelection = false }: { preserveSelection?: boolean } = {}): Promise<{ stopped: boolean; reason?: string }> {
   const current = state();
-  if (!isAlive(current.pid)) {
-    current.pid = null;
-    current.file = null;
-    return { stopped: false, reason: "Nothing this app started is running." };
+  if (!preserveSelection) {
+    setSetting("models.lastLoadedFile", ""); setSetting("models.lastError", "");
+    current.error = null; current.restoring = false;
   }
-  try {
-    process.kill(current.pid!);
-  } catch {
-    // Already gone.
-  }
-  current.pid = null;
-  current.file = null;
-  return { stopped: true };
+  current.controller?.abort();
+  current.restoring = false;
+  current.generation = (current.generation || 0) + 1;
+  if (current.stopping) return current.stopping;
+  const pid = current.pid;
+  current.loading = null;
+  const stop = async () => {
+    if (!isAlive(pid)) { current.pid = null; current.file = null; return { stopped: false, reason: "Nothing this app started is running." }; }
+    try { process.kill(pid!); } catch { /* Verify exit below, including kill failures. */ }
+    const timeout = Math.max(10, Math.min(30000, Number(process.env.LLAMA_STOP_TIMEOUT_MS) || 10000));
+    const deadline = Date.now() + timeout;
+    while (isAlive(pid) && Date.now() < deadline) await delay(50);
+    if (isAlive(pid)) {
+      const message = "The previous local model server has not stopped. A replacement was not started. Retry Stop before loading another model.";
+      reportFailure(message, false); throw new Error(message);
+    }
+    current.pid = null; current.file = null;
+    return { stopped: true };
+  };
+  current.stopping = stop().finally(() => { current.stopping = undefined; });
+  return current.stopping;
 }
 
-export async function loadLocalModel(file: string): Promise<LocalServerState> {
+export async function loadLocalModel(file: string, { restore = false }: { restore?: boolean } = {}): Promise<LocalServerState> {
   const model = listLocalModels().find((entry) => entry.file === file);
   if (!model) throw new Error("That model is not in any configured model directory.");
   if (!existsSync(model.server)) {
-    if (model.server !== llamaExecutable()) throw new Error(`This model requires its custom runtime at ${model.server}. Restore that executable or choose a compatible build.`);
+    if (restore || model.server !== llamaExecutable()) throw new Error(`The model's runtime is missing at ${model.server}. Set up llama.cpp in Local models, then load the model again.`);
   }
 
   const current = state();
+  current.restoreStarted = true;
+  if (!restore) current.restoring = false;
+  // Stop can arrive during the asynchronous preflight, before a child or its
+  // AbortController exists. Never let that older load create a new process.
+  let generation = current.generation || 0;
+  const checkPending = () => {
+    if ((current.generation || 0) !== generation) throw new Error("Local model loading was cancelled.");
+  };
+  if (current.stopping) await current.stopping;
+  checkPending();
 
   // Something else is on the port. Loading a second model would fight it for
   // the GPU, and it is not ours to stop.
   const before = await localServerState();
-  if (before.running && !before.ours) {
+  checkPending();
+  if (before.occupied && !before.ours) {
     throw new Error(
       `Something is already serving on port ${llamaPort()} that this app did not start${
         before.model ? ` (${before.model})` : ""
@@ -343,48 +386,57 @@ export async function loadLocalModel(file: string): Promise<LocalServerState> {
     );
   }
 
-  if (!existsSync(model.server)) model.server = await ensureLlamaRuntime();
-  if (before.ours) stopLocalServer();
-
+  if (before.ours) {
+    const stopped = stopLocalServer({ preserveSelection: true });
+    generation += 1; // The internal stop invalidates the previous child's callbacks.
+    await stopped;
+    checkPending();
+  }
+  generation = current.generation = generation + 1;
+  const controller = new AbortController(); current.controller = controller;
+  const active = () => current.generation === generation && !controller.signal.aborted;
+  if (!restore) setSetting("models.lastLoadedFile", "");
+  setSetting("models.lastError", "");
   current.loading = model.name;
   current.error = null;
-
-  const child = spawn(model.server, baseArgs(model), {
+  try {
+    if (!existsSync(model.server)) model.server = await ensureLlamaRuntime(controller.signal);
+    controller.signal.throwIfAborted();
+    const child = spawn(model.server, baseArgs(model), {
     detached: false,
     stdio: ["ignore", "ignore", "pipe"],
     windowsHide: true,
-  });
+    });
 
   // llama-server explains a refusal on stderr and then exits. Without this the
   // dialog can only say "exited with code 1", which is no help at all: the
   // real message is something like "invalid ggml type 142".
   const complaints: string[] = [];
-  child.stderr?.on("data", (chunk: Buffer) => {
-    for (const line of chunk.toString("utf8").split(NEWLINE_RE)) {
-      if (line.trim() && COMPLAINT_RE.test(line)) complaints.push(line.trim());
-    }
+  let partial = "";
+  const collect = (line: string) => {
+    if (line.trim() && COMPLAINT_RE.test(line)) complaints.push(line.trim().slice(-1000));
     while (complaints.length > 12) complaints.shift();
+  };
+  child.stderr?.on("data", (chunk: Buffer) => {
+    const lines = (partial + chunk.toString("utf8")).split(NEWLINE_RE);
+    partial = (lines.pop() || "").slice(-2000);
+    for (const line of lines) collect(line);
   });
 
   child.on("error", (error) => {
-    current.error = error.message;
-    current.loading = null;
-    current.pid = null;
+    if (!active()) return;
+    reportFailure(`${model.name} could not run: ${error.message}`);
+    current.loading = null; current.pid = null; current.file = null;
   });
-  child.on("exit", (code) => {
-    if (current.pid === child.pid) {
+  child.on("exit", (code, signal) => {
+    if (active() && current.pid === child.pid) {
+      const wasLoading = Boolean(current.loading);
       current.pid = null;
       current.file = null;
-      if (current.loading) {
-        const why = complaints
-          .filter((line) => FATAL_RE.test(line))
-          .slice(-2)
-          .map((line) => line.replace(PREFIX_RE, ""))
-          .join(" ");
-        current.error = why
-          ? `${model.name} would not load: ${why}`
-          : `llama-server exited with code ${code}.`;
-      }
+      collect(partial);
+      const fatal = complaints.filter(line => FATAL_RE.test(line));
+      const why = (fatal.length ? fatal : complaints).slice(-2).map(line => line.replace(PREFIX_RE, "")).join(" ");
+      reportFailure(`${model.name} ${wasLoading ? "would not load" : "stopped unexpectedly"} (${signal || `exit code ${code}`}).${why ? ` ${why}` : " Load the model again to retry."}`);
       current.loading = null;
     }
   });
@@ -396,19 +448,58 @@ export async function loadLocalModel(file: string): Promise<LocalServerState> {
   // reporting a server that is listening but not yet answering.
   const deadline = Date.now() + Number(process.env.LLAMA_LOAD_TIMEOUT_MS ?? 600000);
   while (Date.now() < deadline) {
+    controller.signal.throwIfAborted();
+    if (!active()) throw new Error("Local model loading was cancelled.");
     if (!isAlive(current.pid)) break;
-    const probe = await portAnswers();
-    if (probe.up && probe.model) {
+    const probe = await portAnswers(controller.signal);
+    controller.signal.throwIfAborted();
+    if (!active()) throw new Error("Local model loading was cancelled.");
+    if (probe.model === model.name && isAlive(current.pid)) {
       current.loading = null;
+      setSetting("models.lastLoadedFile", model.file);
+      setSetting("models.lastError", "");
       return localServerState();
     }
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await delay(250, undefined, { signal: controller.signal });
   }
 
   current.loading = null;
-  if (!current.error) current.error = `${model.name} did not start answering in time.`;
+  const error = current.error || `${model.name} did not start answering in time. Try a smaller model or shorter context if memory is full.`;
+  if (isAlive(current.pid)) {
+    const stopped = stopLocalServer({ preserveSelection: true });
+    generation += 1;
+    await stopped;
+    checkPending();
+  }
+  reportFailure(error);
   return localServerState();
+  } catch (error) {
+    if (active()) { current.loading = null; reportFailure(error instanceof Error ? error.message : String(error)); }
+    throw error;
+  } finally {
+    if (current.controller === controller) current.controller = undefined;
+  }
 }
+
+/** Restore once on startup; no downloads, foreign-process takeover or retry loop. */
+export function restoreLocalModel(): Promise<void> {
+  const current = state();
+  if (current.restoreStarted) return current.restorePromise || Promise.resolve();
+  current.restoreStarted = true;
+  const file = getSetting("models.lastLoadedFile");
+  if (!file) return Promise.resolve();
+  current.restoring = true;
+  current.restorePromise = changeLocalModel(async () => {
+    const server = await loadLocalModel(file, { restore: true });
+    if (server.running && server.model && !server.error) ensureLocalModelConnection(server.baseUrl);
+  }).catch(error => {
+    if (current.restoring) reportFailure(error instanceof Error ? error.message : String(error), false);
+  }).finally(() => { current.restoring = false; current.restorePromise = undefined; });
+  return current.restorePromise;
+}
+
+export async function shutdownLocalModel() { await stopLocalServer({ preserveSelection: true }); }
+(globalThis as typeof globalThis & { __sparkChatStopLocalModel?: () => Promise<void> }).__sparkChatStopLocalModel = shutdownLocalModel;
 
 /** Copy an existing external model and every shard into the managed library. */
 export async function importLocalModel(file: string) {
