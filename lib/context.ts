@@ -8,6 +8,7 @@ import type { Emit } from "./types";
 import { harnessSettings } from "./harnessSettings";
 import { reduceCommandLog, hasKnownSecret } from "./evidenceReducer";
 import { botToolText } from "./botImage";
+import { assertGoogleConversationAccess, hasGoogleSources } from "./googleWorkspacePolicy";
 
 /** Explicitly an estimate: tokenizers and vision encoders differ by provider. */
 export function estimateTokens(messages: Message[]): number {
@@ -27,6 +28,7 @@ export function reducerConfig() {
 
 /** Full originals stay in SQLite; summaries are supplementary, untrusted evidence. */
 async function reduceObservations(conversationId: string, currentRequest: number, signal?: AbortSignal, emit?: Emit) {
+  if (hasGoogleSources(conversationId)) return;
   let reducer;
   try { reducer = reducerConfig(); } catch { return; }
   if (!reducer) return;
@@ -87,6 +89,7 @@ function messageUnits(conversationId: string, requestIndex: number, force: boole
 
 export async function prepareMessages(conversationId: string, requestIndex: number, cfg: TurnConfig, workspace: string, signal?: AbortSignal, emit?: Emit, pressure = 1) {
   signal?.throwIfAborted();
+  assertGoogleConversationAccess(conversationId);
   await reduceObservations(conversationId, requestIndex, signal, emit);
   const state = getAgentState(conversationId);
   const limit = cfg.contextTokens ?? contextLimit(cfg.endpoint);
@@ -129,7 +132,7 @@ export async function prepareMessages(conversationId: string, requestIndex: numb
       }).join("\n\n");
       const input = excerpt(`Previous memory:\n${memory}\n\nNewly omitted messages:\n${evidence}`, 24000);
       let reducer;
-      try { reducer = reducerConfig(); } catch { /* Extractive memory remains available. */ }
+      try { if (!hasGoogleSources(conversationId)) reducer = reducerConfig(); } catch { /* Extractive memory remains available. */ }
       if (reducer) {
         emit?.({ type: "stage", id: "context-memory", label: "Updating conversation memory", icon: "list", state: "active" });
         try {

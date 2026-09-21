@@ -1,11 +1,12 @@
 "use client";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { DEFAULT_BOT, type BotProfile } from "@/lib/botTypes";
 import type { EndpointModels } from "@/lib/types";
 import BotAvatar from "./BotAvatar";
 import BotIconEditor from "./BotIconEditor";
-export default function BotSettings({ bot, bots, endpoints, onClose, onSaved }: {
+export default function BotSettings({ bot, bots, endpoints, memory, onClose, onSaved }: {
   bot?: BotProfile; bots: BotProfile[]; endpoints: EndpointModels[]; onClose: () => void; onSaved: (bots: BotProfile[], saved: BotProfile) => void;
+  memory?: ReactNode;
 }) {
   const [draft, setDraft] = useState<BotProfile>(bot ?? { ...DEFAULT_BOT, id: "", name: "", description: "", instructions: "", avatar: "🤖", teammates: ["spark"] });
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
@@ -20,6 +21,7 @@ export default function BotSettings({ bot, bots, endpoints, onClose, onSaved }: 
       } catch (error) { setError((error as Error).message); } finally { setBusy(false); }
     }}>
       <header><h2><BotAvatar bot={draft} /> {bot ? `${bot.name} settings` : "Create a bot"}</h2><button type="button" disabled={busy} aria-label="Close bot settings" onClick={onClose}>×</button></header>
+      <div className="sp-bot-settings-body">
       <label>Name<input required maxLength={40} value={draft.name} onChange={event => set("name", event.target.value)} /></label>
       <div className="sp-task-fields"><label>Avatar (emoji or initials)<input required maxLength={16} value={draft.avatar} onChange={event => set("avatar", event.target.value)} /></label><label>Color<input type="color" value={draft.color} onChange={event => set("color", event.target.value)} /></label></div>
       <label>Specialty<input required maxLength={240} value={draft.description} onChange={event => set("description", event.target.value)} placeholder="What should teammates ask this bot to do?" /></label>
@@ -33,7 +35,9 @@ export default function BotSettings({ bot, bots, endpoints, onClose, onSaved }: 
         <p className="sp-modal-note">Choose who this bot can hand off to or ask for a second opinion. Teammates use their own models. Parallel workers return read-only findings; the coordinator compares them and decides the next step.</p>
         {bots.filter(item => item.id !== draft.id).map(item => <label key={item.id} className="sp-bot-check"><input type="checkbox" checked={draft.teammates.includes(item.id)} onChange={event => set("teammates", event.target.checked ? [...draft.teammates, item.id] : draft.teammates.filter(id => id !== item.id))} /><BotAvatar bot={item} />{item.name}<small>{item.description}</small></label>)}
       </fieldset>
-      <p className="sp-modal-note">Workspace, personal memory, tool access and approval settings are shared. Existing schedules keep their saved model. Changes apply to new runs.</p>
+      <p className="sp-modal-note">Workspace, personal profile and approval settings are shared. Each bot keeps its own task history and learned notes. Existing schedules keep their saved model. Changes apply to new runs.</p>
+      {memory && <details className="sp-bot-memory"><summary>Memory &amp; history for {draft.name}</summary>{memory}</details>}
+      </div>
       {error && <p role="alert" className="sp-modal-warn">{error}</p>}
       <footer><button type="button" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" disabled={busy}>{busy ? "Saving…" : "Save bot"}</button></footer>
     </form>

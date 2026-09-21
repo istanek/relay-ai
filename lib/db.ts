@@ -237,6 +237,43 @@ export function db(): DatabaseSync {
   addColumn(handle, "agent_state", "contract", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "agent_state", "verification", "TEXT NOT NULL DEFAULT ''");
 
+  // Preserve existing notes and run IDs while adding independent bot ownership.
+  // Unattributed legacy notes belong to Spark; they must not leak to other bots.
+  if (!(handle.prepare("PRAGMA table_info(agent_memories)").all() as { name: string }[]).some(row => row.name === "bot_id")) {
+    handle.exec(`BEGIN IMMEDIATE;
+      ALTER TABLE agent_memories RENAME TO legacy_agent_memories;
+      CREATE TABLE agent_memories (
+        id TEXT PRIMARY KEY, bot_id TEXT NOT NULL DEFAULT 'spark', scope TEXT NOT NULL, key TEXT NOT NULL,
+        value TEXT NOT NULL, author TEXT NOT NULL,
+        source_conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+        source_message_id TEXT REFERENCES messages(id) ON DELETE SET NULL,
+        created INTEGER NOT NULL, updated INTEGER NOT NULL, UNIQUE(bot_id, scope, key)
+      );
+      INSERT INTO agent_memories SELECT m.id, COALESCE(
+        CASE WHEN json_valid(s.bot_snapshot) THEN json_extract(s.bot_snapshot, '$.id') END,
+        CASE WHEN json_valid(r.bot_snapshot) THEN json_extract(r.bot_snapshot, '$.id') END, c.bot_id, 'spark'), m.scope, m.key, m.value, m.author,
+        m.source_conversation_id, m.source_message_id, m.created, m.updated
+        FROM legacy_agent_memories m LEFT JOIN conversations c ON c.id=m.source_conversation_id
+        LEFT JOIN messages s ON s.id=m.source_message_id LEFT JOIN runs r ON r.id=s.run_id;
+      DROP TABLE legacy_agent_memories;
+      COMMIT;`);
+  }
+  if (!(handle.prepare("PRAGMA table_info(agent_journal)").all() as { name: string }[]).some(row => row.name === "bot_id")) {
+    handle.exec(`BEGIN IMMEDIATE;
+      ALTER TABLE agent_journal RENAME TO legacy_agent_journal;
+      CREATE TABLE agent_journal (
+        run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, bot_id TEXT NOT NULL DEFAULT 'spark',
+        workspace TEXT NOT NULL, content TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY(run_id, bot_id)
+      );
+      INSERT INTO agent_journal SELECT j.run_id,
+        COALESCE(CASE WHEN json_valid(r.bot_snapshot) THEN json_extract(r.bot_snapshot, '$.id') END, c.bot_id, 'spark'),
+        j.workspace, j.content, j.created FROM legacy_agent_journal j
+        JOIN runs r ON r.id=j.run_id JOIN conversations c ON c.id=r.conversation_id;
+      DROP TABLE legacy_agent_journal;
+      COMMIT;`);
+  }
+  handle.exec("CREATE INDEX IF NOT EXISTS journal_by_bot ON agent_journal(bot_id, created)");
+
   const indexed = handle.prepare("SELECT name FROM sqlite_master WHERE name = 'session_fts'").get();
   handle.exec(`
     CREATE VIRTUAL TABLE IF NOT EXISTS session_fts USING fts5(content, content='messages', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2');

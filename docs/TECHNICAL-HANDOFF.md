@@ -8,18 +8,17 @@ Update it when behavior, release status or important limitations change.
 
 - The project is a personal general-purpose agent harness: programming, research,
   documents and local files, with a desktop UI and configurable model services.
-- Source baseline for this handoff: release tag `v1.0.1`, including the Windows
-  local-model lifecycle fix and RTX Spark shortlist merged in `877064a`.
+- Source baseline for this handoff: release tag `v1.0.2`, including Google
+  Workspace accounts, desktop feedback fixes and separate bot memory/history.
   Run `git log -5 --oneline` and `git status --short --branch`
   on arrival; later commits may supersede this snapshot.
-- Windows installers and source/package metadata are **v1.0.1**. See
-  [release notes](RELEASE-1.0.1.md) and the matching GitLab release assets.
-  The previous v1.0.0 release and its artifacts remain unchanged.
+- Windows installers and source/package metadata are **v1.0.2**. See
+  [release notes](RELEASE-1.0.2.md) and the matching GitLab release assets.
+  Earlier release tags and their artifacts remain unchanged.
   Pulling source does not update an installed executable or an existing build.
-- v1.0.1 has Windows **x64** (Intel/AMD, not 32-bit x86) and **ARM64** packages.
-  The packaging/smoke host was Windows ARM64: ARM64 ran natively and x64 ran under
-  emulation. The separate local-model fix was source-tested on native x64, but
-  native x64 installer behavior and the interactive installer wizard still need
+- v1.0.2 has Windows **x64** (Intel/AMD, not 32-bit x86) and **ARM64** packages.
+  The packaging and validation host is native Windows x64. Native ARM64 execution
+  of the new release and interactive install/uninstall wizard behavior still need
   tester coverage. The user explicitly deferred macOS binaries to a later build.
 - The immutable v1.0.0 source tag accidentally omitted `lib/credentials.ts` due
   to an overly broad ignore rule. The Windows installers contain its compiled
@@ -64,8 +63,8 @@ Important contracts to preserve:
 
 - Runs are server-owned. Changing the selected chat/bot or disconnecting the UI
   does not itself stop a run. Explicit Stop remains scoped to that run.
-- Bots have their own chat lists, model choices and personalities. Workspace,
-  personal memory, tools and approval settings remain shared. They are not separate
+- Bots have their own chat lists, model choices, personalities, notes and journals.
+  Workspace, the personal SOUL/USER profile and approval settings remain shared. They are not separate
   accounts or security sandboxes. A chat retains its original home bot.
 - Serial `handoff_to_bot` uses the recipient's actual model and personality, with
   at most four handoffs per run. `delegate_tasks` workers are read-only, limited to
@@ -108,9 +107,23 @@ proposals/reference material, not a list of implemented features.
 | Jev and result presentation | `lib/typesafe.ts`, `lib/reviewEvidence.ts`, `lib/reviewPresentation.ts`, `app/RunReceiptView.tsx` |
 | Model catalogs, local files and server setup | `lib/modelLibrary.ts`, `lib/offlineModels.ts`, `lib/localModels.ts`, `lib/nativeRuntime.ts`, `lib/ollamaDiscovery.ts` |
 | Skills/MCP and managed development tools | `lib/skills.ts`, `lib/skillCompatibility.ts`, `lib/skillInstall.ts`, `lib/mcpRuntime.ts`, `lib/mcpSetup.ts`, `lib/developmentRuntime.ts` |
+| Google accounts and read tools | `app/AccountsSettings.tsx`, `app/api/accounts/route.ts`, `lib/googleWorkspace.ts`, `lib/googleCredentialStore.ts`, `lib/googleWorkspaceTools.ts`, `lib/googleWorkspacePolicy.ts` |
 | Packaging and private-data checks | `scripts/release.mjs`, `scripts/release-audit.mjs`, `scripts/audit-source.mjs` |
 
 ## Resume on Windows x64 or ARM64
+
+Google Workspace source follow-up: **Settings > Accounts and MCP** now combines
+native Google account setup with existing MCP servers. One Desktop OAuth account,
+OS-encrypted credentials and per-bot Gmail/Drive/Calendar read grants are supported.
+The six read tools and account discovery reuse normal agent runs and schedules.
+Account-bearing history retains source permissions across handoffs/recall;
+workers intersect parent and target grants. Auxiliary Jev/reducers and automatic
+personal memory are bypassed for that content; journals retain metadata only.
+Schedules bind account IDs on save, and older/imported schedules need re-saving.
+See [Google setup and limits](GOOGLE-WORKSPACE.md). Gmail drafts/sending, Google
+writes and PDF/DOCX/Sheets/Slides content reads remain future work. These features
+ship in release 1.0.2; already installed 1.0.1 apps require an update. Live Google
+sign-in still needs a configured client and the owner's browser consent.
 
 1. Clone the same repository into a development folder, separate from the installed
    application's directory. Record the current commit and inspect pending changes.
@@ -159,6 +172,75 @@ script uses `.next-release` and architecture-specific staged dependencies.
 macOS packages must be built and validated on a Mac. See [release procedure](RELEASING.md).
 
 ## Verification snapshot and engineering rules
+
+Desktop feedback included in release 1.0.2 (developed on `fix/desktop-feedback`):
+
+- Local Qwen failures were traced to a template rejection: `System message must
+  be at the beginning.` The harness appends language/worker/recovery instructions
+  after conversation history. Template-based servers now receive one leading
+  system message containing those instructions; user messages, images and complete
+  tool-call/result pairs retain their order. Metadata detects llama.cpp proactively;
+  an explicit matching rejection has one endpoint-scoped fallback before streaming.
+  Generic HTTP 500 errors are not replayed. A native x64 live check reproduced the
+  old request's HTTP 500 and received `OK` from the same loaded model with the fix.
+- Downloaded run records include the terminal error, including old saved receipts
+  that previously exported `failed` without the provider diagnostic.
+- X search accepts structured provider-level citations as well as inline citation
+  annotations. Uncited prose remains unverified. Timeouts cover the response body
+  and are distinguished from user cancellation; uncertain requests are not retried
+  automatically. A cited provider report is not independent verification of posts.
+- Clipboard images use the existing attachment import; ordinary text paste remains
+  native. Prose fences keep Copy without code review. Bot settings use a scrolling
+  body with a visible footer. Working status pulses (respecting reduced motion);
+  green completion requires a successfully completed latest task. Selected text has
+  distinct foreground/background colors in light and dark themes.
+- `Context memory unverified` concerns an unavailable context-cache estimate; it
+  is not a model loading failure. Recommendations now explain that distinction.
+- Each bot has its own memory notes, learning toggle and task journal. Shared
+  SOUL/USER documents remain shared. Legacy records retain their identifiers and
+  source links. Failed/stopped tasks retain history, while reusable learned notes
+  require completed work and cited supporting evidence. Optional Obsidian backup
+  writes bot-specific history snapshots after tasks; a missing vault does not
+  invalidate the task. Learning stores retrievable notes, not trained model weights.
+  Tasks using protected connected-account sources retain metadata-only journal
+  entries; their content and learned notes are excluded from automatic backups.
+
+Validation on native Windows x64: all 311 regressions passed after a clean locked
+dependency install (zero npm audit findings), including the connected-account
+integration and standalone cleanup. Production release build, TypeScript and
+bundle passed. The isolated Electron feedback and Google accounts UI smoke
+covered clipboard attachments, prose/code controls, working/completed indicators,
+small-window Save visibility, per-bot history and selection contrast. A short live
+local Qwen request reproduced the original Jinja rejection and returned a valid
+answer with the corrected message order. This was local inference, not a paid
+X-provider test; provider availability and live X research quality remain external.
+
+ARM64 compatibility remains required. The 49 relevant runtime/release/provider/
+memory/authentication tests passed, including simulated native ARM64 and emulated
+x64 host detection, architecture-matched assets and rejection of mismatched PE
+binaries. Release staging still supplies matching Electron/canvas/sharp packages
+for both Windows architectures. These changes add no x64-only native dependency.
+This validation ran on x64; native ARM64 execution of the new changes is untested.
+
+Next instrumentation tracing was observed copying development data and source
+folders into raw standalone output despite outputFileTracingExcludes. Bundle now
+keeps only the release runtime entry points and dependencies, validating cleanup
+paths and rejecting redirected folders before removing generated copies. Four
+focused cleanup/release regressions passed. The source database and installed
+profile are preserved. Release staging also has its existing allowlist and audits;
+raw `next build` output must still pass the bundle step before use/distribution.
+The feedback and Google integration are included in release 1.0.2. Publishing
+the release does not automatically update an installed application.
+
+Release 1.0.2 packaged x64 smoke passed from a copy outside the checkout with a
+fresh profile: empty history/tasks, native PDF rendering, DOCX/text import, mock
+chat and actual OS encryption for Google credentials. The renderer and account
+API do not expose the test secret. Both installers and embedded app archives
+passed integrity checks, and runtime PE architectures match their x64/ARM64
+targets. Audited payloads contain 17,396 x64 / 17,395 ARM64 files; manifests and
+installer SHA-256 checksums are included as release assets. No live Google
+sign-in or paid inference was used. The native
+ARM64 execution and interactive installer wizard remain untested on this x64 host.
 
 Release 1.0.1: a clean dependency install in an isolated checkout reported zero
 npm audit findings. TypeScript, production build/bundle and all 243 merged

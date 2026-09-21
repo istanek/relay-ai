@@ -24,7 +24,7 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
   if (!credential && !results.some(item => item.name === "mcp_list_tools")) {
     assert.ok(body.tools.some(tool => tool.function.name === "mcp_list_tools"), "New server tools must be available in the same run"); return call("mcp_list_tools", { server: id });
   }
-  return reply(response, { content: credential ? "Server saved. Enter SERVICE_API_KEY in Settings > MCP servers." : "Server connected and echo tool discovered." });
+  return reply(response, { content: credential ? "Server saved. Enter SERVICE_API_KEY in Settings > Accounts and MCP → MCP servers." : "Server connected and echo tool discovered." });
 }, { metadata: true });
 const env = { ...process.env, NODE_ENV: "production", HOSTNAME: "127.0.0.1", SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path,
   SPARK_MCP_SERVERS: "", LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_TYPE: "openai", LLM_TEST_LABEL: "Test", LLM_MODEL: "test-model", LLM_TEST_MODEL: "", OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false", REDUCER_ENDPOINT: "", REDUCER_MODEL: "", X_SEARCH_ENDPOINT: "", IMAGE_GENERATOR_ENDPOINT: "", LLM_MAX_ROUNDS: "12", LLM_CONTEXT_TOKENS: "32768" };
@@ -51,13 +51,13 @@ try {
   assert.equal((await (await fetch(url + "/api/integrations")).json()).servers.length, 0); await shot("install-approval.png");
   await approval.getByRole("button", { name: "Approve once" }).click(); await page.getByText("Server connected and echo tool discovered.", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Send message" }).waitFor();
-  await page.getByRole("button", { name: "Settings", exact: true }).click(); await settings.getByRole("button", { name: "MCP servers", exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click(); await settings.getByRole("button", { name: "Accounts and MCP", exact: true }).click();
   const connected = settings.locator(".sp-integration-card").filter({ hasText: "Connected fixture" }); await connected.getByText(/connected.*1 tools/).waitFor();
   assert.equal(await connected.getByRole("link", { name: "Setup documentation" }).getAttribute("href"), provider.url + "/docs"); await shot("installed-server.png");
   await settings.getByRole("button", { name: "Agent", exact: true }).click(); await settings.getByLabel("Coding approvals").selectOption("auto"); await settings.getByRole("button", { name: "Save settings", exact: true }).click();
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await page.getByRole("textbox", { name: "Message", exact: true }).fill("Install the credentials variant from " + provider.url + "/docs"); await page.getByRole("button", { name: "Send message" }).click();
-  await page.getByText("Server saved. Enter SERVICE_API_KEY in Settings > MCP servers.", { exact: true }).waitFor(); await page.getByRole("button", { name: "Send message" }).waitFor();
-  await page.getByRole("button", { name: "Settings", exact: true }).click(); await settings.getByRole("button", { name: "MCP servers", exact: true }).click();
+  await page.getByText("Server saved. Enter SERVICE_API_KEY in Settings > Accounts and MCP → MCP servers.", { exact: true }).waitFor(); await page.getByRole("button", { name: "Send message" }).waitFor();
+  await page.getByRole("button", { name: "Settings", exact: true }).click(); await settings.getByRole("button", { name: "Accounts and MCP", exact: true }).click();
   const credential = settings.locator(".sp-integration-card").filter({ hasText: "Credential fixture" }); await credential.getByText(/Needs credentials/).waitFor();
   assert.equal(await credential.getByRole("button", { name: "Connect / refresh tools", exact: true }).isEnabled(), false); await credential.getByRole("button", { name: "Edit", exact: true }).click();
   const secretInput = settings.getByLabel("MCP SERVICE_API_KEY", { exact: true }); assert.equal(await secretInput.getAttribute("type"), "password"); assert.equal(await secretInput.inputValue(), "");

@@ -1,13 +1,54 @@
 import { randomUUID, createHash } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync, unlinkSync } from "node:fs";
 import { isAbsolute, basename, extname, join, dirname, relative } from "node:path";
-import { getConversation, getRun, getSetting, setSetting, listMessages, listAttachments } from "./db";
+import { db, getConversation, getRun, getSetting, setSetting, listMessages, listAttachments } from "./db";
+import { agentJournalMetadata, listAgentMemories, memoryBotId, memorySafeText } from "./agentMemory";
+import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { resolveInside, workspaceRoot } from "./workspace";
 import type { RunReceipt } from "./types";
 
-export const OBSIDIAN_FOLDERS = ["Reports", "Markdowns", "Code reviews", "Chats", "Assets"];
+export const OBSIDIAN_FOLDERS = ["Reports", "Markdowns", "Code reviews", "Chats", "Assets", "Agents"];
 const setting = "obsidian.vault";
 export function obsidianVault() { return getSetting(setting) || ""; }
+export function obsidianAutoBackup() { return getSetting("obsidian.autoBackup") === "true"; }
+export function setObsidianAutoBackup(enabled: boolean) { setSetting("obsidian.autoBackup", String(enabled)); }
+export function obsidianBackupStatus() {
+  try { return JSON.parse(getSetting("obsidian.backupStatus") || "null") as { status: string; detail: string; at: number } | null; } catch { return null; }
+}
+
+/** Opt-in snapshots of each participating bot's history and notes, without model calls.
+ * A disconnected vault never turns a completed/stopped/failed task into another failure. */
+export function backupAgentRun(runId: string) {
+  if (!obsidianAutoBackup()) return { status: "disabled", files: [] as string[] };
+  const vault = obsidianVault(); if (!vault) return { status: "not-configured", files: [] as string[] };
+  try {
+    if (!statSync(/* turbopackIgnore: true */ vault).isDirectory() || realpathSync(/* turbopackIgnore: true */ vault) !== vault) throw new Error("The configured vault has moved. Select it again in Settings.");
+    const run = getRun(runId); if (!run || run.status === "running") return { status: "not-finished", files: [] as string[] };
+    const restricted = hasGoogleSources(run.conversation_id);
+    const journals = db().prepare("SELECT bot_id, content FROM agent_journal WHERE run_id = ?").all(runId) as { bot_id: string; content: string }[];
+    const files: string[] = [];
+    for (const journal of journals) {
+      const botId = memoryBotId(journal.bot_id);
+      const notes = restricted ? [] : listAgentMemories(run.workspace, "", botId);
+      const content = restricted ? agentJournalMetadata(runId, botId) : memorySafeText(`---\nsource: RTX Spark AI\ntype: agent-history\nbot_id: ${JSON.stringify(botId)}\nrun_id: ${JSON.stringify(runId)}\nstatus: ${JSON.stringify(run.status)}\n---\n\n${journal.content}\n## Bot memory at task completion\n\n${notes.map(note => `### ${note.key}\n\n${note.value}\n\nScope: ${note.scope}\nSource conversation: ${note.source_conversation_id || "user settings"}\n`).join("\n") || "No saved notes."}\n`);
+      const digest = createHash("sha256").update(content).digest("hex").slice(0, 16);
+      const folder = `Agents/${botId}/History`;
+      mkdirSync(resolveInside(folder, vault), { recursive: true });
+      const file = `${folder}/${memoryBotId(runId)}-${digest}.md`, destination = resolveInside(file, vault);
+      try { writeFileSync(destination, content, { flag: "wx", mode: 0o600 }); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST" || readFileSync(resolveInside(file, vault), "utf8") !== content) throw error;
+      }
+      files.push(file);
+    }
+    setSetting("obsidian.backupStatus", JSON.stringify({ status: "saved", detail: `${files.length} bot history snapshot${files.length === 1 ? "" : "s"} saved.`, at: Date.now() }));
+    return { status: "saved", files };
+  } catch {
+    // Keep filesystem errors and credentials out of the UI. The local journal remains available.
+    setSetting("obsidian.backupStatus", JSON.stringify({ status: "error", detail: "Automatic backup could not reach or write the vault. Local history is safe; check the folder in Settings.", at: Date.now() }));
+    return { status: "error", files: [] as string[] };
+  }
+}
 export function saveObsidianVault(value: unknown) {
   if (value === "") { setSetting(setting, ""); return ""; }
   if (typeof value !== "string" || !isAbsolute(value) || !statSync(value).isDirectory()) throw new Error("Choose an existing Obsidian vault folder.");

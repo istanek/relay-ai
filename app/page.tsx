@@ -13,6 +13,7 @@ import BotSettings from "./BotSettings";
 import BotTasks from "./BotTasks";
 import { DEFAULT_BOT, type BotProfile, type BotIdentity, type BotHandoff } from "@/lib/botTypes";
 import AgentSettings from "./AgentSettings";
+import AgentProfile from "./AgentProfile";
 import { ExportObsidianButton } from "./ObsidianSettings";
 import ModelPicker from "./ModelPicker";
 import ResizableChatLayout from "./ResizableChatLayout";
@@ -234,6 +235,7 @@ export default function Home() {
   const setPending = useCallback((value: React.SetStateAction<Attachment[]>) => setComposers(current => ({ ...current,
     [composerKey]: { text: current[composerKey]?.text ?? "", attachments: typeof value === "function" ? value(current[composerKey]?.attachments ?? []) : value } })), [composerKey]);
   const [uploading, setUploading] = useState(false);
+  const uploadsInFlight = useRef(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [agentSettingsOpen, setAgentSettingsOpen] = useState(false);
@@ -697,8 +699,9 @@ export default function Home() {
     [loadConversations, renameDraft, renameSaving],
   );
 
-  const attachFiles = useCallback(async (files: FileList | null) => {
+  const attachFiles = useCallback(async (files: FileList | File[] | null) => {
     if (!files?.length) return;
+    uploadsInFlight.current++;
     setUploading(true);
     setUploadError(null);
 
@@ -719,7 +722,7 @@ export default function Home() {
     } catch (caught) {
       setUploadError((caught as Error).message);
     } finally {
-      setUploading(false);
+      setUploading(--uploadsInFlight.current > 0);
       if (fileRef.current) fileRef.current.value = "";
     }
   }, [setPending]);
@@ -948,6 +951,12 @@ export default function Home() {
   }, [activeId, running, runId, showAutomaticReview]);
 
   const shownRun = [...turns].reverse().find(turn => turn.run)?.run;
+  const botStatus = (botId: string) => {
+    const chats = conversations.filter(chat => chat.bot_id === botId);
+    if (chats.some(chat => chat.running) || (activeBotId === botId && running)) return "working";
+    const latest = chats.filter(chat => chat.lastRunStatus).sort((a, b) => (b.lastRunEnded ?? 0) - (a.lastRunEnded ?? 0))[0];
+    return latest?.lastRunStatus === "completed" ? "completed" : null;
+  };
   const localChanging = Boolean(localBusy || localServer?.loading);
   const loadingLocalName = localServer?.loading || localModels.find(model => model.file === localBusy)?.name;
   const localFailure = localServer?.error || localError;
@@ -1127,7 +1136,7 @@ export default function Home() {
         </nav>
 
         <main className="sp-main">
-          <div className="sp-bot-bar"><nav className="sp-bot-tabs" aria-label="Bots">{bots.map(bot => <button key={bot.id} type="button" aria-pressed={activeBotId === bot.id} disabled={botSaving || (running && !runId)} onClick={() => selectBot(bot.id)} title={bot.description}><BotAvatar bot={bot} /><span>{bot.name}</span>{conversations.some(chat => chat.bot_id === bot.id && chat.running) && <span className="sp-bot-working" aria-label="Bot is working" />}</button>)}<button type="button" onClick={() => setBotEditor("new")} disabled={botSaving}>+ Bot</button></nav><button className="sp-bot-configure" type="button" disabled={botSaving} onClick={() => setBotEditor(activeBot)} aria-label={`Configure ${activeBot.name}`}>Bot settings</button></div>
+          <div className="sp-bot-bar"><nav className="sp-bot-tabs" aria-label="Bots">{bots.map(bot => { const status = botStatus(bot.id); return <button key={bot.id} type="button" aria-label={bot.name} aria-pressed={activeBotId === bot.id} disabled={botSaving || (running && !runId)} onClick={() => selectBot(bot.id)} title={bot.description}><BotAvatar bot={bot} /><span>{bot.name}</span>{status === "working" && <span className="sp-bot-working" role="img" aria-label="Bot is working" title="Working" />}{status === "completed" && <span className="sp-bot-completed" role="img" aria-label="Bot completed its latest task" title="Latest task completed">✓</span>}</button>; })}<button type="button" onClick={() => setBotEditor("new")} disabled={botSaving}>+ Bot</button></nav><button className="sp-bot-configure" type="button" disabled={botSaving} onClick={() => setBotEditor(activeBot)} aria-label={`Configure ${activeBot.name}`}>Bot settings</button></div>
           {!agentSettingsOpen && !tasksOpen && <BotTasks key={activeBotId} botId={activeBotId} onOpen={openBotTasks} />}
       {tasksOpen && <TasksPanel key={`${activeBotId}:${taskToEdit || "list"}`} bot={activeBot} initialTaskId={taskToEdit} endpoints={endpoints ?? []} choice={choice} workspace={workspace?.root} onClose={() => setTasksOpen(false)} onOpenConversation={id => { if (canLeaveEditor()) { setTasksOpen(false); void openConversation(id); } }} />}
       {agentSettingsOpen && <AgentSettings onBotsImported={setBots} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setAgentSettingsOpen(false); void openConversation(id); }} localModels={localModelsPanel} localConnection={localConnection} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { catalogRequest.current?.abort(); setLocalConnection(null); setSettingsRevision(value => value + 1); }} />}
@@ -1177,6 +1186,14 @@ export default function Home() {
                 </div>}
                 <textarea ref={inputRef} className="sp-input" rows={1} value={draft} aria-label="Message" placeholder="Ask anything, or work on a file…" disabled={running || conversationLoading}
                   onChange={event => setDraft(event.target.value)}
+                  onPaste={event => {
+                    const images = Array.from(event.clipboardData.items).filter(item => item.kind === "file" && item.type.startsWith("image/"))
+                      .map(item => item.getAsFile()).filter((file): file is File => file !== null);
+                    if (!images.length) return;
+                    // Keep native insertion for plain text copied with an image.
+                    if (!event.clipboardData.getData("text/plain")) event.preventDefault();
+                    void attachFiles(images);
+                  }}
                   onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} />
                 <div className="sp-composer-actions">
                   <input ref={fileRef} type="file" multiple hidden accept="image/*,.pdf,.docx,.txt,.md,.csv,.json,.log,.xml,.yaml,.yml" onChange={event => void attachFiles(event.target.files)} />
@@ -1194,7 +1211,7 @@ export default function Home() {
         </main>
       </div>
 
-      {botEditor && <BotSettings key={botEditor === "new" ? "new" : botEditor.id} bot={botEditor === "new" ? undefined : botEditor} bots={bots} endpoints={endpoints ?? []} onClose={() => setBotEditor(null)} onSaved={(updated, saved) => { setBots(updated); setBotEditor(null); if (botEditor === "new") { setActiveBotId(saved.id); setTasksOpen(false); try { localStorage.setItem("spark-chat.bot", saved.id); } catch { /* Optional UI preference. */ } newConversation(); } }} />}
+      {botEditor && <BotSettings key={botEditor === "new" ? "new" : botEditor.id} bot={botEditor === "new" ? undefined : botEditor} bots={bots} endpoints={endpoints ?? []} memory={botEditor === "new" ? undefined : <AgentProfile botId={botEditor.id} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setBotEditor(null); setAgentSettingsOpen(false); void openConversation(id); }} />} onClose={() => setBotEditor(null)} onSaved={(updated, saved) => { setBots(updated); setBotEditor(null); if (botEditor === "new") { setActiveBotId(saved.id); setTasksOpen(false); try { localStorage.setItem("spark-chat.bot", saved.id); } catch { /* Optional UI preference. */ } newConversation(); } }} />}
       {workspaceBrowserOpen && <WorkspaceBrowser onReviewFile={target => { setWorkspaceBrowserOpen(false); openReview(target); }} runId={shownRun?.id} onClose={() => setWorkspaceBrowserOpen(false)} onChangeFolder={() => { setWorkspaceBrowserOpen(false); setWorkspaceOpen(true); }} />}
       {deleteCandidate && <div className="sp-modal" role="dialog" aria-modal="true" aria-label="Delete downloaded model">
         <div className="sp-modal-card">

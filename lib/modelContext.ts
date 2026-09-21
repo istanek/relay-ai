@@ -1,7 +1,7 @@
 import type { Endpoint } from "./provider";
 import { providerHeaders, hostedProtocol } from "./providerProtocol";
 
-export type ModelContext = { limit: number; maxOutputTokens?: number; ollamaContext?: number; supportsThinking?: boolean };
+export type ModelContext = { limit: number; maxOutputTokens?: number; ollamaContext?: number; supportsThinking?: boolean; systemMessagesFirst?: boolean };
 const positive = (value: unknown): number | undefined => typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
 export async function modelContext(endpoint: Endpoint, model: string, requested: number, signal?: AbortSignal): Promise<ModelContext> {
   const headers = providerHeaders(endpoint);
@@ -30,7 +30,8 @@ export async function modelContext(endpoint: Endpoint, model: string, requested:
   }
   const [props, models] = await Promise.all([hostedProtocol(endpoint) ? null : read(`${root}/props`), read(`${endpoint.baseUrl}/models`)]);
   const entry = models?.data?.find((item: { id: string }) => item.id === model);
-  return { limit: Math.min(requested, positive(props?.default_generation_settings?.n_ctx) ?? requested,
+  return { systemMessagesFirst: typeof props?.chat_template === "string" && Boolean(props.chat_template),
+    limit: Math.min(requested, positive(props?.default_generation_settings?.n_ctx) ?? requested,
     positive(entry?.context_length) ?? positive(entry?.max_model_len) ?? positive(entry?.meta?.n_ctx_train) ?? requested) };
 }
 

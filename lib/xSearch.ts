@@ -3,6 +3,8 @@ import { combinedSignal, excerpt, wait } from "./limits";
 
 export type XSearchArgs = { query: string; from_date?: string; to_date?: string; allowed_x_handles?: string[]; excluded_x_handles?: string[] };
 export const xSearchConfigured = () => Boolean(process.env.X_SEARCH_ENDPOINT?.trim());
+const isObject = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === "object" && !Array.isArray(value));
+const requestTimeoutMs = 90000;
 
 function validateDate(value: string | undefined) {
   if (value !== undefined && (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value)) throw new Error("X Search dates must be valid YYYY-MM-DD dates.");
@@ -23,7 +25,7 @@ export async function searchX(args: XSearchArgs, signal?: AbortSignal) {
   const endpoint = resolveEndpoint(process.env.X_SEARCH_ENDPOINT);
   if (endpoint.type === "anthropic") throw new Error("X Search requires an xAI-compatible connection. Choose one in Settings.");
   const model = process.env.X_SEARCH_MODEL || endpoint.model || "xai/xai/grok-4.6";
-  const requestSignal = combinedSignal(signal, 90000);
+  const requestSignal = combinedSignal(signal, requestTimeoutMs);
   const body = {
     model, store: false, stream: false, max_output_tokens: 4096, max_tool_calls: 5,
     input: [
@@ -34,34 +36,55 @@ export async function searchX(args: XSearchArgs, signal?: AbortSignal) {
       ...(allowed?.length ? { allowed_x_handles: allowed } : {}), ...(excluded?.length ? { excluded_x_handles: excluded } : {}) }],
     tool_choice: "required",
   };
-  let response: Response | undefined;
-  // Retry explicit throttling only; an uncertain network failure may already have incurred search charges.
-  for (let attempt = 0; attempt < 2; attempt++) {
+  try {
+    let response: Response | undefined;
+    // Retry explicit throttling only; an uncertain network failure may already have incurred search charges.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      requestSignal.throwIfAborted();
+      response = await fetch(`${endpoint.baseUrl}/responses`, { method: "POST", redirect: "error", signal: requestSignal,
+        headers: { "content-type": "application/json", authorization: `Bearer ${endpoint.apiKey}` }, body: JSON.stringify(body) });
+      if (response.status !== 429 || attempt === 1) break;
+      await response.body?.cancel(); await wait(1000, requestSignal);
+    }
+    if (!response?.ok) {
+      await response?.body?.cancel();
+      throw new Error(`X Search returned HTTP ${response?.status ?? "unknown"}. ${[400, 404, 422].includes(response?.status ?? 0) ? "This server may not support Responses API with x_search. Do not repeat the same request; check X Search settings or use another configured search service." : "Check the connection, key and provider quota."}`);
+    }
+    const data: unknown = await response.json();
     requestSignal.throwIfAborted();
-    response = await fetch(`${endpoint.baseUrl}/responses`, { method: "POST", redirect: "error", signal: requestSignal,
-      headers: { "content-type": "application/json", authorization: `Bearer ${endpoint.apiKey}` }, body: JSON.stringify(body) });
-    if (response.status !== 429 || attempt === 1) break;
-    await response.body?.cancel(); await wait(1000, requestSignal);
+    if (!isObject(data) || data.error || data.status !== "completed" || !Array.isArray(data.output)) throw new Error("X Search did not complete. No complete research result was returned.");
+    const output = data.output.filter(isObject);
+    const parts = output.filter(item => item.type === "message" && (!item.role || item.role === "assistant"))
+      .flatMap(item => Array.isArray(item.content) ? item.content.filter(isObject) : []);
+    const text = parts.filter(part => part.type === "output_text" && typeof part.text === "string").map(part => part.text).join("\n");
+    const calls = output.filter(item => item.type === "x_search_call" && item.status === "completed");
+    const urls: { url: string; title: string }[] = [];
+    const addCitation = (citation: unknown) => {
+      const value = typeof citation === "string" ? { url: citation } : citation;
+      if (!isObject(value) || typeof value.url !== "string") return;
+      try {
+        const url = new URL(value.url);
+        if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password && !urls.some(item => item.url === url.href)) urls.push({ url: url.href, title: String(value.title || value.url) });
+      } catch { /* Ignore malformed source links. */ }
+    };
+    for (const part of parts) for (const annotation of Array.isArray(part.annotations) ? part.annotations : []) {
+      if (isObject(annotation) && annotation.type === "url_citation") addCitation(annotation.url_citation ?? annotation);
+    }
+    // Provider citations can exist without inline annotations. These are search
+    // metadata; arbitrary URLs in generated prose do not prove retrieval.
+    if (Array.isArray(data.citations)) for (const citation of data.citations) addCitation(citation);
+    if (!text.trim()) throw new Error("X Search returned no report.");
+    if (!urls.length) throw new Error(`The server returned prose without search evidence or source citations.${calls.length ? " Search calls completed, but no cited source URLs were returned." : " X Search support is unverified for this response."} Do not repeat the same request. Use sources already retrieved, narrow the query, or check the X Search connection; do not present this uncited report as evidence.`);
+    return { query: args.query, report: excerpt(text, 24000), sources: urls, model: String(data.model || model),
+      provider: endpoint.label, searchCalls: calls.length, usage: data.usage ?? null, responseId: data.id ?? null,
+      evidenceType: "Provider research report and citations; original posts are not independently fetched by this harness.", truncated: Buffer.byteLength(text) > 24000 };
+  } catch (error) {
+    // A caller cancellation is distinct from this request's own deadline, and
+    // neither permits retrying a search that may already have been billed.
+    signal?.throwIfAborted();
+    if (requestSignal.aborted || (error instanceof Error && error.name === "TimeoutError")) {
+      throw new DOMException(`X Search timed out after ${requestTimeoutMs / 1000} seconds waiting for ${endpoint.label}. No complete cited result was received. Use sources already retrieved or narrow the query before retrying; the provider may already have processed this search.`, "TimeoutError");
+    }
+    throw error;
   }
-  if (!response?.ok) throw new Error(`X Search returned HTTP ${response?.status ?? "unknown"}. ${[400, 404, 422].includes(response?.status ?? 0) ? "This server may not support Responses API with x_search. Configure direct xAI or a compatible gateway in Settings." : "Check the connection, key and provider quota."}`);
-  const data = await response.json();
-  signal?.throwIfAborted();
-  if (data.error || data.status !== "completed" || !Array.isArray(data.output)) throw new Error("X Search did not complete. No complete research result was returned.");
-  const parts = data.output.filter((item: { type?: string }) => item.type === "message").flatMap((item: { content?: unknown[] }) => item.content ?? []);
-  const text = parts.filter((part: { type?: string }) => part.type === "output_text").map((part: { text?: string }) => part.text || "").join("\n");
-  const calls = data.output.filter((item: { type?: string }) => item.type === "x_search_call");
-  const urls: { url: string; title: string }[] = [];
-  for (const part of parts) for (const annotation of part.annotations ?? []) {
-    const citation = annotation.type === "url_citation" ? annotation.url_citation ?? annotation : null;
-    if (typeof citation?.url !== "string") continue;
-    try {
-      const url = new URL(citation.url);
-      if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password && !urls.some(item => item.url === url.href)) urls.push({ url: url.href, title: String(citation.title || citation.url) });
-    } catch { /* Ignore malformed source links. */ }
-  }
-  if (!text.trim()) throw new Error("X Search returned no report.");
-  if (!calls.length && !urls.length) throw new Error("The server returned prose without search evidence or source citations. X Search support is unverified for this connection.");
-  return { query: args.query, report: excerpt(text, 24000), sources: urls, model: String(data.model || model),
-    provider: endpoint.label, searchCalls: calls.length, usage: data.usage ?? null, responseId: data.id ?? null,
-    evidenceType: "Provider research report and citations; original posts are not independently fetched by this harness.", truncated: Buffer.byteLength(text) > 24000 };
 }

@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { pathToFileURL, fileURLToPath } from "node:url";
+import { fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
+const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
+const output = join(root, "tests/.tmp/ui-google-accounts"), errors = [], actions = [];
+let app, server, log = "", accountGets = 0, rejectNextSave = false;
+const scopes = { gmail: ["https://www.googleapis.com/auth/gmail.readonly"], drive: ["https://www.googleapis.com/auth/drive.readonly"], calendar: ["https://www.googleapis.com/auth/calendar.calendarlist.readonly", "https://www.googleapis.com/auth/calendar.events.readonly"] };
+const data = { configuration: { clientId: "", clientSecretConfigured: false, secureStorageAvailable: false }, accounts: [], authorization: null,
+  bots: [{ id: "spark", name: "Spark", avatar: "✦", color: "#a78bfa" }, { id: "researcher", name: "Scout", avatar: "🔎", color: "#38bdf8" }, { id: "coder", name: "Forge", avatar: "🛠️", color: "#fb923c" }, { id: "reviewer", name: "Sage", avatar: "🦉", color: "#4ade80" }] };
+const provider = await fakeProvider((_body, response, _count, request) => {
+  assert.equal(request.method, "GET", "UI smoke must not trigger model inference");
+  response.end(JSON.stringify({ data: [{ id: "test-model" }] }));
+}, { metadata: true });
+
+function completeAuthorization() {
+  const action = actions.findLast(item => item.action === "connect"); assert.ok(action);
+  data.accounts = [{ id: "fixture-account", subject: "fixture-subject", email: "workspace@example.com", enabledServices: action.services,
+    grants: action.grants, grantedScopes: action.services.flatMap(service => scopes[service]), calendarIds: ["primary"], status: "connected", connectedAt: 1, updatedAt: Date.now() }];
+  data.authorization = { ...data.authorization, status: "connected" };
+}
+
+try {
+  const probe = createServer(); await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve));
+  const port = probe.address().port; await new Promise(resolve => probe.close(resolve));
+  const base = `http://127.0.0.1:${port}`, env = { ...process.env };
+  for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete env[name];
+  Object.assign(env, { NODE_ENV: "production", HOSTNAME: "127.0.0.1", PORT: String(port), SPARK_CHAT_DB: join(temp.path, "test.db"),
+    SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path,
+    OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false", LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url,
+    LLM_TEST_TYPE: "openai", LLM_TEST_LABEL: "Fixture provider", LLM_MODEL: "test-model", LLAMA_MODEL_DIRS: join(temp.path, "no-models") });
+  server = spawn(process.execPath, [join(root, process.env.SPARK_BUILD_DIR || ".next-preview", "standalone/server.js")], { cwd: temp.path, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  server.stdout.on("data", bytes => log += bytes); server.stderr.on("data", bytes => log += bytes);
+  let ready = false;
+  for (let attempt = 0; attempt < 150; attempt++) {
+    if (server.exitCode !== null) throw new Error(log);
+    try { if ((await fetch(base)).ok) { ready = true; break; } } catch { /* Startup. */ }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.ok(ready, "Isolated UI server must start."); delete env.ELECTRON_RUN_AS_NODE;
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")],
+    env: { ...env, SPARK_UI_URL: base, SPARK_UI_PROFILE: join(temp.path, "profile") } });
+  const page = await app.firstWindow(); page.setDefaultTimeout(15000); page.on("pageerror", error => errors.push(error.message));
+  await page.waitForFunction(() => document.querySelector('[aria-label="Model"]')?.textContent?.includes("test-model"));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].webContents.setWindowOpenHandler(() => ({ action: "deny" })); });
+  await page.route("**/api/accounts", async route => {
+    if (route.request().method() === "GET") { accountGets++; return route.fulfill({ json: data }); }
+    const body = route.request().postDataJSON(); actions.push(body);
+    if (body.action === "save-client") { data.configuration.clientId = body.clientId; data.configuration.clientSecretConfigured = Boolean(body.clientSecret); }
+    else if (body.action === "connect") {
+      data.authorization = { id: `flow-${actions.length}`, status: "pending" };
+      return route.fulfill({ json: { ...data, authorizationUrl: "https://accounts.google.com/o/oauth2/v2/auth?fixture=true" } });
+    } else if (body.action === "cancel-authorization") data.authorization.status = "cancelled";
+    else if (body.action === "update-access") {
+      if (rejectNextSave) { rejectNextSave = false; return route.fulfill({ status: 409, json: { error: "Finish or stop active agents before changing Google account access." } }); }
+      data.accounts = data.accounts.map(account => account.id === body.id ? { ...account, enabledServices: body.enabledServices, grants: body.grants, calendarIds: body.calendarIds, updatedAt: Date.now() } : account);
+    } else if (body.action === "test-connection") return route.fulfill({ json: { ...data, testResults: data.accounts[0].enabledServices.map(service => ({ service, connected: true })) } });
+    else if (body.action === "disconnect") { data.accounts = []; data.authorization = null; return route.fulfill({ json: { ...data, warning: "Account removed locally. Google revocation could not be confirmed." } }); }
+    return route.fulfill({ json: data });
+  });
+  const settings = () => page.getByRole("region", { name: "Settings", exact: true });
+  const accounts = () => settings().getByRole("region", { name: "Google Workspace accounts", exact: true });
+  async function openSettings() {
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await settings().getByRole("button", { name: "Accounts and MCP", exact: true }).click();
+    await accounts().getByText("No Google account connected", { exact: true }).waitFor();
+  }
+  async function capture(name) {
+    mkdirSync(output, { recursive: true });
+    await app.evaluate(async ({ BrowserWindow }) => { await BrowserWindow.getAllWindows()[0].webContents.capturePage(); });
+    await page.waitForTimeout(250);
+    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    writeFileSync(join(output, name), Buffer.from(png, "base64"));
+  }
+  await openSettings();
+  assert.equal(await settings().getByRole("heading", { name: "Accounts and MCP", exact: true }).count(), 1);
+  assert.equal(await settings().getByRole("button", { name: "Add MCP server", exact: true }).count(), 1);
+  assert.equal(await accounts().getByRole("button", { name: "Connect Google Workspace", exact: true }).isDisabled(), true);
+  await accounts().getByText(/Google sign-in requires the Spark desktop app/).waitFor(); await capture("setup-unavailable.png");
+  await settings().getByRole("button", { name: "Done", exact: true }).click(); data.configuration.secureStorageAvailable = true; await openSettings();
+  await accounts().getByLabel("Desktop OAuth client ID", { exact: true }).fill("fixture-desktop.apps.googleusercontent.com");
+  await accounts().getByLabel("Client secret (if provided by Google)", { exact: true }).fill("private-ui-secret");
+  await accounts().getByRole("button", { name: "Save Google setup", exact: true }).click();
+  await accounts().getByRole("status").filter({ hasText: "Google connection setup saved." }).waitFor();
+  assert.equal(await accounts().getByLabel("Client secret (if provided by Google)", { exact: true }).inputValue(), "");
+  const newServices = () => accounts().locator(".sp-account-connect").getByRole("group", { name: "Google services", exact: true });
+  await newServices().getByRole("checkbox", { name: /^Drive & Docs/ }).uncheck(); await newServices().getByRole("checkbox", { name: /^Calendar/ }).uncheck();
+  assert.equal(await accounts().getByRole("checkbox", { name: "Spark: Drive & Docs", exact: true }).isDisabled(), true);
+  await accounts().getByRole("checkbox", { name: "Spark: Gmail", exact: true }).check();
+  await accounts().getByRole("button", { name: "Connect Google Workspace", exact: true }).click();
+  await accounts().getByText("Complete sign-in in your browser", { exact: true }).waitFor();
+  assert.deepEqual(actions.at(-1), { action: "connect", services: ["gmail"], grants: [{ botId: "spark", services: ["gmail"] }] });
+  assert.match(await accounts().getByRole("link", { name: "Open Google sign-in", exact: true }).getAttribute("href"), /^https:\/\/accounts\.google\.com\//);
+  await accounts().locator(".sp-account-authorization").scrollIntoViewIfNeeded(); await capture("sign-in-pending.png");
+  await accounts().getByRole("button", { name: "Cancel sign-in", exact: true }).click();
+  await accounts().getByRole("status").filter({ hasText: "Google sign-in cancelled." }).waitFor();
+  await accounts().getByRole("button", { name: "Connect Google Workspace", exact: true }).click();
+  await accounts().getByText("Complete sign-in in your browser", { exact: true }).waitFor(); completeAuthorization();
+  const accountCard = () => accounts().getByRole("article", { name: "Google account workspace@example.com", exact: true });
+  await accountCard().waitFor(); assert.equal(await accounts().getByRole("button", { name: "Connect another Google account", exact: true }).count(), 0);
+  await page.waitForTimeout(250); const settledGets = accountGets; await page.waitForTimeout(1600); assert.equal(accountGets, settledGets, "Polling stops after sign-in completes.");
+  const savedServices = () => accountCard().getByRole("group", { name: "Google services", exact: true });
+  await savedServices().getByRole("checkbox", { name: /^Drive & Docs/ }).check();
+  await accountCard().getByRole("checkbox", { name: "Spark: Drive & Docs", exact: true }).check();
+  await accountCard().getByText("Reconnect to allow the additional services selected above.", { exact: true }).waitFor();
+  assert.equal(await accountCard().getByRole("button", { name: "Save access", exact: true }).isDisabled(), true);
+  await accountCard().getByRole("button", { name: "Reconnect", exact: true }).click();
+  await accounts().getByText("Complete sign-in in your browser", { exact: true }).waitFor();
+  assert.equal(actions.at(-1).accountId, "fixture-account"); completeAuthorization();
+  await accounts().getByText("Complete sign-in in your browser", { exact: true }).waitFor({ state: "hidden" });
+  await savedServices().getByRole("checkbox", { name: /^Gmail/ }).uncheck(); rejectNextSave = true;
+  await accountCard().getByRole("button", { name: "Save access", exact: true }).click();
+  await accounts().getByRole("alert").filter({ hasText: "Finish or stop active agents" }).waitFor();
+  assert.equal(await savedServices().getByRole("checkbox", { name: /^Gmail/ }).isChecked(), false, "Failed save preserves the draft.");
+  await accountCard().getByRole("button", { name: "Save access", exact: true }).click();
+  await accounts().getByRole("status").filter({ hasText: "Account access saved." }).waitFor();
+  assert.deepEqual(data.accounts[0].enabledServices, ["drive"]); assert.deepEqual(data.accounts[0].grants, [{ botId: "spark", services: ["drive"] }]);
+  await accountCard().getByRole("button", { name: "Test connection", exact: true }).click();
+  await accounts().getByRole("status").filter({ hasText: "Drive & Docs: Connected" }).waitFor();
+  await accountCard().evaluate(node => node.scrollIntoView({ block: "start" })); await capture("connected-light.png");
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; }); await capture("connected-dark.png");
+  await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setContentSize(760, 920); });
+  await accountCard().evaluate(node => node.scrollIntoView({ block: "start" })); await capture("connected-narrow.png");
+  await accountCard().getByRole("button", { name: "Disconnect", exact: true }).click();
+  await accountCard().getByRole("button", { name: "Keep connected", exact: true }).click(); assert.equal(data.accounts.length, 1);
+  await accountCard().getByRole("button", { name: "Disconnect", exact: true }).click();
+  await accountCard().getByRole("button", { name: "Disconnect account", exact: true }).click();
+  await accounts().getByRole("status").filter({ hasText: "Account removed locally" }).waitFor();
+  await accounts().getByText("No Google account connected", { exact: true }).waitFor();
+  assert.ok(!(await page.locator("body").innerText()).includes("private-ui-secret")); assert.deepEqual(errors, []);
+  console.log("PASS: Accounts and MCP navigation, secure-storage empty state, setup/secret clearing, explicit service and bot grants, sign-in/cancel/poll completion, reconnect scopes, save error recovery, minimal connection test, disconnect, light/dark/narrow screenshots. Isolated mocked Google account API only.");
+} catch (error) {
+  console.error(log.slice(-4000)); if (app) { const page = await app.firstWindow(); console.error((await page.locator("body").innerText()).slice(-7000)); console.error(errors); } throw error;
+} finally {
+  if (app) await app.close(); if (server && server.exitCode === null) { const exited = once(server, "exit"); server.kill(); await exited; }
+  await provider.close(); temp.cleanup();
+}

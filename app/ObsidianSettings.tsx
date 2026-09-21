@@ -17,18 +17,22 @@ export function ExportObsidianButton({ kind, runId, conversationId, file, root, 
 export default function ObsidianSettings() {
   const [vault, setVault] = useState(""), [canBrowse, setCanBrowse] = useState(false), [status, setStatus] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
-  useEffect(() => { const controller = new AbortController(); void fetch("/api/obsidian", { signal: controller.signal }).then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.error); setVault(data.vault); setCanBrowse(data.canBrowse); setLoaded(true); }).catch(error => { if (!controller.signal.aborted) setError(error.message); }); return () => controller.abort(); }, []);
+  const [automaticBackup, setAutomaticBackup] = useState(false), [backupStatus, setBackupStatus] = useState<{ status: string; detail: string; at: number } | null>(null);
+  useEffect(() => { const controller = new AbortController(); void fetch("/api/obsidian", { signal: controller.signal }).then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.error); setVault(data.vault); setAutomaticBackup(data.automaticBackup); setBackupStatus(data.backupStatus); setCanBrowse(data.canBrowse); setLoaded(true); }).catch(error => { if (!controller.signal.aborted) setError(error.message); }); return () => controller.abort(); }, []);
   async function act(action: "browse" | "save") {
     setBusy(true); setError(""); setStatus("");
-    try { const result = await obsidianAction({ action, vault }); if (action === "browse") { if (result.folder) setVault(result.folder); } else { setVault(result.vault); setStatus(result.vault ? "Vault saved. Use Export to Obsidian in a chat, run details or the file panel." : "Export disabled."); } }
+    try { const result = await obsidianAction({ action, vault, automaticBackup }); if (action === "browse") { if (result.folder) setVault(result.folder); } else { setVault(result.vault); setAutomaticBackup(result.automaticBackup); setStatus(result.vault ? result.automaticBackup ? "Saved. Each finished task will back up participating bots' history and notes." : "Vault saved. Manual exports are available; automatic backups are off." : "No vault selected; history stays in the app."); } }
     catch (error) { setError((error as Error).message); } finally { setBusy(false); }
   }
   return <fieldset className="sp-integration-settings" disabled={busy || !loaded}>
     <p className="sp-modal-note">Save results as Markdown in your Obsidian vault. Exports are snapshots made when you click Export; existing notes are never overwritten.</p>
     <label className="sp-agent-field"><span>Obsidian vault folder</span><input value={vault} onChange={event => setVault(event.target.value)} placeholder="Full path to your existing vault" /></label>
+    <label className="sp-agent-field"><span>Automatically back up bot history and memory after each task</span><input type="checkbox" checked={automaticBackup} onChange={event => setAutomaticBackup(event.target.checked)} /></label>
+    <p className="sp-modal-note">Includes completed, failed and stopped tasks in separate folders for each bot. Snapshots preserve existing notes and exclude internal reasoning. A missing vault never stops a chat. Turn this off to keep new history only in the app.</p>
     <div className="sp-integration-actions">{canBrowse && <button type="button" onClick={() => void act("browse")}>Browse vault</button>}<button type="button" onClick={() => void act("save")}>Save vault</button></div>
+    {backupStatus && <p className={backupStatus.status === "error" ? "sp-modal-warn" : "sp-modal-note"} role="status">Last automatic backup: {backupStatus.detail} {new Date(backupStatus.at).toLocaleString()}</p>}
     {error && <p className="sp-modal-warn" role="alert">{error}</p>}{status && <p role="status">{status}</p>}
     <dl className="sp-obsidian-folders"><dt>Reports</dt><dd>Task results, checks, sources and links to the original conversation.</dd><dt>Markdowns</dt><dd>Exported Markdown documents with source metadata.</dd><dt>Code reviews</dt><dd>Current code snapshots, file hashes and source chat links.</dd><dt>Chats</dt><dd>Readable conversations without internal reasoning or raw tool payloads.</dd><dt>Assets</dt><dd>Images exported from the file panel, linked from their notes.</dd></dl>
-    <p className="sp-modal-note">A report or file export includes its source chat when available. File contents are copied as they are at export time. No Obsidian plugin or API key is needed.</p>
+    <p className="sp-modal-note">Automatic snapshots are under Agents / bot ID / History. A manual report or file export includes its source chat when available. No Obsidian plugin or API key is needed.</p>
   </fieldset>;
 }

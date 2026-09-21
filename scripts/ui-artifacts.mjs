@@ -86,7 +86,7 @@ try {
   await start();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("region", { name: "Settings", exact: true });
-  await settings.getByRole("button", { name: "MCP servers", exact: true }).click();
+  await settings.getByRole("button", { name: "Accounts and MCP", exact: true }).click();
   await settings.getByRole("button", { name: "Add MCP server", exact: true }).click();
   await settings.getByLabel("Server name", { exact: true }).fill("Local test tools");
   await settings.getByLabel("Transport", { exact: true }).selectOption("stdio");

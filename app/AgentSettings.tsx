@@ -5,6 +5,7 @@ import type { ConnectionSettings, EndpointModels, HarnessSettings } from "@/lib/
 import ContextSelect from "./ContextSelect";
 import AgentProfile from "./AgentProfile";
 import IntegrationsSettings from "./IntegrationsSettings";
+import AccountsSettings from "./AccountsSettings";
 import ObsidianSettings from "./ObsidianSettings";
 import DevelopmentSettings from "./DevelopmentSettings";
 import { useUiPreferences } from "./UiPreferences";
@@ -47,7 +48,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
   const [tab, setTab] = useState("connections");
   const [expandedConnection, setExpandedConnection] = useState<string | null>(null);
   const ui = useUiPreferences();
-  const sections = [["connections", "Connections"], ["local", "Local models"], ["images", "Image generator"], ["services", "Jev, X & search"], ["agent", "Agent"], ["transfer", "Bots & tasks transfer"], ["identity", "Identity & memory"], ["mcp", "MCP servers"], ["skills", "Skills"], ["obsidian", "Obsidian"], ["appearance", "Appearance"]];
+  const sections = [["connections", "Connections"], ["local", "Local models"], ["images", "Image generator"], ["services", "Jev, X & search"], ["agent", "Agent"], ["transfer", "Bots & tasks transfer"], ["identity", "Identity & memory"], ["mcp", "Accounts and MCP"], ["skills", "Skills"], ["obsidian", "Obsidian"], ["appearance", "Appearance"]];
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [typeSafeKey, setTypeSafeKey] = useState("");
@@ -151,7 +152,8 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
       {settings && connections ? <fieldset className="sp-settings-body" disabled={saving}>
         {tab === "local" && localModels}
         {tab === "transfer" && <BotTransfer endpoints={endpoints} onImported={onBotsImported} />}
-        {(tab === "mcp" || tab === "skills") && <IntegrationsSettings key={tab} section={tab} />}
+        {tab === "mcp" && <><AccountsSettings /><h3>MCP servers</h3><IntegrationsSettings section="mcp" /></>}
+        {tab === "skills" && <IntegrationsSettings key={tab} section="skills" />}
         {tab === "obsidian" && <ObsidianSettings />}
         {tab === "images" && <div className="sp-agent-fields">
           <p className="sp-modal-note">Let the agent create images and save them in the workspace. Uses the selected connection's API key.</p>

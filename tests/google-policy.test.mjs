@@ -1,0 +1,217 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { mkdirSync, readFileSync } from "node:fs";
+import { addMessage, closeDb, createConversation, db, finishRun, getSetting, setSetting } from "../lib/db.ts";
+import { getBot } from "../lib/bots.ts";
+import { availableTools, executeTool } from "../lib/tools.ts";
+import { runChat } from "../lib/llm.ts";
+import { prepareMessages } from "../lib/context.ts";
+import { resolveEndpoint } from "../lib/provider.ts";
+import { putAgentMemory, recordAgentJournal } from "../lib/agentMemory.ts";
+import { backupAgentRun, saveObsidianVault, setObsidianAutoBackup } from "../lib/obsidian.ts";
+import { learnFromRun } from "../lib/learning.ts";
+import { reviewAnswer } from "../lib/typesafe.ts";
+import { beginRun } from "../lib/runs.ts";
+import { asWorker } from "../lib/workerPolicy.ts";
+import { writeGoogleCredential } from "../lib/googleCredentialStore.ts";
+import { GOOGLE_SERVICE_SCOPES } from "../lib/googleWorkspaceTypes.ts";
+import { withGoogleRun, googleAccountsForBot, assertGoogleToolAccess, assertGoogleConversationAccess,
+  recordGoogleSource, hasGoogleSources, setGoogleActiveBot, bindGoogleWorkerConversation,
+  inheritGoogleSources, pinGoogleTaskAccounts, bindGoogleTaskConversation } from "../lib/googleWorkspacePolicy.ts";
+import { tempWorkspace, useProvider } from "./helpers.mjs";
+
+const originalFetch = globalThis.fetch;
+const cleanup = [];
+afterEach(async () => {
+  globalThis.fetch = originalFetch;
+  await globalThis.__sparkChatStopGoogle?.();
+  delete globalThis.__sparkChatGoogleSecureStorage;
+  delete globalThis.__sparkChatGoogleRuntimes;
+  closeDb();
+  for (const dispose of cleanup.splice(0).reverse()) dispose();
+});
+
+function setup() {
+  const workspace = tempWorkspace(); cleanup.push(() => workspace.cleanup());
+  useProvider("http://127.0.0.1:1/v1");
+  process.env.AGENT_WORKSPACE = workspace.path;
+  process.env.SPARK_AGENT_HOME = join(workspace.path, "agent");
+  const account = { id: "google_fixture", subject: "fixture-subject", email: "fixture@example.test",
+    grantedScopes: Object.values(GOOGLE_SERVICE_SCOPES).flat(), enabledServices: ["gmail", "drive", "calendar"],
+    grants: [{ botId: "spark", services: ["gmail", "calendar"] }, { botId: "researcher", services: ["drive"] }],
+    calendarIds: ["primary"], status: "connected", connectedAt: Date.now(), updatedAt: Date.now() };
+  const save = () => setSetting("google_workspace.v1", JSON.stringify({ clientId: "fixture.apps.googleusercontent.com", accounts: [account] }));
+  save();
+  const conversation = createConversation("Google fixture", "spark");
+  return { account, conversation, save, workspace: workspace.path };
+}
+
+test("Google discovery and dispatch use the trusted current bot, never supplied permission claims", async () => {
+  const { account, conversation } = setup();
+  assert.equal(availableTools().some(tool => tool.function.name === "gmail_search"), false);
+  await assert.rejects(executeTool("gmail_search", { account_id: account.id, query: "is:unread" }, { conversationId: conversation.id, bot: getBot() }), /current agent run/);
+  await withGoogleRun(conversation.id, "spark", async () => {
+    const names = availableTools().map(tool => tool.function.name);
+    assert.ok(names.includes("gmail_search")); assert.ok(names.includes("calendar_list_events"));
+    assert.ok(!names.includes("drive_search"));
+    assert.throws(() => assertGoogleToolAccess(account.id, "drive", conversation.id), /does not have access/);
+    await assert.rejects(executeTool("gmail_search", { account_id: account.id, query: "is:unread" }, { conversationId: conversation.id, bot: getBot("researcher") }), /current agent run/);
+    setGoogleActiveBot("researcher");
+    const after = availableTools().map(tool => tool.function.name);
+    assert.ok(after.includes("drive_search")); assert.ok(!after.includes("gmail_search"));
+  });
+});
+
+test("Google run contexts remain isolated across concurrent bots", async () => {
+  const { conversation } = setup();
+  const other = createConversation("Scout", "researcher");
+  const found = await Promise.all([[conversation.id, "spark"], [other.id, "researcher"]].map(([id, bot]) => withGoogleRun(id, bot, async () => {
+    await new Promise(resolve => setTimeout(resolve, 5));
+    return googleAccountsForBot()[0].services;
+  })));
+  assert.deepEqual(found, [["gmail", "calendar"], ["drive"]]);
+  assert.deepEqual(googleAccountsForBot(), []);
+});
+
+test("successful reads record provenance and revocation blocks context before a model request", async () => {
+  const { account, conversation, save } = setup();
+  const values = new Map();
+  globalThis.__sparkChatGoogleSecureStorage = { isAvailable: () => true, encrypt: value => { const key = `encrypted-${values.size}`; values.set(key, value); return key; }, decrypt: key => values.get(key) };
+  writeGoogleCredential(account.id, { accessToken: "fixture-token", refreshToken: "fixture-refresh", expiresAt: Date.now() + 3600000 });
+  let calls = 0;
+  globalThis.fetch = async url => {
+    assert.match(String(url), /^https:\/\/gmail.googleapis.com\/gmail\/v1\/users\/me\/messages\?/);
+    calls++; return Response.json({ messages: [], resultSizeEstimate: 0 });
+  };
+  await withGoogleRun(conversation.id, "spark", async () => {
+    const result = await executeTool("gmail_search", { account_id: account.id, query: "is:unread" }, { conversationId: conversation.id, bot: getBot() });
+    assert.equal(result.result.sourceAccount, account.id);
+    assert.equal(hasGoogleSources(conversation.id), true);
+    assert.throws(() => setGoogleActiveBot("researcher"), /can no longer access/);
+    account.grants = []; save();
+    await assert.rejects(prepareMessages(conversation.id, 1, { endpoint: resolveEndpoint("test"), model: "test-model", maxTokens: 512, temperature: 0.2, enableThinking: false }, process.env.AGENT_WORKSPACE), /can no longer access/);
+  });
+  await assert.rejects(runChat(conversation.id, () => {}, { bot: getBot() }), /can no longer access/);
+  assert.equal(calls, 1);
+});
+
+test("worker access is the parent/recipient intersection and survives Continue", async () => {
+  const { account, conversation, save } = setup();
+  account.grants.find(grant => grant.botId === "researcher").services.push("gmail"); save();
+  const worker = createConversation("Worker", "researcher");
+  await withGoogleRun(conversation.id, "spark", async () => {
+    bindGoogleWorkerConversation(worker.id);
+    await asWorker(() => withGoogleRun(worker.id, "researcher", async () => {
+      assert.deepEqual(googleAccountsForBot()[0].services, ["gmail"]);
+      const names = availableTools().map(tool => tool.function.name);
+      assert.ok(names.includes("gmail_search")); assert.ok(!names.includes("mcp_call")); assert.ok(!names.includes("run_command"));
+      recordGoogleSource(worker.id, account.id, "gmail");
+    }));
+    inheritGoogleSources(worker.id, conversation.id, "spark");
+  });
+  assert.equal(hasGoogleSources(conversation.id), true);
+  withGoogleRun(worker.id, "researcher", () => assert.deepEqual(googleAccountsForBot()[0].services, ["gmail"]));
+  account.grants.find(grant => grant.botId === "spark").services = []; save();
+  assert.throws(() => withGoogleRun(worker.id, "researcher", () => {}), /can no longer access/);
+});
+
+test("account-derived history cannot leak through recall or persistent memory", async () => {
+  const { account, conversation, save } = setup();
+  addMessage(conversation.id, "assistant", "account-private-fixture");
+  recordGoogleSource(conversation.id, account.id, "gmail");
+  const next = createConversation("Next", "spark");
+  await withGoogleRun(next.id, "spark", async () => {
+    const found = await executeTool("session_search", { query: "account-private-fixture", scope: "all" }, { conversationId: next.id, bot: getBot() });
+    assert.equal(found.result.matches.length, 1);
+    assert.equal(hasGoogleSources(next.id), true);
+    await assert.rejects(executeTool("memory", { action: "remember", key: "mail", value: "private fixture" }, { conversationId: next.id, bot: getBot() }), /cannot update persistent/);
+  });
+  account.grants = []; save();
+  const denied = createConversation("Denied", "spark");
+  await withGoogleRun(denied.id, "spark", async () => {
+    const result = await executeTool("session_search", { query: "account-private-fixture", scope: "all" }, { conversationId: denied.id, bot: getBot() });
+    assert.deepEqual(result.result.matches, []);
+    assert.equal(hasGoogleSources(denied.id), false);
+  });
+});
+
+test("Google-derived chats bypass auxiliary learning and keep metadata-only journals and backups", async () => {
+  const { account, conversation, workspace } = setup();
+  const entry = beginRun(conversation.id, workspace, "test", "test-model");
+  putAgentMemory({ scope: "global", key: "Private saved lesson", value: "Existing bot note must not enter restricted backups." }, workspace);
+  recordGoogleSource(conversation.id, account.id, "gmail");
+  addMessage(conversation.id, "user", "Private request", { runId: entry.run.id });
+  addMessage(conversation.id, "assistant", "Private answer", { runId: entry.run.id });
+  addMessage(conversation.id, "tool", "Private payload", { runId: entry.run.id, name: "gmail_search", detail: "Private detail" });
+  finishRun(entry.run.id, "completed", "Private error"); entry.dispose();
+  globalThis.fetch = async () => { assert.fail("Account content must not reach an auxiliary service"); };
+  const review = await reviewAnswer(conversation.id, entry.run.id, "Private answer");
+  assert.equal(review.status, "unavailable");
+  assert.equal((await learnFromRun(conversation.id, entry.run.id, workspace, resolveEndpoint("test"), "test-model")).status, "account-history-only");
+  recordAgentJournal(entry.run.id);
+  const journal = db().prepare("SELECT * FROM agent_journal WHERE run_id = ?").get(entry.run.id);
+  assert.equal(journal.workspace, ""); assert.equal(journal.bot_id, "spark");
+  assert.match(journal.content, /Status: completed/); assert.ok(journal.content.includes(conversation.id)); assert.ok(journal.content.includes(entry.run.id));
+  const local = readFileSync(join(workspace, "agent/bots/spark/history", `${entry.run.id}.md`), "utf8");
+  assert.equal(local, journal.content);
+  for (const omitted of ["Private", "Existing bot note", workspace, "test-model", "Google fixture"]) assert.ok(!local.includes(omitted), omitted);
+  // Even a journal persisted before provenance was assigned cannot leak through automatic backup.
+  db().prepare("UPDATE agent_journal SET content='Private stale journal' WHERE run_id=?").run(entry.run.id);
+  const vault = join(workspace, "vault"); mkdirSync(vault); saveObsidianVault(vault); setObsidianAutoBackup(true);
+  const result = backupAgentRun(entry.run.id); assert.equal(result.status, "saved"); assert.equal(result.files.length, 1);
+  const exported = readFileSync(join(vault, result.files[0]), "utf8"); assert.equal(exported, local);
+  assert.ok(!exported.includes("Private")); assert.ok(!exported.includes("Existing bot note"));
+});
+
+test("scheduled tasks keep their saved account IDs and imported/older tasks gain no implicit access", () => {
+  const { account, save } = setup();
+  pinGoogleTaskAccounts("scheduled", "spark");
+  const scheduled = createConversation("Scheduled"); bindGoogleTaskConversation("scheduled", scheduled.id);
+  withGoogleRun(scheduled.id, "spark", () => assert.equal(googleAccountsForBot()[0].id, account.id));
+  account.id = "replacement_account"; save();
+  withGoogleRun(scheduled.id, "spark", () => assert.deepEqual(googleAccountsForBot(), []));
+  const imported = createConversation("Imported"); bindGoogleTaskConversation("unknown", imported.id);
+  withGoogleRun(imported.id, "spark", () => assert.deepEqual(googleAccountsForBot(), []));
+  assert.deepEqual(JSON.parse(getSetting(`google.binding.${scheduled.id}`)), ["google_fixture"]);
+});
+
+test("recall hides denied exact-message length and search pagination", async () => {
+  const { account, conversation, save } = setup();
+  const message = addMessage(conversation.id, "assistant", "hiddenmail ".repeat(1000));
+  for (let index = 0; index < 9; index++) addMessage(conversation.id, "assistant", `hiddenmail item ${index}`);
+  recordGoogleSource(conversation.id, account.id, "gmail");
+  account.grants = []; save();
+  const target = createConversation("Unprivileged", "spark");
+  await withGoogleRun(target.id, "spark", async () => {
+    const exact = await executeTool("session_search", { message_id: message.id, scope: "all" }, { conversationId: target.id, bot: getBot() });
+    assert.deepEqual(exact.result.matches, []); assert.equal(exact.result.nextOffset, null);
+    const search = await executeTool("session_search", { query: "hiddenmail", scope: "all" }, { conversationId: target.id, bot: getBot() });
+    assert.deepEqual(search.result.matches, []); assert.equal(search.result.more, false);
+  });
+});
+
+test("worker parent grants remain attached when its evidence is recalled into another chat", async () => {
+  const { account, conversation, save } = setup();
+  account.grants.find(grant => grant.botId === "researcher").services.push("gmail"); save();
+  const worker = createConversation("Worker", "researcher");
+  await withGoogleRun(conversation.id, "spark", async () => {
+    bindGoogleWorkerConversation(worker.id);
+    await withGoogleRun(worker.id, "researcher", async () => recordGoogleSource(worker.id, account.id, "gmail"));
+  });
+  const message = addMessage(worker.id, "assistant", "sourceworkerprivate ".repeat(500));
+  const recipient = createConversation("Recipient", "researcher");
+  await withGoogleRun(recipient.id, "researcher", async () => {
+    const found = await executeTool("session_search", { message_id: message.id, scope: "all" }, { conversationId: recipient.id, bot: getBot("researcher") });
+    assert.equal(found.result.matches.length, 1);
+  });
+  account.grants.find(grant => grant.botId === "spark").services = []; save();
+  assert.throws(() => withGoogleRun(worker.id, "researcher", () => {}), /can no longer access/);
+  assert.throws(() => withGoogleRun(recipient.id, "researcher", () => {}), /can no longer access/);
+  const fresh = createConversation("Fresh", "researcher");
+  await withGoogleRun(fresh.id, "researcher", async () => {
+    const found = await executeTool("session_search", { message_id: message.id, scope: "all" }, { conversationId: fresh.id, bot: getBot("researcher") });
+    assert.deepEqual(found.result.matches, []); assert.equal(found.result.nextOffset, null);
+    assert.ok(googleAccountsForBot()[0].services.includes("gmail"), "An independently granted fresh API read remains available");
+  });
+});

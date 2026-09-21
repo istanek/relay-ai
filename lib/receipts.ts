@@ -9,7 +9,7 @@ export function buildReceipt(runId: string): RunReceipt {
   const messages = listMessages(run.conversation_id).filter(row => row.run_id === runId);
   const state = getAgentState(run.conversation_id);
   const receipt: RunReceipt = { status: run.status, objective: state.contract?.objective ?? "", userRequest: messages.find(row => row.role === "user")?.content ?? "",
-    workspace: run.workspace, changes: [], commands: [], sources: [], failures: [], contract: state.contract,
+    workspace: run.workspace, ...(run.error ? { error: run.error } : {}), changes: [], commands: [], sources: [], failures: [], contract: state.contract,
     verification: state.verification, semanticReview: getJudgment(runId) ? JSON.parse(getJudgment(runId)!.response) : null, stats: run.stats ? JSON.parse(run.stats) : null };
   for (const message of messages) {
     if (message.role !== "tool") continue;

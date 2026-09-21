@@ -8,6 +8,7 @@ import { getBot } from "./bots";
 import { botIdentity, type BotProfile } from "./botTypes";
 import { localModelChanging } from "./localModels";
 import { resolveEndpoint } from "./provider";
+import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "./googleWorkspacePolicy";
 
 export function delegatedRuns(parentRunId: string): (AgentRun & { title: string })[] {
   return db().prepare(`SELECT r.*, d.title FROM delegated_runs d JOIN runs r ON r.id=d.run_id WHERE d.parent_run_id=? ORDER BY r.started, r.id`).all(parentRunId) as (AgentRun & { title: string })[];
@@ -29,9 +30,12 @@ export async function delegateTasks(tasks: { title: string; prompt: string; bot_
     for (const task of tasks) {
       const target = task.bot_id ? getBot(task.bot_id) : sender;
       if (target.id !== sender.id && !sender.teammates.includes(target.id)) throw new Error("This bot is not an allowed teammate. Check the team settings.");
+      assertGoogleConversationAccess(context.conversationId, target.id);
       const endpoint = resolveEndpoint((task.bot_id ? target.endpoint : "") || context.endpoint || parent.endpoint);
       if (localModelChanging(endpoint.baseUrl)) throw new Error("The teammate's model is still loading.");
       const conversation = createConversation(`Worker: ${task.title}`, target.id);
+      bindGoogleWorkerConversation(conversation.id);
+      inheritGoogleSources(context.conversationId, conversation.id, target.id);
       const entry = beginRun(conversation.id, parent.workspace, endpoint.id, (task.bot_id ? target.model : "") || context.model || parent.model, 300);
       entries.push({ entry, task });
       db().prepare("INSERT INTO delegated_runs VALUES (?, ?, ?)").run(entry.run.id, parent.id, task.title);
@@ -49,6 +53,7 @@ export async function delegateTasks(tasks: { title: string; prompt: string; bot_
       const worker = JSON.parse(entry.run.bot_snapshot!) as BotProfile;
       context.emit?.({ type: "stage", id: entry.run.id, label: `${worker.avatar} ${worker.name}: ${task.title}`, detail: `Delegated by ${sender.name}`, state: "active", icon: "list" });
       const result = await asWorker(() => executeRun(entry, () => {}, { maxRounds: 8 }));
+      inheritGoogleSources(result.run.conversation_id, context.conversationId, sender.id);
       context.emit?.({ type: "stage", id: entry.run.id, label: task.title, detail: `Worker ${result.run.status}`, state: result.run.status === "completed" ? "done" : "warning", icon: "list" });
       return { title: task.title, bot: botIdentity(worker, false), runId: result.run.id, conversationId: result.run.conversation_id,
         status: result.run.status, error: result.run.error, answer: result.answer.slice(0, 18000), truncated: result.answer.length > 18000,

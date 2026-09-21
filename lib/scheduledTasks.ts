@@ -7,6 +7,7 @@ import { localModelChanging } from "./localModels";
 import type { ScheduledTask } from "./taskTypes";
 import { getBot } from "./bots";
 import { nextCron } from "./cronSchedule";
+import { pinGoogleTaskAccounts, bindGoogleTaskConversation } from "./googleWorkspacePolicy";
 
 export function scheduledTasks(): ScheduledTask[] {
   return db().prepare("SELECT * FROM scheduled_tasks ORDER BY created DESC, id").all() as ScheduledTask[];
@@ -39,6 +40,7 @@ export function createTask(input: Record<string, unknown>) {
   const id = newId();
   db().prepare(`INSERT INTO scheduled_tasks (id,name,prompt,workspace,endpoint,model,next_run,interval_minutes,created,cron,timezone,bot_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(id, value.name, value.prompt, workspace, value.endpoint, value.model, value.next, value.interval, Date.now(), value.cron, value.timezone, value.botId);
+  pinGoogleTaskAccounts(id, value.botId);
   return scheduledTasks().find(task => task.id === id)!;
 }
 export function updateTask(id: string, input: Record<string, unknown>) {
@@ -52,6 +54,7 @@ export function updateTask(id: string, input: Record<string, unknown>) {
     const sameTiming = value.cron === task.cron && value.timezone === task.timezone && value.interval === task.interval_minutes && (value.cron || input.next_run === task.next_run);
     db().prepare(`UPDATE scheduled_tasks SET name=?,prompt=?,endpoint=?,model=?,next_run=?,interval_minutes=?,cron=?,timezone=?,bot_id=? WHERE id=?`)
       .run(value.name, value.prompt, value.endpoint, value.model, sameTiming ? task.next_run : value.next, value.interval, value.cron, value.timezone, value.botId, id);
+    pinGoogleTaskAccounts(id, value.botId);
     db().exec("COMMIT");
   } catch (error) { db().exec("ROLLBACK"); throw error; }
 }
@@ -90,6 +93,7 @@ function claimTask(id: string, now: number) {
     const endpoint = resolveEndpoint(task.endpoint);
     if (localModelChanging(endpoint.baseUrl)) { db().exec("COMMIT"); return null; }
     const conversation = createConversation(`Task: ${task.name}`, getBot(task.bot_id).id);
+    bindGoogleTaskConversation(task.id, conversation.id);
     entry = beginRun(conversation.id, ensureWorkspace(task.workspace), task.endpoint, task.model);
     addMessage(conversation.id, "user", task.prompt, { runId: entry.run.id });
     const recurring = Boolean(task.cron || task.interval_minutes);

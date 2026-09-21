@@ -6,6 +6,7 @@ import { harnessSettings } from "./harnessSettings";
 import { combinedSignal, excerpt, wait, boundedNumber } from "./limits";
 import { reviewEvidence } from "./reviewEvidence";
 import type { SemanticReview } from "./types";
+import { hasGoogleSources } from "./googleWorkspacePolicy";
 
 type NoulQuestion = { type: "noul"; instructions: string; criteria: { true: string; false: string } };
 const question = (instructions: string, yes: string, no: string): NoulQuestion => ({ type: "noul", instructions, criteria: { true: yes, false: no } });
@@ -30,6 +31,8 @@ export function reviewVerdict(values: Record<string, number>, coverage: "complet
 export async function reviewAnswer(conversationId: string, runId: string, answer: string, signal?: AbortSignal): Promise<SemanticReview> {
   const started = Date.now();
   const settings = harnessSettings();
+  if (hasGoogleSources(conversationId)) return { status: "unavailable", model: settings.typeSafeModel, probabilities: {}, coverage: "excerpted",
+    detail: "Connected-account content is not sent to the optional reviewer.", inputHash: "", ms: 0, usage: null };
   const messages = listMessages(conversationId);
   const rows = messages.filter(row => row.run_id === runId);
   const task = getAgentState(conversationId);

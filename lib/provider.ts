@@ -7,13 +7,14 @@ import { streamOllama } from "./ollamaChat";
 import { OutputLimitError } from "./outputBudget";
 import { streamAnthropic, completeAnthropic } from "./anthropicChat";
 import { hostedProtocol, isOllamaEndpoint, providerHeaders } from "./providerProtocol";
+import { systemMessagesFirst } from "./messageOrder";
 
 export type EndpointType = "ollama" | "openai" | "anthropic";
 export type Endpoint = { id: string; label: string; baseUrl: string; type: EndpointType; apiKey: string; model?: string };
 export type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 export type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 export type Message = { role: "system" | "user" | "assistant" | "tool"; content?: string | ContentPart[] | null; tool_calls?: ToolCall[]; tool_call_id?: string; name?: string };
-export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: boolean; reasoningEffort?: "low"; temperature: number; maxTokens: number; contextTokens?: number; ollamaContext?: number; supportsThinking?: boolean; agentIdentity?: string; agentMemory?: string };
+export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: boolean; reasoningEffort?: "low"; temperature: number; maxTokens: number; contextTokens?: number; ollamaContext?: number; supportsThinking?: boolean; systemMessagesFirst?: boolean; agentIdentity?: string; agentMemory?: string };
 export const envKey = (id: string, suffix: string) => `LLM_${id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${suffix}`;
 
 export function readConfig() {
@@ -53,6 +54,7 @@ export function contextLimit(endpoint: Endpoint): number {
 
 type Quirks = { chatTemplateKwargs: boolean; thinkField: boolean };
 const quirks = new Map<string, Quirks>();
+const leadingSystemEndpoints = new Set<string>();
 const optional = [
   { key: "chatTemplateKwargs" as const, rejected: /chat_template_kwargs|enable_thinking/ },
   { key: "thinkField" as const, rejected: /\bthink\b/ },
@@ -70,10 +72,10 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
   const hosted = hostedProtocol(cfg.endpoint);
   const ollama = isOllamaEndpoint(cfg.endpoint);
   let retries = 0;
-  for (let attempt = 0; attempt < optional.length + 4; attempt += 1) {
+  for (let attempt = 0; attempt < optional.length + 5; attempt += 1) {
     signal?.throwIfAborted();
     const body = {
-      model: cfg.model, messages, stream,
+      model: cfg.model, messages: cfg.systemMessagesFirst || leadingSystemEndpoints.has(cfg.endpoint.baseUrl) ? systemMessagesFirst(messages) : messages, stream,
       ...(hosted === "openai" ? { max_completion_tokens: cfg.maxTokens } : { max_tokens: cfg.maxTokens, temperature: cfg.temperature }),
       ...(stream ? { stream_options: { include_usage: true } } : {}),
       ...(useTools ? { tools: availableTools() } : {}),
@@ -94,6 +96,12 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     }
     if (response.ok && response.body) return response;
     const text = await response.text().catch(() => "");
+    // Some gateways hide llama.cpp metadata. Retry only its explicit template
+    // rejection, before any stream or action starts; never retry generic 500s.
+    if ([400, 422, 500].includes(response.status) && !cfg.systemMessagesFirst && !leadingSystemEndpoints.has(cfg.endpoint.baseUrl)
+      && /system message must be at the beginning/i.test(text)) {
+      leadingSystemEndpoints.add(cfg.endpoint.baseUrl); continue;
+    }
     const offender = optional.find(field => known[field.key] && field.rejected.test(text.toLowerCase()));
     if ((response.status === 400 || response.status === 422) && offender) { known[offender.key] = false; continue; }
     if ([429, 502, 503, 504].includes(response.status) && retries++ < 2) {

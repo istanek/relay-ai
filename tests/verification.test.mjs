@@ -7,6 +7,7 @@ import { beginRun } from "../lib/runs.ts";
 import { executeTool } from "../lib/tools.ts";
 import { runChat } from "../lib/llm.ts";
 import { buildReceipt } from "../lib/receipts.ts";
+import { GET as exportReceipt } from "../app/api/runs/[id]/receipt/route.ts";
 import { fakeProvider, reply, useProvider, tempWorkspace } from "./helpers.mjs";
 const cleanups = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); closeDb(); });
@@ -21,6 +22,19 @@ function setup() {
 }
 const contract = { objective: "Create verified report", scope: ["report.txt"], constraints: [], acceptance: ["Report contains verified result"],
   checks: [{ kind: "file_contains", target: "report.txt", expected: "verified result", description: "Expected result is present" }], decisions: [], risks: [] };
+
+test("failed-model receipts export the terminal error even from an older saved record", async () => {
+  const { entry } = setup();
+  const error = "Model endpoint returned 500. System message must be at the beginning.";
+  finishRun(entry.run.id, "failed", error);
+  const receipt = buildReceipt(entry.run.id);
+  assert.equal(receipt.error, error); assert.deepEqual(receipt.failures, []);
+  delete receipt.error; saveReceipt(entry.run.id, receipt);
+  const response = await exportReceipt(new Request("http://localhost"), { params: Promise.resolve({ id: entry.run.id }) });
+  const data = await response.json();
+  assert.equal(data.run.error, error); assert.equal(data.receipt.error, error);
+  assert.equal(data.run.status, "failed"); assert.equal(data.run.model, "test-model");
+});
 
 test("deterministic completion gate retracts a false final answer, repairs work and persists its receipt", async () => {
   const { conv, entry, context, options } = setup();

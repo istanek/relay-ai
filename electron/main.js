@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, shell } from "electron";
+import { app, BrowserWindow, Menu, dialog, shell, safeStorage } from "electron";
 import { createServer } from "node:net";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -19,7 +19,7 @@ import { pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const projectRoot = join(here, "..");
-const standalone = join(projectRoot, ".next", "standalone");
+const standalone = join(projectRoot, process.env.SPARK_BUILD_DIR || ".next", "standalone");
 
 // A separate profile supports isolated packaged-app checks without touching a
 // tester's or developer's existing history. Normal launches keep their profile.
@@ -32,6 +32,27 @@ app.on("second-instance", () => {
   const window = BrowserWindow.getAllWindows().find(view => view.isVisible());
   if (window) { if (window.isMinimized()) window.restore(); window.focus(); }
 });
+
+/** Main-process-only vault; never expose decrypt or OAuth tokens through IPC. */
+function installGoogleWorkspaceBridge() {
+  const available = () => safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || !["basic_text", "unknown"].includes(safeStorage.getSelectedStorageBackend()));
+  globalThis.__sparkChatGoogleSecureStorage = {
+    isAvailable: available,
+    encrypt(value) {
+      if (!available()) throw new Error("OS secure storage is unavailable.");
+      return safeStorage.encryptString(value).toString("base64");
+    },
+    decrypt(value) {
+      if (!available()) throw new Error("OS secure storage is unavailable.");
+      return safeStorage.decryptString(Buffer.from(value, "base64"));
+    },
+  };
+  globalThis.__sparkChatOpenGoogleAuthorization = async value => {
+    const url = new URL(value);
+    if (url.origin !== "https://accounts.google.com" || url.pathname !== "/o/oauth2/v2/auth" || url.username || url.password) throw new Error("Invalid Google authorization URL.");
+    await shell.openExternal(url.toString());
+  };
+}
 
 /** An ephemeral port, so two copies of the app never fight over one. */
 function freePort() {
@@ -240,6 +261,7 @@ app.whenReady().then(async () => {
   // Installed before the server starts, so the very first tool call can use them.
   installPageRenderer();
   installFolderPicker();
+  installGoogleWorkspaceBridge();
 
   try {
     const url = await startServer();
@@ -261,11 +283,11 @@ app.whenReady().then(async () => {
 let readyToQuit = false;
 let shutdownStarted = false;
 app.on("before-quit", (event) => {
-  if (!readyToQuit && (globalThis.__sparkChatShutdown || globalThis.__sparkChatStopDownloads || globalThis.__sparkChatStopRuntime || globalThis.__sparkChatStopMcp || globalThis.__sparkChatStopDevelopment || globalThis.__sparkChatStopLocalModel)) {
+  if (!readyToQuit && (globalThis.__sparkChatShutdown || globalThis.__sparkChatStopDownloads || globalThis.__sparkChatStopRuntime || globalThis.__sparkChatStopMcp || globalThis.__sparkChatStopDevelopment || globalThis.__sparkChatStopLocalModel || globalThis.__sparkChatStopGoogle)) {
     event.preventDefault();
     if (!shutdownStarted) {
       shutdownStarted = true;
-      Promise.all([globalThis.__sparkChatShutdown?.(), globalThis.__sparkChatStopDownloads?.(), globalThis.__sparkChatStopRuntime?.(), globalThis.__sparkChatStopMcp?.(), globalThis.__sparkChatStopDevelopment?.(), globalThis.__sparkChatStopLocalModel?.()]).catch(() => {}).finally(() => { readyToQuit = true; app.quit(); });
+      Promise.all([globalThis.__sparkChatShutdown?.(), globalThis.__sparkChatStopDownloads?.(), globalThis.__sparkChatStopRuntime?.(), globalThis.__sparkChatStopMcp?.(), globalThis.__sparkChatStopDevelopment?.(), globalThis.__sparkChatStopLocalModel?.(), globalThis.__sparkChatStopGoogle?.()]).catch(() => {}).finally(() => { readyToQuit = true; app.quit(); });
     }
     return;
   }

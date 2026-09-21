@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { streamTurn, resolveEndpoint, backendQuirks } from "../lib/provider.ts";
 import { sseData } from "../lib/sse.ts";
 import { fakeProvider, reply, useProvider } from "./helpers.mjs";
+import { modelContext } from "../lib/modelContext.ts";
 const cleanups = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 const setup = async handler => { const fake = await fakeProvider(handler); cleanups.push(() => fake.close()); useProvider(fake.url); return fake; };
@@ -53,5 +54,52 @@ test("an interrupted stream keeps its delivered text but does not retry the requ
   let text = "";
   await assert.rejects(streamTurn([{ role: "user", content: "hi" }], cfg(), { ...callbacks(), onDelta: delta => text += delta }), /ended before/);
   assert.equal(text, "partial");
+  assert.equal(fake.requests.length, 1);
+});
+
+test("llama.cpp metadata keeps system instructions first without changing tool pairs or images", async () => {
+  const fake = await fakeProvider((body, response, _count, request) => {
+    if (request.url === "/props") return response.end(JSON.stringify({ chat_template: "fixture", default_generation_settings: { n_ctx: 32768 } }));
+    if (request.url === "/v1/models") return response.end(JSON.stringify({ data: [{ id: "test-model" }] }));
+    assert.equal(body.messages[0].role, "system");
+    assert.equal(body.messages.filter(message => message.role === "system").length, 1);
+    assert.match(body.messages[0].content, /Initial policy[\s\S]*Match Czech[\s\S]*Summarize only/);
+    reply(response, { content: "Funguje." });
+  }, { metadata: true });
+  cleanups.push(() => fake.close()); useProvider(fake.url);
+  const messages = [
+    { role: "system", content: "Initial policy" },
+    { role: "user", content: [{ type: "text", text: "Ahoj" }, { type: "image_url", image_url: { url: "data:image/png;base64,fixture" } }] },
+    { role: "assistant", content: null, tool_calls: [{ id: "call-1", type: "function", function: { name: "read_file", arguments: '{}' } }] },
+    { role: "tool", tool_call_id: "call-1", content: "historical evidence" },
+    { role: "system", content: "Match Czech" }, { role: "system", content: "Summarize only" },
+  ];
+  const original = structuredClone(messages), config = cfg();
+  Object.assign(config, await modelContext(config.endpoint, config.model, 32768));
+  assert.equal(config.systemMessagesFirst, true);
+  assert.equal((await streamTurn(messages, config, callbacks())).content, "Funguje.");
+  assert.deepEqual(fake.requests.at(-1).messages.slice(1), original.filter(message => message.role !== "system"));
+  assert.deepEqual(messages, original, "Wire normalization must not rewrite conversation history.");
+});
+
+test("explicit Jinja system-role rejection has a bounded fallback scoped to its endpoint", async () => {
+  const fake = await setup((body, response) => {
+    if (body.messages.slice(1).some(message => message.role === "system")) {
+      response.writeHead(500); return response.end(JSON.stringify({ error: { message: "Jinja Exception: System message must be at the beginning." } }));
+    }
+    reply(response, { content: "ok" });
+  });
+  const messages = [{ role: "system", content: "Initial policy" }, { role: "user", content: "Hello" }, { role: "system", content: "Answer briefly" }];
+  assert.equal((await streamTurn(messages, cfg(), callbacks())).content, "ok");
+  assert.equal(fake.requests.length, 2);
+  await streamTurn(messages, cfg(), callbacks());
+  assert.equal(fake.requests.length, 3, "The known template constraint is applied before the next request.");
+  const other = await setup((body, response) => { assert.equal(body.messages.at(-1).role, "system"); reply(response, { content: "other" }); });
+  await streamTurn(messages, cfg(), callbacks()); assert.equal(other.requests.length, 1);
+});
+
+test("other internal server errors are never mistaken for a template ordering failure", async () => {
+  const fake = await setup((_body, response) => { response.writeHead(500); response.end("CUDA allocation failed"); });
+  await assert.rejects(streamTurn([{ role: "user", content: "Hello" }], cfg(), callbacks()), /CUDA allocation failed/);
   assert.equal(fake.requests.length, 1);
 });
