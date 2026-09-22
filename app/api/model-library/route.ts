@@ -1,4 +1,4 @@
-import { cancelDownload, checkModelDownload, ModelFitWarning, hubManifest, librarySettings, listDownloads, saveLibrarySettings, searchHubModels, startModelDownload } from "@/lib/modelLibrary";
+import { cancelDownload, checkModelDownload, checkModelImageSupport, prepareModelImageSupport, ModelFitWarning, hubManifest, librarySettings, listDownloads, saveLibrarySettings, searchHubModels, startModelDownload } from "@/lib/modelLibrary";
 import { changeLocalModel, importLocalModel, listLocalModels } from "@/lib/localModels";
 import { deleteOfflineModel } from "@/lib/offlineModels";
 import { sameOriginJson } from "@/lib/http";
@@ -22,6 +22,8 @@ export async function POST(request: Request) {
     if (body.action === "cancel-runtime") return Response.json({ native: cancelRuntimeSetup() });
     if (body.action === "settings") return Response.json({ settings: saveLibrarySettings(body) });
     if (body.action === "check-fit") return Response.json({ assessment: await checkModelDownload(String(body.repo || ""), String(body.revision || ""), body.format, body.file, request.signal, body.refresh === true) }, { headers: { "cache-control": "no-store" } });
+    if (body.action === "check-image-support") return Response.json({ assessment: await checkModelImageSupport(String(body.file || ""), request.signal) }, { headers: { "cache-control": "no-store" } });
+    if (body.action === "prepare-image-support") return Response.json({ job: await changeLocalModel(() => prepareModelImageSupport(String(body.file || ""), { acknowledgeRisk: body.acknowledgeRisk === true })) });
     if (body.action === "download") return Response.json({ job: await startModelDownload(String(body.repo || ""), String(body.revision || ""), body.format, body.file, { runtime: String(body.runtime || "llama"), autoSetup: body.autoSetup !== false, acknowledgeRisk: body.acknowledgeRisk === true }) });
     if (body.action === "cancel") return Response.json(cancelDownload(String(body.id || "")));
     if (body.action === "import") return Response.json({ job: await importLocalModel(String(body.file || "")) });

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, statfsSync, writeFileSync, createReadStream } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, statfsSync, writeFileSync, createReadStream, linkSync, unlinkSync } from "node:fs";
 import { open, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -13,13 +13,15 @@ import { assessModelFit } from "./modelFit";
 import { ggufMemoryMetadata } from "./modelMemoryMetadata";
 import { harnessSettings } from "./harnessSettings";
 import type { HardwareSnapshot, ModelFit, ModelMemoryMetadata } from "./modelFitTypes";
+import { isModelWeightFile } from "./modelFiles";
+import { managedModelSnapshot, modelPathInside, modelRelativePath, selectImageProjector, snapshotProjector, verifyModelFile, type ModelSnapshot } from "./modelVision";
 export { llamaExecutable } from "./nativeRuntime";
 
 export type ModelFormat = "gguf" | "safetensors";
 type HubFile = { path: string; bytes: number; sha256?: string; blobId?: string };
 export type HubModel = { id: string; downloads: number; gated: boolean };
 export type HubManifest = { repo: string; revision: string; files: HubFile[] };
-export type DownloadJob = { id: string; repo: string; status: "downloading" | "completed" | "cancelled" | "failed" | "interrupted"; phase?: "runtime" | "model"; downloaded: number; total: number; file: string; destination: string; error: string; created: number };
+export type DownloadJob = { id: string; repo: string; kind?: "model" | "image-support"; modelFile?: string; status: "downloading" | "completed" | "cancelled" | "failed" | "interrupted"; phase?: "runtime" | "model"; downloaded: number; total: number; file: string; destination: string; error: string; created: number };
 const globalJobs = globalThis as typeof globalThis & { sparkModelDownloads?: Map<string, DownloadJob & { controller?: AbortController }> };
 const jobs = () => globalJobs.sparkModelDownloads ??= new Map();
 export function modelHome() {
@@ -76,6 +78,7 @@ export async function hubManifest(repo: string, revision = "main", signal?: Abor
   repoId(repo); if (!/^(main|[a-f0-9]{40})$/.test(revision)) throw new Error("Invalid repository revision.");
   const data = await (await hubFetch(`/api/models/${repo}/revision/${revision}?blobs=true`, signal)).json();
   if (!/^[a-f0-9]{40}$/.test(data.sha) || !Array.isArray(data.siblings)) throw new Error("Model metadata lacks an immutable revision.");
+  if (revision !== "main" && data.sha !== revision) throw new Error("Repository metadata does not match the requested immutable revision.");
   const files = data.siblings.filter((f: { rfilename?: string }) => /\.(gguf|safetensors|json|model|txt|tiktoken|jinja|jinja2)$/i.test(f.rfilename || "") || /^README\.md$/i.test(f.rfilename || "")).flatMap((f: { rfilename: string; size?: number; lfs?: { size: number; sha256: string }; blobId?: string }) => {
     try { safeFile(f.rfilename); } catch { return []; }
     const bytes = f.lfs?.size ?? f.size;
@@ -90,7 +93,7 @@ export function selectModelFiles(manifest: HubManifest, format: ModelFormat, fil
     if (!selected.some(f => /\.safetensors$/i.test(f.path))) throw new Error("This repository has no Safetensors weights.");
     return selected;
   }
-  const selected = manifest.files.find(f => f.path === file && /\.gguf$/i.test(f.path));
+  const selected = manifest.files.find(f => f.path === file && isModelWeightFile(f.path));
   if (!selected) throw new Error("Choose a GGUF file from the repository.");
   const shard = selected.path.match(/^(.*)-(\d+)-of-(\d+)\.gguf$/i);
   if (!shard) return [selected];
@@ -99,9 +102,14 @@ export function selectModelFiles(manifest: HubManifest, format: ModelFormat, fil
   if (parts.length !== total || new Set(parts.map(f => Number(f.path.match(/-(\d+)-of-/)![1]))).size !== total || parts.some(f => { const n = Number(f.path.match(/-(\d+)-of-/)![1]); return n < 1 || n > total; })) throw new Error("The GGUF shard set is incomplete.");
   return parts.sort((a,b) => a.path.localeCompare(b.path));
 }
+function preparedModelFiles(manifest: HubManifest, format: ModelFormat, file?: string): HubFile[] {
+  const weights = selectModelFiles(manifest, format, file);
+  const projector = format === "gguf" ? selectImageProjector(manifest.files, file) : undefined;
+  return projector ? [...weights, projector] : weights;
+}
 const memoryHeaders = new Map<string, ModelMemoryMetadata>();
 async function downloadAssessment(manifest: HubManifest, format: ModelFormat, file: string | undefined, readHeader: boolean, signal?: AbortSignal, refresh = false, hardware?: HardwareSnapshot): Promise<ModelFit> {
-  const selected = selectModelFiles(manifest, format, file), key = `${manifest.repo}@${manifest.revision}/${file || ""}`;
+  const selected = preparedModelFiles(manifest, format, file), key = `${manifest.repo}@${manifest.revision}/${file || ""}`;
   if (refresh) memoryHeaders.delete(key);
   let metadata = memoryHeaders.get(key) || {};
   if (format === "gguf" && readHeader && !memoryHeaders.has(key)) {
@@ -123,9 +131,14 @@ async function downloadAssessment(manifest: HubManifest, format: ModelFormat, fi
   const context = Math.min(harnessSettings().contextTokens, Math.max(1, Number(process.env.LLAMA_MAX_CTX) || 1000000));
   const fit = assessModelFit({ hardware: hardware || await modelHardware(modelHome(), refresh), weightBytes: selected.filter(f => /\.(gguf|safetensors)$/i.test(f.path)).reduce((sum, f) => sum + f.bytes, 0), downloadBytes: selected.reduce((sum, f) => sum + f.bytes, 0), metadata,
     contextTokens: context, customRuntime: !!process.env.LLAMA_EXTRA_ARGS?.trim(), cpuOnly: process.env.LLAMA_NGL === "0" });
+  const projector = format === "gguf" ? selectImageProjector(manifest.files, file) : undefined;
+  if (projector) {
+    fit.imageComponent = { file: projector.path, bytes: projector.bytes };
+    fit.reasons.push("Includes the image projector. Image encoding adds runtime memory beyond these file sizes; support is confirmed only after the server loads it.");
+  }
   signal?.throwIfAborted();
-  if (format === "gguf") for (const candidate of manifest.files.filter(f => /\.gguf$/i.test(f.path) && Number(f.path.match(/-(\d+)-of-\d+\.gguf$/i)?.[1] || 1) === 1)) {
-    try { const bytes = selectModelFiles(manifest, format, candidate.path).reduce((sum, f) => sum + f.bytes, 0); if (bytes < fit.weightBytes && bytes > 0) fit.alternatives.push({ file: candidate.path, bytes }); } catch { /* Incomplete shards are not alternatives. */ }
+  if (format === "gguf") for (const candidate of manifest.files.filter(f => isModelWeightFile(f.path) && Number(f.path.match(/-(\d+)-of-\d+\.gguf$/i)?.[1] || 1) === 1)) {
+    try { const bytes = preparedModelFiles(manifest, format, candidate.path).reduce((sum, f) => sum + f.bytes, 0); if (bytes < fit.weightBytes && bytes > 0) fit.alternatives.push({ file: candidate.path, bytes }); } catch { /* Incomplete shards are not alternatives. */ }
   }
   fit.alternatives.sort((a, b) => b.bytes - a.bytes); fit.alternatives = fit.alternatives.slice(0, 5);
   return fit;
@@ -143,16 +156,17 @@ export class ModelFitWarning extends Error {
   constructor(assessment: ModelFit) { super("This model is not recommended for this computer. Review the memory check and explicitly choose to download anyway, or pick a smaller model."); this.assessment = assessment; }
 }
 function journal(job: DownloadJob) {
-  const directory = join(modelHome(), ".downloads"); mkdirSync(directory, { recursive: true });
+  const directory = modelPathInside(modelHome(), ".downloads"); mkdirSync(directory, { recursive: true });
   const { controller: _controller, ...record } = job as DownloadJob & { controller?: AbortController };
-  const path = join(directory, `${job.id}.json`), temp = path + ".tmp";
+  const path = modelPathInside(modelHome(), join(directory, `${job.id}.json`)), temp = modelPathInside(modelHome(), path + ".tmp");
   writeFileSync(temp, JSON.stringify(record)); renameSync(temp, path);
 }
 export function listDownloads(): DownloadJob[] {
-  const directory = join(modelHome(), ".downloads");
+  let directory = "";
+  try { directory = modelPathInside(modelHome(), ".downloads"); } catch { /* Retain in-memory transfer failures without traversing an unsafe journal. */ }
   const records = new Map<string, DownloadJob>();
-  if (existsSync(directory)) for (const name of readdirSync(directory).filter(n => /^[a-f0-9-]+\.json$/.test(n)).slice(-100)) {
-    try { const job = JSON.parse(readFileSync(join(directory, name), "utf8")); if (job.status === "downloading" && !jobs().has(job.id)) { job.status = "interrupted"; job.error = "App closed during download. Start the download again."; } records.set(job.id, job); } catch { /* Incomplete journal. */ }
+  if (directory && existsSync(directory)) for (const name of readdirSync(directory).filter(n => /^[a-f0-9-]+\.json$/.test(n)).slice(-100)) {
+    try { const job = JSON.parse(readFileSync(modelPathInside(modelHome(), join(directory, name)), "utf8")); if (job.status === "downloading" && !jobs().has(job.id)) { job.status = "interrupted"; job.error = "App closed during download. Start the download again."; } records.set(job.id, job); } catch { /* Incomplete or redirected journal. */ }
   }
   for (const [id, job] of jobs()) { const { controller: _controller, ...record } = job; records.set(id, record); }
   return [...records.values()].sort((a,b) => b.created - a.created).slice(0,30);
@@ -160,51 +174,57 @@ export function listDownloads(): DownloadJob[] {
 export function cancelDownload(id: string) { const job = jobs().get(id); if (job?.status === "downloading") job.controller?.abort(); return { cancelled: Boolean(job) }; }
 function newJob(repo: string, total: number, destination: string) {
   if ([...jobs().values()].some(job => job.status === "downloading")) throw new Error("Finish or cancel the current model download first.");
-  mkdirSync(modelHome(), { recursive: true });
+  modelPathInside(modelHome(), modelHome()); mkdirSync(modelHome(), { recursive: true });
   const disk = statfsSync(modelHome()); if (disk.bavail * disk.bsize < total + 256 * 1024 * 1024) throw new Error("Not enough free disk space for this model.");
   const job = { id: randomUUID(), repo, status: "downloading" as const, downloaded: 0, total, file: "", destination, error: "", created: Date.now(), controller: new AbortController() };
-  jobs().set(job.id, job); journal(job); return job as DownloadJob & { controller: AbortController };
+  journal(job); jobs().set(job.id, job); return job as DownloadJob & { controller: AbortController };
+}
+async function downloadModelFile(job: DownloadJob & { controller: AbortController }, manifest: HubManifest, file: HubFile, stage: string) {
+  job.controller.signal.throwIfAborted(); job.file = file.path; journal(job);
+  const path = modelPathInside(modelHome(), modelPathInside(stage, safeFile(file.path))); mkdirSync(dirname(path), { recursive: true });
+  const response = await hubFetch(`/${manifest.repo}/resolve/${manifest.revision}/${file.path.split("/").map(encodeURIComponent).join("/")}`, job.controller.signal, true);
+  let handle: Awaited<ReturnType<typeof open>>;
+  try { handle = await open(modelPathInside(modelHome(), modelPathInside(stage, file.path)), "wx"); }
+  catch (error) { await response.body?.cancel().catch(() => {}); throw error; }
+  let count = 0;
+  const sha = createHash("sha256"), git = createHash("sha1").update(`blob ${file.bytes}\0`);
+  try {
+    if (!response.body) throw new Error("Download returned no content.");
+    const reader = response.body.getReader();
+    try { for (;;) {
+      const { value: chunk, done } = await reader.read(); if (done) break;
+      job.controller.signal.throwIfAborted(); count += chunk.length;
+      if (count > file.bytes) throw new Error("Download is larger than the repository manifest.");
+      sha.update(chunk); git.update(chunk); await handle.writeFile(chunk); job.downloaded += chunk.length;
+    } } finally { await reader.cancel().catch(() => {}); }
+  } finally { await handle.close(); }
+  if (count !== file.bytes || (file.sha256 && sha.digest("hex") !== file.sha256) || (!file.sha256 && file.blobId && git.digest("hex") !== file.blobId)) throw new Error(`Integrity check failed for ${file.path}.`);
 }
 async function downloadFiles(job: DownloadJob & { controller: AbortController }, manifest: HubManifest, selected: HubFile[], format: ModelFormat, autoSetup: boolean, runtimeId?: string) {
-  const stage = join(modelHome(), ".downloads", job.id); mkdirSync(stage, { recursive: true });
+  const stage = join(modelHome(), ".downloads", job.id);
   try {
+    modelPathInside(modelHome(), stage); mkdirSync(stage, { recursive: true });
     if (autoSetup) { job.phase = "runtime"; journal(job); await ensureLlamaRuntime(job.controller.signal); }
     job.controller.signal.throwIfAborted(); job.phase = "model"; journal(job);
-    for (const file of selected) {
-      job.controller.signal.throwIfAborted(); job.file = file.path; journal(job);
-      const path = resolveInside(safeFile(file.path), stage); mkdirSync(dirname(path), { recursive: true });
-      const response = await hubFetch(`/${manifest.repo}/resolve/${manifest.revision}/${file.path.split("/").map(encodeURIComponent).join("/")}`, job.controller.signal, true);
-      const handle = await open(path, "wx"); let count = 0;
-      const sha = createHash("sha256"), git = createHash("sha1").update(`blob ${file.bytes}\0`);
-      try {
-        if (!response.body) throw new Error("Download returned no content.");
-        const reader = response.body.getReader();
-        try { for (;;) {
-          const { value: chunk, done } = await reader.read(); if (done) break;
-          job.controller.signal.throwIfAborted(); count += chunk.length;
-          if (count > file.bytes) throw new Error("Download is larger than the repository manifest.");
-          sha.update(chunk); git.update(chunk); await handle.writeFile(chunk); job.downloaded += chunk.length;
-        } } finally { await reader.cancel().catch(() => {}); }
-      } finally { await handle.close(); }
-      if (count !== file.bytes || (file.sha256 && sha.digest("hex") !== file.sha256) || (!file.sha256 && file.blobId && git.digest("hex") !== file.blobId)) throw new Error(`Integrity check failed for ${file.path}.`);
-    }
+    for (const file of selected) await downloadModelFile(job, manifest, file, stage);
     job.controller.signal.throwIfAborted();
-    writeFileSync(join(stage, "spark-model.json"), JSON.stringify({ repo: manifest.repo, revision: manifest.revision, format, runtime: runtimeId, files: selected.map(f => f.path) }));
-    mkdirSync(dirname(job.destination), { recursive: true });
+    writeFileSync(modelPathInside(modelHome(), join(stage, "spark-model.json")), JSON.stringify({ repo: manifest.repo, revision: manifest.revision, format, runtime: runtimeId, files: selected.map(f => f.path), ...(format === "gguf" ? { imageProjector: selectImageProjector(selected) } : {}) }));
+    mkdirSync(modelPathInside(modelHome(), dirname(job.destination)), { recursive: true });
     if (existsSync(job.destination)) throw new Error("This model version is already installed.");
+    modelPathInside(modelHome(), job.destination); modelPathInside(modelHome(), stage);
     renameSync(stage, job.destination); job.status = "completed";
   } catch (error) {
     job.status = job.controller.signal.aborted ? "cancelled" : "failed"; job.error = job.status === "cancelled" ? "Download cancelled." : (error as Error).message;
     // Remove only files owned by this download; no recursive delete of user folders.
-    for (const file of selected) { try { await unlink(resolveInside(file.path, stage)); } catch { /* absent */ } }
-  } finally { journal(job); }
+    for (const file of selected) { try { await unlink(modelPathInside(modelHome(), modelPathInside(stage, file.path))); } catch { /* absent or unsafe */ } }
+  } finally { try { journal(job); } catch { /* A changed library path must not trigger an unhandled rejection. */ } }
 }
 export async function startModelDownload(repo: string, revision: string, format: ModelFormat, file?: string, options: { runtime?: string; autoSetup?: boolean; acknowledgeRisk?: boolean } = {}) {
   if (!["gguf", "safetensors"].includes(format)) throw new Error("Unsupported model format.");
   const support = runtimeSupport(options.runtime || "llama");
   if (options.autoSetup && ((!support.automatic && !existsSync(llamaExecutable())) || !["llama", "unsloth"].includes(options.runtime || "llama"))) throw new Error(support.reason);
   if (options.autoSetup && format !== "gguf") throw new Error("Automatic native setup requires a GGUF model. Safetensors need a separately managed server.");
-  const manifest = await hubManifest(repo, revision), selected = selectModelFiles(manifest, format, file);
+  const manifest = await hubManifest(repo, revision), selected = preparedModelFiles(manifest, format, file);
   const variant = format === "gguf" ? basename(file!).replace(/-\d+-of-\d+(?=\.gguf$)/i, "").replace(/\.gguf$/i, "") : "safetensors";
   const destination = resolveInside(`${repo}/${manifest.revision.slice(0,12)}/${safeFile(variant)}`, modelHome());
   if (existsSync(destination)) throw new Error("This model version is already installed.");
@@ -214,10 +234,88 @@ export async function startModelDownload(repo: string, revision: string, format:
   void downloadFiles(job, manifest, selected, format, Boolean(options.autoSetup), options.runtime);
   const { controller: _controller, ...record } = job; return record;
 }
+
+async function imagePreparation(file: string, signal?: AbortSignal) {
+  const snapshot = managedModelSnapshot(file, modelHome());
+  if (!snapshot) throw new Error("Image preparation is available only for models downloaded through this library from a pinned Hugging Face revision.");
+  const manifest = await hubManifest(snapshot.metadata.repo, snapshot.metadata.revision, signal);
+  const weights = selectModelFiles(manifest, "gguf", snapshot.modelPath);
+  // Do not attach an unrelated repository's projector to a file absent from its snapshot.
+  for (const weight of weights) {
+    if (!snapshot.metadata.files.includes(weight.path)) throw new Error("The complete model is not included in its pinned snapshot.");
+    const path = modelPathInside(modelHome(), modelPathInside(snapshot.directory, modelRelativePath(weight.path)));
+    if (!statSync(path).isFile() || statSync(path).size !== weight.bytes) throw new Error("The downloaded model weights differ from their pinned snapshot. Restore the original model before preparing image support.");
+  }
+  const recorded = snapshotProjector(snapshot);
+  const projector = recorded ? manifest.files.find(candidate => candidate.path === recorded.path && candidate.bytes === recorded.bytes && candidate.sha256 === recorded.sha256 && candidate.blobId === recorded.blobId) : selectImageProjector(manifest.files, snapshot.modelPath);
+  if (!projector) throw new Error(recorded ? "The saved projector does not match the pinned model revision." : "This model revision does not provide an image projector. It remains available for text; use a vision model for image input.");
+  selectImageProjector([projector]);
+  const target = modelPathInside(modelHome(), modelPathInside(snapshot.directory, projector.path));
+  const present = existsSync(target);
+  if (present) await verifyModelFile(target, projector, signal);
+  const fit = assessModelFit({ hardware: await modelHardware(modelHome()), weightBytes: weights.reduce((sum, weight) => sum + weight.bytes, 0) + projector.bytes,
+    downloadBytes: present ? 0 : projector.bytes, contextTokens: harnessSettings().contextTokens, customRuntime: !!process.env.LLAMA_EXTRA_ARGS?.trim(), cpuOnly: process.env.LLAMA_NGL === "0" });
+  fit.imageComponent = { file: projector.path, bytes: projector.bytes };
+  fit.reasons.push("Only the missing image component is downloaded. The memory estimate includes the existing text model and projector, but image encoding can need additional memory.");
+  return { snapshot, manifest, projector, target, present, fit };
+}
+
+export async function checkModelImageSupport(file: string, signal?: AbortSignal): Promise<ModelFit> {
+  return (await imagePreparation(file, signal)).fit;
+}
+
+function unchangedSnapshot(file: string, snapshot: ModelSnapshot) {
+  const current = managedModelSnapshot(file, modelHome());
+  if (!current || current.directory !== snapshot.directory || current.raw !== snapshot.raw) throw new Error("The model snapshot changed during preparation. Its existing files were left unchanged; retry preparation.");
+  return current;
+}
+
+export async function prepareModelImageSupport(file: string, options: { acknowledgeRisk?: boolean } = {}) {
+  const preparation = await imagePreparation(file);
+  const { snapshot, manifest, projector, target, present, fit } = preparation;
+  unchangedSnapshot(file, snapshot);
+  if (fit.diskEnough === false || fit.status === "not-recommended" && !options.acknowledgeRisk) throw new ModelFitWarning(fit);
+  const job = newJob(manifest.repo, present ? 0 : projector.bytes, snapshot.directory);
+  job.kind = "image-support"; job.modelFile = file; job.phase = "model"; job.file = projector.path; journal(job);
+  void (async () => {
+    const stage = join(modelHome(), ".downloads", job.id);
+    let metadataTemp = "";
+    try {
+      modelPathInside(modelHome(), stage); mkdirSync(stage, { recursive: true });
+      if (!present) await downloadModelFile(job, manifest, projector, stage);
+      else await verifyModelFile(modelPathInside(modelHome(), target), projector, job.controller.signal);
+      job.controller.signal.throwIfAborted();
+      unchangedSnapshot(file, snapshot);
+      const publishTarget = modelPathInside(modelHome(), modelPathInside(snapshot.directory, projector.path));
+      if (!present) {
+        mkdirSync(dirname(publishTarget), { recursive: true });
+        modelPathInside(modelHome(), publishTarget);
+        // link is atomic and never replaces an existing file, including one created while downloading.
+        linkSync(modelPathInside(modelHome(), modelPathInside(stage, projector.path)), publishTarget);
+      } else if (target !== publishTarget) throw new Error("The image projector path changed during preparation.");
+      const metadata = { ...snapshot.metadata, files: [...new Set([...snapshot.metadata.files, projector.path])], imageProjector: projector };
+      metadataTemp = modelPathInside(modelHome(), join(snapshot.directory, `.spark-model-${job.id}.tmp`));
+      writeFileSync(metadataTemp, JSON.stringify(metadata), { flag: "wx" });
+      unchangedSnapshot(file, snapshot);
+      renameSync(metadataTemp, modelPathInside(modelHome(), snapshot.metadataPath));
+      job.status = "completed";
+    } catch (error) {
+      job.status = job.controller.signal.aborted ? "cancelled" : "failed";
+      job.error = job.status === "cancelled" ? "Image preparation cancelled. The text model was left unchanged." : (error as Error).message;
+    } finally {
+      // Only unique staging paths are removed. A valid projector published before a metadata
+      // error is retained, so the next explicit preparation can verify and reuse it.
+      try { unlinkSync(modelPathInside(modelHome(), modelPathInside(stage, projector.path))); } catch { /* absent */ }
+      if (metadataTemp) try { unlinkSync(modelPathInside(modelHome(), metadataTemp)); } catch { /* absent */ }
+      try { journal(job); } catch { /* In-memory failure remains available if the journal path changed. */ }
+    }
+  })();
+  const { controller: _controller, ...record } = job; return record;
+}
 export async function importModelFiles(files: string[], label: string, server?: string) {
   const destination = resolveInside(`imported/${randomUUID()}`, modelHome());
   const job = newJob(label, files.reduce((sum, file) => sum + statSync(file).size, 0), destination);
-  const stage = join(modelHome(), ".downloads", job.id); mkdirSync(stage, { recursive: true });
+  const stage = modelPathInside(modelHome(), join(modelHome(), ".downloads", job.id)); mkdirSync(stage, { recursive: true });
   void (async () => {
     try {
       for (const file of files) {
@@ -227,10 +325,10 @@ export async function importModelFiles(files: string[], label: string, server?: 
         finally { await handle.close(); }
         const after = statSync(file); if (before.size !== after.size || before.mtimeMs !== after.mtimeMs) throw new Error("The source model changed during import.");
       }
-      writeFileSync(join(stage, "spark-model.json"), JSON.stringify({ importedFrom: files, server }));
-      job.controller.signal.throwIfAborted(); mkdirSync(dirname(destination), { recursive: true }); renameSync(stage, destination); job.status = "completed";
-    } catch (error) { job.status = job.controller.signal.aborted ? "cancelled" : "failed"; job.error = (error as Error).message; for (const file of files) { try { await unlink(resolveInside(basename(file), stage)); } catch { /* absent */ } } }
-    finally { journal(job); }
+      writeFileSync(modelPathInside(modelHome(), join(stage, "spark-model.json")), JSON.stringify({ importedFrom: files, server }));
+      job.controller.signal.throwIfAborted(); mkdirSync(modelPathInside(modelHome(), dirname(destination)), { recursive: true }); renameSync(modelPathInside(modelHome(), stage), modelPathInside(modelHome(), destination)); job.status = "completed";
+    } catch (error) { job.status = job.controller.signal.aborted ? "cancelled" : "failed"; job.error = (error as Error).message; for (const file of files) { try { await unlink(modelPathInside(modelHome(), modelPathInside(stage, basename(file)))); } catch { /* absent or unsafe */ } } }
+    finally { try { journal(job); } catch { /* Keep in-memory failure when the journal path changed. */ } }
   })();
   const { controller: _controller, ...record } = job; return record;
 }
