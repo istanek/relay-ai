@@ -29,11 +29,13 @@ candidates, the MoE is the starting preference; the smaller model is the fallbac
 No memory fit or performance benchmark is implied by that preference. The UI
 distinguishes the configured context being checked from the advertised 256K limit.
 
-Only text weights are configured by this flow. Vision projectors, speculative/MTP
-launch options and dynamic context growth are not enabled, and a recent compatible
-llama.cpp build is still required. No image-input or full-context guarantee is
-copied from Hermes. Existing download warnings, disk blocking, explicit overrides
-and runtime setup behavior apply to the selected catalog model as usual.
+When the pinned repository provides an unambiguous matching image component,
+the GGUF download includes it. The download review names that component and
+includes its size in the total. A recent compatible llama.cpp build is still
+required; downloaded files alone do not prove that the running model accepts
+images. Speculative/MTP launch options and dynamic context growth are not enabled.
+Existing download warnings, disk blocking, explicit overrides and runtime setup
+behavior apply to the selected catalog model as usual.
 
 Only these two repositories are queried. Successful manifests are cached for five
 minutes, failures for 30 seconds, with overlapping manifest requests coalesced.
@@ -90,6 +92,29 @@ download mode clears the previous assessment and override. **Refresh check**
 refreshes hardware and metadata. A failed check offers retry. Server-side download
 validation repeats the size assessment and requires an explicit override for a
 negative result before creating a job or preparing a runtime.
+
+## Images with a local GGUF model
+
+The GGUF selector lists model weights, excluding image components, importance
+matrices and MTP helper files. For a matching image component, **Image component
+included** shows its filename, size and the total download including the weights.
+An ambiguous pairing blocks preparation rather than choosing an arbitrary file.
+**No image component selected** does not claim that a model supports images.
+
+Previously downloaded models from a pinned Hugging Face repository can offer
+**Prepare image support** in **Downloaded models**. This checks the existing
+model's source and downloads only the missing component. The same disk and
+memory checks apply; preparation reports progress and can be cancelled. Failed
+or cancelled preparation does not reload the model. Imported files and models
+without verified source metadata show their limitation instead of claiming an
+automatic pairing is available.
+
+**Image component ready** means the component is saved. Use the existing **Load**
+or **Reload** action to start the model with it; preparation never silently
+changes the running model. **Images enabled** appears only when the running
+server reports image support. These controls are unavailable while agent work
+or a local model change is in progress. No supported-image claim is inferred
+solely from the model name or the existence of a component file.
 
 ## Measurements and estimates
 
