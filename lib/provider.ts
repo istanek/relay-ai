@@ -10,13 +10,14 @@ import { hostedProtocol, isOllamaEndpoint, providerHeaders } from "./providerPro
 import { systemMessagesFirst } from "./messageOrder";
 import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
 import { isTaskBudgetError } from "./taskCoordinator";
+import { assertImageInputSupported, hasImageInput, ImageInputUnsupportedError, isImageInputRejection } from "./imageInput";
 
 export type EndpointType = "ollama" | "openai" | "anthropic";
 export type Endpoint = { id: string; label: string; baseUrl: string; type: EndpointType; apiKey: string; model?: string };
 export type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 export type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 export type Message = { role: "system" | "user" | "assistant" | "tool"; content?: string | ContentPart[] | null; tool_calls?: ToolCall[]; tool_call_id?: string; name?: string };
-export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: boolean; reasoningEffort?: "low"; temperature: number; maxTokens: number; contextTokens?: number; ollamaContext?: number; supportsThinking?: boolean; systemMessagesFirst?: boolean; agentIdentity?: string; agentMemory?: string; runtimeInstruction?: string; skipAuxiliaryReduction?: boolean };
+export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: boolean; reasoningEffort?: "low"; temperature: number; maxTokens: number; contextTokens?: number; ollamaContext?: number; supportsThinking?: boolean; supportsImages?: boolean; systemMessagesFirst?: boolean; agentIdentity?: string; agentMemory?: string; runtimeInstruction?: string; skipAuxiliaryReduction?: boolean };
 export const envKey = (id: string, suffix: string) => `LLM_${id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${suffix}`;
 
 export function readConfig() {
@@ -99,6 +100,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     }
     if (response.ok && response.body) return response;
     const text = await response.text().catch(() => "");
+    if (hasImageInput(messages) && isImageInputRejection(text)) throw new ImageInputUnsupportedError(cfg);
     // Some gateways hide llama.cpp metadata. Retry only its explicit template
     // rejection, before any stream or action starts; never retry generic 500s.
     if ([400, 422, 500].includes(response.status) && !cfg.systemMessagesFirst && !leadingSystemEndpoints.has(cfg.endpoint.baseUrl)
@@ -125,6 +127,7 @@ export type TurnResult = {
 
 export type StreamCallbacks = { onDelta: (text: string) => void; onThinking: (text: string) => void; onToolArguments?: (index: number, name: string, raw: string, force?: boolean) => void; signal?: AbortSignal; useTools?: boolean };
 export async function streamTurn(messages: Message[], cfg: TurnConfig, options: StreamCallbacks): Promise<TurnResult> {
+  assertImageInputSupported(messages, cfg);
   if (cfg.endpoint.type === "anthropic") return streamAnthropic(messages, cfg, options);
   if (cfg.ollamaContext) return streamOllama(messages, cfg, options);
   const response = await request(cfg, messages, true, options.signal, options.useTools ?? true);

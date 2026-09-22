@@ -1,7 +1,7 @@
 import type { Endpoint } from "./provider";
 import { providerHeaders, hostedProtocol } from "./providerProtocol";
 
-export type ModelContext = { limit: number; maxOutputTokens?: number; ollamaContext?: number; supportsThinking?: boolean; systemMessagesFirst?: boolean };
+export type ModelContext = { limit: number; maxOutputTokens?: number; ollamaContext?: number; supportsThinking?: boolean; supportsImages?: boolean; systemMessagesFirst?: boolean };
 const positive = (value: unknown): number | undefined => typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
 export async function modelContext(endpoint: Endpoint, model: string, requested: number, signal?: AbortSignal): Promise<ModelContext> {
   const headers = providerHeaders(endpoint);
@@ -19,18 +19,22 @@ export async function modelContext(endpoint: Endpoint, model: string, requested:
   }
   if (endpoint.type === "ollama") {
     const data = await read(`${root}/api/show`, { model });
+    const supportsImages = Array.isArray(data?.capabilities) && data.capabilities.every((value: unknown) => typeof value === "string")
+      ? data.capabilities.includes("vision") : undefined;
     const limits = Object.entries(data?.model_info ?? {}).filter(([key]) => key.endsWith(".context_length")).map(([, value]) => positive(value)).filter((value): value is number => Boolean(value));
     if (limits.length) {
       const limit = Math.min(requested, ...limits);
-      return { limit, ...(!data.remote_model && new URL(root).hostname !== "ollama.com" ? { ollamaContext: limit, supportsThinking: data.capabilities?.includes("thinking") === true } : {}) };
+      return { limit, supportsImages, ...(!data.remote_model && new URL(root).hostname !== "ollama.com" ? { ollamaContext: limit, supportsThinking: data.capabilities?.includes("thinking") === true } : {}) };
     }
     const running = await read(`${root}/api/ps`);
     const loaded = running?.models?.find((item: { name: string; model: string }) => item.name === model || item.model === model || item.name === `${model}:latest`);
-    return { limit: Math.min(requested, positive(loaded?.context_length) ?? requested) };
+    return { limit: Math.min(requested, positive(loaded?.context_length) ?? requested), supportsImages };
   }
   const [props, models] = await Promise.all([hostedProtocol(endpoint) ? null : read(`${root}/props`), read(`${endpoint.baseUrl}/models`)]);
   const entry = models?.data?.find((item: { id: string }) => item.id === model);
-  return { systemMessagesFirst: typeof props?.chat_template === "string" && Boolean(props.chat_template),
+  const supportsImages = typeof props?.modalities?.vision === "boolean"
+    && (!props.model_alias || props.model_alias === model) ? props.modalities.vision : undefined;
+  return { systemMessagesFirst: typeof props?.chat_template === "string" && Boolean(props.chat_template), supportsImages,
     limit: Math.min(requested, positive(props?.default_generation_settings?.n_ctx) ?? requested,
     positive(entry?.context_length) ?? positive(entry?.max_model_len) ?? positive(entry?.meta?.n_ctx_train) ?? requested) };
 }
