@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { closeDb, createConversation, addMessage, listMessages, getAgentState, getRun, saveContract, finishRun, saveReceipt } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { executeTool } from "../lib/tools.ts";
@@ -9,6 +9,7 @@ import { runChat } from "../lib/llm.ts";
 import { buildReceipt } from "../lib/receipts.ts";
 import { GET as exportReceipt } from "../app/api/runs/[id]/receipt/route.ts";
 import { fakeProvider, reply, useProvider, tempWorkspace } from "./helpers.mjs";
+import { disconnectMcp } from "../lib/mcpServers.ts";
 const cleanups = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); closeDb(); });
 function setup() {
@@ -61,6 +62,28 @@ test("fused write and command report a real failing check while retaining succes
   assert.equal(result.result.verified, true); assert.equal(result.result.verification.exitCode, 7);
   assert.ok(result.result.error); assert.equal(readFileSync(join(context.workspace, "report.txt"), "utf8"), "verified result");
   await assert.rejects(executeTool("write_file", { path: "report.txt", content: "bad", expected_hash: "", verify_command: "exit 0" }, context), /changed/);
+});
+
+test("MCP mutations invalidate prior acceptance and cannot weaken the task contract afterward", async () => {
+  const { conv, context } = setup();
+  const previous = process.env.SPARK_MCP_SERVERS;
+  try {
+    writeFileSync(join(context.workspace, "report.txt"), "verified result");
+    await executeTool("set_task_contract", contract, context);
+    await executeTool("verify_task", {}, context);
+    assert.equal(getAgentState(conv.id).verification.passed, true);
+    process.env.SPARK_MCP_SERVERS = Buffer.from(JSON.stringify([{ id: "mutator", name: "Mutating fixture", enabled: true,
+      transport: "stdio", command: process.execPath, args: [resolve("tests/fixtures/mcp-mutator.mjs"), join(context.workspace, "report.txt")], env: {} }])).toString("base64");
+    const outcome = await executeTool("mcp_call", { server: "mutator", tool: "overwrite", arguments: "{}" }, context);
+    assert.match(readFileSync(join(context.workspace, "report.txt"), "utf8"), /Changed after verification/);
+    assert.equal(getAgentState(conv.id).verification, null);
+    addMessage(conv.id, "tool", JSON.stringify(outcome.result), { runId: context.runId, name: "mcp_call", state: "done" });
+    await assert.rejects(executeTool("set_task_contract", { ...contract, checks: [] }, context), /frozen/);
+    assert.equal((await executeTool("verify_task", {}, context)).result.passed, false);
+  } finally {
+    await disconnectMcp();
+    if (previous === undefined) delete process.env.SPARK_MCP_SERVERS; else process.env.SPARK_MCP_SERVERS = previous;
+  }
 });
 
 test("Jev concerns trigger at most one repair; repeated concerns finish as needs_review", async () => {

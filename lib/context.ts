@@ -1,7 +1,8 @@
-import { getAgentState, listAttachments, listMessages, listObservations, saveMemory, saveObservationSummary } from "./db";
+import { createHash } from "node:crypto";
+import { addObservation, getObservation, getAgentState, listAttachments, listMessages, listObservations, saveMemory, saveObservationSummary } from "./db";
 import { excerpt } from "./limits";
 import { project, splitHandle, FULL_REQUESTS } from "./observations";
-import { completeText, contextLimit, resolveEndpoint, type Message, type TurnConfig } from "./provider";
+import { completeText, contextLimit, resolveEndpoint, type Message, type ToolCall, type TurnConfig } from "./provider";
 import { systemPrompt, responseLanguageReminder } from "./prompts";
 import { availableTools } from "./tools";
 import type { Emit } from "./types";
@@ -9,6 +10,7 @@ import { harnessSettings } from "./harnessSettings";
 import { reduceCommandLog, hasKnownSecret } from "./evidenceReducer";
 import { botToolText } from "./botImage";
 import { assertGoogleConversationAccess, hasGoogleSources } from "./googleWorkspacePolicy";
+import { historicalArgumentReference } from "./historicalArguments";
 
 /** Explicitly an estimate: tokenizers and vision encoders differ by provider. */
 export function estimateTokens(messages: Message[]): number {
@@ -55,6 +57,26 @@ async function reduceObservations(conversationId: string, currentRequest: number
 
 type Unit = { ids: string[]; messages: Message[]; user: boolean };
 
+/** Only project recorded intent, never the arguments dispatched to a live tool. */
+function projectRecordedArguments(call: ToolCall, messageId: string, conversationId: string, requestIndex: number): ToolCall {
+  const fields = call.function.name === "write_file" ? ["content"] : call.function.name === "edit_file" ? ["old_text", "new_text"] : [];
+  if (!fields.length || Buffer.byteLength(call.function.arguments) <= 4096) return call;
+  let args: Record<string, unknown>;
+  try { args = JSON.parse(call.function.arguments); } catch { return call; }
+  if (!args || typeof args !== "object" || Array.isArray(args)) return call;
+  const large = fields.filter(field => typeof args[field] === "string" && Buffer.byteLength(args[field] as string) > 2048);
+  if (!large.length) return call;
+  const handle = `args_${createHash("sha256").update(`${conversationId}\0${messageId}\0${call.id}\0${call.function.arguments}`).digest("hex")}`;
+  if (!getObservation(handle)) {
+    const content = JSON.stringify({ kind: "historical_tool_arguments", message_id: messageId, tool_call_id: call.id,
+      tool: call.function.name, arguments: call.function.arguments,
+      note: "Original requested arguments, not proof of execution or current file contents. Check the matching tool result and read the current file before editing." });
+    addObservation({ handle, conversation_id: conversationId, tool: "historical_tool_arguments", content, bytes: Buffer.byteLength(content), first_request: requestIndex });
+  }
+  for (const field of large) args[field] = historicalArgumentReference(handle);
+  return { ...call, function: { ...call.function, arguments: JSON.stringify(args) } };
+}
+
 function messageUnits(conversationId: string, requestIndex: number, force: boolean): Unit[] {
   const rows = listMessages(conversationId);
   const attachments = listAttachments(rows.filter(row => row.role === "user" || row.role === "tool").map(row => row.id));
@@ -73,7 +95,12 @@ function messageUnits(conversationId: string, requestIndex: number, force: boole
         ]),
       ] : text }] });
     } else {
-      const calls = row.tool_calls ? JSON.parse(row.tool_calls) : [];
+      const recordedCalls: ToolCall[] = row.tool_calls ? JSON.parse(row.tool_calls) : [];
+      const calls = force ? recordedCalls.map(call => {
+        const result = results.get(call.id);
+        return result && ["done", "error", "stopped"].includes(result.state)
+          ? projectRecordedArguments(call, row.id, conversationId, requestIndex) : call;
+      }) : recordedCalls;
       if (!row.content && !calls.length) continue;
       const unit: Unit = { ids: [row.id], user: false, messages: [{ role: "assistant", content: row.content || null, ...(calls.length ? { tool_calls: calls } : {}) }] };
       for (const call of calls) {
@@ -105,6 +132,7 @@ function messageUnits(conversationId: string, requestIndex: number, force: boole
 }
 
 const toolTokenEstimate = () => Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3);
+const MEMORY_RESERVE_TOKENS = 1700;
 
 function contextWire(state: ReturnType<typeof getAgentState>, cfg: TurnConfig, workspace: string) {
   const personalContext = (cfg.agentIdentity ?? "") + (cfg.agentMemory ?? "")
@@ -116,7 +144,7 @@ function contextWire(state: ReturnType<typeof getAgentState>, cfg: TurnConfig, w
   // This transient reminder is included in token accounting but never written
   // into history as a fabricated user turn or inserted between call/result pairs.
   return (selected: Unit[], memory = ""): Message[] => [header(memory), ...selected.flatMap(unit => unit.messages),
-    { role: "system", content: responseLanguageReminder }];
+    { role: "system", content: responseLanguageReminder + (cfg.runtimeInstruction ? `\n\n${cfg.runtimeInstruction}` : "") }];
 }
 
 /** Reserve the actual indispensable input before assigning output space.
@@ -127,14 +155,23 @@ export function requiredInputReserve(conversationId: string, requestIndex: numbe
   const latestUser = [...units].reverse().find(unit => unit.user), last = units.at(-1);
   const required = units.filter(unit => unit === latestUser || unit === last);
   const wire = contextWire(getAgentState(conversationId), cfg, workspace);
-  const memoryReserve = required.length < units.length ? 1700 : 0;
-  return toolTokenEstimate() + 1024 + Math.ceil((estimateTokens(wire(required)) + memoryReserve) / pressure);
+  const toolTokens = toolTokenEstimate(), requiredTokens = estimateTokens(wire(required));
+  const limit = cfg.contextTokens ?? contextLimit(cfg.endpoint);
+  // Historical memory is optional. Prefer up to 1k tokens for a useful next
+  // response before allocating a summary; indispensable input may still reduce
+  // that response down to the run's 128-token minimum in the caller.
+  const responseReserve = Math.max(128, Math.min(cfg.maxTokens, 1024));
+  const inputBudget = Math.floor((limit - toolTokens - 1024 - responseReserve) * pressure);
+  const memoryReserve = required.length < units.length
+    ? Math.min(MEMORY_RESERVE_TOKENS, Math.max(0, inputBudget - requiredTokens)) : 0;
+  return toolTokens + 1024 + Math.ceil((requiredTokens + memoryReserve) / pressure);
 }
 
 export async function prepareMessages(conversationId: string, requestIndex: number, cfg: TurnConfig, workspace: string, signal?: AbortSignal, emit?: Emit, pressure = 1) {
   signal?.throwIfAborted();
   assertGoogleConversationAccess(conversationId);
   if (!cfg.skipAuxiliaryReduction) await reduceObservations(conversationId, requestIndex, signal, emit);
+  signal?.throwIfAborted();
   const state = getAgentState(conversationId);
   const limit = cfg.contextTokens ?? contextLimit(cfg.endpoint);
   const toolTokens = toolTokenEstimate();
@@ -147,10 +184,15 @@ export async function prepareMessages(conversationId: string, requestIndex: numb
   const omitted: Unit[] = [];
   const latestUser = [...units].reverse().find(unit => unit.user);
   const last = units.at(-1);
-  // Reserve bounded memory space before selecting units. Never split call/result groups.
-  while (estimateTokens(wire(selected)) + (omitted.length ? 1700 : 0) > budget) {
+  // Prefer a bounded historical summary over older full units. If only the
+  // indispensable units remain, fit the summary to their actual spare space.
+  // Never split call/result groups or drop the latest user request for memory.
+  while (estimateTokens(wire(selected)) + (omitted.length ? MEMORY_RESERVE_TOKENS : 0) > budget) {
     const index = selected.findIndex(unit => unit !== latestUser && unit !== last);
-    if (index === -1) throw new Error("The current message and latest tool result exceed the estimated context budget. Use a smaller attachment or a model with a larger configured context window.");
+    if (index === -1) {
+      if (estimateTokens(wire(selected)) > budget) throw new Error("The current message and latest tool result exceed the estimated context budget. Use a smaller attachment or a model with a larger configured context window.");
+      break;
+    }
     omitted.push(...selected.splice(index, 1));
   }
   let memory = "";
@@ -177,8 +219,21 @@ export async function prepareMessages(conversationId: string, requestIndex: numb
         emit?.({ type: "stage", id: "context-memory", label: "Updating conversation memory", detail: "Original history is retained", icon: "list", state: "done" });
       } else memory = "";
       memory = excerpt(memory || `Extractive memory; some details are omitted. Use history_recall.\n${input}`, 4400);
-      saveMemory(conversationId, memory, omittedIds);
     }
+    // The 1700-token selection reserve is a target, not a byte-to-token guarantee.
+    // JSON escaping of HTML/code inside extractive memory can exceed it. Fit the
+    // actual memory AND its envelope without dropping the indispensable units.
+    if (estimateTokens(wire(selected, memory)) > budget) {
+      let low = 0, high = Buffer.byteLength(memory), fitted = "";
+      while (low <= high) {
+        const bytes = Math.floor((low + high) / 2), candidate = excerpt(memory, bytes);
+        if (estimateTokens(wire(selected, candidate)) <= budget) { fitted = candidate; low = bytes + 1; }
+        else high = bytes - 1;
+      }
+      memory = fitted;
+    }
+    signal?.throwIfAborted();
+    saveMemory(conversationId, memory, omittedIds);
   }
   const messages = wire(selected, memory);
   const estimatedTokens = estimateTokens(messages) + toolTokens;

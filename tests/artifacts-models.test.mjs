@@ -41,8 +41,13 @@ test("image generation uses the selected Images API and persists binary artifact
   assert.ok(availableTools().some(t => t.function.name === "generate_image"));
   const conv = createConversation("Image"), entry = beginRun(conv.id, root, "test", "test-model");
   cleanups.push(() => { finishRun(entry.run.id,"completed"); entry.dispose(); });
-  const output = await executeTool("generate_image", { prompt: "A sunset" }, { conversationId: conv.id, workspace: root, runId: entry.run.id });
+  const events = [];
+  const output = await executeTool("generate_image", { prompt: "A sunset" }, { conversationId: conv.id, workspace: root, runId: entry.run.id, emit: event => events.push(event) });
   assert.ok(readFileSync(join(root,output.result.path)).equals(png)); assert.ok(!JSON.stringify(output).includes(png.toString("base64")));
+  const preview = events.find(event => event.type === "code_preview")?.preview;
+  assert.equal(preview?.path, output.result.path); assert.equal(preview?.phase, "saved");
+  assert.equal(preview?.runId, entry.run.id); assert.equal(preview?.sha256, output.result.sha256);
+  assert.equal(preview?.content, "", "Binary pixels never enter a text code preview");
   addMessage(conv.id,"tool",JSON.stringify(output.result),{runId:entry.run.id,name:"generate_image"});
   assert.equal(buildReceipt(entry.run.id).changes[0].operation,"generate_image");
   const response = await imageGet(new Request(`http://localhost/api/artifacts?file=${encodeURIComponent(output.result.path)}&runId=${entry.run.id}`));

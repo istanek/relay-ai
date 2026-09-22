@@ -1,0 +1,79 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { apiPolicy, checkHttpRequest, httpSession, localOrigin, SESSION_HEADER } from "../lib/httpPerimeter.ts";
+
+const session = { origin: "http://127.0.0.1:3219", token: "a".repeat(64) };
+function request(path = "/api/conversations", method = "GET", headers = {}) {
+  return new Request(session.origin + path, { method, headers: { host: "127.0.0.1:3219", [SESSION_HEADER]: session.token, ...(method === "POST" || method === "PATCH" ? { "content-type": "application/json" } : {}), ...headers } });
+}
+const check = (value, options = {}) => checkHttpRequest(value, { session, development: false, ...options })?.status ?? 200;
+
+test("session protects every read, mutation, page and static resource", () => {
+  for (const [path, method] of [["/", "GET"], ["/_next/static/app.js", "GET"], ["/api/conversations", "GET"], ["/api/chat", "POST"], ["/api/runs/a/stop", "POST"], ["/api/tool-approvals", "POST"], ["/api/tasks", "POST"], ["/api/bots/transfer", "POST"], ["/api/obsidian", "POST"], ["/api/conversations/a", "DELETE"], ["/api/artifacts?file=hello.png", "GET"]]) {
+    assert.equal(check(request(path, method)), 200, path);
+    assert.equal(check(request(path, method, { [SESSION_HEADER]: "" })), 401, path);
+    assert.equal(check(request(path, method, { [SESSION_HEADER]: "b".repeat(64) })), 401, path);
+  }
+  assert.equal(check(request("/?token=" + session.token, "GET", { [SESSION_HEADER]: "" })), 401);
+});
+
+test("valid token never overrides Host/Origin and cross-site rejection", () => {
+  for (const headers of [{ host: "evil.test:3219" }, { host: "127.0.0.1:3220" }, { origin: "https://evil.test" }, { origin: "null" }, { "sec-fetch-site": "cross-site" }, { forwarded: "host=evil.test" }]) assert.equal(check(request("/api/chat", "POST", headers)), 403);
+  assert.equal(check(request("/api/chat", "POST", { origin: session.origin })), 200);
+  assert.equal(check(request("/api/chat", "POST", { "content-type": "text/plain" })), 415);
+  assert.equal(check(request("/api/upload", "POST", { "content-type": "multipart/form-data; boundary=test" })), 200);
+  assert.equal(check(request("/api/upload", "POST")), 415);
+  assert.equal(check(request("/api/runs/a/stop", "POST", { "content-length": "42" })), 415);
+  assert.equal(check(request("/api/local-models", "DELETE", { "content-length": "42" })), 415);
+  assert.equal(check(request("/api/models", "DELETE")), 405);
+  assert.equal(check(request("/api/future-unreviewed", "POST")), 404);
+  assert.equal(check(request("/oauth2callback?state=not-an-exception", "GET", { [SESSION_HEADER]: "" })), 401);
+});
+
+test("production fails closed; dev remains local with exact Origin on writes", () => {
+  assert.equal(check(request(), { session: null }), 503);
+  const dev = { session: null, development: true };
+  assert.equal(check(request(), dev), 200);
+  assert.equal(check(request("/api/chat", "POST"), dev), 403);
+  assert.equal(check(request("/api/chat", "POST", { origin: session.origin }), dev), 200);
+  assert.equal(check(new Request("http://remote.test/api/models", { headers: { host: "remote.test" } }), dev), 403);
+  assert.throws(() => localOrigin("http://127.0.0.1:3219/path"));
+  assert.throws(() => localOrigin("https://remote.test"));
+});
+
+test("explicit standalone session requires both origin and a strong token", () => {
+  const token = process.env.SPARK_HTTP_TOKEN, origin = process.env.SPARK_HTTP_ORIGIN;
+  try {
+    delete process.env.SPARK_HTTP_TOKEN; delete process.env.SPARK_HTTP_ORIGIN;
+    assert.equal(httpSession(), null);
+    process.env.SPARK_HTTP_TOKEN = "weak"; process.env.SPARK_HTTP_ORIGIN = session.origin;
+    assert.equal(httpSession(), null);
+    process.env.SPARK_HTTP_TOKEN = session.token;
+    assert.deepEqual(httpSession(), session);
+    process.env.SPARK_HTTP_ORIGIN = "http://untrusted.test";
+    assert.equal(httpSession(), null);
+  } finally {
+    if (token === undefined) delete process.env.SPARK_HTTP_TOKEN; else process.env.SPARK_HTTP_TOKEN = token;
+    if (origin === undefined) delete process.env.SPARK_HTTP_ORIGIN; else process.env.SPARK_HTTP_ORIGIN = origin;
+  }
+});
+
+test("new API handlers cannot silently bypass the central method/body inventory", () => {
+  const root = fileURLToPath(new URL("../app/api/", import.meta.url));
+  const visit = folder => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const path = join(folder, entry.name);
+      if (entry.isDirectory()) visit(path);
+      else if (entry.name === "route.ts") {
+        const url = "/api/" + relative(root, folder).replaceAll("\\", "/").replaceAll(/\[[^\]]+\]/g, "test_id");
+        const policy = apiPolicy(url);
+        assert.ok(policy, `Declare perimeter policy for ${url}`);
+        for (const match of readFileSync(path, "utf8").matchAll(/export\s+(?:async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE|HEAD)\b/g)) assert.ok(policy.methods.includes(match[1]), `Declare ${match[1]} policy for ${url}`);
+      }
+    }
+  };
+  visit(root);
+});

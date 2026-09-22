@@ -4,6 +4,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
+import { createDesktopHttpSession, trustedAppSession, protectAppNavigation, SESSION_HEADER } from "./http-session.js";
+import { installHtmlVerifier } from "./html-verifier.js";
 
 /**
  * The window, and the server under it.
@@ -27,10 +29,17 @@ if (process.env.SPARK_CHAT_PROFILE) app.setPath("userData", process.env.SPARK_CH
 
 /** In development the Next dev server is already running; just point at it. */
 const devUrl = process.env.SPARK_CHAT_DEV_URL;
+let mainWindow = null;
 if (!app.requestSingleInstanceLock()) app.exit(0);
 app.on("second-instance", () => {
-  const window = BrowserWindow.getAllWindows().find(view => view.isVisible());
-  if (window) { if (window.isMinimized()) window.restore(); window.focus(); }
+  // Auxiliary render/verification windows are deliberately hidden. Restore only
+  // our app window, including when a launcher left that window hidden.
+  const window = mainWindow;
+  if (window && !window.isDestroyed()) {
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+  }
 });
 
 /** Main-process-only vault; never expose decrypt or OAuth tokens through IPC. */
@@ -95,7 +104,7 @@ async function waitForServer(url, timeoutMs = 30000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(2000) });
+      const response = await fetch(url, { signal: AbortSignal.timeout(2000), headers: globalThis.__sparkChatHttpSession ? { [SESSION_HEADER]: globalThis.__sparkChatHttpSession.token } : {} });
       if (response.ok || response.status === 404) return true;
     } catch {
       // Not up yet.
@@ -178,7 +187,11 @@ function installFolderPicker() {
 }
 
 async function startServer() {
-  if (devUrl) return devUrl;
+  if (devUrl) {
+    const target = new URL(devUrl);
+    if (target.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(target.hostname) || target.username || target.password) throw new Error("Desktop development requires a loopback HTTP server.");
+    return target.origin;
+  }
 
   const port = await freePort();
 
@@ -186,6 +199,7 @@ async function startServer() {
   // directory, and reads the port out of the environment.
   process.env.PORT = String(port);
   process.env.HOSTNAME = "127.0.0.1";
+  createDesktopHttpSession(`http://127.0.0.1:${port}`);
   process.chdir(standalone);
 
   await import(pathToFileURL(join(standalone, "server.js")).href);
@@ -200,6 +214,8 @@ async function startServer() {
 }
 
 function createWindow(url) {
+  const http = globalThis.__sparkChatHttpSession;
+  const trusted = http ? trustedAppSession(http) : null;
   const window = new BrowserWindow({
     width: 1180,
     height: 820,
@@ -214,27 +230,28 @@ function createWindow(url) {
       // Electron, so it gets nothing from Electron.
       nodeIntegration: false,
       contextIsolation: true,
+      sandbox: true,
+      ...(trusted ? { session: trusted.session } : {}),
     },
   });
+  mainWindow = window;
+  window.once("closed", () => { if (mainWindow === window) mainWindow = null; });
 
   // No menu bar: this is an app window, not a browser.
   Menu.setApplicationMenu(null);
 
+  trusted?.register(window.webContents);
+  protectAppNavigation(window.webContents, new URL(url).origin, target => shell.openExternal(target));
   window.once("ready-to-show", () => window.show());
   void window.loadURL(url);
-
-  // Anything aiming at another site opens in the real browser rather than
-  // turning this window into one.
-  window.webContents.setWindowOpenHandler(({ url: target }) => {
-    void shell.openExternal(target);
-    return { action: "deny" };
-  });
 
   return window;
 }
 
 function showFailure(error) {
   const window = new BrowserWindow({ width: 640, height: 320, title: "RTX SPARK AI" });
+  mainWindow = window;
+  window.once("closed", () => { if (mainWindow === window) mainWindow = null; });
   Menu.setApplicationMenu(null);
   const message = String(error?.message ?? error).replace(/[<>&]/g, "");
   void window.loadURL(
@@ -260,6 +277,7 @@ app.whenReady().then(async () => {
 
   // Installed before the server starts, so the very first tool call can use them.
   installPageRenderer();
+  installHtmlVerifier();
   installFolderPicker();
   installGoogleWorkspaceBridge();
 

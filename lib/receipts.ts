@@ -2,6 +2,8 @@ import { getAgentState, getJudgment, getRun, listMessages } from "./db";
 import { splitHandle } from "./observations";
 import { classifyFailure } from "./failures";
 import type { RunReceipt } from "./types";
+import { taskContext } from "./taskCoordinator";
+import { operationsForRun } from "./toolOperations";
 
 export function buildReceipt(runId: string): RunReceipt {
   const run = getRun(runId);
@@ -10,7 +12,8 @@ export function buildReceipt(runId: string): RunReceipt {
   const state = getAgentState(run.conversation_id);
   const receipt: RunReceipt = { status: run.status, objective: state.contract?.objective ?? "", userRequest: messages.find(row => row.role === "user")?.content ?? "",
     workspace: run.workspace, ...(run.error ? { error: run.error } : {}), changes: [], commands: [], sources: [], failures: [], contract: state.contract,
-    verification: state.verification, semanticReview: getJudgment(runId) ? JSON.parse(getJudgment(runId)!.response) : null, stats: run.stats ? JSON.parse(run.stats) : null };
+    verification: state.verification, semanticReview: getJudgment(runId) ? JSON.parse(getJudgment(runId)!.response) : null, stats: run.stats ? JSON.parse(run.stats) : null,
+    task: taskContext(runId), operations: operationsForRun(runId) };
   for (const message of messages) {
     if (message.role !== "tool") continue;
     let result;

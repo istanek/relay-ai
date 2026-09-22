@@ -7,7 +7,7 @@ export function harnessSettings(): HarnessSettings {
   let saved: Partial<HarnessSettings> = {};
   try { saved = JSON.parse(getSetting("harness.settings") || "{}"); } catch { /* Use configured defaults. */ }
   return {
-    maxRounds: boundedNumber(saved.maxRounds ?? process.env.LLM_MAX_ROUNDS, 20, 1, 100),
+    maxRounds: boundedNumber(saved.maxRounds ?? process.env.LLM_MAX_ROUNDS, 0, 0, 100),
     maxRunSeconds: boundedNumber(saved.maxRunSeconds ?? process.env.AGENT_MAX_RUN_SECONDS, 900, 10, 7200),
     contextTokens: boundedNumber(saved.contextTokens ?? process.env.LLM_CONTEXT_TOKENS, 32768, 4096, 1000000),
     maxOutputTokens: boundedNumber(saved.maxOutputTokens ?? process.env.LLM_MAX_TOKENS, RECOMMENDED_OUTPUT_TOKENS, 128, 65536),

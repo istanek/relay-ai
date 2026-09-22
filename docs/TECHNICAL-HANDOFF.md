@@ -1,11 +1,429 @@
-# Technical handoff: RTX SPARK AI
+# Technical handoff: RTX Spark AI 1.0.4
 
-Updated 2026-09-21. Start here when continuing development on another computer.
-This is the portable engineering context, not a transcript or a user profile.
-Update it when behavior, release status or important limitations change.
+Updated 2026-09-22. Start here when continuing on another computer or assigning
+the repository to another coding agent. Private profiles, credentials, model
+weights and test conversations are not dependencies of a clean source checkout.
+The current guide below supersedes the historical archive at the end.
+
+## Current release status
+
+The user has authorized publishing all combined fixes: push to GitLab, merge
+into `main`, build Windows installers and release **1.0.4**. This supersedes the
+earlier local-launcher-only instruction. Dated validation documents record the
+scope of their original tests; their earlier no-publication wording is historical.
+
+- `package.json` and `package-lock.json` now specify **1.0.4**.
+- Final combined regression suite: **511/511 passed on native Windows x64**.
+- TypeScript and the isolated `.next-contextfix` production build/bundle passed.
+  That local build is `jlA-N5-zcqz5S4A9DDY7q`; the release build is separate.
+- Source/version commit **`e4b90a1`** passed the private-data/source audit across
+  378 indexed files. The fresh `.next-release` build/bundle passed with build ID
+  **`Bw4sCuOL3rVrlhGV3Cv-i`**. x64 staging audit passed for 17,438 files;
+  this is staging evidence, not completed installer/publication validation.
+- The actual `Start-Local-Fix.cmd` chain passed, including visible startup and
+  recovery of the same hidden main window on a second launch.
+- **Release publication is still pending confirmation.** Both-architecture
+  packaging is in progress. Do not infer completed merge, tag, uploaded assets
+  or installer validation from the document's title. Record the final source
+  SHA and verified asset/checksum results in [release notes](RELEASE-1.0.4.md).
+- The last confirmed published baseline is
+  [v1.0.3](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.0.3).
+  Do not reuse the earlier rc.1 installers or hashes for 1.0.4.
+
+Repository: [istanek/sparkai](https://gitlab-master.nvidia.com/istanek/sparkai).
+Development is combined on `fix/mia-vision-preflight`, including the earlier
+`fix/handoff-continuation` branch. Local worktree folder names are not required
+on the destination. Useful checkpoints:
+
+| Checkpoint | Meaning |
+| --- | --- |
+| `319e182` | Previously published 1.0.3 baseline and publication documentation. |
+| `7799aa3`, `8f7b94c` | Task oversight, HTTP/execution hardening and the earlier 1.0.4-rc.1 candidate. |
+| `d59091f`, `e003e67`, `75f53d6` | Image capability checks, handoff preflight and corrected image captions. |
+| `e5f82fa`, `ef08154`, `0580cce`, `43540fe` | Verified projector preparation, settings integration and actual Qwen vision validation. |
+| `62fa25a`, merged by `0a4048a` | Gmail coverage/time windows, bounded work and collapsed activity. |
+| `5929471` | Windows launcher visibility and second-instance recovery. |
+| `e4b90a1` | Version 1.0.4, Mia's optional-memory fix and persistent focus on the explicitly handed-off image. |
+
+On arrival run `git status --short --branch`, `git log -12 --oneline` and
+`git tag --list 'v1.0.4*'`. Check the actual package version and release record.
+Pulling source does not update an installed desktop executable or stale build.
+
+## Combined behavior to preserve
+
+### Persistent tasks, handoffs and recovery
+
+The candidate adds persistent tasks above individual runs. Explicit **Continue**
+creates another attempt under the same task, approved owner and shared request
+allowance. A new ordinary request starts a new task. A delegated worker shares
+its parent's allowance but cannot complete the parent merely by returning.
+
+The default shared allowance is 80 model requests, including counted transport
+retries, consultations and auxiliary inference. Unknown token usage stays
+unknown. This is request accounting, not currency accounting or a guarantee
+about provider-internal search cost. **Tool rounds per attempt = Auto (0)**
+derives up to 40 action rounds from remaining task capacity; positive saved
+limits remain explicit limits. The last shared request is reserved for a useful
+closing answer. Continue never resets that allowance.
+
+Approved handoffs carry objective, artifacts, evidence, state, obstacles and a
+next step. A narrow guard repairs a repeated request for already granted transfer
+approval once. Approvals bind the actual attempt, bot, destination and relevant
+configuration/file state; a stale hash or changed target invalidates them.
+Restart does not automatically replay a previously approved external action.
+
+Criteria become immutable after action starts. Verification is bound to current
+files and criteria, and later file changes invalidate it. Supported created
+artifacts receive independent checks even when the model omitted a contract.
+Parsing, existence or a successful page load do not prove all requested behavior.
+Repeated inspection without new evidence receives a bounded correction and can
+end as `needs_review`, preserving the unfinished task.
+
+Read [implementation and omissions](ORCHESTRATOR-IMPLEMENTATION-2026-09-22.md),
+[architecture decisions](ARCHITECTURE-REVIEW-DECISIONS.md) and
+[live candidate evidence](LIVE-VALIDATION-2026-09-22.md). The broader
+[orchestrator proposal](SPARK-ORCHESTRATOR-PROPOSAL.md) includes future ideas;
+do not treat the entire proposal as implemented functionality.
+
+### Google Workspace, Gmail and activity
+
+**Settings > Accounts and MCP** combines one native Desktop OAuth Google account
+with existing MCP servers. Credentials use the desktop's OS-encrypted storage.
+Services and per-bot Gmail/Drive/Calendar read grants are separate: sign-in does
+not grant access automatically. Account refresh preserves unsaved grant edits.
+
+Gmail search and thread reads now have a `gmail_read_messages` batch companion
+for 1–10 selected messages, at most 3,000 characters each. Context projection
+preserves message/thread IDs, source links, categories, cursor state and coverage.
+Exact windows accept RFC3339 `time_min`/`time_max` with a time zone and are
+converted to Gmail whole-second boundaries in code. Conflicting date operators
+and fractional-second boundaries are rejected instead of silently shifting time.
+
+Progress tracking compares actual source identities/content. A changed query or
+archive handle alone does not make repeated mail new evidence. New bodies, later
+pages and changed content remain progress. One collapsed **Run activity** per
+user turn retains reasoning and intermediate updates; final responses, handoff
+cards and historical artifacts remain accessible with their original bot identity.
+
+Account provenance follows history, handoffs and recall; workers receive the
+intersection of applicable grants. Google-derived content bypasses auxiliary
+Jev/reducers and automatic personal learning, with metadata-only journals. The
+selected chat provider still receives retrieved content: selecting a cloud model
+does not become local inference through this integration. Sending, draft creation,
+Google writes, attachment downloads and Drive PDF/DOCX/Sheets/Slides content
+reading remain outside scope.
+
+See [Google setup](GOOGLE-WORKSPACE.md) and
+[the newer Gmail/activity behavior](MAIL-AND-ACTIVITY-FIX-2026-09-22.md). The
+setup document's original tool list predates the batch message reader.
+
+### Qwen and local image components
+
+The first image transfer failed because the active llama.cpp server had no
+matching projector loaded and reported vision disabled. A model-family name
+does not establish the capabilities of the running server.
+
+New managed GGUF downloads include an unambiguous matching projector from the
+same pinned Hugging Face revision. Existing managed snapshots expose **Prepare
+image support**, downloading only a missing component. Selection validates
+revision, model family, paths, size and checksum. Ambiguous pairing, corrupted
+components and unsafe metadata fail clearly. Imported weights without verified
+source metadata require explicit manual configuration.
+
+Preparation does not reload the model. **Image component ready** means a verified
+file is saved; **Load/Reload** starts it with `--mmproj`; **Images enabled** requires
+live server confirmation. Preparation is unavailable during agent work/model
+transitions. The initial download needs internet; subsequent supported image
+inference is local. A text-only architecture cannot gain vision from a projector.
+
+Image-bearing requests reject explicit unsupported capability before dispatch.
+Handoffs check it before approval and again before transfer; images are retained
+instead of silently dropped or routed to another provider. Unknown metadata
+remains unknown. Image captions now sit below the preview and wrap within its
+width rather than inheriting the narrow run-step icon column.
+
+For an existing supported Qwen: **Settings > Local models > Prepare image
+support > Reload**, then confirm **Images enabled**. See
+[compatibility and actual validation](MODEL-COMPATIBILITY.md).
+
+### Mia's later context failure
+
+The later report had a different cause: Mia read the intended picture, then
+opened four unrelated workspace renders in a single tool group. Preparation of
+the next request failed locally because historical memory always demanded 1,700
+tokens even when current input could fit without that optional summary.
+
+Historical memory now yields to mandatory input and up to 1,024 useful response
+tokens, respecting smaller configured ceilings. Complete call/result groups,
+current user input and image pixels remain intact. Memory can shrink to zero;
+truly oversized mandatory input still fails accurately. The generic image-token
+estimate was not lowered to conceal the problem.
+
+Completed handoffs preserve explicitly named image references separately from
+other artifacts. A small instruction is reconstructed for each request from the
+current attempt or explicit Continue chain, surviving context compaction. It
+directs the model to the supplied reference and implementation rather than an
+unrelated render survey. Legacy packets and explicit multi-image comparisons
+remain supported. Reference focus does not cross a new task, workspace or
+delegated child, and does not grant permission or guarantee model compliance.
+
+Original saved history is unchanged. The four extra images remain historical
+evidence in the failed run. **Continue task** uses the existing ownership,
+criteria and remaining allowance on the new build. Completion of the exact
+reported website task has not been established. See
+[Mia's root cause, replay and limits](MIA-CONTEXT-FIX-2026-09-22.md).
+
+### Desktop and execution boundaries
+
+The local launcher previously started Electron with a hidden native window.
+The requested GUI now opens visibly; a second launch restores and focuses its
+main window, including a hidden or minimized one. Hidden verification windows
+are excluded. Testing used the actual `.cmd` chain, not only direct Electron.
+See [launcher validation](LOCAL-LAUNCHER-FIX-2026-09-22.md).
+
+Production pages/APIs require the desktop session and exact loopback Host/Origin.
+`next dev` has explicit local browser behavior; an unauthenticated production
+browser is intentionally not equivalent to the desktop client. UI tests must use
+session helpers instead of disabling authentication. See [HTTP perimeter](HTTP-PERIMETER.md).
+
+Windows commands use Job Objects to end ordinary descendants at completion,
+Stop, timeout or owner loss. Missing termination proof preserves uncertainty and
+the operation's workspace lock. This is process lifetime management, not an OS
+sandbox. Do not clear uncertain operations to unblock work or infer termination
+from one vanished PID. See [command lifetime](COMMAND-LIFETIME.md).
+
+## Continue on another computer
+
+### Clone, dependencies and development
+
+1. Clone the existing GitLab repository outside the installed app, fetch its
+   published branch/tag, inspect status and release notes, then use a dedicated
+   follow-up branch. Preserve destination changes rather than resetting blindly.
+2. Install architecture-matching Node.js **22.13+** and npm; Node 24 LTS was used
+   here. Install Git. Run `npm ci`; do not copy `node_modules`, Electron binaries
+   or `.next*` output between machines/architectures. The lockfile is authoritative.
+3. Read this guide, README, [testing](TESTING.md) and [releasing](RELEASING.md).
+   Ignored local `AGENTS.md`/`HANDOFF.md` files are not portable prerequisites;
+   honor actual destination project instructions.
+4. Run isolated mock checks first. Configure accounts/models on the destination
+   before optional live tests. A copied model name does not install its weights.
+
+From the repository root in PowerShell:
+
+```powershell
+npm ci
+npm test
+npm run typecheck
+npm run dev -- --port 3210
+```
+
+Use 3210 or an available loopback port; 3000 belonged to another application on
+the original host. Browser development lacks the desktop credential bridge used
+for Google setup. For a normal source desktop build use `npm run build`, then
+`npx electron .`.
+
+The current local-fix launcher expects a separate output directory:
+
+```powershell
+$env:SPARK_BUILD_DIR = '.next-contextfix'
+npm run build
+Remove-Item Env:SPARK_BUILD_DIR
+node scripts/start-local-fix.mjs --check
+.\Start-Local-Fix.cmd
+```
+
+Paths are relative to the checkout. `--check` establishes that the build and
+Electron files exist; actual visibility is a separate native check. Older notes
+describe the superseded `.next-mailfix` directory. Do not rebuild output serving
+a running app. Close installed Spark before the local launcher, or the existing
+single-instance lock can focus the older app. Source/local launches reuse the
+Spark user profile unless `SPARK_CHAT_PROFILE` selects a different one.
+
+For tests use a new private temporary `SPARK_CHAT_PROFILE`, preferably through
+the checked-in scripts, and remove environment overrides afterward. Never stop
+the user's model or another app for test cleanup. UI scripts optionally accept
+`SPARK_PLAYWRIGHT_MODULE` pointing to the destination's own Playwright `index.mjs`.
+
+### Accounts, model files and settings
+
+Installers include the app runtime; Node.js is unnecessary just to run the
+packaged app. Choose x64 for Intel/AMD Windows, ARM64 for Windows on ARM; x64 is
+not 32-bit x86. Personal history, credentials, external skills and model weights
+are not distributed with the application.
+
+Re-enter provider credentials in Settings. Google requires the desired APIs
+enabled, a Desktop OAuth client, browser consent, selected services and saved
+per-bot access. OS-encrypted tokens are tied to their original user/machine
+environment; a copied credential file is not a portable login. Reconnect on the
+destination rather than committing credentials or assuming decryption will work.
+
+**Bots & tasks transfer** carries configuration, icons and teammate mappings,
+not chats, memory, credentials, weights, workspace files or skills. Imported
+tasks start paused and need valid model/folder/account mappings. Re-save
+account-dependent schedules after reconnecting. Schedules require the app and
+computer awake; there is no OS wake service or always-on cloud worker.
+
+Local vision needs a compatible native runtime and managed model/projector pair,
+or an explicitly configured compatible server. CUDA requires a suitable NVIDIA
+environment. Recheck memory, offloading, backend and context on the destination.
+The verified 27B Qwen weights are approximately 16.46 GB; its F16 projector is
+927,607,488 bytes. File sizes are not RAM/VRAM requirements or speed guarantees.
+Copying only a GGUF does not preserve its managed snapshot provenance. Unknown
+hardware estimates remain unknown, and a smaller model may be appropriate.
+
+## Verified behavior and open work
+
+| Evidence | Established result | Limit |
+| --- | --- | --- |
+| Final source regressions | 511/511 PASS on native Windows x64; TypeScript and local production build passed. | Package validation/publication still pending. |
+| Local projector preparation | Exact pinned 927,607,488-byte F16 component verified; repeating preparation transferred zero bytes; weights reused. | One specific model/runtime pairing. |
+| Actual local vision | Qwen3.8-27B-UD-Q4_K_M with llama.cpp `b11065-ce8caa6e6` reported vision and identified a red circle and white digit 7. | Simple synthetic image, not broad comprehension or a website task. |
+| Reported Mia state replay | Original failure reproduced from a read-only copy; corrected 32,768-token preparation had 1,019 output tokens and the intended reference. | Preparation succeeds; exact website completion unverified. |
+| Four-image provider diagnostic | Local provider accepted input and reported 9,915 input tokens. | It returned tool markup as prose; no tool ran and visual-analysis success was not established. |
+| Actual latest local launcher | `.next-contextfix` starts a visible native window; second launch restores the same hidden window. | Source/local build, not final installer payload. |
+| Genuine Gmail task | Correct 11/11 messages plus four bodies, 31 seconds, three model requests/two tools, no search loop. | Final prose omitted source URLs, failing its strict citation assertion. An earlier live run included a source. |
+| Genuine Gmail paging | Production tool returned 5 + 5 + 1 messages with actual cursors and 11 unique matching IDs. | Direct tool paging; not proof the model independently paged. |
+| Earlier packaged x64 rc.1 task | Local Qwen created a program passing eight original assertions; native HTTP, verifier and Job Object tests passed. | Historical package; new release needs its own packaged smoke. |
+
+Detailed evidence lives in the dated documents linked above. Raw `tests/.tmp`
+proofs are ignored and are not clean-clone prerequisites. Do not commit private
+proof data to make a different machine resemble the original test environment.
+
+Follow-up priorities and known limits:
+
+1. Retest Mia end to end: explicit reference, approved transfer, actual website
+   changes, functional checks, and Continue after a controlled failure. Verify
+   that unrelated render inspection does not replace implementation.
+2. The earlier damaged music visualizer still failed actual recovery tests.
+   The guard now stops honestly as `needs_review`; successful smaller coding
+   tasks do not erase that result.
+3. Gmail citations remain model-dependent. Keep correct retrieval and coverage
+   separate from final-prose quality; missing required URLs are not a pass.
+4. Native Windows ARM64 execution, native ARM64 command lifetime and interactive
+   install/uninstall over a real existing profile need matching-host/user tests.
+   ARM packaging and PE/dependency inspection do not prove native execution.
+5. No new paid image-generation test, physical native image-paste test or macOS
+   binary is established here. The earlier native clipboard test was skipped
+   because no image was present; synthetic upload coverage is separate. Windows
+   packages remain unsigned test distributions.
+6. Universal semantic completion, a write-capable specialist DAG, currency/rate
+   accounting and general reconciliation of uncertain operations are not
+   implemented. Read the implementation limits before extending the proposal.
+
+## Release and maintenance workflow
+
+The current release work is authorized; finish it against the reviewed combined
+source. Read [RELEASING.md](RELEASING.md), keep package/lock versions synchronized,
+merge tested changes into `main`, and preserve other work and immutable old tags.
+
+```powershell
+npm test
+npm run typecheck
+node scripts/audit-source.mjs
+npm run dist -- --arch=x64
+npm run dist -- --arch=arm64
+```
+
+The release script builds `.next-release`, bundles standalone output, stages a
+runtime allowlist, verifies architecture-matching locked dependency integrity,
+audits private data/credentials and writes installers, payload manifests and
+`SHA256SUMS.txt` under `dist`. Do not ship raw Next output or a developer profile.
+`--skip-build` is only for packaging retries with unchanged source. Never label
+old compiled output as validation of new source.
+
+Run `scripts/audit-release-architecture.mjs` and packaged x64 smoke from a copy
+outside the checkout with an empty isolated profile. Exercise native PDF/image
+dependencies, imports, fixture chat and credential bridge; distinguish fixtures
+from actual inference. Record native versus structural architecture checks.
+Upload installers/manifests/checksums through existing GitLab release storage,
+then download the published bytes again and compare hashes. Installers do not
+belong in Git history. Only successful publication permits release links/status
+to be marked available. CI jobs are manual and need provisioned runners; macOS
+packages must be built and tested on a Mac.
+
+## Current code map and debugging
+
+| Area | Starting points |
+| --- | --- |
+| Desktop, profile, session and launch | `electron/main.js`, `electron/http-session.js`, `scripts/start-local-fix.mjs`, `Start-Local-Fix.cmd` |
+| Chat activity, settings and receipts | `app/page.tsx`, `app/RunReceiptView.tsx`, `app/TaskOversight.tsx`, `app/StageAttachments.tsx` |
+| Runs, context and providers | `lib/llm.ts`, `lib/runs.ts`, `lib/context.ts`, `lib/outputBudget.ts`, `lib/modelContext.ts`, `lib/provider.ts` |
+| Persistent tasks and recovery | `lib/taskSchema.ts`, `lib/taskCoordinator.ts`, `lib/taskUsageContext.ts`, `lib/runBudget.ts`, `lib/runProgress.ts`, `lib/runRecovery.ts` |
+| Handoffs and specialists | `lib/handoffContext.ts`, `lib/handoffReference.ts`, `lib/handoffContinuation.ts`, `lib/botRouting.ts`, `lib/delegation.ts` |
+| Checks, approvals and uncertain actions | `lib/artifactVerification.ts`, `lib/verification.ts`, `lib/toolApprovals.ts`, `lib/toolOperations.ts`, `lib/execution.ts` |
+| Google and mail projection | `lib/googleWorkspace.ts`, `lib/googleCredentialStore.ts`, `lib/googleWorkspaceTools.ts`, `lib/googleWorkspacePolicy.ts`, `lib/googleObservation.ts`, `app/AccountsSettings.tsx` |
+| Local models and image preparation | `lib/modelLibrary.ts`, `lib/modelVision.ts`, `lib/modelFiles.ts`, `lib/localModels.ts`, `lib/offlineModels.ts`, `lib/imageInput.ts`, `lib/imageEvidence.ts`, `app/LocalModels.tsx` |
+| HTTP and Windows commands | `proxy.ts`, `lib/httpPerimeter.ts`, `lib/windowsJob.ts`, `lib/workspace.ts`, `electron/html-verifier.js` |
+| Durable history and memory | `lib/db.ts`, `lib/agentMemory.ts`, `lib/observations.ts`, `lib/historicalArguments.ts` |
+| Packaging/audits | `scripts/release.mjs`, `scripts/bundle.mjs`, `scripts/release-audit.mjs`, `scripts/audit-release-architecture.mjs`, `scripts/audit-source.mjs` |
+
+For a new failure capture exact source/package version, bot/model, endpoint,
+actual loaded context and image capability, sanitized run export, last tool
+group and terminal error. Distinguish local preparation, provider rejection,
+output truncation, failed verification and shared task exhaustion. Cumulative
+prompt usage is not the last request's context. A receipt's last successful
+context estimate can precede the request that failed to prepare. Do not infer
+GPU exhaustion or an architecture mismatch from a generic failure label.
+
+Useful isolated scripts include `ui-model-images.mjs`, `ui-run-activity.mjs`,
+`ui-local-launcher.mjs`, `ui-http-perimeter.mjs` and `ui-packaged.mjs`. Read their
+inputs before running. Live model/mail scripts are opt-in and require configured
+services; do not copy private credentials or proof data into test fixtures.
+
+Engineering contracts:
+
+- Runs are server-owned; tab changes or UI disconnection do not stop them.
+  Explicit Stop remains scoped to its run and owned processes.
+- Bots have their own chats, models, notes and journals; SOUL/USER, workspaces
+  and user permissions remain shared. Bots are not OS sandboxes.
+- Confirmed handoffs recheck recipient/model/grants. Decline keeps the current
+  bot and suppresses repeated takeover prompts. Workers remain bounded,
+  read-only and nonrecursive.
+- Preserve evidence, complete call/result pairs, provenance, current file hashes
+  and truthful error/truncation/unknown states. Never execute incomplete tool
+  arguments or write an archived placeholder as source code.
+- Keep credentials, config secrets, chat databases, personal notes, workspace
+  files and model weights out of source and payloads. Audit the intended index.
+  Regressions use temporary storage and local mocks.
+- Capture only the test app via `webContents.capturePage`, never the user's
+  desktop. Do not replace the clipboard or terminate foreign processes for tests.
+- Stage intended files only. Preserve concurrent work and old release history.
+  Passing tests do not guarantee that every model completes a creative task.
+- TypeSafe/Jev remains optional semantic evidence, never authorization. For an
+  integration change, read the installed `typesafe-ai/SKILL.md` and relevant
+  vendor docs. Keep measurements, arithmetic and deterministic policy in code.
+- The separate retail demo checkout remains reference material, not this app's
+  source. Work here does not require modifying it.
+
+## Historical implementation and validation archive
+
+The following record is retained for provenance. It describes earlier stages,
+versions, authorization and test counts, not the current release state or the
+instructions for continuing work. Use the current guide above first.
+
+<details>
+<summary>Earlier handoff snapshots, before final 1.0.4 publication work</summary>
+
 
 ## Current source and release
 
+- The combined local launcher in `sparkai-mia-fix` now shows the requested GUI
+  process and recovers a hidden main window on a repeated launch. Native tests
+  exercised the actual `.cmd` chain before and after the fix, including recovery
+  of the same HWND/PID. See [launcher validation](LOCAL-LAUNCHER-FIX-2026-09-22.md).
+- Local follow-up after the candidate: Gmail evidence projection/batch reads,
+  no-progress detection, shared closing-request reservation and collapsed chat
+  activity. The user now requests **local execution only, no new installer**.
+  Start with `Start-Local-Fix.cmd` after closing the installed app. See
+  [local fix and validation](MAIL-AND-ACTIVITY-FIX-2026-09-22.md); existing rc.1
+  installer files do not contain this follow-up.
+- Active local candidate: **1.0.4-rc.1**, worktree `sparkai-handoff-fix`, branch
+  `fix/handoff-continuation`, implementation commit `7799aa3` above `319e182`. The user
+  subsequently authorized local x64 and ARM64 installers, superseding the earlier
+  instruction to stop at architecture review. No online publication is authorized
+  by that instruction. See [implementation status](ORCHESTRATOR-IMPLEMENTATION-2026-09-22.md)
+  and [current live validation](LIVE-VALIDATION-2026-09-22.md) before using this candidate.
+  The following v1.0.3 release information describes the previously published baseline.
 - The project is a personal general-purpose agent harness: programming, research,
   documents and local files, with a desktop UI and configurable model services.
 - Source baseline for this handoff: version `1.0.3`, including Google
@@ -178,6 +596,56 @@ script uses `.next-release` and architecture-specific staged dependencies.
 macOS packages must be built and validated on a Mac. See [release procedure](RELEASING.md).
 
 ## Verification snapshot and engineering rules
+
+Unreleased desktop/harness follow-up on `fix/handoff-continuation`:
+
+- This source work is based on main `319e182`; it does **not** change the published
+  v1.0.3 installers, release tag or package version. About reads that package version.
+  The user explicitly requested no new installer yet and a detailed architecture
+  document for independent agent review before further implementation/release work.
+  Start that review with [ARCHITECTURE-REVIEW.md](ARCHITECTURE-REVIEW.md), its three
+  technical appendices, [the proposed coordinator](SPARK-ORCHESTRATOR-PROPOSAL.md)
+  and [REVIEW-BRIEF.md](REVIEW-BRIEF.md). Proposed orchestration is not implemented.
+- Approved handoffs carry a durable six-part work packet and explicit recipient
+  state. A narrow detector repairs a stale transfer acknowledgement at most once,
+  including after planning or failed read tools; repeated failure is `needs_review`.
+  This is not a general detector of unsupported completion claims.
+- The new Mia export reproduced a 32k compaction failure after successful file
+  edits. Memory is now fitted using serialized size, and historical large write/edit
+  arguments are projected as opaque references with scoped recall handles. Original
+  records remain intact. A subsequent live stress test caught the model writing a
+  historical excerpt into JSON; the new guard rejects the application's own
+  archived placeholders before file mutation. Removing an existing placeholder
+  through edit_file.old_text remains possible. Single-file search now works as well.
+- Read-only delegated researchers can use X with the existing shared budget.
+  Generic MCP calls invalidate acceptance results and freeze the existing contract
+  after execution, preventing reuse of checks from before an MCP mutation.
+- Deleting/changing chats resets the plan and task presentation; late responses
+  cannot repopulate another view. Saved generated images open the side panel and
+  can be restored from the latest run. About and bot-transfer layout are updated.
+- Google account metadata refresh could remount the editor and discard unsaved bot
+  grants. The UI retains drafts and distinguishes account services from bot access.
+  No grants are added automatically. Disk save/reopen preserves explicit grants;
+  the inspected installed account had no bot grants. Agent instructions now explain
+  built-in Google access instead of treating absent MCP servers as proof of no mail.
+- The complete implementation review and remaining Grok Bot differences are in
+  [HARNESS-REVIEW.md](HARNESS-REVIEW.md). No managed browser/VM, always-on cloud
+  worker or universal semantic completion guarantee has been introduced.
+- A complete native Windows x64 live task used real Ollama Cloud Deepseek,
+  one approved handoff to local Qwen/Mia, actual HTML writes and six acceptance
+  checks. It completed in 209 seconds; a separate browser checked canvas animation,
+  pause/resume, slider input and absence of JavaScript errors. Real delegated X
+  research also completed with one provider search and a returned source URL.
+- Final regression validation passed 391/391 tests. TypeScript and the isolated
+  production build/bundle passed. Real Gmail/Drive/Calendar requests and a complete
+  local Qwen Gmail task passed after the user enabled the missing Google APIs.
+  The larger 32k context stress task still failed: Continue preserved the original
+  history, contract and checker but exhausted another 12 rounds reading without
+  repairing the invalid JSON. Actual Electron confirmed the file remained broken.
+  Passing regression checks do not establish success for that task.
+  These supplement the user's requested actual runtime tests;
+  see [live evidence and remaining limits](LIVE-VALIDATION-2026-09-21.md).
+  Separate profiles/workspaces are used; native ARM64 execution remains untested.
 
 Agent reliability and collaboration in release 1.0.3:
 
@@ -375,3 +843,5 @@ not establish native x64/macOS behavior or the quality of a live external model.
   usernames, machine-specific paths, API keys and conversation content.
 - The separate Spark Retail Demo kiosk checkout is read-only reference material.
   Do not modify it; use port 3210 or an ephemeral port for this project.
+
+</details>

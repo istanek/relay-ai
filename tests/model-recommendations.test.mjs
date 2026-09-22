@@ -26,7 +26,7 @@ async function fixture(mode = "normal") {
     if (request.url.startsWith("/api/models/")) {
       if (mode === "delayed") await new Promise(resolve => releases.push(resolve));
       if (mode === "offline" || mode === "partial" && entry.id === modelCatalog[1].id) { response.writeHead(503); return response.end("unavailable"); }
-      const files = [{ rfilename: mode === "missing" ? "other-Q2.gguf" : entry.file, size: (entry.id === modelCatalog[0].id ? 15 : 21) * GiB }, { rfilename: "mmproj-BF16.gguf", size: GiB }];
+      const files = [{ rfilename: mode === "missing" ? "other-Q2.gguf" : entry.file, size: (entry.id === modelCatalog[0].id ? 15 : 21) * GiB }, { rfilename: "mmproj-BF16.gguf", lfs: { size: GiB, sha256: "a".repeat(64) } }];
       return response.end(JSON.stringify({ sha: revision, siblings: files }));
     }
     assert.ok(request.url.includes(`/resolve/${revision}/`)); assert.equal(request.headers.range, "bytes=0-524287");
@@ -62,7 +62,8 @@ test("provisional starter reflects free shared memory and never turns unknown hy
 test("metadata is pinned and cached, hardware is recomputed, and recommendation browsing starts no downloads", async () => {
   const f = await fixture(); const first = await recommendedModels();
   assert.equal(first.models.length, 2); assert.ok(first.models.every(m => m.manifest.revision === f.revision && m.assessment.status !== "fits"));
-  assert.equal(first.models[0].assessment.downloadBytes, 15 * GiB, "vision adapters are not silently included or promised");
+  assert.equal(first.models[0].assessment.downloadBytes, 16 * GiB, "the pinned image component is included in disk and memory planning");
+  assert.equal(first.models[0].assessment.imageComponent.bytes, GiB);
   assert.equal(f.requests.length, 4); assert.ok(f.requests.every(r => r.method === "GET")); assert.equal(listDownloads().length, 0);
   globalThis.sparkHardwareProbe = { at: Date.now(), value: Promise.resolve(hardware({ ramTotal: 8 * GiB })) };
   const second = await recommendedModels(); assert.equal(f.requests.length, 4); assert.equal(second.suggestedId, null); assert.ok(second.models.every(m => m.assessment.status === "not-recommended"));

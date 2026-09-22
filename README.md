@@ -12,9 +12,12 @@ runtime; Node.js is not required to launch it. Choose x64 for Intel/AMD PCs or A
 for Windows on ARM. macOS builds target Apple Silicon and Intel separately and must
 be produced on a Mac or a macOS CI runner.
 
-Version **1.0.3**: [release notes](docs/RELEASE-1.0.3.md).
+Version **1.0.4**: [release notes](docs/RELEASE-1.0.4.md).
 Download the Windows x64 and ARM64 installers from the
-[GitLab release](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.0.3).
+[GitLab release](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.0.4).
+
+Continuing development on another computer: start with the
+[technical handoff](docs/TECHNICAL-HANDOFF.md) for setup, verification and remaining work.
 
 Open **Settings → Connections** to configure your own model service and credentials.
 Choose a working folder at the bottom of the sidebar. New installations use

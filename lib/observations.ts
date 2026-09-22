@@ -1,5 +1,6 @@
 import { addObservation, getObservation, newId } from "./db";
 import { boundedNumber, excerpt } from "./limits";
+import { projectGoogleObservation } from "./googleObservation";
 
 export const PACK_THRESHOLD_BYTES = 10 * 1024;
 export const FULL_REQUESTS = 2;
@@ -32,7 +33,8 @@ export function project(storedContent: string, handle: string | null, currentReq
   if (!observation) return storedContent;
   if (!force && currentRequest - observation.first_request <= FULL_REQUESTS) return observation.content;
   if (!force && observation.tool === "run_command" && observation.summary.startsWith("[reduction_unavailable]")) return observation.content;
-  return packedView(observation.handle, observation.bytes, observation.content, observation.summary);
+  return projectGoogleObservation(observation.tool, observation.content, observation.handle, observation.bytes, RECALL_PAGE_BYTES)
+    ?? packedView(observation.handle, observation.bytes, observation.content, observation.summary);
 }
 
 export function recall(handle: string, page: number, conversationId?: string) {

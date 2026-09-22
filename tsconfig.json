@@ -37,7 +37,13 @@
     ".next-preview/types/**/*.ts",
     ".next-preview/dev/types/**/*.ts",
     ".next-release/types/**/*.ts",
-    ".next-release/dev/types/**/*.ts"
+    ".next-release/dev/types/**/*.ts",
+    ".next-perimeter/types/**/*.ts",
+    ".next-perimeter/dev/types/**/*.ts",
+    ".next-mailfix/types/**/*.ts",
+    ".next-mailfix/dev/types/**/*.ts",
+    ".next-contextfix/types/**/*.ts",
+    ".next-contextfix/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

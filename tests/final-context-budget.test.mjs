@@ -26,7 +26,9 @@ test("final summary preserves its time reserve by skipping both configured auxil
   const { root, provider } = await setup((body, response) => {
     if (!body.stream) { auxiliary++; return response.end(JSON.stringify({ choices: [{ message: { content: "Reduced history." } }] })); }
     assert.equal(body.tools, undefined);
-    assert.ok(body.max_tokens <= 1024);
+    // Source-linked multi-item summaries have bounded 2k headroom. The real
+    // deadline remains the AbortSignal, not an assumed generation speed.
+    assert.ok(body.max_tokens <= 2048);
     reply(response, { content: "Verified progress remains available; this run reached its time limit." });
   });
   saveHarnessSettings({ ...harnessSettings(), contextTokens: 16384, maxOutputTokens: 16384, reducerEndpoint: "test", reducerModel: "reducer-fixture" });
@@ -45,6 +47,24 @@ test("final summary preserves its time reserve by skipping both configured auxil
   assert.equal(provider.requests.length, 1);
   assert.ok(events.some(event => event.type === "context" && event.omittedMessages > 0));
   assert.match(getAgentState(conversation.id).memory, /Extractive memory/);
+});
+
+test("the original run deadline still interrupts a closing stream without an auxiliary call or retry", async () => {
+  const controller = new AbortController();
+  const { root, provider } = await setup((body, response) => {
+    assert.equal(body.tools, undefined);
+    assert.equal(body.stream, true);
+    assert.ok(body.max_tokens <= 2048);
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Partial verified summary' } }] })}\n\n`);
+  });
+  const conversation = createConversation('Closing deadline fixture');
+  addMessage(conversation.id, 'user', 'Summarize the available evidence.');
+  await assert.rejects(runChat(conversation.id, event => {
+    if (event.type === 'delta') controller.abort(new DOMException('Original deadline reached', 'TimeoutError'));
+  }, { endpoint: 'test', model: 'test-model', workspace: root,
+    signal: controller.signal, remainingMs: () => 1000 }), error => error.name === 'TimeoutError');
+  assert.equal(provider.requests.length, 1, 'No retry or extra summarizer may outlive the run deadline');
 });
 
 test("large indispensable document input reduces the response ceiling while retaining the saved16k preference", async () => {

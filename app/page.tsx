@@ -1,9 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Markdown from "react-markdown";
-import rehypeHighlight from "rehype-highlight";
-import remarkGfm from "remark-gfm";
 import { ICONS, type IconName } from "@/lib/icons";
 import { STAGE_LABELS, STAGE_ICONS } from "@/lib/toolMetadata";
 import { sseData } from "@/lib/sse";
@@ -22,9 +19,11 @@ import ActivityBar from "./ActivityBar";
 import WorkspaceBrowser from "./WorkspaceBrowser";
 import RunReceiptView from "./RunReceiptView";
 import ModelLibrary from "./ModelLibrary";
+import LocalModelImageSupport from "./LocalModels";
 import ToolApproval from "./ToolApproval";
 import type { OfflineModel as LocalModel } from "@/lib/offlineModels";
-import CodeBlock from "./CodeBlock";
+import TurnResponses from "./TurnResponses";
+import type { ResponsePart } from "@/lib/responsePresentation";
 import CodeReview, { CodeReviewContext, CopyCodeButton, type ReviewTarget } from "./CodeReview";
 import { runHasOnlyPartialReview } from "@/lib/reviewPresentation";
 import type {
@@ -49,7 +48,7 @@ type Stage = { id: string; label: string; detail?: string; icon?: string; state:
  * expandable activity history above the conversation.
  */
 type Turn = {
-  responses?: { id: string; bot: BotIdentity; content: string; thinking: string; handoff?: BotHandoff }[];
+  responses?: ResponsePart[];
   id: string;
   question: string;
   attachments: Attachment[];
@@ -124,6 +123,7 @@ type StoredMessage = ChatMessage & {
 /** One thing the assistant can actually reach, with its current state. */
 
 type LocalServer = {
+  supportsImages?: boolean;
   running: boolean;
   occupied?: boolean;
   ours: boolean;
@@ -229,7 +229,12 @@ export default function Home() {
   const [taskToEdit, setTaskToEdit] = useState<string | undefined>();
   const lastBotChats = useRef<Record<string, string>>({});
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const conversationListRevision = useRef(0);
+  const [activeId, setActiveIdState] = useState<string | null>(null);
+  const activeIdRef = useRef<string | null>(null);
+  const setActiveId = useCallback((id: string | null) => {
+    activeIdRef.current = id; setActiveIdState(id);
+  }, []);
   const [openedConversation, setOpenedConversation] = useState<Conversation | null>(null);
   const delegation = (openedConversation?.id === activeId ? openedConversation : conversations.find(item => item.id === activeId))?.delegation;
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -287,7 +292,9 @@ export default function Home() {
   }, []);
   const showAutomaticReview = useCallback((target: ReviewTarget) => {
     if (reviewLocked.current || (target.kind !== "snippet" && target.runId === closedPreviewRun.current)) return;
-    setReviewTarget(target);
+    setReviewTarget(current => current?.kind === "file" && target.kind === "file" &&
+      current.path === target.path && current.root === target.root && current.runId === target.runId && current.sha256 === target.sha256
+      ? current : target);
   }, []);
   const reviewOpener = useRef<HTMLElement | null>(null);
   const [conversationLoading, setConversationLoading] = useState(false);
@@ -343,14 +350,16 @@ export default function Home() {
   useEffect(() => () => { abortRef.current?.abort(); routingRequest.current?.abort(); }, []);
 
   const loadConversations = useCallback(
-    () =>
-      fetch("/api/conversations")
+    () => {
+      const revision = conversationListRevision.current;
+      return fetch("/api/conversations")
         .then((response) => response.json())
         .then((data: { conversations: Conversation[] }) => {
-          setConversations(data.conversations);
+          if (revision === conversationListRevision.current) setConversations(data.conversations);
           return data.conversations;
         })
-        .catch(() => [] as Conversation[]),
+        .catch(() => [] as Conversation[]);
+    },
     [],
   );
   useEffect(() => {
@@ -610,12 +619,15 @@ export default function Home() {
   }, [saveBotModel]);
 
   const detachView = useCallback(() => {
+    // Invalidate in-flight snapshots and stream callbacks before clearing the
+    // presentation. Detaching the view does not stop a durable background run.
     navigationRef.current += 1;
     routingRequest.current?.abort(); routingRequest.current = null; setRoutingChecking(false); setRoutingOffer(null);
     abortRef.current?.abort(); abortRef.current = null; streamingRef.current = false;
-    setRunning(false); setStopping(false); setRunId(null); setContextInfo(null);
-    setOpenedConversation(null);
+    setRunning(false); setStopping(false); setRunId(null); setContextInfo(null); setElapsed(0);
+    setOpenedConversation(null); setConversationLoading(false);
     setUploadError(null); setPlan([]); setContract(null); setTurns([]); setReviewTarget(null);
+    setReviewNotice(""); closedPreviewRun.current = null; reviewOpener.current = null;
     return navigationRef.current;
   }, []);
 
@@ -641,7 +653,11 @@ export default function Home() {
       const active = data.runs?.find(run => run.status === "running");
       setRunId(active?.id ?? null);
       setRunning(Boolean(active));
-      if (active && data.codePreview) showAutomaticReview(previewTarget(data.codePreview));
+      if (active && data.codePreview?.runId === active.id) showAutomaticReview(previewTarget(data.codePreview));
+      else if (!active && data.runs?.length) {
+        const target = artifactFromRun(data.runs.at(-1)!);
+        if (target) showAutomaticReview(target);
+      }
       setUploadError(null);
       pinnedRef.current = true;
       } catch (error) { if (navigation === navigationRef.current) setUploadError((error as Error).message); }
@@ -653,13 +669,8 @@ export default function Home() {
   const newConversation = useCallback(() => {
     if (!canLeaveEditor()) return;
     setAgentSettingsOpen(false);
-    detachView(); setConversationLoading(false);
+    detachView();
     setActiveId(null);
-    setTurns([]);
-    setUploadError(null);
-    setPlan([]);
-    setContract(null);
-    setContextInfo(null);
     inputRef.current?.focus();
   }, [detachView, canLeaveEditor]);
   const selectBot = (id: string) => {
@@ -680,17 +691,28 @@ export default function Home() {
     async (id: string) => {
       if (running) return;
       if (!canLeaveEditor()) return;
-      const response = await fetch(`/api/conversations/${id}`, { method: "DELETE" });
-      if (!response.ok) { setUploadError("Could not delete this chat. Try again."); return; }
-      setComposers(current => { const next = { ...current }; delete next[id]; return next; });
-      if (activeId === id) {
-        setReviewTarget(null);
-        setActiveId(null);
-        setTurns([]);
+      const navigation = navigationRef.current;
+      try {
+        const response = await fetch(`/api/conversations/${id}`, { method: "DELETE" });
+        if (!response.ok) throw new Error("Could not delete this chat. Try again.");
+        conversationListRevision.current += 1;
+        setConversations(current => current.filter(item => item.id !== id));
+        setComposers(current => { const next = { ...current }; delete next[id]; return next; });
+        for (const botId of Object.keys(lastBotChats.current)) {
+          if (lastBotChats.current[botId] === id) delete lastBotChats.current[botId];
+        }
+        // The user can navigate while DELETE is pending. Clear only the view
+        // that is actually showing the deleted chat when the response arrives.
+        if (activeIdRef.current === id) {
+          detachView(); setActiveId(null);
+          inputRef.current?.focus();
+        }
+        void loadConversations();
+      } catch (error) {
+        if (navigation === navigationRef.current) setUploadError((error as Error).message);
       }
-      void loadConversations();
     },
-    [activeId, loadConversations, running],
+    [canLeaveEditor, detachView, loadConversations, running],
   );
 
   const commitRename = useCallback(
@@ -793,6 +815,7 @@ export default function Home() {
       conversationId = created.id;
       setActiveId(created.id);
       setOpenedConversation(created);
+      conversationListRevision.current += 1;
       setConversations((current) => [created, ...current]);
     }
 
@@ -960,6 +983,12 @@ export default function Home() {
           if (!rejectedBeforeRun) setTurns(toTurns(snapshot.messages, snapshot.runs));
           const active = snapshot.runs.find((run: AgentRun) => run.status === "running");
           setRunning(Boolean(active)); setRunId(active?.id ?? null);
+          if (!rejectedBeforeRun) {
+            const latest = snapshot.runs.at(-1);
+            const target = active && snapshot.codePreview?.runId === active.id ? previewTarget(snapshot.codePreview)
+              : !active && latest ? artifactFromRun(latest) : null;
+            if (target) showAutomaticReview(target);
+          }
         }
       } catch { /* Last rendered data is still available. */ }
     }
@@ -972,13 +1001,16 @@ export default function Home() {
 
   const stop = useCallback(async () => {
     if (!runId || stopping || delegation) return;
+    const navigation = navigationRef.current;
     setStopping(true);
     try {
       const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/stop`, { method: "POST" });
       if (!response.ok) { const data = await response.json(); throw new Error(data.error || "Could not stop this run. Try again."); }
     } catch (error) {
-      setUploadError((error as Error).message);
-      setStopping(false);
+      if (navigation === navigationRef.current) {
+        setUploadError((error as Error).message);
+        setStopping(false);
+      }
     }
   }, [runId, stopping, delegation]);
 
@@ -998,8 +1030,8 @@ export default function Home() {
         setTurns(toTurns(data.messages, data.runs));
         setPlan(data.plan);
         setContract(data.contract);
-        if (data.codePreview) showAutomaticReview(previewTarget(data.codePreview));
         const active = data.runs.find(run => run.status === "running");
+        if (data.codePreview && data.codePreview.runId === (active ?? data.runs.at(-1))?.id) showAutomaticReview(previewTarget(data.codePreview));
         if (!active) {
           setRunning(false); setStopping(false); setRunId(null);
           const completed = data.runs.find(run => run.id === runId);
@@ -1026,7 +1058,7 @@ export default function Home() {
   const loadingLocalName = localServer?.loading || localModels.find(model => model.file === localBusy)?.name;
   const localFailure = localServer?.error || localError;
   const localModelsPanel = <>
-            <ModelLibrary onDownloaded={() => void refreshLocal()} />
+            <ModelLibrary disabled={localChanging || running || conversations.some(chat => chat.running)} onDownloaded={() => void refreshLocal()} />
             <div className="sp-local-toolbar"><strong>Downloaded models</strong><button type="button" aria-label="Refresh local models" disabled={localRefreshing || localChanging} onClick={() => void refreshLocal()}>{localRefreshing ? "Refreshing…" : "Refresh"}</button></div>
             <p className="sp-modal-note">All saved models are listed here. GGUF loads locally with llama.cpp; other formats show their server requirements.</p>
             <p className="sp-modal-note">Uses the context window saved in Agent settings, capped by the model and any server configuration limit. Reload a loaded model to apply a new context size.</p>
@@ -1062,6 +1094,7 @@ export default function Home() {
                       {model.trainedContext > 0 &&
                         ` · trained to ${(model.trainedContext / 1024).toFixed(0)}k ctx`}
                     </small>
+                    <LocalModelImageSupport model={model} disabled={localChanging || running || conversations.some(chat => chat.running)} supportsImages={model.loaded ? localServer?.supportsImages : undefined} onPrepared={() => void refreshLocal()} />
                     {model.format === "safetensors" && <>
                       <span className="sp-model-availability">{model.availability === "incomplete" ? "Incomplete download" : "Separate server required · Cannot load with llama.cpp"}</span>
                       <details className="sp-model-requirements"><summary>Model details</summary>
@@ -1225,12 +1258,7 @@ export default function Home() {
                   <article className="sp-turn" key={turn.id}>
                     {turn.question && <div className="sp-prompt"><p className="sp-said">{turn.question}</p><div className="sp-message-actions"><CopyCodeButton content={turn.question} label="Copy prompt" /></div></div>}
                     <AttachmentChips items={turn.attachments} />
-                    {(turn.responses?.length ? turn.responses : [{ id: turn.id, bot: activeBot, content: turn.reply, thinking: turn.thinking }]).map((part, index, parts) => (part.content || part.thinking || part.handoff || (!turn.done && index === parts.length - 1)) && <section key={part.id} className="sp-bot-response" data-bot-id={part.bot.id}>
-                      <div className="sp-author"><BotAvatar bot={part.bot} /><strong>{part.bot.name}</strong>{!turn.done && index === parts.length - 1 && <small>Working</small>}</div>
-                      {part.thinking && <details className="sp-thinking"><summary>Thinking</summary><pre>{part.thinking}</pre></details>}
-                      {part.content && <><div className={cx("sp-reply", !turn.done && index === parts.length - 1 && "streaming")}><Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={{ pre: CodeBlock }}>{part.content}</Markdown></div><div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" /></div></>}
-                      {part.handoff && <div className="sp-handoff" role="status"><BotAvatar bot={part.handoff.from} /><span>{part.handoff.from.name} → {part.handoff.to.name}<small>{part.handoff.reason}</small></span><BotAvatar bot={part.handoff.to} /></div>}
-                    </section>)}
+                    <TurnResponses parts={turn.responses?.length ? turn.responses : [{ id: turn.id, bot: activeBot, content: turn.reply, thinking: turn.thinking }]} done={turn.done} />
 
                     <RunReceiptView onReviewFile={openReview} onOpenConversation={id => void openConversation(id)} run={turn.run} stats={turn.stats} error={turn.error} steps={turn.stages.length} stages={turn.stages}
                       onContinue={!delegation && !running && turn === turns.at(-1) ? () => void send("Continue the previous task. First inspect the last action's effects, then finish the remaining work and verify the result.") : undefined} />

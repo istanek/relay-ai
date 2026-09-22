@@ -29,11 +29,13 @@ candidates, the MoE is the starting preference; the smaller model is the fallbac
 No memory fit or performance benchmark is implied by that preference. The UI
 distinguishes the configured context being checked from the advertised 256K limit.
 
-Only text weights are configured by this flow. Vision projectors, speculative/MTP
-launch options and dynamic context growth are not enabled, and a recent compatible
-llama.cpp build is still required. No image-input or full-context guarantee is
-copied from Hermes. Existing download warnings, disk blocking, explicit overrides
-and runtime setup behavior apply to the selected catalog model as usual.
+When the pinned repository provides an unambiguous matching image component,
+the GGUF download includes it. The download review names that component and
+includes its size in the total. A recent compatible llama.cpp build is still
+required; downloaded files alone do not prove that the running model accepts
+images. Speculative/MTP launch options and dynamic context growth are not enabled.
+Existing download warnings, disk blocking, explicit overrides and runtime setup
+behavior apply to the selected catalog model as usual.
 
 Only these two repositories are queried. Successful manifests are cached for five
 minutes, failures for 30 seconds, with overlapping manifest requests coalesced.
@@ -90,6 +92,53 @@ download mode clears the previous assessment and override. **Refresh check**
 refreshes hardware and metadata. A failed check offers retry. Server-side download
 validation repeats the size assessment and requires an explicit override for a
 negative result before creating a job or preparing a runtime.
+
+## Images with a local GGUF model
+
+The GGUF selector lists model weights, excluding image components, importance
+matrices and MTP helper files. For a matching image component, **Image component
+included** shows its filename, size and the total download including the weights.
+An ambiguous pairing blocks preparation rather than choosing an arbitrary file.
+**No image component selected** does not claim that a model supports images.
+
+Previously downloaded models from a pinned Hugging Face repository can offer
+**Prepare image support** in **Downloaded models**. This checks the existing
+model's source and downloads only the missing component. The same disk and
+memory checks apply; preparation reports progress and can be cancelled. Failed
+or cancelled preparation does not reload the model. Imported files and models
+without verified source metadata show their limitation instead of claiming an
+automatic pairing is available.
+
+**Image component ready** means the component is saved. Use the existing **Load**
+or **Reload** action to start the model with it; preparation never silently
+changes the running model. **Images enabled** appears only when the running
+server reports image support. These controls are unavailable while agent work
+or a local model change is in progress. No supported-image claim is inferred
+solely from the model name or the existence of a component file.
+
+Preparation needs internet access to retrieve and verify the missing component;
+subsequent image inference stays local. A text-only architecture cannot acquire
+vision merely by downloading a projector. When live model metadata explicitly
+rejects images, image-bearing handoffs stop before changing the active bot, and
+the provider reports an actionable error without replaying the same request.
+
+On 2026-09-22, an isolated Windows x64 test prepared the 927,607,488-byte F16
+projector for `unsloth/Qwen3.8-27B-GGUF`, revision
+`4ca720788d1e01f1bff70c033e0d0028fd02e502`, without downloading the existing
+`Qwen3.8-27B-UD-Q4_K_M` weights again. Repeating preparation transferred zero
+bytes. With llama.cpp `b11065-ce8caa6e6`, the production launcher reported live
+vision support and the production provider correctly identified a synthetic red
+circle and its white digit 7 (97 prompt tokens, 14 completion tokens). The test
+used isolated metadata and stopped its own server afterward. This verifies that
+specific model/runtime pairing, not every GGUF model or every image task.
+
+The combined local candidate also includes the mail/activity fixes from
+`62fa25a`. Its 490 regressions passed; eight image-input/handoff checks passed
+again after refining the settings guidance. Production build and TypeScript
+passed (`os63gD_71X2RziwGrd_WO`), as did the isolated x64 Electron local-model
+UI checks. The existing smoke harness needed the desktop session header required
+by the HTTP perimeter. `Start-Local-Fix.cmd` launches the prepared `.next-mailfix`
+build after closing the installed app. This is a local build, not a new installer.
 
 ## Measurements and estimates
 

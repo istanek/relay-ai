@@ -213,7 +213,9 @@ test("budget exhaustion requests a prose-only wrap-up instead of silently ending
 });
 
 test("context compaction retains the newest request, complete call groups and recoverable history", async () => {
-  useProvider("http://127.0.0.1:1/v1", { LLM_CONTEXT_TOKENS: "12000" });
+  // Keep room for the expanded real tool schema; the large history below must
+  // still compact while retaining the newest user request and complete groups.
+  useProvider("http://127.0.0.1:1/v1", { LLM_CONTEXT_TOKENS: "16000" });
   const root = workspace();
   const conversation = createConversation("Context");
   for (let i = 0; i < 18; i++) {
@@ -225,6 +227,7 @@ test("context compaction retains the newest request, complete call groups and re
   const before = listMessages(conversation.id).length;
   const prepared = await prepareMessages(conversation.id, 1, { endpoint: resolveEndpoint("test"), model: "test-model", maxTokens: 512, temperature: 0.3, enableThinking: false }, root);
   assert.ok(prepared.messages.length < before);
+  assert.ok(prepared.estimatedTokens + 512 < 16000);
   assert.equal(prepared.messages.findLast(message => message.role === "user").content, "Latest request must stay intact.");
   assert.ok(prepared.messages[0].content.includes("conversation_memory"));
   for (let index = 0; index < prepared.messages.length; index++) {

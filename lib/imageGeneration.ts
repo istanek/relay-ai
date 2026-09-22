@@ -3,6 +3,7 @@ import { combinedSignal } from "./limits";
 import { MAX_IMAGE_BYTES, imageType, saveImageArtifact } from "./artifacts";
 import { downloadPublicImage } from "./publicDownload";
 import sharp from "sharp";
+import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
 
 export const imageGenerationConfigured = () => Boolean(process.env.IMAGE_GENERATOR_ENDPOINT?.trim());
 export function imageGenerationInstruction(): string {
@@ -26,7 +27,7 @@ export async function generateImageBytes(prompt: string, signal?: AbortSignal) {
   const path = imageGenerationPath(process.env.IMAGE_GENERATOR_PATH || "/images/generations");
   const requestSignal = combinedSignal(signal, 300000);
   // A retry could create and bill a second image. Only an explicit new call retries.
-  const response = await fetch(`${endpoint.baseUrl.replace(/\/$/, "")}${path}`, { method: "POST", redirect: "error", signal: requestSignal,
+  const response = await taskModelFetch({ purpose: "image_generation", endpoint: endpoint.id, model }, `${endpoint.baseUrl.replace(/\/$/, "")}${path}`, { method: "POST", redirect: "error", signal: requestSignal,
     headers: { "content-type": "application/json", authorization: `Bearer ${endpoint.apiKey}` },
     body: JSON.stringify({ model, prompt, n: 1, size: process.env.IMAGE_GENERATOR_SIZE || "1024x1024" }) });
   if (!response.ok) { await response.body?.cancel(); throw new Error(`Image generation returned HTTP ${response.status}. Check the model, API route and key in Settings → Image generator.`); }
@@ -38,6 +39,7 @@ export async function generateImageBytes(prompt: string, signal?: AbortSignal) {
   } finally { await reader.cancel().catch(() => {}); }
   let data;
   try { data = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { throw new Error("Image server did not return Images API JSON."); }
+  reportTaskResponseUsage(response, { promptTokens: data.usage?.input_tokens ?? data.usage?.prompt_tokens, completionTokens: data.usage?.output_tokens ?? data.usage?.completion_tokens });
   const item = data.data?.[0]; let bytes: Buffer;
   if (typeof item?.b64_json === "string" && /^[A-Za-z0-9+/\r\n]*={0,2}$/.test(item.b64_json)) bytes = Buffer.from(item.b64_json, "base64");
   else if (typeof item?.url === "string") bytes = await downloadPublicImage(item.url, requestSignal);

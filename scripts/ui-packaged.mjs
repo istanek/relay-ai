@@ -64,8 +64,23 @@ try {
   await page.getByRole("button", { name: "New chat", exact: true }).waitFor({ timeout: 30000 });
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some(window => window.isVisible())), false);
   const base = new URL(page.url()).origin;
-  assert.equal((await (await fetch(base + "/api/conversations")).json()).conversations.length, 0);
-  assert.equal((await (await fetch(base + "/api/tasks")).json()).tasks.length, 0);
+  // Execute actual requests in the registered app frame: only its native session
+  // receives the private HTTP header. Node fetch is deliberately unauthorized.
+  const appFetch = async (path, options = {}) => {
+    const result = await page.evaluate(async ({ path, options }) => {
+      const response = await fetch(path, options);
+      return { status: response.status, body: await response.text() };
+    }, { path, options });
+    return { status: result.status, json: async () => JSON.parse(result.body), text: async () => result.body };
+  };
+  const appUpload = async (name, bytes) => page.evaluate(async ({ name, content }) => {
+    const form = new FormData(); form.append("files", new File([Uint8Array.from(atob(content), value => value.charCodeAt(0))], name));
+    const response = await fetch("/api/upload", { method: "POST", body: form });
+    return { status: response.status, data: await response.json() };
+  }, { name, content: Buffer.from(bytes).toString("base64") });
+  assert.equal((await fetch(base + "/api/conversations")).status, 401, "Packaged production API must reject an unauthenticated native client");
+  assert.equal((await (await appFetch("/api/conversations")).json()).conversations.length, 0);
+  assert.equal((await (await appFetch("/api/tasks")).json()).tasks.length, 0);
   const info = await app.evaluate(({ app }) => ({ packaged: app.isPackaged, arch: process.arch, version: app.getVersion() }));
   assert.equal(info.packaged, true);
   assert.equal(info.version, JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version);
@@ -84,10 +99,10 @@ try {
     };
   }, googleSecret);
   assert.deepEqual(vault, { available: true, roundtrip: true, encrypted: true, browserHook: true });
-  const googleBefore = await (await fetch(base + "/api/accounts")).json();
+  const googleBefore = await (await appFetch("/api/accounts")).json();
   assert.equal(googleBefore.configuration.secureStorageAvailable, true);
   assert.deepEqual(googleBefore.accounts, []);
-  const googleSaved = await fetch(base + "/api/accounts", {
+  const googleSaved = await appFetch("/api/accounts", {
     method: "POST", headers: { "content-type": "application/json", origin: base },
     body: JSON.stringify({ action: "save-client", clientId: "packaged-smoke.apps.googleusercontent.com", clientSecret: googleSecret }),
   });
@@ -116,21 +131,21 @@ try {
   assert.ok(!JSON.stringify(rendererGoogle.summary).includes(googleSecret));
   assert.deepEqual(Object.keys(rendererGoogle.summary.configuration).sort(), ["clientId", "clientSecretConfigured", "secureStorageAvailable"]);
   for (const [name, bytes, kind] of [["scan.pdf", scannedPdf(), "image"], ["notes.txt", Buffer.from("Packaged text attachment fixture."), "document"]]) {
-    const form = new FormData(); form.append("files", new Blob([bytes]), name);
-    const response = await fetch(base + "/api/upload", { method: "POST", body: form });
+    const response = await appUpload(name, bytes);
     assert.equal(response.status, 200);
-    const uploaded = await response.json(); assert.deepEqual(uploaded.failures, []); assert.equal(uploaded.attachments[0].kind, kind);
+    const uploaded = response.data; assert.deepEqual(uploaded.failures, []); assert.equal(uploaded.attachments[0].kind, kind);
     if (kind === "image") assert.match(uploaded.attachments[0].data, /^data:image\/png;base64,/);
   }
   const document = new JSZip();
   document.file("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
   document.file("_rels/.rels", '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
   document.file("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Packaged Word attachment fixture.</w:t></w:r></w:p></w:body></w:document>');
-  const form = new FormData(); form.append("files", new Blob([await document.generateAsync({ type: "nodebuffer" })]), "fixture.docx");
-  const word = await (await fetch(base + "/api/upload", { method: "POST", body: form })).json();
+  const wordUpload = await appUpload("fixture.docx", await document.generateAsync({ type: "nodebuffer" }));
+  assert.equal(wordUpload.status, 200);
+  const word = wordUpload.data;
   assert.deepEqual(word.failures, []); assert.match(word.attachments[0].text, /Packaged Word attachment/);
-  const settings = await (await fetch(base + "/api/agent-settings")).json();
-  const configured = await fetch(base + "/api/agent-settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...settings.settings, contextTokens: 131072, connections: { ...settings.connections, defaultModel: "test-model", ollamaDiscovery: false, endpoints: [{ id: "test", label: "Packaged test", baseUrl: provider.url, type: "openai", model: "test-model", apiKey: "" }] } }) });
+  const settings = await (await appFetch("/api/agent-settings")).json();
+  const configured = await appFetch("/api/agent-settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...settings.settings, contextTokens: 131072, connections: { ...settings.connections, defaultModel: "test-model", ollamaDiscovery: false, endpoints: [{ id: "test", label: "Packaged test", baseUrl: provider.url, type: "openai", model: "test-model", apiKey: "" }] } }) });
   assert.equal(configured.status, 200, await configured.text());
   await page.reload();
   await page.waitForFunction(() => document.querySelector('[aria-label="Model"]')?.textContent?.includes("test-model"));
@@ -138,9 +153,14 @@ try {
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByText("The packaged app is connected to the isolated mock provider.", { exact: true }).waitFor({ timeout: 30000 });
   const output = join(root, "tests/.tmp/ui-packaged"); mkdirSync(output, { recursive: true });
+  // A hidden window can have a stale compositor surface even after DOM checks
+  // succeed. Prime capture and allow the requested frame to paint before saving.
+  await app.evaluate(async ({ BrowserWindow }) => { await BrowserWindow.getAllWindows()[0].webContents.capturePage(); });
+  await page.waitForTimeout(200);
   const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
   writeFileSync(join(output, `${info.arch}.png`), Buffer.from(png, "base64"));
   assert.deepEqual(errors, []);
+  writeFileSync(join(output, `${info.arch}-proof.json`), JSON.stringify({ passed: true, ...info, installedProfileUsed: false, bundleCopiedOutsideCheckout: true, provider: "isolated mock", externalInferenceRequests: false, checks: ["unauthenticated HTTP rejected", "fresh history and tasks", "native encrypted Google vault", "private main-process bridge", "public accounts API", "native PDF render", "DOCX/text upload", "fixture chat"] }, null, 2));
   console.log(`PASS: packaged ${info.arch} ${info.version}; fresh profile, empty history/tasks, native Google vault and encrypted credentials, private main-process bridge, public accounts API, native PDF rendering, DOCX/text upload and mock chat.`);
 } catch (error) {
   const output = join(root, "tests/.tmp/ui-packaged"); mkdirSync(output, { recursive: true });

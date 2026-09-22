@@ -2,6 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
+import sharp from "sharp";
 import { createConversation, addMessage, addAttachment, closeDb, listMessages } from "../lib/db.ts";
 import { agentDocument, saveAgentDocument, agentSnapshot } from "../lib/agentMemory.ts";
 import { runChat } from "../lib/llm.ts";
@@ -36,7 +37,7 @@ function checkReminder(messages) {
 test("image tool rounds and later language switches keep the current request and a final language instruction", async () => {
   const root = setup(), conv = createConversation("Language fixture");
   const question = "can you render me realistic picture of future e-bike?";
-  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aMioAAAAASUVORK5CYII=", "base64");
+  const png = await sharp({ create: { width: 2, height: 2, channels: 4, background: "#3478d4" } }).png().toBuffer();
   let chatCalls = 0, imageCalls = 0;
   const fake = await fakeProvider((body, response, _count, request) => {
     if (request.url === "/v1/images/generations") {

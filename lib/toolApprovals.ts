@@ -1,14 +1,71 @@
-import { randomUUID } from "node:crypto";
-import { getAgentState, getRun } from "./db";
+import { randomUUID, createHash } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
+import { AsyncResource } from "node:async_hooks";
+import { db, getAgentState, getRun } from "./db";
 import { harnessSettings } from "./harnessSettings";
 import { pauseRunForApproval, stopRun } from "./runs";
 import type { ToolContext } from "./tools";
 import type { ToolApprovalRequest } from "./types";
 import type { BotHandoff } from "./botTypes";
+import { taskContext } from "./taskCoordinator";
+import { appendTaskEvent, taskTransaction } from "./taskSchema";
+import { getBot } from "./bots";
+import { resolveEndpoint } from "./provider";
+import { assertGoogleConversationAccess, googleAccountsForBot } from "./googleWorkspacePolicy";
+import { resolveInside, MAX_READ_BYTES } from "./workspace";
 
-type Pending = { request: ToolApprovalRequest; decide: (approved: boolean) => void };
+type Pending = { request: ToolApprovalRequest; decide: (approved: boolean) => void; verify: () => string };
 const shared = globalThis as typeof globalThis & { sparkToolApprovals?: Map<string, Pending> };
 const pending = () => shared.sparkToolApprovals ??= new Map();
+const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+function approvalBinding(request: ToolApprovalRequest, context: ToolContext): string {
+  const run = getRun(request.runId);
+  if (!run || run.status !== "running") throw new Error("This approval's attempt is no longer running.");
+  const actor = context.bot?.id ?? request.handoff?.from.id ?? (run.bot_snapshot ? JSON.parse(run.bot_snapshot).id : "spark");
+  assertGoogleConversationAccess(request.conversationId, actor);
+  const profile = getBot(actor), endpoint = resolveEndpoint(context.endpoint || profile.endpoint || run.endpoint);
+  const target = request.handoff ? getBot(request.handoff.to.id) : null;
+  const targetEndpoint = target ? resolveEndpoint(target.endpoint || endpoint.id) : null;
+  let file: unknown = null;
+  if (["write_file", "edit_file"].includes(request.tool) && typeof request.args.path === "string") {
+    const target = resolveInside(request.args.path, request.workspace);
+    try {
+      const info = statSync(target);
+      if (!info.isFile() || info.size > MAX_READ_BYTES) throw new Error("Approval requires an inspectable workspace text file.");
+      file = { path: target, sha256: createHash("sha256").update(readFileSync(target)).digest("hex") };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      file = { path: target, absent: true };
+    }
+  }
+  // Never persist credentials; hash the effective recipient configuration and
+  // permission set. OAuth credential refresh is not a grant change.
+  return digest({ runId: run.id, actor, profile, endpoint, model: context.model || profile.model || run.model,
+    target, targetEndpoint, targetModel: target ? target.model || context.model || run.model : null,
+    grants: googleAccountsForBot(actor).map(account => ({ id: account.id, services: account.services, calendarIds: account.calendarIds })), file });
+}
+
+function persistApproval(request: ToolApprovalRequest, context: ToolContext): () => string {
+  const task = taskContext(request.runId)!;
+  const verify = AsyncResource.bind(() => approvalBinding(request, context));
+  const binding = verify();
+  taskTransaction(db(), () => {
+    db().prepare("INSERT INTO task_approvals (id,run_id,task_id,request,action_digest,actor_binding,state,created,expires) VALUES (?,?,?,?,?,?,'pending',?,?)")
+      .run(request.id, request.runId, task.taskId, JSON.stringify(request), digest(request), binding, request.created, request.created + 24 * 60 * 60 * 1000);
+    appendTaskEvent(db(), task.taskId, request.runId, "approval_requested", { approvalId: request.id, tool: request.tool });
+  });
+  return verify;
+}
+
+function expireApproval(id: string, reason: string) {
+  const row = db().prepare("SELECT task_id,run_id FROM task_approvals WHERE id=? AND state IN ('pending','approved')").get(id) as { task_id: string; run_id: string } | undefined;
+  if (!row) return;
+  taskTransaction(db(), () => {
+    db().prepare("UPDATE task_approvals SET state='expired',reason=? WHERE id=? AND state IN ('pending','approved')").run(reason, id);
+    appendTaskEvent(db(), row.task_id, row.run_id, "approval_expired", { approvalId: id, reason });
+  });
+}
 
 export function pendingApprovals(conversationId: string) {
   return [...pending().values()].map(entry => entry.request).filter(request => request.conversationId === conversationId && getRun(request.runId)?.status === "running");
@@ -17,6 +74,21 @@ export function pendingApprovals(conversationId: string) {
 export function decideApproval(id: string, runId: string, approved: boolean) {
   const entry = pending().get(id);
   if (!entry || entry.request.runId !== runId || getRun(runId)?.status !== "running") throw new Error("This approval request has expired or was already answered.");
+  try {
+    const currentBinding = approved ? entry.verify() : null;
+    taskTransaction(db(), () => {
+      const stored = db().prepare("SELECT * FROM task_approvals WHERE id=? AND run_id=? AND state='pending'").get(id, runId) as { task_id: string; action_digest: string; actor_binding: string; expires: number } | undefined;
+      if (!stored || stored.expires <= Date.now() || stored.action_digest !== digest(entry.request) || approved && stored.actor_binding !== currentBinding) throw new Error("This approval expired or its action, model, permissions or file changed. No action was executed.");
+      const changed = db().prepare("UPDATE task_approvals SET state=?,decided=?,consumed=? WHERE id=? AND state='pending'")
+        .run(approved ? "consumed" : "denied", Date.now(), approved ? Date.now() : null, id);
+      if (changed.changes !== 1) throw new Error("This approval was already consumed.");
+      appendTaskEvent(db(), stored.task_id, runId, "approval_decided", { approvalId: id, approved, consumed: approved });
+    });
+  } catch (error) {
+    expireApproval(id, error instanceof Error ? error.message : String(error));
+    stopRun(runId);
+    throw error;
+  }
   // Consume the exact pending request once; callers cannot edit its arguments.
   pending().delete(id);
   if (!approved && !entry.request.handoff) stopRun(runId);
@@ -32,18 +104,19 @@ export async function approveBotHandoff(handoff: BotHandoff, context: ToolContex
   const abortSignal = context.signal ? AbortSignal.any([context.signal, signal]) : signal;
   try {
     abortSignal.throwIfAborted();
+    const verify = persistApproval(request, context);
     const approved = await new Promise<boolean>((resolve, reject) => {
       const abort = () => { pending().delete(request.id); reject(abortSignal.reason); };
       const decide = (value: boolean) => {
         abortSignal.removeEventListener("abort", abort);
         if (abortSignal.aborted) reject(abortSignal.reason); else resolve(value);
       };
-      pending().set(request.id, { request, decide });
+      pending().set(request.id, { request, decide, verify });
       abortSignal.addEventListener("abort", abort, { once: true });
     });
     abortSignal.throwIfAborted();
     return approved;
-  } finally { pending().delete(request.id); resume(); }
+  } finally { pending().delete(request.id); expireApproval(request.id, "The waiting run ended; approval cannot authorize a later attempt."); resume(); }
 }
 
 export async function approveCodingAction(tool: string, args: Record<string, unknown>, context: ToolContext, workspace: string): Promise<void> {
@@ -57,6 +130,7 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   const abortSignal = context.signal ? AbortSignal.any([context.signal, signal]) : signal;
   try {
     abortSignal.throwIfAborted();
+    const verify = persistApproval(request, context);
     await new Promise<void>((resolve, reject) => {
       const abort = () => { pending().delete(request.id); reject(abortSignal.reason); };
       const decide = (approved: boolean) => {
@@ -64,9 +138,9 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
         if (approved && !abortSignal.aborted) resolve();
         else reject(abortSignal.reason ?? new DOMException("Action rejected by the user.", "AbortError"));
       };
-      pending().set(request.id, { request, decide });
+      pending().set(request.id, { request, decide, verify });
       abortSignal.addEventListener("abort", abort, { once: true });
     });
     abortSignal.throwIfAborted();
-  } finally { pending().delete(request.id); resume(); }
+  } finally { pending().delete(request.id); expireApproval(request.id, "The waiting run ended; approval cannot authorize a later attempt."); resume(); }
 }

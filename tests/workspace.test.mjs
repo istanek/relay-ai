@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { readWorkspaceFile, writeWorkspaceFile, editWorkspaceFile, resolveInside, listWorkspace, runWorkspaceCommand } from "../lib/workspace.ts";
+import { readWorkspaceFile, writeWorkspaceFile, editWorkspaceFile, resolveInside, listWorkspace, searchWorkspace, runWorkspaceCommand } from "../lib/workspace.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const cleanups = [];
@@ -11,6 +11,20 @@ const temp = () => { const item = tempWorkspace(); cleanups.push(() => item.clea
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const quote = text => `'${text.replaceAll("'", "''")}'`;
 const runNode = file => process.platform === "win32" ? `& ${quote(process.execPath)} ${quote(file)}` : `${quote(process.execPath)} ${quote(file)}`;
+
+test("literal search accepts one file and preserves line numbers and workspace boundaries", () => {
+  const root = temp(), outside = temp();
+  writeWorkspaceFile("visualizer.html", "<html>\nconst mode = 'aurora';\n</html>", root);
+  writeWorkspaceFile("unrelated.html", "aurora", root);
+  const result = searchWorkspace("aurora", "visualizer.html", root);
+  assert.equal(result.scanned, 1); assert.equal(result.truncated, false);
+  assert.deepEqual(result.matches, [{ path: "visualizer.html", line: 2, text: "const mode = 'aurora';" }]);
+  assert.equal(searchWorkspace("missing", "visualizer.html", root).matches.length, 0);
+  assert.equal(searchWorkspace("aurora", ".", root).matches.length, 2);
+  writeFileSync(join(outside, "secret.txt"), "aurora");
+  symlinkSync(outside, join(root, "escape"), process.platform === "win32" ? "junction" : "dir");
+  assert.throws(() => searchWorkspace("aurora", "escape/secret.txt", root), /outside/);
+});
 
 test("file edits enforce exact matches and stale-write hashes", () => {
   const root = temp();

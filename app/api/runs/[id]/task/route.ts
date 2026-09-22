@@ -1,0 +1,18 @@
+import { db, getRun } from "@/lib/db";
+import { taskContext, taskEvents } from "@/lib/taskCoordinator";
+import { operationsForRun } from "@/lib/toolOperations";
+import { getBot } from "@/lib/bots";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+  const { id } = await context.params, run = getRun(id);
+  if (!run) return Response.json({ error: "No such run." }, { status: 404 });
+  const task = taskContext(id);
+  if (!task) return Response.json({ task: null, attempts: [], events: [], operations: [] });
+  const after = Number(new URL(request.url).searchParams.get("after") || 0);
+  return Response.json({ task: { ...task, ownerBotName: getBot(task.ownerBotId).name },
+    attempts: db().prepare("SELECT run_id,work_key,attempt_no,previous_run_id,parent_run_id,state,started,ended FROM task_attempts WHERE task_id=? ORDER BY started,run_id").all(task.taskId),
+    events: taskEvents(id, Number.isFinite(after) ? after : 0), operations: operationsForRun(id) }, { headers: { "cache-control": "no-store" } });
+}

@@ -7,6 +7,8 @@ import { db, getSetting, setSetting } from "./db";
 import { modelHome, llamaExecutable, importModelFiles } from "./modelLibrary";
 import { ensureLlamaRuntime } from "./nativeRuntime";
 import { ensureLocalModelConnection } from "./localModelConnection";
+import { isModelWeightFile } from "./modelFiles";
+import { modelImageSupport, modelPathInside, preparedProjector, type ImageSupport } from "./modelVision";
 
 const changes = globalThis as typeof globalThis & { sparkLocalModelChanging?: boolean };
 export function localModelChanging(baseUrl: string) {
@@ -45,6 +47,7 @@ export type LocalModel = {
    * know its ggml type - so a model directory may name its own binary.
    */
   server: string;
+  imageSupport?: ImageSupport;
 };
 
 export type LocalServerState = {
@@ -60,6 +63,8 @@ export type LocalServerState = {
   loading: string | null;
   error: string | null;
   restoring: boolean;
+  /** Reported by the running server, never inferred from model/projector filenames. */
+  supportsImages?: boolean;
 };
 
 type LlamaState = {
@@ -219,7 +224,7 @@ export function listLocalModels(): LocalModel[] {
     }
 
     for (const entry of entries) {
-      if (!entry.toLowerCase().endsWith(".gguf") || isShardTail(entry)) continue;
+      if (!isModelWeightFile(entry) || isShardTail(entry)) continue;
       const file = entry;
       if (imported.has(file.toLowerCase())) continue;
       if (found.some(model => model.file.toLowerCase() === file.toLowerCase())) continue;
@@ -246,6 +251,7 @@ export function listLocalModels(): LocalModel[] {
         trainedContext: header.trainedContext,
         loaded: state().file === file && !state().loading && !state().error && isAlive(state().pid),
         server: executable,
+        imageSupport: modelImageSupport(file, modelHome()),
       });
     }
   }
@@ -285,6 +291,16 @@ export async function localServerState(): Promise<LocalServerState> {
   }
 
   const probe = await portAnswers();
+  let supportsImages: boolean | undefined;
+  if (probe.model) {
+    try {
+      const response = await fetch(`${llamaBaseUrl().replace(/\/v1$/, "")}/props`, { redirect: "error", signal: AbortSignal.timeout(2000) });
+      if (response.ok) {
+        const props = await response.json();
+        if (typeof props?.modalities?.vision === "boolean") supportsImages = props.modalities.vision;
+      } else await response.body?.cancel();
+    } catch { /* Older/custom servers may not advertise modalities. */ }
+  }
 
   return {
     running: Boolean(probe.model) && !current.loading,
@@ -297,6 +313,7 @@ export async function localServerState(): Promise<LocalServerState> {
     loading: current.loading,
     error: current.error,
     restoring: Boolean(current.restoring),
+    ...(supportsImages !== undefined ? { supportsImages } : {}),
   };
 }
 
@@ -311,8 +328,12 @@ function contextFor(model: LocalModel): number {
   return Math.min(model.trainedContext, cap);
 }
 
-function baseArgs(model: LocalModel): string[] {
+function baseArgs(model: LocalModel, projector?: string): string[] {
   const extra = (process.env.LLAMA_EXTRA_ARGS ?? "").trim();
+  if (projector) {
+    modelPathInside(modelHome(), projector);
+    if (!lstatSync(projector).isFile()) throw new Error("The prepared image projector is no longer a regular file.");
+  }
   return [
     "--model", model.file,
     "--alias", model.name,
@@ -323,6 +344,7 @@ function baseArgs(model: LocalModel): string[] {
     // Tool calling needs the model's own chat template applied.
     "--jinja",
     ...(extra ? extra.split(/\s+/) : []),
+    ...(projector ? ["--mmproj", projector] : []),
   ];
 }
 
@@ -373,6 +395,13 @@ export async function loadLocalModel(file: string, { restore = false }: { restor
   };
   if (current.stopping) await current.stopping;
   checkPending();
+  // Validate before stopping a working model. Stop also cancels the streaming hash;
+  // startup restoration never downloads or activates a new component.
+  const preflightController = new AbortController(); current.controller = preflightController;
+  let projector: string | undefined;
+  try { projector = await preparedProjector(model.file, modelHome(), preflightController.signal); }
+  finally { if (current.controller === preflightController) current.controller = undefined; }
+  checkPending();
 
   // Something else is on the port. Loading a second model would fight it for
   // the GPU, and it is not ours to stop.
@@ -402,7 +431,7 @@ export async function loadLocalModel(file: string, { restore = false }: { restor
   try {
     if (!existsSync(model.server)) model.server = await ensureLlamaRuntime(controller.signal);
     controller.signal.throwIfAborted();
-    const child = spawn(model.server, baseArgs(model), {
+    const child = spawn(model.server, baseArgs(model, projector), {
     detached: false,
     stdio: ["ignore", "ignore", "pipe"],
     windowsHide: true,

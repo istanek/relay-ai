@@ -4,13 +4,18 @@ import { splitHandle } from "./observations";
 import { readWorkspaceFile, resolveInside, runWorkspaceCommand } from "./workspace";
 import { excerpt } from "./limits";
 import type { CheckResult, Emit, Verification } from "./types";
+import { artifactPaths, artifactManifest, contractDigest, independentArtifactChecks, retainVerificationEvidence, hasVerifiableArtifacts } from "./artifactVerification";
 
 /** Checks run in code. The model cannot set their outcome to "passed". */
-export async function verifyTask(conversationId: string, root: string, signal?: AbortSignal, emit?: Emit): Promise<Verification> {
+export async function verifyTask(conversationId: string, root: string, signal?: AbortSignal, emit?: Emit, runId?: string): Promise<Verification> {
   const contract = getAgentState(conversationId).contract;
-  if (!contract?.checks.length) throw new Error("No acceptance checks are defined. Set a task contract with concrete checks first.");
+  if (!contract?.checks.length && !hasVerifiableArtifacts(conversationId, runId)) throw new Error("No acceptance checks are defined. Set a task contract with concrete checks first.");
   const results: CheckResult[] = [];
-  for (const [index, check] of contract.checks.entries()) {
+  const paths = artifactPaths(conversationId, runId), contractHash = contractDigest(conversationId);
+  let initialArtifacts: string;
+  try { initialArtifacts = JSON.stringify(artifactManifest(paths, root)); }
+  catch { initialArtifacts = "missing-or-unreadable"; }
+  for (const [index, check] of (contract?.checks ?? []).entries()) {
     signal?.throwIfAborted();
     const id = `acceptance-${index}`;
     emit?.({ type: "stage", id, label: check.description, icon: "chart", state: "active" });
@@ -44,7 +49,19 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
     emit?.({ type: "stage", id, label: check.description, detail, icon: "chart", state: passed ? "done" : "error" });
   }
   signal?.throwIfAborted();
-  const verification = { passed: results.every(result => result.passed), results, checkedAt: Date.now() };
+  let artifacts: Verification["artifacts"] = [];
+  try {
+    const before = artifactManifest(paths, root);
+    results.push(...await independentArtifactChecks(paths, root, signal));
+    artifacts = artifactManifest(paths, root);
+    if (initialArtifacts !== JSON.stringify(artifacts) || JSON.stringify(before) !== JSON.stringify(artifacts) || contractHash !== contractDigest(conversationId)) throw new Error("Artifacts or criteria changed during verification. Verify the current version again.");
+  } catch (error) {
+    signal?.throwIfAborted();
+    results.push({ check: { kind: "file_exists", target: ".", description: "Stable artifact evidence" }, passed: false, detail: String(error), evidence: {} });
+  }
+  const verification: Verification = { passed: results.every(result => result.passed), results, checkedAt: Date.now(), contractHash, artifacts };
+  try { retainVerificationEvidence(conversationId, root, verification); }
+  catch (error) { verification.passed = false; verification.results.push({ check: { kind: "file_exists", target: ".", description: "Retain evidence" }, passed: false, detail: String(error), evidence: {} }); }
   saveVerification(conversationId, verification);
   return verification;
 }

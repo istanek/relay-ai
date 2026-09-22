@@ -1,0 +1,127 @@
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
+import { extname } from "node:path";
+import { Script } from "node:vm";
+import { db, getAgentState, listMessages, listRuns } from "./db";
+import { splitHandle } from "./observations";
+import { resolveInside } from "./workspace";
+import type { CheckResult, Verification } from "./types";
+
+export type ArtifactManifest = { path: string; sha256: string; bytes: number }[];
+const digest = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
+export const contractDigest = (conversationId: string) => digest(JSON.stringify(getAgentState(conversationId).contract));
+
+/** Scope is explicit check targets and files actually returned by mutation tools.
+ * It does not assert that arbitrary commands cannot affect other OS files. */
+export function artifactPaths(conversationId: string, runId?: string): string[] {
+  const state = getAgentState(conversationId), paths = new Set<string>();
+  for (const check of state.contract?.checks ?? []) if (["file_exists", "file_contains"].includes(check.kind)) paths.add(check.target);
+  const messages = listMessages(conversationId);
+  const contractRun = state.contract?.runId;
+  const start = contractRun ? messages.find(message => message.run_id === contractRun)?.created ?? 0 : 0;
+  const activeRun = runId ?? listRuns(conversationId).at(-1)?.id;
+  const attempts = new Set<string>();
+  if (!contractRun && activeRun) {
+    attempts.add(activeRun);
+    for (const row of db().prepare("SELECT run_id FROM task_attempts WHERE task_id=(SELECT task_id FROM task_attempts WHERE run_id=?) AND work_key=?").all(activeRun, conversationId) as { run_id: string }[]) attempts.add(row.run_id);
+  }
+  for (const row of messages) {
+    if (row.role !== "tool" || !["write_file", "edit_file", "generate_image"].includes(row.name)) continue;
+    // Include earlier attempts of the same contract, but do not validate unrelated old chats.
+    if (start && row.created < start) continue;
+    if (!contractRun && activeRun && !attempts.has(row.run_id ?? "")) continue;
+    try { const value = JSON.parse(splitHandle(row.content).content); if (typeof value.path === "string") paths.add(value.path); } catch { /* Archived/missing evidence is not invented. */ }
+  }
+  return [...paths].sort();
+}
+
+const supportedArtifact = (path: string) => [".json", ".html", ".htm", ".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(extname(path).toLowerCase());
+export function hasVerifiableArtifacts(conversationId: string, runId?: string): boolean {
+  return artifactPaths(conversationId, runId).some(supportedArtifact);
+}
+
+export function artifactManifest(paths: string[], root: string): ArtifactManifest {
+  return paths.map(path => {
+    const file = resolveInside(path, root), info = statSync(file);
+    if (!info.isFile() || info.size > 64 * 1024 * 1024) throw new Error(`Cannot verify ${path}: expected a file of at most 64 MiB.`);
+    const bytes = readFileSync(file);
+    return { path, sha256: digest(bytes), bytes: bytes.length };
+  });
+}
+
+export function verificationIsCurrent(conversationId: string, root: string): boolean {
+  const verification = getAgentState(conversationId).verification;
+  if (!verification?.passed || !verification.contractHash || !verification.artifacts) return false;
+  if (contractDigest(conversationId) !== verification.contractHash) return false;
+  try { return JSON.stringify(artifactManifest(verification.artifacts.map(file => file.path), root)) === JSON.stringify(verification.artifacts); }
+  catch { return false; }
+}
+
+type HtmlVerifier = (options: { file: string; root: string; selectors?: string[] }, signal?: AbortSignal) => Promise<{ passed: boolean; errors: string[]; blockedRequests?: number }>;
+
+/** Parse data and compile scripts without executing generated code in Node. */
+export async function independentArtifactChecks(paths: string[], root: string, signal?: AbortSignal): Promise<CheckResult[]> {
+  const checks: CheckResult[] = [];
+  for (const path of paths) {
+    signal?.throwIfAborted();
+    const ext = extname(path).toLowerCase();
+    if (!supportedArtifact(path)) continue;
+    let passed = true, detail = "", evidence: Record<string, unknown> = { path };
+    try {
+      const file = resolveInside(path, root), info = statSync(file);
+      if (info.size > 64 * 1024 * 1024) throw new Error("Artifact is too large for the bounded independent check.");
+      const bytes = readFileSync(file); evidence.sha256 = digest(bytes);
+      if (ext === ".json") { JSON.parse(bytes.toString("utf8")); detail = "JSON parsed successfully"; }
+      else if (ext === ".html" || ext === ".htm") {
+        const html = bytes.toString("utf8"); let scripts = 0, data = 0;
+        for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
+          const type = /\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(match[1]);
+          const mime = (type?.[1] ?? type?.[2] ?? type?.[3] ?? "").trim().toLowerCase();
+          if (["application/json", "application/ld+json", "importmap"].includes(mime)) {
+            try { JSON.parse(match[2]); data++; }
+            catch (error) {
+              const line = html.slice(0, match.index).split("\n").length;
+              const id = /\bid\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(match[1]);
+              throw new Error(`${path}: invalid inline JSON${id ? ` in #${id[1] || id[2]}` : ""}, script starts at HTML line ${line}. ${error instanceof Error ? error.message : String(error)}`);
+            }
+          }
+          else if (!["module"].includes(mime) && (!mime || /(?:java|ecma)script/.test(mime))) { new Script(match[2], { filename: path }); scripts++; }
+        }
+        detail = `Parsed ${data} inline JSON blocks and compiled ${scripts} classic scripts`;
+        const verifier = (globalThis as typeof globalThis & { __sparkChatVerifyHtml?: HtmlVerifier }).__sparkChatVerifyHtml;
+        if (verifier) {
+          const runtime = await verifier({ file, root }, signal); evidence.runtime = runtime;
+          passed = runtime.passed; detail += passed ? "; isolated browser loaded without JavaScript errors" : `; browser check failed: ${runtime.errors.join("; ").slice(0, 1200)}`;
+        } else { evidence.runtime = "unavailable"; detail += "; browser behavior not checked in this process"; }
+        evidence.limit = "Syntax and page-load checks do not prove requested functional behavior; acceptance checks must exercise it.";
+      } else {
+        const { default: sharp } = await import("sharp");
+        const image = sharp(bytes, { limitInputPixels: 40_000_000 });
+        const metadata = await image.metadata(); await image.stats();
+        evidence.width = metadata.width; evidence.height = metadata.height; detail = "Image decoded successfully";
+      }
+    } catch (error) { signal?.throwIfAborted(); passed = false; detail = error instanceof Error ? error.message : String(error); }
+    checks.push({ check: { kind: "file_exists", target: path, description: `Independent artifact check: ${path}` }, passed, detail, evidence });
+  }
+  return checks;
+}
+
+export function retainVerificationEvidence(conversationId: string, root: string, verification: Verification) {
+  const store = db();
+  store.exec(`CREATE TABLE IF NOT EXISTS artifact_evidence (
+    id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    path TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, content BLOB, created INTEGER NOT NULL);`);
+  // Keep immutable bytes for bounded source artifacts, and hashes for large images.
+  let retained = 0;
+  for (const artifact of verification.artifacts ?? []) {
+    let content: Buffer | null = null;
+    if (artifact.bytes <= 2 * 1024 * 1024 && retained + artifact.bytes <= 16 * 1024 * 1024) {
+      const bytes = readFileSync(resolveInside(artifact.path, root));
+      if (digest(bytes) !== artifact.sha256) throw new Error("Artifact changed while retaining verification evidence. Verify again.");
+      content = bytes; retained += bytes.length;
+    }
+    if (!store.prepare("SELECT 1 FROM artifact_evidence WHERE conversation_id=? AND path=? AND sha256=? LIMIT 1").get(conversationId, artifact.path, artifact.sha256)) {
+      store.prepare("INSERT INTO artifact_evidence VALUES (?,?,?,?,?,?,?)").run(randomUUID(), conversationId, artifact.path, artifact.sha256, artifact.bytes, content, verification.checkedAt);
+    }
+  }
+}

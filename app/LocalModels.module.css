@@ -1,0 +1,14 @@
+.support { margin-top: 9px; max-width: 620px; font-size: 12px; overflow-wrap: anywhere; }
+.support .label { display: inline-block; color: var(--sp-muted); font-weight: 600; }
+.support .label[data-ready="true"] { color: var(--sp-accent); }
+.support p { margin: 4px 0 8px; color: var(--sp-muted); line-height: 1.5; }
+.support button { max-width: 100%; padding: 6px 9px; white-space: normal; }
+.support .error { color: var(--sp-danger); }
+.warning { margin-top: 8px; padding: 9px; border: 1px solid var(--sp-line); border-radius: 8px; }
+.warning label { display: flex; align-items: flex-start; gap: 6px; line-height: 1.5; }
+.warning input { flex: 0 0 auto; margin-top: 3px; }
+.progress { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.progress progress { width: min(240px, 100%); accent-color: var(--sp-accent); }
+.downloadPackage { margin: 10px 0; padding: 12px; border: 1px solid var(--sp-line); border-radius: 8px; background: var(--sp-inset); overflow-wrap: anywhere; font-size: 12px; }
+.downloadPackage p { margin: 5px 0; line-height: 1.5; }
+.downloadPackage small { color: var(--sp-muted); }

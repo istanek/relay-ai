@@ -1,0 +1,141 @@
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync, existsSync, copyFileSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { join, dirname, resolve, relative, isAbsolute } from "node:path";
+import { pathToFileURL, fileURLToPath } from "node:url";
+import sharp from "sharp";
+import { desktopApiFetch } from "./desktop-api.mjs";
+
+// Real main.js/server/UI, with no provider configured and no response stubs.
+// This verifies local interactions only; it is not model/service validation.
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+assert.equal(existsSync(join(root, ".env.local")), false, "Use a checkout without a provider fallback file");
+const output = join(root, "tests/.tmp", `real-local-ui-${Date.now()}`), profile = join(output, "profile"), workspace = join(output, "workspace");
+mkdirSync(profile, { recursive: true }); mkdirSync(workspace, { recursive: true });
+let sourceDb, sourceDbHash;
+if (process.env.SPARK_REAL_HISTORY_DB) {
+  sourceDb = resolve(process.env.SPARK_REAL_HISTORY_DB);
+  const rel = relative(join(root, "tests/.tmp"), sourceDb);
+  assert.ok(rel && !rel.startsWith("..") && !isAbsolute(rel), "Only the authorized isolated test history may be copied");
+  assert.equal(existsSync(sourceDb + "-wal"), false, "Wait until the source test database is closed and checkpointed");
+  sourceDbHash = createHash("sha256").update(readFileSync(sourceDb)).digest("hex");
+  copyFileSync(sourceDb, join(profile, "spark-chat.db"));
+}
+const env = { ...process.env };
+for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete env[name];
+Object.assign(env, { NODE_ENV: "production", SPARK_CHAT_PROFILE: profile, SPARK_CHAT_DB: join(profile, "spark-chat.db"), SPARK_CHAT_CONFIG_FILE: join(profile, "config.env"), SPARK_AGENT_HOME: join(profile, "agent"), AGENT_WORKSPACE: workspace,
+  SPARK_BUILD_DIR: process.env.SPARK_BUILD_DIR || ".next-handoff", AGENT_AUTO_LEARN: "false", OLLAMA_LAN_DISCOVERY: "false", LLAMA_MODEL_DIRS: join(output, "no-models"), LLM_ENDPOINTS: "unconfigured", LLM_UNCONFIGURED_URL: "http://127.0.0.1:9/v1", LLM_UNCONFIGURED_TYPE: "openai", IMAGE_GENERATOR_ENDPOINT: "" });
+delete env.ELECTRON_RUN_AS_NODE;
+const launcher = join(output, "launch-real-app.cjs");
+writeFileSync(launcher, `const { app } = require('electron');\napp.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); });\nimport(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});\n`);
+const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
+const proof = { application: "electron/main.js", sourceVersion: JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version, buildDirectory: env.SPARK_BUILD_DIR, mockedResponses: false, providerRequests: false, userConfigCopied: false, profile, workspace, checks: {} }, errors = [];
+let app;
+try {
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env });
+  const page = await app.firstWindow(); page.setDefaultTimeout(20000); page.on("pageerror", error => errors.push(error.message));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const input = page.getByRole("textbox", { name: "Message", exact: true }); await input.waitFor();
+  const base = new URL(page.url()).origin;
+  const fetch = await desktopApiFetch(app, base);
+  const capture = async name => {
+    await app.evaluate(async ({ BrowserWindow }) => { await BrowserWindow.getAllWindows()[0].webContents.capturePage(); });
+    await page.waitForTimeout(100);
+    const image = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    writeFileSync(join(output, name), Buffer.from(image, "base64"));
+  };
+  if (process.env.SPARK_NATIVE_PASTE_EXISTING === "1") {
+    // Exercise the native clipboard without replacing or attempting to restore
+    // OLE/private formats. Never send clipboard content to a model or screenshot it.
+    // Electron 44 removed availableFormats; has() is now asynchronous and can
+    // inspect MIME availability without reading payloads or writing any format.
+    const hasImage = await app.evaluate(async ({ clipboard }) => (await Promise.all(["image/png", "image/jpeg", "image/bmp", "image/webp"].map(format => clipboard.has(format)))).some(Boolean));
+    if (hasImage) {
+      await input.fill("Native paste draft."); await input.focus();
+      const pasted = page.waitForResponse(response => response.url().endsWith("/api/upload") && response.request().method() === "POST", { timeout: 15000 });
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.paste());
+      const response = await pasted; assert.equal(response.status(), 200);
+      const value = await response.json(); assert.ok(value.attachments.some(item => item.kind === "image"));
+      assert.ok((await input.inputValue()).includes("Native paste draft."));
+      for (const attachment of value.attachments) await page.getByRole("button", { name: `Remove ${attachment.name}`, exact: true }).click();
+      await input.fill("");
+      proof.checks.nativeClipboardPaste = { passed: true, nativeCommand: "webContents.paste", physicalKeyboardUsed: false, clipboardWritten: false, providerRequests: false };
+    } else proof.checks.nativeClipboardPaste = { passed: null, reason: "Current clipboard has no image; preserving its contents.", clipboardWritten: false, physicalKeyboardUsed: false };
+  } else proof.checks.nativeClipboardPaste = { passed: null, reason: "Existing-clipboard native paste was not requested.", clipboardWritten: false };
+  const savedBots = (await (await fetch(base + "/api/bots")).json()).bots;
+  const firstBot = savedBots[0];
+  if (sourceDb) {
+    const catalog = (await (await fetch(base + "/api/conversations")).json()).conversations;
+    let actual;
+    for (const item of catalog) {
+      const data = await (await fetch(`${base}/api/conversations/${item.id}`)).json();
+      if (data.plan.length && data.runs.some(run => run.status === "completed")) { actual = data; break; }
+    }
+    assert.ok(actual, "The actual model's completed history must contain a saved plan");
+    const bot = savedBots.find(bot => bot.id === actual.conversation.bot_id);
+    await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: bot.name, exact: true }).click();
+    await page.locator(`[data-conversation-id="${actual.conversation.id}"] > button`).click();
+    await page.locator(".sp-agent-plan").waitFor();
+    assert.ok(await page.locator(".sp-turn").count());
+    await capture("real-model-plan-before-delete.png");
+    proof.realModelHistory = { sourceDb, conversationId: actual.conversation.id, runId: actual.runs.at(-1).id, model: actual.runs.at(-1).model, plan: actual.plan };
+    const receipt = JSON.parse(actual.runs.at(-1).receipt || "{}");
+    const generatedCode = receipt.changes?.find(change => /\.(?:html?|js|ts|css)$/i.test(change.path));
+    if (generatedCode) {
+      await page.getByRole("button", { name: `Review ${generatedCode.path}`, exact: true }).click();
+      const content = page.getByRole("region", { name: "Code content", exact: true }); await content.waitFor();
+      assert.ok((await content.innerText()).length > 100, "The real generated artifact must load through the file API");
+      proof.checks.actualGeneratedArtifactCodeReview = { path: generatedCode.path, characters: (await content.innerText()).length };
+      await capture("real-model-artifact-code-review.png");
+    }
+    const prose = page.locator(".sp-code").filter({ has: page.getByRole("button", { name: "Copy text", exact: true }) });
+    if (await prose.count()) { assert.equal(await prose.getByRole("button", { name: "Open code review", exact: true }).count(), 0); proof.checks.actualResponseProseCopyOnly = true; }
+    await page.locator(`[data-conversation-id="${actual.conversation.id}"]`).getByRole("button", { name: `Delete ${actual.conversation.title}`, exact: true }).click();
+    await page.getByRole("heading", { name: "What shall we work on?", exact: true }).waitFor();
+    assert.equal(await page.locator(".sp-agent-plan,.sp-context-note,.sp-tool-activity,.sp-code-review,.sp-turn").count(), 0);
+    assert.equal((await fetch(`${base}/api/conversations/${actual.conversation.id}`)).status, 404);
+    proof.checks.actualModelPlanDelete = true;
+    await capture("real-model-plan-deleted-clean.png");
+  }
+  await input.fill("Keep the unsent local draft.");
+  const bytes = await sharp({ create: { width: 64, height: 48, channels: 3, background: "#38bdf8" } }).png().toBuffer();
+  const upload = page.waitForResponse(response => response.url().endsWith("/api/upload") && response.request().method() === "POST");
+  const prevented = await input.evaluate((node, image) => {
+    const data = new DataTransfer(); data.items.add(new File([Uint8Array.from(atob(image), value => value.charCodeAt(0))], "local-paste.png", { type: "image/png" }));
+    const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }); node.dispatchEvent(event); return event.defaultPrevented;
+  }, bytes.toString("base64"));
+  assert.equal(prevented, true); const response = await upload; assert.equal(response.status(), 200);
+  const uploaded = await response.json(); assert.equal(uploaded.attachments[0].kind, "image"); assert.ok(uploaded.attachments[0].data.startsWith("data:image/"));
+  await page.getByRole("button", { name: "Remove local-paste.png", exact: true }).waitFor();
+  assert.equal(await input.inputValue(), "Keep the unsent local draft."); proof.checks.actualImageUploadFromPasteHandler = true;
+  await capture("actual-local-paste.png");
+  const textPrevented = await input.evaluate(node => { const data = new DataTransfer(); data.setData("text/plain", "Pasted text"); const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }); node.dispatchEvent(event); return event.defaultPrevented; });
+  assert.equal(textPrevented, false); proof.checks.textPasteNotIntercepted = true;
+  await page.getByRole("button", { name: "Remove local-paste.png", exact: true }).click(); await input.fill("");
+  await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: firstBot.name, exact: true }).click();
+  const created = await fetch(base + "/api/conversations", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ title: "Actual local deletion check", bot_id: firstBot.id }) });
+  assert.equal(created.status, 200); const { conversation } = await created.json();
+  await page.reload(); await page.locator(`[data-conversation-id="${conversation.id}"] > button`).click();
+  await page.getByRole("button", { name: "Delete Actual local deletion check", exact: true }).click();
+  await page.locator(`[data-conversation-id="${conversation.id}"]`).waitFor({ state: "hidden" });
+  assert.equal((await fetch(`${base}/api/conversations/${conversation.id}`)).status, 404);
+  assert.equal(await page.locator(".sp-agent-plan,.sp-tool-activity,.sp-code-review,.sp-turn").count(), 0);
+  proof.checks.actualEmptyChatDelete = true;
+  await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setMinimumSize(0, 0); window.setContentSize(800, 480); });
+  await page.getByRole("button", { name: /^Configure / }).click();
+  const dialog = page.getByRole("dialog", { name: "Bot settings", exact: true }), save = dialog.getByRole("button", { name: "Save bot", exact: true });
+  // The copied real history can refer to cloud accounts intentionally absent
+  // from this credential-free profile. Save its bot with this app's default.
+  if (sourceDb) await dialog.getByRole("combobox", { name: "Connection", exact: true }).selectOption("");
+  const visible = async () => { const rect = await save.boundingBox(), size = await page.evaluate(() => ({ width: innerWidth, height: innerHeight })); assert.ok(rect && rect.y >= 0 && rect.y + rect.height <= size.height && rect.x >= 0 && rect.x + rect.width <= size.width); };
+  await visible(); await dialog.locator(".sp-bot-settings-body").evaluate(node => { node.scrollTop = node.scrollHeight; }); await visible();
+  await capture("actual-small-save-footer.png");
+  const saved = page.waitForResponse(response => response.url().endsWith("/api/bots") && response.request().method() === "POST"); await save.click(); assert.equal((await saved).status(), 200); await dialog.waitFor({ state: "hidden" });
+  proof.checks.actualBotSave800x480 = true; assert.deepEqual(errors, []); proof.passed = true;
+  console.log(`PASS actual main.js/local API: synthetic paste-event image upload, draft preservation, text paste handler, create/delete, Save at 800x480. Native existing-clipboard check: ${JSON.stringify(proof.checks.nativeClipboardPaste)}. No model or external service requests. Evidence: ${output}`);
+} catch (error) { proof.passed = false; proof.error = String(error); proof.pageErrors = errors; throw error; }
+finally {
+  if (app) await app.close();
+  if (sourceDb) proof.sourceDbUnchanged = createHash("sha256").update(readFileSync(sourceDb)).digest("hex") === sourceDbHash;
+  writeFileSync(join(output, "proof.json"), JSON.stringify(proof, null, 2));
+}

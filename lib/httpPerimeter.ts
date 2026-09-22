@@ -1,0 +1,108 @@
+import { timingSafeEqual } from "node:crypto";
+
+export const SESSION_HEADER = "x-spark-desktop-session";
+export type HttpSession = { origin: string; token: string };
+const shared = globalThis as typeof globalThis & { __sparkChatHttpSession?: HttpSession };
+
+/** Main sets this in memory before importing Next. Never publish it to page JS. */
+export function httpSession(): HttpSession | null {
+  if (shared.__sparkChatHttpSession) return shared.__sparkChatHttpSession;
+  // Standalone automation/server use is an explicit authenticated mode, not a
+  // production bypass. Both values must be supplied by that server's launcher.
+  const token = process.env.SPARK_HTTP_TOKEN, origin = process.env.SPARK_HTTP_ORIGIN;
+  if (!token || !origin || !/^[a-f0-9]{64}$/i.test(token)) return null;
+  try { return { token, origin: localOrigin(origin) }; } catch { return null; }
+}
+
+export function localOrigin(value: string): string {
+  const url = new URL(value);
+  if (url.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
+    || url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw new Error("Expected an exact loopback HTTP origin.");
+  return url.origin;
+}
+
+type Policy = { methods: readonly string[]; body?: "json" | "multipart" | "none" };
+const READ: Policy = { methods: ["GET", "HEAD"] };
+const JSON_POST: Policy = { methods: ["POST"], body: "json" };
+const READ_POST: Policy = { methods: ["GET", "HEAD", "POST"], body: "json" };
+/** Every new API must explicitly choose its methods/body policy. OAuth callback
+ * is a separate one-use loopback listener in googleWorkspace.ts, not an exception
+ * to this app origin's authentication. */
+export const API_POLICIES: Record<string, Policy> = {
+  "/api/accounts": READ_POST, "/api/agent-memory": READ_POST,
+  "/api/agent-settings": READ_POST, "/api/agent-settings/test": JSON_POST,
+  "/api/agent-settings/test-search": JSON_POST, "/api/artifacts": READ_POST,
+  "/api/bots": READ_POST, "/api/bots/icon": READ_POST,
+  "/api/bots/suggest": JSON_POST, "/api/bots/transfer": READ_POST,
+  "/api/capabilities": READ, "/api/chat": JSON_POST,
+  "/api/conversations": READ_POST, "/api/development-runtime": READ,
+  "/api/integrations": READ_POST,
+  "/api/local-models": { methods: ["GET", "HEAD", "POST", "DELETE"], body: "json" },
+  "/api/model-choice": JSON_POST, "/api/model-library": READ_POST,
+  "/api/model-recommendations": READ, "/api/models": READ,
+  "/api/obsidian": READ_POST, "/api/tasks": READ_POST,
+  "/api/tasks/review": JSON_POST, "/api/tool-approvals": READ_POST,
+  "/api/ui-preferences": { methods: ["GET", "HEAD", "PATCH"], body: "json" },
+  "/api/upload": { methods: ["POST"], body: "multipart" },
+  "/api/workspace": { methods: ["GET", "HEAD", "POST", "PATCH"], body: "json" },
+};
+export function apiPolicy(path: string): Policy | undefined {
+  if (API_POLICIES[path]) return API_POLICIES[path];
+  if (/^\/api\/conversations\/[a-zA-Z0-9_-]+$/.test(path)) return { methods: ["GET", "HEAD", "PATCH", "DELETE"], body: "json" };
+  if (/^\/api\/runs\/[a-zA-Z0-9_-]+\/(receipt|workers|task)$/.test(path)) return READ;
+  if (/^\/api\/runs\/[a-zA-Z0-9_-]+\/stop$/.test(path)) return { methods: ["POST"], body: "none" };
+}
+
+const denied = (status: number, message: string) => Response.json({ error: message }, {
+  status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" },
+});
+function sameSecret(actual: string | null, expected: string): boolean {
+  if (!actual || !/^[a-f0-9]{64}$/i.test(actual) || actual.length !== expected.length) return false;
+  return timingSafeEqual(Buffer.from(actual), Buffer.from(expected));
+}
+
+/** Returns a rejection, or null when the central boundary permits dispatch. */
+export function checkHttpRequest(request: Request, options: { session?: HttpSession | null; development?: boolean } = {}): Response | null {
+  const session = options.session === undefined ? httpSession() : options.session;
+  const development = options.development ?? process.env.NODE_ENV === "development";
+  let url: URL, expected: URL;
+  try {
+    url = new URL(request.url);
+    // Production has no unauthenticated fallback, including standalone builds.
+    if (!session && !development) return denied(503, "Start this server through the desktop app or configure its authenticated loopback session.");
+    expected = new URL(session ? localOrigin(session.origin) : localOrigin(url.origin));
+  } catch { return denied(403, "Invalid application origin."); }
+  if (request.headers.get("host")?.toLowerCase() !== expected.host.toLowerCase()) return denied(403, "Invalid application host.");
+  // Do not trust forwarded host/protocol from clients talking directly to loopback.
+  if (request.headers.has("forwarded")) return denied(403, "Forwarded requests are not accepted.");
+  const origin = request.headers.get("origin");
+  if (origin && origin !== expected.origin) return denied(403, "Cross-origin requests are not accepted.");
+  if (request.headers.get("sec-fetch-site") === "cross-site") return denied(403, "Cross-site requests are not accepted.");
+  if (session && !sameSecret(request.headers.get(SESSION_HEADER), session.token)) return denied(401, "This request is not from the application session.");
+  const method = request.method.toUpperCase();
+  // Dev has no secret so all mutations require a browser-origin proof as well
+  // as a non-simple body format. Native dev clients must supply the exact Origin.
+  if (!session && !["GET", "HEAD"].includes(method) && origin !== expected.origin) return denied(403, "Development writes require the exact application Origin.");
+  if (!url.pathname.startsWith("/api/")) return ["GET", "HEAD"].includes(method) ? null : denied(405, "Method not allowed.");
+  const policy = apiPolicy(url.pathname);
+  if (!policy) return denied(404, "No such application endpoint.");
+  if (!policy.methods.includes(method)) return denied(405, "Method not allowed.");
+  if (["GET", "HEAD"].includes(method)) return null;
+  const type = request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+  // Existing Stop/DELETE intentionally have empty bodies. They still require
+  // session authorization; a submitted body must satisfy the declared policy.
+  if (policy.body === "none" || method === "DELETE") {
+    if (request.headers.get("content-length") && request.headers.get("content-length") !== "0") return denied(415, "This action does not accept a request body.");
+    return null;
+  }
+  if (policy.body === "multipart" ? type !== "multipart/form-data" : type !== "application/json") return denied(415, "Unsupported request content type.");
+  return null;
+}
+
+export function responseSecurityHeaders(development = process.env.NODE_ENV === "development"): Record<string, string> {
+  return {
+    "x-content-type-options": "nosniff", "x-frame-options": "DENY",
+    "referrer-policy": "no-referrer", "cross-origin-opener-policy": "same-origin",
+    "content-security-policy": `default-src 'self'; script-src 'self' 'unsafe-inline'${development ? " 'unsafe-eval'" : ""}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'${development ? " ws: wss:" : ""}; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
+  };
+}

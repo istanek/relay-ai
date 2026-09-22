@@ -7,6 +7,7 @@ import { combinedSignal, excerpt, wait, boundedNumber } from "./limits";
 import { reviewEvidence } from "./reviewEvidence";
 import type { SemanticReview } from "./types";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
+import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
 
 type NoulQuestion = { type: "noul"; instructions: string; criteria: { true: string; false: string } };
 const question = (instructions: string, yes: string, no: string): NoulQuestion => ({ type: "noul", instructions, criteria: { true: yes, false: no } });
@@ -110,7 +111,7 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
     let response: Response | undefined;
     for (let attempt = 0; attempt < 3; attempt++) {
       requestSignal.throwIfAborted();
-      response = await fetch(endpoint, { method: "POST", redirect: "error", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify(request), signal: requestSignal });
+      response = await taskModelFetch({ purpose: "semantic_review", endpoint: "typesafe", model: settings.typeSafeModel }, endpoint, { method: "POST", redirect: "error", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify(request), signal: requestSignal });
       if (![429, 529].includes(response.status) || attempt === 2) break;
       const after = response.headers.get("retry-after");
       await response.body?.cancel();
@@ -118,6 +119,7 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
     }
     if (!response?.ok) throw new Error(`TypeSafe returned HTTP ${response?.status ?? "unknown"}. ${response?.status === 401 ? "Check the API key." : "Validation was not completed."}`);
     const data = await response.json();
+    reportTaskResponseUsage(response, { promptTokens: data.usage?.input_tokens, completionTokens: data.usage?.output_tokens });
     const values: Record<string, number> = {};
     for (const id of Object.keys(questions)) {
       const value = data.answers?.[id];

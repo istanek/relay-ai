@@ -103,8 +103,10 @@ export type SemanticReview = {
 export type AcceptanceCheck = { kind: "command" | "file_exists" | "file_contains" | "source_url"; target: string; expected?: string; description: string };
 export type TaskContract = { objective: string; scope: string[]; constraints: string[]; acceptance: string[]; checks: AcceptanceCheck[]; decisions: string[]; risks: string[]; proposedBy: "agent"; runId: string };
 export type CheckResult = { check: AcceptanceCheck; passed: boolean; detail: string; evidence: unknown };
-export type Verification = { passed: boolean; results: CheckResult[]; checkedAt: number };
+export type Verification = { passed: boolean; results: CheckResult[]; checkedAt: number; contractHash?: string; artifacts?: { path: string; sha256: string; bytes: number }[] };
 export type RunReceipt = {
+  task?: { taskId: string; attempt: number; ownerBotId: string; roundsUsed: number; roundLimit: number; roundsRemaining: number; contractVersion: number; state: string } | null;
+  operations?: { id: string; tool: string; state: string; started: number; ended: number | null; detail: string }[];
   status: RunStatus; objective: string; userRequest: string; workspace: string;
   error?: string;
   changes: { path: string; sha256: string; operation: string }[];

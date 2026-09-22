@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentRun, ConversationDelegation, PlanStep, RunStats, RunStatus, TaskContract, Verification, RunReceipt } from "./types";
+import { migrateTaskSchema, finishTaskAttempt, taskTransaction } from "./taskSchema";
 
 /**
  * node:sqlite, built into Node 22. The point of choosing it over
@@ -290,6 +291,7 @@ export function db(): DatabaseSync {
   `);
   if (!indexed) handle.exec("INSERT INTO session_fts(session_fts) VALUES ('rebuild')");
 
+  migrateTaskSchema(handle);
   recoverInterruptedRuns(handle);
   handle.exec("CREATE UNIQUE INDEX IF NOT EXISTS one_active_run ON runs(conversation_id) WHERE status = 'running'");
 
@@ -306,8 +308,12 @@ export function recoverInterruptedRuns(handle: DatabaseSync = db()) {
     if (alive) {
       try { process.kill(run.owner_pid, 0); } catch (error) { alive = (error as NodeJS.ErrnoException).code === "EPERM"; }
     }
-    if (!alive) handle.prepare("UPDATE runs SET status = 'interrupted', ended = ?, error = ? WHERE id = ? AND status = 'running' AND owner_pid = ?")
-      .run(Date.now(), "The app stopped during this run. Check the last action before continuing.", run.id, run.owner_pid);
+    if (!alive) taskTransaction(handle, () => {
+      const reason = "The app stopped during this run. Check the last action before continuing.";
+      const changed = handle.prepare("UPDATE runs SET status = 'interrupted', ended = ?, error = ? WHERE id = ? AND status = 'running' AND owner_pid = ?")
+        .run(Date.now(), reason, run.id, run.owner_pid);
+      if (changed.changes) finishTaskAttempt(handle, run.id, "interrupted", reason);
+    });
   }
 }
 
@@ -428,6 +434,18 @@ export function deleteConversation(id: string) {
   const family = conversationFamily(id);
   db().exec("BEGIN IMMEDIATE");
   try {
+    // Operation evidence intentionally has no cascading FK: uncertain external
+    // effects must survive lost owners. Do not orphan that evidence on deletion.
+    if (db().prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_operations'").get()) {
+      for (const member of family) {
+        const unknown = db().prepare("SELECT 1 FROM tool_operations o JOIN runs r ON r.id=o.run_id WHERE r.conversation_id=? AND o.state IN ('executing','outcome_unknown') LIMIT 1").get(member);
+        if (unknown) throw new Error("Review and resolve the operation with an unknown outcome before deleting this conversation.");
+      }
+      for (const member of family) {
+        db().prepare("DELETE FROM workspace_write_owners WHERE run_id IN (SELECT id FROM runs WHERE conversation_id=? AND status<>'running')").run(member);
+        db().prepare("DELETE FROM tool_operations WHERE run_id IN (SELECT id FROM runs WHERE conversation_id=?)").run(member);
+      }
+    }
     for (const member of family.reverse()) db().prepare("DELETE FROM conversations WHERE id = ?").run(member);
     db().exec("COMMIT");
   } catch (error) { db().exec("ROLLBACK"); throw error; }
@@ -594,8 +612,12 @@ export function listRuns(conversationId: string): AgentRun[] {
 }
 
 export function finishRun(id: string, status: RunStatus, error = "", stats?: RunStats) {
-  db().prepare("UPDATE runs SET status = ?, error = ?, stats = ?, ended = ? WHERE id = ?")
-    .run(status, error, stats ? JSON.stringify(stats) : "", Date.now(), id);
+  const handle = db();
+  taskTransaction(handle, () => {
+    const changed = handle.prepare("UPDATE runs SET status = ?, error = ?, stats = ?, ended = ? WHERE id = ? AND status='running'")
+      .run(status, error, stats ? JSON.stringify(stats) : "", Date.now(), id);
+    if (changed.changes) finishTaskAttempt(handle, id, status, error);
+  });
 }
 
 export function getAgentState(conversationId: string): { plan: PlanStep[]; memory: string; omittedIds: string[]; contract: TaskContract | null; verification: Verification | null } {
@@ -627,7 +649,8 @@ export function saveContract(conversationId: string, contract: TaskContract | nu
 }
 
 export function saveVerification(conversationId: string, verification: Verification | null) {
-  db().prepare("UPDATE agent_state SET verification = ? WHERE conversation_id = ?").run(verification ? JSON.stringify(verification) : "", conversationId);
+  db().prepare(`INSERT INTO agent_state (conversation_id, verification) VALUES (?, ?)
+    ON CONFLICT(conversation_id) DO UPDATE SET verification = excluded.verification`).run(conversationId, verification ? JSON.stringify(verification) : "");
 }
 
 export function saveReceipt(runId: string, receipt: RunReceipt) {
