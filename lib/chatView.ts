@@ -1,0 +1,145 @@
+import type { Attachment, Conversation, PlanStep, ReviewTarget, StreamEvent, TaskContract } from "./types";
+import type { BotIdentity } from "./botTypes";
+import { findActiveRun, newTurn, type ConversationSnapshot, type Turn } from "./chatTurns";
+
+/**
+ * The per-conversation view state of the chat page, as one pure reducer.
+ *
+ * Every field here is presentation that must vanish together when the user
+ * leaves a conversation: the run indicator, the plan, the contract, the
+ * streamed turns, the preview panel. app/page.tsx used to keep them in fourteen
+ * independent useState calls plus a ref, and every reset had to remember all of
+ * them; docs/ARCHITECTURE-DESKTOP.md warned that one forgotten setter brings
+ * back a ghost panel or plan. `detach` now returns EMPTY_CHAT_VIEW, and the type
+ * checker refuses a new field without a reset value.
+ *
+ * The reducer is not a race guard. Whether a late response may touch the view
+ * is still decided at the call site by navigationRef/abortRef checks; this
+ * module only knows how a permitted event changes the state. No action carries
+ * a function, so every action is structuredClone-able and the purity test can
+ * replay them. useReducer has no precedent in this app; this is the first.
+ */
+export type ContextInfo = { estimatedTokens: number; limit: number; omittedMessages: number };
+export type RoutingOffer = { bot: BotIdentity; reason: string; question: string; attachments: Attachment[] };
+export type ChatViewState = {
+  openedConversation: Conversation | null; conversationLoading: boolean; turns: Turn[];
+  running: boolean; stopping: boolean; runId: string | null; plan: PlanStep[]; contract: TaskContract | null; contextInfo: ContextInfo | null; elapsed: number;
+  reviewTarget: ReviewTarget | null; reviewNotice: string; closedPreviewRunId: string | null;
+  routingChecking: boolean; routingOffer: RoutingOffer | null;
+};
+export const EMPTY_CHAT_VIEW: ChatViewState = Object.freeze({
+  openedConversation: null, conversationLoading: false, turns: Object.freeze([] as Turn[]) as Turn[],
+  running: false, stopping: false, runId: null, plan: Object.freeze([] as PlanStep[]) as PlanStep[], contract: null, contextInfo: null, elapsed: 0,
+  reviewTarget: null, reviewNotice: "", closedPreviewRunId: null,
+  routingChecking: false, routingOffer: null,
+});
+export type ChatViewAction =
+  | { type: "detach" }
+  | { type: "loading"; loading: boolean }
+  | { type: "opened"; snapshot: ConversationSnapshot; turns: Turn[] }
+  | { type: "conversationCreated"; conversation: Conversation }
+  | { type: "routingStarted" }
+  | { type: "routingFinished"; offer: RoutingOffer | null }
+  | { type: "routingCleared" }
+  | { type: "runStarted"; resume: boolean }
+  | { type: "botSwitched" }
+  | { type: "turnAdded"; id: string; question: string; attachments: Attachment[] }
+  | { type: "streamEvent"; turnId: string; conversationId: string; fallbackBotId: string; event: StreamEvent }
+  | { type: "turnFailed"; turnId: string; message: string }
+  | { type: "runFinished"; turnId?: string }
+  | { type: "recovered"; snapshot: ConversationSnapshot; turns: Turn[] | null }
+  | { type: "polled"; snapshot: ConversationSnapshot; turns: Turn[] }
+  | { type: "tick"; seconds: number }
+  | { type: "stopping"; stopping: boolean }
+  | { type: "previewShown"; target: ReviewTarget }
+  | { type: "reviewOpened"; target: ReviewTarget }
+  | { type: "previewClosed" }
+  | { type: "notice"; notice: string };
+
+const sameFile = (current: ReviewTarget | null, target: ReviewTarget) => current?.kind === "file" && target.kind === "file"
+  && current.path === target.path && current.root === target.root && current.runId === target.runId && current.sha256 === target.sha256;
+const mapTurn = (state: ChatViewState, turnId: string, change: (turn: Turn) => Turn): ChatViewState => ({ ...state, turns: state.turns.map(turn => turn.id === turnId ? change(turn) : turn) });
+const lastPart = (turn: Turn, change: (part: NonNullable<Turn["responses"]>[number]) => NonNullable<Turn["responses"]>[number]) =>
+  turn.responses?.map((part, index) => index === turn.responses!.length - 1 ? change(part) : part);
+
+/** Stream events change the turn they belong to; four of them also have effects at the call site (preview, sidebar, bot tab), which stay there. */
+function applyStreamEvent(state: ChatViewState, action: Extract<ChatViewAction, { type: "streamEvent" }>): ChatViewState {
+  const { event, turnId, fallbackBotId } = action;
+  switch (event.type) {
+    case "code_preview": case "title": return state;
+    case "stage": return mapTurn(state, turnId, turn => {
+      const existing = turn.stages.findIndex(stage => stage.id === event.id);
+      if (existing === -1) return event.state === "done" ? turn : { ...turn, stages: [...turn.stages, { ...event, botId: turn.responses?.at(-1)?.bot.id ?? fallbackBotId }] };
+      const stages = [...turn.stages];
+      stages[existing] = { ...stages[existing], state: event.state, detail: event.detail ?? stages[existing].detail, label: event.label || stages[existing].label, icon: event.icon ?? stages[existing].icon, attachments: event.attachments ?? stages[existing].attachments };
+      return { ...turn, stages };
+    });
+    case "thinking": return mapTurn(state, turnId, turn => ({ ...turn, thinking: turn.thinking + event.delta, responses: lastPart(turn, part => ({ ...part, thinking: part.thinking + event.delta })) }));
+    case "delta": return mapTurn(state, turnId, turn => ({ ...turn, reply: turn.reply + event.text, responses: lastPart(turn, part => ({ ...part, content: part.content + event.text })) }));
+    case "replace_reply": return mapTurn(state, turnId, turn => ({ ...turn, reply: event.text, responses: turn.responses?.filter(part => part.id !== event.rejectedMessageId) }));
+    case "speaker": return mapTurn(state, turnId, turn => ({ ...turn, responses: [...(turn.responses ?? []), { id: event.messageId, bot: event.bot, content: "", thinking: "" }] }));
+    case "handoff": {
+      const decorated = mapTurn(state, turnId, turn => ({ ...turn, responses: turn.responses?.map(part => part.id === event.messageId ? { ...part, handoff: event.handoff } : part) }));
+      const current = state.openedConversation;
+      return current?.id === action.conversationId
+        ? { ...decorated, openedConversation: { ...current, bot_id: event.handoff.to.id, handoffBotIds: [...new Set([...(current.handoffBotIds ?? []), event.handoff.from.id])] } }
+        : decorated;
+    }
+    case "stats": return mapTurn(state, turnId, turn => ({ ...turn, stats: event.stats }));
+    case "run": return { ...mapTurn(state, turnId, turn => ({ ...turn, run: event.run, done: event.run.status !== "running" })), runId: event.run.id };
+    case "plan": return { ...state, plan: event.steps };
+    case "contract": return { ...state, contract: event.contract };
+    case "context": return { ...state, contextInfo: event };
+    case "error": return mapTurn(state, turnId, turn => ({ ...turn, error: event.message }));
+    case "done": return mapTurn(state, turnId, turn => ({ ...turn, done: true }));
+    default: { const never: never = event; return never; }
+  }
+}
+
+export function chatViewReducer(state: ChatViewState, action: ChatViewAction): ChatViewState {
+  switch (action.type) {
+    case "detach": return EMPTY_CHAT_VIEW;
+    case "loading": return { ...state, conversationLoading: action.loading };
+    case "opened": {
+      const active = findActiveRun(action.snapshot.runs);
+      return { ...state, openedConversation: action.snapshot.conversation, turns: action.turns, plan: action.snapshot.plan ?? [], contract: action.snapshot.contract ?? null, contextInfo: null,
+        runId: active?.id ?? null, running: Boolean(active), elapsed: active ? state.elapsed : 0 };
+    }
+    case "conversationCreated": return { ...state, openedConversation: action.conversation };
+    case "routingStarted": return { ...state, routingChecking: true };
+    case "routingFinished": return { ...state, routingChecking: false, routingOffer: action.offer };
+    case "routingCleared": return { ...state, routingOffer: null };
+    // A fresh request clears the previous task's plan and contract; Continue keeps them.
+    case "runStarted": return { ...state, running: true, stopping: false, runId: null, ...(action.resume ? {} : { contract: null, plan: [] }) };
+    // Switching to the recipient bot mid-send: only the turns and the preview leave; the run and its abort controller stay alive.
+    case "botSwitched": return { ...state, turns: [], reviewTarget: null };
+    case "turnAdded": return { ...state, turns: [...state.turns, newTurn(action.id, action.question, action.attachments)], running: true };
+    case "streamEvent": return applyStreamEvent(state, action);
+    case "turnFailed": return mapTurn(state, action.turnId, turn => ({ ...turn, error: action.message, done: true }));
+    case "runFinished": {
+      const finished = { ...state, running: false, stopping: false, elapsed: 0 };
+      return action.turnId ? mapTurn(finished, action.turnId, turn => ({ ...turn, done: true })) : finished;
+    }
+    // A dropped observer connection recovers the durable run: turns, running and runId only.
+    case "recovered": {
+      const active = findActiveRun(action.snapshot.runs);
+      return { ...state, ...(action.turns ? { turns: action.turns } : {}), running: Boolean(active), runId: active?.id ?? null, elapsed: active ? state.elapsed : 0 };
+    }
+    // The reopened-run poll: while a run is active the tracked runId stays; when it ends the indicators clear.
+    case "polled": {
+      const active = findActiveRun(action.snapshot.runs);
+      const polled = { ...state, openedConversation: action.snapshot.conversation, turns: action.turns, plan: action.snapshot.plan ?? [], contract: action.snapshot.contract ?? null };
+      return active ? polled : { ...polled, running: false, stopping: false, runId: null, elapsed: 0 };
+    }
+    case "tick": { const elapsed = state.running ? action.seconds : 0; return elapsed === state.elapsed ? state : { ...state, elapsed }; }
+    case "stopping": return { ...state, stopping: action.stopping };
+    // An automatic preview never reopens the run the user closed, and an identical file target keeps its reference so the panel does not refetch.
+    case "previewShown":
+      if (action.target.kind !== "snippet" && action.target.runId === state.closedPreviewRunId) return state;
+      return sameFile(state.reviewTarget, action.target) ? state : { ...state, reviewTarget: action.target };
+    case "reviewOpened": return { ...state, reviewTarget: action.target, closedPreviewRunId: null, reviewNotice: "" };
+    case "previewClosed": return { ...state, closedPreviewRunId: state.reviewTarget && state.reviewTarget.kind !== "snippet" ? state.reviewTarget.runId || null : state.closedPreviewRunId, reviewTarget: null };
+    case "notice": return { ...state, reviewNotice: action.notice };
+    default: { const never: never = action; return never; }
+  }
+}

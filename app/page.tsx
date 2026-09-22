@@ -1,15 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { ICONS, type IconName } from "@/lib/icons";
 import { sseData } from "@/lib/sse";
-import { artifactFromRun, findActiveRun, newTurn, previewTarget, snapshotPreview, toTurns, type ConversationSnapshot, type StoredMessage, type Turn } from "@/lib/chatTurns";
+import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns, type ConversationSnapshot } from "@/lib/chatTurns";
+import { chatViewReducer, EMPTY_CHAT_VIEW, type RoutingOffer } from "@/lib/chatView";
 import TasksPanel from "./TasksPanel";
 import BotAvatar from "./BotAvatar";
 import BotSettings from "./BotSettings";
 import BotTasks from "./BotTasks";
 import BotRoutingPrompt from "./BotRoutingPrompt";
-import { DEFAULT_BOT, type BotProfile, type BotIdentity, type BotHandoff } from "@/lib/botTypes";
+import { DEFAULT_BOT, type BotProfile, type BotIdentity } from "@/lib/botTypes";
 import AgentSettings from "./AgentSettings";
 import AgentProfile from "./AgentProfile";
 import { ExportObsidianButton } from "./ObsidianSettings";
@@ -31,17 +32,12 @@ import type {
   EndpointModels,
   ConnectionSettings,
   StreamEvent,
-  CodeProgress,
-  AgentRun,
-  PlanStep,
-  TaskContract,
 } from "@/lib/types";
 
 /** endpoint id and model id, as one value so a <select> can carry it. */
 type Choice = { endpoint: string; model: string };
 type ComposerDraft = { text: string; attachments: Attachment[] };
 type RoutingDecision = { botId: string; question: string; attachments: Attachment[] };
-type RoutingOffer = { bot: BotIdentity; reason: string; question: string; attachments: Attachment[] };
 
 const CHOICE_KEY = "spark-chat.choice";
 
@@ -136,11 +132,14 @@ export default function Home() {
   const setActiveId = useCallback((id: string | null) => {
     activeIdRef.current = id; setActiveIdState(id);
   }, []);
-  const [openedConversation, setOpenedConversation] = useState<Conversation | null>(null);
+  // Everything that must vanish together when the user leaves a conversation
+  // lives in one reducer (lib/chatView.ts); detachView dispatches a single reset.
+  // The race guards below stay refs checked at the call sites.
+  const [view, dispatch] = useReducer(chatViewReducer, EMPTY_CHAT_VIEW);
+  const { openedConversation, conversationLoading, turns, running, stopping, runId, plan, contract, contextInfo, elapsed, reviewTarget, reviewNotice, routingChecking, routingOffer } = view;
   const conversationOwner = (openedConversation?.id === activeId ? openedConversation : conversations.find(item => item.id === activeId))?.bot_id || activeBotId;
   const historicalBotView = Boolean(activeId && conversationOwner !== activeBotId);
   const delegation = (openedConversation?.id === activeId ? openedConversation : conversations.find(item => item.id === activeId))?.delegation;
-  const [turns, setTurns] = useState<Turn[]>([]);
   const [composers, setComposers] = useState<Record<string, ComposerDraft>>({});
   const composerKey = activeId ?? `new-chat:${activeBotId}`;
   const draft = composers[composerKey]?.text ?? "";
@@ -152,18 +151,12 @@ export default function Home() {
   const [uploading, setUploading] = useState(false);
   const uploadsInFlight = useRef(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [running, setRunning] = useState(false);
   const [agentSettingsOpen, setAgentSettingsOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [settingsRevision, setSettingsRevision] = useState(0);
   const catalogRequest = useRef<AbortController | null>(null);
   const localReadRevision = useRef(0);
   const localStatusKey = useRef<string | null>(null);
-  const [stopping, setStopping] = useState(false);
-  const [runId, setRunId] = useState<string | null>(null);
-  const [plan, setPlan] = useState<PlanStep[]>([]);
-  const [contract, setContract] = useState<TaskContract | null>(null);
-  const [contextInfo, setContextInfo] = useState<{ estimatedTokens: number; limit: number; omittedMessages: number } | null>(null);
   const streamingRef = useRef(false);
   const [endpoints, setEndpoints] = useState<EndpointModels[] | null>(null);
   const [choice, setChoice] = useState<Choice | null>(null);
@@ -184,31 +177,19 @@ export default function Home() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [workspaceBrowserOpen, setWorkspaceBrowserOpen] = useState(false);
-  const [reviewTarget, setReviewTarget] = useState<ReviewTarget | null>(null);
   const reviewLocked = useRef(false);
-  const closedPreviewRun = useRef<string | null>(null);
-  const [reviewNotice, setReviewNotice] = useState("");
-  const onEditLockChange = useCallback((locked: boolean) => { reviewLocked.current = locked; if (!locked) setReviewNotice(""); }, []);
+  const onEditLockChange = useCallback((locked: boolean) => { reviewLocked.current = locked; if (!locked) dispatch({ type: "notice", notice: "" }); }, []);
   const canLeaveEditor = useCallback(() => {
     if (!reviewLocked.current) return true;
-    setReviewNotice("Save or cancel editing before closing this file or changing views. Your edits are still here."); return false;
+    dispatch({ type: "notice", notice: "Save or cancel editing before closing this file or changing views. Your edits are still here." }); return false;
   }, []);
-  const showAutomaticReview = useCallback((target: ReviewTarget) => {
-    if (reviewLocked.current || (target.kind !== "snippet" && target.runId === closedPreviewRun.current)) return;
-    setReviewTarget(current => current?.kind === "file" && target.kind === "file" &&
-      current.path === target.path && current.root === target.root && current.runId === target.runId && current.sha256 === target.sha256
-      ? current : target);
-  }, []);
+  // The reducer refuses the run the user closed and keeps an identical file target's reference.
+  const showAutomaticReview = useCallback((target: ReviewTarget) => { if (reviewLocked.current) return; dispatch({ type: "previewShown", target }); }, []);
   const reviewOpener = useRef<HTMLElement | null>(null);
-  const [conversationLoading, setConversationLoading] = useState(false);
-  const [routingChecking, setRoutingChecking] = useState(false);
-  const [routingOffer, setRoutingOffer] = useState<RoutingOffer | null>(null);
   const routingRequest = useRef<AbortController | null>(null);
   const navigationRef = useRef(0);
   const [workspaceDraft, setWorkspaceDraft] = useState("");
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
-  /** Seconds the current run has been going, for the working panel. */
-  const [elapsed, setElapsed] = useState(0);
 
   const abortRef = useRef<AbortController | null>(null);
   const streamRef = useRef<HTMLDivElement | null>(null);
@@ -216,20 +197,18 @@ export default function Home() {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const openReview = useCallback((target: ReviewTarget) => {
     if (!canLeaveEditor()) return;
-    closedPreviewRun.current = null; setReviewNotice("");
     reviewOpener.current = document.activeElement as HTMLElement | null;
-    setReviewTarget(target); setAgentSettingsOpen(false);
+    dispatch({ type: "reviewOpened", target }); setAgentSettingsOpen(false);
   }, [canLeaveEditor]);
   const closeReview = useCallback(() => {
     if (!canLeaveEditor()) return;
-    if (reviewTarget && reviewTarget.kind !== "snippet") closedPreviewRun.current = reviewTarget.runId || null;
-    setReviewTarget(null);
+    dispatch({ type: "previewClosed" });
     requestAnimationFrame(() => {
       const opener = reviewOpener.current;
       if (opener?.isConnected && opener !== document.body && !opener.closest("[hidden]")) opener.focus();
       else inputRef.current?.focus();
     });
-  }, [canLeaveEditor, reviewTarget]);
+  }, [canLeaveEditor]);
   useEffect(() => {
     const node = inputRef.current;
     if (node) { node.style.height = "auto"; node.style.height = `${Math.min(node.scrollHeight, 200)}px`; }
@@ -298,13 +277,11 @@ export default function Home() {
   }, [loadConversations]);
 
   // A run can take a dozen rounds, and a still screen reads as a hung one.
+  // Zeroing the counter moved into every reducer transition that clears `running`.
   useEffect(() => {
-    if (!running) {
-      setElapsed(0);
-      return;
-    }
+    if (!running) return;
     const started = Date.now();
-    const timer = setInterval(() => setElapsed(Math.round((Date.now() - started) / 1000)), 500);
+    const timer = setInterval(() => dispatch({ type: "tick", seconds: Math.round((Date.now() - started) / 1000) }), 500);
     return () => clearInterval(timer);
   }, [running]);
 
@@ -525,12 +502,11 @@ export default function Home() {
     // Invalidate in-flight snapshots and stream callbacks before clearing the
     // presentation. Detaching the view does not stop a durable background run.
     navigationRef.current += 1;
-    routingRequest.current?.abort(); routingRequest.current = null; setRoutingChecking(false); setRoutingOffer(null);
+    routingRequest.current?.abort(); routingRequest.current = null;
     abortRef.current?.abort(); abortRef.current = null; streamingRef.current = false;
-    setRunning(false); setStopping(false); setRunId(null); setContextInfo(null); setElapsed(0);
-    setOpenedConversation(null); setConversationLoading(false);
-    setUploadError(null); setPlan([]); setContract(null); setTurns([]); setReviewTarget(null);
-    setReviewNotice(""); closedPreviewRun.current = null; reviewOpener.current = null;
+    reviewOpener.current = null;
+    dispatch({ type: "detach" });
+    setUploadError(null);
     return navigationRef.current;
   }, []);
 
@@ -538,31 +514,25 @@ export default function Home() {
     async (id: string, viewBotId?: string) => {
       if (!canLeaveEditor()) return;
       setAgentSettingsOpen(false);
-      const navigation = detachView(); setActiveId(id); setConversationLoading(true);
+      const navigation = detachView(); setActiveId(id); dispatch({ type: "loading", loading: true });
       try {
       const response = await fetch(`/api/conversations/${id}`);
       if (!response.ok) throw new Error("Could not open this conversation.");
       const data: ConversationSnapshot = await response.json();
       if (navigation !== navigationRef.current) return;
       setActiveId(id);
-      setOpenedConversation(data.conversation);
+      // toTurns runs here, inside the try, so a malformed snapshot is still swallowed below and never throws inside the reducer.
+      dispatch({ type: "opened", snapshot: data, turns: toTurns(data.messages, data.runs) });
       const selectedBot = viewBotId && data.conversation.handoffBotIds?.includes(viewBotId) ? viewBotId : data.conversation.bot_id || "spark";
       setActiveBotId(selectedBot);
       try { localStorage.setItem("spark-chat.bot", selectedBot); } catch { /* Optional UI preference. */ }
       lastBotChats.current[selectedBot] = id;
-      setTurns(toTurns(data.messages, data.runs));
-      setPlan(data.plan ?? []);
-      setContract(data.contract ?? null);
-      setContextInfo(null);
-      const active = findActiveRun(data.runs);
-      setRunId(active?.id ?? null);
-      setRunning(Boolean(active));
       const target = snapshotPreview(data.runs, data.codePreview);
       if (target) showAutomaticReview(target);
       setUploadError(null);
       pinnedRef.current = true;
       } catch (error) { if (navigation === navigationRef.current) setUploadError((error as Error).message); }
-      finally { if (navigation === navigationRef.current) setConversationLoading(false); }
+      finally { if (navigation === navigationRef.current) dispatch({ type: "loading", loading: false }); }
     },
     [detachView, canLeaveEditor, showAutomaticReview],
   );
@@ -672,7 +642,7 @@ export default function Home() {
 
     if (!override && !decision) {
       const controller = new AbortController(), navigation = navigationRef.current;
-      routingRequest.current = controller; setRoutingChecking(true);
+      routingRequest.current = controller; dispatch({ type: "routingStarted" });
       const timeout = setTimeout(() => controller.abort(), 4000);
       let suggestion: RoutingOffer | null = null;
       try {
@@ -685,17 +655,14 @@ export default function Home() {
       } catch { /* A suggestion is optional; keep the selected bot if unavailable. */ }
       finally { clearTimeout(timeout); }
       if (navigation !== navigationRef.current || routingRequest.current !== controller) return;
-      routingRequest.current = null; setRoutingChecking(false);
-      if (suggestion) { setRoutingOffer(suggestion); return; }
+      routingRequest.current = null; dispatch({ type: "routingFinished", offer: suggestion });
+      if (suggestion) return;
     }
 
-    setRoutingOffer(null);
+    dispatch({ type: "routingCleared" });
     const switchingBot = targetBot.id !== activeBotId;
     navigationRef.current += 1;
-    setRunning(true);
-    setStopping(false);
-    setRunId(null);
-    if (!override) { setContract(null); setPlan([]); }
+    dispatch({ type: "runStarted", resume: Boolean(override) });
     streamingRef.current = true;
     const controller = new AbortController();
     abortRef.current = controller;
@@ -711,11 +678,11 @@ export default function Home() {
         if (!response.ok || !data.conversation) throw new Error(data.error || "Could not create this chat.");
         created = data.conversation;
       } catch (error) { if (abortRef.current === controller) setUploadError((error as Error).message); }
-      if (!created) { if (abortRef.current === controller) { setRunning(false); streamingRef.current = false; abortRef.current = null; } return; }
+      if (!created) { if (abortRef.current === controller) { dispatch({ type: "runFinished" }); streamingRef.current = false; abortRef.current = null; } return; }
       if (abortRef.current !== controller) return;
       conversationId = created.id;
       setActiveId(created.id);
-      setOpenedConversation(created);
+      dispatch({ type: "conversationCreated", conversation: created });
       conversationListRevision.current += 1;
       setConversations((current) => [created, ...current]);
     }
@@ -723,63 +690,28 @@ export default function Home() {
     if (switchingBot) {
       if (activeId) lastBotChats.current[activeBotId] = activeId;
       lastBotChats.current[targetBot.id] = conversationId;
-      setActiveBotId(targetBot.id); setTurns([]); setReviewTarget(null);
+      setActiveBotId(targetBot.id); dispatch({ type: "botSwitched" });
       try { localStorage.setItem("spark-chat.bot", targetBot.id); } catch { /* Optional UI preference. */ }
     }
 
     const turnId = `turn-${Date.now()}`;
 
     if (!override) { setDraft(""); setPending([]); }
-    setTurns((current) => [...current, newTurn(turnId, question, attachments)]);
-    setRunning(true);
+    dispatch({ type: "turnAdded", id: turnId, question, attachments });
     pinnedRef.current = true;
 
-    const update = (change: (turn: Turn) => Turn) => {
-      if (abortRef.current === controller) setTurns((current) => current.map((turn) => (turn.id === turnId ? change(turn) : turn)));
-    };
-
+    // The reducer applies each event to its turn; the effects on the sidebar,
+    // the bot tab and the preview panel stay here. The stage fallback bot and
+    // the conversation id are deliberately the values captured when this send
+    // started, not the current render.
     const apply = (event: StreamEvent) => {
       if (abortRef.current !== controller) return;
+      dispatch({ type: "streamEvent", turnId, conversationId: conversationId!, fallbackBotId: activeBotId, event });
       switch (event.type) {
         case "code_preview":
           showAutomaticReview(previewTarget(event.preview));
           break;
-        case "stage":
-          update((turn) => {
-            const existing = turn.stages.findIndex((stage) => stage.id === event.id);
-            if (existing === -1) {
-              return event.state === "done"
-                ? turn
-                : { ...turn, stages: [...turn.stages, { ...event, botId: turn.responses?.at(-1)?.bot.id ?? activeBotId }] };
-            }
-            const stages = [...turn.stages];
-            stages[existing] = {
-              ...stages[existing],
-              state: event.state,
-              detail: event.detail ?? stages[existing].detail,
-              label: event.label || stages[existing].label,
-              icon: event.icon ?? stages[existing].icon,
-              attachments: event.attachments ?? stages[existing].attachments,
-            };
-            return { ...turn, stages };
-          });
-          break;
-        // The kiosk streamed these and had nowhere to put them.
-        case "thinking":
-          update((turn) => ({ ...turn, thinking: turn.thinking + event.delta, responses: turn.responses?.map((part, index) => index === turn.responses!.length - 1 ? { ...part, thinking: part.thinking + event.delta } : part) }));
-          break;
-        case "delta":
-          update((turn) => ({ ...turn, reply: turn.reply + event.text, responses: turn.responses?.map((part, index) => index === turn.responses!.length - 1 ? { ...part, content: part.content + event.text } : part) }));
-          break;
-        case "replace_reply":
-          update(turn => ({ ...turn, reply: event.text, responses: turn.responses?.filter(part => part.id !== event.rejectedMessageId) }));
-          break;
-        case "speaker":
-          update(turn => ({ ...turn, responses: [...(turn.responses ?? []), { id: event.messageId, bot: event.bot, content: "", thinking: "" }] }));
-          break;
         case "handoff":
-          update(turn => ({ ...turn, responses: turn.responses?.map(part => part.id === event.messageId ? { ...part, handoff: event.handoff } : part) }));
-          setOpenedConversation(current => current?.id === conversationId ? { ...current, bot_id: event.handoff.to.id, handoffBotIds: [...new Set([...(current.handoffBotIds ?? []), event.handoff.from.id])] } : current);
           setConversations(current => current.map(chat => chat.id === conversationId ? { ...chat, bot_id: event.handoff.to.id, handoffBotIds: [...new Set([...(chat.handoffBotIds ?? []), event.handoff.from.id])] } : chat));
           lastBotChats.current[event.handoff.from.id] = conversationId!;
           lastBotChats.current[event.handoff.to.id] = conversationId!;
@@ -787,22 +719,8 @@ export default function Home() {
           try { localStorage.setItem("spark-chat.bot", event.handoff.to.id); } catch { /* Optional UI preference. */ }
           void loadConversations();
           break;
-        case "stats":
-          update((turn) => ({ ...turn, stats: event.stats }));
-          break;
         case "run":
-          setRunId(event.run.id);
-          update(turn => ({ ...turn, run: event.run, done: event.run.status !== "running" }));
           { const target = artifactFromRun(event.run); if (target) showAutomaticReview(target); }
-          break;
-        case "plan":
-          setPlan(event.steps);
-          break;
-        case "contract":
-          setContract(event.contract);
-          break;
-        case "context":
-          setContextInfo(event);
           break;
         case "title":
           setConversations((current) =>
@@ -810,12 +728,6 @@ export default function Home() {
               item.id === conversationId ? { ...item, title: event.title } : item,
             ),
           );
-          break;
-        case "error":
-          update((turn) => ({ ...turn, error: event.message }));
-          break;
-        case "done":
-          update((turn) => ({ ...turn, done: true }));
           break;
       }
     };
@@ -844,11 +756,7 @@ export default function Home() {
           setUploadError(message);
           if (!override) setComposers(current => ({ ...current, [conversationId!]: { text: question, attachments } }));
         }
-        update((turn) => ({
-          ...turn,
-          error: message,
-          done: true,
-        }));
+        if (abortRef.current === controller) dispatch({ type: "turnFailed", turnId, message });
         return;
       }
 
@@ -857,17 +765,13 @@ export default function Home() {
         try { apply(JSON.parse(payload) as StreamEvent); } catch { /* Ignore malformed frames. */ }
       }
     } catch (caught) {
-      if ((caught as Error).name !== "AbortError") {
-        update((turn) => ({ ...turn, error: (caught as Error).message, done: true }));
-      }
+      if ((caught as Error).name !== "AbortError" && abortRef.current === controller) dispatch({ type: "turnFailed", turnId, message: (caught as Error).message });
     } finally {
       void loadConversations();
       if (abortRef.current !== controller) return;
-      update(turn => ({ ...turn, done: true }));
+      dispatch({ type: "runFinished", turnId });
       abortRef.current = null;
       streamingRef.current = false;
-      setRunning(false);
-      setStopping(false);
       void loadConversations();
       inputRef.current?.focus();
       // A dropped observer connection can be recovered from the durable run.
@@ -875,9 +779,7 @@ export default function Home() {
       try {
         const snapshot: ConversationSnapshot = await fetch(`/api/conversations/${conversationId}`).then(response => response.json());
         if (navigation === navigationRef.current && !abortRef.current) {
-          if (!rejectedBeforeRun) setTurns(toTurns(snapshot.messages, snapshot.runs));
-          const active = findActiveRun(snapshot.runs);
-          setRunning(Boolean(active)); setRunId(active?.id ?? null);
+          dispatch({ type: "recovered", snapshot, turns: rejectedBeforeRun ? null : toTurns(snapshot.messages, snapshot.runs) });
           if (!rejectedBeforeRun) {
             const target = snapshotPreview(snapshot.runs, snapshot.codePreview);
             if (target) showAutomaticReview(target);
@@ -895,14 +797,14 @@ export default function Home() {
   const stop = useCallback(async () => {
     if (!runId || stopping || delegation) return;
     const navigation = navigationRef.current;
-    setStopping(true);
+    dispatch({ type: "stopping", stopping: true });
     try {
       const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/stop`, { method: "POST" });
       if (!response.ok) { const data = await response.json(); throw new Error(data.error || "Could not stop this run. Try again."); }
     } catch (error) {
       if (navigation === navigationRef.current) {
         setUploadError((error as Error).message);
-        setStopping(false);
+        dispatch({ type: "stopping", stopping: false });
       }
     }
   }, [runId, stopping, delegation]);
@@ -925,14 +827,10 @@ export default function Home() {
           try { localStorage.setItem("spark-chat.bot", data.conversation.bot_id); } catch { /* Optional UI preference. */ }
           void loadConversations();
         }
-        setOpenedConversation(data.conversation);
-        setTurns(toTurns(data.messages, data.runs));
-        setPlan(data.plan);
-        setContract(data.contract);
+        dispatch({ type: "polled", snapshot: data, turns: toTurns(data.messages, data.runs) });
         const active = findActiveRun(data.runs);
         if (data.codePreview && data.codePreview.runId === (active ?? data.runs.at(-1))?.id) showAutomaticReview(previewTarget(data.codePreview));
         if (!active) {
-          setRunning(false); setStopping(false); setRunId(null);
           const completed = data.runs.find(run => run.id === runId);
           const target = completed && artifactFromRun(completed);
           if (target) showAutomaticReview(target);
@@ -1226,7 +1124,7 @@ export default function Home() {
         </div>
       </div>}
       {routingOffer && <BotRoutingPrompt current={activeBot} suggested={routingOffer.bot} reason={routingOffer.reason}
-        onCancel={() => setRoutingOffer(null)}
+        onCancel={() => dispatch({ type: "routingCleared" })}
         onKeep={() => void send(undefined, { botId: activeBotId, question: routingOffer.question, attachments: routingOffer.attachments })}
         onAccept={() => void send(undefined, { botId: routingOffer.bot.id, question: routingOffer.question, attachments: routingOffer.attachments })} />}
       {workspaceOpen && (

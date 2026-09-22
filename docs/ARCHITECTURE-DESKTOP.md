@@ -136,14 +136,20 @@ as an executing job.** A stored interrupted task can be continued explicitly.
 | --- | --- |
 | Conversation, message, tool-result, run, bot snapshot, plan, contract, receipt | Server SQLite. `listRuns()` is chronological by `rowid` ascending. |
 | In-flight agent execution, cancellation and approval waits | Server process (`lib/runs.ts`, `lib/execution.ts`, approval manager). |
-| Selected conversation/bot, visible turns, activity, open preview, composer drafts | React state/refs in `app/page.tsx`; selected preferences also have DB/localStorage mechanisms. Composer drafts are keyed per chat/new-chat context. |
+| Per-conversation view: opened conversation, loading flag, turns, running/stopping/run ID, plan, contract, context, elapsed, preview target/notice/closed run, routing offer | One `useReducer(chatViewReducer, EMPTY_CHAT_VIEW)` in `app/page.tsx`; the pure reducer and the state type live in `lib/chatView.ts`, the turn mapping in `lib/chatTurns.ts`. |
+| Selected conversation/bot id, sidebar list, composer drafts, app-wide notice (`uploadError`) | React state/refs in `app/page.tsx`; selected preferences also have DB/localStorage mechanisms. Composer drafts are keyed per chat/new-chat context. |
 | Streaming partial code | Bounded process-global `lib/codeProgress.ts` map; not a durable event log. |
 | Artifact contents | Files in the run-pinned workspace. Receipts record paths/hashes; they do not embed every file version. |
 
-`Home` in `app/page.tsx` coordinates these states. It is currently a large
-component with lifecycle logic, model management, settings entry points,
-conversation rendering and composer handling together; correctness depends on
-the navigation/observer guards described below.
+`Home` in `app/page.tsx` coordinates these states. It remains a large component
+with lifecycle logic, model management, settings entry points, conversation
+rendering and composer handling together; since 2026-09-22 the per-conversation
+view is one reducer and the turn mapping is a pure module, while correctness of
+late events still depends on the navigation/observer guards described below.
+The refactor was verified with `tests/chat-view.test.mjs`,
+`tests/chat-turns.test.mjs` and the mocked Electron scripts
+`ui-conversation-reset`, `ui-delegated-routing`, `ui-desktop-feedback` and
+`ui-handoff-views` on `.next-preview`, not with a live model run.
 
 ### Run creation and observer contract
 
@@ -200,11 +206,25 @@ separate from UI polling.
 
 ### Reset and race invariants
 
-The central `detachView()` now synchronously increments `navigationRef`, aborts
-the routing/stream observers and clears visible running/stopping/run ID,
-context, elapsed time, opened conversation, loading/error presentation, plan,
-contract, turns, review target/notice and preview-close bookkeeping. Clearing
-turns also clears the old activity bar's stage.
+The central `detachView()` synchronously increments `navigationRef`, aborts the
+routing/stream observers, nulls `abortRef`, `routingRequest` and `reviewOpener`,
+clears `streamingRef`, dispatches `detach` and clears `uploadError`. `detach`
+returns `EMPTY_CHAT_VIEW`: opened conversation, loading flag, turns, running,
+stopping, run ID, plan, contract, context, elapsed, preview target, notice,
+closed preview run, routing check and routing offer. Clearing turns also clears
+the old activity bar's stage.
+
+Rule: any new per-conversation presentation is a field of `ChatViewState` with
+a value in `EMPTY_CHAT_VIEW`, never a sibling `useState`; the type checker then
+refuses a field without a reset value. App-wide notices (`uploadError`) and all
+race refs stay outside by design. The reducer is not a race guard: the
+`navigationRef`/`abortRef`/`activeIdRef`/`conversationListRevision` checks stay
+at the call sites and decide whether an event may reach `dispatch` at all. The
+`streamEvent` switch is exhaustive, so a new `StreamEvent` variant in
+`lib/types.ts` fails `npm run typecheck` until `lib/chatView.ts` handles it (a
+`return state` case is acceptable). The four site effects of stream events
+(preview from `code_preview` and `run`, sidebar and bot tab from `handoff`,
+sidebar title from `title`) remain in `apply` next to the dispatch.
 
 New chat, successful deletion of the currently displayed chat, and navigation
 to another chat use this reset. Bot switching either opens that bot's remembered
@@ -553,7 +573,7 @@ writing this document.
 | Runtime flags | `LLAMA_EXTRA_ARGS` is split on whitespace; quoted values containing spaces are not parsed as shell-style argument groups. |
 | Connection equivalence | Local URL normalizers generally collapse `localhost` to `127.0.0.1` and trim slashes, but do not fully canonicalize equivalent IPv6/host variants. Inspect possible duplicate connections or missed fresh-health overlays for custom loopback URLs. |
 | Catalog availability | A configured exact model can remain advertised when discovery fails; pinned unavailable entries and empty rows are intentionally retained. UI “Offline” and aggregate counts are diagnostic conventions, not proof of installed software or authentication health. |
-| UI state density | Navigation safety is implemented through refs, revisions and controller checks in a large component. New asynchronous callbacks must preserve those ownership checks and use the shared reset; adding another independently cleared presentation state risks reintroducing a ghost panel/plan. |
+| UI state density | The per-conversation presentation is one reducer state (`lib/chatView.ts`, unit-tested in `tests/chat-view.test.mjs`), so a forgotten reset is now a type error rather than a ghost panel. The remaining density is the orchestration callbacks and refs in `Home`; new asynchronous callbacks must still preserve the navigation/controller ownership checks before dispatching. |
 | Preview durability | Live draft previews are in memory with 12-run retention. Completion relies on receipt references to mutable files. There is no persisted draft replay, file-version archive or multiple-preview history; the latest eligible artifact wins. |
 | Polling scale | Sidebar polls every two seconds; reopened running chat 1.5 seconds; approvals one second. Some polling pauses when hidden, while sidebar/approval refreshes are not uniformly visibility-gated. This is bounded per UI, not an event-driven multi-window subscription model. |
 | Approval status versus prose | Only the approval manager and persisted tool result establish approval state. Model text can be stale or incorrect, as the real handoff incident demonstrated; response labels alone do not diagnose the agent loop. |

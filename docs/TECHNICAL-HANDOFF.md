@@ -93,10 +93,17 @@ callback; `lib/runLoopDispatch.ts` one tool call, progress observation and the
 repetition guard; `lib/runLoopCompletion.ts` the gates before a final answer
 counts and the Continue-time verification. Every block moved verbatim with its
 writes, events and log lines in the original order; the trace test, the full
-suite and TypeScript passed after each step. For the `Home` component the pure
-turn mapping is extracted (`lib/chatTurns.ts`); the reducer for the
-per-conversation view state is the next step and depends on the repaired
-Electron scripts as its regression pin.
+suite and TypeScript passed after each step. **The view decomposition is complete as well**: `lib/chatTurns.ts` holds the
+pure turn mapping and `lib/chatView.ts` the reducer for the per-conversation
+view state (fifteen fields that `detach` resets as one frozen constant, an
+exhaustive `StreamEvent` switch, same-reference returns where the preview panel
+depends on them). `app/page.tsx` shrank from 1411 to 1194 lines, from 47 to 33
+`useState` calls, and no longer holds a per-conversation setter; race guards
+remain refs at the call sites. Verified with `tests/chat-view.test.mjs`,
+`tests/chat-turns.test.mjs` and the Electron scripts `ui-conversation-reset`,
+`ui-delegated-routing`, `ui-desktop-feedback` and `ui-handoff-views` against the
+rebuilt `.next-preview`. See the updated section 2 of `ARCHITECTURE-DESKTOP.md`
+for the rule new presentation state must follow.
 
 ## Source fixes for local testing (2026-09-22, after 1.0.4)
 
