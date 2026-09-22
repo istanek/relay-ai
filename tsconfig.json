@@ -39,7 +39,9 @@
     ".next-release/types/**/*.ts",
     ".next-release/dev/types/**/*.ts",
     ".next-perimeter/types/**/*.ts",
-    ".next-perimeter/dev/types/**/*.ts"
+    ".next-perimeter/dev/types/**/*.ts",
+    ".next-mailfix/types/**/*.ts",
+    ".next-mailfix/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

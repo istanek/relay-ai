@@ -253,15 +253,16 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
           <ContextSelect value={settings.contextTokens} onChange={contextTokens => setSettings({ ...settings, contextTokens: contextTokens || 32768 })} />
           <p className="sp-modal-note">32k is a practical starting point. Larger windows hold more history and need more memory. The agent uses the smaller of your choice and the capacity reported by the model or loaded server. Optional connection caps can lower it further. Servers that do not report a limit use this value until they report one in an error.</p>
           <details className="sp-advanced"><summary>Advanced settings</summary>
-          {numeric("maxRounds", "Tool rounds per run", 1, 100)}{numeric("maxRunSeconds", "Time per run (seconds)", 10, 7200)}
+          {numeric("maxRounds", "Tool rounds per attempt (0 = Auto)", 0, 100)}{numeric("maxRunSeconds", "Time per attempt (seconds)", 10, 7200)}
           {numeric("maxOutputTokens", "Generation per response (tokens)", 128, 65536)}
-          <p className="sp-modal-note">The generation limit applies to each model response, including thinking and tool arguments such as file contents. 16k is recommended for coding; a small limit can stop the model before it writes a file. It is reduced automatically for smaller context windows. Time and tool rounds limit the whole run.</p>
+          <p className="sp-modal-note">The generation limit applies to each model response, including thinking and tool arguments such as file contents. 16k is recommended for coding; a small limit can stop the model before it writes a file. It is reduced automatically for smaller context windows. Time and tool rounds limit each attempt.</p>
+          <p className="sp-modal-note">Auto allows up to 40 tool rounds per attempt, within the task’s remaining shared allowance and leaving room for a closing summary. A value above zero keeps your explicit limit. Continue uses the remaining task allowance; it does not reset it.</p>
           <label className="sp-agent-field"><span>History summaries (optional)</span><select aria-label="History summaries (optional)" value={selected} onChange={event => {
             const [reducerEndpoint, reducerModel] = event.target.value ? JSON.parse(event.target.value) : ["", ""];
             setSettings({ ...settings, reducerEndpoint, reducerModel });
           }}><option value="">Excerpts only · no extra model</option>{selected && !choices.some(choice => choice.value === selected) && <option value={selected}>{settings.reducerEndpoint} / {settings.reducerModel} (unavailable)</option>}{choices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}</select></label>
           <p className="sp-modal-note">When enabled, older evidence and conversation excerpts are sent to this model for summaries. Full history remains on this machine. Commands run with your account permissions.</p>
-          <button type="button" className="sp-settings-link" onClick={() => setSettings({ ...settings, maxRounds: 20, maxRunSeconds: 900, maxOutputTokens: RECOMMENDED_OUTPUT_TOKENS, reducerEndpoint: "", reducerModel: "" })}>Restore recommended limits</button>
+          <button type="button" className="sp-settings-link" onClick={() => setSettings({ ...settings, maxRounds: 0, maxRunSeconds: 900, maxOutputTokens: RECOMMENDED_OUTPUT_TOKENS, reducerEndpoint: "", reducerModel: "" })}>Restore recommended limits</button>
           </details>
           <p className="sp-modal-note">Agents keep working when you switch chats or reload the page. Keep the application server running. Stop cancels the selected chat's run.</p>
         </div>}

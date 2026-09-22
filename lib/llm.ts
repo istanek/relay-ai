@@ -25,8 +25,9 @@ import { withResearchBudget, researchBudgetInstruction } from "./researchBudget"
 import { recoveryInstruction } from "./runRecovery";
 import { RunProgress } from "./runProgress";
 import { hasVerifiableArtifacts, verificationIsCurrent } from "./artifactVerification";
-import { recordTaskHandoff, taskRecoveryInstruction } from "./taskCoordinator";
-import { withTaskUsageContext } from "./taskUsageContext";
+import { isTaskBudgetError, recordTaskHandoff, taskContext, taskRecoveryInstruction } from "./taskCoordinator";
+import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
+import { attemptToolRounds, closingInstruction } from "./runBudget";
 export { readConfig, resolveEndpoint, backendQuirks } from "./provider";
 export type { Endpoint, EndpointType, LlmConfig } from "./provider";
 
@@ -52,12 +53,12 @@ export type RunOutcome = { status: RunStatus; reason: string; stats: RunStats };
 type ChatOptions = { endpoint?: string; model?: string; signal?: AbortSignal; workspace?: string; runId?: string; resume?: boolean; maxRounds?: number; bot?: BotProfile; remainingMs?: () => number };
 export async function runChat(conversationId: string, emit: Emit, options: ChatOptions = {}): Promise<RunOutcome> {
   const work = () => withResearchBudget(() => withGoogleRun(conversationId, options.bot?.id ?? getBot().id, () => runChatWithAccounts(conversationId, emit, options)));
-  return options.runId ? withTaskUsageContext(options.runId, work) : work();
+  return options.runId ? withTaskUsageContext(options.runId, work, true) : work();
 }
 
 async function runChatWithAccounts(conversationId: string, emit: Emit, options: ChatOptions): Promise<RunOutcome> {
   const settings = readConfig();
-  const maxRounds = Math.min(settings.maxRounds, options.maxRounds ?? settings.maxRounds);
+  const maxRounds = attemptToolRounds(settings.maxRounds, taskContext(options.runId)?.roundsRemaining, options.maxRounds);
   let endpoint = resolveEndpoint(options.endpoint);
   let model = options.model || settings.defaultModel;
   if (!model) throw new Error("Choose a model before starting the agent.");
@@ -105,6 +106,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   if (recoveringOutput) reduceOutputReasoning(cfg);
   let previousActions = "", repeated = 0;
   let finalReason = "";
+  let closingStatus: RunStatus = "budget_exhausted";
   let status: RunStatus = "completed";
   let stagnating = false;
   const observeProgress = (name: string, args: Record<string, unknown>, result: unknown, state: string, id: string) => {
@@ -114,7 +116,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     }
     const measured = progress.observe(name, args, result, state);
     if (measured.warning) emit({ type: "stage", id: `progress_${id}`, label: "Changing approach after repeated inspection", icon: "list", state: "warning",
-      detail: "Repeated calls returned no new evidence. The agent has one bounded opportunity to make a concrete repair or identify the missing prerequisite." });
+      detail: "Repeated calls returned no new evidence. The agent can summarize supported findings, retrieve genuinely missing evidence, make a concrete repair or identify a blocker." });
     if (measured.stop) stagnating = true;
   };
   const stats = (): RunStats => {
@@ -153,22 +155,39 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       options.signal?.throwIfAborted();
       recovery = recoveryInstruction(conversationId, options.runId);
     }
-    // The extra round is a prose-only wrap-up after the action budget is spent.
+    // One closing answer is allowed after the bounded action budget. The shared
+    // request meter protects its final slot from actions, retries and reducers.
     for (let round = 0; round <= maxRounds; round += 1) {
       options.signal?.throwIfAborted();
       if (summaryTimeReached() && !finalReason) finalReason = summaryTimeReason;
-      if (round === maxRounds && !finalReason) finalReason = `Reached the limit of ${maxRounds} tool rounds.`;
-      const final = Boolean(finalReason);
-      if (final) {
-        outputCeiling = Math.min(outputCeiling, 1024);
+      const shared = taskContext(options.runId);
+      if (shared && shared.roundsRemaining <= 1 && !finalReason) finalReason = "The task is reserving its last shared model request for a closing answer; Continue does not reset the shared allowance.";
+      if (round === maxRounds && !finalReason) finalReason = `Reached this attempt's limit of ${maxRounds} tool rounds. Continue uses the remaining shared task allowance; it does not reset that allowance.`;
+      let final = Boolean(finalReason);
+      const prepareClosing = () => {
+        outputCeiling = Math.min(outputCeiling, 2048);
+        cfg.maxTokens = Math.min(cfg.maxTokens, outputCeiling);
         cfg.skipAuxiliaryReduction = true;
         reduceOutputReasoning(cfg);
-      }
+      };
+      if (final) prepareClosing();
       const requestIndex = nextRequestIndex(conversationId);
-      let prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex), root, options.signal, emit);
+      let prepared: Awaited<ReturnType<typeof prepareMessages>>;
+      try { prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex), root, options.signal, emit); }
+      catch (error) {
+        if (!isTaskBudgetError(error) || !error.closingReserved || final) throw error;
+        finalReason = error.message; final = true; prepareClosing();
+        prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex), root, options.signal, emit);
+      }
+      // A reducer may legitimately spend the penultimate request during context
+      // preparation. Change this request to the closing answer before dispatch.
+      if (!final && (taskContext(options.runId)?.roundsRemaining ?? Infinity) <= 1) {
+        finalReason = "The task is reserving its last shared model request for a closing answer; Continue does not reset the shared allowance.";
+        final = true; prepareClosing();
+      }
       if (isWorker()) prepared.messages.push({ role: "system", content: WORKER_INSTRUCTION });
       if (recoveringOutput) prepared.messages.push({ role: "system", content: OUTPUT_RECOVERY_HINT });
-      if (final) prepared.messages.push({ role: "system", content: `${finalReason} Do not call tools. Summarize verified progress, remaining work and blockers. Clearly state that this run ended at a limit; do not claim unfinished work is complete.` });
+      if (final) prepared.messages.push({ role: "system", content: closingInstruction(finalReason, toolCount) });
       contextTokens = prepared.estimatedTokens;
       contextWindow = prepared.limit;
       const stored = addMessage(conversationId, "assistant", "", { runId: options.runId, state: "active", botSnapshot: JSON.stringify(botIdentity(bot)) });
@@ -188,7 +207,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         },
         onThinking: (text: string) => { reasoning += text; generatedChars += text.length; checkpoint(); emit({ type: "thinking", delta: text }); },
       };
-      const requestTurn = () => streamTurn(prepared.messages, cfg, callbacks);
+      const requestTurn = () => final ? withTaskUsagePhase("closing_summary", () => streamTurn(prepared.messages, cfg, callbacks)) : streamTurn(prepared.messages, cfg, callbacks);
       let turn: TurnResult, cutOffTool = false;
       try {
         try { turn = await requestTurn(); }
@@ -209,10 +228,17 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           if (isWorker()) prepared.messages.push({ role: "system", content: WORKER_INSTRUCTION });
           if (recoveringOutput) prepared.messages.push({ role: "system", content: OUTPUT_RECOVERY_HINT });
           contextTokens = prepared.estimatedTokens; contextWindow = prepared.limit;
-          if (final) prepared.messages.push({ role: "system", content: "No tools. Summarize progress and remaining work; the run reached its limit." });
+          if (final) prepared.messages.push({ role: "system", content: closingInstruction(finalReason, toolCount) });
           turn = await requestTurn();
         }
       } catch (error) {
+        if (isTaskBudgetError(error) && error.closingReserved && !final && !content && !reasoning) {
+          // A transport retry may reach the reserved slot. It has not emitted
+          // content or actions; preserve its ledger, then make one closing turn.
+          updateMessage(stored.id, "", "", "", "rejected");
+          finalReason = error.message;
+          continue;
+        }
         if (error instanceof OutputLimitError && !options.signal?.aborted) {
           turn = error.result; cutOffTool = true;
         } else {
@@ -237,7 +263,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       updateMessage(stored.id, content, reasoning, turn.toolCalls.length && !final ? JSON.stringify(turn.toolCalls) : "");
 
       if (final) {
-        status = "budget_exhausted";
+        status = closingStatus;
         if (!content.trim()) emit({ type: "error", message: `${finalReason} The model did not produce a closing summary.` });
         break;
       }
@@ -291,7 +317,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           }
           if (!passed) {
             retractCandidate();
-            if (stagnating) { status = "needs_review"; finalReason = progress.reason(); emit({ type: "error", message: finalReason }); break; }
+            if (stagnating) { closingStatus = "needs_review"; finalReason = progress.reason(); }
             continue;
           }
         }
@@ -319,7 +345,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       previousActions = signature;
       // Repeated inspections need measured ranges/content rather than exact
       // argument equality. Keep the earlier guard for repeated actions.
-      const inspections = new Set(["read_file", "search_files", "list_files", "view_image", "obs_recall", "history_recall", "session_search", "web_search", "fetch_page"]);
+      const inspections = new Set(["read_file", "search_files", "list_files", "view_image", "obs_recall", "history_recall", "session_search", "web_search", "fetch_page", "gmail_search", "gmail_read_thread", "gmail_read_messages", "drive_search", "drive_read_document", "calendar_list_calendars", "calendar_list_events"]);
       const looping = repeated >= 3 && !turn.toolCalls.every(call => inspections.has(call.function.name));
       for (const call of turn.toolCalls) {
         const actingBot = botIdentity(bot);
@@ -409,10 +435,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       // Finish every recorded call with a result, including calls skipped after Stop.
       options.signal?.throwIfAborted();
       if (looping || stagnating) {
-        status = "needs_review";
+        closingStatus = "needs_review";
         finalReason = stagnating ? progress.reason() : "Stopped a repeated tool-call loop with no progress. The task remains unfinished.";
-        emit({ type: "error", message: finalReason });
-        break;
       }
     }
     return { status, reason: finalReason, stats: stats() };

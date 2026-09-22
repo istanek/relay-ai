@@ -8,7 +8,12 @@ type Binding = { run_id: string; task_id: string; work_key: string; attempt_no: 
 type TaskRow = { id: string; conversation_id: string; owner_bot_id: string; objective: string; state: string; round_limit: number; rounds_used: number; action_started: number; contract_version: number; event_sequence: number };
 export type TaskContext = { taskId: string; runId: string; attempt: number; attemptState: string; previousRunId: string | null; parentRunId: string | null; ownerBotId: string; state: string; objective: string; roundLimit: number; roundsUsed: number; roundsRemaining: number; contractVersion: number; actionsStarted: boolean };
 export class TaskBudgetError extends Error {
-  constructor(limit: number) { super(`The task reached its shared limit of ${limit} model requests across attempts and consultations. Continue does not reset this limit. Start a new task only for a new authorized scope.`); this.name = "TaskBudgetError"; }
+  closingReserved: boolean;
+  constructor(limit: number, closingReserved = false) {
+    super(closingReserved ? "The task is reserving its last shared model request for the parent's closing answer. No further action or auxiliary request was dispatched."
+      : `The task reached its shared limit of ${limit} model requests across attempts and consultations. Continue does not reset this limit. Start a new task only for a new authorized scope.`);
+    this.name = "TaskBudgetError"; this.closingReserved = closingReserved;
+  }
 }
 // Server chunks may instantiate separate copies of this class in one process.
 export const isTaskBudgetError = (error: unknown): error is TaskBudgetError => error instanceof Error && error.name === "TaskBudgetError";
@@ -116,18 +121,18 @@ export function taskRecoveryInstruction(runId?: string): string {
 
 /** Reserve before dispatch; parallel children cannot spend the same allowance. */
 export type TaskUsage = { purpose: string; endpoint: string; model: string; promptTokens?: number; completionTokens?: number; reported?: boolean; error?: string };
-export function reserveTaskRound(runId?: string, options: { allowCompleted?: boolean; request?: TaskUsage } = {}): string | undefined {
+export function reserveTaskRound(runId?: string, options: { allowCompleted?: boolean; reserveClosing?: boolean; request?: TaskUsage } = {}): string | undefined {
   const context = taskContext(runId);
   if (!context || !runId) return;
   const reservation = taskTransaction(db(), () => {
     const allowedStates = options.allowCompleted ? ["running", "completed"] : ["running"];
     if (!allowedStates.includes(getRun(runId)?.status ?? "") || !allowedStates.includes(binding(runId)?.state ?? "")) throw new Error("This task attempt is no longer running.");
-    const changed = db().prepare("UPDATE agent_tasks SET rounds_used=rounds_used+1 WHERE id=? AND rounds_used<round_limit").run(context.taskId);
+    const changed = db().prepare("UPDATE agent_tasks SET rounds_used=rounds_used+1 WHERE id=? AND rounds_used<round_limit-?").run(context.taskId, options.reserveClosing ? 1 : 0);
     const requestId = changed.changes && options.request ? recordTaskUsage(runId, options.request) : undefined;
-    appendTaskEvent(db(), context.taskId, runId, changed.changes ? "model_request_reserved" : "model_budget_exhausted", requestId ? { requestId, purpose: options.request!.purpose } : {});
+    appendTaskEvent(db(), context.taskId, runId, changed.changes ? "model_request_reserved" : options.reserveClosing ? "closing_request_preserved" : "model_budget_exhausted", requestId ? { requestId, purpose: options.request!.purpose } : {});
     return { allowed: Boolean(changed.changes), requestId };
   });
-  if (!reservation.allowed) throw new TaskBudgetError(context.roundLimit);
+  if (!reservation.allowed) throw new TaskBudgetError(context.roundLimit, Boolean(options.reserveClosing && taskContext(runId)!.roundsRemaining > 0));
   return reservation.requestId;
 }
 

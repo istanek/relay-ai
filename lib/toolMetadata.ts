@@ -1,7 +1,7 @@
 /** Shared presentation data; safe to import in the browser. */
 export const STAGE_LABELS: Record<string, string> = {
   google_list_accounts: "Checking Google account access",
-  gmail_search: "Searching Gmail", gmail_read_thread: "Reading an email thread",
+  gmail_search: "Searching Gmail", gmail_read_messages: "Reading selected emails", gmail_read_thread: "Reading an email thread",
   drive_search: "Searching Google Drive", drive_read_document: "Reading a Google document",
   calendar_list_calendars: "Listing Google calendars", calendar_list_events: "Reading calendar events",
   handoff_to_bot: "Handing off to a teammate",
@@ -24,7 +24,7 @@ export const STAGE_LABELS: Record<string, string> = {
   memory: "Updating long-term memory", session_search: "Searching past chats", user_profile: "Working with your profile",
 };
 export const STAGE_ICONS: Record<string, string> = {
-  google_list_accounts: "list", gmail_search: "search", gmail_read_thread: "docs",
+  google_list_accounts: "list", gmail_search: "search", gmail_read_messages: "docs", gmail_read_thread: "docs",
   drive_search: "search", drive_read_document: "docs", calendar_list_calendars: "list", calendar_list_events: "list",
   ensure_runtime: "chart",
   install_skill: "docs",

@@ -6,6 +6,12 @@ Update it when behavior, release status or important limitations change.
 
 ## Current source and release
 
+- Local follow-up after the candidate: Gmail evidence projection/batch reads,
+  no-progress detection, shared closing-request reservation and collapsed chat
+  activity. The user now requests **local execution only, no new installer**.
+  Start with `Start-Local-Fix.cmd` after closing the installed app. See
+  [local fix and validation](MAIL-AND-ACTIVITY-FIX-2026-09-22.md); existing rc.1
+  installer files do not contain this follow-up.
 - Active local candidate: **1.0.4-rc.1**, worktree `sparkai-handoff-fix`, branch
   `fix/handoff-continuation`, implementation commit `7799aa3` above `319e182`. The user
   subsequently authorized local x64 and ARM64 installers, superseding the earlier
