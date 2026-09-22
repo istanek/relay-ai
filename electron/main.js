@@ -29,10 +29,17 @@ if (process.env.SPARK_CHAT_PROFILE) app.setPath("userData", process.env.SPARK_CH
 
 /** In development the Next dev server is already running; just point at it. */
 const devUrl = process.env.SPARK_CHAT_DEV_URL;
+let mainWindow = null;
 if (!app.requestSingleInstanceLock()) app.exit(0);
 app.on("second-instance", () => {
-  const window = BrowserWindow.getAllWindows().find(view => view.isVisible());
-  if (window) { if (window.isMinimized()) window.restore(); window.focus(); }
+  // Auxiliary render/verification windows are deliberately hidden. Restore only
+  // our app window, including when a launcher left that window hidden.
+  const window = mainWindow;
+  if (window && !window.isDestroyed()) {
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+  }
 });
 
 /** Main-process-only vault; never expose decrypt or OAuth tokens through IPC. */
@@ -227,6 +234,8 @@ function createWindow(url) {
       ...(trusted ? { session: trusted.session } : {}),
     },
   });
+  mainWindow = window;
+  window.once("closed", () => { if (mainWindow === window) mainWindow = null; });
 
   // No menu bar: this is an app window, not a browser.
   Menu.setApplicationMenu(null);
@@ -241,6 +250,8 @@ function createWindow(url) {
 
 function showFailure(error) {
   const window = new BrowserWindow({ width: 640, height: 320, title: "RTX SPARK AI" });
+  mainWindow = window;
+  window.once("closed", () => { if (mainWindow === window) mainWindow = null; });
   Menu.setApplicationMenu(null);
   const message = String(error?.message ?? error).replace(/[<>&]/g, "");
   void window.loadURL(

@@ -6,6 +6,10 @@ Update it when behavior, release status or important limitations change.
 
 ## Current source and release
 
+- The combined local launcher in `sparkai-mia-fix` now shows the requested GUI
+  process and recovers a hidden main window on a repeated launch. Native tests
+  exercised the actual `.cmd` chain before and after the fix, including recovery
+  of the same HWND/PID. See [launcher validation](LOCAL-LAUNCHER-FIX-2026-09-22.md).
 - Local follow-up after the candidate: Gmail evidence projection/batch reads,
   no-progress detection, shared closing-request reservation and collapsed chat
   activity. The user now requests **local execution only, no new installer**.

@@ -15,7 +15,9 @@ if (!process.argv.includes('--check')) {
   const env = { ...process.env, NODE_ENV: 'production', SPARK_BUILD_DIR: build };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.SPARK_CHAT_DEV_URL;
-  const child = spawn(executable, [root], { cwd: root, env, stdio: 'inherit', windowsHide: true });
+  // This child is the requested desktop application. SW_HIDE can suppress its
+  // first native window even when Electron later calls BrowserWindow.show().
+  const child = spawn(executable, [root], { cwd: root, env, stdio: 'inherit', windowsHide: false });
   child.on('error', error => { console.error(error.message); process.exitCode = 1; });
   child.on('exit', code => { process.exitCode = code ?? 1; });
 }
