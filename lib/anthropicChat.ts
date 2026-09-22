@@ -1,6 +1,6 @@
 import type { Endpoint, Message, ToolCall, TurnConfig, TurnResult, StreamCallbacks } from "./provider";
 import { providerHeaders } from "./providerProtocol";
-import { availableTools } from "./tools";
+import type { ToolDefinition } from "./toolTypes";
 import { boundedNumber, wait } from "./limits";
 import { sseData } from "./sse";
 import { OutputLimitError } from "./outputBudget";
@@ -41,12 +41,12 @@ function history(messages: Message[]) {
   return { ...(system.length ? { system } : {}), messages: turns };
 }
 
-async function request(messages: Message[], cfg: TurnConfig, stream: boolean, signal?: AbortSignal, useTools = false) {
+async function request(messages: Message[], cfg: TurnConfig, stream: boolean, signal?: AbortSignal, tools?: ToolDefinition[]) {
   const body = JSON.stringify({ model: cfg.model, max_tokens: cfg.maxTokens, stream, ...history(messages),
     // Extended thinking needs signed native blocks persisted across tool rounds.
     // Keep this adapter in standard mode until that separate capability is supported.
     thinking: { type: "disabled" },
-    ...(useTools ? { tools: availableTools().map(({ function: tool }) => ({ name: tool.name, description: tool.description, input_schema: tool.parameters })) } : {}),
+    ...(tools?.length ? { tools: tools.map(({ function: tool }) => ({ name: tool.name, description: tool.description, input_schema: tool.parameters })) } : {}),
   });
   for (let attempt = 0; attempt < 3; attempt++) {
     signal?.throwIfAborted();
@@ -75,7 +75,7 @@ const usageTokens = (usage: Record<string, number> | undefined) => usage
   ? (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0) : 0;
 
 export async function streamAnthropic(messages: Message[], cfg: TurnConfig, options: StreamCallbacks): Promise<TurnResult> {
-  const response = await request(messages, cfg, true, options.signal, options.useTools !== false);
+  const response = await request(messages, cfg, true, options.signal, options.useTools === false ? undefined : options.tools);
   const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "" };
   const blocks = new Map<number, PartialBlock>();
   let stopped = false, started = false, toolCount = 0;

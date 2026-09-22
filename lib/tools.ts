@@ -28,8 +28,8 @@ import { googleToolDefinitions, googleToolService, executeGoogleTool } from "./g
 import { googleAccountsForBot, assertGoogleToolAccess, recordGoogleSource, assertGoogleConversationAccess, hasGoogleSources, canRecallGoogleConversation, inheritGoogleSources, googleHistoryExclusions } from "./googleWorkspacePolicy";
 export { STAGE_ICONS, STAGE_LABELS } from "./toolMetadata";
 
-type Schema = { type: string; description?: string; properties?: Record<string, Schema>; required?: string[]; items?: Schema; enum?: string[]; minLength?: number; maxLength?: number; minimum?: number; maximum?: number; maxItems?: number };
-export type ToolDefinition = { type: "function"; function: { name: string; description: string; parameters: Schema } };
+import type { Schema, ToolDefinition } from "./toolTypes";
+export type { Schema, ToolDefinition } from "./toolTypes";
 export type ToolOutcome = { result: unknown; detail: string; images?: Attachment[] };
 export type ToolContext = { conversationId: string; workspace?: string; signal?: AbortSignal; emit?: Emit; runId?: string; bot?: BotProfile; endpoint?: string; model?: string; handoff?: (id: string, reason: string) => Promise<BotHandoff> };
 export type ToolRunner = (name: string, args: Record<string, unknown>, context: ToolContext) => Promise<ToolOutcome>;
@@ -133,21 +133,31 @@ function validate(value: unknown, schema: Schema, at: string): void {
       validate(item, child, `${at}.${key}`);
     }
   } else if (schema.type === "array") {
-    if (!Array.isArray(value) || value.length > (schema.maxItems ?? Infinity)) throw new Error(`${at} must be an array with at most ${schema.maxItems} items.`);
+    // Every rejection names the bound and what arrived: a message that only says
+    // "wrong length" costs the model a whole round to guess the limit.
+    if (!Array.isArray(value) || value.length > (schema.maxItems ?? Infinity)) throw new Error(`${at} must be an array with at most ${schema.maxItems} items; received ${Array.isArray(value) ? `${value.length} items` : received(value)}.`);
     for (const item of value) validate(item, schema.items!, `${at}[]`);
   } else if (schema.type === "string") {
-    if (typeof value !== "string" || value.length < (schema.minLength ?? 0) || value.length > (schema.maxLength ?? Infinity)) throw new Error(`${at} must be a string of the allowed length.`);
-    if (schema.enum && !schema.enum.includes(value)) throw new Error(`${at} must be one of ${schema.enum.join(", ")}.`);
+    const min = schema.minLength ?? 0;
+    const bounds = [min > 0 ? `at least ${min} character${min === 1 ? "" : "s"}` : "", schema.maxLength !== undefined ? `at most ${schema.maxLength} characters` : ""].filter(Boolean).join(" and ");
+    if (typeof value !== "string" || value.length < min || value.length > (schema.maxLength ?? Infinity)) throw new Error(`${at} must be a string${bounds ? ` of the allowed length (${bounds})` : ""}; received ${typeof value === "string" ? `${value.length} characters` : received(value)}.`);
+    if (schema.enum && !schema.enum.includes(value)) throw new Error(`${at} must be one of ${schema.enum.join(", ")}; received ${JSON.stringify(value).slice(0, 60)}.`);
   } else if (schema.type === "integer") {
-    if (typeof value !== "number" || !Number.isInteger(value) || value < (schema.minimum ?? -Infinity) || value > (schema.maximum ?? Infinity)) throw new Error(`${at} must be an integer from ${schema.minimum} to ${schema.maximum}.`);
+    if (typeof value !== "number" || !Number.isInteger(value) || value < (schema.minimum ?? -Infinity) || value > (schema.maximum ?? Infinity)) throw new Error(`${at} must be an integer from ${schema.minimum} to ${schema.maximum}; received ${typeof value === "number" ? value : received(value)}.`);
   }
 }
+const received = (value: unknown) => value === null ? "null" : Array.isArray(value) ? "a list" : `a ${typeof value}`;
 
 export const executeTool: ToolRunner = async (name, args, context) => {
   args = structuredClone(args);
   context.signal?.throwIfAborted();
   const definition = tools.find(tool => tool.function.name === name);
   if (!definition) throw new Error(`Unknown tool ${name}. Available: ${tools.map(tool => tool.function.name).join(", ")}.`);
+  // The reason is shown to the user and recorded; it authorizes nothing. Models
+  // write long ones, and rejecting the round for that cost a whole request in a
+  // real run (2026-09-22), so it is shortened to its limit instead.
+  const reasonLimit = definition.function.parameters.properties?.reason?.maxLength;
+  if (name === "handoff_to_bot" && reasonLimit && typeof args.reason === "string" && args.reason.length > reasonLimit) args.reason = `${args.reason.slice(0, reasonLimit - 1).trimEnd()}…`;
   validate(args, definition.function.parameters, name);
   if (!workerToolAllowed(name)) throw new Error("Delegated workers may only read and search. Return findings to the parent; no action was executed.");
   assertGoogleConversationAccess(context.conversationId, context.bot?.id);

@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import type { Message, TurnConfig, TurnResult, ToolCall, StreamCallbacks } from "./provider";
-import { availableTools } from "./tools";
 import { wait } from "./limits";
 import { OutputLimitError } from "./outputBudget";
 import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
@@ -28,7 +27,7 @@ export async function streamOllama(messages: Message[], cfg: TurnConfig, options
         headers: { "content-type": "application/json", ...(cfg.endpoint.apiKey && cfg.endpoint.apiKey !== "not-needed" ? { authorization: `Bearer ${cfg.endpoint.apiKey}` } : {}) },
         body: JSON.stringify({ model: cfg.model, messages: history, stream: true,
           options: { num_ctx: cfg.ollamaContext, num_predict: cfg.maxTokens, temperature: cfg.temperature },
-          ...(cfg.supportsThinking ? { think: cfg.reasoningEffort || (/gpt-oss/i.test(cfg.model) ? cfg.enableThinking ? "medium" : "low" : cfg.enableThinking) } : {}), ...(options.useTools !== false ? { tools: availableTools() } : {}) }),
+          ...(cfg.supportsThinking ? { think: cfg.reasoningEffort || (/gpt-oss/i.test(cfg.model) ? cfg.enableThinking ? "medium" : "low" : cfg.enableThinking) } : {}), ...(options.useTools !== false && options.tools?.length ? { tools: options.tools } : {}) }),
       });
     } catch (error) { if (isTaskBudgetError(error) || attempt === 2 || options.signal?.aborted) throw error; await wait(300 * (attempt + 1), options.signal); continue; }
     if (response.ok) break;

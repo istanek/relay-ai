@@ -17,6 +17,13 @@ and [LIVE-VALIDATION-2026-09-21.md](LIVE-VALIDATION-2026-09-21.md) for the combi
 validation record. Source-level behavior, automated regression coverage and real
 service execution are deliberately distinguished below.
 
+> Status note, 2026-09-22: this appendix is a dated snapshot. The "Local HTTP
+> trust boundary" row in section 7 predates `proxy.ts` and `lib/httpPerimeter.ts`,
+> which now require the desktop session token and a per-route method/body
+> policy on every request; see [HTTP-PERIMETER.md](HTTP-PERIMETER.md). Tool
+> definitions no longer flow from `tools.ts` into the provider adapters; see
+> `lib/toolTypes.ts`. Diagnostics now also have a log file (`lib/log.ts`).
+
 ## 1. Process topology and persistence
 
 ```mermaid

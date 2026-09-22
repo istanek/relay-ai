@@ -1,7 +1,8 @@
 import { addAttachment, addMessage, getAgentState, getObservation, listMessages, listRuns, nextRequestIndex, updateMessage } from "./db";
 import { archiveIfLarge, withHandle } from "./observations";
 import { requiredInputReserve, prepareMessages } from "./context";
-import { STAGE_ICONS, STAGE_LABELS, executeTool } from "./tools";
+import { STAGE_ICONS, STAGE_LABELS, availableTools, executeTool } from "./tools";
+import { log } from "./log";
 import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, type TurnConfig, type TurnResult } from "./provider";
 import { modelContext, reportedContextLimit } from "./modelContext";
 import { agentSnapshot } from "./agentMemory";
@@ -202,7 +203,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         if (force || Date.now() - lastSaved >= 250) { updateMessage(stored.id, content, reasoning, "", "active"); lastSaved = Date.now(); }
       };
       const callbacks = {
-        signal: options.signal, useTools: !final,
+        signal: options.signal, useTools: !final, tools: final ? undefined : availableTools(),
         onToolArguments: codeProgressReporter(options.runId, root, stored.id, emit),
         onDelta: (text: string) => {
           if (firstDelta && hadProse && text) emit({ type: "delta", text: "\n\n" });
@@ -219,6 +220,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           if (content || reasoning || options.signal?.aborted || !/context.{0,50}(length|window|limit|exceed)|too many tokens|maximum context/i.test(String(error))) throw error;
           const reported = reportedContextLimit(error);
           const smallerCapacity = reported && reported < cfg.contextTokens!;
+          log("info", "run.guard", { runId: options.runId, guard: "context-retry", reported: reported ?? null, limit: cfg.contextTokens });
           if (smallerCapacity) {
             cfg.contextTokens = reported;
             outputCeiling = effectiveOutputTokens(outputCeiling, reported);
@@ -239,6 +241,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         if (error instanceof InterruptedModelStreamError && !options.signal?.aborted && !final && streamRecoveries < 1
           && round + 1 < maxRounds && !summaryTimeReached() && (taskContext(options.runId)?.roundsRemaining ?? Infinity) > 1) {
           streamRecoveries++;
+          log("info", "run.guard", { runId: options.runId, guard: "stream-recovery", endpoint: endpoint.id, model });
           rounds++; promptTokens += error.result.promptTokens; completionTokens += error.result.completionTokens;
           // This request has not returned any executable calls. Earlier completed
           // tools remain in history; never replay them or salvage truncated JSON.
@@ -285,6 +288,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
 
       if (final) {
         status = closingStatus;
+        log("info", "run.closing", { runId: options.runId, status, reason: finalReason.slice(0, 200), summary: Boolean(content.trim()) });
         if (!content.trim()) emit({ type: "error", message: `${finalReason} The model did not produce a closing summary.` });
         break;
       }
@@ -293,6 +297,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         // been issued, and the next request changes strategy instead of looping.
         if (!cutOffTool && !content.trim() && reasoning.trim() && outputRecoveries < 1 && round + 1 < maxRounds) {
           outputRecoveries += 1; recoveringOutput = true;
+          log("info", "run.guard", { runId: options.runId, guard: "output-recovery", maxTokens: cfg.maxTokens });
           const reasoningChange = reduceOutputReasoning(cfg);
           const id = `recover_${stored.id}`;
           const detail = `The model used its ${cfg.maxTokens.toLocaleString("en-US")}-token response budget on reasoning. Retrying once with a request for smaller concrete steps${reasoningChange}; the token limit is unchanged.`;
@@ -311,6 +316,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           retractCandidate();
           if (handoffRepairs < 1 && round + 1 < maxRounds && !summaryTimeReached()) {
             handoffRepairs++; handoffRepair = true; identity();
+            log("info", "run.guard", { runId: options.runId, guard: "handoff-repair", bot: bot.id });
             emit({ type: "stage", id: `handoff_continue_${stored.id}`, label: `Continuing with ${bot.name}`, icon: "list", state: "done",
               detail: "The transfer is already approved. Correcting the recipient's pending-transfer reply once." });
             continue;
@@ -443,12 +449,15 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           const outcome = result.result as { error?: unknown; cancelled?: boolean; timedOut?: boolean; exitCode?: number | null } | null;
           if (outcome?.error || outcome?.timedOut || (name === "run_command" && outcome?.exitCode !== 0)) state = "error";
           if (outcome?.cancelled) state = "stopped";
+          if (state !== "done") log("warn", "tool.result", { runId: options.runId, tool: name, state, detail: detail.slice(0, 300) });
           options.signal?.throwIfAborted();
           if (state === "done") images = result.images ?? [];
         } catch (error) {
           detail = error instanceof Error ? error.message : String(error);
           state = options.signal?.aborted ? "stopped" : "error";
-          payload = JSON.stringify({ error: detail, cancelled: state === "stopped", ...classifyFailure(detail) });
+          const failure = classifyFailure(detail);
+          log("warn", "tool.failed", { runId: options.runId, tool: name, state, class: failure.class, detail: detail.slice(0, 300) });
+          payload = JSON.stringify({ error: detail, cancelled: state === "stopped", ...failure });
         }
         const packed = name === "handoff_to_bot" ? { handle: null } : archiveIfLarge(conversationId, name, payload, requestIndex);
         if (packed.handle) progress.registerArchive(packed.handle, name, payload);
@@ -463,6 +472,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       if (looping || stagnating) {
         closingStatus = "needs_review";
         finalReason = stagnating ? progress.reason() : "Stopped a repeated tool-call loop with no progress. The task remains unfinished.";
+        log("warn", "run.guard", { runId: options.runId, guard: stagnating ? "stagnation" : "identical-calls", rounds, toolCalls: toolCount });
       }
     }
     return { status, reason: finalReason, stats: stats() };

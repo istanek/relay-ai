@@ -13,6 +13,9 @@ import { getBot } from "./bots";
 import { resolveEndpoint } from "./provider";
 import { assertGoogleConversationAccess, googleAccountsForBot } from "./googleWorkspacePolicy";
 import { resolveInside, MAX_READ_BYTES } from "./workspace";
+import { destructiveCommand } from "./commandSafety";
+import type { CommandRisk } from "./types";
+import { log } from "./log";
 
 type Pending = { request: ToolApprovalRequest; decide: (approved: boolean) => void; verify: () => string };
 const shared = globalThis as typeof globalThis & { sparkToolApprovals?: Map<string, Pending> };
@@ -91,8 +94,17 @@ export function decideApproval(id: string, runId: string, approved: boolean) {
   }
   // Consume the exact pending request once; callers cannot edit its arguments.
   pending().delete(id);
+  log("info", "approval.decided", { runId, tool: entry.request.tool, approved, risk: entry.request.risk?.kind ?? null });
   if (!approved && !entry.request.handoff) stopRun(runId);
   entry.decide(approved);
+}
+
+/** Commands an action would run: the command itself, a fused verification, or the contract's command checks. */
+function actionCommands(tool: string, args: Record<string, unknown>, checks: { target: string }[]): string[] {
+  const commands = checks.map(check => check.target);
+  if (tool === "run_command" && typeof args.command === "string") commands.push(args.command);
+  if (typeof args.verify_command === "string") commands.push(args.verify_command);
+  return commands;
 }
 
 /** Responsibility changes always require consent, regardless of coding approval mode. */
@@ -120,13 +132,18 @@ export async function approveBotHandoff(handoff: BotHandoff, context: ToolContex
 }
 
 export async function approveCodingAction(tool: string, args: Record<string, unknown>, context: ToolContext, workspace: string): Promise<void> {
-  if (harnessSettings().approvalMode !== "ask") return;
+  const ask = harnessSettings().approvalMode === "ask";
   const checks = tool === "verify_task" ? getAgentState(context.conversationId).contract?.checks.filter(check => check.kind === "command") ?? [] : [];
+  // Auto mode still pauses for a command that reaches beyond the task: ending
+  // other processes, deleting outside the workspace, power, disks or registry.
+  const risk: CommandRisk | null = ask ? null : actionCommands(tool, args, checks).map(destructiveCommand).find((item): item is CommandRisk => Boolean(item)) ?? null;
+  if (!ask && !risk) return;
   if (!["write_file", "edit_file", "run_command", "mcp_call", "ensure_runtime", "install_skill", "install_mcp_server"].includes(tool) && !checks.length) return;
   if (!context.runId) throw new Error("Ask for approval requires an active agent run; no action was executed.");
   const { signal, resume } = pauseRunForApproval(context.runId);
   const request: ToolApprovalRequest = { id: randomUUID(), runId: context.runId, conversationId: context.conversationId,
-    tool, workspace, args: structuredClone(checks.length ? { checks } : args), created: Date.now() };
+    tool, workspace, args: structuredClone(checks.length ? { checks } : args), created: Date.now(), ...(risk ? { risk } : {}) };
+  log("info", "approval.requested", { runId: context.runId, tool, mode: ask ? "ask" : "auto", risk: risk?.kind ?? null });
   const abortSignal = context.signal ? AbortSignal.any([context.signal, signal]) : signal;
   try {
     abortSignal.throwIfAborted();

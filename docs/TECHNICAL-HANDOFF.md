@@ -5,6 +5,57 @@ the repository to another coding agent. Private profiles, credentials, model
 weights and test conversations are not dependencies of a clean source checkout.
 The current guide below supersedes the historical archive at the end.
 
+## Architecture hardening (evening of 2026-09-22, branch `refactor/architecture-hardening`, unreleased)
+
+Two real failures from the installed **1.0.4** drove this work. Neither fix is
+in the published installers.
+
+- **Mia on local `Qwen3-Coder-Next-UD-Q3_K_XL` failed in 408 ms** with
+  `Failed to initialize samplers: failed to parse grammar`. The installed 1.0.4
+  has no grammar fallback at all; the source fallback described below only
+  removed `maxLength >= 2000` and relied on the exact error text. `lib/llamaToolSchema.ts`
+  now moves every counted bound (`minLength`, `maxLength`, `minimum`, `maximum`,
+  `maxItems`) into descriptions, keeping structure, `required` and enums.
+  `lib/provider.ts` sends that projection to a detected llama.cpp server
+  (`/props` metadata, the same signal as `systemMessagesFirst`) from the first
+  request, keeps one reactive retry for gateways that hide the metadata, and
+  names `scripts/llama-grammar-check.mjs` when a projected request is still
+  rejected. That script probes a running server with one-token requests and
+  reports the offending tool. Validation at execution time is unchanged. This
+  was verified with mock servers only; the failing model was not loaded here.
+- **Picaso → Mia (cloud) ran 20 rounds and 734 s** before the user stopped it.
+  The first `handoff_to_bot` failed only because `reason` exceeded 500
+  characters, costing a full 50k-token request. `executeTool` now shortens an
+  over-long reason to its limit, and every validation error names the bound and
+  what was received. After the handoff, Mia spent eight `run_command` calls on
+  the `agent-browser` CLI, one of which was `Get-Process ... chrome | Stop-Process -Force`
+  in Auto mode. `lib/commandSafety.ts` and `approveCodingAction` now pause Auto
+  mode for process termination, power, disk/registry, history-rewriting Git and
+  recursive deletion outside the workspace; `app/ToolApproval.tsx` shows why.
+  The loop itself was model behavior on a slow external CLI; no harness change
+  ends it earlier.
+- **Import cycle removed.** `provider.ts`, `ollamaChat.ts` and `anthropicChat.ts`
+  no longer import the tool catalog; `lib/toolTypes.ts` holds the wire types and
+  `StreamCallbacks.tools` carries the catalog from `llm.ts`. Direct `streamTurn`
+  callers (tests) pass `tools: availableTools()`. `lib/` has zero runtime cycles.
+- **Structured log.** `lib/log.ts` writes JSON lines to `<profile>/logs/spark-chat.log`
+  (5 MiB rotation, three files, credential shapes masked). Hooks: run start/end,
+  tool failures, provider rejections/fallbacks, run guards, approvals, scheduler
+  claims/pauses, local model spawn/ready/failure, server start, and Electron
+  start/quit from `electron/main.js`. `SPARK_LOG_LEVEL`, `SPARK_LOG_DIR`.
+- **CI.** `.gitlab-ci.yml` gains a `verify` job (tests + typecheck) on every
+  branch push and merge request; packaging jobs stay manual.
+- Section 7 of `ARCHITECTURE-DESKTOP.md` still lists the missing HTTP
+  authentication layer as a review question; `proxy.ts` and `lib/httpPerimeter.ts`
+  implemented it later. `docs/README.md` now separates living documents from
+  dated reports.
+
+New regressions: `tests/command-safety.test.mjs`, `tests/approvals-auto-mode.test.mjs`,
+`tests/log.test.mjs`, `tests/tool-validation.test.mjs`, plus provider tests for the
+proactive projection. The decomposition of `runChatWithAccounts` and of the
+`Home` component was designed by an independent judge panel; see the plans and
+status further below in this section when they land.
+
 ## Source fixes for local testing (2026-09-22, after 1.0.4)
 
 The user requested source synchronization and local testing **without building
@@ -453,14 +504,15 @@ packages must be built and tested on a Mac.
 | --- | --- |
 | Desktop, profile, session and launch | `electron/main.js`, `electron/http-session.js`, `scripts/start-local-fix.mjs`, `Start-Local-Fix.cmd` |
 | Chat activity, settings and receipts | `app/page.tsx`, `app/RunReceiptView.tsx`, `app/TaskOversight.tsx`, `app/StageAttachments.tsx` |
-| Runs, context and providers | `lib/llm.ts`, `lib/runs.ts`, `lib/context.ts`, `lib/outputBudget.ts`, `lib/modelContext.ts`, `lib/provider.ts` |
+| Runs, context and providers | `lib/llm.ts`, `lib/runs.ts`, `lib/context.ts`, `lib/outputBudget.ts`, `lib/modelContext.ts`, `lib/provider.ts`, `lib/toolTypes.ts`, `lib/llamaToolSchema.ts` |
 | Persistent tasks and recovery | `lib/taskSchema.ts`, `lib/taskCoordinator.ts`, `lib/taskUsageContext.ts`, `lib/runBudget.ts`, `lib/runProgress.ts`, `lib/runRecovery.ts` |
 | Handoffs and specialists | `lib/handoffContext.ts`, `lib/handoffReference.ts`, `lib/handoffContinuation.ts`, `lib/botRouting.ts`, `lib/delegation.ts` |
-| Checks, approvals and uncertain actions | `lib/artifactVerification.ts`, `lib/verification.ts`, `lib/toolApprovals.ts`, `lib/toolOperations.ts`, `lib/execution.ts` |
+| Checks, approvals and uncertain actions | `lib/artifactVerification.ts`, `lib/verification.ts`, `lib/toolApprovals.ts`, `lib/commandSafety.ts`, `lib/toolOperations.ts`, `lib/execution.ts` |
 | Google and mail projection | `lib/googleWorkspace.ts`, `lib/googleCredentialStore.ts`, `lib/googleWorkspaceTools.ts`, `lib/googleWorkspacePolicy.ts`, `lib/googleObservation.ts`, `app/AccountsSettings.tsx` |
 | Local models and image preparation | `lib/modelLibrary.ts`, `lib/modelVision.ts`, `lib/modelFiles.ts`, `lib/localModels.ts`, `lib/offlineModels.ts`, `lib/imageInput.ts`, `lib/imageEvidence.ts`, `app/LocalModels.tsx` |
 | HTTP and Windows commands | `proxy.ts`, `lib/httpPerimeter.ts`, `lib/windowsJob.ts`, `lib/workspace.ts`, `electron/html-verifier.js` |
 | Durable history and memory | `lib/db.ts`, `lib/agentMemory.ts`, `lib/observations.ts`, `lib/historicalArguments.ts` |
+| Diagnostics | `lib/log.ts` (JSON lines under `<profile>/logs/`), `scripts/llama-grammar-check.mjs` |
 | Packaging/audits | `scripts/release.mjs`, `scripts/bundle.mjs`, `scripts/release-audit.mjs`, `scripts/audit-release-architecture.mjs`, `scripts/audit-source.mjs` |
 
 For a new failure capture exact source/package version, bot/model, endpoint,

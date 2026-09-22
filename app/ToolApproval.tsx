@@ -36,8 +36,9 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
   if (!request) return null;
   const handoff = request.tool === "handoff_to_bot" ? request.handoff : undefined;
   return <section className="sp-tool-approval" aria-label="Approval required">
-    <header><strong>{handoff ? "Transfer this task?" : "Approval required"}</strong><span>{handoff ? `${handoff.from.name} → ${handoff.to.name}` : STAGE_LABELS[request.tool] || request.tool}</span></header>
-    {handoff ? <><div className="sp-routing-bot"><BotAvatar bot={handoff.to} /><div><strong>{handoff.to.name}</strong><p>{handoff.reason}</p></div></div><p>Confirm to open this task with {handoff.to.name}, including its original request and history. Keeping {handoff.from.name} lets the current agent continue.</p></> : <><p>The agent is waiting. Review this action before it runs.</p><small>Workspace: {request.workspace}</small>
+    <header><strong>{handoff ? "Transfer this task?" : request.risk ? "Approval required even in Auto mode" : "Approval required"}</strong><span>{handoff ? `${handoff.from.name} → ${handoff.to.name}` : STAGE_LABELS[request.tool] || request.tool}</span></header>
+    {handoff ? <><div className="sp-routing-bot"><BotAvatar bot={handoff.to} /><div><strong>{handoff.to.name}</strong><p>{handoff.reason}</p></div></div><p>Confirm to open this task with {handoff.to.name}, including its original request and history. Keeping {handoff.from.name} lets the current agent continue.</p></> : <><p>The agent is waiting. Review this action before it runs.</p>
+    {request.risk && <p role="note"><strong>Why this pauses:</strong> {request.risk.reason} Matched <code>{request.risk.match}</code>.</p>}<small>Workspace: {request.workspace}</small>
     <details open key={request.id}><summary>Action details</summary><div className="sp-approval-arguments">
       {Object.entries(request.args).map(([key, value]) => <div key={key}><strong>{key.replaceAll("_", " ")}</strong><pre>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</pre></div>)}
     </div></details></>}

@@ -10,6 +10,7 @@ import { getBot } from "./bots";
 import type { Emit, RunStats } from "./types";
 import { bindRunToTask, isTaskBudgetError } from "./taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
+import { describeError, log } from "./log";
 
 /** Shared lifecycle for interactive chats, scheduled tasks and delegated work. */
 export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit = () => {}, options: {
@@ -19,6 +20,7 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
   const { run, controller, dispose } = entry;
   let stats: RunStats | undefined;
   emit({ type: "run", run });
+  log("info", "run.started", { runId: run.id, conversationId: run.conversation_id, endpoint: run.endpoint, model: run.model, resume: Boolean(options.resume), worker: isWorker() });
   try {
     bindRunToTask(run.id, { resume: options.resume });
     const outcome = await runChat(run.conversation_id, event => {
@@ -44,7 +46,7 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
         addMessage(run.conversation_id, "tool", JSON.stringify(learned), { runId: run.id, botSnapshot: JSON.stringify({ id: botId }), toolCallId: id, name: "learn_run", detail, state: "done" });
         emit({ type: "stage", id, label: "Remembering useful lessons", icon: "list", detail, state: "done" });
       }
-      } catch { /* Task history and completion remain valid if learning is stopped or unavailable. */ }
+      } catch (error) { log("warn", "run.learning_failed", { runId: run.id, ...describeError(error) }); /* Task history and completion remain valid if learning is stopped or unavailable. */ }
     }
   } catch (error) {
     const reason = controller.signal.aborted ? controller.signal.reason : error;
@@ -61,7 +63,13 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
       try { recordAgentJournal(run.id); } catch { /* Full history is retained in SQLite. */ }
       try { backupAgentRun(run.id); } catch { /* Optional backups must not affect task completion. */ }
       const finished = getRun(run.id);
-      if (finished) emit({ type: "run", run: finished });
+      if (finished) {
+        let usage: Partial<RunStats> = {};
+        try { usage = JSON.parse(finished.stats || "{}"); } catch { /* Stats are optional in the log line. */ }
+        log(finished.status === "failed" ? "error" : "info", "run.finished", { runId: run.id, conversationId: run.conversation_id, status: finished.status, ms: (finished.ended ?? Date.now()) - finished.started,
+          rounds: usage.rounds ?? null, toolCalls: usage.toolCalls ?? null, promptTokens: usage.promptTokens ?? null, completionTokens: usage.completionTokens ?? null, error: finished.error.slice(0, 300) });
+        emit({ type: "run", run: finished });
+      }
       emit({ type: "done" });
     } finally {
       try { const { releaseWorkspaceWriter } = await import("./toolOperations"); releaseWorkspaceWriter(run.id); }

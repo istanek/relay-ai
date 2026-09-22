@@ -205,6 +205,19 @@ computer awake. Missed occurrences coalesce into one run, never a replay storm.
 Interrupted or unsuccessful tasks pause for inspection rather than replaying
 possibly completed side effects. Existing Ask approvals remain in force.
 
+Auto mode is not unconditional. Before a `run_command`, a fused verification
+command or a contract's command check runs, `lib/commandSafety.ts` inspects the
+command text. Process termination (`Stop-Process`, `taskkill`, `pkill`, `kill`),
+power actions, disk/partition/registry changes, history-rewriting Git commands
+and recursive deletion aimed outside the working folder (absolute, home,
+environment or parent-relative paths) pause for a one-time approval that names
+the matched text and the reason. In-workspace cleanup such as `rd /s /q dist` or
+`Remove-Item -Recurse node_modules` runs unattended. This is a review heuristic
+over the command, not an OS sandbox, and a command that hides its target in a
+variable or script file is not recognized. The change followed a real Auto-mode
+run on 2026-09-22 that stopped the user's Chrome processes while debugging a
+browser check.
+
 Delegation uses separate durable conversations/runs, at most three parallel
 workers per batch and six workers per parent run. Workers research/read/review;
 the parent applies edits and runs commands after gathering their results. This

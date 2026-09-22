@@ -4,6 +4,7 @@ import { harnessSettings } from "./harnessSettings";
 import type { AgentRun } from "./types";
 import { bindRunToTask, resumeTaskOwner } from "./taskCoordinator";
 import { taskTransaction } from "./taskSchema";
+import { log } from "./log";
 
 type ActiveRun = { run: AgentRun; controller: AbortController; dispose: () => void; pauseTimeout: () => () => void; remainingMs: () => number };
 const shared = globalThis as typeof globalThis & { sparkChatRuns?: Map<string, ActiveRun> };
@@ -71,6 +72,7 @@ export function stopAllRuns() {
 (globalThis as typeof globalThis & { __sparkChatStopRuns?: () => void }).__sparkChatStopRuns = stopAllRuns;
 
 async function shutdown() {
+  log("info", "app.shutdown", { activeRuns: active().size });
   (globalThis as typeof globalThis & { __sparkStopScheduler?: () => void }).__sparkStopScheduler?.();
   stopAllRuns();
   const { stopModelDownloads } = await import("./modelLibrary");
