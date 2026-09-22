@@ -62,6 +62,30 @@ production build and the actual local CMD launcher were checked. The recorded
 Mia failure was reproduced on an isolated database copy; corrected preparation
 fits its 32,768-token context and selects exactly the supplied source image.
 
+The final packaged x64 application passed outside the checkout with an empty
+profile: protected local HTTP access, native encrypted Google storage, account
+API, PDF rendering, DOCX/text uploads and chat against an isolated mock provider.
+Its UI capture was inspected. No installed user profile was used.
+
+Both packaged payloads match their manifests exactly: **17,438 x64 files** and
+**17,437 ARM64 files**, including ten architecture-matching native libraries
+each. Canvas/sharp match their locked archives. Both NSIS installers passed
+7-Zip integrity checks and the final SHA-256 checksums. A reviewed shared x86
+NSIS helper is an explicit packaging exception; it is not a loaded ARM64 library.
+
+All five release assets were downloaded again from GitLab and matched their
+local SHA-256 hashes. The release record and tag commit were independently read
+back through the GitLab API.
+
+Release source: `e25d87af11c51e28c6ad29927d4e5df81db819e7`, tag `v1.0.4`.
+The installer build ID is `Bw4sCuOL3rVrlhGV3Cv-i`. Later handoff/documentation
+updates on `main` do not change the tagged installer payload.
+
+```text
+1e68029381880a8646cec226eb331df211ae74d450e89bc0b2923c11721c81c3  RTX-Spark-AI-1.0.4-windows-x64-setup.exe
+732ff86be9eb731318a437375b45a217949b8bc5d3856705b1a82fe003878a8d  RTX-Spark-AI-1.0.4-windows-arm64-setup.exe
+```
+
 These checks do not establish that every model task now finishes. Live Gmail
 retrieval succeeded, but one strict final-answer citation check failed because
 the model omitted message URLs. Recovery of the previously damaged music

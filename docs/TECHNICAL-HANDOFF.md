@@ -7,10 +7,11 @@ The current guide below supersedes the historical archive at the end.
 
 ## Current release status
 
-The user has authorized publishing all combined fixes: push to GitLab, merge
-into `main`, build Windows installers and release **1.0.4**. This supersedes the
-earlier local-launcher-only instruction. Dated validation documents record the
-scope of their original tests; their earlier no-publication wording is historical.
+**1.0.4 is published.** All combined fixes were merged and pushed to `main`.
+Tag `v1.0.4` identifies source commit
+`e25d87af11c51e28c6ad29927d4e5df81db819e7`. Later documentation commits do not
+change its installer payloads. Dated validation documents describe their original
+tests; earlier local-only/no-publication wording is historical.
 
 - `package.json` and `package-lock.json` now specify **1.0.4**.
 - Final combined regression suite: **511/511 passed on native Windows x64**.
@@ -18,21 +19,27 @@ scope of their original tests; their earlier no-publication wording is historica
   That local build is `jlA-N5-zcqz5S4A9DDY7q`; the release build is separate.
 - Source/version commit **`e4b90a1`** passed the private-data/source audit across
   378 indexed files. The fresh `.next-release` build/bundle passed with build ID
-  **`Bw4sCuOL3rVrlhGV3Cv-i`**. x64 staging audit passed for 17,438 files;
-  this is staging evidence, not completed installer/publication validation.
+  **`Bw4sCuOL3rVrlhGV3Cv-i`**. Final packaged payload audits passed for
+  **17,438 x64 files** and **17,437 ARM64 files**, including exact manifest
+  hashes and architecture-matching native dependencies from locked archives.
 - The actual `Start-Local-Fix.cmd` chain passed, including visible startup and
   recovery of the same hidden main window on a second launch.
-- **Release publication is still pending confirmation.** Both-architecture
-  packaging is in progress. Do not infer completed merge, tag, uploaded assets
-  or installer validation from the document's title. Record the final source
-  SHA and verified asset/checksum results in [release notes](RELEASE-1.0.4.md).
-- The last confirmed published baseline is
-  [v1.0.3](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.0.3).
-  Do not reuse the earlier rc.1 installers or hashes for 1.0.4.
+- The final packaged **x64 1.0.4** application passed outside the checkout
+  with an empty profile: protected HTTP, encrypted Google storage, accounts
+  API, native PDF rendering, DOCX/text imports and isolated mock chat.
+- Both NSIS installers passed 7-Zip integrity checks. Both installers, both
+  manifests and `SHA256SUMS.txt` were uploaded, downloaded again and matched
+  their local SHA-256 hashes. The GitLab release API confirmed all five links
+  and the expected tag commit. See [release notes and hashes](RELEASE-1.0.4.md).
+- Download [release 1.0.4](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.0.4):
+  [Windows x64 installer](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.0.4/downloads/RTX-Spark-AI-1.0.4-windows-x64-setup.exe)
+  or [Windows ARM64 installer](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.0.4/downloads/RTX-Spark-AI-1.0.4-windows-arm64-setup.exe).
+  Native ARM64 execution and interactive installation remain unverified.
+  Do not reuse earlier rc.1 installers or hashes for this release.
 
 Repository: [istanek/sparkai](https://gitlab-master.nvidia.com/istanek/sparkai).
-Development is combined on `fix/mia-vision-preflight`, including the earlier
-`fix/handoff-continuation` branch. Local worktree folder names are not required
+The published `main` includes `fix/mia-vision-preflight` and the earlier
+`fix/handoff-continuation` work. Local worktree folder names are not required
 on the destination. Useful checkpoints:
 
 | Checkpoint | Meaning |
@@ -44,6 +51,7 @@ on the destination. Useful checkpoints:
 | `62fa25a`, merged by `0a4048a` | Gmail coverage/time windows, bounded work and collapsed activity. |
 | `5929471` | Windows launcher visibility and second-instance recovery. |
 | `e4b90a1` | Version 1.0.4, Mia's optional-memory fix and persistent focus on the explicitly handed-off image. |
+| `e25d87a` / `v1.0.4` | Published merge and immutable source for both verified installers. |
 
 On arrival run `git status --short --branch`, `git log -12 --oneline` and
 `git tag --list 'v1.0.4*'`. Check the actual package version and release record.
@@ -217,6 +225,12 @@ npm run typecheck
 npm run dev -- --port 3210
 ```
 
+For a new checkout, first run `git clone https://gitlab-master.nvidia.com/istanek/sparkai.git`
+and `cd sparkai`. For an existing checkout, fetch `origin` with tags, preserve any
+local changes, and update `main` with `git pull --ff-only`. Create a separate work
+branch before subsequent feature changes. The immutable `v1.0.4` tag reproduces
+the installer source; current `main` also includes final publication documentation.
+
 Use 3210 or an available loopback port; 3000 belonged to another application on
 the original host. Browser development lacks the desktop credential bridge used
 for Google setup. For a normal source desktop build use `npm run build`, then
@@ -275,7 +289,10 @@ hardware estimates remain unknown, and a smaller model may be appropriate.
 
 | Evidence | Established result | Limit |
 | --- | --- | --- |
-| Final source regressions | 511/511 PASS on native Windows x64; TypeScript and local production build passed. | Package validation/publication still pending. |
+| Final source regressions | 511/511 PASS on native Windows x64; TypeScript and production builds passed. | Mock/regression checks do not guarantee every model task succeeds. |
+| Packaged x64 1.0.4 | Fresh profile outside checkout; protected HTTP, native Google vault, PDF, DOCX/text and mock chat PASS. UI capture inspected. | No live paid inference or interactive installer wizard test. |
+| Both release architectures | Exact payload manifests, ten matching native libraries each, locked canvas/sharp bytes and NSIS integrity PASS. | ARM64 execution is structural-only; reviewed shared x86 NSIS helper is not a loaded ARM64 library. |
+| Published release assets | All five uploads downloaded and SHA-256 matched; tag and release links verified. | User accounts, profiles and models are not transferred by installing. |
 | Local projector preparation | Exact pinned 927,607,488-byte F16 component verified; repeating preparation transferred zero bytes; weights reused. | One specific model/runtime pairing. |
 | Actual local vision | Qwen3.8-27B-UD-Q4_K_M with llama.cpp `b11065-ce8caa6e6` reported vision and identified a red circle and white digit 7. | Simple synthetic image, not broad comprehension or a website task. |
 | Reported Mia state replay | Original failure reproduced from a read-only copy; corrected 32,768-token preparation had 1,019 output tokens and the intended reference. | Preparation succeeds; exact website completion unverified. |
@@ -283,7 +300,7 @@ hardware estimates remain unknown, and a smaller model may be appropriate.
 | Actual latest local launcher | `.next-contextfix` starts a visible native window; second launch restores the same hidden window. | Source/local build, not final installer payload. |
 | Genuine Gmail task | Correct 11/11 messages plus four bodies, 31 seconds, three model requests/two tools, no search loop. | Final prose omitted source URLs, failing its strict citation assertion. An earlier live run included a source. |
 | Genuine Gmail paging | Production tool returned 5 + 5 + 1 messages with actual cursors and 11 unique matching IDs. | Direct tool paging; not proof the model independently paged. |
-| Earlier packaged x64 rc.1 task | Local Qwen created a program passing eight original assertions; native HTTP, verifier and Job Object tests passed. | Historical package; new release needs its own packaged smoke. |
+| Earlier packaged x64 rc.1 task | Local Qwen created a program passing eight original assertions; native HTTP, verifier and Job Object tests passed. | Historical model task; separate 1.0.4 packaged smoke is recorded above. |
 
 Detailed evidence lives in the dated documents linked above. Raw `tests/.tmp`
 proofs are ignored and are not clean-clone prerequisites. Do not commit private
@@ -330,6 +347,13 @@ audits private data/credentials and writes installers, payload manifests and
 `SHA256SUMS.txt` under `dist`. Do not ship raw Next output or a developer profile.
 `--skip-build` is only for packaging retries with unchanged source. Never label
 old compiled output as validation of new source.
+
+During this release, Windows blocked electron-builder's final NSIS cache rename.
+The downloaded archive and all 22 extracted files were compared byte-for-byte
+with an existing valid cache before completing its directory and metadata.
+Repackaging reused only this release's unchanged, audited source/stage. No
+dependency integrity or payload checks were disabled. A stale `extracting`
+marker is not sufficient evidence of a valid cache; verify files before reuse.
 
 Run `scripts/audit-release-architecture.mjs` and packaged x64 smoke from a copy
 outside the checkout with an empty isolated profile. Exercise native PDF/image
