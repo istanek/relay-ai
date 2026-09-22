@@ -27,6 +27,7 @@ import { RunProgress } from "./runProgress";
 import { hasVerifiableArtifacts, verificationIsCurrent } from "./artifactVerification";
 import { recordTaskHandoff, taskRecoveryInstruction } from "./taskCoordinator";
 import { withTaskUsageContext } from "./taskUsageContext";
+import { assertImageInputSupported, hasImageInput } from "./imageInput";
 export { readConfig, resolveEndpoint, backendQuirks } from "./provider";
 export type { Endpoint, EndpointType, LlmConfig } from "./provider";
 
@@ -356,6 +357,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
               assertGoogleConversationAccess(conversationId, target.id);
               const nextEndpoint = resolveEndpoint(target.endpoint || endpoint.id), nextModel = target.model || model;
               if (localModelChanging(nextEndpoint.baseUrl)) throw new Error("The teammate's model is still loading.");
+              if (hasImageInput(prepared.messages)) {
+                const capabilities = await modelContext(nextEndpoint, nextModel, contextLimit(nextEndpoint), options.signal);
+                assertImageInputSupported(prepared.messages, { endpoint: nextEndpoint, model: nextModel, ...capabilities });
+              }
               const handoff = { from: botIdentity(bot), to: botIdentity(target), reason };
               const approved = await approveBotHandoff(handoff, { conversationId, runId: options.runId, signal: options.signal, bot, endpoint: endpoint.id, model }, root);
               if (!approved) {
@@ -370,11 +375,12 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
               if (localModelChanging(nextEndpoint.baseUrl)) throw new Error("The teammate's model is still loading.");
               const nextCapacity = await modelContext(nextEndpoint, nextModel, contextLimit(nextEndpoint), options.signal);
               options.signal?.throwIfAborted();
+              assertImageInputSupported(prepared.messages, { endpoint: nextEndpoint, model: nextModel, ...nextCapacity });
               assertGoogleConversationAccess(conversationId, target.id);
               recordTaskHandoff(options.runId, { fromBotId: bot.id, toBotId: target.id, endpoint: nextEndpoint.id, model: nextModel });
               setGoogleActiveBot(target.id);
               bot = target; handoffs++; endpoint = nextEndpoint; model = nextModel; servedModel = model;
-              Object.assign(cfg, { endpoint, model, contextTokens: nextCapacity.limit, ollamaContext: undefined, supportsThinking: undefined, reasoningEffort: undefined, systemMessagesFirst: undefined }, nextCapacity,
+              Object.assign(cfg, { endpoint, model, contextTokens: nextCapacity.limit, ollamaContext: undefined, supportsThinking: undefined, supportsImages: undefined, reasoningEffort: undefined, systemMessagesFirst: undefined }, nextCapacity,
                 { maxTokens: effectiveOutputTokens(settings.maxTokens, nextCapacity.limit, nextCapacity.maxOutputTokens) });
               outputCeiling = cfg.maxTokens;
               if (recoveringOutput) reduceOutputReasoning(cfg);
