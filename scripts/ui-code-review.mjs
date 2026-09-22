@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
@@ -37,13 +38,14 @@ async function start() {
   } while (usedPorts.has(port));
   usedPorts.add(port); url = `http://127.0.0.1:${port}`;
   let log = "", ready = false;
+  Object.assign(env, standaloneSession(url).env);
   server = spawn(process.execPath, [join(root, process.env.SPARK_BUILD_DIR || ".next", "standalone/server.js")], {
     cwd: root, env: { ...env, PORT: String(port) }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"]
   });
   server.stdout.on("data", chunk => log += chunk); server.stderr.on("data", chunk => log += chunk);
   for (let attempt = 0; attempt < 100; attempt++) {
     if (server.exitCode !== null) throw new Error(log);
-    try { if ((await fetch(url)).ok) { ready = true; break; } } catch { /* startup */ }
+    try { if ((await sessionFetch(env, url)).ok) { ready = true; break; } } catch { /* startup */ }
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   assert.ok(ready, "The isolated server must start.");
@@ -73,7 +75,7 @@ try {
   await page.getByRole("button", { name: "Send message" }).click();
   await page.locator(".sp-reply").filter({ hasText: "HTML is shown as code:" }).waitFor();
   await page.waitForFunction(() => !document.querySelector("textarea.sp-input").disabled);
-  const chat = (await (await fetch(url + "/api/conversations")).json()).conversations[0];
+  const chat = (await (await sessionFetch(env, url + "/api/conversations")).json()).conversations[0];
   const row = page.locator('[data-conversation-id="' + chat.id + '"] .sp-rail-item');
   const panel = page.getByRole("complementary", { name: "Code review", exact: true });
   const close = panel.getByRole("button", { name: "Close code review" });
@@ -123,7 +125,7 @@ try {
   // The changed-file button uses the run's folder even after the default changes.
   const other = join(temp.path, "other");
   mkdirSync(other); writeFileSync(join(other, "greet.ts"), "WRONG WORKSPACE");
-  const changedRoot = await fetch(url + "/api/workspace", { method: "POST", headers: { origin: url, "content-type": "application/json" }, body: JSON.stringify({ folder: other }) });
+  const changedRoot = await sessionFetch(env, url + "/api/workspace", { method: "POST", headers: { origin: url, "content-type": "application/json" }, body: JSON.stringify({ folder: other }) });
   assert.equal(changedRoot.status, 200);
   await page.getByRole("button", { name: "Review greet.ts", exact: true }).click();
   await code.waitFor();

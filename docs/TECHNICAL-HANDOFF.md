@@ -36,13 +36,37 @@ in the published installers.
   ends it earlier.
 - **Import cycle removed.** `provider.ts`, `ollamaChat.ts` and `anthropicChat.ts`
   no longer import the tool catalog; `lib/toolTypes.ts` holds the wire types and
-  `StreamCallbacks.tools` carries the catalog from `llm.ts`. Direct `streamTurn`
-  callers (tests) pass `tools: availableTools()`. `lib/` has zero runtime cycles.
+  `StreamCallbacks.tools` carries the catalog from `llm.ts`. Of the tests that
+  call `streamTurn` directly, `tests/provider.test.mjs` and
+  `tests/cloud-providers.test.mjs` now pass `tools: availableTools()` because
+  they assert on the catalog; the other direct callers exercise tool-less turns.
+  `lib/` has zero runtime cycles.
 - **Structured log.** `lib/log.ts` writes JSON lines to `<profile>/logs/spark-chat.log`
-  (5 MiB rotation, three files, credential shapes masked). Hooks: run start/end,
-  tool failures, provider rejections/fallbacks, run guards, approvals, scheduler
-  claims/pauses, local model spawn/ready/failure, server start, and Electron
-  start/quit from `electron/main.js`. `SPARK_LOG_LEVEL`, `SPARK_LOG_DIR`.
+  (5 MiB rotation, three archives). It never writes prompts, message text,
+  command lines or provider response bodies; known credential shapes in the
+  remaining fields are masked. Hooks: run start/end, tool failures (structured
+  fields for `run_command`), provider rejections classified by kind, fallbacks,
+  run guards, approvals, scheduler claims/pauses, local model
+  spawn/ready/failure, server start, and Electron start/quit from
+  `electron/main.js`. `SPARK_LOG_LEVEL` (`debug` adds one line per provider
+  request), `SPARK_LOG_DIR`.
+- **Adversarial review of the first commit** (four lenses, three verifiers per
+  finding) confirmed 29 findings, all fixed in the follow-up commit: the command
+  guard now anchors verbs to command position (no pauses for `grep pkill`),
+  judges deletion targets over the whole command line (pipelines, `cd`,
+  variables), knows the `kill`/`spps` aliases, `xargs kill`, `.Kill()`, WMI
+  terminate, registry writes, `git clean --force` and `git push +ref`, ignores
+  redirection operands and `--rm`-style flags, and accepts MSYS `/c/` paths.
+- **UI regression scripts.** Every mock-fixture Electron script that spawns the
+  standalone server had been red since the HTTP perimeter landed: production
+  fails closed without the desktop session. `scripts/ui-standalone-session.mjs`
+  supplies the token; the eight scripts named by the view plan were converted.
+  On this machine `ui-conversation-reset`, `ui-delegated-routing`,
+  `ui-desktop-feedback` and the two `electron/main.js` scripts pass;
+  `ui-smoke`, `ui-code-review`, `ui-artifacts` and `ui-session` reach the UI and
+  fail on assertions that no longer match today's behavior (drift, not this
+  branch); `ui-run-activity` refuses to run beside a developer `.env.local`.
+  The remaining twelve standalone scripts still need the same bootstrap.
 - **CI.** `.gitlab-ci.yml` gains a `verify` job (tests + typecheck) on every
   branch push and merge request; packaging jobs stay manual.
 - Section 7 of `ARCHITECTURE-DESKTOP.md` still lists the missing HTTP
@@ -51,10 +75,16 @@ in the published installers.
   dated reports.
 
 New regressions: `tests/command-safety.test.mjs`, `tests/approvals-auto-mode.test.mjs`,
-`tests/log.test.mjs`, `tests/tool-validation.test.mjs`, plus provider tests for the
-proactive projection. The decomposition of `runChatWithAccounts` and of the
-`Home` component was designed by an independent judge panel; see the plans and
-status further below in this section when they land.
+`tests/log.test.mjs`, `tests/tool-validation.test.mjs`, `tests/chat-turns.test.mjs`,
+`tests/run-loop-trace.test.mjs` (the ordered event and row trace of the agent
+loop for five scenarios, recorded before any decomposition), plus provider tests
+for the proactive projection. `lib/chatTurns.ts` now holds the React-free
+turn mapping that `app/page.tsx` used to define inline (`toTurns`,
+`artifactFromRun`, `previewTarget`, `snapshotPreview`, `newTurn`), and
+`ReviewTarget` lives in `lib/types.ts` so `lib/` never imports from `app/`.
+The decomposition of `runChatWithAccounts` and of the `Home` component follows
+plans from an independent judge panel (three designs and two judges per
+target); their status is recorded in the section below as steps land.
 
 ## Source fixes for local testing (2026-09-22, after 1.0.4)
 

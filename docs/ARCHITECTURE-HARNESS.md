@@ -2,6 +2,14 @@
 
 Stav zdrojů z 21. 9. 2026, pracovní větev `fix/handoff-continuation`. Příloha k [celkové architektuře](ARCHITECTURE-REVIEW.md) popisuje aktuální implementaci včetně dosud nevydaných oprav v této větvi. Neznamená, že je tato verze již v nainstalované aplikaci. Nejde o návrh, který by byl implementován automaticky podle tohoto dokumentu.
 
+> Stav k 22. 9. 2026: tato příloha je datovaný snímek. Od jeho vzniku se změnilo:
+> katalog nástrojů už neproudí z `tools.ts` do provider adaptérů, `llm.ts` ho
+> předává přes `StreamCallbacks.tools` (typy v `lib/toolTypes.ts`); serveru
+> llama.cpp se posílá projekce schémat bez počítaných mezí (`lib/llamaToolSchema.ts`);
+> Auto režim se zastaví u destruktivních příkazů podle `lib/commandSafety.ts`
+> (viz AUTONOMY.md); běhy zapisují JSON log do `<profil>/logs/` (`lib/log.ts`).
+> Rozklad `runChatWithAccounts` je popsán v TECHNICAL-HANDOFF.md.
+
 ## 1. Co je dnes koordinátor
 
 `lib/botTypes.ts` definuje výchozí profil Spark jako koordinátora. Jeho instrukce říkají, že má vlastnit výsledek, vybírat specialisty a porovnávat jejich důkazy. To je persona a instrukce jednoho modelu v běžné smyčce `runChat`; není to samostatný nadřazený proces.

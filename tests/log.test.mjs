@@ -16,12 +16,17 @@ const lines = dir => readFileSync(join(dir, "spark-chat.log"), "utf8").trim().sp
 test("log writes one JSON line per event beside the profile and masks credential shapes", () => {
   const dir = directory();
   delete process.env.SPARK_LOG_LEVEL;
-  log("info", "unit.event", { runId: "r1", detail: "Authorization: Bearer abcdef123456ZZ failed; key sk-1234567890abcdef", nested: { authorization: "Bearer zzzzzzzzzzzz", ok: 3 }, error: new Error("token=supersecretvalue") });
+  log("info", "unit.event", { runId: "r1", detail: "Authorization: Bearer abcdef123456ZZ failed; key sk-1234567890abcdef", nested: { authorization: "Bearer zzzzzzzzzzzz", ok: 3 }, error: new Error("token=supersecretvalue"),
+    command: "git clone https://alice:hunter2pass@example.test/repo && curl -u bob:pw12345 https://x --password topsecret9 && AWS_SECRET_ACCESS_KEY=AKIAABCDEF node run.mjs --port 3210" });
   const [entry] = lines(dir);
   assert.equal(entry.event, "unit.event"); assert.equal(entry.level, "info"); assert.equal(entry.runId, "r1"); assert.equal(entry.pid, process.pid);
   assert.match(entry.ts, /^\d{4}-\d{2}-\d{2}T/);
-  for (const secret of ["abcdef123456ZZ", "1234567890abcdef", "zzzzzzzzzzzz", "supersecretvalue"]) assert.ok(!JSON.stringify(entry).includes(secret), secret);
+  for (const secret of ["abcdef123456ZZ", "1234567890abcdef", "zzzzzzzzzzzz", "supersecretvalue", "hunter2pass", "pw12345", "topsecret9", "AKIAABCDEF"]) assert.ok(!JSON.stringify(entry).includes(secret), secret);
+  assert.match(entry.command, /alice:\[redacted\]@example\.test/); assert.match(entry.command, /--port 3210/, "Ordinary flags survive masking.");
   assert.equal(entry.nested.ok, 3); assert.equal(entry.error.name, "Error");
+  process.env.SPARK_LOG_LEVEL = "constructor";
+  log("info", "unit.prototype-key");
+  assert.equal(lines(dir).at(-1).event, "unit.prototype-key", "An unknown level name falls back to info rather than disabling the threshold.");
 });
 
 test("the level threshold and the in-memory database default disable output", () => {

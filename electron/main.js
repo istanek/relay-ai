@@ -31,9 +31,14 @@ if (process.env.SPARK_CHAT_PROFILE) app.setPath("userData", process.env.SPARK_CH
  * The same JSON-lines file the server writes through lib/log.ts, for the few
  * events that happen before or after the server exists: startup, a failed
  * start, quitting. Electron on Windows has no stdout, so this is the trace.
+ * It honors SPARK_LOG_LEVEL like the server writer; its only free-text field is
+ * the startup error, and rotation is left to the server, which writes far more.
  */
+const LOG_LEVELS = { debug: 10, info: 20, warn: 30, error: 40 };
 function desktopLog(level, event, fields = {}) {
   try {
+    const threshold = LOG_LEVELS[Object.hasOwn(LOG_LEVELS, process.env.SPARK_LOG_LEVEL ?? "") ? process.env.SPARK_LOG_LEVEL : "info"];
+    if (LOG_LEVELS[level] < threshold) return;
     const directory = process.env.SPARK_LOG_DIR !== undefined ? process.env.SPARK_LOG_DIR : join(app.getPath("userData"), "logs");
     if (!directory) return;
     mkdirSync(directory, { recursive: true });

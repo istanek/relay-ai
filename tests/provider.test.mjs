@@ -76,7 +76,7 @@ test("a detected llama.cpp server receives the projected schema from the first r
   const healthy = await setup((body, response) => { assert.equal(profileContent(body.tools).maxLength, undefined); assert.match(profileContent(body.tools).description, /Max 6000 chars/); reply(response, { content: "ok" }); });
   assert.equal((await streamTurn([{ role: "user", content: "Hi" }], { ...cfg(), systemMessagesFirst: true }, callbacks())).content, "ok");
   assert.equal(healthy.requests.length, 1);
-  const hosted = await setup((body, response) => { assert.equal(profileContent(body.tools).maxLength, 6000, "Hosted and Ollama endpoints keep the exact schema."); reply(response, { content: "cloud" }); });
+  const hosted = await setup((body, response) => { assert.equal(profileContent(body.tools).maxLength, 6000, "Ollama endpoints keep the exact schema even when the metadata flag is set."); reply(response, { content: "cloud" }); });
   assert.equal((await streamTurn([{ role: "user", content: "Hi" }], { ...cfg(), endpoint: { ...cfg().endpoint, type: "ollama" }, systemMessagesFirst: true }, callbacks())).content, "cloud");
   assert.equal(hosted.requests.length, 1);
 });

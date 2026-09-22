@@ -15,6 +15,14 @@ These notes describe implemented behavior. A future dedicated Spark supervisor,
 universal per-bot authorization engine, and cross-device synchronization are not
 implemented by the mechanisms described here.
 
+> Status note, 2026-09-22: this appendix is a dated snapshot. Since it was
+> written, Auto mode pauses for destructive commands classified by
+> `lib/commandSafety.ts` (section 7's "Ask mode covers" list is therefore not
+> the whole approval story), a profile-local JSON log exists (`lib/log.ts`, with
+> credential shapes masked and no prompts, message text or command lines), and
+> tool definitions reach provider adapters through `StreamCallbacks.tools`
+> instead of an import of the catalog.
+
 ## 1. Process and storage ownership
 
 The production desktop shell in [`electron/main.js`](../electron/main.js)

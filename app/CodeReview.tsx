@@ -5,10 +5,10 @@ import hljs from "highlight.js/lib/common";
 import { isMarkdown, isImage, OpenHtmlButton, MarkdownPreview, ImagePreview } from "./ArtifactPreview";
 import CodeEditor from "./CodeEditor";
 import { ExportObsidianButton } from "./ObsidianSettings";
-import type { CodeProgress } from "@/lib/types";
+import type { ReviewFile, ReviewTarget } from "@/lib/types";
 
-export type ReviewFile = { kind: "file"; path: string; root: string; runId?: string; sha256?: string };
-export type ReviewTarget = ReviewFile | { kind: "snippet"; content: string; language: string } | (CodeProgress & { kind: "draft" });
+// The target types live in lib/types.ts so lib modules never import from app/.
+export type { ReviewFile, ReviewTarget } from "@/lib/types";
 export const CodeReviewContext = createContext<((target: ReviewTarget) => void) | null>(null);
 
 const extensions: Record<string, string> = {

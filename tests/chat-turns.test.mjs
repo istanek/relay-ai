@@ -1,0 +1,77 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { artifactFromRun, findActiveRun, newTurn, previewTarget, snapshotPreview, toTurns } from "../lib/chatTurns.ts";
+
+const run = (id, status = "completed", extra = {}) => ({ id, conversation_id: "c1", status, workspace: "C:\\ws", endpoint: "test", model: "m", started: 1, ended: status === "running" ? null : 2, error: status === "failed" ? "Boom" : "", stats: "", receipt: "", ...extra });
+const spark = { id: "spark", name: "Spark", avatar: "S", color: "#000" };
+
+test("toTurns groups every assistant round and tool call under the preceding user message", () => {
+  const runs = [run("r1", "completed", { stats: JSON.stringify({ ms: 5, promptTokens: 1, completionTokens: 2, tokensPerSecond: 3, estimated: false, model: "m", endpoint: "test" }) }), run("r2", "running")];
+  const turns = toTurns([
+    { role: "assistant", content: "orphan reply with no question" },
+    { id: "u1", role: "user", content: "First question", runId: "r1", attachments: [{ id: "a", name: "a.png", mime: "image/png", kind: "image", text: "", data: "", note: "" }] },
+    { id: "m1", role: "assistant", content: "", reasoning: "thinking...", runId: "r1", bot: spark, toolCalls: [{ id: "call-1", name: "read_file", detail: "notes.md - 12 bytes", state: "done" }, { id: "call-2", name: "mystery_tool", state: "error" }] },
+    { id: "m2", role: "assistant", content: "Rejected draft", state: "rejected", runId: "r1", bot: spark },
+    { id: "m3", role: "assistant", content: "Final answer", runId: "r1", bot: spark },
+    { id: "u2", role: "user", content: "Second question", runId: "r2" },
+    { id: "m4", role: "assistant", content: "", state: "active", runId: "r2" },
+  ], runs);
+  assert.equal(turns.length, 2);
+  const [first, second] = turns;
+  assert.equal(first.id, "turn-0"); assert.equal(first.question, "First question"); assert.equal(first.attachments.length, 1);
+  assert.deepEqual(first.stats, { ms: 5, promptTokens: 1, completionTokens: 2, tokensPerSecond: 3, estimated: false, model: "m", endpoint: "test" });
+  assert.equal(first.error, null); assert.equal(first.done, true); assert.equal(first.run.id, "r1");
+  assert.deepEqual(first.stages.map(stage => [stage.id, stage.label, stage.icon, stage.state, stage.detail, stage.botId]), [
+    ["call-1", "Reading a file", "docs", "done", "notes.md - 12 bytes", "spark"], ["call-2", "Running mystery_tool", "search", "error", undefined, "spark"]]);
+  assert.equal(first.reply, "Final answer", "Rejected drafts never reach the visible reply.");
+  assert.equal(first.thinking, "thinking...");
+  assert.deepEqual(first.responses.map(part => [part.id, part.content, part.thinking]), [["m1", "", "thinking..."], ["m3", "Final answer", ""]]);
+  assert.equal(second.done, false, "A running run keeps its turn open."); assert.equal(second.run.status, "running");
+  assert.deepEqual(second.responses.map(part => part.bot.id), ["spark"], "An active empty round is shown with the default bot until its speaker arrives.");
+});
+
+test("toTurns reports a failed run's error and treats a partial Jev review as a completed stage", () => {
+  // A partial review is an uncertain verdict on excerpts whose judgments still support the answer, on a run that needs review.
+  const uncertain = { status: "uncertain", coverage: "excerpted", probabilities: { addresses_request: 0.95, unsupported_completion: 0.05 }, detail: "excerpts only", model: "jev", inputHash: "h", ms: 1, usage: null };
+  const partial = run("r1", "needs_review", { receipt: JSON.stringify({ semanticReview: uncertain, status: "needs_review" }) });
+  const failed = run("r2", "failed");
+  const turns = toTurns([
+    { role: "user", content: "Check", runId: "r1" }, { role: "assistant", content: "Reviewed", runId: "r1", toolCalls: [{ id: "j", name: "review_answer", state: "error", detail: "raw" }] },
+    { role: "user", content: "Again", runId: "r2" }, { role: "assistant", content: "", runId: "r2", toolCalls: [{ id: "k", name: "review_answer", state: "error", detail: "concern" }] },
+  ], [partial, failed]);
+  assert.equal(turns[0].stages[0].state, "done"); assert.match(turns[0].stages[0].detail, /Partial review/);
+  assert.equal(turns[1].error, "Boom"); assert.equal(turns[1].stages[0].state, "warning"); assert.equal(turns[1].stages[0].detail, "concern");
+});
+
+test("newTurn is the exact literal a new user message starts with", () => {
+  assert.deepEqual(newTurn("turn-1", "Hello", []), { id: "turn-1", question: "Hello", attachments: [], stages: [], thinking: "", reply: "", stats: null, error: null, done: false });
+  assert.equal("responses" in newTurn("t", "q", []), false, "Live turns build their responses from speaker events.");
+});
+
+test("artifactFromRun opens the last Markdown or image change of a finished run and nothing for running or malformed receipts", () => {
+  const receipt = JSON.stringify({ changes: [{ path: "site\\index.html", sha256: "1" }, { path: "notes.md", sha256: "2" }, { path: "images\\hero.png", sha256: "3" }, { path: "app.js", sha256: "4" }] });
+  assert.deepEqual(artifactFromRun(run("r1", "completed", { receipt })), { kind: "file", path: "images\\hero.png", root: "C:\\ws", runId: "r1", sha256: "3" });
+  assert.equal(artifactFromRun(run("r1", "running", { receipt })), null);
+  assert.equal(artifactFromRun(run("r1", "completed", { receipt: "{not json" })), null);
+  assert.equal(artifactFromRun(run("r1", "completed", { receipt: JSON.stringify({ changes: [{ path: "app.js", sha256: "4" }] }) })), null);
+  assert.equal(artifactFromRun(run("r1", "completed")), null);
+});
+
+test("previewTarget distinguishes a saved file from a draft still being generated", () => {
+  const saved = { id: "p", runId: "r1", root: "C:\\ws", path: "index.html", content: "", phase: "saved", operation: "write", sha256: "abc" };
+  assert.deepEqual(previewTarget(saved), { kind: "file", path: "index.html", root: "C:\\ws", runId: "r1", sha256: "abc" });
+  const draft = { ...saved, phase: "generating", content: "<html>" };
+  assert.deepEqual(previewTarget(draft), { ...draft, kind: "draft" });
+});
+
+test("snapshotPreview follows the active run's draft, else the last finished artifact, else nothing", () => {
+  const finished = run("r1", "completed", { receipt: JSON.stringify({ changes: [{ path: "notes.md", sha256: "2" }] }) });
+  const active = run("r2", "running");
+  const preview = { id: "p", runId: "r2", root: "C:\\ws", path: "index.html", content: "<h1>", phase: "generating", operation: "write" };
+  assert.equal(findActiveRun([finished, active]).id, "r2"); assert.equal(findActiveRun([finished]), undefined); assert.equal(findActiveRun(undefined), undefined);
+  assert.deepEqual(snapshotPreview([finished, active], preview), { ...preview, kind: "draft" });
+  assert.equal(snapshotPreview([finished, active], { ...preview, runId: "r1" }), null, "A preview from another run never opens over an active run.");
+  assert.equal(snapshotPreview([finished, active], undefined), null);
+  assert.deepEqual(snapshotPreview([finished], preview), { kind: "file", path: "notes.md", root: "C:\\ws", runId: "r1", sha256: "2" });
+  assert.equal(snapshotPreview([], preview), null); assert.equal(snapshotPreview(undefined, undefined), null);
+});

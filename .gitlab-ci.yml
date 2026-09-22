@@ -16,6 +16,9 @@ verify:
     - $WINDOWS_RUNNER_TAG
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    # A branch with an open merge request gets the merge-request pipeline only, not a second branch pipeline.
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUEST_IID
+      when: never
     - if: $CI_COMMIT_BRANCH
   interruptible: true
   timeout: 45 minutes

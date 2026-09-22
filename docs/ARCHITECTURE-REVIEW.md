@@ -258,7 +258,11 @@ browser origin/content-type; není univerzálně použit na všechny route handl
 centrální HTTP authentication middleware, který zde není popsán ani zaveden.
 
 Coding režim Ask pozastavuje vybrané akce na konkrétním souhlasu. Auto provede
-povolené akce bez této mezizastávky. Handoff má vlastní souhlas i v Auto režimu.
+povolené akce bez této mezizastávky, s jednou výjimkou od 22. 9. 2026: příkaz,
+který `lib/commandSafety.ts` klasifikuje jako ukončení cizích procesů,
+rekurzivní mazání mimo workspace, vypnutí počítače, změnu disku či registru nebo
+přepis historie Gitu, čeká na jednorázový souhlas i v Auto režimu (viz
+[AUTONOMY.md](AUTONOMY.md)). Handoff má vlastní souhlas i v Auto režimu.
 Pending souhlasy žijí v paměti procesu a nejsou obnovitelné trvalé rozhodovací workflow.
 
 Google granty, read-only worker whitelist a kontrola cest jsou pravidla v kódu.

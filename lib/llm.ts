@@ -449,14 +449,15 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           const outcome = result.result as { error?: unknown; cancelled?: boolean; timedOut?: boolean; exitCode?: number | null } | null;
           if (outcome?.error || outcome?.timedOut || (name === "run_command" && outcome?.exitCode !== 0)) state = "error";
           if (outcome?.cancelled) state = "stopped";
-          if (state !== "done") log("warn", "tool.result", { runId: options.runId, tool: name, state, detail: detail.slice(0, 300) });
+          // Structured fields only: a command line can carry credentials, and the tool row already holds the text.
+          if (state !== "done") log("warn", "tool.result", { runId: options.runId, tool: name, state, exitCode: outcome?.exitCode ?? null, timedOut: Boolean(outcome?.timedOut), cancelled: Boolean(outcome?.cancelled) });
           options.signal?.throwIfAborted();
           if (state === "done") images = result.images ?? [];
         } catch (error) {
           detail = error instanceof Error ? error.message : String(error);
           state = options.signal?.aborted ? "stopped" : "error";
           const failure = classifyFailure(detail);
-          log("warn", "tool.failed", { runId: options.runId, tool: name, state, class: failure.class, detail: detail.slice(0, 300) });
+          log("warn", "tool.failed", { runId: options.runId, tool: name, state, class: failure.class, ...(name === "run_command" ? {} : { detail: detail.slice(0, 300) }) });
           payload = JSON.stringify({ error: detail, cancelled: state === "stopped", ...failure });
         }
         const packed = name === "handoff_to_bot" ? { handle: null } : archiveIfLarge(conversationId, name, payload, requestIndex);

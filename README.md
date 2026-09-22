@@ -104,8 +104,9 @@ llama.cpp turns the tool schemas into a grammar, and some builds reject the
 catalog before generating a token (`Failed to initialize samplers: failed to
 parse grammar`). The app therefore sends a detected llama.cpp server a projection
 without counted bounds; the bounds stay enforced in code. If a model still
-rejects it, `node scripts/llama-grammar-check.mjs http://127.0.0.1:8080/v1`
-reports which tool the loaded model refuses.
+rejects it, run `node scripts/llama-grammar-check.mjs http://127.0.0.1:8080/v1`
+from a source checkout to see which tool the loaded model refuses; the script is
+not part of the installed app.
 
 ### Hugging Face model suitability
 
@@ -181,9 +182,12 @@ check on every branch push and merge request (`verify` job, Windows runner).
 The app writes JSON lines to `logs/spark-chat.log` beside its database, on
 Windows `%APPDATA%\spark-chat\logs\`. Entries cover run start and end, tool
 failures, provider rejections and fallbacks, approvals, scheduler claims and
-local model lifecycle, never prompts, message text or keys. The file rotates at
-5 MiB with three files kept. `SPARK_LOG_LEVEL` (`debug`, `info`, `warn`,
-`error`) and `SPARK_LOG_DIR` (an empty value disables the file) adjust it.
+local model lifecycle. Prompts, message text, command lines and provider
+response bodies are never written; known credential shapes in the remaining
+fields are masked. The file rotates at 5 MiB with three archives kept.
+`SPARK_LOG_LEVEL` (`debug` adds one line per provider request; `info` is the
+default; `warn`, `error`) and `SPARK_LOG_DIR` (an empty value disables the
+file) adjust it.
 
 ## Build installers
 

@@ -207,14 +207,22 @@ possibly completed side effects. Existing Ask approvals remain in force.
 
 Auto mode is not unconditional. Before a `run_command`, a fused verification
 command or a contract's command check runs, `lib/commandSafety.ts` inspects the
-command text. Process termination (`Stop-Process`, `taskkill`, `pkill`, `kill`),
-power actions, disk/partition/registry changes, history-rewriting Git commands
-and recursive deletion aimed outside the working folder (absolute, home,
-environment or parent-relative paths) pause for a one-time approval that names
-the matched text and the reason. In-workspace cleanup such as `rd /s /q dist` or
-`Remove-Item -Recurse node_modules` runs unattended. This is a review heuristic
-over the command, not an OS sandbox, and a command that hides its target in a
-variable or script file is not recognized. The change followed a real Auto-mode
+command text. Process termination (`Stop-Process` and its `kill`/`spps`
+aliases, `taskkill`, `pkill`, `xargs kill`, `.Kill()`, WMI terminate), power
+actions, disk/partition changes, registry writes and deletions, history-rewriting
+Git commands (`push --force`, `+refspec`, `reset --hard`, `clean -f`) and
+recursive deletion aimed outside the working folder pause for a one-time approval
+that names the matched text and the reason. A verb counts only in command
+position, so `grep -rn pkill` or a commit message mentioning `reboot` never pause.
+Whether a deletion reaches outside is judged over the whole command line,
+including a pipeline producer (`Get-ChildItem C:\x | Remove-Item -Recurse`), an
+earlier `cd`, or a variable assigned in a previous statement; absolute, MSYS
+drive, home, environment and parent-relative paths count as outside. In-workspace
+cleanup such as `rd /s /q dist` or `Remove-Item -Recurse node_modules` runs
+unattended. This is a review heuristic over the command, not an OS sandbox: a
+target that exists only inside a script file, an encoded command or a variable
+read from elsewhere is not recognized, and a single-file deletion outside the
+workspace is not classified as recursive. The change followed a real Auto-mode
 run on 2026-09-22 that stopped the user's Chrome processes while debugging a
 browser check.
 

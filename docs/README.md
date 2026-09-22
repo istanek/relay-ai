@@ -53,7 +53,6 @@ Validation and incident records, newest first:
 - [LIVE-VALIDATION-2026-09-22.md](LIVE-VALIDATION-2026-09-22.md)
 - [DESKTOP-VALIDATION-1.0.4-rc.1.md](DESKTOP-VALIDATION-1.0.4-rc.1.md)
 - [LIVE-VALIDATION-2026-09-21.md](LIVE-VALIDATION-2026-09-21.md)
-- [HANDOFF-before-harness-expansion.md](HANDOFF-before-harness-expansion.md) (archived handoff)
 
 Raw proof files referenced by these reports live under the ignored `tests/.tmp`
 directory on the machine that produced them; they are not part of the repository.

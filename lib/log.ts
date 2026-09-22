@@ -16,6 +16,11 @@ const SECRETS = [
   /\b(bearer\s+)[a-z0-9._~+/=-]{8,}/gi,
   /\b(sk|hf|xai|gsk|ghp|glpat|nvapi)[-_][a-z0-9._-]{8,}/gi,
   /((?:api[_-]?key|token|secret|password|authorization)["']?\s*[:=]\s*["']?)[^\s"',;]{4,}/gi,
+  // URL userinfo, `--password x`, `-u user:pass` and NAME_SECRET=value assignments, as they appear in command lines and error text.
+  /(:\/\/[^\s/:@]+:)[^\s@]+(?=@)/g,
+  /(\s--password[\s=])\S+/gi,
+  /(\s-u\s+[^\s:]+:)\S+/g,
+  /((?:^|\s)[A-Z0-9_]*(?:SECRET|PASSWORD|TOKEN|API_?KEY)[A-Z0-9_]*=)\S+/g,
 ];
 
 export function logDirectory(): string | null {
@@ -25,7 +30,7 @@ export function logDirectory(): string | null {
 }
 export function logLevel(): LogLevel {
   const value = process.env.SPARK_LOG_LEVEL;
-  return value && value in LEVELS ? value as LogLevel : "info";
+  return value && Object.hasOwn(LEVELS, value) ? value as LogLevel : "info";
 }
 const maxBytes = () => { const value = Number(process.env.SPARK_LOG_MAX_BYTES); return Number.isFinite(value) && value >= 4096 ? value : 5 * 1024 * 1024; };
 

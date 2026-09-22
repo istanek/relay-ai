@@ -157,7 +157,10 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   // write long ones, and rejecting the round for that cost a whole request in a
   // real run (2026-09-22), so it is shortened to its limit instead.
   const reasonLimit = definition.function.parameters.properties?.reason?.maxLength;
-  if (name === "handoff_to_bot" && reasonLimit && typeof args.reason === "string" && args.reason.length > reasonLimit) args.reason = `${args.reason.slice(0, reasonLimit - 1).trimEnd()}…`;
+  if (name === "handoff_to_bot" && reasonLimit && typeof args.reason === "string" && args.reason.length > reasonLimit) {
+    // Cut on a code point: a lone high surrogate before the ellipsis would render as U+FFFD.
+    args.reason = `${args.reason.slice(0, reasonLimit - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…`;
+  }
   validate(args, definition.function.parameters, name);
   if (!workerToolAllowed(name)) throw new Error("Delegated workers may only read and search. Return findings to the parent; no action was executed.");
   assertGoogleConversationAccess(context.conversationId, context.bot?.id);

@@ -99,6 +99,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
       ...(!hosted && !ollama && known.thinkField ? { think: cfg.enableThinking } : {}),
     };
     let response: Response;
+    log("debug", "provider.request", { endpoint: cfg.endpoint.id, model: cfg.model, stream, attempt, tools: toolDefinitions?.length ?? 0, projected, messages: messages.length });
     try {
       response = await taskModelFetch({ purpose: stream ? "chat" : "auxiliary", endpoint: cfg.endpoint.id, model: cfg.model }, `${cfg.endpoint.baseUrl}/chat/completions`, {
         method: "POST", redirect: "error", headers: { "content-type": "application/json", ...providerHeaders(cfg.endpoint) },
@@ -112,12 +113,17 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     }
     if (response.ok && response.body) return response;
     const text = await response.text().catch(() => "");
-    const detail = cfg.endpoint.apiKey && cfg.endpoint.apiKey !== "not-needed" ? text.replaceAll(cfg.endpoint.apiKey, "[redacted]") : text;
-    log("warn", "provider.rejected", { endpoint: cfg.endpoint.id, model: cfg.model, status: response.status, detail: detail.slice(0, 300) });
+    // A placeholder key such as "local" would mangle the message; only a plausible credential is masked.
+    const detail = cfg.endpoint.apiKey.length >= 8 && cfg.endpoint.apiKey !== "not-needed" ? text.replaceAll(cfg.endpoint.apiKey, "[redacted]") : text;
+    const grammarRejected = /failed to (?:initialize samplers|parse grammar)/i.test(text);
+    const systemFirstRejected = /system message must be at the beginning/i.test(text);
+    const offender = optional.find(field => known[field.key] && field.rejected.test(text.toLowerCase()));
+    // The body can echo request fields, so the log keeps a classification, never the text.
+    log("warn", "provider.rejected", { endpoint: cfg.endpoint.id, model: cfg.model, status: response.status, bytes: text.length,
+      kind: grammarRejected ? "llama-grammar" : systemFirstRejected ? "system-first" : offender?.key ?? (hasImageInput(messages) && isImageInputRejection(text) ? "image-input" : "other") });
     if (hasImageInput(messages) && isImageInputRejection(text)) throw new ImageInputUnsupportedError(cfg);
     // An explicit sampler-init rejection has generated no text/tool call. Retry
     // once with representable schema bounds; never disable tools or validation.
-    const grammarRejected = /failed to (?:initialize samplers|parse grammar)/i.test(text);
     if (!hosted && !ollama && response.status === 400 && compatibleTools?.changed && !projected && grammarRejected) {
       llamaGrammarEndpoints.add(cfg.endpoint.baseUrl);
       log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "llama-grammar" });
@@ -125,13 +131,11 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     }
     // Some gateways hide llama.cpp metadata. Retry only its explicit template
     // rejection, before any stream or action starts; never retry generic 500s.
-    if ([400, 422, 500].includes(response.status) && !cfg.systemMessagesFirst && !leadingSystemEndpoints.has(cfg.endpoint.baseUrl)
-      && /system message must be at the beginning/i.test(text)) {
+    if ([400, 422, 500].includes(response.status) && !cfg.systemMessagesFirst && !leadingSystemEndpoints.has(cfg.endpoint.baseUrl) && systemFirstRejected) {
       leadingSystemEndpoints.add(cfg.endpoint.baseUrl);
       log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "system-first" });
       continue;
     }
-    const offender = optional.find(field => known[field.key] && field.rejected.test(text.toLowerCase()));
     if ((response.status === 400 || response.status === 422) && offender) {
       known[offender.key] = false;
       log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: offender.key });
@@ -144,7 +148,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
       continue;
     }
     const hint = grammarRejected && projected
-      ? " The tool schema was already reduced for llama.cpp, so this server build or model template rejects the tool grammar itself. Run `node scripts/llama-grammar-check.mjs <base-url>` against the loaded model to find the offending tool."
+      ? " The tool schema was already reduced for llama.cpp, so this server build or model template rejects the tool grammar itself. From a source checkout, `node scripts/llama-grammar-check.mjs <base-url>` finds the offending tool against the loaded model."
       : "";
     throw new Error(`Model endpoint returned ${response.status}. ${detail.slice(0, 500)}${hint}`);
   }

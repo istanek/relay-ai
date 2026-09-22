@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ICONS, type IconName } from "@/lib/icons";
-import { STAGE_LABELS, STAGE_ICONS } from "@/lib/toolMetadata";
 import { sseData } from "@/lib/sse";
+import { artifactFromRun, findActiveRun, newTurn, previewTarget, snapshotPreview, toTurns, type ConversationSnapshot, type StoredMessage, type Turn } from "@/lib/chatTurns";
 import TasksPanel from "./TasksPanel";
 import BotAvatar from "./BotAvatar";
 import BotSettings from "./BotSettings";
@@ -23,62 +23,25 @@ import LocalModelImageSupport from "./LocalModels";
 import ToolApproval from "./ToolApproval";
 import type { OfflineModel as LocalModel } from "@/lib/offlineModels";
 import TurnResponses from "./TurnResponses";
-import type { ResponsePart } from "@/lib/responsePresentation";
 import { botConversationTurns } from "@/lib/botConversationView";
 import CodeReview, { CodeReviewContext, CopyCodeButton, type ReviewTarget } from "./CodeReview";
-import { runHasOnlyPartialReview } from "@/lib/reviewPresentation";
 import type {
   Attachment,
-  ChatMessage,
   Conversation,
   EndpointModels,
   ConnectionSettings,
-  RunStats,
   StreamEvent,
   CodeProgress,
   AgentRun,
   PlanStep,
   TaskContract,
-  ToolStageState,
 } from "@/lib/types";
-
-type Stage = { id: string; botId?: string; label: string; detail?: string; icon?: string; state: ToolStageState; attachments?: Attachment[] };
-
-/**
- * One exchange, kept rather than replaced. Tool stages stay available in the
- * expandable activity history above the conversation.
- */
-type Turn = {
-  responses?: ResponsePart[];
-  id: string;
-  question: string;
-  attachments: Attachment[];
-  stages: Stage[];
-  thinking: string;
-  reply: string;
-  stats: RunStats | null;
-  error: string | null;
-  done: boolean;
-  run?: AgentRun;
-};
 
 /** endpoint id and model id, as one value so a <select> can carry it. */
 type Choice = { endpoint: string; model: string };
 type ComposerDraft = { text: string; attachments: Attachment[] };
 type RoutingDecision = { botId: string; question: string; attachments: Attachment[] };
 type RoutingOffer = { bot: BotIdentity; reason: string; question: string; attachments: Attachment[] };
-
-function artifactFromRun(run: AgentRun): ReviewTarget | null {
-  if (run.status === "running" || !run.receipt) return null;
-  try {
-    const change = JSON.parse(run.receipt).changes?.findLast((item: { path: string }) => /\.(md|markdown|png|jpe?g|webp|gif)$/i.test(item.path));
-    return change ? { kind: "file", path: change.path, root: run.workspace, runId: run.id, sha256: change.sha256 } : null;
-  } catch { return null; }
-}
-
-function previewTarget(preview: CodeProgress): ReviewTarget {
-  return preview.phase === "saved" ? { kind: "file", path: preview.path, root: preview.root, runId: preview.runId, sha256: preview.sha256 } : { ...preview, kind: "draft" };
-}
 
 const CHOICE_KEY = "spark-chat.choice";
 
@@ -111,16 +74,6 @@ function cx(...classes: Array<string | false | null | undefined>) {
   return classes.filter(Boolean).join(" ");
 }
 
-type StoredMessage = ChatMessage & {
-  id?: string;
-  bot?: BotIdentity;
-  handoff?: BotHandoff;
-  runId?: string;
-  reasoning?: string;
-  state?: string;
-  toolCalls?: { id: string; name: string; detail?: string; state?: Stage["state"]; attachments?: Attachment[] }[];
-};
-
 /** One thing the assistant can actually reach, with its current state. */
 
 type LocalServer = {
@@ -147,60 +100,6 @@ type Workspace = { root: string; files: number; canBrowse: boolean };
 
 /** Just the last part of a path, for a button that has no room for the rest. */
 const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
-
-/**
- * A user turn can now span several assistant messages - the rounds the agent
- * took - so prose accumulates and tool calls become the step trail.
- */
-function toTurns(messages: StoredMessage[], runs: AgentRun[] = []): Turn[] {
-  const turns: Turn[] = [];
-
-  for (const message of messages) {
-    if (message.role === "user") {
-      turns.push({
-        id: `turn-${turns.length}`,
-        question: message.content,
-        attachments: message.attachments ?? [],
-        stages: [],
-        thinking: "",
-        reply: "",
-        responses: [],
-        stats: runs.find(run => run.id === message.runId)?.stats ? JSON.parse(runs.find(run => run.id === message.runId)!.stats) : null,
-        error: runs.find(run => run.id === message.runId)?.status === "failed" ? runs.find(run => run.id === message.runId)!.error : null,
-        done: runs.find(run => run.id === message.runId)?.status !== "running",
-        run: runs.find(run => run.id === message.runId),
-      });
-      continue;
-    }
-
-    // An assistant message with no question before it would mean a corrupt
-    // thread; drop it rather than render a reply to nothing.
-    const last = turns[turns.length - 1];
-    if (!last) continue;
-
-    for (const call of message.toolCalls ?? []) {
-      last.stages.push({
-        id: call.id,
-        botId: message.bot?.id ?? DEFAULT_BOT.id,
-        label: STAGE_LABELS[call.name] ?? `Running ${call.name}`,
-        detail: call.name === "review_answer" && last.run && runHasOnlyPartialReview(last.run) ? "Partial review: favorable judgments on excerpts; full evidence was not verified." : call.detail || undefined,
-        icon: STAGE_ICONS[call.name] ?? "search",
-        attachments: call.attachments,
-        state: call.name === "review_answer" && last.run && runHasOnlyPartialReview(last.run) ? "done" : call.name === "review_answer" && call.state === "error" ? "warning" : call.state ?? "done",
-      });
-    }
-
-    if (message.content.trim() && message.state !== "rejected") {
-      last.reply = last.reply ? `${last.reply}\n\n${message.content}` : message.content;
-    }
-    if (message.role === "assistant" && message.state !== "rejected" && (message.content || message.reasoning || message.handoff || message.state === "active")) {
-      last.responses!.push({ id: message.id || `reply-${last.responses!.length}`, bot: message.bot ?? DEFAULT_BOT, content: message.content, thinking: message.reasoning || "", handoff: message.handoff });
-    }
-    if (message.reasoning) last.thinking += message.reasoning;
-  }
-
-  return turns;
-}
 
 function AttachmentChips({ items, onRemove }: { items: Attachment[]; onRemove?: (id: string) => void }) {
   if (!items.length) return null;
@@ -643,7 +542,7 @@ export default function Home() {
       try {
       const response = await fetch(`/api/conversations/${id}`);
       if (!response.ok) throw new Error("Could not open this conversation.");
-      const data: { conversation: Conversation; messages: StoredMessage[]; runs: AgentRun[]; plan: PlanStep[]; contract: TaskContract | null; codePreview?: CodeProgress } = await response.json();
+      const data: ConversationSnapshot = await response.json();
       if (navigation !== navigationRef.current) return;
       setActiveId(id);
       setOpenedConversation(data.conversation);
@@ -655,14 +554,11 @@ export default function Home() {
       setPlan(data.plan ?? []);
       setContract(data.contract ?? null);
       setContextInfo(null);
-      const active = data.runs?.find(run => run.status === "running");
+      const active = findActiveRun(data.runs);
       setRunId(active?.id ?? null);
       setRunning(Boolean(active));
-      if (active && data.codePreview?.runId === active.id) showAutomaticReview(previewTarget(data.codePreview));
-      else if (!active && data.runs?.length) {
-        const target = artifactFromRun(data.runs.at(-1)!);
-        if (target) showAutomaticReview(target);
-      }
+      const target = snapshotPreview(data.runs, data.codePreview);
+      if (target) showAutomaticReview(target);
       setUploadError(null);
       pinnedRef.current = true;
       } catch (error) { if (navigation === navigationRef.current) setUploadError((error as Error).message); }
@@ -834,20 +730,7 @@ export default function Home() {
     const turnId = `turn-${Date.now()}`;
 
     if (!override) { setDraft(""); setPending([]); }
-    setTurns((current) => [
-      ...current,
-      {
-        id: turnId,
-        question,
-        attachments,
-        stages: [],
-        thinking: "",
-        reply: "",
-        stats: null,
-        error: null,
-        done: false,
-      },
-    ]);
+    setTurns((current) => [...current, newTurn(turnId, question, attachments)]);
     setRunning(true);
     pinnedRef.current = true;
 
@@ -990,15 +873,13 @@ export default function Home() {
       // A dropped observer connection can be recovered from the durable run.
       const navigation = navigationRef.current;
       try {
-        const snapshot = await fetch(`/api/conversations/${conversationId}`).then(response => response.json());
+        const snapshot: ConversationSnapshot = await fetch(`/api/conversations/${conversationId}`).then(response => response.json());
         if (navigation === navigationRef.current && !abortRef.current) {
           if (!rejectedBeforeRun) setTurns(toTurns(snapshot.messages, snapshot.runs));
-          const active = snapshot.runs.find((run: AgentRun) => run.status === "running");
+          const active = findActiveRun(snapshot.runs);
           setRunning(Boolean(active)); setRunId(active?.id ?? null);
           if (!rejectedBeforeRun) {
-            const latest = snapshot.runs.at(-1);
-            const target = active && snapshot.codePreview?.runId === active.id ? previewTarget(snapshot.codePreview)
-              : !active && latest ? artifactFromRun(latest) : null;
+            const target = snapshotPreview(snapshot.runs, snapshot.codePreview);
             if (target) showAutomaticReview(target);
           }
         }
@@ -1037,7 +918,7 @@ export default function Home() {
       try {
         const response = await fetch(`/api/conversations/${encodeURIComponent(activeId)}`, { signal: controller.signal, cache: "no-store" });
         if (!response.ok) return;
-        const data: { conversation: Conversation; messages: StoredMessage[]; runs: AgentRun[]; plan: PlanStep[]; contract: TaskContract | null; codePreview?: CodeProgress } = await response.json();
+        const data: ConversationSnapshot = await response.json();
         if (controller.signal.aborted || navigation !== navigationRef.current) return;
         if (data.conversation.bot_id !== conversationOwner && activeBotId === conversationOwner) {
           setActiveBotId(data.conversation.bot_id); lastBotChats.current[data.conversation.bot_id] = activeId;
@@ -1048,7 +929,7 @@ export default function Home() {
         setTurns(toTurns(data.messages, data.runs));
         setPlan(data.plan);
         setContract(data.contract);
-        const active = data.runs.find(run => run.status === "running");
+        const active = findActiveRun(data.runs);
         if (data.codePreview && data.codePreview.runId === (active ?? data.runs.at(-1))?.id) showAutomaticReview(previewTarget(data.codePreview));
         if (!active) {
           setRunning(false); setStopping(false); setRunId(null);
