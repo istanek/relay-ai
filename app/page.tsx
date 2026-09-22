@@ -1,9 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Markdown from "react-markdown";
-import rehypeHighlight from "rehype-highlight";
-import remarkGfm from "remark-gfm";
 import { ICONS, type IconName } from "@/lib/icons";
 import { STAGE_LABELS, STAGE_ICONS } from "@/lib/toolMetadata";
 import { sseData } from "@/lib/sse";
@@ -25,7 +22,8 @@ import ModelLibrary from "./ModelLibrary";
 import LocalModelImageSupport from "./LocalModels";
 import ToolApproval from "./ToolApproval";
 import type { OfflineModel as LocalModel } from "@/lib/offlineModels";
-import CodeBlock from "./CodeBlock";
+import TurnResponses from "./TurnResponses";
+import type { ResponsePart } from "@/lib/responsePresentation";
 import CodeReview, { CodeReviewContext, CopyCodeButton, type ReviewTarget } from "./CodeReview";
 import { runHasOnlyPartialReview } from "@/lib/reviewPresentation";
 import type {
@@ -50,7 +48,7 @@ type Stage = { id: string; label: string; detail?: string; icon?: string; state:
  * expandable activity history above the conversation.
  */
 type Turn = {
-  responses?: { id: string; bot: BotIdentity; content: string; thinking: string; handoff?: BotHandoff }[];
+  responses?: ResponsePart[];
   id: string;
   question: string;
   attachments: Attachment[];
@@ -1260,12 +1258,7 @@ export default function Home() {
                   <article className="sp-turn" key={turn.id}>
                     {turn.question && <div className="sp-prompt"><p className="sp-said">{turn.question}</p><div className="sp-message-actions"><CopyCodeButton content={turn.question} label="Copy prompt" /></div></div>}
                     <AttachmentChips items={turn.attachments} />
-                    {(turn.responses?.length ? turn.responses : [{ id: turn.id, bot: activeBot, content: turn.reply, thinking: turn.thinking }]).map((part, index, parts) => (part.content || part.thinking || part.handoff || (!turn.done && index === parts.length - 1)) && <section key={part.id} className="sp-bot-response" data-bot-id={part.bot.id}>
-                      <div className="sp-author"><BotAvatar bot={part.bot} /><strong>{part.bot.name}</strong>{!turn.done && index === parts.length - 1 && <small>Working</small>}</div>
-                      {part.thinking && <details className="sp-thinking"><summary>Thinking</summary><pre>{part.thinking}</pre></details>}
-                      {part.content && <><div className={cx("sp-reply", !turn.done && index === parts.length - 1 && "streaming")}><Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={{ pre: CodeBlock }}>{part.content}</Markdown></div><div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" /></div></>}
-                      {part.handoff && <div className="sp-handoff" role="status"><BotAvatar bot={part.handoff.from} /><span>{part.handoff.from.name} → {part.handoff.to.name}<small>{part.handoff.reason}</small></span><BotAvatar bot={part.handoff.to} /></div>}
-                    </section>)}
+                    <TurnResponses parts={turn.responses?.length ? turn.responses : [{ id: turn.id, bot: activeBot, content: turn.reply, thinking: turn.thinking }]} done={turn.done} />
 
                     <RunReceiptView onReviewFile={openReview} onOpenConversation={id => void openConversation(id)} run={turn.run} stats={turn.stats} error={turn.error} steps={turn.stages.length} stages={turn.stages}
                       onContinue={!delegation && !running && turn === turns.at(-1) ? () => void send("Continue the previous task. First inspect the last action's effects, then finish the remaining work and verify the result.") : undefined} />

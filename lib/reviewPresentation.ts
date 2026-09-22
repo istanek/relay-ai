@@ -26,6 +26,19 @@ export function reviewCriterionLabel(id: string, review?: SemanticReview | null)
   } as Record<string, string>)[id] || id.replace(/^criterion_(\d+)$/, "Acceptance criterion $1");
 }
 
+/** Older attempts used budget_exhausted for both local and shared limits. The
+ * measured remaining allowance, not that overloaded label, identifies which. */
+export function taskBudgetLabels(task: { state: string; attemptState: string; roundsRemaining: number }) {
+  const hasRemaining = task.roundsRemaining > 0;
+  return {
+    task: task.state === "budget_exhausted" ? hasRemaining ? "Paused" : "Shared task limit reached" : task.state.replaceAll("_", " "),
+    attempt: task.attemptState === "budget_exhausted" ? hasRemaining ? "Attempt limit reached" : "Limit reached" : task.attemptState.replaceAll("_", " "),
+    continuation: hasRemaining
+      ? `Continue keeps the same task and criteria, using its ${task.roundsRemaining} remaining shared requests.`
+      : "No shared requests remain. Continue does not reset this task’s allowance.",
+  };
+}
+
 /** A completed review is not a guarantee. Keep every outcome visible without
  * turning an abstention or a service outage into an accusation about the answer. */
 export function reviewSummary(review?: SemanticReview | null): { label: string; detail: string; tone: "neutral" | "warning" } | null {
@@ -52,9 +65,10 @@ export function runNotice(run?: AgentRun, error?: string | null): { tone: "error
   if (run?.status === "stopped") return { tone: "neutral", title: "Stopped", message: "You can continue from the saved progress." };
   if (run?.status === "interrupted") return { tone: "neutral", title: "Interrupted", message: "The last run ended before it finished." };
   if (run?.status === "budget_exhausted") {
+    if (/shared limit of \d+ model requests/i.test(run.error)) return { tone: "neutral", title: "Shared task limit reached", message: "The shared request allowance is exhausted. Continue does not reset it." };
     if (/output (?:token )?(?:limit|budget)|per-response output|tool arguments were cut off/i.test(run.error)) return { tone: "neutral", title: "Response limit reached", message: "Increase Generation per response in Settings → Agent → Advanced settings, then continue." };
     if (/time limit/i.test(run.error)) return { tone: "neutral", title: "Time limit reached", message: "Continue the task to give the agent more time." };
-    if (/tool rounds/i.test(run.error)) return { tone: "neutral", title: "Step limit reached", message: "Continue the task to allow more tool steps." };
+    if (/tool rounds/i.test(run.error)) return { tone: "neutral", title: "Attempt step limit reached", message: "Continue uses the task’s remaining shared allowance for another attempt." };
     if (/repeated tool-call loop/i.test(run.error)) return { tone: "warning", title: "Repeated actions stopped", message: "The agent repeated the same action without progress. Check the details before continuing." };
     return { tone: "neutral", title: "Limit reached", message: "See the details for the limit that stopped this run." };
   }

@@ -15,7 +15,7 @@ export async function POST(request: Request) {
     if (!sameOriginJson(request)) return Response.json({ error: "Settings require a same-origin JSON request." }, { status: 403 });
     const body = await request.json();
     if (db().prepare("SELECT id FROM runs WHERE status = 'running' LIMIT 1").get()) return Response.json({ error: "Stop active runs before changing agent settings." }, { status: 409 });
-    const ranges = { maxRounds: [1, 100], maxRunSeconds: [10, 7200], contextTokens: [4096, 1000000], maxOutputTokens: [128, 65536] } as const;
+    const ranges = { maxRounds: [0, 100], maxRunSeconds: [10, 7200], contextTokens: [4096, 1000000], maxOutputTokens: [128, 65536] } as const;
     for (const [key, [min, max]] of Object.entries(ranges)) {
       if (!Number.isInteger(body[key]) || body[key] < min || body[key] > max) throw new Error(`${key} must be from ${min} to ${max}.`);
     }

@@ -18,7 +18,7 @@ function setup(handler, connected = account) {
 }
 
 test("Google tool catalog is read-only and rejects unknown tools and arguments before transport", async () => {
-  assert.deepEqual(googleToolDefinitions.map(tool => tool.function.name), ["gmail_search", "gmail_read_thread", "drive_search", "drive_read_document", "calendar_list_calendars", "calendar_list_events"]);
+  assert.deepEqual(googleToolDefinitions.map(tool => tool.function.name), ["gmail_search", "gmail_read_messages", "gmail_read_thread", "drive_search", "drive_read_document", "calendar_list_calendars", "calendar_list_events"]);
   assert.equal(googleToolService("gmail_search"), "gmail"); assert.equal(googleToolService("constructor"), undefined);
   const { run, calls } = setup(() => { throw new Error("Unexpected network request"); });
   await assert.rejects(run("gmail_search", { query: "test", url: "https://evil.test" }), /Unknown.*argument/);
@@ -55,6 +55,55 @@ test("Gmail thread reads inline plain MIME, bounds content and never downloads a
   assert.equal(result.messages[0].text, "Plain body čau"); assert.deepEqual(result.messages[0].attachments, ["private.pdf"]);
   assert.equal(result.messages[1].text.length, 12_000); assert.equal(result.truncated, true);
   assert.match(result.attachmentNote, /not fetched/);
+});
+
+test("Gmail completeness uses the cursor and exact query, never an approximate count", async () => {
+  const { run } = setup((_url, call) => call === 1 ? { messages: [{ id: 'm1' }], resultSizeEstimate: 201 } : { id: 'm1', threadId: 't1', labelIds: ['INBOX', 'CATEGORY_PROMOTIONS'] });
+  const { result } = await run('gmail_search', { query: 'newer_than:12h' });
+  assert.equal(result.query, 'newer_than:12h'); assert.equal(result.searchComplete, true);
+  assert.equal(result.hasMore, false); assert.equal(result.pageComplete, true);
+  assert.equal(result.resultSizeEstimate, 201); assert.equal(result.resultSizeEstimateIsApproximate, true);
+  assert.deepEqual(result.messages[0].categories, ['promotions']);
+  const malformed = setup(() => ({ messages: [], nextPageToken: 'x'.repeat(2050) }));
+  const next = (await malformed.run('gmail_search', { query: 'x' })).result;
+  assert.equal(next.nextPageToken, null); assert.equal(next.hasMore, true); assert.equal(next.searchComplete, false);
+});
+
+test("Gmail converts exact zoned times without asking the model to calculate epochs", async () => {
+  const { run, calls } = setup(() => ({ messages: [] }));
+  const parameters = { time_min: '2026-09-21T20:00:00+02:00', time_max: '2026-09-22T08:00:00+02:00' };
+  const { result } = await run('gmail_search', parameters);
+  assert.equal(calls[0].url.searchParams.get('q'), 'after:1790013600 before:1790056800');
+  assert.deepEqual(result.timeWindow, { start: '2026-09-21T18:00:00.000Z', end: '2026-09-22T06:00:00.000Z' });
+  await run('gmail_search', { ...parameters, page_token: 'next', query: 'is:unread' });
+  assert.equal(calls[1].url.searchParams.get('q'), 'is:unread after:1790013600 before:1790056800');
+  assert.equal(calls[1].url.searchParams.get('pageToken'), 'next');
+  for (const bad of [{}, { time_min: parameters.time_min }, { ...parameters, time_max: 'yesterday' }, { ...parameters, time_max: parameters.time_min }, { ...parameters, query: 'after:1780013600' }, { ...parameters, query: '-after:1780013600' }, { ...parameters, time_min: '2026-09-21T18:00:00.123Z' }]) {
+    await assert.rejects(run('gmail_search', bad), /query|time|RFC3339|range|date operators/);
+  }
+  assert.equal(calls.length, 2);
+  await run('gmail_search', { time_min: '2026-09-21T18:00:00.000Z', time_max: '2026-09-22T06:00:00.000Z' });
+  assert.equal(calls[2].url.searchParams.get('q'), 'after:1790013600 before:1790056800');
+});
+
+test("Gmail selected-message batch validates every ID before transport and bounds bodies", async () => {
+  const { run, calls } = setup(url => ({ id: url.pathname.split('/').pop(), threadId: 't1', payload: plain('body '.repeat(1000)) }));
+  for (const message_ids of [[], ['m1', 'm1'], ['m1', '../private'], Array(11).fill('m1'), 'm1', ['m1', 2]]) {
+    await assert.rejects(run('gmail_read_messages', { message_ids }), /message IDs|resource ID/);
+  }
+  assert.equal(calls.length, 0);
+  const { result } = await run('gmail_read_messages', { message_ids: ['m1', 'm2'] });
+  assert.deepEqual(result.messages.map(row => row.id), ['m1', 'm2']);
+  assert.equal(result.returnedMessages, 2); assert.equal(result.truncated, true);
+  assert.ok(result.messages.every(row => row.text.length === 3000 && row.truncated));
+  assert.equal(calls.length, 2); assert.ok(calls.every(call => call.url.searchParams.get('format') === 'full'));
+});
+
+test("Gmail batch cancellation prevents subsequent reads", async () => {
+  const controller = new AbortController();
+  const { run, calls } = setup(() => { controller.abort(); return { id: 'm1', payload: plain('body') }; });
+  await assert.rejects(run('gmail_read_messages', { message_ids: ['m1', 'm2'] }, controller.signal), /abort/i);
+  assert.equal(calls.length, 1);
 });
 
 test("Gmail HTML fallback produces text without scripts, trackers or remote requests", async () => {

@@ -76,7 +76,7 @@ test("limit notices distinguish output tokens from time, tool rounds and repeate
   assert.match(notice("The model reached its per-response output token limit (1,200 tokens).").message, /Generation per response/);
   assert.doesNotMatch(notice("The response reached its output token limit.").message, /more time/);
   assert.equal(notice("Run reached its 900s time limit.").title, "Time limit reached");
-  assert.equal(notice("Reached the limit of 12 tool rounds.").title, "Step limit reached");
+  assert.equal(notice("Reached the limit of 12 tool rounds.").title, "Attempt step limit reached");
   assert.equal(notice("Stopped a repeated tool-call loop with no progress.").title, "Repeated actions stopped");
   assert.match(notice("").message, /details/);
 });

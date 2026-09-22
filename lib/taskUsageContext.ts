@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { reserveTaskRound, settleTaskUsage, type TaskUsage } from "./taskCoordinator";
+import { reserveTaskRound, settleTaskUsage, taskContext, type TaskUsage } from "./taskCoordinator";
 
-type UsageContext = { runId: string; purpose?: string; allowCompleted?: boolean };
+type UsageContext = { runId: string; purpose?: string; allowCompleted?: boolean; reserveClosing?: boolean };
 type UsageRuntime = { context: AsyncLocalStorage<UsageContext>; responses: WeakMap<Response, string> };
 // Next can include this module in separate server chunks. The run binding and
 // response association must survive those copies in the same Node process.
@@ -10,8 +10,8 @@ const runtime = shared.sparkChatTaskUsage ??= { context: new AsyncLocalStorage<U
 const usageContext = runtime.context, responses = runtime.responses;
 
 /** Children override the inherited run ID; concurrent requests keep separate reservations. */
-export function withTaskUsageContext<T>(runId: string, work: () => T): T {
-  return usageContext.run({ runId }, work);
+export function withTaskUsageContext<T>(runId: string, work: () => T, reserveClosing = false): T {
+  return usageContext.run({ runId, reserveClosing: reserveClosing || usageContext.getStore()?.reserveClosing }, work);
 }
 
 export function withTaskUsagePhase<T>(purpose: string, work: () => T, allowCompleted = false): T {
@@ -24,7 +24,8 @@ export function withTaskUsagePhase<T>(purpose: string, work: () => T, allowCompl
 export async function taskModelFetch(request: Pick<TaskUsage, "purpose" | "endpoint" | "model">, input: string | URL, init: RequestInit): Promise<Response> {
   init.signal?.throwIfAborted();
   const current = usageContext.getStore();
-  const requestId = current ? reserveTaskRound(current.runId, { allowCompleted: current.allowCompleted,
+  const reserveClosing = current?.reserveClosing && (current.purpose !== "closing_summary" || Boolean(taskContext(current.runId)?.parentRunId));
+  const requestId = current ? reserveTaskRound(current.runId, { allowCompleted: current.allowCompleted, reserveClosing,
     request: { ...request, purpose: current.purpose || request.purpose } }) : undefined;
   try {
     const response = await fetch(input, init);
