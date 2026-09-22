@@ -116,6 +116,22 @@ server reports image support. These controls are unavailable while agent work
 or a local model change is in progress. No supported-image claim is inferred
 solely from the model name or the existence of a component file.
 
+Preparation needs internet access to retrieve and verify the missing component;
+subsequent image inference stays local. A text-only architecture cannot acquire
+vision merely by downloading a projector. When live model metadata explicitly
+rejects images, image-bearing handoffs stop before changing the active bot, and
+the provider reports an actionable error without replaying the same request.
+
+On 2026-09-22, an isolated Windows x64 test prepared the 927,607,488-byte F16
+projector for `unsloth/Qwen3.8-27B-GGUF`, revision
+`4ca720788d1e01f1bff70c033e0d0028fd02e502`, without downloading the existing
+`Qwen3.8-27B-UD-Q4_K_M` weights again. Repeating preparation transferred zero
+bytes. With llama.cpp `b11065-ce8caa6e6`, the production launcher reported live
+vision support and the production provider correctly identified a synthetic red
+circle and its white digit 7 (97 prompt tokens, 14 completion tokens). The test
+used isolated metadata and stopped its own server afterward. This verifies that
+specific model/runtime pairing, not every GGUF model or every image task.
+
 ## Measurements and estimates
 
 The app reads system RAM/free memory and available disk space. NVIDIA total/free
