@@ -22,6 +22,7 @@ import ActivityBar from "./ActivityBar";
 import WorkspaceBrowser from "./WorkspaceBrowser";
 import RunReceiptView from "./RunReceiptView";
 import ModelLibrary from "./ModelLibrary";
+import LocalModelImageSupport from "./LocalModels";
 import ToolApproval from "./ToolApproval";
 import type { OfflineModel as LocalModel } from "@/lib/offlineModels";
 import CodeBlock from "./CodeBlock";
@@ -124,6 +125,7 @@ type StoredMessage = ChatMessage & {
 /** One thing the assistant can actually reach, with its current state. */
 
 type LocalServer = {
+  supportsImages?: boolean;
   running: boolean;
   occupied?: boolean;
   ours: boolean;
@@ -1058,7 +1060,7 @@ export default function Home() {
   const loadingLocalName = localServer?.loading || localModels.find(model => model.file === localBusy)?.name;
   const localFailure = localServer?.error || localError;
   const localModelsPanel = <>
-            <ModelLibrary onDownloaded={() => void refreshLocal()} />
+            <ModelLibrary disabled={localChanging || running || conversations.some(chat => chat.running)} onDownloaded={() => void refreshLocal()} />
             <div className="sp-local-toolbar"><strong>Downloaded models</strong><button type="button" aria-label="Refresh local models" disabled={localRefreshing || localChanging} onClick={() => void refreshLocal()}>{localRefreshing ? "Refreshing…" : "Refresh"}</button></div>
             <p className="sp-modal-note">All saved models are listed here. GGUF loads locally with llama.cpp; other formats show their server requirements.</p>
             <p className="sp-modal-note">Uses the context window saved in Agent settings, capped by the model and any server configuration limit. Reload a loaded model to apply a new context size.</p>
@@ -1094,6 +1096,7 @@ export default function Home() {
                       {model.trainedContext > 0 &&
                         ` · trained to ${(model.trainedContext / 1024).toFixed(0)}k ctx`}
                     </small>
+                    <LocalModelImageSupport model={model} disabled={localChanging || running || conversations.some(chat => chat.running)} supportsImages={model.loaded ? localServer?.supportsImages : undefined} onPrepared={() => void refreshLocal()} />
                     {model.format === "safetensors" && <>
                       <span className="sp-model-availability">{model.availability === "incomplete" ? "Incomplete download" : "Separate server required · Cannot load with llama.cpp"}</span>
                       <details className="sp-model-requirements"><summary>Model details</summary>
