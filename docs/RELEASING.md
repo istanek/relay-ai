@@ -33,6 +33,13 @@ which host architectures were tested natively versus under emulation.
 
 ## Before sharing
 
+Windows packaging pins a legacy-compatible 7-Zip filter and tests the actual
+NSIS decoder before compiling the installer. The registry-free probe extracts
+into an isolated folder and compares every file with the unpacked application,
+including the EXE and DLLs outside `resources/app`. Do not bypass this check:
+modern 7-Zip archive integrity alone missed the
+[1.0.4 ARM64 extraction failure](ARM64-INSTALLER-FIX-2026-09-22.md).
+
 - Confirm the payload audit, regression tests and packaged-app smoke pass.
 - Verify first launch with empty, isolated configuration and a fresh database.
 - Verify the target native binary architecture and canvas/PDF dependency loading.

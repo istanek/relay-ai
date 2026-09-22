@@ -6,6 +6,8 @@ import { createServer } from "node:http";
 import { closeDb, createConversation, finishRun } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { listOfflineModels, deleteOfflineModel } from "../lib/offlineModels.ts";
+import { listLocalModels } from "../lib/localModels.ts";
+import { isExternalModel } from "../lib/localModelVisibility.ts";
 import { modelHome, hubManifest, startModelDownload, listDownloads, searchHubModels } from "../lib/modelLibrary.ts";
 import { GET, POST as loadModel } from "../app/api/local-models/route.ts";
 import { POST as libraryAction } from "../app/api/model-library/route.ts";
@@ -60,4 +62,29 @@ test("Hugging Face filters request GGUF and Safetensors explicitly, and complete
   const manifest=await hubManifest("owner/model");assert.ok(!manifest.files.some(f=>f.path.endsWith(".gguf")));
   const job=await startModelDownload("owner/model",revision,"safetensors",undefined,{runtime:"vllm",autoSetup:false});for(let i=0;i<200&&listDownloads().find(j=>j.id===job.id)?.status==="downloading";i++)await new Promise(r=>setTimeout(r,10));
   const finished=listDownloads().find(j=>j.id===job.id);assert.equal(finished.status,"completed",finished.error);assert.equal(listOfflineModels()[0].requestedRuntime,"vllm");
+});
+
+test("deleting an imported copy hides the rediscovered original across restarts and supports restoring it", async () => {
+  const root = await setup(), external = join(root, "external"), folder = join(modelHome(), "imported", "sample");
+  mkdirSync(external, { recursive: true }); mkdirSync(folder, { recursive: true });
+  const original = join(external, "model.gguf"), sibling = join(external, "other.gguf"), file = join(folder, "model.gguf");
+  writeFileSync(original, "GGUF original"); writeFileSync(sibling, "GGUF other"); writeFileSync(file, "GGUF copy");
+  writeFileSync(join(folder, "spark-model.json"), JSON.stringify({ importedFrom: [original] }));
+  assert.equal(listLocalModels().some(model => model.file === original), false);
+  await deleteOfflineModel(file);
+  closeDb(); delete globalThis.sparkChatLlama;
+  assert.deepEqual(listLocalModels().map(model => model.file), [sibling]);
+  assert.equal(existsSync(original), true);
+  assert.equal(listLocalModels({ includeHiddenExternal: true }).find(model => model.file === original).hidden, true);
+  const restored = await libraryAction(request({ action: "show-model", file: original }));
+  assert.equal(restored.status, 200);
+  assert.equal(listLocalModels().find(model => model.file === original).external, true);
+  assert.equal((await libraryAction(request({ action: "hide-model", file: original }))).status, 200);
+  assert.equal(listLocalModels().some(model => model.file === original), false);
+  assert.equal(existsSync(original), true);
+  const managed = join(modelHome(), "managed.gguf"); writeFileSync(managed, "GGUF");
+  assert.equal((await libraryAction(request({ action: "hide-model", file: managed }))).status, 400);
+  assert.equal((await libraryAction(request({ action: "show-model", file: join(root, "unknown.gguf") }))).status, 400);
+  assert.equal(isExternalModel(join(modelHome() + "-other", "model.gguf"), modelHome()), true);
+  assert.equal(isExternalModel(managed, modelHome()), false);
 });

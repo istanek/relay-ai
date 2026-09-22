@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { approvedHandoffInstruction, isPendingHandoffReply } from "../lib/handoffContinuation.ts";
-import { addMessage, closeDb, createConversation, finishRun, getRun, listMessages } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, db, finishRun, getConversation, getRun, listConversations, listMessages } from "../lib/db.ts";
+import { searchSessions } from "../lib/agentMemory.ts";
+import { botConversationTurns } from "../lib/botConversationView.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
@@ -125,6 +127,67 @@ test("approved handoff repairs one stale acknowledgement and recipient performs 
   assert.ok(events.some(event => event.type === "replace_reply"));
   assert.match(JSON.stringify(recipient.requests[1].messages), /previous reply only repeated a transfer request/);
   assert.equal(JSON.parse(getRun(entry.run.id).stats).toolCalls, 2);
+  assert.equal(getConversation(conversation.id).bot_id, "coder");
+  assert.ok(listConversations().find(chat => chat.id === conversation.id).handoffBotIds.includes("spark"));
+  const question = rows.find(row => row.role === "user");
+  assert.ok(searchSessions({ botId: "coder", conversationId: conversation.id }).matches.some(row => row.id === question.id));
+  assert.equal(searchSessions({ botId: "coder", messageId: question.id }).matches[0].content, question.content);
+  assert.equal(searchSessions({ botId: "reviewer", messageId: question.id }).matches.length, 0);
+  assert.equal(searchSessions({ botId: "coder", messageId: question.id, excludeConversations: [conversation.id] }).matches.length, 0);
+  const unrelated = createConversation("Unrelated private sender chat", "spark"), privateMessage = addMessage(unrelated.id, "user", "Unrelated content");
+  assert.equal(searchSessions({ botId: "coder", messageId: privateMessage.id }).matches.length, 0);
+});
+
+test("bot chat views separate sender and recipient output while preserving the original task", () => {
+  const source = { id: "s", bot: handoff.from, content: "Passing to Mia", thinking: "Source reasoning", handoff };
+  const recipient = { id: "r", bot: handoff.to, content: "Created page.txt", thinking: "Recipient reasoning" };
+  const turns = [{ id: "turn", question: "Create page.txt", responses: [source, recipient], stages: [{ id: "transfer", botId: "spark" }, { id: "write", botId: "coder" }], reply: "shared", thinking: "shared" }];
+  const before = structuredClone(turns);
+  const mia = botConversationTurns(turns, "coder", "coder");
+  assert.deepEqual(mia[0].responses, [recipient]); assert.equal(mia[0].question, "Create page.txt"); assert.deepEqual(mia[0].stages.map(item => item.id), ["write"]);
+  const picaso = botConversationTurns(turns, "spark", "coder");
+  assert.deepEqual(picaso[0].responses, [source]); assert.equal(picaso[0].responses[0].handoff.to.id, "coder");
+  assert.deepEqual(turns, before, "Presentation must never discard shared execution history");
+});
+
+test("recipient recovers once from an incomplete cloud stream without executing its partial tool", async () => {
+  const { temp, entry, conversation, recipient } = await fixture((body, response, count) => {
+    if (count === 1) {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(`data: ${JSON.stringify({ choices: [{ delta: { content: "Unfinished candidate", tool_calls: [{ index: 0, id: "cut", type: "function", function: { name: "write_file", arguments: '{"path":"never.txt","content":"cut' } }] } }] })}\n\n`); return;
+    }
+    assert.match(JSON.stringify(body.messages), /incompleteCallsExecuted/);
+    assert.match(JSON.stringify(body.messages), /Create page.txt/);
+    if (count === 2) return reply(response, { calls: [{ name: "write_file", args: { path: "page.txt", content: "Recovered", expected_hash: "" } }] });
+    reply(response, { content: "Created page.txt after recovery." });
+  });
+  const events = [], work = executeRun(entry, event => events.push(event)); await approve(entry); await work;
+  assert.equal(getRun(entry.run.id).status, "completed", getRun(entry.run.id).error);
+  assert.equal(readFileSync(join(temp.path, "page.txt"), "utf8"), "Recovered");
+  assert.equal(existsSync(join(temp.path, "never.txt")), false);
+  assert.equal(recipient.requests.length, 3);
+  assert.equal(listMessages(conversation.id).filter(row => row.name === "write_file").length, 1);
+  assert.equal(listMessages(conversation.id).filter(row => row.name === "recover_stream").length, 1);
+  assert.ok(events.some(event => event.type === "replace_reply"));
+});
+
+test("repeated incomplete streams stop after one recovery with the approved recipient still owning the task", async () => {
+  const { entry, recipient, conversation } = await fixture((_body, response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" }); response.end('data: {"choices":[{"delta":{"reasoning_content":"cut"}}]}\n\n');
+  });
+  const work = executeRun(entry); await approve(entry); await work;
+  assert.equal(getRun(entry.run.id).status, "failed"); assert.equal(recipient.requests.length, 2);
+  assert.equal(getConversation(conversation.id).bot_id, "coder");
+  assert.match(getRun(entry.run.id).error, /completion marker/);
+  assert.equal(listMessages(conversation.id).filter(row => row.name === "recover_stream").length, 1);
+  // 1.0.4 transferred the task ledger but left the conversation on its sender.
+  const history = listMessages(conversation.id);
+  db().prepare("UPDATE conversations SET bot_id='spark' WHERE id=?").run(conversation.id);
+  assert.equal(getConversation(conversation.id).bot_id, "coder");
+  assert.equal(listConversations().find(chat => chat.id === conversation.id).bot_id, "coder");
+  assert.deepEqual(listMessages(conversation.id), history, "Opening a legacy transfer must preserve its shared context");
+  const question = history.find(row => row.role === "user");
+  assert.equal(searchSessions({ botId: "coder", messageId: question.id }).matches[0].content, question.content);
 });
 
 test("repeated pending-transfer prose stops after one repair without claiming completion or asking again", async () => {

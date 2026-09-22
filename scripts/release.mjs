@@ -5,6 +5,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, Platform, Arch } from "electron-builder";
 import { auditRelease, secretNeedles } from "./release-audit.mjs";
+import { auditNsisExtraction, configureNsisCompression } from "./nsis-extraction.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -18,6 +19,7 @@ if (platform === "darwin" && process.platform !== "darwin") throw new Error("Bui
 mkdirSync(work, { recursive: true }); mkdirSync(output, { recursive: true });
 process.env.ELECTRON_BUILDER_CACHE ??= join(work, "builder-cache");
 process.env.ELECTRON_CACHE ??= join(work, "electron-cache");
+if (platform === "win32") configureNsisCompression();
 
 function run(executable, args, options = {}) {
   return new Promise((accept, reject) => {
@@ -146,7 +148,18 @@ for (const arch of arches) {
     },
   };
   const target = platform === "win32" ? Platform.WINDOWS : Platform.MAC;
-  await build({ projectDir: root, config, targets: target.createTarget(process.argv.includes("--dir") ? ["dir"] : platform === "win32" ? ["nsis"] : ["dmg", "zip"], arch === "arm64" ? Arch.arm64 : Arch.x64), publish: "never" });
+  await build({ projectDir: root, config, targets: target.createTarget(process.argv.includes("--dir") ? ["dir"] : platform === "win32" ? ["nsis"] : ["dmg", "zip"], arch === "arm64" ? Arch.arm64 : Arch.x64), publish: "never",
+    effectiveOptionComputed: async options => {
+      if (platform !== "win32" || !Array.isArray(options)) return false;
+      const [defines] = options;
+      const archive = defines.APP_ARM64 || defines.APP_64;
+      if (!archive) throw new Error("NSIS build has no payload archive to verify.");
+      const unpacked = join(output, arch === "arm64" ? "win-arm64-unpacked" : "win-unpacked");
+      const proof = await auditNsisExtraction(archive, unpacked, work);
+      console.log(`NSIS decoder extracted and SHA-256 verified ${proof.files} files for ${arch}.`);
+      return false;
+    },
+  });
   // afterPack verified the exact payload before archiving. Windows packaging
   // leaves it unchanged; macOS signing can change embedded native binaries.
   if (!packagedFiles) throw new Error("The packaged payload was not audited.");

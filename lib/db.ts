@@ -12,6 +12,7 @@ import { migrateTaskSchema, finishTaskAttempt, taskTransaction } from "./taskSch
 
 export type ConversationRow = {
   bot_id: string;
+  handoffBotIds?: string[];
   id: string;
   title: string;
   model: string;
@@ -382,8 +383,31 @@ export function getConversationDelegation(id: string): ConversationDelegation | 
 
 export function listConversations(): (ConversationRow & { delegation?: ConversationDelegation })[] {
   const delegated = new Map(conversationDelegations().map(({ conversation_id, ...parent }) => [conversation_id, parent]));
-  return (db().prepare("SELECT * FROM conversations ORDER BY updated DESC, rowid DESC").all() as ConversationRow[])
-    .map(conversation => ({ ...conversation, ...(delegated.has(conversation.id) ? { delegation: delegated.get(conversation.id) } : {}) }));
+  const handoffs = conversationHandoffBots();
+  const owners = conversationHandoffOwners();
+  return (db().prepare("SELECT * FROM conversations ORDER BY updated DESC, rowid DESC").all() as unknown as ConversationRow[])
+    .map(conversation => ({ ...conversation, bot_id: owners.get(conversation.id) || conversation.bot_id, handoffBotIds: handoffs.get(conversation.id) ?? [], ...(delegated.has(conversation.id) ? { delegation: delegated.get(conversation.id) } : {}) }));
+}
+
+/** Older releases left the chat on the sender after transferring task ownership. */
+function conversationHandoffOwners(id?: string): Map<string, string> {
+  const rows = db().prepare(`SELECT c.id, t.owner_bot_id FROM conversations c
+    JOIN runs r ON r.rowid=(SELECT rowid FROM runs WHERE conversation_id=c.id ORDER BY started DESC,rowid DESC LIMIT 1)
+    JOIN task_attempts a ON a.run_id=r.id JOIN agent_tasks t ON t.id=a.task_id
+    WHERE EXISTS (SELECT 1 FROM messages h WHERE h.conversation_id=c.id AND h.name='handoff_to_bot' AND h.role='tool' AND h.state='done'
+      AND json_valid(h.content) AND json_extract(h.content,'$.approved')=1 AND json_extract(h.content,'$.handoff.to.id')=t.owner_bot_id)
+    ${id ? "AND c.id=?" : ""}`).all(...(id ? [id] : [])) as { id: string; owner_bot_id: string }[];
+  return new Map(rows.map(row => [row.id, row.owner_bot_id]));
+}
+
+/** Historical bot views share one task ledger and context; they never fork work. */
+function conversationHandoffBots(id?: string): Map<string, string[]> {
+  const rows = db().prepare(`SELECT conversation_id, json_extract(content, '$.handoff.from.id') AS bot_id FROM messages
+    WHERE role='tool' AND name='handoff_to_bot' AND state='done' AND json_valid(content)
+    AND json_extract(content, '$.approved')=1 ${id ? "AND conversation_id=?" : ""}`).all(...(id ? [id] : [])) as { conversation_id: string; bot_id: string }[];
+  const result = new Map<string, string[]>();
+  for (const row of rows) if (typeof row.bot_id === "string") result.set(row.conversation_id, [...new Set([...(result.get(row.conversation_id) ?? []), row.bot_id])]);
+  return result;
 }
 
 export function createConversation(title: string, botId = "spark"): ConversationRow {
@@ -407,7 +431,7 @@ export function createConversation(title: string, botId = "spark"): Conversation
 
 export function getConversation(id: string): ConversationRow | null {
   const row = db().prepare("SELECT * FROM conversations WHERE id = ?").get(id);
-  return (row as unknown as ConversationRow) ?? null;
+  return row ? { ...(row as unknown as ConversationRow), bot_id: conversationHandoffOwners(id).get(id) || String(row.bot_id), handoffBotIds: conversationHandoffBots(id).get(id) ?? [] } : null;
 }
 
 export function renameConversation(id: string, title: string) {

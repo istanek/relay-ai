@@ -20,6 +20,7 @@ export const STAGE_LABELS: Record<string, string> = {
   set_task_contract: "Defining the task", verify_task: "Checking completion",
   review_answer: "Reviewing the answer with Jev",
   recover_output: "Recovering from response limit",
+  recover_stream: "Recovering interrupted response",
   x_search: "Researching X.com",
   memory: "Updating long-term memory", session_search: "Searching past chats", user_profile: "Working with your profile",
 };
@@ -37,6 +38,7 @@ export const STAGE_ICONS: Record<string, string> = {
   set_task_contract: "list", verify_task: "chart",
   review_answer: "chart",
   recover_output: "list",
+  recover_stream: "list",
   x_search: "search",
   memory: "list", session_search: "search", user_profile: "list",
 };

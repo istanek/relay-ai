@@ -11,6 +11,8 @@ import { systemMessagesFirst } from "./messageOrder";
 import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
 import { isTaskBudgetError } from "./taskCoordinator";
 import { assertImageInputSupported, hasImageInput, ImageInputUnsupportedError, isImageInputRejection } from "./imageInput";
+import { llamaToolSchema } from "./llamaToolSchema";
+import { InterruptedModelStreamError } from "./interruptedStream";
 
 export type EndpointType = "ollama" | "openai" | "anthropic";
 export type Endpoint = { id: string; label: string; baseUrl: string; type: EndpointType; apiKey: string; model?: string };
@@ -58,6 +60,7 @@ export function contextLimit(endpoint: Endpoint): number {
 type Quirks = { chatTemplateKwargs: boolean; thinkField: boolean };
 const quirks = new Map<string, Quirks>();
 const leadingSystemEndpoints = new Set<string>();
+const llamaGrammarEndpoints = new Set<string>();
 const optional = [
   { key: "chatTemplateKwargs" as const, rejected: /chat_template_kwargs|enable_thinking/ },
   { key: "thinkField" as const, rejected: /\bthink\b/ },
@@ -74,6 +77,8 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
   const known = quirksFor(cfg.endpoint.baseUrl);
   const hosted = hostedProtocol(cfg.endpoint);
   const ollama = isOllamaEndpoint(cfg.endpoint);
+  const toolDefinitions = useTools ? availableTools() : undefined;
+  const compatibleTools = toolDefinitions ? llamaToolSchema(toolDefinitions) : undefined;
   let retries = 0;
   for (let attempt = 0; attempt < optional.length + 5; attempt += 1) {
     signal?.throwIfAborted();
@@ -81,7 +86,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
       model: cfg.model, messages: cfg.systemMessagesFirst || leadingSystemEndpoints.has(cfg.endpoint.baseUrl) ? systemMessagesFirst(messages) : messages, stream,
       ...(hosted === "openai" ? { max_completion_tokens: cfg.maxTokens } : { max_tokens: cfg.maxTokens, temperature: cfg.temperature }),
       ...(stream ? { stream_options: { include_usage: true } } : {}),
-      ...(useTools ? { tools: availableTools() } : {}),
+      ...(toolDefinitions ? { tools: llamaGrammarEndpoints.has(cfg.endpoint.baseUrl) ? compatibleTools!.tools : toolDefinitions } : {}),
       ...(ollama && (cfg.reasoningEffort || !cfg.enableThinking) ? { reasoning_effort: cfg.reasoningEffort || (/gpt-oss/i.test(cfg.model) ? "low" : "none") } : {}),
       ...(!hosted && !ollama && known.chatTemplateKwargs ? { chat_template_kwargs: { enable_thinking: cfg.enableThinking } } : {}),
       ...(!hosted && !ollama && known.thinkField ? { think: cfg.enableThinking } : {}),
@@ -101,6 +106,13 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     if (response.ok && response.body) return response;
     const text = await response.text().catch(() => "");
     if (hasImageInput(messages) && isImageInputRejection(text)) throw new ImageInputUnsupportedError(cfg);
+    // An explicit sampler-init rejection has generated no text/tool call. Retry
+    // once with representable schema bounds; never disable tools or validation.
+    if (!hosted && !ollama && response.status === 400 && compatibleTools?.changed
+      && !llamaGrammarEndpoints.has(cfg.endpoint.baseUrl)
+      && /failed to initialize samplers:\s*failed to parse grammar/i.test(text)) {
+      llamaGrammarEndpoints.add(cfg.endpoint.baseUrl); continue;
+    }
     // Some gateways hide llama.cpp metadata. Retry only its explicit template
     // rejection, before any stream or action starts; never retry generic 500s.
     if ([400, 422, 500].includes(response.status) && !cfg.systemMessagesFirst && !leadingSystemEndpoints.has(cfg.endpoint.baseUrl)
@@ -167,7 +179,7 @@ export async function streamTurn(messages: Message[], cfg: TurnConfig, options: 
   }
   options.signal?.throwIfAborted();
   for (const [index, call] of partials) options.onToolArguments?.(index, call.function.name, call.function.arguments, true);
-  if (!result.finishReason) throw new Error("The model stream ended before a completion marker. Partial text was kept; retry to continue.");
+  if (!result.finishReason) throw new InterruptedModelStreamError(result);
   if (result.finishReason === "length" && partials.size) throw new OutputLimitError(result, cfg.maxTokens);
   result.toolCalls = [...partials.entries()].sort(([a], [b]) => a - b).map(([, call]) => call);
   return result;

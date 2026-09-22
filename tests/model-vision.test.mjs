@@ -79,6 +79,16 @@ test("projector selection handles bare filenames, canonical alternatives and rej
   assert.equal(selectImageProjector([descriptor("Qwen3.8-27B-UD-Q4_K_M.gguf"), descriptor("BF16/Qwen3.8-27B-BF16-00001-of-00002.gguf"), descriptor("Qwen3.8-27B-UD-IQ1_XXS.gguf"), descriptor("mmproj-F16.gguf")], "Qwen3.8-27B-UD-Q4_K_M.gguf").path, "mmproj-F16.gguf");
 });
 
+test("Qwen snapshot F16/BF16/F32 projectors and MXFP4 weights are one family, while real ambiguity is rejected", () => {
+  const selected = "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf";
+  const files = [selected, "Qwen3.6-35B-A3B-MXFP4_MOE.gguf", "Qwen3.6-35B-A3B-Q8_0.gguf", "BF16/Qwen3.6-35B-A3B-BF16-00001-of-00002.gguf", "mmproj-BF16.gguf", "mmproj-F32.gguf", "mmproj-F16.gguf"].map(path => descriptor(path));
+  assert.equal(selectImageProjector(files, selected).path, "mmproj-F16.gguf");
+  assert.throws(() => selectImageProjector([...files, descriptor("Other-Model-MXFP4.gguf")], selected), /different model families/);
+  assert.throws(() => selectImageProjector([...files, descriptor("other/mmproj-F16.gguf")], selected), /ambiguous/);
+  assert.throws(() => selectImageProjector([...files, descriptor("mmproj-Qwen-Other.gguf")], selected), /ambiguous/);
+  assert.throws(() => selectImageProjector([descriptor("mmproj-BF16.gguf"), descriptor("mmproj-F32.gguf")]), /ambiguous/);
+});
+
 test("new prepare downloads one pinned projector, accounts for its bytes, and never lists it as a model", async () => {
   setup(); const h = await hub();
   h.state.files.set("imatrix_unsloth.gguf", Buffer.from("imatrix")); h.state.files.set("MTP/mtp-model.gguf", Buffer.from("draft"));

@@ -54,9 +54,11 @@ export function selectImageProjector(files: ModelFile[], modelPath?: string): Mo
   let selected: ModelFile;
   if (candidates.length === 1) selected = candidates[0];
   else {
-    // Only the canonical F16/BF16 variants in one directory have an unambiguous pairing.
+    // Canonical precision variants in one directory describe the same component.
+    // Unknown/named projectors still require explicit pairing; prefer F16 for
+    // compatibility rather than downloading the larger F32 alternative.
     const folders = new Set(candidates.map(file => file.path.split("/").slice(0, -1).join("/")));
-    if (candidates.length !== 2 || folders.size !== 1 || !candidates.some(file => basename(file.path).toLowerCase() === "mmproj-f16.gguf") || !candidates.some(file => basename(file.path).toLowerCase() === "mmproj-bf16.gguf")) throw new Error("This repository has several image projectors with ambiguous model pairing. Use a repository with one matching projector or configure the runtime manually.");
+    if (folders.size !== 1 || !candidates.every(file => /^mmproj-(?:F16|BF16|F32)\.gguf$/i.test(basename(file.path))) || !candidates.some(file => basename(file.path).toLowerCase() === "mmproj-f16.gguf")) throw new Error("This repository has several image projectors with ambiguous model pairing. Use a repository with one matching projector or configure the runtime manually.");
     selected = candidates.find(file => basename(file.path).toLowerCase() === "mmproj-f16.gguf")!;
   }
   modelRelativePath(selected.path);
@@ -64,7 +66,7 @@ export function selectImageProjector(files: ModelFile[], modelPath?: string): Mo
   if (modelPath && directory && !modelPath.startsWith(directory + "/")) throw new Error("The available image projector belongs to a different model directory. Configure an explicit matching runtime instead.");
   if (modelPath) {
     const family = (path: string) => basename(path).replace(/\.gguf$/i, "").replace(/-\d+-of-\d+$/i, "")
-      .replace(/[-_](?:BF16|F16|F32|(?:UD-)?(?:I?Q|TQ)[1-8](?:_[A-Z0-9]+)*)$/i, "").toLowerCase();
+      .replace(/[-_](?:BF16|F16|F32|(?:UD-)?(?:I?Q|TQ)[1-8](?:_[A-Z0-9]+)*|MXFP[48](?:_MOE)?)$/i, "").toLowerCase();
     const families = new Set(files.filter(file => isModelWeightFile(file.path) && (!directory || file.path.startsWith(directory + "/"))).map(file => family(file.path)));
     if (families.size > 1 || families.size === 1 && !families.has(family(modelPath))) throw new Error("This repository contains different model families without an explicit image-projector mapping. Automatic image preparation cannot safely pair them; configure the matching runtime manually.");
   }

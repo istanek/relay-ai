@@ -9,6 +9,7 @@ import { ensureLlamaRuntime } from "./nativeRuntime";
 import { ensureLocalModelConnection } from "./localModelConnection";
 import { isModelWeightFile } from "./modelFiles";
 import { modelImageSupport, modelPathInside, preparedProjector, type ImageSupport } from "./modelVision";
+import { hiddenExternalModels, isExternalModel, modelPathKey } from "./localModelVisibility";
 
 const changes = globalThis as typeof globalThis & { sparkLocalModelChanging?: boolean };
 export function localModelChanging(baseUrl: string) {
@@ -48,6 +49,8 @@ export type LocalModel = {
    */
   server: string;
   imageSupport?: ImageSupport;
+  external?: boolean;
+  hidden?: boolean;
 };
 
 export type LocalServerState = {
@@ -204,9 +207,10 @@ function readGgufHeader(file: string): { architecture: string; trainedContext: n
   }
 }
 
-export function listLocalModels(): LocalModel[] {
+export function listLocalModels({ includeHiddenExternal = false } = {}): LocalModel[] {
   const found: LocalModel[] = [];
   const imported = new Set<string>();
+  const hiddenFiles = hiddenExternalModels();
 
   for (const { dir, server } of modelDirs()) {
     if (!existsSync(dir)) continue;
@@ -226,13 +230,16 @@ export function listLocalModels(): LocalModel[] {
     for (const entry of entries) {
       if (!isModelWeightFile(entry) || isShardTail(entry)) continue;
       const file = entry;
-      if (imported.has(file.toLowerCase())) continue;
-      if (found.some(model => model.file.toLowerCase() === file.toLowerCase())) continue;
+      if (imported.has(modelPathKey(file))) continue;
+      if (found.some(model => modelPathKey(model.file) === modelPathKey(file))) continue;
+      const external = isExternalModel(file, modelHome());
+      const hidden = external && hiddenFiles.has(modelPathKey(file));
+      if (hidden && !includeHiddenExternal) continue;
       let executable = server;
-      if (file.startsWith(modelHome())) {
+      if (!external) {
         try {
           const metadata = JSON.parse(readFileSync(join(dirname(file), "spark-model.json"), "utf8"));
-          for (const source of metadata.importedFrom || []) if (typeof source === "string") imported.add(source.toLowerCase());
+          for (const source of metadata.importedFrom || []) if (typeof source === "string") imported.add(modelPathKey(source));
           if (typeof metadata.server === "string") executable = metadata.server;
         } catch { /* Downloaded models use the configured default runtime. */ }
       }
@@ -251,6 +258,7 @@ export function listLocalModels(): LocalModel[] {
         trainedContext: header.trainedContext,
         loaded: state().file === file && !state().loading && !state().error && isAlive(state().pid),
         server: executable,
+        external, hidden,
         imageSupport: modelImageSupport(file, modelHome()),
       });
     }

@@ -5,6 +5,7 @@ import { wait } from "./limits";
 import { OutputLimitError } from "./outputBudget";
 import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
 import { isTaskBudgetError } from "./taskCoordinator";
+import { InterruptedModelStreamError } from "./interruptedStream";
 
 /** Native Ollama supports num_ctx; its OpenAI compatibility endpoint does not. */
 export async function streamOllama(messages: Message[], cfg: TurnConfig, options: StreamCallbacks): Promise<TurnResult> {
@@ -67,7 +68,7 @@ export async function streamOllama(messages: Message[], cfg: TurnConfig, options
     }
   } finally { await reader.cancel().catch(() => {}); }
   options.signal?.throwIfAborted();
-  if (!result.finishReason) throw new Error("Ollama stream ended before completion. Partial text was kept.");
+  if (!result.finishReason) throw new InterruptedModelStreamError({ ...result, toolCalls: [] });
   if (result.finishReason === "length" && result.toolCalls.length) throw new OutputLimitError(result, cfg.maxTokens);
   return result;
 }

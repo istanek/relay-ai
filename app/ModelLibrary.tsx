@@ -20,7 +20,7 @@ const runtimes = [
 ] as const;
 type Settings = { directory: string; llamaExecutable: string; runtimeInstalled: boolean; tokenConfigured: boolean; native: { platform: string; arch: string; automatic: boolean; install: RuntimeInstall } };
 export default function ModelLibrary({ onDownloaded, disabled = false }: { onDownloaded: () => void; disabled?: boolean }) {
-  const [settings, setSettings] = useState<Settings | null>(null), [jobs, setJobs] = useState<DownloadJob[]>([]), [external, setExternal] = useState<{ file: string; name: string; bytes: number }[]>([]);
+  const [settings, setSettings] = useState<Settings | null>(null), [jobs, setJobs] = useState<DownloadJob[]>([]), [external, setExternal] = useState<{ file: string; name: string; bytes: number; hidden?: boolean }[]>([]);
   const [query, setQuery] = useState(""), [runtime, setRuntime] = useState("llama"), [results, setResults] = useState<HubModel[]>([]), [manifest, setManifest] = useState<HubManifest | null>(null), [file, setFile] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false), [filesOnly, setFilesOnly] = useState(false);
   const [fit, setFit] = useState<{ key: string; assessment: ModelFit } | null>(null), [riskAccepted, setRiskAccepted] = useState("");
@@ -59,7 +59,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false }: { onDow
   const post = async (body: object) => {
     setMutating(true); setError(""); setSaved("");
     try { const response = await fetch("/api/model-library", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); const data = await response.json(); if (!response.ok) { if (data.assessment) { setFit({ key: fitKey, assessment: data.assessment }); setRiskAccepted(""); } throw new Error(data.error); } if (data.job) setJobs(values => [data.job, ...values]); if (data.settings) { setSettings(data.settings); setToken(""); setSaved("Saved"); } if (data.native) setSettings(value => value ? { ...value, native: data.native } : value); }
-    catch (error) { setError((error as Error).message); } finally { setMutating(false); }
+    catch (error) { setError((error as Error).message); } finally { callback.current(); setMutating(false); }
   };
   const browse = async (repo?: string) => {
     if (mutating || (!repo && !query.trim())) return;
@@ -121,7 +121,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false }: { onDow
       </div> : results.length ? <ul className="sp-hub-results">{results.map(model => <li key={model.id}><button type="button" disabled={busy} onClick={() => void browse(model.id)}><strong>{model.id}</strong><small>{model.downloads.toLocaleString()} downloads{model.gated ? " · requires access" : ""}</small></button></li>)}</ul> : <p className="sp-modal-note" role="status">No models found. Try another name.</p>}
       </details>}
     </details>
-    {!!external.length && <details className="sp-advanced"><summary>Import existing models ({external.length})</summary><p className="sp-modal-note">Copy into the agent's library. Original files are preserved for other applications.</p>{external.map(model => <div className="sp-library-import" key={model.file}><span title={model.file}>{model.name}<small>{sizes(model.bytes)}</small></span><button type="button" disabled={disabled || active || busy} onClick={() => void post({ action: "import", file: model.file })}>Copy to library</button></div>)}</details>}
+    {!!external.length && <details className="sp-advanced"><summary>Import existing models ({external.length})</summary><p className="sp-modal-note">Original files are preserved for other applications. Hidden models can be restored without downloading them again.</p>{external.map(model => <div className="sp-library-import" key={model.file}><span title={model.file}>{model.name}<small>{sizes(model.bytes)}{model.hidden ? " · Hidden from list" : " · External file"}</small></span>{model.hidden ? <button type="button" disabled={disabled || active || busy} onClick={() => void post({ action: "show-model", file: model.file })}>Show in list</button> : <button type="button" disabled={disabled || active || busy} onClick={() => void post({ action: "import", file: model.file })}>Copy to library</button>}</div>)}</details>}
     {error && <p className="sp-modal-warn" role="alert">{error}</p>}
     {active && <section className="sp-downloads" aria-label="Active transfers"><h3>Preparing models</h3>{activeJobs.map(job => <div className="sp-download" key={job.id}><strong>{job.kind === "image-support" ? `Image support · ${job.repo}` : job.repo}</strong>{job.phase === "runtime" ? <small>Setting up native runtime before downloading model files…</small> : <><small>{sizes(job.downloaded)} / {sizes(job.total)}</small><progress max={Math.max(job.total,1)} value={job.downloaded} /><span>{job.file}</span></>}<button type="button" onClick={() => void post({ action: "cancel", id: job.id })}>Cancel download</button></div>)}</section>}
     {!!history.length && <details className="sp-transfer-history" open={historyOpen} onToggle={event => setHistoryOpen(event.currentTarget.open)}><summary>Transfer history ({history.length})</summary>

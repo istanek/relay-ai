@@ -32,6 +32,7 @@ export type ToolStageState = "active" | "queued" | "done" | "error" | "stopped" 
 
 export type Conversation = {
   bot_id: string;
+  handoffBotIds?: string[];
   delegation?: ConversationDelegation;
   running?: boolean;
   lastRunStatus?: RunStatus;

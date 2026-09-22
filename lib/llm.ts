@@ -30,6 +30,7 @@ import { isTaskBudgetError, recordTaskHandoff, taskContext, taskRecoveryInstruct
 import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
 import { attemptToolRounds, closingInstruction } from "./runBudget";
 import { assertImageInputSupported, hasImageInput } from "./imageInput";
+import { InterruptedModelStreamError } from "./interruptedStream";
 export { readConfig, resolveEndpoint, backendQuirks } from "./provider";
 export type { Endpoint, EndpointType, LlmConfig } from "./provider";
 
@@ -103,6 +104,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   let visibleProse = "";
   let semanticRepairs = 0;
   let outputRecoveries = 0;
+  let streamRecoveries = 0;
   const previousRun = options.resume ? listRuns(conversationId).filter(run => run.id !== options.runId).at(-1) : undefined;
   let recoveringOutput = previousRun?.status === "budget_exhausted" && /output token limit|tool arguments were cut off/i.test(previousRun.error);
   if (recoveringOutput) reduceOutputReasoning(cfg);
@@ -234,6 +236,23 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           turn = await requestTurn();
         }
       } catch (error) {
+        if (error instanceof InterruptedModelStreamError && !options.signal?.aborted && !final && streamRecoveries < 1
+          && round + 1 < maxRounds && !summaryTimeReached() && (taskContext(options.runId)?.roundsRemaining ?? Infinity) > 1) {
+          streamRecoveries++;
+          rounds++; promptTokens += error.result.promptTokens; completionTokens += error.result.completionTokens;
+          // This request has not returned any executable calls. Earlier completed
+          // tools remain in history; never replay them or salvage truncated JSON.
+          updateMessage(stored.id, content, reasoning, "", "rejected");
+          emit({ type: "replace_reply", text: earlierProse, rejectedMessageId: stored.id });
+          if (options.runId) endCodeProgress(options.runId, emit);
+          const detail = "The provider interrupted the response. Its incomplete text and tool calls were discarded. Continuing once from the last completed action; earlier actions will not be replayed.";
+          const id = `stream_recovery_${stored.id}`;
+          addMessage(conversationId, "assistant", "", { runId: options.runId, botSnapshot: JSON.stringify(botIdentity(bot)), toolCalls: JSON.stringify([{ id, type: "function", function: { name: "recover_stream", arguments: "{}" } }]) });
+          addMessage(conversationId, "tool", JSON.stringify({ interrupted: true, incompleteCallsExecuted: false, instruction: "Continue the original task. Use completed tool results already in history. Generate any unfinished tool call again in full; no action from the interrupted response was executed." }), { runId: options.runId, botSnapshot: JSON.stringify(botIdentity(bot)), name: "recover_stream", toolCallId: id, detail });
+          emit({ type: "stage", id, label: "Recovering interrupted response", icon: "list", state: "active", detail });
+          emit({ type: "stage", id, label: "Recovering interrupted response", icon: "list", state: "done", detail });
+          continue;
+        }
         if (isTaskBudgetError(error) && error.closingReserved && !final && !content && !reasoning) {
           // A transport retry may reach the reserved slot. It has not emitted
           // content or actions; preserve its ledger, then make one closing turn.

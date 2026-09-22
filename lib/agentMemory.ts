@@ -116,13 +116,16 @@ export function exportAgentMemories(updatedBot = "spark") {
 /** Full-text lookup and paged excerpts; originals stay in the conversation database. */
 export function searchSessions(input: { query?: string; conversationId?: string; page?: number; workspace?: string; messageId?: string; offset?: number; botId?: string; excludeConversations?: string[] }) {
   const scoped = "EXISTS (SELECT 1 FROM runs r WHERE (r.id = m.run_id OR (m.run_id = '' AND r.conversation_id = m.conversation_id)) AND lower(r.workspace) = lower(?))";
-  const botScope = "COALESCE(CASE WHEN json_valid(m.bot_snapshot) THEN json_extract(m.bot_snapshot, '$.id') END, (SELECT CASE WHEN json_valid(r.bot_snapshot) THEN json_extract(r.bot_snapshot, '$.id') END FROM runs r WHERE r.id=m.run_id), c.bot_id) = ?";
+  const botScope = `(COALESCE(CASE WHEN json_valid(m.bot_snapshot) THEN json_extract(m.bot_snapshot, '$.id') END, (SELECT CASE WHEN json_valid(r.bot_snapshot) THEN json_extract(r.bot_snapshot, '$.id') END FROM runs r WHERE r.id=m.run_id), c.bot_id) = ?
+    OR EXISTS (SELECT 1 FROM messages h WHERE h.conversation_id=m.conversation_id AND h.role='tool' AND h.name='handoff_to_bot' AND h.state='done' AND json_valid(h.content)
+      AND json_extract(h.content, '$.approved')=1 AND json_extract(h.content, '$.handoff.to.id')=?))`;
+  const botArgs = input.botId ? [input.botId, input.botId] : [];
   if (input.botId) memoryBotId(input.botId);
   const exclusion = "m.conversation_id NOT IN (SELECT value FROM json_each(?))";
   const excluded = JSON.stringify(input.excludeConversations ?? []);
   if (input.messageId) {
     const row = db().prepare(`SELECT m.id, m.conversation_id, m.role, m.name, m.state, m.created, m.content, c.title FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.id = ? ${input.workspace ? `AND ${scoped}` : ""} ${input.botId ? `AND ${botScope}` : ""} AND ${exclusion}`)
-      .get(input.messageId, ...(input.workspace ? [resolve(input.workspace)] : []), ...(input.botId ? [input.botId] : []), excluded) as { name: string; content: string } | undefined;
+      .get(input.messageId, ...(input.workspace ? [resolve(input.workspace)] : []), ...botArgs, excluded) as { name: string; content: string } | undefined;
     if (row) row.content = botToolText(row.name, row.content);
     const offset = Math.max(0, Math.floor(input.offset || 0));
     return { page: 1, more: false, matches: row ? [{ ...row, content: safeText(row.content.slice(offset, offset + 4000)), excerpted: offset > 0 || row.content.length > 4000 }] : [],
@@ -134,7 +137,7 @@ export function searchSessions(input: { query?: string; conversationId?: string;
   const fts = terms.map(term => `"${term}"`).join(" AND ");
   const where = ["m.content != ''", ...(fts ? ["session_fts MATCH ?"] : []), ...(input.conversationId ? ["m.conversation_id = ?"] : []),
     ...(input.workspace ? [scoped] : []), ...(input.botId ? [botScope] : []), exclusion];
-  const args = [...(fts ? [fts] : []), ...(input.conversationId ? [input.conversationId] : []), ...(input.workspace ? [resolve(input.workspace)] : []), ...(input.botId ? [input.botId] : []), excluded];
+  const args = [...(fts ? [fts] : []), ...(input.conversationId ? [input.conversationId] : []), ...(input.workspace ? [resolve(input.workspace)] : []), ...botArgs, excluded];
   const rows = db().prepare(`SELECT m.id, m.conversation_id, m.role, m.name, m.state, m.created, m.content, c.title
     FROM messages m JOIN conversations c ON c.id = m.conversation_id ${fts ? "JOIN session_fts ON session_fts.rowid = m.rowid" : ""}
     WHERE ${where.join(" AND ")} ORDER BY ${fts ? "bm25(session_fts)," : ""} m.created DESC, m.rowid DESC LIMIT ? OFFSET ?`)

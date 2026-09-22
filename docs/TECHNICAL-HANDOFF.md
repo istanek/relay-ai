@@ -5,7 +5,88 @@ the repository to another coding agent. Private profiles, credentials, model
 weights and test conversations are not dependencies of a clean source checkout.
 The current guide below supersedes the historical archive at the end.
 
+## Source fixes for local testing (2026-09-22, after 1.0.4)
+
+The user requested source synchronization and local testing **without building
+another installer**. These fixes are not in the published 1.0.4 application.
+The package version and existing release assets are unchanged. The current
+`Start-Local-Fix.cmd` uses `.next-preview`; rebuild that output on another machine
+using the source-build instructions below, then close the installed application
+before launching it. The launcher uses the existing local settings and history.
+
+### Handoffs preserve context and open the recipient
+
+- An approved handoff changes the active chat owner and automatically selects
+  the recipient's bot view. The sender shows its own responses and a link to the
+  recipient; the recipient shows its own responses and the request. Both are
+  views of **one conversation and task ledger**, not duplicated sessions or a
+  reset request allowance. Historical sender views cannot submit new work.
+- `botConversationTurns` filters presentation only. The inference context keeps
+  the full conversation. `session_search` previously filtered by message author,
+  hiding the sender's original request from the recipient. A recorded approved
+  handoff now grants the recipient recall of that conversation. Workspace and
+  Google account exclusions still apply; unrelated bots' chats remain isolated.
+- Existing 1.0.4 chats whose task owner moved but conversation owner did not are
+  projected to the latest task's approved recipient when opened/listed. This
+  neither rewrites original messages nor creates another task.
+- An observed recipient failure was a cloud stream ending before its completion
+  marker, after a successful handoff. OpenAI-compatible and native Ollama streams
+  now allow one bounded recovery inside the existing task budget. Partial tool
+  arguments are never executed. Completed results stay in history; recovery asks
+  the model to continue from them. A second interruption, cancellation or exhausted
+  allowance stops recovery. This does not guarantee provider availability.
+- Regression coverage includes recipient access to the original request,
+  unrelated-history isolation, old conversation ownership, split bot views,
+  non-execution of an interrupted write, and bounded repeated interruptions.
+  `scripts/ui-handoff-views.mjs` checks confirmation, automatic navigation,
+  sender/recipient links, reload and recovery using an isolated Electron profile
+  and mock provider. It captures only the application's own surface.
+
+### Local Qwen models and library inventory
+
+- The reported Qwen HTTP 400 was `Failed to initialize samplers: failed to parse
+  grammar`, before any tokens. Large string bounds across the harness's tool
+  schemas exceeded llama.cpp's grammar capacity. On this exact pre-generation
+  rejection only, the provider retries once with large `maxLength` constraints
+  represented in descriptions. Original tool validation remains in force and
+  tools remain enabled. The compatibility decision is cached per endpoint.
+- The original 24-tool request failed against the local llama.cpp b10360 runtime;
+  the projected request and then the actual fixed `streamTurn` both returned
+  `OK` from Qwen3.6. No model re-download was needed. Qwen3.8 was not separately
+  exercised end to end; it reported the same grammar failure.
+- Deleting an imported library copy previously exposed its still-existing source
+  file through the external directory scan. Imported originals are now hidden
+  from the inventory after successful deletion, while their files stay intact.
+  External rows have **Remove from list**; **Import existing models → Show in
+  list** restores visibility. Path/origin details distinguish the two copies.
+- Image preparation now recognizes canonical F16/BF16/F32 projector variants in
+  the same snapshot and chooses F16. Mixed model families and arbitrary ambiguous
+  mappings remain rejected. The reported pinned Qwen snapshot has those three
+  precision variants; MXFP quantization names are normalized for family matching.
+  No projector weights were downloaded during this diagnostic.
+
+The earlier ARM64 installer extraction correction is also retained in source for
+a future release. Do not create or publish an installer until requested.
+
+Validation on Windows ARM64: **521/521 tests passed**, TypeScript passed, and the
+`.next-preview` production build/bundle passed. The isolated Electron handoff
+test passed, including original-context checks in both recipient requests and
+the one allowed interrupted-stream recovery. Local model validation used the
+already-running Qwen3.6 server with a harmless text request, without executing
+tools. These checks do not certify real cloud-model answers or every GGUF model.
+Ignored local evidence is under `tests/.tmp/ui-handoff-views/`,
+`tests/.tmp/llama-grammar-diagnostic/`, and the `model-handoff-*-final.log` files.
+
 ## Current release status
+
+**ARM64 installer follow-up (2026-09-22):** the published 1.0.4 ARM64 installer
+can omit the application EXE and eight DLLs because its NSIS decoder does not
+support the archive's automatic ARM64 compression filter. A native ARM64
+installation reproduced this despite matching the published SHA-256. Local
+recovery and a packaging correction are described in
+[the installer incident](ARM64-INSTALLER-FIX-2026-09-22.md). The repaired package
+passed native ARM64 smoke checks; the original GitLab installer remains affected.
+The extraction correction needs a new release; existing tags/assets are unchanged.
 
 **1.0.4 is published.** All combined fixes were merged and pushed to `main`.
 Tag `v1.0.4` identifies source commit
@@ -34,7 +115,8 @@ tests; earlier local-only/no-publication wording is historical.
 - Download [release 1.0.4](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.0.4):
   [Windows x64 installer](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.0.4/downloads/RTX-Spark-AI-1.0.4-windows-x64-setup.exe)
   or [Windows ARM64 installer](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.0.4/downloads/RTX-Spark-AI-1.0.4-windows-arm64-setup.exe).
-  Native ARM64 execution and interactive installation remain unverified.
+  Initial publication did not verify native ARM64 installation; the incident
+  above records the later reproduced extraction failure and local recovery.
   Do not reuse earlier rc.1 installers or hashes for this release.
 
 Repository: [istanek/sparkai](https://gitlab-master.nvidia.com/istanek/sparkai).
@@ -239,7 +321,7 @@ for Google setup. For a normal source desktop build use `npm run build`, then
 The current local-fix launcher expects a separate output directory:
 
 ```powershell
-$env:SPARK_BUILD_DIR = '.next-contextfix'
+$env:SPARK_BUILD_DIR = '.next-preview'
 npm run build
 Remove-Item Env:SPARK_BUILD_DIR
 node scripts/start-local-fix.mjs --check

@@ -92,8 +92,8 @@ export function taskContext(runId?: string): TaskContext | null {
   return linked ? contextOf(linked) : null;
 }
 
-/** Only explicit Continue inherits an approved task owner; new requests keep
- * the conversation's chosen bot. Legacy unbound history stays unchanged. */
+/** Continue inherits the approved task owner. A confirmed handoff also moves
+ * the active chat to that bot; historical sender views cannot start work. */
 export function resumeTaskOwner(conversationId: string): string | undefined {
   const previous = listRuns(conversationId).at(-1);
   return previous ? taskContext(previous.id)?.ownerBotId : undefined;
@@ -108,6 +108,8 @@ export function recordTaskHandoff(runId: string | undefined, handoff: { fromBotI
     const changed = db().prepare("UPDATE agent_tasks SET owner_bot_id=? WHERE id=? AND owner_bot_id=?")
       .run(handoff.toBotId, context.taskId, handoff.fromBotId);
     if (!changed.changes) throw new Error("The responsible bot changed before this transfer. No task ownership was changed.");
+    db().prepare("UPDATE conversations SET bot_id=?, model=?, endpoint=?, updated=? WHERE id=?")
+      .run(handoff.toBotId, handoff.model, handoff.endpoint, Date.now(), getRun(runId)!.conversation_id);
     appendTaskEvent(db(), context.taskId, runId, "task_owner_transferred", { ...handoff, approved: true });
   });
 }

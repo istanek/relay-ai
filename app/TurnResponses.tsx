@@ -14,7 +14,7 @@ function ResponseText({ content }: { content: string }) {
   return <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={{ pre: CodeBlock }}>{content}</Markdown>;
 }
 
-export default function TurnResponses({ parts, done }: { parts: ResponsePart[]; done: boolean }) {
+export default function TurnResponses({ parts, done, onOpenBot }: { parts: ResponsePart[]; done: boolean; onOpenBot?: (botId: string) => void }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const { visible, history, activeMessageId } = presentResponses(parts);
   return <>
@@ -24,7 +24,7 @@ export default function TurnResponses({ parts, done }: { parts: ResponsePart[]; 
         <div className={`sp-reply${!done && part.id === activeMessageId ? " streaming" : ""}`}><ResponseText content={part.content} /></div>
         <div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" /></div>
       </>}
-      {part.handoff && <div className="sp-handoff" role="status"><BotAvatar bot={part.handoff.from} /><span>{part.handoff.from.name} → {part.handoff.to.name}<small>{part.handoff.reason}</small></span><BotAvatar bot={part.handoff.to} /></div>}
+      {part.handoff && <div className="sp-handoff" role="status"><BotAvatar bot={part.handoff.from} /><span>{part.handoff.from.name} → {part.handoff.to.name}<small>{part.handoff.reason}</small></span><BotAvatar bot={part.handoff.to} />{onOpenBot && <button type="button" onClick={() => onOpenBot(part.handoff!.to.id)}>Open {part.handoff.to.name} task</button>}</div>}
     </section>)}
     {history.length > 0 && <details className={styles.history} aria-label="Run activity" open={historyOpen} onToggle={event => setHistoryOpen(event.currentTarget.open)}>
       <summary>Run activity <span>· {history.length} {history.length === 1 ? "entry" : "entries"}</span></summary>

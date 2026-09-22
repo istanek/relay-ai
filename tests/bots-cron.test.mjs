@@ -108,7 +108,7 @@ test("handoff switches model and personality, retains context and survives reope
   const data = await (await conversation(new Request("http://localhost/"), { params: Promise.resolve({ id: entry.run.conversation_id }) })).json();
   const authored = data.messages.filter(item => item.role === "assistant" && item.content);
   assert.deepEqual(authored.map(item => item.bot.id), ["spark", "coder"]); assert.equal(authored[0].handoff.to.id, "coder");
-  assert.equal(data.conversation.bot_id, "spark", "Handoff does not move the home chat");
+  assert.equal(data.conversation.bot_id, "coder", "Approved handoff moves the active chat to its recipient");
   assert.match(JSON.parse(getRun(entry.run.id).stats).model, /code-model/);
 });
 test("disabled or disallowed handoffs and mixed action batches do not transfer responsibility", async () => {

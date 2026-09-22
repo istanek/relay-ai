@@ -24,6 +24,7 @@ import ToolApproval from "./ToolApproval";
 import type { OfflineModel as LocalModel } from "@/lib/offlineModels";
 import TurnResponses from "./TurnResponses";
 import type { ResponsePart } from "@/lib/responsePresentation";
+import { botConversationTurns } from "@/lib/botConversationView";
 import CodeReview, { CodeReviewContext, CopyCodeButton, type ReviewTarget } from "./CodeReview";
 import { runHasOnlyPartialReview } from "@/lib/reviewPresentation";
 import type {
@@ -41,7 +42,7 @@ import type {
   ToolStageState,
 } from "@/lib/types";
 
-type Stage = { id: string; label: string; detail?: string; icon?: string; state: ToolStageState; attachments?: Attachment[] };
+type Stage = { id: string; botId?: string; label: string; detail?: string; icon?: string; state: ToolStageState; attachments?: Attachment[] };
 
 /**
  * One exchange, kept rather than replaced. Tool stages stay available in the
@@ -180,6 +181,7 @@ function toTurns(messages: StoredMessage[], runs: AgentRun[] = []): Turn[] {
     for (const call of message.toolCalls ?? []) {
       last.stages.push({
         id: call.id,
+        botId: message.bot?.id ?? DEFAULT_BOT.id,
         label: STAGE_LABELS[call.name] ?? `Running ${call.name}`,
         detail: call.name === "review_answer" && last.run && runHasOnlyPartialReview(last.run) ? "Partial review: favorable judgments on excerpts; full evidence was not verified." : call.detail || undefined,
         icon: STAGE_ICONS[call.name] ?? "search",
@@ -236,6 +238,8 @@ export default function Home() {
     activeIdRef.current = id; setActiveIdState(id);
   }, []);
   const [openedConversation, setOpenedConversation] = useState<Conversation | null>(null);
+  const conversationOwner = (openedConversation?.id === activeId ? openedConversation : conversations.find(item => item.id === activeId))?.bot_id || activeBotId;
+  const historicalBotView = Boolean(activeId && conversationOwner !== activeBotId);
   const delegation = (openedConversation?.id === activeId ? openedConversation : conversations.find(item => item.id === activeId))?.delegation;
   const [turns, setTurns] = useState<Turn[]>([]);
   const [composers, setComposers] = useState<Record<string, ComposerDraft>>({});
@@ -510,7 +514,7 @@ export default function Home() {
     if (!deleteCandidate) return;
     setLocalBusy("delete"); setDeleteError("");
     try {
-      const response = await fetch("/api/model-library", { method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({action:"delete-model",file:deleteCandidate.file}) });
+      const response = await fetch("/api/model-library", { method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({action:deleteCandidate.external ? "hide-model" : "delete-model",file:deleteCandidate.file}) });
       const data = await response.json(); if (!response.ok) throw new Error(data.error || "Could not delete model files.");
       setDeleteCandidate(null); await refreshLocal();
     } catch (error) { setDeleteError((error as Error).message); }
@@ -632,7 +636,7 @@ export default function Home() {
   }, []);
 
   const openConversation = useCallback(
-    async (id: string) => {
+    async (id: string, viewBotId?: string) => {
       if (!canLeaveEditor()) return;
       setAgentSettingsOpen(false);
       const navigation = detachView(); setActiveId(id); setConversationLoading(true);
@@ -643,9 +647,10 @@ export default function Home() {
       if (navigation !== navigationRef.current) return;
       setActiveId(id);
       setOpenedConversation(data.conversation);
-      setActiveBotId(data.conversation.bot_id || "spark");
-      try { localStorage.setItem("spark-chat.bot", data.conversation.bot_id || "spark"); } catch { /* Optional UI preference. */ }
-      lastBotChats.current[data.conversation.bot_id || "spark"] = id;
+      const selectedBot = viewBotId && data.conversation.handoffBotIds?.includes(viewBotId) ? viewBotId : data.conversation.bot_id || "spark";
+      setActiveBotId(selectedBot);
+      try { localStorage.setItem("spark-chat.bot", selectedBot); } catch { /* Optional UI preference. */ }
+      lastBotChats.current[selectedBot] = id;
       setTurns(toTurns(data.messages, data.runs));
       setPlan(data.plan ?? []);
       setContract(data.contract ?? null);
@@ -678,8 +683,8 @@ export default function Home() {
     if (activeId) lastBotChats.current[activeBotId] = activeId;
     setActiveBotId(id); setTasksOpen(false); setTaskToEdit(undefined);
     try { localStorage.setItem("spark-chat.bot", id); } catch { /* Optional UI preference. */ }
-    const last = lastBotChats.current[id];
-    if (last && conversations.some(item => item.id === last)) void openConversation(last);
+    const last = lastBotChats.current[id] || conversations.find(item => item.bot_id === id || item.handoffBotIds?.includes(id))?.id;
+    if (last && conversations.some(item => item.id === last)) void openConversation(last, id);
     else newConversation();
   };
   const openBotTasks = (id?: string) => {
@@ -767,7 +772,7 @@ export default function Home() {
     const attachments = decision?.attachments ?? (override ? [] : pending);
     const targetBot = decision ? bots.find(bot => bot.id === decision.botId) : activeBot;
     const selectedModel = targetBot?.endpoint && targetBot.model ? { endpoint: targetBot.endpoint, model: targetBot.model } : choice;
-    if ((!question && !attachments.length) || !targetBot || delegation || running || botSaving || conversationLoading || routingRequest.current || (routingOffer && !decision) || !selectedModel) return;
+    if ((!question && !attachments.length) || !targetBot || delegation || historicalBotView || running || botSaving || conversationLoading || routingRequest.current || (routingOffer && !decision) || !selectedModel) return;
 
     if (!override && !decision) {
       const controller = new AbortController(), navigation = navigationRef.current;
@@ -862,7 +867,7 @@ export default function Home() {
             if (existing === -1) {
               return event.state === "done"
                 ? turn
-                : { ...turn, stages: [...turn.stages, { ...event }] };
+                : { ...turn, stages: [...turn.stages, { ...event, botId: turn.responses?.at(-1)?.bot.id ?? activeBotId }] };
             }
             const stages = [...turn.stages];
             stages[existing] = {
@@ -891,6 +896,13 @@ export default function Home() {
           break;
         case "handoff":
           update(turn => ({ ...turn, responses: turn.responses?.map(part => part.id === event.messageId ? { ...part, handoff: event.handoff } : part) }));
+          setOpenedConversation(current => current?.id === conversationId ? { ...current, bot_id: event.handoff.to.id, handoffBotIds: [...new Set([...(current.handoffBotIds ?? []), event.handoff.from.id])] } : current);
+          setConversations(current => current.map(chat => chat.id === conversationId ? { ...chat, bot_id: event.handoff.to.id, handoffBotIds: [...new Set([...(chat.handoffBotIds ?? []), event.handoff.from.id])] } : chat));
+          lastBotChats.current[event.handoff.from.id] = conversationId!;
+          lastBotChats.current[event.handoff.to.id] = conversationId!;
+          setActiveBotId(event.handoff.to.id);
+          try { localStorage.setItem("spark-chat.bot", event.handoff.to.id); } catch { /* Optional UI preference. */ }
+          void loadConversations();
           break;
         case "stats":
           update((turn) => ({ ...turn, stats: event.stats }));
@@ -992,7 +1004,7 @@ export default function Home() {
         }
       } catch { /* Last rendered data is still available. */ }
     }
-  }, [activeId, activeBot, activeBotId, bots, botSaving, choice, conversationLoading, delegation, draft, loadConversations, pending, routingOffer, running, setDraft, setPending]);
+  }, [activeId, activeBot, activeBotId, bots, botSaving, choice, conversationLoading, delegation, historicalBotView, draft, loadConversations, pending, routingOffer, running, setDraft, setPending]);
 
   useEffect(() => {
     const timer = setInterval(() => void loadConversations(), 2000);
@@ -1025,8 +1037,14 @@ export default function Home() {
       try {
         const response = await fetch(`/api/conversations/${encodeURIComponent(activeId)}`, { signal: controller.signal, cache: "no-store" });
         if (!response.ok) return;
-        const data: { messages: StoredMessage[]; runs: AgentRun[]; plan: PlanStep[]; contract: TaskContract | null; codePreview?: CodeProgress } = await response.json();
+        const data: { conversation: Conversation; messages: StoredMessage[]; runs: AgentRun[]; plan: PlanStep[]; contract: TaskContract | null; codePreview?: CodeProgress } = await response.json();
         if (controller.signal.aborted || navigation !== navigationRef.current) return;
+        if (data.conversation.bot_id !== conversationOwner && activeBotId === conversationOwner) {
+          setActiveBotId(data.conversation.bot_id); lastBotChats.current[data.conversation.bot_id] = activeId;
+          try { localStorage.setItem("spark-chat.bot", data.conversation.bot_id); } catch { /* Optional UI preference. */ }
+          void loadConversations();
+        }
+        setOpenedConversation(data.conversation);
         setTurns(toTurns(data.messages, data.runs));
         setPlan(data.plan);
         setContract(data.contract);
@@ -1045,12 +1063,14 @@ export default function Home() {
     const timer = setInterval(() => void refresh(), 1500);
     document.addEventListener("visibilitychange", visible);
     return () => { controller.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
-  }, [activeId, running, runId, showAutomaticReview]);
+  }, [activeId, activeBotId, conversationOwner, running, runId, showAutomaticReview, loadConversations]);
 
   const shownRun = [...turns].reverse().find(turn => turn.run)?.run;
+  const visibleTurns = botConversationTurns(turns, activeBotId, conversationOwner);
+  const incomingHandoff = turns.flatMap(turn => turn.responses ?? []).reverse().find(part => part.handoff?.to.id === activeBotId)?.handoff;
   const botStatus = (botId: string) => {
     const chats = conversations.filter(chat => chat.bot_id === botId);
-    if (chats.some(chat => chat.running) || (activeBotId === botId && running)) return "working";
+    if (chats.some(chat => chat.running) || (conversationOwner === botId && running)) return "working";
     const latest = chats.filter(chat => chat.lastRunStatus).sort((a, b) => (b.lastRunEnded ?? 0) - (a.lastRunEnded ?? 0))[0];
     return latest?.lastRunStatus === "completed" ? "completed" : null;
   };
@@ -1095,6 +1115,7 @@ export default function Home() {
                         ` · trained to ${(model.trainedContext / 1024).toFixed(0)}k ctx`}
                     </small>
                     <LocalModelImageSupport model={model} disabled={localChanging || running || conversations.some(chat => chat.running)} supportsImages={model.loaded ? localServer?.supportsImages : undefined} onPrepared={() => void refreshLocal()} />
+                    {model.format !== "safetensors" && <details className="sp-model-requirements"><summary>{model.external ? "External file" : "In agent library"}</summary><code>{model.file}</code></details>}
                     {model.format === "safetensors" && <>
                       <span className="sp-model-availability">{model.availability === "incomplete" ? "Incomplete download" : "Separate server required · Cannot load with llama.cpp"}</span>
                       <details className="sp-model-requirements"><summary>Model details</summary>
@@ -1113,6 +1134,7 @@ export default function Home() {
                     {localBusy === model.file || localServer?.loading === model.name ? "Loading…" : model.loaded ? "Reload" : "Load"}
                   </button>}
                   {model.deleteDirectory && <button type="button" aria-label={`Delete ${model.name} from library`} disabled={localChanging || model.loaded || running} onClick={() => { setDeleteError(""); setDeleteCandidate(model); }}>Delete</button>}
+                  {model.external && <button type="button" disabled={localChanging || model.loaded || running} onClick={() => { setDeleteError(""); setDeleteCandidate(model); }}>Remove from list</button>}
                   </div>
                 </li>
               ))}
@@ -1166,7 +1188,7 @@ export default function Home() {
 
             <button type="button" className="sp-rail-item" aria-current={tasksOpen ? "page" : undefined} onClick={() => openBotTasks()}><Glyph name="list" /><span>Tasks</span></button>
             <div className="sp-rail-label sp-bot-chat-label"><BotAvatar bot={activeBot} />{activeBot.name} chats</div>
-            {conversations.filter(conversation => (conversation.bot_id || "spark") === activeBotId).map((conversation) =>
+            {conversations.filter(conversation => (conversation.bot_id || "spark") === activeBotId || conversation.handoffBotIds?.includes(activeBotId)).map((conversation) =>
               renaming === conversation.id ? (
                 <form key={conversation.id} className="sp-rename-form" onSubmit={event => { event.preventDefault(); void commitRename(conversation.id); }}>
                 <input
@@ -1192,7 +1214,7 @@ export default function Home() {
                   <button
                     type="button"
                     className="sp-rail-item"
-                    onClick={() => { setTasksOpen(false); void openConversation(conversation.id); }}
+                    onClick={() => { setTasksOpen(false); void openConversation(conversation.id, activeBotId); }}
                     disabled={running && !runId}
                     title={conversation.delegation ? `${conversation.title} · Delegated from ${conversation.delegation.parentTitle}` : conversation.title}
                   >
@@ -1244,9 +1266,10 @@ export default function Home() {
               <div><strong>Delegated session · Read-only</strong><small>{running ? "Live work updates here. " : ""}Continue or stop this task in the parent chat.</small></div>
               <button type="button" onClick={() => void openConversation(delegation.parentConversationId)} title={delegation.parentTitle}>← Back to parent chat</button>
             </div>}
-            <ActivityBar key={activeId || "new-chat"} turns={turns} running={running} elapsed={elapsed} />
+            {!historicalBotView && <ActivityBar key={`${activeId || "new-chat"}:${activeBotId}`} turns={visibleTurns} running={running} elapsed={elapsed} />}
+            {incomingHandoff && <div className="sp-delegated-context"><div><strong>Task from {incomingHandoff.from.name}</strong><small>The original request, work and task history remain available to {activeBot.name}.</small></div><button type="button" onClick={() => activeId && void openConversation(activeId, incomingHandoff.from.id)}>View {incomingHandoff.from.name} history</button></div>}
             <div className="sp-stream" ref={streamRef} onScroll={onScroll}>
-              {turns.length === 0 ? (
+              {visibleTurns.length === 0 ? (
                 <div className="sp-intro">
                   <span className="sp-intro-spark"><BotAvatar bot={activeBot} /></span><h1>What shall we work on?</h1>
                   <p>
@@ -1254,27 +1277,28 @@ export default function Home() {
                   </p>
                 </div>
               ) : (
-                turns.map((turn) => (
+                visibleTurns.map((turn) => (
                   <article className="sp-turn" key={turn.id}>
                     {turn.question && <div className="sp-prompt"><p className="sp-said">{turn.question}</p><div className="sp-message-actions"><CopyCodeButton content={turn.question} label="Copy prompt" /></div></div>}
                     <AttachmentChips items={turn.attachments} />
-                    <TurnResponses parts={turn.responses?.length ? turn.responses : [{ id: turn.id, bot: activeBot, content: turn.reply, thinking: turn.thinking }]} done={turn.done} />
+                    <TurnResponses parts={turn.responses?.length ? turn.responses : [{ id: turn.id, bot: activeBot, content: turn.reply, thinking: turn.thinking }]} done={turn.done || historicalBotView} onOpenBot={botId => activeId && void openConversation(activeId, botId)} />
 
-                    <RunReceiptView onReviewFile={openReview} onOpenConversation={id => void openConversation(id)} run={turn.run} stats={turn.stats} error={turn.error} steps={turn.stages.length} stages={turn.stages}
-                      onContinue={!delegation && !running && turn === turns.at(-1) ? () => void send("Continue the previous task. First inspect the last action's effects, then finish the remaining work and verify the result.") : undefined} />
+                    {!historicalBotView && <RunReceiptView onReviewFile={openReview} onOpenConversation={id => void openConversation(id)} run={turn.run} stats={turn.stats} error={turn.error} steps={turn.stages.length} stages={turn.stages}
+                      onContinue={!delegation && !running && turn.id === visibleTurns.at(-1)?.id ? () => void send("Continue the previous task. First inspect the last action's effects, then finish the remaining work and verify the result.") : undefined} />}
                   </article>
                 ))
               )}
             </div>
 
-            {plan.length > 0 && (
+            {!historicalBotView && plan.length > 0 && (
               <details className="sp-agent-plan" open={running}>
                 <summary>Plan · {plan.filter(step => step.status === "completed").length}/{plan.length} complete</summary>
                 <ol>{plan.map((step, index) => <li key={index} data-status={step.status}><span>{step.status === "completed" ? "✓" : step.status === "in_progress" ? "→" : "○"}</span>{step.step}</li>)}</ol>
               </details>
             )}
-            {running && contract && <p className="sp-context-note">Task: {contract.objective}</p>}
-            {!delegation && <div className="sp-composer-wrap">
+            {!historicalBotView && running && contract && <p className="sp-context-note">Task: {contract.objective}</p>}
+            {historicalBotView && <div className="sp-delegated-context"><div><strong>Task transferred to {bots.find(bot => bot.id === conversationOwner)?.name || conversationOwner}</strong><small>This is {activeBot.name}'s handoff history. Continue in the recipient's chat.</small></div><button type="button" onClick={() => activeId && void openConversation(activeId)}>Open current task</button></div>}
+            {!delegation && !historicalBotView && <div className="sp-composer-wrap">
               {running && activeId && runId && <ToolApproval key={`${activeId}:${runId}`} conversationId={activeId} runId={runId} />}
               <div className="sp-composer">
                 {(pending.length > 0 || uploading || uploadError) && <div className="sp-staged">
@@ -1310,14 +1334,14 @@ export default function Home() {
 
       {botEditor && <BotSettings key={botEditor === "new" ? "new" : botEditor.id} bot={botEditor === "new" ? undefined : botEditor} bots={bots} endpoints={endpoints ?? []} memory={botEditor === "new" ? undefined : <AgentProfile botId={botEditor.id} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setBotEditor(null); setAgentSettingsOpen(false); void openConversation(id); }} />} onClose={() => setBotEditor(null)} onSaved={(updated, saved) => { setBots(updated); setBotEditor(null); if (botEditor === "new") { setActiveBotId(saved.id); setTasksOpen(false); try { localStorage.setItem("spark-chat.bot", saved.id); } catch { /* Optional UI preference. */ } newConversation(); } }} />}
       {workspaceBrowserOpen && <WorkspaceBrowser onReviewFile={target => { setWorkspaceBrowserOpen(false); openReview(target); }} runId={shownRun?.id} onClose={() => setWorkspaceBrowserOpen(false)} onChangeFolder={() => { setWorkspaceBrowserOpen(false); setWorkspaceOpen(true); }} />}
-      {deleteCandidate && <div className="sp-modal" role="dialog" aria-modal="true" aria-label="Delete downloaded model">
+      {deleteCandidate && <div className="sp-modal" role="dialog" aria-modal="true" aria-label={deleteCandidate.external ? "Remove external model" : "Delete downloaded model"}>
         <div className="sp-modal-card">
-          <header><h2>Delete downloaded model?</h2><button type="button" aria-label="Close delete confirmation" disabled={localBusy === "delete"} onClick={() => setDeleteCandidate(null)}>×</button></header>
+          <header><h2>{deleteCandidate.external ? "Remove model from list?" : "Delete downloaded model?"}</h2><button type="button" aria-label="Close delete confirmation" disabled={localBusy === "delete"} onClick={() => setDeleteCandidate(null)}>×</button></header>
           <p><strong>{deleteCandidate.name}</strong> · {gb(deleteCandidate.bytes)}</p>
-          <p className="sp-modal-note">This permanently removes this library copy, including all weight shards and its supporting files. Copies outside the agent's library are kept and may still appear as external models.</p>
-          <code className="sp-delete-model-path">{deleteCandidate.deleteDirectory}</code>
+          <p className="sp-modal-note">{deleteCandidate.external ? "The original file stays on disk for other applications. Restore it under Import existing models → Show in list." : "This permanently removes this library copy, including all weight shards and supporting files. Imported originals stay on disk and are hidden from this list. Restore them under Import existing models → Show in list."}</p>
+          <code className="sp-delete-model-path">{deleteCandidate.deleteDirectory || deleteCandidate.file}</code>
           {deleteError && <p role="alert" className="sp-modal-warn">{deleteError}</p>}
-          <footer><button type="button" disabled={localBusy === "delete"} onClick={() => setDeleteCandidate(null)}>Cancel</button><button type="button" className="sp-delete-model-confirm" disabled={localBusy === "delete"} onClick={() => void deleteModel()}>{localBusy === "delete" ? "Deleting…" : "Delete model files"}</button></footer>
+          <footer><button type="button" disabled={localBusy === "delete"} onClick={() => setDeleteCandidate(null)}>Cancel</button><button type="button" className="sp-delete-model-confirm" disabled={localBusy === "delete"} onClick={() => void deleteModel()}>{localBusy === "delete" ? "Removing…" : deleteCandidate.external ? "Remove from list" : "Delete model files"}</button></footer>
         </div>
       </div>}
       {routingOffer && <BotRoutingPrompt current={activeBot} suggested={routingOffer.bot} reason={routingOffer.reason}

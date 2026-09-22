@@ -104,6 +104,6 @@ export default function LocalModelImageSupport({ model, disabled = false, suppor
       <button type="button" disabled={busy} onClick={() => void cancel()}>Cancel preparation</button>
     </div>}
     {notice && ready && !enabled && <p role="status">{notice}</p>}
-    {error && <p className={styles.error} role="alert">{error}</p>}
+    {error && <p className={styles.error} role="alert">Image preparation: {error} This does not prevent text chat.</p>}
   </div>;
 }

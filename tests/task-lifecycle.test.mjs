@@ -134,7 +134,7 @@ test('changing the destination connection invalidates a pending handoff even if 
   assert.equal(taskContext(entry.run.id).ownerBotId,'spark');
 });
 
-test('repeated explicit Continue routes to the approved owner and keeps its task budget; a new request uses the selected conversation bot',async()=>{
+test('Continue keeps its task budget and new requests stay in the approved recipient chat',async()=>{
   const root=setup({rounds:8}),conversation=createConversation('Persistent owner'),first=start(conversation,root);
   const provider=await fakeProvider((_body,response)=>reply(response,{content:'A complete prose answer.'}));cleanups.push(()=>provider.close());
   Object.assign(process.env,{LLM_ENDPOINTS:'test,peer',LLM_TEST_URL:provider.url,LLM_PEER_URL:provider.url,LLM_PEER_TYPE:'openai'});
@@ -154,7 +154,7 @@ test('repeated explicit Continue routes to the approved owner and keeps its task
   assert.equal(taskContext(first.run.id).roundsUsed,3);assert.equal(provider.requests.length,2);
   const response=await postChat(new Request('http://localhost/api/chat',{method:'POST',body:JSON.stringify({conversationId:conversation.id,resume:false,endpoint:'test',model:'source-model',message:{content:'A new unrelated request'}})}));
   assert.equal(response.status,200);await response.text();
-  const latest=listRuns(conversation.id).at(-1);assert.equal(JSON.parse(latest.bot_snapshot).id,'spark');assert.equal(latest.model,'source-model');assert.notEqual(taskContext(latest.id).taskId,taskId);
+  const latest=listRuns(conversation.id).at(-1);assert.equal(JSON.parse(latest.bot_snapshot).id,'coder');assert.equal(latest.model,'recipient-model');assert.notEqual(taskContext(latest.id).taskId,taskId);
 });
 
 test('conversation deletion preserves uncertain operation evidence and the owned workspace',async()=>{

@@ -5,6 +5,7 @@ import { basename, dirname, join, relative, isAbsolute, resolve, sep } from "nod
 import { listLocalModels, localServerState, type LocalModel } from "./localModels";
 import { modelHome, listDownloads } from "./modelLibrary";
 import { resolveInside } from "./workspace";
+import { setExternalModelsHidden } from "./localModelVisibility";
 
 export type OfflineModel = LocalModel & {
   format: "gguf" | "safetensors";
@@ -104,10 +105,22 @@ export async function deleteOfflineModel(file: string) {
   // Rename the verified published directory out of the catalog before removal.
   // No manifest-provided path is passed to recursive deletion.
   const trash = resolveInside(`.removing-${randomUUID()}`,modelHome());
+  const metadata = smallJson(join(target, "spark-model.json"));
+  const originals = Array.isArray(metadata?.importedFrom) ? metadata.importedFrom.filter((path): path is string => typeof path === "string") : [];
   await rename(target,trash);
   const trashRel = relative(root,realpathSync(trash));
   if (!trashRel || trashRel.startsWith("..") || isAbsolute(trashRel) || lstatSync(trash).isSymbolicLink()) throw new Error("Invalid model deletion target.");
   try { await rm(trash,{recursive:true,force:false,maxRetries:3,retryDelay:100}); }
   catch { throw new Error(`Some files could not be removed. The remaining files are at ${trash}.`); }
+  setExternalModelsHidden(originals, modelHome(), true);
   return { deleted: true, file, bytes: model.bytes };
+}
+
+export async function setExternalModelVisible(file: string, visible: boolean) {
+  const model = listLocalModels({ includeHiddenExternal: true }).find(item => item.file === file);
+  if (!model?.external) throw new Error("Only discovered external models can be hidden or restored here.");
+  const server = await localServerState();
+  if (!visible && (model.loaded || server.loading === model.name || (server.running && !server.ours))) throw new Error("Stop the local model server before removing this model from the list.");
+  setExternalModelsHidden([file], modelHome(), !visible);
+  return { file, visible };
 }

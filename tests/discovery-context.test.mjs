@@ -77,5 +77,5 @@ test("connection caps cannot increase the Agent's chosen context", () => {
 test("an incomplete native Ollama stream never executes its tool calls", async () => {
   const server = await fakeProvider((_body, response) => response.end(JSON.stringify({ message: { tool_calls: [{ function: { name: "write_file", arguments: { path: "x" } } }] } })));
   cleanup.push(() => server.close()); useProvider(server.url);
-  await assert.rejects(streamTurn([], { endpoint: resolveEndpoint("test"), model: "test-model", maxTokens: 512, temperature: .3, enableThinking: false, ollamaContext: 32768 }, { onDelta() {}, onThinking() {} }), /before completion/);
+  await assert.rejects(streamTurn([], { endpoint: resolveEndpoint("test"), model: "test-model", maxTokens: 512, temperature: .3, enableThinking: false, ollamaContext: 32768 }, { onDelta() {}, onThinking() {} }), /before a completion marker/);
 });

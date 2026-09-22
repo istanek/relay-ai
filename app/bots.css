@@ -22,6 +22,12 @@
 .sp-bot-response + .sp-bot-response { margin-top: 24px; }
 .sp-handoff { display: flex; align-items: center; gap: 10px; margin: 14px 0; padding: 12px 14px; background: var(--sp-inset); border: 1px solid var(--sp-line); border-radius: 10px; font-size: 12px; }
 .sp-handoff > span:not(.sp-bot-avatar) { flex: 1; }.sp-handoff small { display: block; color: var(--sp-muted); margin-top: 4px; line-height: 1.5; }
+.sp-delegated-context { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 14px 24px; border-block: 1px solid var(--sp-line); background: var(--sp-inset); font-size: 12px; flex-shrink: 0; }
+.sp-delegated-context strong { display: block; font-weight: 600; }
+.sp-delegated-context small { display: block; margin-top: 5px; color: var(--sp-muted); line-height: 1.5; }
+.sp-delegated-context button, .sp-handoff button { padding: 8px 12px; border: 1px solid var(--sp-line-strong); border-radius: 8px; background: var(--sp-surface); color: var(--sp-ink); font: inherit; white-space: nowrap; cursor: pointer; }
+.sp-delegated-context button:hover, .sp-handoff button:hover { border-color: var(--sp-accent); color: var(--sp-accent); }
+@media (max-width: 650px) { .sp-delegated-context { padding-inline: 14px; }.sp-handoff { flex-wrap: wrap; }.sp-handoff button { margin-left: auto; } }
 .sp-intro-spark .sp-bot-avatar { width: 56px; height: 56px; font-size: 30px; border-radius: 18px; }
 .sp-bot-settings { width: min(720px, 100%); max-height: calc(100dvh - 48px); overflow: hidden; }
 .sp-bot-settings > header, .sp-bot-settings > footer, .sp-bot-settings > .sp-modal-warn { flex-shrink: 0; }

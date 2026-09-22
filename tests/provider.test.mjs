@@ -4,11 +4,59 @@ import { streamTurn, resolveEndpoint, backendQuirks } from "../lib/provider.ts";
 import { sseData } from "../lib/sse.ts";
 import { fakeProvider, reply, useProvider } from "./helpers.mjs";
 import { modelContext } from "../lib/modelContext.ts";
+import { availableTools, executeTool } from "../lib/tools.ts";
+import { llamaToolSchema } from "../lib/llamaToolSchema.ts";
 const cleanups = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 const setup = async handler => { const fake = await fakeProvider(handler); cleanups.push(() => fake.close()); useProvider(fake.url); return fake; };
 const cfg = () => ({ endpoint: resolveEndpoint("test"), model: "test-model", maxTokens: 512, temperature: 0.3, enableThinking: true });
 const callbacks = () => ({ onDelta() {}, onThinking() {} });
+
+const grammarFailure = response => { response.writeHead(400); response.end(JSON.stringify({ error: { code: 400, message: "Failed to initialize samplers: failed to parse grammar", type: "invalid_request_error" } })); };
+const profileContent = tools => tools.find(tool => tool.function.name === "user_profile").function.parameters.properties.content;
+
+test("llama grammar fallback retains tools and local validation, and remembers only its endpoint", async () => {
+  const fake = await setup((body, response) => {
+    if (profileContent(body.tools).maxLength) return grammarFailure(response);
+    reply(response, { calls: [{ name: "read_file", args: { path: "notes.md" } }] });
+  });
+  const original = availableTools(), snapshot = structuredClone(original);
+  const result = await streamTurn([{ role: "user", content: "Read notes" }], cfg(), callbacks());
+  assert.equal(result.toolCalls[0].function.name, "read_file");
+  assert.equal(fake.requests.length, 2);
+  const projected = llamaToolSchema(fake.requests[0].tools);
+  assert.deepEqual(fake.requests[1].tools, projected.tools);
+  assert.equal(profileContent(fake.requests[0].tools).maxLength, 6000);
+  assert.equal(profileContent(fake.requests[1].tools).maxLength, undefined);
+  assert.match(profileContent(fake.requests[1].tools).description, /Maximum 6000 characters/);
+  assert.deepEqual(original, snapshot);
+  await assert.rejects(executeTool("user_profile", { action: "update", content: "x".repeat(6001), expected_hash: "a".repeat(64) }, {}), /allowed length/);
+  await streamTurn([{ role: "user", content: "Again" }], cfg(), callbacks());
+  assert.equal(fake.requests.length, 3);
+  const other = await setup((body, response) => { assert.equal(profileContent(body.tools).maxLength, 6000); reply(response, { content: "other" }); });
+  await streamTurn([{ role: "user", content: "Hi" }], cfg(), callbacks());
+  assert.equal(other.requests.length, 1);
+});
+
+test("grammar fallback retries once only, never drops tools or replays unrelated errors", async () => {
+  const fake = await setup((_body, response) => grammarFailure(response));
+  await assert.rejects(streamTurn([{ role: "user", content: "Hi" }], cfg(), callbacks()), /failed to parse grammar/);
+  assert.equal(fake.requests.length, 2);
+  assert.equal(fake.requests[1].tools.length, fake.requests[0].tools.length);
+  const other = await setup((_body, response) => { response.writeHead(400); response.end("Unknown model"); });
+  await assert.rejects(streamTurn([{ role: "user", content: "Hi" }], cfg(), callbacks()), /Unknown model/);
+  assert.equal(other.requests.length, 1);
+});
+
+test("grammar projection preserves nested schemas, small bounds, and execution definitions", () => {
+  const original = [{ type: "function", function: { name: "fixture", description: "fixture", parameters: { type: "object", required: ["items"], additionalProperties: false, properties: { items: { type: "array", maxItems: 4, items: { type: "object", properties: { large: { type: "string", minLength: 1, maxLength: 2000 }, small: { type: "string", maxLength: 40, enum: ["ok"] } } } } } } } }];
+  const snapshot = structuredClone(original), result = llamaToolSchema(original);
+  assert.equal(result.changed, true);
+  assert.equal(result.tools[0].function.parameters.properties.items.items.properties.large.maxLength, undefined);
+  assert.equal(result.tools[0].function.parameters.properties.items.items.properties.large.minLength, 1);
+  assert.deepEqual(result.tools[0].function.parameters.properties.items.items.properties.small, snapshot[0].function.parameters.properties.items.items.properties.small);
+  assert.deepEqual(original, snapshot);
+});
 
 test("SSE handles split UTF-8, CRLF, comments and a final unterminated frame", async () => {
   const bytes = new TextEncoder().encode(': comment\r\ndata: {"text":"Ž🦊"}\r\n\r\ndata: [DONE]');
