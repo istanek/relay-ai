@@ -132,6 +132,14 @@ circle and its white digit 7 (97 prompt tokens, 14 completion tokens). The test
 used isolated metadata and stopped its own server afterward. This verifies that
 specific model/runtime pairing, not every GGUF model or every image task.
 
+The combined local candidate also includes the mail/activity fixes from
+`62fa25a`. Its 490 regressions passed; eight image-input/handoff checks passed
+again after refining the settings guidance. Production build and TypeScript
+passed (`os63gD_71X2RziwGrd_WO`), as did the isolated x64 Electron local-model
+UI checks. The existing smoke harness needed the desktop session header required
+by the HTTP perimeter. `Start-Local-Fix.cmd` launches the prepared `.next-mailfix`
+build after closing the installed app. This is a local build, not a new installer.
+
 ## Measurements and estimates
 
 The app reads system RAM/free memory and available disk space. NVIDIA total/free
