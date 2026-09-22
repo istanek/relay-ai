@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const build = '.next-mailfix';
+const build = '.next-contextfix';
 const executable = join(root, 'node_modules', 'electron', 'dist', process.platform === 'win32' ? 'electron.exe' : 'electron');
 for (const file of [executable, join(root, build, 'BUILD_ID'), join(root, build, 'standalone', 'server.js')]) {
   if (!existsSync(file)) throw new Error(`Local fix is not built: ${file}`);

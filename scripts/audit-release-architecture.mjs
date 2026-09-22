@@ -7,7 +7,7 @@ import { gunzipSync } from "node:zlib";
 import { spawnSync } from "node:child_process";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), dist = join(root, "dist");
-const version = "1.0.4-rc.1";
+const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
 const architectures = (process.argv.find(value => value.startsWith("--arch="))?.slice(7) || "x64,arm64").split(",");
 if (architectures.some(arch => !["x64", "arm64"].includes(arch))) throw new Error("Only Windows x64 and arm64 are supported by this audit.");
 const digest = (bytes, algorithm = "sha256", encoding = "hex") => createHash(algorithm).update(bytes).digest(encoding);

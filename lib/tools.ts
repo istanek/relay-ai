@@ -167,7 +167,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   }
   if (name === "handoff_to_bot") {
     if (!context.handoff) throw new Error("Handoff requires an active conversation run.");
-    const work = handoffContext(context.conversationId, context.runId, context.workspace ?? workspaceRoot());
+    const work = handoffContext(context.conversationId, context.runId, context.workspace ?? workspaceRoot(), String(args.reason));
     const handoff = await context.handoff(String(args.bot_id), String(args.reason));
     return { result: { handoff, status: "completed", approved: true, active_bot_id: handoff.to.id,
       work }, detail: `${handoff.from.name} → ${handoff.to.name}: ${handoff.reason}` };

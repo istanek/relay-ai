@@ -132,6 +132,7 @@ function messageUnits(conversationId: string, requestIndex: number, force: boole
 }
 
 const toolTokenEstimate = () => Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3);
+const MEMORY_RESERVE_TOKENS = 1700;
 
 function contextWire(state: ReturnType<typeof getAgentState>, cfg: TurnConfig, workspace: string) {
   const personalContext = (cfg.agentIdentity ?? "") + (cfg.agentMemory ?? "")
@@ -154,8 +155,16 @@ export function requiredInputReserve(conversationId: string, requestIndex: numbe
   const latestUser = [...units].reverse().find(unit => unit.user), last = units.at(-1);
   const required = units.filter(unit => unit === latestUser || unit === last);
   const wire = contextWire(getAgentState(conversationId), cfg, workspace);
-  const memoryReserve = required.length < units.length ? 1700 : 0;
-  return toolTokenEstimate() + 1024 + Math.ceil((estimateTokens(wire(required)) + memoryReserve) / pressure);
+  const toolTokens = toolTokenEstimate(), requiredTokens = estimateTokens(wire(required));
+  const limit = cfg.contextTokens ?? contextLimit(cfg.endpoint);
+  // Historical memory is optional. Prefer up to 1k tokens for a useful next
+  // response before allocating a summary; indispensable input may still reduce
+  // that response down to the run's 128-token minimum in the caller.
+  const responseReserve = Math.max(128, Math.min(cfg.maxTokens, 1024));
+  const inputBudget = Math.floor((limit - toolTokens - 1024 - responseReserve) * pressure);
+  const memoryReserve = required.length < units.length
+    ? Math.min(MEMORY_RESERVE_TOKENS, Math.max(0, inputBudget - requiredTokens)) : 0;
+  return toolTokens + 1024 + Math.ceil((requiredTokens + memoryReserve) / pressure);
 }
 
 export async function prepareMessages(conversationId: string, requestIndex: number, cfg: TurnConfig, workspace: string, signal?: AbortSignal, emit?: Emit, pressure = 1) {
@@ -175,10 +184,15 @@ export async function prepareMessages(conversationId: string, requestIndex: numb
   const omitted: Unit[] = [];
   const latestUser = [...units].reverse().find(unit => unit.user);
   const last = units.at(-1);
-  // Reserve bounded memory space before selecting units. Never split call/result groups.
-  while (estimateTokens(wire(selected)) + (omitted.length ? 1700 : 0) > budget) {
+  // Prefer a bounded historical summary over older full units. If only the
+  // indispensable units remain, fit the summary to their actual spare space.
+  // Never split call/result groups or drop the latest user request for memory.
+  while (estimateTokens(wire(selected)) + (omitted.length ? MEMORY_RESERVE_TOKENS : 0) > budget) {
     const index = selected.findIndex(unit => unit !== latestUser && unit !== last);
-    if (index === -1) throw new Error("The current message and latest tool result exceed the estimated context budget. Use a smaller attachment or a model with a larger configured context window.");
+    if (index === -1) {
+      if (estimateTokens(wire(selected)) > budget) throw new Error("The current message and latest tool result exceed the estimated context budget. Use a smaller attachment or a model with a larger configured context window.");
+      break;
+    }
     omitted.push(...selected.splice(index, 1));
   }
   let memory = "";

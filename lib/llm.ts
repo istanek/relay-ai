@@ -23,6 +23,7 @@ import { localModelChanging } from "./localModels";
 import { withGoogleRun, assertGoogleConversationAccess, setGoogleActiveBot, googleAccountInstructions, hasGoogleSources } from "./googleWorkspacePolicy";
 import { withResearchBudget, researchBudgetInstruction } from "./researchBudget";
 import { recoveryInstruction } from "./runRecovery";
+import { handoffReferenceInstruction } from "./handoffReference";
 import { RunProgress } from "./runProgress";
 import { hasVerifiableArtifacts, verificationIsCurrent } from "./artifactVerification";
 import { isTaskBudgetError, recordTaskHandoff, taskContext, taskRecoveryInstruction } from "./taskCoordinator";
@@ -71,7 +72,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   let recovery = options.resume ? recoveryInstruction(conversationId, options.runId) : "";
   const budgetedConfig = (): TurnConfig => ({ ...cfg,
     agentIdentity: `${cfg.agentIdentity ?? ""}\n\n${outputBudgetInstruction(cfg.maxTokens)}\n\n${researchBudgetInstruction()}${taskRecoveryInstruction(options.runId)}`,
-    runtimeInstruction: recovery + progress.instruction() });
+    runtimeInstruction: recovery + handoffReferenceInstruction(conversationId, options.runId, root) + progress.instruction() });
   const roster = bots();
   let bot = options.bot ?? getBot(), handoffs = 0;
   let approvedHandoff: BotHandoff | undefined;
