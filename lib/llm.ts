@@ -7,18 +7,18 @@ import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, ty
 import { modelContext, reportedContextLimit } from "./modelContext";
 import { agentSnapshot } from "./agentMemory";
 import { workspaceRoot } from "./workspace";
-import type { Attachment, Emit, RunStats, RunStatus } from "./types";
+import type { Attachment, Emit, RunStatus } from "./types";
 import { classifyFailure } from "./failures";
 import { harnessSettings } from "./harnessSettings";
 import { reviewAnswer } from "./typesafe";
 import { onlyPartialReview } from "./reviewPresentation";
-import { OutputLimitError, effectiveOutputTokens, outputBudgetInstruction, outputLimitReason, reduceOutputReasoning, OUTPUT_RECOVERY_HINT } from "./outputBudget";
+import { OutputLimitError, effectiveOutputTokens, outputBudgetInstruction, outputLimitReason, reduceOutputReasoning } from "./outputBudget";
 import { codeProgressReporter, endCodeProgress } from "./codeProgress";
-import { isWorker, WORKER_INSTRUCTION } from "./workerPolicy";
+import { isWorker } from "./workerPolicy";
 import { conversationTitle } from "./chatTitles";
 import { bots, getBot, personaInstruction } from "./bots";
 import { approveBotHandoff } from "./toolApprovals";
-import { botIdentity, type BotHandoff, type BotProfile } from "./botTypes";
+import { botIdentity, type BotProfile } from "./botTypes";
 import { approvedHandoffInstruction, isPendingHandoffReply } from "./handoffContinuation";
 import { localModelChanging } from "./localModels";
 import { withGoogleRun, assertGoogleConversationAccess, setGoogleActiveBot, googleAccountInstructions, hasGoogleSources } from "./googleWorkspacePolicy";
@@ -29,9 +29,10 @@ import { RunProgress } from "./runProgress";
 import { hasVerifiableArtifacts, verificationIsCurrent } from "./artifactVerification";
 import { isTaskBudgetError, recordTaskHandoff, taskContext, taskRecoveryInstruction } from "./taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
-import { attemptToolRounds, closingInstruction } from "./runBudget";
+import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, prepareClosing, shrinkToReportedContext, adoptHandoffCapacity, appendRuntimeSystemMessages } from "./runBudget";
 import { assertImageInputSupported, hasImageInput } from "./imageInput";
-import { InterruptedModelStreamError } from "./interruptedStream";
+import { runStats, INSPECTION_TOOLS, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type RepeatGuard, type ProseState, type LoopVerdict } from "./runLoopState";
+import { isContextRejection, canRecoverStream, recordStreamRecovery, canRecoverOutput, recordOutputRecovery } from "./runLoopTurn";
 export { readConfig, resolveEndpoint, backendQuirks } from "./provider";
 export type { Endpoint, EndpointType, LlmConfig } from "./provider";
 
@@ -52,7 +53,7 @@ export async function summariseTitle(question: string, answer: string, options: 
   return conversationTitle(text, question);
 }
 
-export type RunOutcome = { status: RunStatus; reason: string; stats: RunStats };
+export type RunOutcome = { status: RunStatus; reason: string; stats: import("./types").RunStats };
 
 type ChatOptions = { endpoint?: string; model?: string; signal?: AbortSignal; workspace?: string; runId?: string; resume?: boolean; maxRounds?: number; bot?: BotProfile; remainingMs?: () => number };
 export async function runChat(conversationId: string, emit: Emit, options: ChatOptions = {}): Promise<RunOutcome> {
@@ -63,11 +64,11 @@ export async function runChat(conversationId: string, emit: Emit, options: ChatO
 async function runChatWithAccounts(conversationId: string, emit: Emit, options: ChatOptions): Promise<RunOutcome> {
   const settings = readConfig();
   const maxRounds = attemptToolRounds(settings.maxRounds, taskContext(options.runId)?.roundsRemaining, options.maxRounds);
-  let endpoint = resolveEndpoint(options.endpoint);
-  let model = options.model || settings.defaultModel;
-  if (!model) throw new Error("Choose a model before starting the agent.");
+  const initialEndpoint = resolveEndpoint(options.endpoint);
+  const initialModel = options.model || settings.defaultModel;
+  if (!initialModel) throw new Error("Choose a model before starting the agent.");
   const root = options.workspace ?? workspaceRoot();
-  const cfg: TurnConfig = { endpoint, model, enableThinking: settings.enableThinking, temperature: settings.temperature, maxTokens: settings.maxTokens };
+  const cfg: TurnConfig = { endpoint: initialEndpoint, model: initialModel, enableThinking: settings.enableThinking, temperature: settings.temperature, maxTokens: settings.maxTokens };
   // Include the current output budget in normal context accounting, including
   // the first request and retries after the provider reports a smaller window.
   const progress = new RunProgress();
@@ -76,44 +77,37 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     agentIdentity: `${cfg.agentIdentity ?? ""}\n\n${outputBudgetInstruction(cfg.maxTokens)}\n\n${researchBudgetInstruction()}${taskRecoveryInstruction(options.runId)}`,
     runtimeInstruction: recovery + handoffReferenceInstruction(conversationId, options.runId, root) + progress.instruction() });
   const roster = bots();
-  let bot = options.bot ?? getBot(), handoffs = 0;
-  let approvedHandoff: BotHandoff | undefined;
-  let pendingHandoffReply = false, handoffRepair = false, handoffRepairs = 0;
+  // The state records below are shared by reference with lib/runLoopTurn.ts (and
+  // later modules); a handoff or a recovery mutates the object every closure reads.
+  const speaker: Speaker = { bot: options.bot ?? getBot(), endpoint: initialEndpoint, model: initialModel, handoffs: 0 };
+  const guard: HandoffGuard = { pendingReply: false, repair: false, repairs: 0 };
   const identity = () => {
-    const snapshot = agentSnapshot(root, listMessages(conversationId).filter(row => row.role === "user").at(-1)?.content || "", bot.id);
-    cfg.agentIdentity = snapshot.identity + personaInstruction(bot, roster, isWorker()) + googleAccountInstructions()
-      + (approvedHandoff ? approvedHandoffInstruction(approvedHandoff, handoffRepair) : ""); cfg.agentMemory = snapshot.memory;
+    const snapshot = agentSnapshot(root, listMessages(conversationId).filter(row => row.role === "user").at(-1)?.content || "", speaker.bot.id);
+    cfg.agentIdentity = snapshot.identity + personaInstruction(speaker.bot, roster, isWorker()) + googleAccountInstructions()
+      + (guard.approved ? approvedHandoffInstruction(guard.approved, guard.repair) : ""); cfg.agentMemory = snapshot.memory;
   };
   identity();
-  const modelsUsed = new Set([`${endpoint.label}: ${model}`]);
-  const capacity = await modelContext(endpoint, model, contextLimit(endpoint), options.signal);
+  const ledger: RunLedger = { promptTokens: 0, completionTokens: 0, generatedChars: 0, rounds: 0, toolCount: 0, contextTokens: 0, contextWindow: 0, servedModel: initialModel, modelsUsed: new Set([`${initialEndpoint.label}: ${initialModel}`]) };
+  const capacity = await modelContext(initialEndpoint, initialModel, contextLimit(initialEndpoint), options.signal);
   Object.assign(cfg, capacity, { contextTokens: capacity.limit, maxTokens: effectiveOutputTokens(settings.maxTokens, capacity.limit, capacity.maxOutputTokens) });
-  let outputCeiling = cfg.maxTokens;
+  const budget: OutputBudget = { outputCeiling: cfg.maxTokens, recoveringOutput: false };
   const preparedConfig = (requestIndex: number, pressure = 1) => {
-    cfg.maxTokens = outputCeiling;
+    cfg.maxTokens = budget.outputCeiling;
     const inputReserve = requiredInputReserve(conversationId, requestIndex, budgetedConfig(), root, pressure);
-    cfg.maxTokens = Math.max(128, Math.min(outputCeiling, cfg.contextTokens! - inputReserve));
+    cfg.maxTokens = Math.max(128, Math.min(budget.outputCeiling, cfg.contextTokens! - inputReserve));
     return budgetedConfig();
   };
   const started = Date.now();
   const summaryReserveMs = Math.min(60000, Math.max(1000, (options.remainingMs?.() ?? Infinity) * 0.2));
   const summaryTimeReached = () => options.remainingMs !== undefined && options.remainingMs() <= summaryReserveMs;
-  const summaryTimeReason = "The run is reserving its remaining time for a closing summary.";
-  let promptTokens = 0, completionTokens = 0, generatedChars = 0, rounds = 0, toolCount = 0;
-  let servedModel = model, contextTokens = 0, contextWindow = 0;
-  let hadProse = false;
-  let visibleProse = "";
-  let semanticRepairs = 0;
-  let outputRecoveries = 0;
-  let streamRecoveries = 0;
+  const prose: ProseState = { hadProse: false, visibleProse: "" };
+  const counters: RecoveryCounters = { semanticRepairs: 0, outputRecoveries: 0, streamRecoveries: 0 };
   const previousRun = options.resume ? listRuns(conversationId).filter(run => run.id !== options.runId).at(-1) : undefined;
-  let recoveringOutput = previousRun?.status === "budget_exhausted" && /output token limit|tool arguments were cut off/i.test(previousRun.error);
-  if (recoveringOutput) reduceOutputReasoning(cfg);
-  let previousActions = "", repeated = 0;
-  let finalReason = "";
-  let closingStatus: RunStatus = "budget_exhausted";
-  let status: RunStatus = "completed";
-  let stagnating = false;
+  budget.recoveringOutput = previousRun?.status === "budget_exhausted" && /output token limit|tool arguments were cut off/i.test(previousRun.error);
+  if (budget.recoveringOutput) reduceOutputReasoning(cfg);
+  const repeat: RepeatGuard = { previousActions: "", repeated: 0 };
+  const verdict: LoopVerdict = { finalReason: "", closingStatus: "budget_exhausted", status: "completed", stagnating: false };
+  const ctx: RunContext = { conversationId, runId: options.runId, root, signal: options.signal, remainingMs: options.remainingMs, emit, settings, roster, maxRounds, summaryReserveMs, summaryTimeReached, progress };
   const observeProgress = (name: string, args: Record<string, unknown>, result: unknown, state: string, id: string) => {
     if (name === "obs_recall" && typeof args.handle === "string") {
       const archived = getObservation(args.handle);
@@ -122,15 +116,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     const measured = progress.observe(name, args, result, state);
     if (measured.warning) emit({ type: "stage", id: `progress_${id}`, label: "Changing approach after repeated inspection", icon: "list", state: "warning",
       detail: "Repeated calls returned no new evidence. The agent can summarize supported findings, retrieve genuinely missing evidence, make a concrete repair or identify a blocker." });
-    if (measured.stop) stagnating = true;
+    if (measured.stop) verdict.stagnating = true;
   };
-  const stats = (): RunStats => {
-    const ms = Math.max(1, Date.now() - started);
-    const estimated = completionTokens === 0 && generatedChars > 0;
-    const tokens = estimated ? Math.ceil(generatedChars / 4) : completionTokens;
-    return { ms, promptTokens, completionTokens: tokens, tokensPerSecond: Number((tokens / (ms / 1000)).toFixed(1)), estimated, model: modelsUsed.size > 1 ? [...modelsUsed].join(" → ") : servedModel, endpoint: endpoint.label,
-      rounds, toolCalls: toolCount, contextTokens, contextLimit: contextWindow };
-  };
+  const stats = () => runStats(ledger, started, speaker.endpoint.label);
   emit({ type: "plan", steps: getAgentState(conversationId).plan });
   const existingContract = getAgentState(conversationId).contract;
   if (existingContract) emit({ type: "contract", contract: existingContract });
@@ -144,8 +132,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       emit({ type: "stage", id, label: "Checking the unfinished task", icon: "chart", state: "active" });
       let result: unknown, detail: string, state: "done" | "error" | "stopped";
       try {
-        toolCount++;
-        const check = await executeTool("verify_task", {}, { conversationId, workspace: root, signal: options.signal, emit, runId: options.runId, bot, endpoint: endpoint.id, model });
+        ledger.toolCount++;
+        const check = await executeTool("verify_task", {}, { conversationId, workspace: root, signal: options.signal, emit, runId: options.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model });
         result = check.result; detail = check.detail;
         state = verificationIsCurrent(conversationId, root) ? "done" : "error";
       } catch (error) {
@@ -164,40 +152,32 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     // request meter protects its final slot from actions, retries and reducers.
     for (let round = 0; round <= maxRounds; round += 1) {
       options.signal?.throwIfAborted();
-      if (summaryTimeReached() && !finalReason) finalReason = summaryTimeReason;
+      if (summaryTimeReached() && !verdict.finalReason) verdict.finalReason = SUMMARY_TIME_REASON;
       const shared = taskContext(options.runId);
-      if (shared && shared.roundsRemaining <= 1 && !finalReason) finalReason = "The task is reserving its last shared model request for a closing answer; Continue does not reset the shared allowance.";
-      if (round === maxRounds && !finalReason) finalReason = `Reached this attempt's limit of ${maxRounds} tool rounds. Continue uses the remaining shared task allowance; it does not reset that allowance.`;
-      let final = Boolean(finalReason);
-      const prepareClosing = () => {
-        outputCeiling = Math.min(outputCeiling, 2048);
-        cfg.maxTokens = Math.min(cfg.maxTokens, outputCeiling);
-        cfg.skipAuxiliaryReduction = true;
-        reduceOutputReasoning(cfg);
-      };
-      if (final) prepareClosing();
+      if (shared && shared.roundsRemaining <= 1 && !verdict.finalReason) verdict.finalReason = SHARED_RESERVE_REASON;
+      if (round === maxRounds && !verdict.finalReason) verdict.finalReason = attemptLimitReason(maxRounds);
+      let final = Boolean(verdict.finalReason);
+      if (final) prepareClosing(cfg, budget);
       const requestIndex = nextRequestIndex(conversationId);
       let prepared: Awaited<ReturnType<typeof prepareMessages>>;
       try { prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex), root, options.signal, emit); }
       catch (error) {
         if (!isTaskBudgetError(error) || !error.closingReserved || final) throw error;
-        finalReason = error.message; final = true; prepareClosing();
+        verdict.finalReason = error.message; final = true; prepareClosing(cfg, budget);
         prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex), root, options.signal, emit);
       }
       // A reducer may legitimately spend the penultimate request during context
       // preparation. Change this request to the closing answer before dispatch.
       if (!final && (taskContext(options.runId)?.roundsRemaining ?? Infinity) <= 1) {
-        finalReason = "The task is reserving its last shared model request for a closing answer; Continue does not reset the shared allowance.";
-        final = true; prepareClosing();
+        verdict.finalReason = SHARED_RESERVE_REASON;
+        final = true; prepareClosing(cfg, budget);
       }
-      if (isWorker()) prepared.messages.push({ role: "system", content: WORKER_INSTRUCTION });
-      if (recoveringOutput) prepared.messages.push({ role: "system", content: OUTPUT_RECOVERY_HINT });
-      if (final) prepared.messages.push({ role: "system", content: closingInstruction(finalReason, toolCount) });
-      contextTokens = prepared.estimatedTokens;
-      contextWindow = prepared.limit;
-      const stored = addMessage(conversationId, "assistant", "", { runId: options.runId, state: "active", botSnapshot: JSON.stringify(botIdentity(bot)) });
-      emit({ type: "speaker", messageId: stored.id, bot: botIdentity(bot) });
-      const earlierProse = visibleProse;
+      appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), recoveringOutput: budget.recoveringOutput, closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
+      ledger.contextTokens = prepared.estimatedTokens;
+      ledger.contextWindow = prepared.limit;
+      const stored = addMessage(conversationId, "assistant", "", { runId: options.runId, state: "active", botSnapshot: JSON.stringify(botIdentity(speaker.bot)) });
+      emit({ type: "speaker", messageId: stored.id, bot: botIdentity(speaker.bot) });
+      const earlierProse = prose.visibleProse;
       let content = "", reasoning = "", lastSaved = 0, firstDelta = true;
       const checkpoint = (force = false) => {
         if (force || Date.now() - lastSaved >= 250) { updateMessage(stored.id, content, reasoning, "", "active"); lastSaved = Date.now(); }
@@ -206,61 +186,41 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         signal: options.signal, useTools: !final, tools: final ? undefined : availableTools(),
         onToolArguments: codeProgressReporter(options.runId, root, stored.id, emit),
         onDelta: (text: string) => {
-          if (firstDelta && hadProse && text) emit({ type: "delta", text: "\n\n" });
+          if (firstDelta && prose.hadProse && text) emit({ type: "delta", text: "\n\n" });
           if (text) firstDelta = false;
-          content += text; generatedChars += text.length; checkpoint(); emit({ type: "delta", text });
+          content += text; ledger.generatedChars += text.length; checkpoint(); emit({ type: "delta", text });
         },
-        onThinking: (text: string) => { reasoning += text; generatedChars += text.length; checkpoint(); emit({ type: "thinking", delta: text }); },
+        onThinking: (text: string) => { reasoning += text; ledger.generatedChars += text.length; checkpoint(); emit({ type: "thinking", delta: text }); },
       };
       const requestTurn = () => final ? withTaskUsagePhase("closing_summary", () => streamTurn(prepared.messages, cfg, callbacks)) : streamTurn(prepared.messages, cfg, callbacks);
       let turn: TurnResult, cutOffTool = false;
       try {
         try { turn = await requestTurn(); }
         catch (error) {
-          if (content || reasoning || options.signal?.aborted || !/context.{0,50}(length|window|limit|exceed)|too many tokens|maximum context/i.test(String(error))) throw error;
+          if (content || reasoning || options.signal?.aborted || !isContextRejection(error)) throw error;
           const reported = reportedContextLimit(error);
-          const smallerCapacity = reported && reported < cfg.contextTokens!;
+          const smallerCapacity = reported !== undefined && reported < cfg.contextTokens!;
           log("info", "run.guard", { runId: options.runId, guard: "context-retry", reported: reported ?? null, limit: cfg.contextTokens });
-          if (smallerCapacity) {
-            cfg.contextTokens = reported;
-            outputCeiling = effectiveOutputTokens(outputCeiling, reported);
-            if (cfg.ollamaContext) cfg.ollamaContext = reported;
-          }
+          if (smallerCapacity) shrinkToReportedContext(cfg, budget, reported);
           // Provider token counts are authoritative. Retry with a smaller input once.
           // An explicit new capacity already shrinks the budget. A second
           // arbitrary reduction can make even the system prompt stop fitting.
           const pressure = smallerCapacity ? 1 : 0.65;
           prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex, pressure), root, options.signal, emit, pressure);
-          if (isWorker()) prepared.messages.push({ role: "system", content: WORKER_INSTRUCTION });
-          if (recoveringOutput) prepared.messages.push({ role: "system", content: OUTPUT_RECOVERY_HINT });
-          contextTokens = prepared.estimatedTokens; contextWindow = prepared.limit;
-          if (final) prepared.messages.push({ role: "system", content: closingInstruction(finalReason, toolCount) });
+          appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), recoveringOutput: budget.recoveringOutput, closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
+          ledger.contextTokens = prepared.estimatedTokens; ledger.contextWindow = prepared.limit;
           turn = await requestTurn();
         }
       } catch (error) {
-        if (error instanceof InterruptedModelStreamError && !options.signal?.aborted && !final && streamRecoveries < 1
-          && round + 1 < maxRounds && !summaryTimeReached() && (taskContext(options.runId)?.roundsRemaining ?? Infinity) > 1) {
-          streamRecoveries++;
-          log("info", "run.guard", { runId: options.runId, guard: "stream-recovery", endpoint: endpoint.id, model });
-          rounds++; promptTokens += error.result.promptTokens; completionTokens += error.result.completionTokens;
-          // This request has not returned any executable calls. Earlier completed
-          // tools remain in history; never replay them or salvage truncated JSON.
-          updateMessage(stored.id, content, reasoning, "", "rejected");
-          emit({ type: "replace_reply", text: earlierProse, rejectedMessageId: stored.id });
-          if (options.runId) endCodeProgress(options.runId, emit);
-          const detail = "The provider interrupted the response. Its incomplete text and tool calls were discarded. Continuing once from the last completed action; earlier actions will not be replayed.";
-          const id = `stream_recovery_${stored.id}`;
-          addMessage(conversationId, "assistant", "", { runId: options.runId, botSnapshot: JSON.stringify(botIdentity(bot)), toolCalls: JSON.stringify([{ id, type: "function", function: { name: "recover_stream", arguments: "{}" } }]) });
-          addMessage(conversationId, "tool", JSON.stringify({ interrupted: true, incompleteCallsExecuted: false, instruction: "Continue the original task. Use completed tool results already in history. Generate any unfinished tool call again in full; no action from the interrupted response was executed." }), { runId: options.runId, botSnapshot: JSON.stringify(botIdentity(bot)), name: "recover_stream", toolCallId: id, detail });
-          emit({ type: "stage", id, label: "Recovering interrupted response", icon: "list", state: "active", detail });
-          emit({ type: "stage", id, label: "Recovering interrupted response", icon: "list", state: "done", detail });
+        if (canRecoverStream(error, { aborted: Boolean(options.signal?.aborted), final, streamRecoveries: counters.streamRecoveries, round, maxRounds, summaryTimeReached, roundsRemaining: () => taskContext(options.runId)?.roundsRemaining ?? Infinity })) {
+          recordStreamRecovery(error, ctx, { storedId: stored.id, content, reasoning, earlierProse }, speaker, ledger, counters);
           continue;
         }
         if (isTaskBudgetError(error) && error.closingReserved && !final && !content && !reasoning) {
           // A transport retry may reach the reserved slot. It has not emitted
           // content or actions; preserve its ledger, then make one closing turn.
           updateMessage(stored.id, "", "", "", "rejected");
-          finalReason = error.message;
+          verdict.finalReason = error.message;
           continue;
         }
         if (error instanceof OutputLimitError && !options.signal?.aborted) {
@@ -270,15 +230,15 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           throw error;
         }
       }
-      rounds += 1;
-      promptTokens += turn.promptTokens;
-      completionTokens += turn.completionTokens;
-      if (turn.servedModel) servedModel = turn.servedModel;
-      hadProse ||= Boolean(content.trim());
-      if (content.trim()) visibleProse = visibleProse ? `${visibleProse}\n\n${content}` : content;
+      ledger.rounds += 1;
+      ledger.promptTokens += turn.promptTokens;
+      ledger.completionTokens += turn.completionTokens;
+      if (turn.servedModel) ledger.servedModel = turn.servedModel;
+      prose.hadProse ||= Boolean(content.trim());
+      if (content.trim()) prose.visibleProse = prose.visibleProse ? `${prose.visibleProse}\n\n${content}` : content;
       const retractCandidate = () => {
-        visibleProse = earlierProse;
-        hadProse = Boolean(earlierProse);
+        prose.visibleProse = earlierProse;
+        prose.hadProse = Boolean(earlierProse);
         updateMessage(stored.id, content, reasoning, "", "rejected");
         emit({ type: "replace_reply", text: earlierProse, rejectedMessageId: stored.id });
       };
@@ -287,43 +247,34 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       updateMessage(stored.id, content, reasoning, turn.toolCalls.length && !final ? JSON.stringify(turn.toolCalls) : "");
 
       if (final) {
-        status = closingStatus;
-        log("info", "run.closing", { runId: options.runId, status, reason: finalReason.slice(0, 200), summary: Boolean(content.trim()) });
-        if (!content.trim()) emit({ type: "error", message: `${finalReason} The model did not produce a closing summary.` });
+        verdict.status = verdict.closingStatus;
+        log("info", "run.closing", { runId: options.runId, status: verdict.status, reason: verdict.finalReason.slice(0, 200), summary: Boolean(content.trim()) });
+        if (!content.trim()) emit({ type: "error", message: `${verdict.finalReason} The model did not produce a closing summary.` });
         break;
       }
       if (turn.finishReason === "length") {
-        // Only a reasoning-only cutoff is retried automatically. No action has
-        // been issued, and the next request changes strategy instead of looping.
-        if (!cutOffTool && !content.trim() && reasoning.trim() && outputRecoveries < 1 && round + 1 < maxRounds) {
-          outputRecoveries += 1; recoveringOutput = true;
-          log("info", "run.guard", { runId: options.runId, guard: "output-recovery", maxTokens: cfg.maxTokens });
-          const reasoningChange = reduceOutputReasoning(cfg);
-          const id = `recover_${stored.id}`;
-          const detail = `The model used its ${cfg.maxTokens.toLocaleString("en-US")}-token response budget on reasoning. Retrying once with a request for smaller concrete steps${reasoningChange}; the token limit is unchanged.`;
-          addMessage(conversationId, "assistant", "", { runId: options.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "recover_output", arguments: "{}" } }]) });
-          addMessage(conversationId, "tool", JSON.stringify({ detail, instruction: OUTPUT_RECOVERY_HINT, noActionExecuted: true }), { runId: options.runId, name: "recover_output", toolCallId: id, detail, state: "done" });
-          emit({ type: "stage", id, label: "Recovering from response limit", detail, icon: "list", state: "done" });
+        if (canRecoverOutput({ cutOffTool, content, reasoning, outputRecoveries: counters.outputRecoveries, round, maxRounds })) {
+          recordOutputRecovery(cfg, ctx, stored.id, counters, budget);
           continue;
         }
-        status = "budget_exhausted"; finalReason = outputLimitReason(cfg.maxTokens, cutOffTool) + (outputRecoveries ? " One automatic recovery was already attempted; it will not repeat indefinitely." : ""); break;
+        verdict.status = "budget_exhausted"; verdict.finalReason = outputLimitReason(cfg.maxTokens, cutOffTool) + (counters.outputRecoveries ? " One automatic recovery was already attempted; it will not repeat indefinitely." : ""); break;
       }
       if (!turn.toolCalls.length) {
         if (!content.trim()) throw new Error("The model returned no answer.");
-        if (pendingHandoffReply && approvedHandoff && isPendingHandoffReply(content, approvedHandoff)) {
+        if (guard.pendingReply && guard.approved && isPendingHandoffReply(content, guard.approved)) {
           // The runtime already obtained consent and switched models. A stale
           // transfer acknowledgement is not a completed task or a new approval.
           retractCandidate();
-          if (handoffRepairs < 1 && round + 1 < maxRounds && !summaryTimeReached()) {
-            handoffRepairs++; handoffRepair = true; identity();
-            log("info", "run.guard", { runId: options.runId, guard: "handoff-repair", bot: bot.id });
-            emit({ type: "stage", id: `handoff_continue_${stored.id}`, label: `Continuing with ${bot.name}`, icon: "list", state: "done",
+          if (guard.repairs < 1 && round + 1 < maxRounds && !summaryTimeReached()) {
+            guard.repairs++; guard.repair = true; identity();
+            log("info", "run.guard", { runId: options.runId, guard: "handoff-repair", bot: speaker.bot.id });
+            emit({ type: "stage", id: `handoff_continue_${stored.id}`, label: `Continuing with ${speaker.bot.name}`, icon: "list", state: "done",
               detail: "The transfer is already approved. Correcting the recipient's pending-transfer reply once." });
             continue;
           }
-          status = "needs_review";
-          finalReason = `The transfer to ${bot.name} was approved, but the recipient did not continue the task and repeated an outdated transfer acknowledgement. The task is unfinished; no further transfer approval is pending.`;
-          emit({ type: "error", message: finalReason });
+          verdict.status = "needs_review";
+          verdict.finalReason = `The transfer to ${speaker.bot.name} was approved, but the recipient did not continue the task and repeated an outdated transfer acknowledgement. The task is unfinished; no further transfer approval is pending.`;
+          emit({ type: "error", message: verdict.finalReason });
           break;
         }
         const task = getAgentState(conversationId);
@@ -332,8 +283,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           addMessage(conversationId, "assistant", "", { runId: options.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "verify_task", arguments: "{}" } }]) });
           let passed = false;
           try {
-            toolCount += 1;
-            const check = await executeTool("verify_task", {}, { conversationId, workspace: root, signal: options.signal, emit, runId: options.runId, bot, endpoint: endpoint.id, model });
+            ledger.toolCount += 1;
+            const check = await executeTool("verify_task", {}, { conversationId, workspace: root, signal: options.signal, emit, runId: options.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model });
             passed = Boolean((check.result as { passed: boolean }).passed) && verificationIsCurrent(conversationId, root);
             addMessage(conversationId, "tool", JSON.stringify(check.result), { toolCallId: id, name: "verify_task", detail: check.detail, runId: options.runId, state: passed ? "done" : "error" });
             observeProgress("verify_task", {}, check.result, passed ? "done" : "error", id);
@@ -344,7 +295,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           }
           if (!passed) {
             retractCandidate();
-            if (stagnating) { closingStatus = "needs_review"; finalReason = progress.reason(); }
+            if (verdict.stagnating) { verdict.closingStatus = "needs_review"; verdict.finalReason = progress.reason(); }
             continue;
           }
         }
@@ -357,8 +308,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
             const reviewState = review.status === "supported" || onlyPartialReview(review) ? "done" : "warning";
             addMessage(conversationId, "tool", JSON.stringify(review), { runId: options.runId, toolCallId: id, name: "review_answer", detail: review.detail, state: reviewState });
             emit({ type: "stage", id, label: "Reviewing the answer with Jev", detail: review.detail, icon: "chart", state: reviewState });
-            if (review.status === "concern" && semanticRepairs++ < 1) { retractCandidate(); continue; }
-            if (review.status !== "supported") { status = "needs_review"; finalReason = review.detail; }
+            if (review.status === "concern" && counters.semanticRepairs++ < 1) { retractCandidate(); continue; }
+            if (review.status !== "supported") { verdict.status = "needs_review"; verdict.finalReason = review.detail; }
           } catch (error) {
             addMessage(conversationId, "tool", JSON.stringify({ error: String(error), cancelled: true }), { runId: options.runId, toolCallId: id, name: "review_answer", detail: String(error), state: "stopped" });
             throw error;
@@ -368,14 +319,11 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       }
 
       const signature = JSON.stringify(turn.toolCalls.map(call => call.function));
-      repeated = signature === previousActions ? repeated + 1 : 1;
-      previousActions = signature;
-      // Repeated inspections need measured ranges/content rather than exact
-      // argument equality. Keep the earlier guard for repeated actions.
-      const inspections = new Set(["read_file", "search_files", "list_files", "view_image", "obs_recall", "history_recall", "session_search", "web_search", "fetch_page", "gmail_search", "gmail_read_thread", "gmail_read_messages", "drive_search", "drive_read_document", "calendar_list_calendars", "calendar_list_events"]);
-      const looping = repeated >= 3 && !turn.toolCalls.every(call => inspections.has(call.function.name));
+      repeat.repeated = signature === repeat.previousActions ? repeat.repeated + 1 : 1;
+      repeat.previousActions = signature;
+      const looping = repeat.repeated >= 3 && !turn.toolCalls.every(call => INSPECTION_TOOLS.has(call.function.name));
       for (const call of turn.toolCalls) {
-        const actingBot = botIdentity(bot);
+        const actingBot = botIdentity(speaker.bot);
         const name = call.function.name;
         const label = STAGE_LABELS[name] ?? `Running ${name}`;
         const icon = STAGE_ICONS[name] ?? "search";
@@ -386,58 +334,55 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         let state: "done" | "error" | "stopped" = "done";
         try {
           options.signal?.throwIfAborted();
-          if (stagnating) throw new Error(`${progress.reason()} No further action was started.`);
+          if (verdict.stagnating) throw new Error(`${progress.reason()} No further action was started.`);
           if (summaryTimeReached()) {
-            finalReason = summaryTimeReason;
-            throw new Error(`${summaryTimeReason} No action was started. Summarize the evidence already available and unfinished work.`);
+            verdict.finalReason = SUMMARY_TIME_REASON;
+            throw new Error(`${SUMMARY_TIME_REASON} No action was started. Summarize the evidence already available and unfinished work.`);
           }
           if (looping) throw new Error("Repeated identical tool requests without progress. This action was not repeated.");
           args = parseArguments(call.function.arguments);
-          toolCount += 1;
+          ledger.toolCount += 1;
           const toolSignal = name === "x_search" && options.remainingMs
             ? AbortSignal.any([...(options.signal ? [options.signal] : []), AbortSignal.timeout(Math.max(1, Math.floor(options.remainingMs() - summaryReserveMs)))])
             : options.signal;
-          const result = await executeTool(name, args, { conversationId, workspace: root, signal: toolSignal, emit, runId: options.runId, bot, endpoint: endpoint.id, model,
+          const result = await executeTool(name, args, { conversationId, workspace: root, signal: toolSignal, emit, runId: options.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model,
             handoff: async (id, reason) => {
-              if (isWorker() || !bot.handoffs) throw new Error("Automatic handoffs are disabled for this bot.");
+              if (isWorker() || !speaker.bot.handoffs) throw new Error("Automatic handoffs are disabled for this bot.");
               if (turn.toolCalls.length !== 1) throw new Error("Handoff must be the only tool call in a round. Other calls are still handled by the current bot.");
-              if (handoffs >= 4) throw new Error("Four handoffs have already been used. Complete the task with the current bot.");
+              if (speaker.handoffs >= 4) throw new Error("Four handoffs have already been used. Complete the task with the current bot.");
               const target = roster.find(item => item.id === id) && getBot(id);
-              if (!target || !bot.teammates.includes(id) || id === bot.id) throw new Error("This bot is not an allowed teammate. Check the team settings.");
-              if (!getBot(bot.id).teammates.includes(id)) throw new Error("This bot is no longer an allowed teammate. Check the team settings.");
-              assertGoogleConversationAccess(conversationId, bot.id);
+              if (!target || !speaker.bot.teammates.includes(id) || id === speaker.bot.id) throw new Error("This bot is not an allowed teammate. Check the team settings.");
+              if (!getBot(speaker.bot.id).teammates.includes(id)) throw new Error("This bot is no longer an allowed teammate. Check the team settings.");
+              assertGoogleConversationAccess(conversationId, speaker.bot.id);
               assertGoogleConversationAccess(conversationId, target.id);
-              const nextEndpoint = resolveEndpoint(target.endpoint || endpoint.id), nextModel = target.model || model;
+              const nextEndpoint = resolveEndpoint(target.endpoint || speaker.endpoint.id), nextModel = target.model || speaker.model;
               if (localModelChanging(nextEndpoint.baseUrl)) throw new Error("The teammate's model is still loading.");
               if (hasImageInput(prepared.messages)) {
                 const capabilities = await modelContext(nextEndpoint, nextModel, contextLimit(nextEndpoint), options.signal);
                 assertImageInputSupported(prepared.messages, { endpoint: nextEndpoint, model: nextModel, ...capabilities });
               }
-              const handoff = { from: botIdentity(bot), to: botIdentity(target), reason };
-              const approved = await approveBotHandoff(handoff, { conversationId, runId: options.runId, signal: options.signal, bot, endpoint: endpoint.id, model }, root);
+              const handoff = { from: botIdentity(speaker.bot), to: botIdentity(target), reason };
+              const approved = await approveBotHandoff(handoff, { conversationId, runId: options.runId, signal: options.signal, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model }, root);
               if (!approved) {
-                bot = { ...bot, handoffs: false }; identity();
+                speaker.bot = { ...speaker.bot, handoffs: false }; identity();
                 throw new Error("The user declined this transfer. Continue the task with the current bot. Do not offer or request another handoff in this run; bounded read-only teammate consultation remains available.");
               }
-              const currentProfile = getBot(bot.id), latestTarget = getBot(id);
+              const currentProfile = getBot(speaker.bot.id), latestTarget = getBot(id);
               if (!currentProfile.handoffs || !currentProfile.teammates.includes(id)) throw new Error("The team settings changed while awaiting confirmation; no transfer was made.");
               if (latestTarget.endpoint !== target.endpoint || latestTarget.model !== target.model || latestTarget.name !== target.name) throw new Error("The teammate changed while awaiting confirmation; confirm the updated teammate before transferring.");
-              assertGoogleConversationAccess(conversationId, bot.id);
+              assertGoogleConversationAccess(conversationId, speaker.bot.id);
               assertGoogleConversationAccess(conversationId, target.id);
               if (localModelChanging(nextEndpoint.baseUrl)) throw new Error("The teammate's model is still loading.");
               const nextCapacity = await modelContext(nextEndpoint, nextModel, contextLimit(nextEndpoint), options.signal);
               options.signal?.throwIfAborted();
               assertImageInputSupported(prepared.messages, { endpoint: nextEndpoint, model: nextModel, ...nextCapacity });
               assertGoogleConversationAccess(conversationId, target.id);
-              recordTaskHandoff(options.runId, { fromBotId: bot.id, toBotId: target.id, endpoint: nextEndpoint.id, model: nextModel });
+              recordTaskHandoff(options.runId, { fromBotId: speaker.bot.id, toBotId: target.id, endpoint: nextEndpoint.id, model: nextModel });
               setGoogleActiveBot(target.id);
-              bot = target; handoffs++; endpoint = nextEndpoint; model = nextModel; servedModel = model;
-              Object.assign(cfg, { endpoint, model, contextTokens: nextCapacity.limit, ollamaContext: undefined, supportsThinking: undefined, supportsImages: undefined, reasoningEffort: undefined, systemMessagesFirst: undefined }, nextCapacity,
-                { maxTokens: effectiveOutputTokens(settings.maxTokens, nextCapacity.limit, nextCapacity.maxOutputTokens) });
-              outputCeiling = cfg.maxTokens;
-              if (recoveringOutput) reduceOutputReasoning(cfg);
-              approvedHandoff = handoff; pendingHandoffReply = true; handoffRepair = false;
-              modelsUsed.add(`${endpoint.label}: ${model}`); identity();
+              speaker.bot = target; speaker.handoffs++; speaker.endpoint = nextEndpoint; speaker.model = nextModel; ledger.servedModel = nextModel;
+              adoptHandoffCapacity(cfg, budget, settings.maxTokens, { endpoint: speaker.endpoint, model: speaker.model, capacity: nextCapacity });
+              guard.approved = handoff; guard.pendingReply = true; guard.repair = false;
+              ledger.modelsUsed.add(`${speaker.endpoint.label}: ${speaker.model}`); identity();
               emit({ type: "handoff", messageId: stored.id, handoff });
               return handoff;
             } });
@@ -470,13 +415,13 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       }
       // Finish every recorded call with a result, including calls skipped after Stop.
       options.signal?.throwIfAborted();
-      if (looping || stagnating) {
-        closingStatus = "needs_review";
-        finalReason = stagnating ? progress.reason() : "Stopped a repeated tool-call loop with no progress. The task remains unfinished.";
-        log("warn", "run.guard", { runId: options.runId, guard: stagnating ? "stagnation" : "identical-calls", rounds, toolCalls: toolCount });
+      if (looping || verdict.stagnating) {
+        verdict.closingStatus = "needs_review";
+        verdict.finalReason = verdict.stagnating ? progress.reason() : "Stopped a repeated tool-call loop with no progress. The task remains unfinished.";
+        log("warn", "run.guard", { runId: options.runId, guard: verdict.stagnating ? "stagnation" : "identical-calls", rounds: ledger.rounds, toolCalls: ledger.toolCount });
       }
     }
-    return { status, reason: finalReason, stats: stats() };
+    return { status: verdict.status, reason: verdict.finalReason, stats: stats() };
   } finally {
     if (options.runId) endCodeProgress(options.runId, emit);
     emit({ type: "stats", stats: stats() });

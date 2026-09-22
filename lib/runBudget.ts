@@ -1,3 +1,9 @@
+import type { Endpoint, Message, TurnConfig } from "./provider";
+import type { ModelContext } from "./modelContext";
+import type { OutputBudget } from "./runLoopState";
+import { effectiveOutputTokens, reduceOutputReasoning, OUTPUT_RECOVERY_HINT } from "./outputBudget";
+import { WORKER_INSTRUCTION } from "./workerPolicy";
+
 /** Positive settings remain explicit limits. Auto is bounded by the shared
  * allowance, with one request left for an evidence-based closing answer. */
 export function attemptToolRounds(configured: number, remaining?: number, requested?: number): number {
@@ -8,4 +14,45 @@ export function attemptToolRounds(configured: number, remaining?: number, reques
 
 export function closingInstruction(reason: string, toolCalls: number): string {
   return `${reason} Tool execution is now disabled for this closing answer. ${toolCalls} tool attempts were recorded in this attempt; use their actual recorded results, not this count, as evidence. Summarize verified findings with available source links, precise coverage, remaining work and blockers. Distinguish snippets from full content, estimates from exact counts, and failed/skipped calls from successful results. Do not say that no tools were used merely because tools are disabled now. Clearly state why this attempt stopped; do not claim unfinished work is complete or invent missing findings.`;
+}
+
+// The reasons a run closes early, in one place, because receipts, tests and the
+// closing instruction all quote them verbatim.
+export const SUMMARY_TIME_REASON = "The run is reserving its remaining time for a closing summary.";
+export const SHARED_RESERVE_REASON = "The task is reserving its last shared model request for a closing answer; Continue does not reset the shared allowance.";
+export const attemptLimitReason = (maxRounds: number) => `Reached this attempt's limit of ${maxRounds} tool rounds. Continue uses the remaining shared task allowance; it does not reset that allowance.`;
+
+/**
+ * The three places a run lowers its output budget mid-flight. cfg is the one
+ * TurnConfig of the run and is mutated in place; the budget record keeps the
+ * ceiling that preparedConfig() restores before every request.
+ */
+/** The closing answer gets at most 2048 tokens, no auxiliary reduction and reduced reasoning. */
+export function prepareClosing(cfg: TurnConfig, budget: OutputBudget): void {
+  budget.outputCeiling = Math.min(budget.outputCeiling, 2048);
+  cfg.maxTokens = Math.min(cfg.maxTokens, budget.outputCeiling);
+  cfg.skipAuxiliaryReduction = true;
+  reduceOutputReasoning(cfg);
+}
+
+/** The provider reported a smaller context than assumed; its number is authoritative. */
+export function shrinkToReportedContext(cfg: TurnConfig, budget: OutputBudget, reported: number): void {
+  cfg.contextTokens = reported;
+  budget.outputCeiling = effectiveOutputTokens(budget.outputCeiling, reported);
+  if (cfg.ollamaContext) cfg.ollamaContext = reported;
+}
+
+/** After an approved handoff the recipient's endpoint, model and measured capacity replace the sender's; explicit resets first, then the capacity, then the ceiling. */
+export function adoptHandoffCapacity(cfg: TurnConfig, budget: OutputBudget, requestedMaxTokens: number, next: { endpoint: Endpoint; model: string; capacity: ModelContext }): void {
+  Object.assign(cfg, { endpoint: next.endpoint, model: next.model, contextTokens: next.capacity.limit, ollamaContext: undefined, supportsThinking: undefined, supportsImages: undefined, reasoningEffort: undefined, systemMessagesFirst: undefined }, next.capacity,
+    { maxTokens: effectiveOutputTokens(requestedMaxTokens, next.capacity.limit, next.capacity.maxOutputTokens) });
+  budget.outputCeiling = cfg.maxTokens;
+  if (budget.recoveringOutput) reduceOutputReasoning(cfg);
+}
+
+/** Per-request system messages after the prepared history, in this fixed order: worker policy, output recovery, closing instruction. */
+export function appendRuntimeSystemMessages(messages: Message[], flags: { worker: boolean; recoveringOutput: boolean; closing?: string }): void {
+  if (flags.worker) messages.push({ role: "system", content: WORKER_INSTRUCTION });
+  if (flags.recoveringOutput) messages.push({ role: "system", content: OUTPUT_RECOVERY_HINT });
+  if (flags.closing !== undefined) messages.push({ role: "system", content: flags.closing });
 }
