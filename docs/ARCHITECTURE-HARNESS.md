@@ -65,7 +65,7 @@ Hlavní soubory: `lib/llm.ts::runChat/runChatWithAccounts` (skelet smyčky: ří
 
 ## 4. Konkrétní rozpočty a automatické opravy
 
-Zdroj: `lib/harnessSettings.ts`, `lib/outputBudget.ts`, `lib/runBudget.ts`, `lib/llm.ts`, `lib/researchBudget.ts`.
+Zdroj: `lib/harnessSettings.ts`, `lib/outputBudget.ts`, `lib/runBudget.ts`, `lib/runLoopTurn.ts` (kontextový retry, output a stream recovery), `lib/runLoopHandoff.ts` (limit 4 předání), `lib/llm.ts`, `lib/researchBudget.ts`.
 
 | Oblast | Současné chování |
 |---|---|
@@ -106,7 +106,7 @@ Záruka je zachování zdrojové historie a rozpočtu, nikoli zachování všech
 
 ## 6. Handoff v jednom runu
 
-Zdroj: `lib/runLoopHandoff.ts::createHandoffCallback` (callback předaný nástroji; jediné místo, které přepisuje mluvčího, model a rozpočet), `lib/toolApprovals.ts::approveBotHandoff`, `lib/tools.ts` větev `handoff_to_bot`, `lib/handoffContext.ts`, `lib/handoffContinuation.ts`.
+Zdroj: `lib/runLoopHandoff.ts::createHandoffCallback` (callback předaný nástroji; jediné místo, které přepisuje mluvčího a nastavuje handoff guard; rozpočet příjemce přebírá `adoptHandoffCapacity` v `lib/runBudget.ts`), `lib/toolApprovals.ts::approveBotHandoff`, `lib/tools.ts` větev `handoff_to_bot`, `lib/handoffContext.ts`, `lib/handoffContinuation.ts`.
 
 - Předání musí být jediný tool call daného kola; musí být povoleno profilem odesílatele a směřovat k jeho povolenému teammate. Worker předávat nesmí.
 - Souhlas uživatele je vždy vyžádán v kódu, i v coding režimu Auto. Pending approval je jednorázový záznam v paměti procesu. Čas čekání neukrajuje výpočetní čas runu.

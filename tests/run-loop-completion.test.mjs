@@ -90,3 +90,30 @@ test("runResumeVerification records the saved checks as an archived verify_task 
   assert.match(events[3].detail, /^0\/\d+ checks passed/, "verifyTask owns the count; the wrapper only relays its detail.");
   assert.equal(verdict.stagnating, false);
 });
+
+test("a stale acknowledgement on the last round or after the time reserve is retracted and goes straight to needs_review, without a repair", async () => {
+  const stale = id => ({ id, name: id === "mia" ? "Mia" : "Spark", avatar: "M", color: "#000" });
+  for (const [label, extra, timeReached] of [["last round", { round: 7 }, false], ["time reserve", {}, true]]) {
+    const { deps, round, calls, events, guard, speaker, verdict, ctx } = setup();
+    speaker.bot = { ...speaker.bot, id: "mia", name: "Mia" }; ctx.summaryTimeReached = () => timeReached;
+    Object.assign(guard, { pendingReply: true, approved: { from: stale("spark"), to: stale("mia"), reason: "Design work" } });
+    assert.equal(await evaluateFinalAnswer(deps, round("Please approve the transfer to Mia.", extra)), "break", label);
+    assert.deepEqual([calls.retract, calls.identity, guard.repairs, guard.repair, verdict.status], [1, 0, 0, false, "needs_review"], label);
+    assert.deepEqual(events.map(event => event.type), ["error"], label); assert.equal(events[0].message, verdict.finalReason);
+  }
+});
+
+test("a failed verification while the run is stagnating closes the attempt as needs_review, and Stop during verify_task leaves a stopped row and rethrows", async () => {
+  const contract = ({ conversation, ctx }) => saveContract(conversation.id, { objective: "Write out.txt", scope: [], constraints: [], acceptance: [], decisions: [], risks: [], proposedBy: "agent", runId: ctx.runId,
+    checks: [{ kind: "file_exists", target: "out.txt", description: "The output file exists" }] });
+  const stagnant = setup(); contract(stagnant);
+  stagnant.verdict.stagnating = true;
+  assert.equal(await evaluateFinalAnswer(stagnant.deps, stagnant.round("Done.")), "continue");
+  assert.equal(stagnant.calls.retract, 1); assert.equal(stagnant.verdict.closingStatus, "needs_review"); assert.equal(stagnant.verdict.finalReason, stagnant.ctx.progress.reason());
+  assert.equal(stagnant.rows().at(-1).state, "error");
+  const halted = setup(); contract(halted);
+  const stopped = new AbortController(); stopped.abort(new DOMException("Stopped by the user.", "AbortError")); halted.ctx.signal = stopped.signal;
+  await assert.rejects(evaluateFinalAnswer(halted.deps, halted.round("Done.")), { name: "AbortError" });
+  assert.deepEqual(halted.rows().map(row => [row.role, row.name, row.state]), [["assistant", "", "done"], ["tool", "verify_task", "stopped"]]);
+  assert.equal(halted.calls.retract, 0, "An aborted verification rethrows before the answer is retracted."); assert.equal(halted.ledger.toolCount, 1);
+});

@@ -13,8 +13,12 @@ import type { HandoffGuard, OutputBudget, RunContext, RunLedger, Speaker } from 
 
 /**
  * The `handoff` callback a tool call receives. It is the only code that
- * reassigns the speaker, the served model, the output ceiling and the handoff
- * guard, so it lives on its own. The callback is created per tool call, at the
+ * reassigns the speaker (bot, endpoint, model) and the only code that arms the
+ * handoff guard (`approved`, `pendingReply`), so it lives on its own; the
+ * recipient's output ceiling is adopted through adoptHandoffCapacity in
+ * lib/runBudget.ts, the ledger's served model is also refreshed per round in
+ * lib/llm.ts and the guard's repair counter advances in lib/runLoopCompletion.ts.
+ * The callback is created per tool call, at the
  * dispatch site, because it must see the messages as they were actually sent
  * (a context retry rebinds them) and the size of the current tool batch.
  */

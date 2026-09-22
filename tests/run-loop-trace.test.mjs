@@ -10,7 +10,8 @@ import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 /**
  * Characterization of the agent loop, recorded from a real run before
  * runChatWithAccounts was decomposed: the ordered StreamEvent trace and the
- * ordered SQLite row shape for five scenarios. A change that reorders an emit
+ * ordered SQLite row shape for six scenarios (S5 was recorded from that same
+ * pre-decomposition commit, 0f353c0, after the fact). A change that reorders an emit
  * or a write, renames a stage id scheme, alters a state or a reason string
  * fails here even when every behavior-level test still passes. Message ids are
  * masked to "<msg>"; deltas and thinking chunks are reduced to their type.
@@ -131,4 +132,20 @@ test("S4: when the shared ledger reserves its last request, a failed transport r
   assert.equal(trace.requests.length, 2, "The reserved slot is never spent on another failing action request.");
   assert.ok(Array.isArray(trace.requests[0].tools)); assert.equal(trace.requests[1].tools, undefined); assert.equal(trace.requests[1].max_tokens, 2048);
   assert.equal(trace.assistantRows[0].content, ""); assert.match(trace.assistantRows[1].content, /allowance is spent/);
+});
+
+test("S5: an interrupted stream recovers once through a recover_stream pair whose rows keep the speaker snapshot", async () => {
+  const trace = await scenario((body, response, count) => {
+    if (count === 1) { response.writeHead(200, { "content-type": "text/event-stream" }); response.end(`data: ${JSON.stringify({ choices: [{ delta: { content: "Unfinished candidate" } }] })}\n\n`); return; }
+    reply(response, { content: "Recovered answer." });
+  });
+  assert.deepEqual(trace.events, ["plan", "context", "speaker:<msg>", "delta", "replace_reply:<msg>", "stage:stream_recovery_<msg>:active", "stage:stream_recovery_<msg>:done", "context", "speaker:<msg>", "delta", "stats"]);
+  assert.deepEqual(trace.shape, [USER, ["assistant", "", "rejected", false, false], CALLS, TOOL("recover_stream"), PROSE]);
+  assert.equal(trace.outcome.status, "completed"); assert.equal(trace.outcome.reason, ""); assert.equal(trace.outcome.stats.rounds, 2); assert.equal(trace.outcome.stats.toolCalls, 0);
+  assert.equal(trace.requests.length, 2);
+  assert.equal(trace.assistantRows[0].content, "Unfinished candidate", "The interrupted text stays on the rejected row; the view drops it through replace_reply.");
+  for (const row of trace.assistantRows) assert.match(row.bot_snapshot, /"id":"spark"/, "recover_stream rows keep the speaker snapshot, unlike recover_output in S2.");
+  const recovery = JSON.parse(trace.toolRows[0].content);
+  assert.equal(recovery.interrupted, true); assert.equal(recovery.incompleteCallsExecuted, false); assert.match(recovery.instruction, /^Continue the original task/);
+  assert.match(trace.toolRows[0].detail, /^The provider interrupted the response\. Its incomplete text and tool calls were discarded\./);
 });

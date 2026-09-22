@@ -22,11 +22,9 @@ export const SUMMARY_TIME_REASON = "The run is reserving its remaining time for 
 export const SHARED_RESERVE_REASON = "The task is reserving its last shared model request for a closing answer; Continue does not reset the shared allowance.";
 export const attemptLimitReason = (maxRounds: number) => `Reached this attempt's limit of ${maxRounds} tool rounds. Continue uses the remaining shared task allowance; it does not reset that allowance.`;
 
-/**
- * The three places a run lowers its output budget mid-flight. cfg is the one
- * TurnConfig of the run and is mutated in place; the budget record keeps the
- * ceiling that preparedConfig() restores before every request.
- */
+// The three places a run lowers its output budget mid-flight. cfg is the one
+// TurnConfig of the run and is mutated in place; the budget record keeps the
+// ceiling that preparedConfig() restores before every request.
 /** The closing answer gets at most 2048 tokens, no auxiliary reduction and reduced reasoning. */
 export function prepareClosing(cfg: TurnConfig, budget: OutputBudget): void {
   budget.outputCeiling = Math.min(budget.outputCeiling, 2048);

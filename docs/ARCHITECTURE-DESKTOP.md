@@ -136,7 +136,7 @@ as an executing job.** A stored interrupted task can be continued explicitly.
 | --- | --- |
 | Conversation, message, tool-result, run, bot snapshot, plan, contract, receipt | Server SQLite. `listRuns()` is chronological by `rowid` ascending. |
 | In-flight agent execution, cancellation and approval waits | Server process (`lib/runs.ts`, `lib/execution.ts`, approval manager). |
-| Per-conversation view: opened conversation, loading flag, turns, running/stopping/run ID, plan, contract, context, elapsed, preview target/notice/closed run, routing offer | One `useReducer(chatViewReducer, EMPTY_CHAT_VIEW)` in `app/page.tsx`; the pure reducer and the state type live in `lib/chatView.ts`, the turn mapping in `lib/chatTurns.ts`. |
+| Per-conversation view: opened conversation, loading flag, turns, running/stopping/run ID, plan, contract, context, elapsed, preview target/notice/closed run, routing check/offer | One `useReducer(chatViewReducer, EMPTY_CHAT_VIEW)` in `app/page.tsx`; the pure reducer and the state type live in `lib/chatView.ts`, the turn mapping in `lib/chatTurns.ts`. |
 | Selected conversation/bot id, sidebar list, composer drafts, app-wide notice (`uploadError`) | React state/refs in `app/page.tsx`; selected preferences also have DB/localStorage mechanisms. Composer drafts are keyed per chat/new-chat context. |
 | Streaming partial code | Bounded process-global `lib/codeProgress.ts` map; not a durable event log. |
 | Artifact contents | Files in the run-pinned workspace. Receipts record paths/hashes; they do not embed every file version. |

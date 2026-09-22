@@ -324,7 +324,7 @@ Nativní dependency a architektura balíčku musí souhlasit s cílem.
 
 | Oblast | Konkrétní změna | Hlavní zdroje |
 | --- | --- | --- |
-| Schválený handoff | Serverový předávací balíček, jasný recipient, omezená oprava stale acknowledgement. | `llm.ts`, `tools.ts`, `handoffContext.ts`, `handoffContinuation.ts` |
+| Schválený handoff | Serverový předávací balíček, jasný recipient, omezená oprava stale acknowledgement. | `runLoopHandoff.ts`, `runLoopCompletion.ts`, `tools.ts`, `handoffContext.ts`, `handoffContinuation.ts` |
 | Dlouhé kontexty | Skutečný serializovaný budget, archiv původních argumentů, neprůhledné reference a předzápisový guard. | `context.ts`, `historicalArguments.ts` |
 | X konzultanti | Povolený `x_search` v read-only policy při zachování sdíleného rozpočtu. | `workerPolicy.ts` |
 | Workspace/MCP | Jednosouborové hledání; invalidace ověření a freeze kontraktu po MCP akci. | `workspace.ts`, `tools.ts` |

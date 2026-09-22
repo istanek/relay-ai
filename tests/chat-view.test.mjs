@@ -20,7 +20,9 @@ test("detach returns the frozen initial state, so a new per-conversation field c
 });
 
 test("opening a conversation loads its snapshot; a running run keeps the indicator and elapsed time, a finished one clears them", () => {
-  const ticking = reduce(started(), { type: "tick", seconds: 4 });
+  // The prior state carries a context estimate and a tracked run, so the reset of contextInfo and the adoption of the snapshot's run are observable.
+  const ticking = stream(stream(reduce(started(), { type: "tick", seconds: 4 }), { type: "context", estimatedTokens: 10, limit: 100, omittedMessages: 0 }), { type: "run", run: run("r0", "running") });
+  assert.equal(ticking.runId, "r0"); assert.equal(ticking.contextInfo.estimatedTokens, 10);
   const openedRunning = chatViewReducer(ticking, { type: "opened", snapshot: snapshot([run("r1", "running")], { contract: { objective: "o", scope: [], constraints: [], acceptance: [], checks: [], decisions: [], risks: [], proposedBy: "agent", runId: "r1" } }), turns: [newTurn("turn-1", "Q", [])] });
   assert.equal(openedRunning.running, true); assert.equal(openedRunning.runId, "r1"); assert.equal(openedRunning.elapsed, 4); assert.equal(openedRunning.contract.objective, "o"); assert.equal(openedRunning.contextInfo, null);
   assert.equal(openedRunning.openedConversation, conversation); assert.equal(openedRunning.turns.length, 1); assert.deepEqual(openedRunning.plan, [{ step: "Read", status: "completed" }]);
@@ -31,7 +33,8 @@ test("opening a conversation loads its snapshot; a running run keeps the indicat
 });
 
 test("a fresh request clears plan and contract, Continue keeps them, and switching bots keeps the run alive", () => {
-  const withPlan = reduce(EMPTY_CHAT_VIEW, { type: "opened", snapshot: snapshot([run("r0")]), turns: [newTurn("old", "Old", [])] }, { type: "reviewOpened", target: { kind: "snippet", content: "x", language: "ts" } });
+  const withPlan = reduce(EMPTY_CHAT_VIEW, { type: "opened", snapshot: snapshot([run("r0", "running")]), turns: [newTurn("old", "Old", [])] }, { type: "reviewOpened", target: { kind: "snippet", content: "x", language: "ts" } });
+  assert.equal(withPlan.runId, "r0", "The prior state tracks a run, so runStarted's reset is observable.");
   const fresh = chatViewReducer(withPlan, { type: "runStarted", resume: false });
   assert.deepEqual([fresh.running, fresh.stopping, fresh.runId, fresh.plan, fresh.contract], [true, false, null, [], null]);
   const resumed = chatViewReducer({ ...withPlan, contract: { objective: "keep" } }, { type: "runStarted", resume: true });
@@ -82,6 +85,8 @@ test("run, plan, contract, context and handoff events update the view and the op
   assert.equal(elsewhere.openedConversation.bot_id, "mia", "A handoff in another chat does not rewrite this conversation.");
   state = stream(state, { type: "run", run: run("r1", "completed") });
   assert.equal(state.turns[0].done, true);
+  assert.equal(stream(state, { type: "run" }), state, "A run frame without its payload is dropped; the reducer runs inside render, so it must not throw.");
+  assert.equal(stream(state, { type: "handoff", messageId: "m1" }), state, "Same for a handoff frame without its payload.");
   assert.equal(stream(state, { type: "title", title: "New" }), state); assert.equal(stream(state, { type: "code_preview", preview: { id: "p", runId: "r1", root: "C:\\ws", path: "a.md", content: "", phase: "saved", operation: "write" } }), state);
 });
 
@@ -90,19 +95,21 @@ test("finishing, failing, recovering and polling a run clear or keep the indicat
   assert.equal(state.elapsed, 9);
   const failed = chatViewReducer(state, { type: "turnFailed", turnId: "turn-1", message: "Request failed with status 409." });
   assert.equal(failed.turns[0].error, "Request failed with status 409."); assert.equal(failed.turns[0].done, true); assert.equal(failed.running, true, "turnFailed alone does not clear the indicator.");
-  const finished = chatViewReducer(state, { type: "runFinished", turnId: "turn-1" });
+  const halting = chatViewReducer(state, { type: "stopping", stopping: true });
+  assert.equal(halting.stopping, true);
+  const finished = chatViewReducer(halting, { type: "runFinished", turnId: "turn-1" });
   assert.deepEqual([finished.running, finished.stopping, finished.elapsed, finished.turns[0].done], [false, false, 0, true]);
   assert.equal(chatViewReducer(finished, { type: "tick", seconds: 3 }), finished, "Ticks are ignored while not running.");
   const recoveredActive = chatViewReducer(state, { type: "recovered", snapshot: snapshot([run("r2", "running")]), turns: null });
   assert.equal(recoveredActive.running, true); assert.equal(recoveredActive.runId, "r2"); assert.equal(recoveredActive.turns, state.turns, "A rejected request keeps the rendered turns."); assert.equal(recoveredActive.elapsed, 9);
   const recoveredDone = chatViewReducer(state, { type: "recovered", snapshot: snapshot([run("r2")]), turns: [newTurn("turn-1", "Q", [])] });
   assert.equal(recoveredDone.running, false); assert.equal(recoveredDone.runId, null); assert.equal(recoveredDone.elapsed, 0); assert.equal(recoveredDone.turns.length, 1);
-  const tracked = { ...state, runId: "r3" };
-  const polledActive = chatViewReducer(tracked, { type: "polled", snapshot: snapshot([run("r3", "running")]), turns: [] });
-  assert.equal(polledActive.runId, "r3"); assert.equal(polledActive.running, true); assert.equal(polledActive.openedConversation, conversation);
+  const tracked = reduce({ ...state, runId: "r3" }, { type: "stopping", stopping: true });
+  const polledActive = chatViewReducer(tracked, { type: "polled", snapshot: snapshot([run("r4", "running")]), turns: [] });
+  assert.deepEqual([polledActive.runId, polledActive.running, polledActive.stopping, polledActive.elapsed], ["r3", true, true, 9], "While a run is active the poll keeps the tracked run id, the pending stop and the clock instead of adopting the snapshot's run.");
+  assert.equal(polledActive.openedConversation, conversation);
   const polledDone = chatViewReducer(tracked, { type: "polled", snapshot: snapshot([run("r3")], { plan: undefined }), turns: [] });
   assert.deepEqual([polledDone.running, polledDone.stopping, polledDone.runId, polledDone.elapsed, polledDone.plan], [false, false, null, 0, []]);
-  assert.equal(chatViewReducer(state, { type: "stopping", stopping: true }).stopping, true);
 });
 
 test("automatic previews respect the closed run and identical targets, while an explicit open resets both", () => {
@@ -127,13 +134,22 @@ test("automatic previews respect the closed run and identical targets, while an 
   assert.equal(offered.routingChecking, false); assert.equal(offered.routingOffer.bot.id, "mia"); assert.equal(chatViewReducer(offered, { type: "routingCleared" }).routingOffer, null);
 });
 
-test("the reducer is pure: inputs are never mutated and every action survives structuredClone", () => {
+test("the reducer is pure: inputs are never mutated and one action of every type survives structuredClone and replays identically", () => {
+  const file = { kind: "file", path: "notes.md", root: "C:\\ws", runId: "r1", sha256: "a" }, offer = { bot: mia, reason: "r", question: "q", attachments: [] };
   const events = [{ type: "speaker", messageId: "m1", bot: spark }, { type: "delta", text: "Hi" }, { type: "stage", id: "s", label: "L", icon: "docs", state: "active" }, { type: "run", run: run("r1", "running") }, { type: "done" }];
-  const actions = [{ type: "runStarted", resume: false }, { type: "turnAdded", id: "turn-1", question: "Q", attachments: [] }, ...events.map(event => ({ type: "streamEvent", turnId: "turn-1", conversationId: "c1", fallbackBotId: "spark", event })), { type: "runFinished", turnId: "turn-1" }];
+  const actions = [{ type: "loading", loading: true }, { type: "conversationCreated", conversation }, { type: "opened", snapshot: snapshot([run("r0")]), turns: [newTurn("old", "Old", [])] },
+    { type: "routingStarted" }, { type: "routingFinished", offer }, { type: "routingCleared" }, { type: "runStarted", resume: false }, { type: "turnAdded", id: "turn-1", question: "Q", attachments: [] },
+    ...events.map(event => ({ type: "streamEvent", turnId: "turn-1", conversationId: "c1", fallbackBotId: "spark", event })),
+    { type: "tick", seconds: 2 }, { type: "stopping", stopping: true }, { type: "previewShown", target: file }, { type: "previewClosed" }, { type: "reviewOpened", target: file }, { type: "notice", notice: "Save first" },
+    { type: "turnFailed", turnId: "turn-1", message: "boom" }, { type: "runFinished", turnId: "turn-1" }, { type: "recovered", snapshot: snapshot([run("r2", "running")]), turns: null },
+    { type: "polled", snapshot: snapshot([run("r2")]), turns: [] }, { type: "botSwitched" }, { type: "detach" }];
+  assert.equal(new Set(actions.map(action => action.type)).size, 21, "One action for each member of ChatViewAction; extend this list with the union.");
   const frozen = actions.map(action => structuredClone(action));
   const before = JSON.stringify(frozen);
-  const once = reduce(EMPTY_CHAT_VIEW, ...frozen), twice = reduce(EMPTY_CHAT_VIEW, ...frozen);
+  const busy = frozen.slice(0, -1);
+  const once = reduce(EMPTY_CHAT_VIEW, ...busy), twice = reduce(EMPTY_CHAT_VIEW, ...busy);
   assert.equal(JSON.stringify(frozen), before, "Actions are not mutated.");
   assert.deepEqual(once, twice, "Replaying the same actions yields the same state.");
+  assert.notEqual(once, EMPTY_CHAT_VIEW); assert.equal(chatViewReducer(once, frozen.at(-1)), EMPTY_CHAT_VIEW, "detach ends the sequence at the frozen initial state.");
   assert.deepEqual(EMPTY_CHAT_VIEW.turns, [], "The initial state is untouched.");
 });

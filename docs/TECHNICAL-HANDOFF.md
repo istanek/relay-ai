@@ -88,8 +88,11 @@ in the published installers.
 New regressions: `tests/command-safety.test.mjs`, `tests/approvals-auto-mode.test.mjs`,
 `tests/log.test.mjs`, `tests/tool-validation.test.mjs`, `tests/chat-turns.test.mjs`,
 `tests/run-loop-trace.test.mjs` (the ordered event and row trace of the agent
-loop for five scenarios, recorded before any decomposition), plus provider tests
-for the proactive projection. `lib/chatTurns.ts` now holds the React-free
+loop for six scenarios, recorded from the pre-decomposition commit),
+`tests/run-loop-state.test.mjs`, `tests/run-loop-dispatch.test.mjs`,
+`tests/run-loop-completion.test.mjs` (unit tests of the extracted loop modules
+against in-memory SQLite), `tests/chat-view.test.mjs` (the view reducer), plus
+provider tests for the proactive projection. `lib/chatTurns.ts` now holds the React-free
 turn mapping that `app/page.tsx` used to define inline (`toTurns`,
 `artifactFromRun`, `previewTarget`, `snapshotPreview`, `newTurn`), and
 `ReviewTarget` lives in `lib/types.ts` so `lib/` never imports from `app/`.
@@ -108,8 +111,8 @@ suite and TypeScript passed after each step. **The view decomposition is complet
 pure turn mapping and `lib/chatView.ts` the reducer for the per-conversation
 view state (fifteen fields that `detach` resets as one frozen constant, an
 exhaustive `StreamEvent` switch, same-reference returns where the preview panel
-depends on them). `app/page.tsx` shrank from 1411 to 1194 lines, from 47 to 33
-`useState` calls, and no longer holds a per-conversation setter; race guards
+depends on them). `app/page.tsx` shrank from 1411 to 1190 lines across both steps
+(1292 after the turn mapping left), from 46 to 32 `useState` calls, and no longer holds a per-conversation setter; race guards
 remain refs at the call sites. Verified with `tests/chat-view.test.mjs`,
 `tests/chat-turns.test.mjs` and the Electron scripts `ui-conversation-reset`,
 `ui-delegated-routing`, `ui-desktop-feedback` and `ui-handoff-views` against the
@@ -563,8 +566,8 @@ packages must be built and tested on a Mac.
 | Area | Starting points |
 | --- | --- |
 | Desktop, profile, session and launch | `electron/main.js`, `electron/http-session.js`, `scripts/start-local-fix.mjs`, `Start-Local-Fix.cmd` |
-| Chat activity, settings and receipts | `app/page.tsx`, `app/RunReceiptView.tsx`, `app/TaskOversight.tsx`, `app/StageAttachments.tsx` |
-| Runs, context and providers | `lib/llm.ts`, `lib/runs.ts`, `lib/context.ts`, `lib/outputBudget.ts`, `lib/modelContext.ts`, `lib/provider.ts`, `lib/toolTypes.ts`, `lib/llamaToolSchema.ts` |
+| Chat activity, settings and receipts | `app/page.tsx`, `lib/chatView.ts` (per-conversation view reducer), `lib/chatTurns.ts` (turn mapping), `app/RunReceiptView.tsx`, `app/TaskOversight.tsx`, `app/StageAttachments.tsx` |
+| Runs, context and providers | `lib/llm.ts` (loop skeleton), `lib/runLoopState.ts`, `lib/runLoopTurn.ts`, `lib/runLoopDispatch.ts`, `lib/runLoopHandoff.ts`, `lib/runLoopCompletion.ts`, `lib/runs.ts`, `lib/context.ts`, `lib/outputBudget.ts`, `lib/modelContext.ts`, `lib/provider.ts`, `lib/toolTypes.ts`, `lib/llamaToolSchema.ts` |
 | Persistent tasks and recovery | `lib/taskSchema.ts`, `lib/taskCoordinator.ts`, `lib/taskUsageContext.ts`, `lib/runBudget.ts`, `lib/runProgress.ts`, `lib/runRecovery.ts` |
 | Handoffs and specialists | `lib/handoffContext.ts`, `lib/handoffReference.ts`, `lib/handoffContinuation.ts`, `lib/botRouting.ts`, `lib/delegation.ts` |
 | Checks, approvals and uncertain actions | `lib/artifactVerification.ts`, `lib/verification.ts`, `lib/toolApprovals.ts`, `lib/commandSafety.ts`, `lib/toolOperations.ts`, `lib/execution.ts` |

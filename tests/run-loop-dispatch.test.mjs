@@ -1,7 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { writeFileSync } from "node:fs";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { closeDb, createConversation, finishRun, getAgentState, listMessages } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
@@ -63,9 +62,11 @@ test("refused calls are recorded with one error row and never rethrow: bad JSON,
   const halted = setup({ signal: stopped.signal });
   await dispatchToolCall(call("update_plan", { steps: [] }, "stop"), halted.deps());
   assert.equal(halted.rows().at(-1).state, "stopped"); assert.equal(JSON.parse(halted.rows().at(-1).content).cancelled, true);
-  assert.equal(ledger.toolCount, 0, "Refused calls are not counted as tool calls.");
-  assert.equal(events.filter(event => event.type === "stage" && event.state === "error").length, 3);
-  assert.equal(ctx.signal, undefined);
+  assert.equal(ledger.toolCount, 0, "Refused calls are not counted as tool calls."); assert.equal(timed.ledger.toolCount, 0); assert.equal(halted.ledger.toolCount, 0);
+  assert.equal(events.filter(event => event.type === "stage" && event.state === "error").length, 3, "Bad JSON, the repeated batch and stagnation each end in an error stage on the first fixture.");
+  assert.deepEqual(timed.events.map(event => `${event.type}:${event.state}`), ["stage:active", "stage:error"]); assert.equal(timed.rows().length, 1);
+  assert.deepEqual(halted.events.map(event => `${event.type}:${event.state}`), ["stage:active", "stage:stopped"]); assert.equal(halted.rows().length, 1);
+  assert.equal(ctx.signal, undefined, "The first fixture ran without a Stop signal; only the last refusal was a cancellation.");
 });
 
 test("isRepeatedActionLoop trips on the third identical batch of actions but never on identical inspections", () => {
@@ -98,13 +99,15 @@ test("observeProgress warns once after four reads without new evidence and marks
   assert.equal(verdict.stagnating, true);
   const warnings = events.filter(event => event.type === "stage" && event.state === "warning");
   assert.equal(warnings.length, 1); assert.equal(warnings[0].id, "progress_read-4"); assert.match(warnings[0].label, /Changing approach/);
-  // Stagnation is sticky for the run: new evidence afterwards does not clear it.
-  writeFileSync(join(ctx.root, "other.md"), "x");
-  observeProgress(ctx, verdict, "read_file", { path: "other.md" }, { path: "other.md", sha256: "def", content: "x", startLine: 1 }, "done", "new");
+  // Stagnation is sticky for the run: new evidence afterwards does not clear it. observeProgress only sees the result object; no file is read.
+  const fresh = { path: "other.md", sha256: "def", content: "x", startLine: 1 };
+  observeProgress(ctx, verdict, "read_file", { path: "other.md" }, fresh, "done", "new");
   assert.equal(verdict.stagnating, true);
+  // Seven reads of one file stop one short of the threshold (the eight reads above did stop). Fresh evidence then resets the count, so the eighth stale read passes; without the reset it would stop.
   const rested = setup();
-  for (let index = 0; index < 4; index += 1) observeProgress(rested.ctx, rested.verdict, "read_file", { path: "notes.md" }, result, "done", `again-${index}`);
-  observeProgress(rested.ctx, rested.verdict, "read_file", { path: "other.md" }, { path: "other.md", sha256: "def", content: "x", startLine: 1 }, "done", "fresh");
-  for (let index = 0; index < 3; index += 1) observeProgress(rested.ctx, rested.verdict, "read_file", { path: "notes.md" }, result, "done", `later-${index}`);
+  for (let index = 0; index < 7; index += 1) observeProgress(rested.ctx, rested.verdict, "read_file", { path: "notes.md" }, result, "done", `again-${index}`);
+  assert.equal(rested.verdict.stagnating, false);
+  observeProgress(rested.ctx, rested.verdict, "read_file", { path: "other.md" }, fresh, "done", "fresh");
+  observeProgress(rested.ctx, rested.verdict, "read_file", { path: "notes.md" }, result, "done", "later");
   assert.equal(rested.verdict.stagnating, false, "Fresh evidence before the stop threshold resets the stall count.");
 });

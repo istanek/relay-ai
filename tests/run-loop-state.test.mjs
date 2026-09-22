@@ -83,6 +83,9 @@ test("canRecoverStream and canRecoverOutput are once-only and respect every gate
   timeChecks = roundChecks = 0;
   assert.equal(canRecoverStream(new Error("other"), gate()), false); assert.equal(timeChecks, 0, "Cheap conjuncts fail first; the live reads are not touched.");
   for (const overrides of [{ aborted: true }, { final: true }, { streamRecoveries: 1 }, { round: 7 }, { summaryTimeReached: () => true }, { roundsRemaining: () => 1 }]) assert.equal(canRecoverStream(interrupted, gate(overrides)), false, JSON.stringify(Object.keys(overrides)));
+  timeChecks = roundChecks = 0;
+  assert.equal(canRecoverStream(interrupted, gate({ summaryTimeReached: () => { timeChecks++; return true; } })), false);
+  assert.equal(timeChecks, 1); assert.equal(roundChecks, 0, "The shared-rounds SQLite read is skipped once the time reserve is reached.");
   assert.equal(canRecoverOutput({ cutOffTool: false, content: "", reasoning: "thinking", outputRecoveries: 0, round: 0, maxRounds: 8 }), true);
   for (const overrides of [{ cutOffTool: true }, { content: "text" }, { reasoning: "  " }, { outputRecoveries: 1 }, { round: 7 }]) {
     assert.equal(canRecoverOutput({ cutOffTool: false, content: "", reasoning: "thinking", outputRecoveries: 0, round: 0, maxRounds: 8, ...overrides }), false, JSON.stringify(Object.keys(overrides)));

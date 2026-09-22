@@ -32,16 +32,6 @@ export { parseArguments } from "./runLoopDispatch";
 export { readConfig, resolveEndpoint, backendQuirks } from "./provider";
 export type { Endpoint, EndpointType, LlmConfig } from "./provider";
 
-/**
- * The agent loop. One provider request per round; tool calls are executed in
- * order and every recorded call gets a result row; a closing answer without
- * tools ends the attempt when a budget runs out. The loop keeps the control
- * flow (every continue/break/throw) and the streaming callbacks; the state
- * lives in the records of lib/runLoopState.ts and the self-contained effects in
- * lib/runLoopTurn.ts (recoveries), lib/runLoopHandoff.ts (the approved
- * handoff), lib/runLoopDispatch.ts (one tool call) and
- * lib/runLoopCompletion.ts (the gates before a final answer counts).
- */
 export async function summariseTitle(question: string, answer: string, options: { endpoint?: string; model?: string; signal?: AbortSignal } = {}): Promise<string> {
   const model = options.model || readConfig().defaultModel;
   if (!model) return "";
@@ -59,6 +49,16 @@ export async function runChat(conversationId: string, emit: Emit, options: ChatO
   return options.runId ? withTaskUsageContext(options.runId, work, true) : work();
 }
 
+/**
+ * The agent loop. One provider request per round; tool calls are executed in
+ * order and every recorded call gets a result row; a closing answer without
+ * tools ends the attempt when a budget runs out. The loop keeps the control
+ * flow (every continue/break/throw) and the streaming callbacks; the state
+ * lives in the records of lib/runLoopState.ts and the self-contained effects in
+ * lib/runLoopTurn.ts (recoveries), lib/runLoopHandoff.ts (the approved
+ * handoff), lib/runLoopDispatch.ts (one tool call) and
+ * lib/runLoopCompletion.ts (the gates before a final answer counts).
+ */
 async function runChatWithAccounts(conversationId: string, emit: Emit, options: ChatOptions): Promise<RunOutcome> {
   const settings = readConfig();
   const maxRounds = attemptToolRounds(settings.maxRounds, taskContext(options.runId)?.roundsRemaining, options.maxRounds);
