@@ -53,7 +53,7 @@ test("known text-only configuration blocks image requests before network but sti
   const { server, cfg } = await provider((_body, response) => reply(response, { content: "Text works." }));
   cfg.supportsImages = false;
   for (const options of [cfg, { ...cfg, ollamaContext: 32768 }, { ...cfg, endpoint: { ...cfg.endpoint, type: "anthropic" } }]) {
-    await assert.rejects(streamTurn(picture, options, callbacks), error => error instanceof ImageInputUnsupportedError && /mmproj/.test(error.message));
+    await assert.rejects(streamTurn(picture, options, callbacks), error => error instanceof ImageInputUnsupportedError && /Prepare image support/.test(error.message));
   }
   assert.equal(server.requests.length, 0, "No image or tool call reached any provider protocol.");
   assert.equal(picture[0].content[1].type, "image_url", "The source attachment is retained.");

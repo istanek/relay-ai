@@ -9,7 +9,7 @@ export function hasImageInput(messages: Message[]): boolean {
 
 export class ImageInputUnsupportedError extends Error {
   constructor(cfg: ImageInputConfig) {
-    super(`The model ${JSON.stringify(cfg.model)} on ${cfg.endpoint.label} cannot receive images in its current server configuration. Choose an image-capable model, or load the matching mmproj projector if this llama.cpp model supports vision. The images were not removed or sent to another model.`);
+    super(`The model ${JSON.stringify(cfg.model)} on ${cfg.endpoint.label} cannot receive images in its current server configuration. For models downloaded in this app, open Settings > Local models, choose Prepare image support, then Reload. This downloads a matching image component when available. Otherwise choose an image-capable model or configure its server for images. The images were not removed or sent to another model.`);
     this.name = "ImageInputUnsupportedError";
   }
 }
