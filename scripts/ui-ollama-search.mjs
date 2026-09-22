@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
@@ -37,13 +38,14 @@ try {
     SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path,
     SPARK_TEST_OLLAMA_SEARCH_URL: new URL("/mock-search", provider.url).href, SEARCH_PROVIDER: "duckduckgo", OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false",
     LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_LABEL: "Test provider", LLM_TEST_TYPE: "openai", LLM_MODEL: "test-model", LLM_CONTEXT_TOKENS: "32768", LLM_MAX_TOKENS: "1024" });
+  Object.assign(env, standaloneSession(base).env);
   server = spawn(process.execPath, ["--import", pathToFileURL(join(root, "tests/fixtures/ollama-search-fetch.mjs")).href,
     join(root, process.env.SPARK_BUILD_DIR || ".next", "standalone/server.js")], { cwd: temp.path, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   server.stdout.on("data", bytes => log += bytes); server.stderr.on("data", bytes => log += bytes);
   let ready = false;
   for (let attempt = 0; attempt < 150; attempt++) {
     if (server.exitCode !== null) throw new Error(log);
-    try { if ((await fetch(base)).ok) { ready = true; break; } } catch { /* Startup. */ }
+    try { if ((await sessionFetch(env, base)).ok) { ready = true; break; } } catch { /* Startup. */ }
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   assert.ok(ready, "Isolated UI server must start.");
@@ -57,7 +59,7 @@ try {
     await settings().getByRole("button", { name: "Jev, X & search", exact: true }).click();
     await settings().getByLabel("Search provider", { exact: true }).waitFor();
   }
-  const saved = async () => (await (await fetch(base + "/api/agent-settings")).json());
+  const saved = async () => (await (await sessionFetch(env, base + "/api/agent-settings")).json());
   await openSettings();
   await settings().getByLabel("Search provider", { exact: true }).selectOption("ollama");
   const keyInput = () => settings().getByLabel("Ollama search API key", { exact: true });

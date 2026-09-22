@@ -6,7 +6,7 @@ import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
-import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
+import { SESSION_HEADER, sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
@@ -182,7 +182,7 @@ try {
   const waiting = new Promise(resolve => { release = resolve; });
   const requested = new Promise(resolve => { entered = resolve; });
   await page.route("**/api/workspace?file=*", async route => {
-    const response = await route.fetch();
+    const response = await route.fetch({ headers: { ...route.request().headers(), [SESSION_HEADER]: env.SPARK_HTTP_TOKEN } });
     entered(); await waiting; await route.fulfill({ response }).catch(() => {});
   });
   await page.getByRole("button", { name: "Review greet.ts", exact: true }).click();

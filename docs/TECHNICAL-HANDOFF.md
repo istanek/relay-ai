@@ -60,13 +60,24 @@ in the published installers.
 - **UI regression scripts.** Every mock-fixture Electron script that spawns the
   standalone server had been red since the HTTP perimeter landed: production
   fails closed without the desktop session. `scripts/ui-standalone-session.mjs`
-  supplies the token; the eight scripts named by the view plan were converted.
-  On this machine `ui-conversation-reset`, `ui-delegated-routing`,
-  `ui-desktop-feedback` and the two `electron/main.js` scripts pass;
-  `ui-smoke`, `ui-code-review`, `ui-artifacts` and `ui-session` reach the UI and
-  fail on assertions that no longer match today's behavior (drift, not this
-  branch); `ui-run-activity` refuses to run beside a developer `.env.local`.
-  The remaining twelve standalone scripts still need the same bootstrap.
+  supplies the token and every standalone spawner now imports it
+  (`ui-settings-transfer` carries its own equivalent bootstrap). A Playwright
+  `route.fetch()` re-issues the request from Node, outside the shell's header
+  injection, so `ui-design`, `ui-smoke` and `ui-code-review` add the header to
+  that call explicitly. On this machine `ui-bot-transfer`, `ui-bots-cron`,
+  `ui-conversation-reset`, `ui-copy-search`, `ui-delegated-routing`,
+  `ui-desktop-feedback`, `ui-google-accounts`, `ui-local-model-connection`,
+  `ui-mcp-setup`, `ui-model-fit`, `ui-ollama-search` and the two
+  `electron/main.js` scripts pass. The rest reach the UI and fail on
+  assertions that predate later features (drift, not this branch):
+  `ui-autonomy` expects the task editor to be open before "New task" is
+  clicked, `ui-design` expects a warning notice for an uncertain review that
+  `runNotice` no longer shows, `ui-model-picker` expects the keyboard to
+  select a searched cloud model, `ui-output-budget` now answers the specialist
+  suggestion and verifies the "Response limit reached" notice but then finds two
+  advanced sections in Agent settings, and `ui-smoke`, `ui-code-review`,
+  `ui-artifacts`, `ui-session` fail as before; `ui-run-activity` refuses to
+  run beside a developer `.env.local`.
 - **CI.** `.gitlab-ci.yml` gains a `verify` job (tests + typecheck) on every
   branch push and merge request; packaging jobs stay manual.
 - Section 7 of `ARCHITECTURE-DESKTOP.md` still lists the missing HTTP

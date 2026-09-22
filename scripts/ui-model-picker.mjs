@@ -6,6 +6,7 @@ import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
+import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
 const longModel = "hf.co/Unrestricted/Gemma4-26B-A4B-Uncensored-HauhauCS-Balanced:Q4_K_M";
@@ -21,13 +22,14 @@ try {
     LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_LABEL: "Ollama · 192.168.1.94", LLM_TEST_TYPE: "openai", LLM_MODEL: longModel,
     OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", X_SEARCH_ENDPOINT: "" };
   for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD/.test(key)) delete env[key];
+  Object.assign(env, standaloneSession(`http://127.0.0.1:${port}`).env);
   let log = "";
   server = spawn(process.execPath, [join(root, process.env.SPARK_BUILD_DIR || ".next", "standalone/server.js")], { cwd: root, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   server.stdout.on("data", chunk => log += chunk); server.stderr.on("data", chunk => log += chunk);
   const url = `http://127.0.0.1:${port}`;
   for (let count = 0; count < 100; count++) {
     if (server.exitCode !== null) throw new Error(log);
-    try { if ((await fetch(url)).ok) break; } catch { /* startup */ }
+    try { if ((await sessionFetch(env, url)).ok) break; } catch { /* startup */ }
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   const electronEnv = { ...env, SPARK_UI_URL: url, SPARK_UI_PROFILE: join(temp.path, "profile") }; delete electronEnv.ELECTRON_RUN_AS_NODE;

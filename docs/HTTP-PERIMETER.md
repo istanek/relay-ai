@@ -53,7 +53,11 @@ request, including the initial page. Never place it in query parameters, source,
 logs or committed config. An unset/invalid production session fails closed with
 503. A normal browser cannot open that production server without an authorized
 header-capable client; use the desktop launcher or `next dev` for an interactive
-window. Existing standalone test launchers must adopt this explicit bootstrap.
+window. Standalone test launchers adopt this bootstrap through
+`scripts/ui-standalone-session.mjs` (`standaloneSession` for the environment,
+`sessionFetch` for the fixture's own Node requests). A Playwright `route.fetch()`
+re-issues the request from Node rather than through the window, so a route
+handler that fetches must add the header itself.
 
 For actual-main UI fixtures, use `page.evaluate(() => fetch(...))`: the native
 session automatically authenticates it. A bare Node fetch from the fixture is

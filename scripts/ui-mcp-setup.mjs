@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
@@ -35,11 +36,11 @@ async function shot(name) {
   mkdirSync(output, { recursive: true }); writeFileSync(join(output, name), Buffer.from(png, "base64"));
 }
 try {
-  const probe = createServer(); await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve)); const port = probe.address().port; await new Promise(resolve => probe.close(resolve)); url = `http://127.0.0.1:${port}`;
+  const probe = createServer(); await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve)); const port = probe.address().port; await new Promise(resolve => probe.close(resolve)); url = `http://127.0.0.1:${port}`; Object.assign(env, standaloneSession(url).env);
   let log = "";
   server = spawn(process.execPath, [join(root, process.env.SPARK_BUILD_DIR || ".next", "standalone/server.js")], { cwd: root, env: { ...env, PORT: String(port) }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   server.stdout.on("data", data => log += data); server.stderr.on("data", data => log += data);
-  for (let i = 0; i < 100; i++) { if (server.exitCode !== null) throw new Error(log); try { if ((await fetch(url)).ok) break; } catch {} await new Promise(resolve => setTimeout(resolve, 100)); }
+  for (let i = 0; i < 100; i++) { if (server.exitCode !== null) throw new Error(log); try { if ((await sessionFetch(env, url)).ok) break; } catch {} await new Promise(resolve => setTimeout(resolve, 100)); }
   const electronEnv = { ...env, SPARK_UI_URL: url, SPARK_UI_PROFILE: join(temp.path, "profile") }; delete electronEnv.ELECTRON_RUN_AS_NODE;
   app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")], env: electronEnv });
   page = await app.firstWindow(); page.on("pageerror", error => errors.push(error.message)); await page.waitForFunction(() => document.querySelector('[aria-label="Model"]')?.textContent?.includes("test-model"));
@@ -48,7 +49,7 @@ try {
   await settings.getByLabel("Coding approvals").selectOption("ask"); await settings.getByRole("button", { name: "Save settings", exact: true }).click(); await settings.waitFor({ state: "hidden" });
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Install the MCP server documented at " + provider.url + "/docs"); await page.getByRole("button", { name: "Send message" }).click();
   const approval = page.getByRole("region", { name: "Approval required" }); await approval.getByText("connected-fixture", { exact: true }).first().waitFor();
-  assert.equal((await (await fetch(url + "/api/integrations")).json()).servers.length, 0); await shot("install-approval.png");
+  assert.equal((await (await sessionFetch(env, url + "/api/integrations")).json()).servers.length, 0); await shot("install-approval.png");
   await approval.getByRole("button", { name: "Approve once" }).click(); await page.getByText("Server connected and echo tool discovered.", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Send message" }).waitFor();
   await page.getByRole("button", { name: "Settings", exact: true }).click(); await settings.getByRole("button", { name: "Accounts and MCP", exact: true }).click();
@@ -63,7 +64,7 @@ try {
   const secretInput = settings.getByLabel("MCP SERVICE_API_KEY", { exact: true }); assert.equal(await secretInput.getAttribute("type"), "password"); assert.equal(await secretInput.inputValue(), "");
   await shot("required-credentials.png"); await secretInput.fill("isolated-fixture-key"); await settings.getByRole("button", { name: "Save server", exact: true }).click();
   await credential.getByRole("button", { name: "Connect / refresh tools", exact: true }).click(); await settings.getByText("Connected: echo", { exact: true }).waitFor();
-  assert.ok(!JSON.stringify(await (await fetch(url + "/api/integrations")).json()).includes("isolated-fixture-key"));
+  assert.ok(!JSON.stringify(await (await sessionFetch(env, url + "/api/integrations")).json()).includes("isolated-fixture-key"));
   await credential.getByRole("button", { name: "Edit", exact: true }).click(); assert.equal(await secretInput.inputValue(), ""); await settings.getByRole("button", { name: "Cancel", exact: true }).click();
   await credential.getByRole("button", { name: "Remove", exact: true }).click(); await connected.getByRole("button", { name: "Remove", exact: true }).click();
   await settings.getByRole("button", { name: "Skills", exact: true }).click(); await settings.getByRole("button", { name: "Add a skill", exact: true }).click(); await settings.getByRole("button", { name: "Paste SKILL.md", exact: true }).click();
@@ -73,7 +74,7 @@ try {
   assert.equal(await toggle.getAttribute("aria-expanded"), "false"); assert.equal(await skill.getByText("PDF command examples.", { exact: true }).count(), 0);
   assert.equal(await skill.getByLabel("Enable pdf-examples", { exact: true }).isEnabled(), true); await skill.getByLabel("Enable pdf-examples", { exact: true }).check();
   await toggle.click(); await skill.getByText("PDF command examples.", { exact: true }).waitFor(); await shot("skill-details.png"); await toggle.click();
-  await shot("skill-list.png"); const managed = (await (await fetch(url + "/api/integrations")).json()).skills.find(item => item.name === "pdf-examples");
+  await shot("skill-list.png"); const managed = (await (await sessionFetch(env, url + "/api/integrations")).json()).skills.find(item => item.name === "pdf-examples");
   await skill.getByRole("button", { name: "Delete pdf-examples", exact: true }).click(); await skill.getByRole("button", { name: "Keep skill", exact: true }).click(); assert.ok(managed.canDeleteFiles);
   await skill.getByRole("button", { name: "Delete pdf-examples", exact: true }).click(); await skill.getByRole("button", { name: "Delete skill and files", exact: true }).click(); await settings.getByText("Skill and its managed files deleted.", { exact: true }).waitFor();
   const { existsSync } = await import("node:fs"); assert.equal(existsSync(managed.path), false);
@@ -81,6 +82,6 @@ try {
   assert.deepEqual(errors, []); assert.equal(toolCalls, 7); console.log("PASS: documentation -> Ask approval -> MCP registration -> same-run discovery -> Settings; Auto credentials setup -> masked field -> save/connect; no secrets returned.");
 } catch (error) { if (app) await shot("failure.png").catch(() => {}); throw error; }
 finally {
-  if (url) { const data = await fetch(url + "/api/integrations").then(response => response.json()).catch(() => null); for (const item of data?.servers || []) await fetch(url + "/api/integrations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "remove-mcp", id: item.id }) }).catch(() => {}); }
+  if (url) { const data = await sessionFetch(env, url + "/api/integrations").then(response => response.json()).catch(() => null); for (const item of data?.servers || []) await sessionFetch(env, url + "/api/integrations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "remove-mcp", id: item.id }) }).catch(() => {}); }
   if (app) await app.close(); if (server?.exitCode === null) { const stopped = once(server, "exit"); server.kill(); await stopped; } await provider.close(); temp.cleanup();
 }

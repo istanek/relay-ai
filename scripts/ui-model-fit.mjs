@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
+import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace(), GiB = 1024 ** 3;
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
 const hardware = { checkedAt: Date.now(), platform: "win32", arch: "arm64", cpu: "Fixture CPU", ramTotal: 32 * GiB, ramAvailable: 24 * GiB, diskFree: 200 * GiB, gpus: [{ name: "Fixture GPU", total: 8 * GiB, free: 7 * GiB, unified: false }], notes: [] };
@@ -26,10 +27,11 @@ try {
   for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(key)) delete env[key];
   Object.assign(env, { NODE_ENV: "production", HOSTNAME: "127.0.0.1", PORT: String(port), SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path,
     OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false", LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_TYPE: "openai", LLM_TEST_LABEL: "Fixture provider", LLM_MODEL: "test-model", LLAMA_MODEL_DIRS: join(temp.path, "no-models") });
+  Object.assign(env, standaloneSession(base).env);
   server = spawn(process.execPath, [join(root, process.env.SPARK_BUILD_DIR || ".next-preview", "standalone/server.js")], { cwd: temp.path, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   server.stdout.on("data", bytes => log += bytes); server.stderr.on("data", bytes => log += bytes);
   let ready = false;
-  for (let i = 0; i < 150; i++) { if (server.exitCode !== null) throw new Error(log); try { if ((await fetch(base)).ok) { ready = true; break; } } catch { /* Startup. */ } await new Promise(resolve => setTimeout(resolve, 100)); }
+  for (let i = 0; i < 150; i++) { if (server.exitCode !== null) throw new Error(log); try { if ((await sessionFetch(env, base)).ok) { ready = true; break; } } catch { /* Startup. */ } await new Promise(resolve => setTimeout(resolve, 100)); }
   assert.ok(ready); delete env.ELECTRON_RUN_AS_NODE;
   app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")], env: { ...env, SPARK_UI_URL: base, SPARK_UI_PROFILE: join(temp.path, "profile") } });
   page = await app.firstWindow(); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000); page.on("pageerror", e => errors.push(e.message)); await page.emulateMedia({ reducedMotion: "reduce" });
@@ -104,7 +106,7 @@ try {
   console.log("Server recheck, stale responses, disk blocking and unknown/error states passed.");
   mode = "normal"; await file.selectOption(manifest.files[0].path); await report.getByText("Not recommended for this computer", { exact: true }).waitFor(); await consent.check(); const accepted = page.waitForResponse(r => r.url().endsWith("/api/model-library") && r.request().method() === "POST" && r.request().postDataJSON().action === "download"); await button.click(); await accepted; assert.equal(download.acknowledgeRisk, true); assert.equal(download.file, manifest.files[0].path);
   await page.getByRole("checkbox", { name: /Download files only/ }).check(); await report.getByText("Not recommended for this computer", { exact: true }).waitFor(); assert.equal(await consent.isChecked(), false);
-  await fetch(base + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "dark" }) }); await page.reload();
+  await sessionFetch(env, base + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "dark" }) }); await page.reload();
   await page.getByRole("button", { name: "Settings", exact: true }).click(); await page.getByRole("button", { name: "Local models", exact: true }).click(); await page.getByText("Find & download from Hugging Face", { exact: true }).click();
   await page.getByLabel("Search Hugging Face", { exact: true }).fill("fixture/model"); await page.getByRole("button", { name: "Open repo", exact: true }).click(); await file.selectOption("small-Q4.gguf"); await report.getByText("Likely to fit in memory", { exact: true }).waitFor(); await report.scrollIntoViewIfNeeded(); await capture("model-fits-dark.png");
   await page.getByText("Find & download from Hugging Face", { exact: true }).click(); await recommendations.scrollIntoViewIfNeeded(); await capture("recommendations-dark.png");

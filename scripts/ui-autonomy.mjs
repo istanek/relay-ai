@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 // Fully isolated fixtures: no real API keys, chats or paid model requests.
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
@@ -33,16 +34,16 @@ async function shot(name) {
   mkdirSync(output, { recursive: true }); writeFileSync(join(output, name), Buffer.from(png, "base64"));
 }
 try {
-  const probe = createServer(); await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve)); const port = probe.address().port; await new Promise(resolve => probe.close(resolve)); url = `http://127.0.0.1:${port}`;
+  const probe = createServer(); await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve)); const port = probe.address().port; await new Promise(resolve => probe.close(resolve)); url = `http://127.0.0.1:${port}`; Object.assign(env, standaloneSession(url).env);
   let log = "";
   server = spawn(process.execPath, [join(root, process.env.SPARK_BUILD_DIR || ".next", "standalone/server.js")], { cwd: root, env: { ...env, PORT: String(port) }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   server.stdout.on("data", data => log += data); server.stderr.on("data", data => log += data);
-  for (let i = 0; i < 100; i++) { if (server.exitCode !== null) throw new Error(log); try { if ((await fetch(url)).ok) break; } catch {} await new Promise(resolve => setTimeout(resolve, 100)); }
+  for (let i = 0; i < 100; i++) { if (server.exitCode !== null) throw new Error(log); try { if ((await sessionFetch(env, url)).ok) break; } catch {} await new Promise(resolve => setTimeout(resolve, 100)); }
   const electronEnv = { ...env, SPARK_UI_URL: url, SPARK_UI_PROFILE: join(temp.path, "profile") }; delete electronEnv.ELECTRON_RUN_AS_NODE;
   app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")], env: electronEnv });
   page = await app.firstWindow(); page.on("pageerror", error => errors.push(error.message));
   await page.waitForFunction(() => document.querySelector('[aria-label="Model"]')?.textContent?.includes("test-model"));
-  await fetch(url + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "dark" }) });
+  await sessionFetch(env, url + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "dark" }) });
   await page.reload(); await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Preserve this draft");
   await page.getByRole("button", { name: "Tasks", exact: true }).click();
@@ -93,24 +94,24 @@ try {
   await page.locator(".sp-workers summary").first().click();
   await page.getByText("Verified fixture evidence from a delegated worker.", { exact: true }).first().waitFor();
   await shot("workers-dark.png");
-  const payload = await (await fetch(url + "/api/tasks")).json();
+  const payload = await (await sessionFetch(env, url + "/api/tasks")).json();
   assert.equal(payload.tasks[0].history.length, 1);
-  const workers = await (await fetch(url + "/api/runs/" + payload.tasks[0].history[0].id + "/workers")).json();
+  const workers = await (await sessionFetch(env, url + "/api/runs/" + payload.tasks[0].history[0].id + "/workers")).json();
   assert.equal(workers.workers.length, 2); assert.ok(workers.workers.every(worker => worker.status === "completed"));
-  const manualCreate = await fetch(url + "/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "create", name: "Paused repeat", prompt: "Manual fixture research", endpoint: "test", model: "test-model", next_run: Date.now() + 3600000, interval_minutes: 15 }) });
+  const manualCreate = await sessionFetch(env, url + "/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "create", name: "Paused repeat", prompt: "Manual fixture research", endpoint: "test", model: "test-model", next_run: Date.now() + 3600000, interval_minutes: 15 }) });
   const manualTask = (await manualCreate.json()).tasks.find(task => task.name === "Paused repeat");
-  await fetch(url + "/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "pause", id: manualTask.id }) });
+  await sessionFetch(env, url + "/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "pause", id: manualTask.id }) });
   await page.getByRole("button", { name: "Tasks", exact: true }).click();
   const manualCard = page.locator(".sp-task-card").filter({ has: page.getByRole("heading", { name: "Paused repeat", exact: true }) });
   await manualCard.getByRole("button", { name: "Run now", exact: true }).click();
   await manualCard.locator("summary").filter({ hasText: "Recent runs (1)" }).waitFor({ timeout: 30000 });
   await manualCard.getByRole("status").filter({ hasText: "Paused" }).waitFor({ timeout: 30000 });
-  const manualSaved = (await (await fetch(url + "/api/tasks")).json()).tasks.find(task => task.id === manualTask.id);
+  const manualSaved = (await (await sessionFetch(env, url + "/api/tasks")).json()).tasks.find(task => task.id === manualTask.id);
   assert.equal(manualSaved.enabled, 0); assert.equal(manualSaved.run_requested, 0); assert.equal(manualSaved.next_run, manualTask.next_run);
-  const settings = await (await fetch(url + "/api/agent-settings")).json();
-  const saved = await fetch(url + "/api/agent-settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...settings.settings, approvalMode: "ask" }) });
+  const settings = await (await sessionFetch(env, url + "/api/agent-settings")).json();
+  const saved = await sessionFetch(env, url + "/api/agent-settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...settings.settings, approvalMode: "ask" }) });
   assert.equal(saved.status, 200, await saved.text());
-  const created = await fetch(url + "/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "create", name: "Approval check", prompt: "Approval fixture", endpoint: "test", model: "test-model", next_run: Date.now(), interval_minutes: 0 }) });
+  const created = await sessionFetch(env, url + "/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "create", name: "Approval check", prompt: "Approval fixture", endpoint: "test", model: "test-model", next_run: Date.now(), interval_minutes: 0 }) });
   assert.equal(created.status, 200);
   await page.getByRole("button", { name: "Tasks", exact: true }).click();
   const approvalCard = page.locator(".sp-task-card").filter({ has: page.getByRole("heading", { name: "Approval check", exact: true }) });
@@ -120,7 +121,7 @@ try {
   await page.getByRole("button", { name: "Approve once", exact: true }).click();
   await page.getByText("Saved approved.txt after approval.", { exact: true }).waitFor();
   assert.equal(readFileSync(join(temp.path, "approved.txt"), "utf8"), "Approved fixture content");
-  await fetch(url + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "light" }) });
+  await sessionFetch(env, url + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "light" }) });
   await page.reload(); await page.getByRole("button", { name: "Tasks", exact: true }).click(); await approvalCard.waitFor();
   await shot("tasks-light.png");
   await card.getByRole("button", { name: "Delete task", exact: true }).click();

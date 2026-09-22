@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
@@ -26,11 +27,11 @@ async function shot(name) {
   mkdirSync(output, { recursive: true }); writeFileSync(join(output, name), Buffer.from(png, "base64"));
 }
 try {
-  const probe = createServer(); await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve)); const port = probe.address().port; await new Promise(resolve => probe.close(resolve)); url = `http://127.0.0.1:${port}`;
+  const probe = createServer(); await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve)); const port = probe.address().port; await new Promise(resolve => probe.close(resolve)); url = `http://127.0.0.1:${port}`; Object.assign(env, standaloneSession(url).env);
   let log = "";
   server = spawn(process.execPath, [join(root, process.env.SPARK_BUILD_DIR || ".next", "standalone/server.js")], { cwd: root, env: { ...env, PORT: String(port) }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   server.stdout.on("data", data => log += data); server.stderr.on("data", data => log += data);
-  for (let i = 0; i < 100; i++) { if (server.exitCode !== null) throw new Error(log); try { if ((await fetch(url)).ok) break; } catch {} await new Promise(resolve => setTimeout(resolve, 100)); }
+  for (let i = 0; i < 100; i++) { if (server.exitCode !== null) throw new Error(log); try { if ((await sessionFetch(env, url)).ok) break; } catch {} await new Promise(resolve => setTimeout(resolve, 100)); }
   const electronEnv = { ...env, SPARK_UI_URL: url, SPARK_UI_PROFILE: join(temp.path, "profile") }; delete electronEnv.ELECTRON_RUN_AS_NODE;
   app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")], env: electronEnv });
   page = await app.firstWindow(); page.on("pageerror", error => errors.push(error.message));
@@ -40,7 +41,7 @@ try {
       if (window.rejectCopy) throw new Error("Fixture clipboard failure"); window.copiedText = value;
     } } });
   });
-  await fetch(url + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "light" }) });
+  await sessionFetch(env, url + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "light" }) });
   await page.reload(); await page.waitForFunction(() => document.querySelector('[aria-label="Model"]')?.textContent?.includes("test-model"));
   await page.getByRole("textbox", { name: "Message", exact: true }).fill(prompt); await page.getByRole("button", { name: "Send message" }).click();
   await page.getByRole("button", { name: "Copy response", exact: true }).waitFor(); await page.getByRole("button", { name: "Send message" }).waitFor();
@@ -51,7 +52,7 @@ try {
   await shot("copy-light.png");
   await page.evaluate(() => { window.rejectCopy = true; }); await page.getByRole("button", { name: "Copy prompt", exact: true }).click();
   await page.getByRole("button", { name: "Copy prompt", exact: true }).getByText("Copy failed", { exact: true }).waitFor();
-  await fetch(url + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "dark" }) });
+  await sessionFetch(env, url + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "dark" }) });
   await page.reload(); await page.locator(".sp-rail-row").filter({ hasText: "Copy test" }).click();
   await page.getByRole("button", { name: "Copy response", exact: true }).click(); assert.equal(await page.evaluate(() => window.copiedText), answer);
   await shot("copy-dark.png");

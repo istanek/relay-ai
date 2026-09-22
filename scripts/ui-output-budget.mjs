@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
@@ -36,7 +37,7 @@ async function start() {
     const probe = createServer(); await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve));
     port = probe.address().port; await new Promise(resolve => probe.close(resolve));
   } while (usedPorts.has(port));
-  usedPorts.add(port); url = `http://127.0.0.1:${port}`;
+  usedPorts.add(port); url = `http://127.0.0.1:${port}`; Object.assign(env, standaloneSession(url).env);
   let log = "", ready = false;
   server = spawn(process.execPath, [join(root, process.env.SPARK_BUILD_DIR || ".next", "standalone/server.js")], {
     cwd: root, env: { ...env, PORT: String(port) }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"]
@@ -44,7 +45,7 @@ async function start() {
   server.stdout.on("data", chunk => log += chunk); server.stderr.on("data", chunk => log += chunk);
   for (let attempt = 0; attempt < 100; attempt++) {
     if (server.exitCode !== null) throw new Error(log);
-    try { if ((await fetch(url)).ok) { ready = true; break; } } catch { /* startup */ }
+    try { if ((await sessionFetch(env, url)).ok) { ready = true; break; } } catch { /* startup */ }
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   assert.ok(ready, "The isolated server must start.");
@@ -71,6 +72,8 @@ try {
   const input = page.getByRole("textbox", { name: "Message", exact: true });
   await input.fill("Create an HTML file.");
   await page.getByRole("button", { name: "Send message" }).click();
+  // Routing (1.0.3) offers a coding specialist for this prompt; the budget check stays with the current bot.
+  await page.getByRole("dialog", { name: "Suggested specialist", exact: true }).getByRole("button", { name: /^Continue with / }).click();
   const notice = page.locator(".sp-run-outcome").first();
   await notice.getByText("Response limit reached", { exact: true }).waitFor();
   assert.ok((await notice.textContent()).includes("Generation per response"));

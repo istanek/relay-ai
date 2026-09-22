@@ -6,7 +6,7 @@ import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
-import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
+import { SESSION_HEADER, sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const playwrightPath = process.env.SPARK_PLAYWRIGHT_MODULE;
 if (!playwrightPath) throw new Error("Set SPARK_PLAYWRIGHT_MODULE to the installed playwright/index.mjs path.");
@@ -262,7 +262,7 @@ smoke: try {
   // Exercise partial-review presentation with a response fixture, leaving the database unchanged.
   let concern = false;
   await page.route(`**/api/conversations/${firstId}`, async route => {
-    const response = await route.fetch(), value = await response.json();
+    const response = await route.fetch({ headers: { ...route.request().headers(), [SESSION_HEADER]: env.SPARK_HTTP_TOKEN } }), value = await response.json();
     const run = value.runs[0], receipt = JSON.parse(run.receipt);
     receipt.semanticReview = { status: "uncertain", coverage: "excerpted", probabilities: { addresses_request: concern ? .5 : .98, unsupported_completion: .02 }, model: "jev-fixture", ms: 1, detail: "Jev saw excerpted evidence.", inputHash: "fixture", usage: null };
     run.status = "needs_review"; run.error = "Jev saw excerpted evidence."; run.receipt = JSON.stringify(receipt);
