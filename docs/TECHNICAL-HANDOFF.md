@@ -84,7 +84,19 @@ turn mapping that `app/page.tsx` used to define inline (`toTurns`,
 `ReviewTarget` lives in `lib/types.ts` so `lib/` never imports from `app/`.
 The decomposition of `runChatWithAccounts` and of the `Home` component follows
 plans from an independent judge panel (three designs and two judges per
-target); their status is recorded in the section below as steps land.
+target). **The loop decomposition is complete**: `lib/llm.ts` keeps the loop
+skeleton (255 lines, down from 484) and the state lives in the records of
+`lib/runLoopState.ts`; `lib/runBudget.ts` owns the output budget mutations and
+the closing reason strings; `lib/runLoopTurn.ts` holds the context rejection and
+the stream/output recoveries; `lib/runLoopHandoff.ts` the approved-handoff
+callback; `lib/runLoopDispatch.ts` one tool call, progress observation and the
+repetition guard; `lib/runLoopCompletion.ts` the gates before a final answer
+counts and the Continue-time verification. Every block moved verbatim with its
+writes, events and log lines in the original order; the trace test, the full
+suite and TypeScript passed after each step. For the `Home` component the pure
+turn mapping is extracted (`lib/chatTurns.ts`); the reducer for the
+per-conversation view state is the next step and depends on the repaired
+Electron scripts as its regression pin.
 
 ## Source fixes for local testing (2026-09-22, after 1.0.4)
 
