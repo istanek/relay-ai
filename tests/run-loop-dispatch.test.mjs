@@ -1,0 +1,110 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { tempWorkspace, useProvider } from "./helpers.mjs";
+import { closeDb, createConversation, finishRun, getAgentState, listMessages } from "../lib/db.ts";
+import { beginRun } from "../lib/runs.ts";
+import { readConfig, resolveEndpoint } from "../lib/provider.ts";
+import { bots, getBot } from "../lib/bots.ts";
+import { RunProgress } from "../lib/runProgress.ts";
+import { SUMMARY_TIME_REASON } from "../lib/runBudget.ts";
+import { dispatchToolCall, isRepeatedActionLoop, observeProgress, parseArguments } from "../lib/runLoopDispatch.ts";
+
+const initial = { ...process.env }, cleanups = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  closeDb();
+  for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key]; Object.assign(process.env, initial);
+});
+
+function setup({ signal, summaryTimeReached = () => false } = {}) {
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
+  useProvider("http://127.0.0.1:1/v1", { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent") });
+  const conversation = createConversation("Dispatch", "spark");
+  const entry = beginRun(conversation.id, temp.path, "test", "test-model");
+  cleanups.push(() => { finishRun(entry.run.id, "stopped"); entry.dispose(); });
+  const events = [];
+  const ctx = { conversationId: conversation.id, runId: entry.run.id, root: temp.path, signal, emit: event => events.push({ ...event, rowsAtEmit: listMessages(conversation.id).length }),
+    settings: readConfig(), roster: bots(), maxRounds: 8, summaryReserveMs: 1000, summaryTimeReached, progress: new RunProgress() };
+  const speaker = { bot: getBot(), endpoint: resolveEndpoint("test"), model: "test-model", handoffs: 0 };
+  const verdict = { finalReason: "", closingStatus: "budget_exhausted", status: "completed", stagnating: false };
+  const ledger = { promptTokens: 0, completionTokens: 0, generatedChars: 0, rounds: 0, toolCount: 0, contextTokens: 0, contextWindow: 0, servedModel: "test-model", modelsUsed: new Set(["Test: test-model"]) };
+  const deps = (overrides = {}) => ({ ctx, speaker, verdict, ledger, requestIndex: 1, looping: false, handoff: async () => { throw new Error("No handoff in this test."); }, ...overrides });
+  const rows = () => listMessages(conversation.id).filter(row => row.role === "tool");
+  return { temp, conversation, events, ctx, speaker, verdict, ledger, deps, rows };
+}
+const call = (name, args, id = "c1") => ({ id, type: "function", function: { name, arguments: typeof args === "string" ? args : JSON.stringify(args) } });
+
+test("a dispatched tool call emits its active stage, writes the result row, then emits the final stage with the row already present", async () => {
+  const { conversation, events, ledger, deps, rows } = setup();
+  await dispatchToolCall(call("update_plan", { steps: [{ step: "First", status: "in_progress" }] }), deps());
+  assert.deepEqual(events.map(event => `${event.type}${event.state ? `:${event.state}` : ""}`), ["stage:active", "plan", "stage:done"]);
+  assert.equal(events[0].rowsAtEmit, 0); assert.equal(events[2].rowsAtEmit, 1, "The tool row is written before the done stage.");
+  assert.equal(events[2].label, "Updating the plan"); assert.equal(events[2].icon, "list"); assert.equal(events[2].detail, "0/1 completed");
+  const [row] = rows();
+  assert.equal(row.tool_call_id, "c1"); assert.equal(row.name, "update_plan"); assert.equal(row.state, "done"); assert.match(row.bot_snapshot, /"id":"spark"/);
+  assert.equal(ledger.toolCount, 1); assert.equal(getAgentState(conversation.id).plan[0].step, "First");
+});
+
+test("refused calls are recorded with one error row and never rethrow: bad JSON, a repeated batch, stagnation, the time reserve and Stop", async () => {
+  const stopped = new AbortController(); stopped.abort(new DOMException("Stopped by the user.", "AbortError"));
+  const { events, verdict, ledger, deps, rows, ctx } = setup();
+  await dispatchToolCall(call("update_plan", '{"steps":[', "bad"), deps());
+  assert.match(rows().at(-1).content, /incomplete or invalid JSON/); assert.equal(JSON.parse(rows().at(-1).content).class, "invalid_arguments"); assert.equal(rows().at(-1).state, "error");
+  await dispatchToolCall(call("update_plan", { steps: [] }, "loop"), deps({ looping: true }));
+  assert.match(rows().at(-1).content, /This action was not repeated/);
+  verdict.stagnating = true;
+  await dispatchToolCall(call("read_file", { path: "x" }, "stall"), deps());
+  assert.match(rows().at(-1).content, /No further action was started/); verdict.stagnating = false;
+  const timed = setup({ summaryTimeReached: () => true });
+  await dispatchToolCall(call("read_file", { path: "x" }, "time"), timed.deps());
+  assert.equal(timed.verdict.finalReason, SUMMARY_TIME_REASON); assert.match(timed.rows().at(-1).content, /No action was started/);
+  const halted = setup({ signal: stopped.signal });
+  await dispatchToolCall(call("update_plan", { steps: [] }, "stop"), halted.deps());
+  assert.equal(halted.rows().at(-1).state, "stopped"); assert.equal(JSON.parse(halted.rows().at(-1).content).cancelled, true);
+  assert.equal(ledger.toolCount, 0, "Refused calls are not counted as tool calls.");
+  assert.equal(events.filter(event => event.type === "stage" && event.state === "error").length, 3);
+  assert.equal(ctx.signal, undefined);
+});
+
+test("isRepeatedActionLoop trips on the third identical batch of actions but never on identical inspections", () => {
+  const repeat = { previousActions: "", repeated: 0 };
+  const action = () => [call("update_plan", { steps: [{ step: "Same", status: "pending" }] })];
+  assert.equal(isRepeatedActionLoop(repeat, action()), false); assert.equal(isRepeatedActionLoop(repeat, action()), false); assert.equal(isRepeatedActionLoop(repeat, action()), true);
+  assert.equal(repeat.repeated, 3);
+  assert.equal(isRepeatedActionLoop(repeat, [call("update_plan", { steps: [{ step: "Changed", status: "pending" }] })]), false, "A changed argument resets the count.");
+  assert.equal(repeat.repeated, 1);
+  const inspect = () => [call("read_file", { path: "notes.md" })];
+  for (let index = 0; index < 5; index += 1) assert.equal(isRepeatedActionLoop(repeat, inspect()), false);
+  assert.equal(isRepeatedActionLoop(repeat, [call("read_file", { path: "a" }), call("write_file", { path: "b", content: "" })]), false);
+  assert.equal(isRepeatedActionLoop(repeat, [call("read_file", { path: "a" }), call("write_file", { path: "b", content: "" })]), false);
+  assert.equal(isRepeatedActionLoop(repeat, [call("read_file", { path: "a" }), call("write_file", { path: "b", content: "" })]), true, "A batch with one action is not exempt.");
+});
+
+test("parseArguments accepts only a complete JSON object", () => {
+  assert.deepEqual(parseArguments(""), {}); assert.deepEqual(parseArguments('{"a":1}'), { a: 1 });
+  assert.throws(() => parseArguments('{"path":"x","content":"cut'), /incomplete or invalid JSON/);
+  assert.throws(() => parseArguments("[1]"), /must be a JSON object/); assert.throws(() => parseArguments("null"), /must be a JSON object/);
+});
+
+test("observeProgress warns once after four reads without new evidence and marks the run stagnating after seven", () => {
+  const { ctx, verdict, events } = setup();
+  const result = { path: "notes.md", sha256: "abc", content: "alpha\nbeta", startLine: 1 };
+  for (let index = 0; index < 8; index += 1) {
+    observeProgress(ctx, verdict, "read_file", { path: "notes.md" }, result, "done", `read-${index}`);
+    if (index < 7) assert.equal(verdict.stagnating, false, `read ${index}`);
+  }
+  assert.equal(verdict.stagnating, true);
+  const warnings = events.filter(event => event.type === "stage" && event.state === "warning");
+  assert.equal(warnings.length, 1); assert.equal(warnings[0].id, "progress_read-4"); assert.match(warnings[0].label, /Changing approach/);
+  // Stagnation is sticky for the run: new evidence afterwards does not clear it.
+  writeFileSync(join(ctx.root, "other.md"), "x");
+  observeProgress(ctx, verdict, "read_file", { path: "other.md" }, { path: "other.md", sha256: "def", content: "x", startLine: 1 }, "done", "new");
+  assert.equal(verdict.stagnating, true);
+  const rested = setup();
+  for (let index = 0; index < 4; index += 1) observeProgress(rested.ctx, rested.verdict, "read_file", { path: "notes.md" }, result, "done", `again-${index}`);
+  observeProgress(rested.ctx, rested.verdict, "read_file", { path: "other.md" }, { path: "other.md", sha256: "def", content: "x", startLine: 1 }, "done", "fresh");
+  for (let index = 0; index < 3; index += 1) observeProgress(rested.ctx, rested.verdict, "read_file", { path: "notes.md" }, result, "done", `later-${index}`);
+  assert.equal(rested.verdict.stagnating, false, "Fresh evidence before the stop threshold resets the stall count.");
+});

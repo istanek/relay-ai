@@ -1,0 +1,102 @@
+import { addAttachment, addMessage, getObservation } from "./db";
+import { archiveIfLarge, withHandle } from "./observations";
+import { STAGE_ICONS, STAGE_LABELS, executeTool } from "./tools";
+import { classifyFailure } from "./failures";
+import { botIdentity, type BotHandoff } from "./botTypes";
+import { SUMMARY_TIME_REASON } from "./runBudget";
+import { log } from "./log";
+import type { ToolCall } from "./provider";
+import type { Attachment } from "./types";
+import { INSPECTION_TOOLS, type LoopVerdict, type RepeatGuard, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
+
+/**
+ * Execution and recording of one tool call inside the agent loop, the
+ * progress observation that feeds the stagnation guard, and the exact-argument
+ * repetition guard. dispatchToolCall never rethrows: every recorded call gets
+ * exactly one result row, including calls refused or cancelled after Stop; the
+ * loop's own throwIfAborted after the whole group is what ends the run.
+ */
+
+/** Never guess missing bytes in an action which can overwrite a file. */
+export function parseArguments(raw: string): Record<string, unknown> {
+  let args;
+  try { args = JSON.parse(raw || "{}"); } catch { throw new Error("Tool arguments are incomplete or invalid JSON. Resend a complete JSON object; no action was taken."); }
+  if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("Tool arguments must be a JSON object.");
+  return args;
+}
+
+/** Feed the measured-progress tracker; a recalled archive of this conversation is registered so paging it is not mistaken for new evidence. */
+export function observeProgress(ctx: RunContext, verdict: LoopVerdict, name: string, args: Record<string, unknown>, result: unknown, state: string, id: string): void {
+  if (name === "obs_recall" && typeof args.handle === "string") {
+    const archived = getObservation(args.handle);
+    if (archived?.conversation_id === ctx.conversationId) ctx.progress.registerArchive(archived.handle, archived.tool, archived.content);
+  }
+  const measured = ctx.progress.observe(name, args, result, state);
+  if (measured.warning) ctx.emit({ type: "stage", id: `progress_${id}`, label: "Changing approach after repeated inspection", icon: "list", state: "warning",
+    detail: "Repeated calls returned no new evidence. The agent can summarize supported findings, retrieve genuinely missing evidence, make a concrete repair or identify a blocker." });
+  if (measured.stop) verdict.stagnating = true;
+}
+
+/** Repeated inspections need measured ranges/content rather than exact argument equality; only a third identical batch of actions counts as looping. */
+export function isRepeatedActionLoop(repeat: RepeatGuard, toolCalls: ToolCall[]): boolean {
+  const signature = JSON.stringify(toolCalls.map(call => call.function));
+  repeat.repeated = signature === repeat.previousActions ? repeat.repeated + 1 : 1;
+  repeat.previousActions = signature;
+  return repeat.repeated >= 3 && !toolCalls.every(call => INSPECTION_TOOLS.has(call.function.name));
+}
+
+export type DispatchDeps = { ctx: RunContext; speaker: Speaker; verdict: LoopVerdict; ledger: RunLedger; requestIndex: number; looping: boolean; handoff: (id: string, reason: string) => Promise<BotHandoff> };
+
+export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Promise<void> {
+  const { ctx, speaker, verdict, ledger } = deps;
+  // Captured before executeTool so a handoff row keeps the sender's identity.
+  const actingBot = botIdentity(speaker.bot);
+  const name = call.function.name;
+  const label = STAGE_LABELS[name] ?? `Running ${name}`;
+  const icon = STAGE_ICONS[name] ?? "search";
+  ctx.emit({ type: "stage", id: call.id, label, icon, state: "active" });
+  let payload: string, detail: string;
+  let images: Attachment[] = [];
+  let args: Record<string, unknown> = {};
+  let state: "done" | "error" | "stopped" = "done";
+  try {
+    ctx.signal?.throwIfAborted();
+    if (verdict.stagnating) throw new Error(`${ctx.progress.reason()} No further action was started.`);
+    if (ctx.summaryTimeReached()) {
+      verdict.finalReason = SUMMARY_TIME_REASON;
+      throw new Error(`${SUMMARY_TIME_REASON} No action was started. Summarize the evidence already available and unfinished work.`);
+    }
+    if (deps.looping) throw new Error("Repeated identical tool requests without progress. This action was not repeated.");
+    args = parseArguments(call.function.arguments);
+    ledger.toolCount += 1;
+    const toolSignal = name === "x_search" && ctx.remainingMs
+      ? AbortSignal.any([...(ctx.signal ? [ctx.signal] : []), AbortSignal.timeout(Math.max(1, Math.floor(ctx.remainingMs() - ctx.summaryReserveMs)))])
+      : ctx.signal;
+    const result = await executeTool(name, args, { conversationId: ctx.conversationId, workspace: ctx.root, signal: toolSignal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model, handoff: deps.handoff });
+    payload = JSON.stringify(result.result);
+    detail = result.detail;
+    // A tool attempt (including planning or a failed read) does not make
+    // it valid to ask again for this already approved transfer. Keep the
+    // narrow recipient-specific guard active; repair remains once per run.
+    const outcome = result.result as { error?: unknown; cancelled?: boolean; timedOut?: boolean; exitCode?: number | null } | null;
+    if (outcome?.error || outcome?.timedOut || (name === "run_command" && outcome?.exitCode !== 0)) state = "error";
+    if (outcome?.cancelled) state = "stopped";
+    // Structured fields only: a command line can carry credentials, and the tool row already holds the text.
+    if (state !== "done") log("warn", "tool.result", { runId: ctx.runId, tool: name, state, exitCode: outcome?.exitCode ?? null, timedOut: Boolean(outcome?.timedOut), cancelled: Boolean(outcome?.cancelled) });
+    ctx.signal?.throwIfAborted();
+    if (state === "done") images = result.images ?? [];
+  } catch (error) {
+    detail = error instanceof Error ? error.message : String(error);
+    state = ctx.signal?.aborted ? "stopped" : "error";
+    const failure = classifyFailure(detail);
+    log("warn", "tool.failed", { runId: ctx.runId, tool: name, state, class: failure.class, ...(name === "run_command" ? {} : { detail: detail.slice(0, 300) }) });
+    payload = JSON.stringify({ error: detail, cancelled: state === "stopped", ...failure });
+  }
+  const packed = name === "handoff_to_bot" ? { handle: null } : archiveIfLarge(ctx.conversationId, name, payload, deps.requestIndex);
+  if (packed.handle) ctx.progress.registerArchive(packed.handle, name, payload);
+  if (packed.handle) detail += `; saved as ${packed.handle}`;
+  const toolMessage = addMessage(ctx.conversationId, "tool", withHandle(payload, packed.handle), { toolCallId: call.id, name, detail, runId: ctx.runId, state, botSnapshot: JSON.stringify(actingBot) });
+  for (const image of images) addAttachment(toolMessage.id, image);
+  ctx.emit({ type: "stage", id: call.id, label, detail, icon, state, ...(images.length ? { attachments: images } : {}) });
+  observeProgress(ctx, verdict, name, args, JSON.parse(payload), state, call.id);
+}
