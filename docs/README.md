@@ -27,6 +27,7 @@ the living document should be corrected.
 | [GOOGLE-WORKSPACE.md](GOOGLE-WORKSPACE.md) | Google account setup, grants and read tools. |
 | [RESEARCH-NOTES.md](RESEARCH-NOTES.md) | Provenance of adapted research mechanisms versus paper claims. |
 | [HARNESS-REVIEW.md](HARNESS-REVIEW.md) | Implementation review of the agent loop and remaining differences to the reference design. |
+| [JEV-REVIEW-2026-09-23.md](JEV-REVIEW-2026-09-23.md) | How the optional Jev (TypeSafe) reviewer is used versus its documentation, twelve prioritized findings and a plan (Czech). |
 
 ## Proposals and reference material
 
