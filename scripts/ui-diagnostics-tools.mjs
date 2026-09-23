@@ -52,7 +52,7 @@ try {
 
   // Bot settings: Elon ships with a limited toolset, edited by group.
   await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: "Elon", exact: true }).click();
-  await page.getByRole("button", { name: "Bot settings", exact: true }).click();
+  await page.getByRole("button", { name: "Configure Elon", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Bot settings", exact: true });
   const limit = dialog.getByRole("checkbox", { name: "Limit this bot to selected tool groups", exact: true });
   await limit.waitFor(); assert.equal(await limit.isChecked(), true, "the bundled specialist is limited");
