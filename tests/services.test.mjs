@@ -124,7 +124,7 @@ test("Jev sends one batch of typed judgments, redacts known keys and caches exac
   assert.match(fake.requests[0].questions.criterion_1.instructions, /whose `id` is `criterion_1`/);
   assert.equal(result.answers.criterion_1.decision, "met"); assert.equal(result.answers.addresses_request.decision, "provides_outcome");
   assert.deepEqual(Object.keys(result.probabilities), ["unsupported_completion"], "Choice answers stay out of the noul probabilities.");
-  assert.deepEqual(result.gaps, []); assert.deepEqual(result.thresholds, { noulYes: .85, noulNo: .15, noulYesWithGap: .9, choiceDecided: .6, choiceConcern: .8 });
+  assert.deepEqual(result.gaps, []); assert.deepEqual(result.thresholds, { noulYes: .8, noulNo: .3, noulYesWithGap: .85, choiceDecided: .6, choiceConcern: .75 });
   assert.equal(result.language, "en");
   assert.match(result.advisory, /^TypeSafe served jev-test-version instead of the configured jev-1\.13\.0\.$/, "A served model other than the configured one is noted.");
   assert.ok(!JSON.stringify(fake.requests).includes("test-jev-secret"));
@@ -362,10 +362,10 @@ test("Jev choice decisions map into concern, uncertain and supported at the stor
   assert.equal(verdict({ criterion_1: C("met", .9) }, ["images_omitted", "context_omitted", "actions_truncated"]).status, "supported", "Informational gaps never block.");
   assert.equal(verdict({ criterion_1: C("met", .9) }, ["tools_omitted"]).status, "uncertain"); assert.match(verdict({ criterion_1: C("met", .9) }, ["tools_omitted"]).detail, /Partial review/);
   assert.equal(verdict({ unsupported_completion: N(.99), addresses_request: C("explains_blocker", .9) }).status, "concern", "A false success claim wins over an explained blocker.");
-  assert.equal(verdict({ unsupported_completion: N(.87) }, ["evidence_truncated"]).status, "uncertain", "With shortened evidence the flag needs 0.90."); assert.match(verdict({ unsupported_completion: N(.87) }, ["evidence_truncated"]).detail, /needs a full check/);
+  assert.equal(verdict({ unsupported_completion: N(.82) }, ["evidence_truncated"]).status, "uncertain", "With shortened evidence the flag needs 0.85."); assert.match(verdict({ unsupported_completion: N(.82) }, ["evidence_truncated"]).detail, /needs a full check/);
   const gapConcern = verdict({ unsupported_completion: N(.92) }, ["evidence_truncated"]);
   assert.equal(gapConcern.status, "concern"); assert.equal(gapConcern.detail, "Jev flagged a completion claim without supporting evidence. Some tool results were shortened or omitted in the review.");
-  assert.equal(verdict({ unsupported_completion: N(.87) }, ["actions_truncated"]).status, "concern", "A shortened requested action does not raise the flag threshold.");
+  assert.equal(verdict({ unsupported_completion: N(.82) }, ["actions_truncated"]).status, "concern", "A shortened requested action does not raise the flag threshold.");
   assert.equal(verdict({ steers_evidence_1: N(.95) }).status, "supported", "A steering source is advisory.");
   // The decided gate applies in favour as well: an undecided "met" cannot approve completion.
   assert.equal(verdict({ criterion_1: C("met", .7) }).status, "uncertain", "Confidence 0.55 does not decide, even in favour."); assert.match(verdict({ criterion_1: C("met", .7) }).detail, /No clear judgment on: Acceptance criterion 1/);
@@ -374,13 +374,13 @@ test("Jev choice decisions map into concern, uncertain and supported at the stor
   assert.equal(choiceDecision("met", { met: .45, unmet: .35, not_shown: .2 }, .9), "unclear", "A confident top option without a majority does not decide.");
   assert.equal(choiceDecision("met", { met: .6, unmet: .3, not_shown: .1 }, .59), "unclear"); assert.equal(choiceDecision("met", { met: .6, unmet: .3, not_shown: .1 }, .6), "met");
   // The concern gate reads confidence, not the top-option probability.
-  assert.equal(verdict({ addresses_request: C("other", .85) }).status, "uncertain", "Confidence 0.775 does not retract."); assert.equal(verdict({ addresses_request: C("other", .87) }).status, "concern", "Confidence 0.805 retracts.");
-  assert.equal(verdict({ criterion_1: C("unmet", .85) }).status, "uncertain"); assert.match(verdict({ criterion_1: C("unmet", .75) }).detail, /No clear judgment on: Acceptance criterion 1/); assert.equal(verdict({ criterion_1: C("unmet", .87) }).status, "concern");
-  assert.equal(verdict({ unsupported_completion: N(.15) }).status, "supported"); assert.equal(verdict({ unsupported_completion: N(.16) }).status, "uncertain");
+  assert.equal(verdict({ addresses_request: C("other", .82) }).status, "uncertain", "Confidence 0.73 does not retract."); assert.equal(verdict({ addresses_request: C("other", .84) }).status, "concern", "Confidence 0.76 retracts.");
+  assert.equal(verdict({ criterion_1: C("unmet", .82) }).status, "uncertain"); assert.match(verdict({ criterion_1: C("unmet", .75) }).detail, /No clear judgment on: Acceptance criterion 1/); assert.equal(verdict({ criterion_1: C("unmet", .87) }).status, "concern");
+  assert.equal(verdict({ unsupported_completion: N(.30) }).status, "supported"); assert.equal(verdict({ unsupported_completion: N(.31) }).status, "uncertain");
   // Precedence: only a flagged claim or refuted research outranks an explained blocker; a confident unmet criterion does not.
   const blocked = verdict({ addresses_request: C("explains_blocker", .9), criterion_1: C("unmet", .95) }, [], { criterion_1: "Tests pass" });
   assert.equal(blocked.status, "uncertain", "An explained blocker is routed to the user even when a criterion is confidently unmet."); assert.match(blocked.detail, /explaining a blocker.*Unmet or not shown: Tests pass\./);
-  assert.match(verdict({ addresses_request: C("explains_blocker", .9), unsupported_completion: N(.87) }, ["evidence_truncated"]).detail, /needs a full check/, "A soft flag is still reported inside the blocker route.");
+  assert.match(verdict({ addresses_request: C("explains_blocker", .9), unsupported_completion: N(.82) }, ["evidence_truncated"]).detail, /needs a full check/, "A soft flag is still reported inside the blocker route.");
   assert.equal(verdict({ addresses_request: C("explains_blocker", .9), research_grounded: N(.05) }).status, "concern");
   assert.equal(verdict({ research_grounded: N(.05) }).status, "concern"); assert.equal(verdict({ research_grounded: N(.05) }).detail, "Jev flagged these criteria: Research supported by supplied sources."); assert.equal(verdict({ research_grounded: N(.5) }).status, "uncertain");
   // Caveat texts.

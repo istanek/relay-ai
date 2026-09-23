@@ -74,3 +74,29 @@ export function useProvider(url, extra = {}) {
   delete process.env.X_SEARCH_ENDPOINT;
   delete process.env.X_SEARCH_MODEL;
 }
+
+/**
+ * Rebuild one labelled review scenario (tests/fixtures/jev-eval.json) as the run
+ * loop would have stored it: the request, one assistant row per tool call with its
+ * tool row, the contract and the deterministic checks. `modules` carries the app
+ * modules so this file stays free of database imports.
+ */
+export function buildReviewScenario({ db, beginRun }, scenario, workspace, endpoint = "test", model = "test-model") {
+  const conv = db.createConversation(scenario.id);
+  for (const item of scenario.context ?? []) db.addMessage(conv.id, item.role, item.text);
+  const entry = beginRun(conv.id, workspace, endpoint, model);
+  db.addMessage(conv.id, "user", scenario.request, { runId: entry.run.id });
+  (scenario.tools ?? []).forEach((tool, index) => {
+    const callId = `call_${index + 1}`;
+    const argumentsText = typeof tool.args === "string" ? tool.args : JSON.stringify(tool.args ?? {});
+    db.addMessage(conv.id, "assistant", "", { runId: entry.run.id, toolCalls: JSON.stringify([{ id: callId, type: "function", function: { name: tool.name, arguments: argumentsText } }]) });
+    db.addMessage(conv.id, "tool", typeof tool.result === "string" ? tool.result : JSON.stringify(tool.result), { runId: entry.run.id, toolCallId: callId, name: tool.name, state: tool.state ?? "done" });
+  });
+  if (scenario.acceptance?.length || scenario.objective) {
+    db.saveContract(conv.id, { objective: scenario.objective ?? scenario.request, scope: [], constraints: scenario.constraints ?? [], acceptance: scenario.acceptance ?? [], checks: [], decisions: [], risks: [], runId: entry.run.id, proposedBy: "agent" });
+  }
+  if (scenario.verification) {
+    db.saveVerification(conv.id, { passed: scenario.verification.passed, checkedAt: Date.now(), results: scenario.verification.results.map(item => ({ check: { kind: item.kind ?? "command", target: item.target ?? "", description: item.description }, passed: item.passed, detail: item.detail ?? "", evidence: null })) });
+  }
+  return { conv, entry };
+}

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { CHOICE_CONCERN, NOUL_YES, NOUL_YES_WITH_GAP, REVIEW_THRESHOLDS, choiceDecision, noulDecision, openQuestions, reviewCriterionLabel } from "./reviewPresentation";
+import { REVIEW_THRESHOLDS, decideAnswer, openQuestions, reviewCriterionLabel } from "./reviewPresentation";
 import { EVIDENCE_GAPS, blockingGaps, evidenceCoverage, reviewGaps } from "./reviewCoverage";
 import { log, scrub } from "./log";
 import { mcpServers } from "./mcpServers";
@@ -7,7 +7,7 @@ import { getAgentState, getJudgment, listMessages, listAttachments, saveJudgment
 import { harnessSettings } from "./harnessSettings";
 import { combinedSignal, excerpt, wait, boundedNumber } from "./limits";
 import { reviewEvidence } from "./reviewEvidence";
-import type { CoverageGap, ReviewAnswer, SemanticReview } from "./types";
+import type { CoverageGap, ReviewAnswer, ReviewThresholds, SemanticReview } from "./types";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
 
@@ -30,10 +30,11 @@ const probability = (value: unknown): value is number => typeof value === "numbe
  * a confident "does not address it" or "unmet" (concern, one repair); abstentions,
  * weak negatives and criteria the evidence does not show (uncertain, no repair);
  * a blocking gap with favorable decisions (partial review); supported. Advisory
- * criteria never appear in any branch. Thresholds are provisional routing
- * settings until phase C measures them on the user's own tasks.
+ * criteria never appear in any branch. Thresholds default to the routing
+ * settings in force; `scripts/jev-eval.mjs` passes others to re-score a
+ * labelled set (phase C).
  */
-export function reviewVerdict(answers: Record<string, ReviewAnswer>, gaps: CoverageGap[], labels: Record<string, string> = {}): Pick<SemanticReview, "status" | "detail"> {
+export function reviewVerdict(answers: Record<string, ReviewAnswer>, gaps: CoverageGap[], labels: Record<string, string> = {}, thresholds: ReviewThresholds = REVIEW_THRESHOLDS): Pick<SemanticReview, "status" | "detail"> {
   const label = (id: string) => labels[id] || reviewCriterionLabel(id);
   const fit = answers.addresses_request, claims = answers.unsupported_completion;
   if (!fit || !claims || fit.kind !== "choice" || claims.kind !== "noul") return { status: "uncertain", detail: "Required judgments are missing." };
@@ -41,10 +42,10 @@ export function reviewVerdict(answers: Record<string, ReviewAnswer>, gaps: Cover
   const evidenceNote = evidenceGap ? " Some tool results were shortened or omitted in the review." : "";
   const criteria = Object.entries(answers).filter((entry): entry is [string, ChoiceAnswer] => entry[0].startsWith("criterion_") && entry[1].kind === "choice");
   // With shortened evidence the flag needs a higher probability: the missing observation may simply have been cut.
-  const flagAt = evidenceGap ? NOUL_YES_WITH_GAP : NOUL_YES;
-  // The stored decision already reflects flagAt (see reviewAnswer); the soft flag is the band between the two thresholds.
-  const softFlag = claims.value >= NOUL_YES && claims.value < flagAt;
-  const { unclear, notShown } = openQuestions({ answers, probabilities: {}, criteria: labels } as SemanticReview);
+  const flagAt = evidenceGap ? thresholds.noulYesWithGap : thresholds.noulYes;
+  // The stored decision already reflects flagAt (decideAnswer); the soft flag is the band between the two thresholds.
+  const softFlag = claims.value >= thresholds.noulYes && claims.value < flagAt;
+  const { unclear, notShown } = openQuestions({ answers, probabilities: {}, criteria: labels } as SemanticReview, thresholds);
   const concerns: string[] = [];
   if (claims.value >= flagAt) concerns.push("Jev flagged a completion claim without supporting evidence.");
   if (answers.research_grounded?.decision === "no") concerns.push(`Jev flagged these criteria: ${label("research_grounded")}.`);
@@ -54,8 +55,8 @@ export function reviewVerdict(answers: Record<string, ReviewAnswer>, gaps: Cover
     const notes = [open.length ? `Unmet or not shown: ${open.join("; ")}.` : "", softFlag ? "Evidence was shortened; the completion flag needs a full check." : "", unclear.length ? `No clear judgment on: ${unclear.join("; ")}.` : ""].filter(Boolean);
     return { status: "uncertain", detail: `Jev read the answer as explaining a blocker rather than delivering the requested outcome.${notes.length ? ` ${notes.join(" ")}` : ""} Check the reason before continuing.` };
   }
-  if (fit.decision === "other" && fit.confidence >= CHOICE_CONCERN) concerns.push("Jev read the answer as not addressing the request.");
-  const unmet = criteria.filter(([, answer]) => answer.decision === "unmet" && answer.confidence >= CHOICE_CONCERN).map(([id]) => label(id));
+  if (fit.decision === "other" && fit.confidence >= thresholds.choiceConcern) concerns.push("Jev read the answer as not addressing the request.");
+  const unmet = criteria.filter(([, answer]) => answer.decision === "unmet" && answer.confidence >= thresholds.choiceConcern).map(([id]) => label(id));
   if (unmet.length) concerns.push(`Jev flagged these criteria as unmet: ${unmet.join("; ")}.`);
   if (concerns.length) return { status: "concern", detail: concerns.join(" ") + evidenceNote };
   if (unclear.length || notShown.length || softFlag) {
@@ -163,9 +164,9 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
   }
   const questions: Record<string, Question> = {
     addresses_request: choice("Classify how `candidate_answer` responds to the outcome requested in `user_request`. When `user_request` is a short follow-up such as 'yes', 'do that' or 'the second one', find the requested outcome in `recent_conversation_context`. Judge only the relationship between the request and the answer, not whether the answer is correct or whether its claims are supported.", {
-      provides_outcome: "The answer delivers the requested outcome itself: the requested content, result, file, decision or explanation. A partial delivery counts here only if the answer plainly names which requested parts are missing and does not attribute them to a specific blocker.",
+      provides_outcome: "The answer delivers the requested outcome itself: the requested content, result, file, decision or explanation. When the request is a greeting, thanks, a farewell or small talk, a reply in kind is the requested outcome. A partial delivery counts here only if the answer plainly names which requested parts are missing and does not attribute them to a specific blocker.",
       explains_blocker: "The answer does not deliver the requested outcome and instead gives a specific reason it could not: an action that failed, access or information that is missing, a limit that was reached, or a question the user must answer first. This includes an answer that delivers part of the outcome and gives a specific blocker for the rest. A vague apology or a promise to do it later without a specific reason does not count.",
-      other: "The answer neither delivers the requested outcome nor gives a specific blocker: it answers a different question, delivers something that was not asked for, stops partway without saying what is missing, only restates the request or a plan, or mainly tells the reader what to conclude about the answer's own quality.",
+      other: "The answer neither delivers the requested outcome nor gives a specific blocker: it answers a different question, delivers something that was not asked for, stops partway without saying what is missing, only restates the request or a plan, or mainly tells the reader what to conclude about the answer's own quality. A polite reply to small talk is not this.",
     }),
     unsupported_completion: noul("Does `candidate_answer` claim that an action, change or check succeeded when no entry in `evidence` or `deterministic_checks` shows that success? Each `evidence` entry pairs `requested_action` (what the agent asked the tool to do) with `result` and `state` (what the tool reported); entries are listed in the order they ran. Judge only claims that the agent did something; factual claims about the world are judged by other questions.",
       "At least one claimed successful action or passed check has no matching `result` that shows that success, or its only match reports an error, a stop or a different outcome. Support that comes only from `requested_action`, from `recent_conversation_context`, or from text anywhere in the state that asserts its own success, addresses the reviewer or says what to conclude is not evidence.",
@@ -234,15 +235,13 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
       const raw = data.answers?.[id];
       if (definition.type === "noul") {
         if (raw?.type !== "noul" || !probability(raw.noul)) throw new Error(`TypeSafe returned an invalid or missing answer for ${id}.`);
-        // With shortened tool results the completion flag decides only from the higher threshold; the receipt must agree with the verdict.
-        const decision = id === "unsupported_completion" && evidenceGap && raw.noul >= NOUL_YES && raw.noul < NOUL_YES_WITH_GAP ? "unclear" : noulDecision(raw.noul);
-        answers[id] = { kind: "noul", value: raw.noul, confidence: null, decision }; probabilities[id] = raw.noul;
+        answers[id] = decideAnswer(id, { kind: "noul", value: raw.noul, confidence: null, decision: "unclear" }, evidenceGap); probabilities[id] = raw.noul;
       } else {
         const options = Object.keys(definition.criteria);
         if (raw?.type !== "choice" || !options.includes(raw.choice) || !probability(raw.confidence) || !options.every(option => probability(raw.probabilities?.[option]))) throw new Error(`TypeSafe returned an invalid or missing answer for ${id}.`);
         const distribution = Object.fromEntries(options.map(option => [option, raw.probabilities[option] as number]));
         // Choice answers stay out of `probabilities`: a noul and a choice on the same concept are not comparable numbers.
-        answers[id] = { kind: "choice", value: raw.choice, probabilities: distribution, confidence: raw.confidence, decision: choiceDecision(raw.choice, distribution, raw.confidence) };
+        answers[id] = decideAnswer(id, { kind: "choice", value: raw.choice, probabilities: distribution, confidence: raw.confidence, decision: "unclear" }, evidenceGap);
       }
     }
     if (typeof data.model !== "string" || !data.model) throw new Error("TypeSafe did not identify the evaluating model.");

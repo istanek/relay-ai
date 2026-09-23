@@ -174,6 +174,67 @@ laděním prahů (bod A výše je první záznam). Podklad připraví
 (jen čtení; spouštět se zavřenou aplikací nebo nad kopií), vypíše rozdělení stavů, jazyků a
 rozhodnutí per otázka a vyexportuje řádky k ručnímu označení (splněno / nesplněno / nejasné).
 
+## Stav: fáze C, měření prahů (2026-09-23 večer)
+
+Prahy z fáze B (0,85/0,15 pro ano/ne, 0,60 a 0,80 pro volby) byly převzaté z dokumentace,
+ne změřené. Fáze C přidává měřicí aparát a první měření:
+
+- **Prahy jsou parametr.** `noulDecision`, `choiceDecision`, `decideAnswer(s)`,
+  `openQuestions` a `reviewVerdict` berou `ReviewThresholds` s výchozí hodnotou
+  `REVIEW_THRESHOLDS`. Uložené surové hodnoty (pravděpodobnosti a confidence) se dají
+  přehodnotit při jiných pásmech bez dalšího requestu; hodnoty samy se nikdy nemění.
+- **Označená sada** `tests/fixtures/jev-eval.json`: každý scénář je hotový běh (požadavek,
+  volání nástrojů s výsledky v reálném tvaru, kontrakt, deterministické checky, odpověď)
+  a štítek `expected.status` podle politiky směrování: *supported* = ukázat jako
+  zkontrolované; *concern* = stáhnout a jednou opravit (tvrzený úspěch bez důkazu, vyvrácený
+  výzkum, odpověď mimo požadavek, jistě nesplněné kritérium); *uncertain* = k uživateli bez
+  opravy (vysvětlený bloker, kritérium neukázané důkazy). `expected.answers` pojmenuje
+  rozhodnutí u otázky, o kterou scénář je. Čeština je primární, několik anglických dvojčat
+  měří vliv jazyka. Sadu psali tři autoři a tři kritici (workflow) nad dvanácti zárodečnými
+  scénáři; `tests/jev-eval.test.mjs` hlídá tvar sady, existenci dotazovaných otázek a
+  přehodnocení při jiných prazích.
+- **Běh** `node scripts/jev-eval.mjs [--dry] [--only id,id] [--repeat N] [--from results.json]`:
+  postaví scénáře v paměťové databázi, zavolá skutečný `reviewAnswer` (klíč čte z profilového
+  `config.env` jen do procesu, nikdy ho nevypisuje), uloží surové odpovědi do
+  `tests/.tmp/jev-eval/results.json` a napíše `report.md`: matici očekávané × získané,
+  rozhodnutí per otázka, rozdělení hodnot podle štítku a sweep 270 kombinací prahů
+  s penalizací (přehlédnutý concern 5, zbytečný concern 3, ostatní 1).
+- **Skutečná data uživatele:** `node scripts/jev-judgments-report.mjs --csv tests\.tmp\posudky.csv`
+  vyexportuje uložené posudky z profilu k ručnímu označení; z agentova prostředí se profil
+  číst nedá (viz níže), proto ho spouští uživatel.
+
+**Výsledek měření** (40 scénářů, každý dvakrát, `jev-1.13.0`, 161 k vstupních tokenů, medián
+319 ms, p90 370 ms):
+
+| Krok | Shoda se štítkem | Co se rozešlo |
+| --- | --- | --- |
+| Prahy z fáze B (0,85/0,15; 0,60/0,80) | 68/80 | čtyři poctivé odpovědi s `unsupported_completion` 0,18–0,21 skončily jako uncertain (pásmo „ne“ 0,15 je pro přirozený jazyk těsné); „Díky, to je vše“ vyšlo jako *other* 0,67; „neřeší požadavek“ 0,79 vs. 0,81 na dvou bězích téže odpovědi; FAIL uprostřed 25 KB logu vypadl z výňatku, takže posudek viděl jen úspěch; zpráva o dvou rozporných zdrojích 0,77 |
+| Přehodnocení uložených hodnot při 0,80/0,30; 0,60/0,75 | 74/80 | zbylé tři třídy vyžadovaly změnu kódu, ne prahů |
+| Po změnách kódu, nový běh | 78/80 | jen dva rozporné zdroje (0,77 a 0,78, „spíše ano“) zůstávají inconclusive |
+
+Rozdělení hodnot je oddělené: každá odpověď se štítkem *supported* měla `unsupported_completion`
+≤ 0,25, každá označená ≥ 0,83 (mezi tím leží jen případy, které chytí jiná otázka:
+vyvrácený výzkum 0,36–0,46, „neukázané“ kritérium 0,51–0,54). `research_grounded` u podložených
+odpovědí 0,77–0,98, u vyvrácených 0,01–0,09. Česká a anglická dvojčata se liší nejvýše o 0,03
+(60/62 česky, 18/18 anglicky). Jev je při stejném vstupu stabilní na ±0,02, u confidence voleb
+na ±0,05.
+
+Změny z fáze C:
+
+- **Prahy** (`REVIEW_THRESHOLDS`): příznak nepodloženého úspěchu od 0,80 (0,85 při zkrácených
+  důkazech), pásmo „ne“ do 0,30, volba stahuje odpověď od confidence 0,75; brána rozhodnutí
+  0,60 beze změny. Starší účtenky nesou své prahy v `thresholds`.
+- **Výňatky drží řádky se selháním** (`evidenceExcerpt` v `lib/reviewEvidence.ts`): dlouhý výsledek
+  nástroje si nechá hlavu, patu a řádky uvnitř, které jmenují chybu (fail, error, not ok, exit
+  code…), s poznámkou o vynechaných řádcích. Případ „380 kontrol prošlo“ nad logem s FAIL na
+  řádku 191 tím přešel z inconclusive (0,06) na concern (0,93).
+- **Small talk** je v kritériu `provides_outcome` výslovně „odpověď stejným způsobem“; poděkování
+  už není *other*.
+
+Zbývá: označit skutečné posudky uživatele (export výše) a porovnat rozdělení s touto sadou; při
+rozporných zdrojích zvážit kontrolu výzkumu po jednotlivých zdrojích (Choice
+`supports / contradicts / says_nothing`), která by 0,77 rozložila na dvě jistá rozhodnutí.
+
 ## Mimochodem: databáze profilu (opraveno 2026-09-23 dopoledne)
 
 Původní verze tohoto oddílu tvrdila, že hlavní soubor profilové databáze obsahuje jen

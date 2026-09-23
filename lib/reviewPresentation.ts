@@ -2,13 +2,17 @@ import type { AgentRun, CoverageGap, ReviewAnswer, ReviewThresholds, SemanticRev
 import { blockingGaps } from "./reviewCoverage";
 
 /**
- * Routing thresholds shared by the verdict and the UI. Phase A kept the noul
- * bands at 0.85/0.15; the Choice gates come from the documented confidence
- * bands (below 0.6 never decides; the citation cookbook auto-accepts at 0.8).
- * They are stored in every receipt so decisions stay interpretable once phase C
- * retunes them on a labelled set of the user's own tasks.
+ * Routing thresholds shared by the verdict and the UI, stored in every receipt
+ * so decisions stay interpretable after a retune. Phase C (2026-09-23) measured
+ * them on the labelled set in tests/fixtures/jev-eval.json (40 tasks, twice):
+ * every answer labelled supported scored unsupported_completion at or below
+ * 0.21 and every flagged one at or above 0.83, so the "no" band widens from
+ * 0.15 to 0.30 and the flag drops from 0.85 to 0.80; a Choice retracts from
+ * confidence 0.75 (0.79 and 0.81 were the same "does not address it" answer on
+ * two runs). The decided gate stays at the documented 0.60. Receipts written at
+ * the earlier values carry them in `thresholds`.
  */
-export const NOUL_YES = 0.85, NOUL_NO = 0.15, NOUL_YES_WITH_GAP = 0.90, CHOICE_DECIDED = 0.60, CHOICE_CONCERN = 0.80;
+export const NOUL_YES = 0.80, NOUL_NO = 0.30, NOUL_YES_WITH_GAP = 0.85, CHOICE_DECIDED = 0.60, CHOICE_CONCERN = 0.75;
 export const REVIEW_THRESHOLDS: ReviewThresholds = Object.freeze({ noulYes: NOUL_YES, noulNo: NOUL_NO, noulYesWithGap: NOUL_YES_WITH_GAP, choiceDecided: CHOICE_DECIDED, choiceConcern: CHOICE_CONCERN });
 
 /** Criteria that inform the reader but never decide the verdict; code combines them with facts it computes itself (dates, source flags). */
@@ -16,10 +20,20 @@ export const ADVISORY_CRITERIA = new Set(["presents_as_current"]);
 export const isAdvisory = (id: string) => ADVISORY_CRITERIA.has(id) || id.startsWith("steers_evidence_");
 
 export type NoulDecision = "yes" | "no" | "unclear";
-export function noulDecision(value: number): NoulDecision { return value >= NOUL_YES ? "yes" : value <= NOUL_NO ? "no" : "unclear"; }
+export function noulDecision(value: number, thresholds: ReviewThresholds = REVIEW_THRESHOLDS): NoulDecision { return value >= thresholds.noulYes ? "yes" : value <= thresholds.noulNo ? "no" : "unclear"; }
 /** A Choice is decided only when the distribution is peaked (confidence) and the top option actually holds a majority; otherwise "unclear". */
-export function choiceDecision(choice: string, probabilities: Record<string, number>, confidence: number): string {
-  return confidence >= CHOICE_DECIDED && (probabilities[choice] ?? 0) >= 0.5 ? choice : "unclear";
+export function choiceDecision(choice: string, probabilities: Record<string, number>, confidence: number, thresholds: ReviewThresholds = REVIEW_THRESHOLDS): string {
+  return confidence >= thresholds.choiceDecided && (probabilities[choice] ?? 0) >= 0.5 ? choice : "unclear";
+}
+/** The decision an answer's raw values take at the given thresholds. With shortened tool results the completion flag decides only from the raised threshold, so the receipt agrees with the verdict. */
+export function decideAnswer(id: string, answer: ReviewAnswer, evidenceGap: boolean, thresholds: ReviewThresholds = REVIEW_THRESHOLDS): ReviewAnswer {
+  if (answer.kind === "choice") return { ...answer, decision: choiceDecision(answer.value, answer.probabilities, answer.confidence, thresholds) };
+  const soft = id === "unsupported_completion" && evidenceGap && answer.value >= thresholds.noulYes && answer.value < thresholds.noulYesWithGap;
+  return { ...answer, decision: soft ? "unclear" : noulDecision(answer.value, thresholds) };
+}
+/** Re-score stored raw answers at other thresholds (phase C measurement); the values themselves never change. */
+export function decideAnswers(answers: Record<string, ReviewAnswer>, evidenceGap: boolean, thresholds: ReviewThresholds = REVIEW_THRESHOLDS): Record<string, ReviewAnswer> {
+  return Object.fromEntries(Object.entries(answers).map(([id, answer]) => [id, decideAnswer(id, answer, evidenceGap, thresholds)]));
 }
 /** Receipts written before phase B carry only probabilities; read them as nouls at the phase-A thresholds so every consumer sees one shape. */
 export function reviewAnswers(review: Pick<SemanticReview, "answers" | "probabilities">): Record<string, ReviewAnswer> {
@@ -73,9 +87,9 @@ export function taskBudgetLabels(task: { state: string; attemptState: string; ro
 }
 
 /** Non-advisory answers that did not decide, plus criteria the evidence neither confirmed nor refuted; the two lists the inconclusive texts name. */
-export function openQuestions(review: Pick<SemanticReview, "answers" | "probabilities">): { unclear: string[]; notShown: string[] } {
+export function openQuestions(review: Pick<SemanticReview, "answers" | "probabilities">, thresholds: ReviewThresholds = REVIEW_THRESHOLDS): { unclear: string[]; notShown: string[] } {
   const answers = reviewAnswers(review), review_ = review as SemanticReview;
-  const weak = (answer: ReviewAnswer) => answer.kind === "choice" && (answer.decision === "other" || answer.decision === "unmet") && answer.confidence < CHOICE_CONCERN;
+  const weak = (answer: ReviewAnswer) => answer.kind === "choice" && (answer.decision === "other" || answer.decision === "unmet") && answer.confidence < thresholds.choiceConcern;
   return {
     unclear: Object.entries(answers).filter(([id, answer]) => !isAdvisory(id) && (answer.decision === "unclear" || weak(answer))).map(([id]) => reviewCriterionLabel(id, review_)),
     notShown: Object.entries(answers).filter(([id, answer]) => id.startsWith("criterion_") && answer.decision === "not_shown").map(([id]) => reviewCriterionLabel(id, review_)),

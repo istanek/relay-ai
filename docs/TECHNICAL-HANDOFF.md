@@ -244,6 +244,14 @@ Added 2026-09-23 (branch `refactor/architecture-hardening`):
   `set_task_contract`, `delegate_tasks`). The budget fixtures in `tests/harness.test.mjs`
   and `tests/output-recovery.test.mjs` moved from 16k windows to 20k/26k so the saved
   output limits stay exact; any further catalog growth costs output tokens on 16k models.
+- **Jev phase C.** `scripts/jev-eval.mjs` runs the labelled set in `tests/fixtures/jev-eval.json`
+  (40 tasks, Czech-first, written by three author agents and three critics over twelve seeds)
+  against the live reviewer and re-scores stored answers at other thresholds. Measured bands:
+  flag 0.80 (0.85 with an evidence gap), "no" 0.30, Choice retracts from 0.75; 78/80 on two
+  passes. Long tool results now keep failure lines when excerpted (`evidenceExcerpt`); small talk
+  answered in kind is the requested outcome. Details and the residual case in
+  `docs/JEV-REVIEW-2026-09-23.md`, section "fáze C". The user's own judgments are still to be
+  labelled (`scripts/jev-judgments-report.mjs --csv`, run from the user's side).
 - **Test runner.** `scripts/test.mjs` now defaults `SPARK_CHAT_DB` to `:memory:`.
   A test that touched the database before its own setup wrote into the developer's
   `data/spark-chat.db` (28 fixture conversations had accumulated there); those rows
