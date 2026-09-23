@@ -60,7 +60,8 @@ bots shipped as the default configuration.
 
 ## Downloads and continuing on another computer
 
-Separate unsigned Windows installers:
+The [GitLab release](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.0.5)
+contains separate unsigned Windows installers:
 
 - `RTX-Spark-AI-1.0.5-windows-x64-setup.exe` — Intel/AMD Windows.
 - `RTX-Spark-AI-1.0.5-windows-arm64-setup.exe` — Windows on ARM.
@@ -76,8 +77,28 @@ Start development from the [technical handoff](TECHNICAL-HANDOFF.md).
 
 ## Verification and limits
 
-_Filled in when the installers are built: test count, type check, build IDs,
-payload manifests and SHA-256 checksums._
+All **592 regression tests** passed on native Windows ARM64 with the bundled team
+in place (the suite itself runs against the neutral presets), TypeScript passed,
+and the first launch of the packaged build with an empty profile showed the five
+bots with their avatars (`scripts/ui-default-team.mjs`). The Electron checks for
+the scheduling card and the handoff view passed on the same source.
+
+Release source: tag `v1.0.5` on `main` (`d9c4ffc`). The isolated
+`.next-release` build ID is **`54kBooDFvoTtMjimUDx3v`**. Payload audits passed
+for **17,434 x64 files** and **17,433 ARM64 files** with architecture-matching
+native dependencies from locked archives; the NSIS decoder extracted and
+SHA-256-verified 17,506 and 17,505 files respectively before the installers were
+compiled. No dependency changed since 1.0.4 (the lock file differs only in the
+package's own version).
+
+```text
+4ab652ca1976f2c6909ae059fdefe5e47e96332b08fee410f43e3f80c9901f8b  RTX-Spark-AI-1.0.5-windows-x64-setup.exe
+6c8d53ef988d493b6022c0d74dd5964fe67f3ca4720950ff404e536201c912ae  RTX-Spark-AI-1.0.5-windows-arm64-setup.exe
+```
+
+Packaging note: the release script now extracts native packages with the
+Windows system tar; GNU tar from Git for Windows, when first on PATH, read the
+archive path as a remote host and failed.
 
 Known limits carried into this release:
 

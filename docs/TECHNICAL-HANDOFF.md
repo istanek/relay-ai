@@ -260,6 +260,17 @@ Added 2026-09-23 (branch `refactor/architecture-hardening`):
 
 ## Current release status
 
+**1.0.5 is published (2026-09-23).** Tag `v1.0.5` identifies source commit
+`d9c4ffc` on `main`, merged from `refactor/architecture-hardening` (25 commits: the
+loop decomposition, Jev phases A to C, bot scheduling, the handoff view, the bundled
+team). Release build `54kBooDFvoTtMjimUDx3v`; payload audits 17,434 x64 and 17,433
+ARM64 files; NSIS extraction verified; 592/592 tests. Checksums and limits are in
+[RELEASE-1.0.5.md](RELEASE-1.0.5.md). Installers were uploaded to the generic package
+registry `sparkai/1.0.5` and linked from the GitLab release by
+`scripts/publish-gitlab-release.mjs`. Everything below this paragraph about 1.0.4 is
+historical.
+
+
 **ARM64 installer follow-up (2026-09-22):** the published 1.0.4 ARM64 installer
 can omit the application EXE and eight DLLs because its NSIS decoder does not
 support the archive's automatic ARM64 compression filter. A native ARM64
