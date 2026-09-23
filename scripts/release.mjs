@@ -49,7 +49,9 @@ async function nativePackage(name, destination) {
     writeFileSync(archive, bytes);
   }
   mkdirSync(destination, { recursive: true });
-  await run("tar", ["-xzf", archive, "-C", destination, "--strip-components", "1"]);
+  // Windows ships bsdtar in System32; GNU tar from Git for Windows, when it is first on PATH, reads "C:\..." as a remote host ("Cannot connect to C") and mishandles the archive.
+  const systemTar = process.platform === "win32" ? join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "tar";
+  await run(existsSync(systemTar) ? systemTar : "tar", ["-xzf", archive, "-C", destination, "--strip-components", "1"]);
 }
 
 if (!process.argv.includes("--skip-build")) {
