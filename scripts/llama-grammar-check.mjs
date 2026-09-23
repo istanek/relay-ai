@@ -11,12 +11,12 @@
  * app's profile (an in-memory database is used for the catalog).
  */
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url)), root = join(here, "..");
 if (!process.execArgv.some(flag => flag.includes("strip-types"))) {
-  const result = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--import", join(root, "tests/register.mjs"), fileURLToPath(import.meta.url), ...process.argv.slice(2)], { stdio: "inherit", cwd: root });
+  const result = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--import", pathToFileURL(join(root, "tests/register.mjs")).href, fileURLToPath(import.meta.url), ...process.argv.slice(2)], { stdio: "inherit", cwd: root });
   process.exit(result.status ?? 1);
 }
 Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", SPARK_LOG_DIR: "", OLLAMA_LAN_DISCOVERY: "false", LLM_ENDPOINTS: "check", LLM_CHECK_URL: "http://127.0.0.1:9/v1", LLM_CHECK_TYPE: "openai" });
