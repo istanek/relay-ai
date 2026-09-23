@@ -145,6 +145,8 @@ export function tickTasks(now = Date.now()) {
     break;
   }
 }
+/** Whether the interval that claims due tasks is armed in this process (Diagnostics). */
+export function schedulerRunning() { return Boolean(shared.sparkTaskTimer) && !shared.sparkTaskStopped; }
 export function startScheduler() {
   if (shared.sparkTaskTimer || shared.sparkTaskStopped) return;
   db();

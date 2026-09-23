@@ -119,9 +119,12 @@ export const tools: ToolDefinition[] = [
   }, ["steps"]),
 ];
 
-export const availableTools = () => tools.filter(tool => {
+/** The catalog a speaker sees: the worker policy, service availability and, when the bot limits its tools, its allow-list. A bot that cannot hand off does not see handoff_to_bot. */
+export const availableTools = (bot?: Pick<BotProfile, "tools" | "handoffs" | "teammates">) => tools.filter(tool => {
   const name = tool.function.name;
   if (!workerToolAllowed(name)) return false;
+  if (bot?.tools && !bot.tools.includes(name)) return false;
+  if (name === "handoff_to_bot" && bot && (!bot.handoffs || !bot.teammates.length)) return false;
   if (name === "google_list_accounts") return googleAccountsForBot().length > 0;
   const googleService = googleToolService(name);
   if (googleService) return googleAccountsForBot().some(account => account.services.includes(googleService));
@@ -172,6 +175,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   }
   validate(args, definition.function.parameters, name);
   if (!workerToolAllowed(name)) throw new Error("Delegated workers may only read and search. Return findings to the parent; no action was executed.");
+  if (context.bot?.tools && !context.bot.tools.includes(name)) throw new Error(`${context.bot.name}'s toolset does not include ${name}. Use the tools offered; the user can extend this bot's tools in Bot settings.`);
   assertGoogleConversationAccess(context.conversationId, context.bot?.id);
   if (name === "google_list_accounts") return { result: { accounts: googleAccountsForBot() }, detail: "Listed Google accounts available to this bot" };
   const googleService = googleToolService(name);

@@ -91,7 +91,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const budget: OutputBudget = { outputCeiling: cfg.maxTokens, recoveringOutput: false };
   const preparedConfig = (requestIndex: number, pressure = 1) => {
     cfg.maxTokens = budget.outputCeiling;
-    const inputReserve = requiredInputReserve(conversationId, requestIndex, budgetedConfig(), root, pressure);
+    const inputReserve = requiredInputReserve(conversationId, requestIndex, budgetedConfig(), root, pressure, speaker.bot);
     cfg.maxTokens = Math.max(128, Math.min(budget.outputCeiling, cfg.contextTokens! - inputReserve));
     return budgetedConfig();
   };
@@ -129,11 +129,11 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       if (final) prepareClosing(cfg, budget);
       const requestIndex = nextRequestIndex(conversationId);
       let prepared: Awaited<ReturnType<typeof prepareMessages>>;
-      try { prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex), root, options.signal, emit); }
+      try { prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex), root, options.signal, emit, 1, speaker.bot); }
       catch (error) {
         if (!isTaskBudgetError(error) || !error.closingReserved || final) throw error;
         verdict.finalReason = error.message; final = true; prepareClosing(cfg, budget);
-        prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex), root, options.signal, emit);
+        prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex), root, options.signal, emit, 1, speaker.bot);
       }
       // A reducer may legitimately spend the penultimate request during context
       // preparation. Change this request to the closing answer before dispatch.
@@ -154,7 +154,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         if (force || Date.now() - lastSaved >= 250) { updateMessage(stored.id, content, reasoning, "", "active"); lastSaved = Date.now(); }
       };
       const callbacks = {
-        signal: options.signal, useTools: !final, tools: final ? undefined : availableTools(),
+        signal: options.signal, useTools: !final, tools: final ? undefined : availableTools(speaker.bot),
         onToolArguments: codeProgressReporter(options.runId, root, stored.id, emit),
         onDelta: (text: string) => {
           if (firstDelta && prose.hadProse && text) emit({ type: "delta", text: "\n\n" });
@@ -177,7 +177,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           // An explicit new capacity already shrinks the budget. A second
           // arbitrary reduction can make even the system prompt stop fitting.
           const pressure = smallerCapacity ? 1 : 0.65;
-          prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex, pressure), root, options.signal, emit, pressure);
+          prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex, pressure), root, options.signal, emit, pressure, speaker.bot);
           appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), recoveringOutput: budget.recoveringOutput, repair, closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
           ledger.contextTokens = prepared.estimatedTokens; ledger.contextWindow = prepared.limit;
           turn = await requestTurn();

@@ -44,3 +44,23 @@ export const STAGE_ICONS: Record<string, string> = {
   memory: "list", session_search: "search", user_profile: "list",
   schedule_task: "list",
 };
+
+/**
+ * The groups a bot's toolset is edited by. Every catalog tool belongs to exactly
+ * one group (tests/bot-tools.test.mjs pins that), so a group checkbox is a
+ * complete statement and nothing is silently left out.
+ */
+export const TOOL_GROUPS: { id: string; label: string; note: string; tools: string[] }[] = [
+  { id: "research", label: "Research", note: "Web search, X.com research, page reading and recall of earlier results.", tools: ["web_search", "x_search", "fetch_page", "obs_recall"] },
+  { id: "workspace", label: "Workspace reading", note: "Listing, reading and searching files; viewing images.", tools: ["list_files", "read_file", "search_files", "view_image"] },
+  { id: "editing", label: "Files and commands", note: "Writing and editing files, running commands, preparing a development runtime.", tools: ["write_file", "edit_file", "run_command", "ensure_runtime"] },
+  { id: "images", label: "Image generation", note: "Generating images with the configured image service.", tools: ["generate_image"] },
+  { id: "team", label: "Team", note: "Handing off, delegating read-only work and scheduling tasks.", tools: ["handoff_to_bot", "delegate_tasks", "schedule_task"] },
+  { id: "memory", label: "Memory and history", note: "Long-term notes, the shared profile, past chats and conversation history.", tools: ["memory", "user_profile", "history_recall", "session_search"] },
+  { id: "planning", label: "Planning and checks", note: "The plan, the task contract and completion checks.", tools: ["update_plan", "set_task_contract", "verify_task"] },
+  { id: "setup", label: "Setup and integrations", note: "MCP servers, skills and their installation.", tools: ["mcp_list_servers", "mcp_list_tools", "mcp_call", "install_mcp_server", "install_skill", "read_skill"] },
+  { id: "accounts", label: "Google accounts", note: "Gmail, Drive and Calendar through granted accounts.", tools: ["google_list_accounts", "gmail_search", "gmail_read_messages", "gmail_read_thread", "drive_search", "drive_read_document", "calendar_list_calendars", "calendar_list_events"] },
+];
+export const ALL_TOOL_NAMES: ReadonlySet<string> = new Set(TOOL_GROUPS.flatMap(group => group.tools));
+/** The tool names of the named groups, in catalog-independent order. */
+export const toolsInGroups = (ids: string[]) => TOOL_GROUPS.filter(group => ids.includes(group.id)).flatMap(group => group.tools);

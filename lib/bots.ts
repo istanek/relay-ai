@@ -2,6 +2,7 @@ import { db, newId } from "./db";
 import { BOT_PRESETS, DEFAULT_BOT, botIdentity, type BotProfile } from "./botTypes";
 import { resolveEndpoint } from "./provider";
 import { validBotImage } from "./botImage";
+import { ALL_TOOL_NAMES } from "./toolMetadata";
 import bundled from "./defaultBots";
 
 /**
@@ -21,9 +22,10 @@ export function bundledBots(input: unknown = process.env.SPARK_DEFAULT_TEAM === 
     && text(bot.id, 100) && text(bot.name, 40) && text(bot.avatar, 16) && /^#[0-9a-f]{6}$/i.test(bot.color ?? "") && text(bot.description, 240) && text(bot.instructions, 4000)
     && typeof bot.handoffs === "boolean" && typeof bot.endpoint === "string" && typeof bot.model === "string"
     && Array.isArray(bot.teammates) && bot.teammates.every((id: unknown) => typeof id === "string" && ids.has(id) && id !== bot.id)
-    && (bot.avatarImage === undefined || validBotImage(bot.avatarImage)));
+    && (bot.avatarImage === undefined || validBotImage(bot.avatarImage))
+    && (bot.tools === undefined || (Array.isArray(bot.tools) && bot.tools.every((name: unknown) => typeof name === "string" && ALL_TOOL_NAMES.has(name)))));
   if (!valid) return structuredClone(BOT_PRESETS);
-  return (input as BotProfile[]).map(bot => ({ id: bot.id, name: bot.name, avatar: bot.avatar, color: bot.color, description: bot.description, instructions: bot.instructions, handoffs: bot.handoffs, endpoint: bot.endpoint, model: bot.model, teammates: [...bot.teammates], ...(bot.avatarImage ? { avatarImage: bot.avatarImage } : {}) }));
+  return (input as BotProfile[]).map(bot => ({ id: bot.id, name: bot.name, avatar: bot.avatar, color: bot.color, description: bot.description, instructions: bot.instructions, handoffs: bot.handoffs, endpoint: bot.endpoint, model: bot.model, teammates: [...bot.teammates], ...(bot.avatarImage ? { avatarImage: bot.avatarImage } : {}), ...(bot.tools ? { tools: [...bot.tools] } : {}) }));
 }
 export function bots(): BotProfile[] {
   const stored = db().prepare("SELECT value FROM settings WHERE key='bot_profiles'").get() as { value: string } | undefined;
@@ -47,7 +49,9 @@ export function saveBot(input: Record<string, unknown>) {
   if (Boolean(endpoint) !== Boolean(model)) throw new Error("Choose both a connection and model, or leave both at the app default.");
   if (endpoint) resolveEndpoint(endpoint);
   if (!Array.isArray(input.teammates) || input.teammates.length > 19 || input.teammates.some(value => typeof value !== "string" || value === id || !all.some(item => item.id === value))) throw new Error("Choose existing teammates other than this bot.");
-  const bot: BotProfile = { id, name: text("name", 40), avatar: text("avatar", 16), color: text("color", 7), description: text("description", 240), instructions: text("instructions", 4000), handoffs: input.handoffs === true, endpoint, model, teammates: [...new Set(input.teammates as string[])] };
+  if (input.tools !== undefined && (!Array.isArray(input.tools) || input.tools.some(value => typeof value !== "string" || !ALL_TOOL_NAMES.has(value)))) throw new Error("Choose tools from the catalog.");
+  const bot: BotProfile = { id, name: text("name", 40), avatar: text("avatar", 16), color: text("color", 7), description: text("description", 240), instructions: text("instructions", 4000), handoffs: input.handoffs === true, endpoint, model, teammates: [...new Set(input.teammates as string[])],
+    ...(Array.isArray(input.tools) ? { tools: [...new Set(input.tools as string[])] } : {}) };
   if (!/^#[0-9a-f]{6}$/i.test(bot.color)) throw new Error("Choose an avatar color.");
   if (/[<>\r\n]/.test(bot.avatar)) throw new Error("Use an emoji or short initials for the avatar.");
   if (input.avatarImage !== undefined && input.avatarImage !== "" && !validBotImage(input.avatarImage)) throw new Error("Use a generated 96 × 96 PNG bot icon (maximum 64 KiB).");

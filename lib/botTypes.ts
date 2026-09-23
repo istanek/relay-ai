@@ -1,5 +1,6 @@
 export type BotIdentity = { id: string; name: string; avatar: string; color: string; avatarImage?: string };
-export type BotProfile = BotIdentity & { description: string; instructions: string; handoffs: boolean; endpoint: string; model: string; teammates: string[] };
+/** `tools` is an allow-list of catalog tool names; absent means every tool the app offers (TOOL_GROUPS in toolMetadata edits it by group). */
+export type BotProfile = BotIdentity & { description: string; instructions: string; handoffs: boolean; endpoint: string; model: string; teammates: string[]; tools?: string[] };
 export type BotHandoff = { from: BotIdentity; to: BotIdentity; reason: string };
 export const DEFAULT_BOT: BotProfile = {
   id: "spark", name: "Spark", avatar: "✦", color: "#a78bfa",
