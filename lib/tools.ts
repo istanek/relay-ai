@@ -98,7 +98,7 @@ export const tools: ToolDefinition[] = [
     content: { ...str("Complete USER.md; required for update.", true), maxLength: 6000 },
     expected_hash: { ...str("sha256 from read; required for update."), minLength: 64, maxLength: 64 },
   }, ["action"]),
-  define("memory", "Keep project knowledge and reusable facts across chats. Default scope: workspace; global applies everywhere. List before replacing/forgetting, using the updated timestamp. No secrets or authorization. Personal background/preferences belong in About you via user_profile. SOUL is user-controlled.", {
+  define("memory", "Keep project knowledge, methods and reusable facts across chats. Default scope: workspace; global applies everywhere. List before replacing/forgetting, using the updated timestamp. Skip runtime-reported facts (installed skills, MCP servers, models): they go stale. No secrets or authorization. Preferences belong in About you via user_profile. SOUL is user-controlled.", {
     action: { type: "string", enum: ["list", "remember", "forget"] }, scope: { type: "string", enum: ["workspace", "global"] },
     query: str("Optional filter for list."), key: { ...str("Short stable topic key for remember."), maxLength: 100 }, value: { ...str("Concise fact or explicit preference."), maxLength: 800 },
     id: str("Memory ID for forget."), expected_updated: integer("Timestamp from list; required to replace or forget an existing note.", 1, Number.MAX_SAFE_INTEGER),

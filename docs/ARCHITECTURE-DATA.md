@@ -315,8 +315,9 @@ human-readable aggregate of **all** bots' notes, with per-bot files alongside.
 The aggregate is not the source used to inject another bot's notes into a prompt.
 
 `app/AgentProfile.tsx` and `app/api/agent-memory/route.ts` provide editing and
-history lookup. Embedded bot settings display bot-scoped Memory/History; shared
-identity documents remain available in their general Settings area. Reading the
+history lookup. Embedded bot settings display bot-scoped Memory/History; the
+general Settings area keeps the shared identity documents and offers a bot picker
+for every bot's Memory and History. Reading the
 memory API can regenerate mirrors and lazily backfill missing journals, so that
 GET is not strictly a side-effect-free disk operation.
 
@@ -328,9 +329,12 @@ GET is not strictly a side-effect-free disk operation.
 - Only completed non-worker runs are eligible. Failed/stopped work remains in
   history; Google-protected work returns `account-history-only` without sending
   content to a lesson model.
-- The extractor uses bounded evidence from successful allowlisted tool results,
-  at least two such results, and a short 15-second/900-output-token call. It may
-  propose at most two lessons, each linked to an exact quoted tool-result span.
+- The extractor uses bounded evidence from the run's successful tool results
+  (harness bookkeeping rows and the memory tools excluded), at least one such
+  result, and a 45-second/1,200-output-token call sized for local models. It may
+  propose at most three lessons (workspace facts and working methods), each linked
+  to an exact quoted tool-result span, and may retire the bot's own earlier notes
+  that the run's evidence contradicts; user-written notes are never retired.
   Exact quote, size, secret/bypass patterns and deduplication are checked.
 - Accepted entries are new `learned:*` workspace notes with source links and a
   warning to recheck. The extractor does not rewrite existing user notes,

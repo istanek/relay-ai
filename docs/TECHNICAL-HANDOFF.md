@@ -78,6 +78,19 @@ in the published installers.
   advanced sections in Agent settings, and `ui-smoke`, `ui-code-review`,
   `ui-artifacts`, `ui-session` fail as before; `ui-run-activity` refuses to
   run beside a developer `.env.local`.
+- **Per-bot learning that actually saves.** Memory was already keyed by bot, but
+  the post-run extractor almost never produced a lesson: it needed two results
+  from an allowlist, an exact-case quote from a 1,800-character excerpt and a
+  15-second answer, so specialists' journals read "No new supported lesson
+  saved" and Spark's notes were the ones the model wrote itself with the
+  `memory` tool (including inventory facts about installed tools that later
+  went stale). `lib/learning.ts` now accepts one result from any task tool,
+  matches quotes across whitespace and case, waits 45 s, records the lesson
+  kind (workspace fact or working method) and lets a bot retire its own earlier
+  notes when the run's evidence contradicts them; user notes are never retired.
+  The `memory` tool description tells the model not to store what the runtime
+  reports on every run. Settings → Identity & memory gained a bot picker for
+  Memory and History (`tests/learning.test.mjs`).
 - **CI.** `.gitlab-ci.yml` gains a `verify` job (tests + typecheck) on every
   branch push and merge request; packaging jobs stay manual.
 - Section 7 of `ARCHITECTURE-DESKTOP.md` still lists the missing HTTP

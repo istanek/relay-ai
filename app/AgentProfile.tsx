@@ -5,6 +5,7 @@ type Doc = { name: string; content: string; sha256: string; path: string | null 
 type Journal = { run_id: string; content: string; created: number; conversation_id: string; status: string; workspace: string };
 type Data = { home: string | null; documents: Doc[]; memories: AgentMemoryEntry[]; journal: Journal[]; automaticLearning: boolean };
 type Hit = { id: string; conversation_id: string; title: string; role: string; content: string; state: string; created: number };
+type BotOption = { id: string; name: string; avatar: string };
 export default function AgentProfile({ workspace, botId, onOpenConversation }: { workspace?: string; botId?: string; onOpenConversation: (id: string) => void }) {
   const [data, setData] = useState<Data | null>(null), [section, setSection] = useState(botId ? "memory" : "soul");
   const [error, setError] = useState(""), [notice, setNotice] = useState(""), [busy, setBusy] = useState(false);
@@ -12,14 +13,27 @@ export default function AgentProfile({ workspace, botId, onOpenConversation }: {
   const [drafts, setDrafts] = useState<Record<string, { content: string; sha256: string }>>({});
   const [note, setNote] = useState<{ key: string; value: string; scope: "global" | "workspace"; expectedUpdated?: number }>({ key: "", value: "", scope: "workspace" });
   const [query, setQuery] = useState(""), [hits, setHits] = useState<Hit[]>([]), [searched, setSearched] = useState(false), [page, setPage] = useState(1), [more, setMore] = useState(false);
+  // Without a fixed bot (Settings → Identity & memory) the Memory and History sections offer every bot; Soul and About you stay shared.
+  const [bots, setBots] = useState<BotOption[]>([]), [selectedBot, setSelectedBot] = useState("spark");
+  const activeBot = botId || selectedBot;
+  useEffect(() => {
+    if (botId) return;
+    const controller = new AbortController();
+    fetch("/api/bots", { signal: controller.signal }).then(async response => { const value = await response.json(); if (response.ok && Array.isArray(value.bots)) setBots(value.bots.map((bot: BotOption) => ({ id: bot.id, name: bot.name, avatar: bot.avatar }))); })
+      .catch(() => { /* The picker falls back to Spark. */ });
+    return () => controller.abort();
+  }, [botId]);
   useEffect(() => {
     const controller = new AbortController();
-    const url = `/api/agent-memory?${new URLSearchParams({ ...(workspace ? { workspace } : {}), botId: botId || "spark" })}`;
+    const url = `/api/agent-memory?${new URLSearchParams({ ...(workspace ? { workspace } : {}), botId: activeBot })}`;
     fetch(url, { signal: controller.signal }).then(async response => { const value = await response.json(); if (!response.ok) throw new Error(value.error); setData(value); })
       .catch(error => { if (!controller.signal.aborted) setError(error.message); });
     return () => controller.abort();
-  }, [workspace, botId, revision]);
-  useEffect(() => { setData(null); setHits([]); setSearched(false); setNote({ key: "", value: "", scope: "workspace" }); setSection(botId ? "memory" : "soul"); }, [botId]);
+  }, [workspace, activeBot, revision]);
+  useEffect(() => { setData(null); setHits([]); setSearched(false); setNote({ key: "", value: "", scope: "workspace" }); }, [activeBot]);
+  useEffect(() => { setSection(botId ? "memory" : "soul"); }, [botId]);
+  const botOptions = bots.length ? bots : [{ id: "spark", name: "Spark", avatar: "✦" }];
+  const botPicker = !botId && <label className="sp-agent-field sp-bot-picker"><span>Bot</span><select aria-label="Bot" value={selectedBot} onChange={event => setSelectedBot(event.target.value)}>{botOptions.map(bot => <option key={bot.id} value={bot.id}>{bot.avatar} {bot.name}</option>)}</select></label>;
   const documentName = section === "user" ? "USER.md" : "SOUL.md";
   const document = data?.documents.find(item => item.name === documentName);
   const userDocument = data?.documents.find(item => item.name === "USER.md");
@@ -32,7 +46,7 @@ export default function AgentProfile({ workspace, botId, onOpenConversation }: {
     if (body.action === "learning") setData(current => current && ({ ...current, automaticLearning: body.enabled === true }));
     setBusy(true); setError(""); setNotice("");
     try {
-      const response = await fetch("/api/agent-memory", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, workspace, botId: botId || "spark" }) });
+      const response = await fetch("/api/agent-memory", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, workspace, botId: activeBot }) });
       const value = await response.json(); if (!response.ok) throw new Error(value.error);
       if (value.document) {
         setData(current => current && ({ ...current, documents: current.documents.map(item => item.name === value.document.name ? value.document : item) }));
@@ -57,13 +71,13 @@ export default function AgentProfile({ workspace, botId, onOpenConversation }: {
   const search = async (nextPage = 1) => {
     setBusy(true); setError("");
     try {
-      const response = await fetch(`/api/agent-memory?${new URLSearchParams({ search: query, page: String(nextPage), botId: botId || "spark" })}`);
+      const response = await fetch(`/api/agent-memory?${new URLSearchParams({ search: query, page: String(nextPage), botId: activeBot })}`);
       const result = await response.json(); if (!response.ok) throw new Error(result.error);
       setHits(result.matches); setMore(result.more); setPage(nextPage); setSearched(true);
     } catch (error) { setError((error as Error).message); } finally { setBusy(false); }
   };
   return <div className="sp-agent-profile">
-    <p className="sp-modal-note">{botId ? "This bot's own notes and task history. Changes here have separate Save buttons and apply to future tasks." : "A shared personal profile, plus Spark's own notes and task history. Open another bot's settings for its memory."}</p>
+    <p className="sp-modal-note">{botId ? "This bot's own notes and task history. Changes here have separate Save buttons and apply to future tasks." : "A shared personal profile (Soul, About you), plus each bot's own notes and task history: pick the bot under Memory or History."}</p>
     <nav className="sp-profile-tabs" aria-label="Agent memory sections">{(botId ? [["memory", "Memory"], ["history", "History"]] : [["soul", "Soul"], ["user", "About you"], ["memory", "Memory"], ["history", "History"]]).map(([id, label]) => <button type="button" key={id} aria-current={section === id ? "page" : undefined} onClick={() => { setSection(id); setError(""); setNotice(""); }}>{label}</button>)}</nav>
     {error && <p role="alert" className="sp-modal-warn">{error}</p>}{notice && <p role="status" className="sp-modal-note">{notice}</p>}
     {!data ? <p>Loading agent profile…</p> : <>
@@ -74,8 +88,9 @@ export default function AgentProfile({ workspace, botId, onOpenConversation }: {
         <div className="sp-profile-actions"><small>{draft.length}/6000 characters</small><button type="button" disabled={busy || !document || draft === document.content} onClick={() => void mutate({ action: "document", name: documentName, content: draft, sha256: draftHash })}>Save {documentName}</button></div>
       </>}
       {section === "memory" && <>
+        {botPicker}
         <label className="sp-agent-field"><span>Automatically learn from completed tasks</span><input type="checkbox" checked={data.automaticLearning} disabled={busy} onChange={event => void mutate({ action: "learning", enabled: event.target.checked })} /></label>
-        <p className="sp-modal-note">Uses a short extra model request after successful work with enough supporting evidence. Saves up to two source-linked lessons for this bot; recheck them before reuse. Completed, failed and stopped tasks always enter history, even with learning off. Relevant notes and history help with future tasks. This does not train model weights.</p>
+        <p className="sp-modal-note">Uses a short extra model request after successful work with at least one tool result. Saves up to three source-linked lessons for this bot (workspace facts and working methods) and retires its own earlier notes that the new evidence contradicts; recheck lessons before reuse. Completed, failed and stopped tasks always enter history, even with learning off. Relevant notes and history help with future tasks. This does not train model weights.</p>
         <p className="sp-modal-note">Workspace notes apply to this folder; global notes follow this bot across folders. Other bots keep separate notes. Personal facts copied to About you are explicitly shared with every bot.</p>
         <div className="sp-memory-form">
           <label>Topic<input aria-label="Memory topic" maxLength={100} value={note.key} disabled={Boolean(note.expectedUpdated)} onChange={event => setNote({ ...note, key: event.target.value })} /></label>
@@ -88,6 +103,7 @@ export default function AgentProfile({ workspace, botId, onOpenConversation }: {
         </article>)}{!data.memories.length && <p className="sp-modal-note">No saved notes yet. Tell the agent what to remember, or add a note above.</p>}</div>
       </>}
       {section === "history" && <>
+        {botPicker}
         <p className="sp-modal-note">Search this bot's history across folders. Each finished task keeps its request, recorded answer and observed tool outcomes. Failed and stopped work stays separate from supported lessons. Optional automatic backups are controlled in Settings → Obsidian.</p>
         <div className="sp-history-search"><input aria-label="Search chat history" placeholder="Find an earlier discussion…" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void search(); } }} /><button type="button" disabled={busy} onClick={() => void search()}>Search history</button></div>
         {hits.map(hit => <article className="sp-history-hit" key={hit.id}><button type="button" onClick={() => onOpenConversation(hit.conversation_id)}>{hit.title}</button><small>{hit.role} · {hit.state} · {new Date(hit.created).toLocaleDateString()}</small><p>{hit.content}</p></article>)}

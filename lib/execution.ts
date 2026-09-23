@@ -41,7 +41,8 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
         const bot = getBot(botId);
         const learned = await withTaskUsagePhase("learning", () => learnFromRun(run.conversation_id, run.id, run.workspace, resolveEndpoint(bot.endpoint || run.endpoint), bot.model || run.model, controller.signal, botId), true);
         if (["nothing-to-learn", "disabled", "history-only", "account-history-only"].includes(learned.status)) continue;
-        const id = `learn_${run.id}_${botId}`, detail = learned.status === "unavailable" ? "No lesson saved; memory extraction was unavailable." : `${learned.saved} source-linked lessons saved for this bot`;
+        const id = `learn_${run.id}_${botId}`, detail = learned.status === "unavailable" ? "No lesson saved; memory extraction was unavailable."
+          : [`${learned.saved} source-linked lesson${learned.saved === 1 ? "" : "s"} saved for this bot`, learned.retired ? `${learned.retired} contradicted note${learned.retired === 1 ? "" : "s"} retired` : ""].filter(Boolean).join("; ");
         addMessage(run.conversation_id, "assistant", "", { runId: run.id, botSnapshot: JSON.stringify({ id: botId }), toolCalls: JSON.stringify([{ id, type: "function", function: { name: "learn_run", arguments: "{}" } }]) });
         addMessage(run.conversation_id, "tool", JSON.stringify(learned), { runId: run.id, botSnapshot: JSON.stringify({ id: botId }), toolCallId: id, name: "learn_run", detail, state: "done" });
         emit({ type: "stage", id, label: "Remembering useful lessons", icon: "list", detail, state: "done" });
