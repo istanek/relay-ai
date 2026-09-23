@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { fakeProvider, jevAnswers, reply, tempWorkspace } from "../tests/helpers.mjs";
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 // Fully isolated fixtures: no real API keys, chats or paid model requests.
@@ -18,9 +18,8 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
   if (request.url.endsWith("/systemone")) {
     const scenario = body.state.user_request;
     if (scenario === "unavailable") { response.writeHead(401); return response.end("Fixture unavailable"); }
-    const values = scenario === "inconclusive" ? { addresses_request: .86, unsupported_completion: .39 }
-      : scenario === "concern" ? { addresses_request: .96, unsupported_completion: .96 } : { addresses_request: .97, unsupported_completion: .02 };
-    return response.end(JSON.stringify({ model: "jev-fixture", answers: Object.fromEntries(Object.keys(body.questions).map(id => [id, { type: "noul", noul: values[id] ?? .98 }])) }));
+    const values = scenario === "inconclusive" ? { unsupported_completion: .39 } : scenario === "concern" ? { unsupported_completion: .96 } : { unsupported_completion: .02 };
+    return response.end(JSON.stringify(jevAnswers(body, values, "jev-fixture")));
   }
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Review fixture" }, finish_reason: "stop" }] }));
   if (body.messages.some(message => message.role === "user" && message.content === "coding-recovery")) {
@@ -65,7 +64,9 @@ try {
     if (scenario === "inconclusive") {
       await shot("inconclusive-light.png");
       await page.locator(".sp-receipt > summary").click();
-      await page.locator(".sp-jev-review").getByText(/39.0% probability of yes/).waitFor();
+      await page.locator(".sp-jev-criteria").getByText(/Possible unsupported completion claim/).waitFor();
+      await page.locator(".sp-jev-criteria").getByText(/39 % yes/).waitFor();
+      await page.locator(".sp-jev-criteria").getByText(/Provides the outcome/).waitFor();
       await page.locator(".sp-jev-review").getByText(/not a confirmed error or a verification pass/).waitFor();
       await page.getByRole("button", { name: "Continue task", exact: true }).waitFor();
       await sessionFetch(env, url + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "dark" }) });
