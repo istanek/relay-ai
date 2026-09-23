@@ -608,7 +608,7 @@ packages must be built and tested on a Mac.
 | Local models and image preparation | `lib/modelLibrary.ts`, `lib/modelVision.ts`, `lib/modelFiles.ts`, `lib/localModels.ts`, `lib/offlineModels.ts`, `lib/imageInput.ts`, `lib/imageEvidence.ts`, `app/LocalModels.tsx` |
 | HTTP and Windows commands | `proxy.ts`, `lib/httpPerimeter.ts`, `lib/windowsJob.ts`, `lib/workspace.ts`, `electron/html-verifier.js` |
 | Durable history and memory | `lib/db.ts`, `lib/agentMemory.ts`, `lib/observations.ts`, `lib/historicalArguments.ts` |
-| Diagnostics | `lib/log.ts` (JSON lines under `<profile>/logs/`), `scripts/llama-grammar-check.mjs` |
+| Diagnostics | `lib/log.ts` (JSON lines under `<profile>/logs/`), `scripts/llama-grammar-check.mjs`, `scripts/jev-judgments-report.mjs` (stored Jev decisions, read-only, for threshold labelling) |
 | Packaging/audits | `scripts/release.mjs`, `scripts/bundle.mjs`, `scripts/release-audit.mjs`, `scripts/audit-release-architecture.mjs`, `scripts/audit-source.mjs` |
 
 For a new failure capture exact source/package version, bot/model, endpoint,

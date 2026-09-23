@@ -164,7 +164,10 @@ tokenů na posudek):
 
 Zůstává pro fázi C: kontrola výzkumu po zdrojích (Choice `supports/contradicts/says_nothing`
 s kotvením výňatků), stav na míru skupinám otázek, a hlavně sada označených českých úloh před
-laděním prahů (bod A výše je první záznam).
+laděním prahů (bod A výše je první záznam). Podklad připraví
+`node scripts/jev-judgments-report.mjs [cesta-k-db] --csv posudky.csv`: přečte uložené posudky
+(jen čtení; spouštět se zavřenou aplikací nebo nad kopií), vypíše rozdělení stavů, jazyků a
+rozhodnutí per otázka a vyexportuje řádky k ručnímu označení (splněno / nesplněno / nejasné).
 
 ## Mimochodem: databáze profilu (opraveno 2026-09-23 dopoledne)
 
