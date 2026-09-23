@@ -20,8 +20,8 @@ export const GAP_EFFECTS: Record<CoverageGap, readonly string[]> = {
   actions_truncated: [], context_trimmed: [], context_omitted: [], attachment_truncated: [], images_omitted: [],
 };
 
-/** Gaps that describe the tool results themselves; they set the Jev-facing `evidence_coverage` and raise the flag threshold of unsupported_completion. */
-export const EVIDENCE_GAPS: ReadonlySet<CoverageGap> = new Set<CoverageGap>(["evidence_truncated", "tools_omitted", "actions_truncated"]);
+/** Gaps in the tool results themselves; they set the Jev-facing `evidence_coverage` and raise the flag threshold of unsupported_completion. A shortened requested_action is not one: the completion question already treats the action text as intent, not evidence. */
+export const EVIDENCE_GAPS: ReadonlySet<CoverageGap> = new Set<CoverageGap>(["evidence_truncated", "tools_omitted"]);
 
 /** The single place that turns per-cause booleans into the canonical ordered list. */
 export function reviewGaps(facts: Partial<Record<CoverageGap, boolean>>): CoverageGap[] {
@@ -29,7 +29,8 @@ export function reviewGaps(facts: Partial<Record<CoverageGap, boolean>>): Covera
 }
 
 export function gapAffects(gap: CoverageGap, questionId: string): boolean {
-  return GAP_EFFECTS[gap].some(target => target === questionId || (target === "criterion_*" && questionId.startsWith("criterion_")));
+  // A receipt written by a later build may name a gap this build does not know; it renders as informational instead of throwing.
+  return (GAP_EFFECTS[gap] ?? []).some(target => target === questionId || (target === "criterion_*" && questionId.startsWith("criterion_")));
 }
 
 /** Gaps that can change the status of at least one question that was actually asked. */

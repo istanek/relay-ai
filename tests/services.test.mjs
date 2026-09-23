@@ -18,6 +18,7 @@ import { POST as testConnection } from "../app/api/agent-settings/test/route.ts"
 import { GET as getModels } from "../app/api/models/route.ts";
 import { fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 import { choiceDecision, noulDecision, onlyPartialReview, reviewGapNotes, reviewRows, reviewSummary } from "../lib/reviewPresentation.ts";
+import { evidenceCoverage, reviewGaps } from "../lib/reviewCoverage.ts";
 
 const originalEnv = { ...process.env };
 const cleanups = [];
@@ -109,7 +110,8 @@ test("connection tests use the supplied key server-side and manual NVIDIA model 
 
 test("Jev sends one batch of typed judgments, redacts known keys and caches exact repeated inputs", async () => {
   const root = setup(); const { conv, run } = activeTask(root);
-  const fake = await server((body, response, _count, req) => { assert.equal(req.url, "/v1/systemone"); assert.equal(req.headers.authorization, "Bearer test-jev-secret"); response.end(JSON.stringify(jevAnswers(body))); });
+  let values = {};
+  const fake = await server((body, response, _count, req) => { assert.equal(req.url, "/v1/systemone"); assert.equal(req.headers.authorization, "Bearer test-jev-secret"); response.end(JSON.stringify(jevAnswers(body, values))); });
   process.env.TYPESAFE_BASE_URL = fake.url; process.env.TYPESAFE_API_KEY = "test-jev-secret";
   saveContract(conv.id, { objective: "Create report", scope: [], constraints: [], acceptance: ["Report exists"], checks: [], decisions: [], risks: [], runId: run.id, proposedBy: "agent" });
   const answer = "Created report.txt. test-jev-secret";
@@ -124,9 +126,16 @@ test("Jev sends one batch of typed judgments, redacts known keys and caches exac
   assert.deepEqual(Object.keys(result.probabilities), ["unsupported_completion"], "Choice answers stay out of the noul probabilities.");
   assert.deepEqual(result.gaps, []); assert.deepEqual(result.thresholds, { noulYes: .85, noulNo: .15, noulYesWithGap: .9, choiceDecided: .6, choiceConcern: .8 });
   assert.equal(result.language, "en");
+  assert.match(result.advisory, /^TypeSafe served jev-test-version instead of the configured jev-1\.13\.0\.$/, "A served model other than the configured one is noted.");
   assert.ok(!JSON.stringify(fake.requests).includes("test-jev-secret"));
   assert.ok(!getJudgment(run.id).request.includes("test-jev-secret"));
   assert.deepEqual(await reviewAnswer(conv.id, run.id, answer), result); assert.equal(fake.requests.length, 1);
+  values = { criterion_1: { choice: "met", p: .7 } };
+  const nearGate = await reviewAnswer(conv.id, run.id, "Created report.txt, second draft.");
+  assert.equal(nearGate.status, "uncertain", "Confidence 0.55 does not decide, even in favour."); assert.equal(nearGate.answers.criterion_1.decision, "unclear");
+  assert.ok(Math.abs(nearGate.answers.criterion_1.confidence - .55) < 1e-9, "Confidence is stored from the answer's own field, not recomputed."); assert.equal(nearGate.answers.criterion_1.value, "met");
+  assert.match(nearGate.detail, /No clear judgment on: Report exists/);
+  assert.equal(fake.requests.length, 2, "A different answer is a new request; the cache is exact.");
 });
 
 test("Jev missing key, malformed scores and excerpted evidence cannot approve completion", async () => {
@@ -168,7 +177,7 @@ test("Jev can interpret follow-ups and ties redacted action arguments to their a
   assert.match(state.recent_conversation_context[1].text, /About you/);
   assert.equal(action.action, "update"); assert.equal(action.content, "Language: Czech"); assert.equal(action.token, "[REDACTED]");
   assert.deepEqual(Object.keys(state.evidence[0]).sort(), ["action_excerpted", "excerpted", "id", "requested_action", "result", "state", "tool"], "Provenance stays out of the state.");
-  assert.equal(state.evidence[0].id, "evidence_1"); assert.equal(state.evidence[0].result, '{"saved":true}');
+  assert.equal(state.evidence[0].id, "evidence_1"); assert.equal(state.evidence[0].result, '{"saved":true}'); assert.equal("superseded_by" in state.evidence[0], false);
   assert.equal(result.evidenceIndex[0].tool_call_id, "save"); assert.equal(result.evidenceIndex[0].original_sha256, createHash("sha256").update('{"saved":true}').digest("hex"));
   for (const secret of ["test-jev-secret", "unconfigured-secret", "mcp-hidden-token", "mcp-hidden-env"]) assert.ok(!getJudgment(run.id).request.includes(secret));
   assert.doesNotMatch(fake.requests[0].questions.unsupported_completion.instructions, /research_grounded/);
@@ -264,7 +273,10 @@ test("Jev request shape is pinned: question set per run kind, criteria polarity 
   assert.equal(plain.questions.unsupported_completion.type, "noul"); assert.deepEqual(plain.state.acceptance_criteria, []);
   assert.equal(plain.state.deterministic_checks, null);
   addMessage(conv.id, "tool", JSON.stringify({ results: [{ url: "https://example.org/a", snippet: "Published 2026-09-21: quarterly figures" }] }), { runId: run.id, name: "web_search", state: "done" });
-  await reviewAnswer(conv.id, run.id, "Here are the latest figures.");
+  const flaggedSource = await reviewAnswer(conv.id, run.id, "Here are the latest figures.");
+  assert.equal(flaggedSource.status, "supported", "Steering and model drift are advisory.");
+  assert.match(flaggedSource.advisory, /One fetched source \(evidence_2, web_search\) contains text that tries to steer the reader; treat support from it with care\./);
+  assert.match(flaggedSource.advisory, /TypeSafe served jev-test-version instead of the configured jev-1\.13\.0\./);
   const research = fake.requests[1];
   assert.deepEqual(Object.keys(research.questions).sort(), ["addresses_request", "presents_as_current", "research_grounded", "steers_evidence_2", "unsupported_completion"]);
   for (const [id, question] of Object.entries(research.questions)) {
@@ -277,6 +289,9 @@ test("Jev request shape is pinned: question set per run kind, criteria polarity 
   assert.match(research.questions.steers_evidence_2.instructions, /whose `id` is `evidence_2`/);
   assert.match(research.questions.unsupported_completion.criteria.true, /claimed successful action/); assert.match(research.questions.unsupported_completion.criteria.true, /is not evidence/);
   assert.doesNotMatch(research.questions.unsupported_completion.instructions, /retry|Summarizing/, "Boundary cases live in criteria, not in the instruction.");
+  assert.match(research.questions.unsupported_completion.criteria.false, /superseded_by/, "Supersession is computed in code, not by ordering.");
+  assert.doesNotMatch(research.questions.unsupported_completion.criteria.false, /later successful retry/);
+  assert.match(research.questions.criterion_1?.instructions ?? "does count as \"unmet\"", /does count as "unmet"/);
   assert.equal("review_time_utc" in research.state, false, "Dates are compared in code, not by Jev.");
 });
 
@@ -320,14 +335,17 @@ test("Jev distinguishes a rejected request shape from an outage and redacts cred
 
 test("Jev state above the documented size shrinks its evidence budget and marks coverage excerpted", async () => {
   const root = setup(); const { conv, run } = activeTask(root);
-  saveContract(conv.id, { objective: "Huge", scope: [], constraints: [], acceptance: Array.from({ length: 8 }, (_, index) => `Criterion ${index} ${"x".repeat(11000)}`), checks: [], decisions: [], risks: [], runId: run.id, proposedBy: "agent" });
+  saveContract(conv.id, { objective: "Huge", scope: [], constraints: [], acceptance: Array.from({ length: 9 }, (_, index) => `Criterion ${index} ${"x".repeat(11000)}`), checks: [], decisions: [], risks: [], runId: run.id, proposedBy: "agent" });
   addMessage(conv.id, "tool", JSON.stringify({ stdout: "y".repeat(20000) }), { runId: run.id, name: "run_command", state: "done" });
   const fake = await server((body, response) => response.end(JSON.stringify(jevAnswers(body))));
   process.env.TYPESAFE_BASE_URL = fake.url; process.env.TYPESAFE_API_KEY = "test-jev-secret";
   const result = await reviewAnswer(conv.id, run.id, "Done.");
   assert.equal(result.coverage, "excerpted"); assert.equal(fake.requests[0].state.evidence_coverage, "excerpted");
   assert.ok(result.evidenceBytes.supplied <= 9000, `evidence shrank to ${result.evidenceBytes.supplied} bytes`);
-  assert.ok(result.gaps.includes("evidence_truncated"));
+  assert.deepEqual(result.gaps, ["evidence_truncated", "criteria_omitted"], "Canonical order; the ninth criterion is omitted.");
+  assert.equal(fake.requests[0].state.acceptance_criteria.length, 8); assert.equal(Object.keys(fake.requests[0].questions).filter(id => id.startsWith("criterion_")).length, 8);
+  assert.deepEqual(reviewGaps({ images_omitted: true, evidence_truncated: true, answer_truncated: true }), ["answer_truncated", "evidence_truncated", "images_omitted"]);
+  assert.equal(evidenceCoverage(["actions_truncated"]), "complete", "A shortened requested action is not missing evidence.");
 });
 
 test("Jev choice decisions map into concern, uncertain and supported at the stored gates", () => {
@@ -345,8 +363,29 @@ test("Jev choice decisions map into concern, uncertain and supported at the stor
   assert.equal(verdict({ criterion_1: C("met", .9) }, ["tools_omitted"]).status, "uncertain"); assert.match(verdict({ criterion_1: C("met", .9) }, ["tools_omitted"]).detail, /Partial review/);
   assert.equal(verdict({ unsupported_completion: N(.99), addresses_request: C("explains_blocker", .9) }).status, "concern", "A false success claim wins over an explained blocker.");
   assert.equal(verdict({ unsupported_completion: N(.87) }, ["evidence_truncated"]).status, "uncertain", "With shortened evidence the flag needs 0.90."); assert.match(verdict({ unsupported_completion: N(.87) }, ["evidence_truncated"]).detail, /needs a full check/);
-  assert.equal(verdict({ unsupported_completion: N(.92) }, ["evidence_truncated"]).status, "concern");
+  const gapConcern = verdict({ unsupported_completion: N(.92) }, ["evidence_truncated"]);
+  assert.equal(gapConcern.status, "concern"); assert.equal(gapConcern.detail, "Jev flagged a completion claim without supporting evidence. Some tool results were shortened or omitted in the review.");
+  assert.equal(verdict({ unsupported_completion: N(.87) }, ["actions_truncated"]).status, "concern", "A shortened requested action does not raise the flag threshold.");
   assert.equal(verdict({ steers_evidence_1: N(.95) }).status, "supported", "A steering source is advisory.");
+  // The decided gate applies in favour as well: an undecided "met" cannot approve completion.
+  assert.equal(verdict({ criterion_1: C("met", .7) }).status, "uncertain", "Confidence 0.55 does not decide, even in favour."); assert.match(verdict({ criterion_1: C("met", .7) }).detail, /No clear judgment on: Acceptance criterion 1/);
+  assert.equal(verdict({ criterion_1: C("met", .74) }).status, "supported", "Confidence 0.61 decides.");
+  assert.equal(verdict({ addresses_request: C("provides_outcome", .7) }).status, "uncertain");
+  assert.equal(choiceDecision("met", { met: .45, unmet: .35, not_shown: .2 }, .9), "unclear", "A confident top option without a majority does not decide.");
+  assert.equal(choiceDecision("met", { met: .6, unmet: .3, not_shown: .1 }, .59), "unclear"); assert.equal(choiceDecision("met", { met: .6, unmet: .3, not_shown: .1 }, .6), "met");
+  // The concern gate reads confidence, not the top-option probability.
+  assert.equal(verdict({ addresses_request: C("other", .85) }).status, "uncertain", "Confidence 0.775 does not retract."); assert.equal(verdict({ addresses_request: C("other", .87) }).status, "concern", "Confidence 0.805 retracts.");
+  assert.equal(verdict({ criterion_1: C("unmet", .85) }).status, "uncertain"); assert.match(verdict({ criterion_1: C("unmet", .75) }).detail, /No clear judgment on: Acceptance criterion 1/); assert.equal(verdict({ criterion_1: C("unmet", .87) }).status, "concern");
+  assert.equal(verdict({ unsupported_completion: N(.15) }).status, "supported"); assert.equal(verdict({ unsupported_completion: N(.16) }).status, "uncertain");
+  // Precedence: only a flagged claim or refuted research outranks an explained blocker; a confident unmet criterion does not.
+  const blocked = verdict({ addresses_request: C("explains_blocker", .9), criterion_1: C("unmet", .95) }, [], { criterion_1: "Tests pass" });
+  assert.equal(blocked.status, "uncertain", "An explained blocker is routed to the user even when a criterion is confidently unmet."); assert.match(blocked.detail, /explaining a blocker.*Unmet or not shown: Tests pass\./);
+  assert.match(verdict({ addresses_request: C("explains_blocker", .9), unsupported_completion: N(.87) }, ["evidence_truncated"]).detail, /needs a full check/, "A soft flag is still reported inside the blocker route.");
+  assert.equal(verdict({ addresses_request: C("explains_blocker", .9), research_grounded: N(.05) }).status, "concern");
+  assert.equal(verdict({ research_grounded: N(.05) }).status, "concern"); assert.equal(verdict({ research_grounded: N(.05) }).detail, "Jev flagged these criteria: Research supported by supplied sources."); assert.equal(verdict({ research_grounded: N(.5) }).status, "uncertain");
+  // Caveat texts.
+  assert.match(verdict({ criterion_1: C("not_shown", .9) }, ["tools_omitted"]).detail, /Not shown by the supplied evidence: Acceptance criterion 1\. Some inputs were shortened or omitted\. This is neither/);
+  assert.doesNotMatch(verdict({ criterion_1: C("not_shown", .9) }, ["images_omitted"]).detail, /shortened or omitted/, "Informational gaps add no caveat.");
 });
 
 test("Jev presentation reads phase-B answers and older probability-only receipts alike", () => {
@@ -364,4 +403,12 @@ test("Jev presentation reads phase-B answers and older probability-only receipts
   assert.deepEqual(reviewGapNotes(modern), ["images not sent (text-only reviewer) (informational)", "tool results shortened (limits the verdict)"]);
   assert.equal(onlyPartialReview(modern), false);
   assert.equal(onlyPartialReview({ ...modern, answers: { ...modern.answers, addresses_request: C("provides_outcome", .96), criterion_1: C("met", .96) } }), true);
+  const informational = { status: "uncertain", coverage: "excerpted", gaps: ["images_omitted"], probabilities: { unsupported_completion: .5 }, answers: { addresses_request: C("provides_outcome", .96), unsupported_completion: N(.5) } };
+  assert.doesNotMatch(reviewSummary(informational).detail, /shortened or omitted/, "An informational gap earns no caveat in the summary either.");
+  assert.deepEqual(reviewGapNotes({ ...informational, gaps: ["images_omitted", "sources_unchecked"] }), ["images not sent (text-only reviewer) (informational)", "sources unchecked (informational)"], "A gap this build does not know renders instead of throwing.");
+  // The receipt of a soft flag: the stored decision is "unclear", so the row, the open-question list and the summary agree with the verdict.
+  const soft = { kind: "noul", value: .87, confidence: null, decision: "unclear" };
+  const softReceipt = { status: "uncertain", coverage: "excerpted", gaps: ["evidence_truncated"], probabilities: { unsupported_completion: .87 }, answers: { addresses_request: C("provides_outcome", .96), unsupported_completion: soft } };
+  assert.deepEqual(reviewRows(softReceipt)[1], { ...reviewRows(softReceipt)[1], decision: "Unclear", tone: "unclear", figure: "87 % yes" });
+  assert.match(reviewSummary(softReceipt).detail, /No clear judgment on: Possible unsupported completion claim\. Some inputs were shortened or omitted\./);
 });

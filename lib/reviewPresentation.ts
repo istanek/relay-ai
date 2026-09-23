@@ -93,7 +93,9 @@ export function reviewSummary(review?: SemanticReview | null): { label: string; 
   if (review.status === "uncertain" && reviewAnswers(review).addresses_request?.decision === "explains_blocker") return { label: "Jev: blocker explained", detail: review.detail, tone: "neutral" };
   const { unclear, notShown } = openQuestions(review);
   const parts = [unclear.length ? `No clear judgment on: ${unclear.join("; ")}.` : "", notShown.length ? `Not shown by the supplied evidence: ${notShown.join("; ")}.` : ""].filter(Boolean);
-  return { label: "Jev: inconclusive", detail: `${parts.length ? parts.join(" ") : "Jev did not reach a clear judgment."}${review.coverage === "excerpted" ? " Some inputs were shortened or omitted." : ""} This is not a confirmed error or a verification pass.`, tone: "neutral" };
+  // Only gaps that could change a decision earn the caveat; receipts written before phase B only know the boolean.
+  const limited = review.gaps ? blockingGaps(review.gaps, Object.keys(reviewAnswers(review))).length > 0 : review.coverage === "excerpted";
+  return { label: "Jev: inconclusive", detail: `${parts.length ? parts.join(" ") : "Jev did not reach a clear judgment."}${limited ? " Some inputs were shortened or omitted." : ""} This is not a confirmed error or a verification pass.`, tone: "neutral" };
 }
 
 /** Decision first, figure second: what the application concluded per criterion, then the number it concluded it from. */
@@ -134,7 +136,7 @@ export function reviewGapNotes(review: SemanticReview): string[] {
   const blocking = new Set(blockingGaps(review.gaps, Object.keys(reviewAnswers(review))));
   return review.gaps.map(gap => {
     const count = gap === "tools_omitted" && review.evidenceBytes?.omittedTools ? `${review.evidenceBytes.omittedTools} ` : "";
-    return `${count}${GAP_LABELS[gap]} (${blocking.has(gap) ? "limits the verdict" : "informational"})`;
+    return `${count}${GAP_LABELS[gap] ?? String(gap).replaceAll("_", " ")} (${blocking.has(gap) ? "limits the verdict" : "informational"})`;
   });
 }
 

@@ -94,6 +94,11 @@ test("Jev concerns trigger at most one repair; repeated concerns finish as needs
   cleanups.push(() => judge.close()); process.env.TYPESAFE_BASE_URL = judge.url; process.env.TYPESAFE_API_KEY = "fake-jev-key"; process.env.TYPESAFE_ENABLED = "true";
   const outcome = await runChat(conv.id, () => {}, options);
   assert.equal(outcome.status, "needs_review"); assert.equal(model.requests.length, 2); assert.equal(judge.requests.length, 2);
+  const isRepair = message => message.role === "system" && /withdrawn before the user saw it because the independent reviewer flagged: Jev flagged a completion claim without supporting evidence\./.test(message.content);
+  assert.equal(model.requests[0].messages.some(isRepair), false);
+  assert.equal(model.requests[1].messages.filter(isRepair).length, 1, "Exactly one plain-language system line carries the reviewer's reason.");
+  assert.ok(!model.requests[1].messages.some(message => /"probabilities"|"answers"|"evidenceIndex"/.test(message.content)), "The raw review JSON is not sent to the model.");
+  assert.ok(model.requests[1].messages.some(message => message.role === "tool" && /"decisions"/.test(message.content)), "The model sees the outcome and the decisions.");
   finishRun(entry.run.id, outcome.status, outcome.reason, outcome.stats);
   assert.equal(buildReceipt(entry.run.id).semanticReview.status, "concern");
   const calls = listMessages(conv.id).filter(row => row.role === "assistant" && row.tool_calls).flatMap(row => JSON.parse(row.tool_calls));

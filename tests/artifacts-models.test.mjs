@@ -131,5 +131,7 @@ test("Jev receives complete mid-sized research instead of per-tool snippets and 
   addMessage(conv.id,"user","Latest news on X",{runId:entry.run.id});addMessage(conv.id,"tool",JSON.stringify({report,sources:[{url:"https://x.com/example/status/1"}]}),{name:"x_search",runId:entry.run.id});
   const server=await mock((body,response)=>{assert.ok(body.state.evidence[0].result.includes("CRITICAL SOURCE DATE"));assert.equal(body.state.evidence_coverage,"complete");assert.ok(body.questions.research_grounded);response.end(JSON.stringify(jevAnswers(body,{},"jev-test")));});
   Object.assign(process.env,{TYPESAFE_ENABLED:"true",TYPESAFE_API_KEY:"test-jev",TYPESAFE_BASE_URL:server.url});assert.equal((await reviewAnswer(conv.id,entry.run.id,"Here are today's reported topics with sources.")).status,"supported");
+  const refuting=await mock((body,response)=>response.end(JSON.stringify(jevAnswers(body,{research_grounded:.05},"jev-test"))));process.env.TYPESAFE_BASE_URL=refuting.url;
+  const refuted=await reviewAnswer(conv.id,entry.run.id,"Here are today's reported topics, and the CEO resigned.");assert.equal(refuted.status,"concern");assert.match(refuted.detail,/Research supported by supplied sources/);
   const large=reviewEvidence([{id:"1",name:"fetch_page",role:"tool",created:1,state:"done",content:"x".repeat(50000)}]);assert.ok(large.gaps.includes("evidence_truncated"));assert.ok(large.suppliedBytes<=18000);
 });

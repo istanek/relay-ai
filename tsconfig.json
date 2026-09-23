@@ -43,7 +43,9 @@
     ".next-mailfix/types/**/*.ts",
     ".next-mailfix/dev/types/**/*.ts",
     ".next-contextfix/types/**/*.ts",
-    ".next-contextfix/dev/types/**/*.ts"
+    ".next-contextfix/dev/types/**/*.ts",
+    ".next-check/types/**/*.ts",
+    ".next-check/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

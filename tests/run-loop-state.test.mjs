@@ -61,9 +61,9 @@ test("adoptHandoffCapacity resets the sender's measured flags, applies the recip
 
 test("runtime system messages keep their fixed order and the closing reasons are the exact recorded strings", () => {
   const messages = [{ role: "user", content: "Hi" }];
-  appendRuntimeSystemMessages(messages, { worker: true, recoveringOutput: true, closing: closingInstruction(SUMMARY_TIME_REASON, 3) });
-  assert.deepEqual(messages.slice(1).map(message => message.role), ["system", "system", "system"]);
-  assert.equal(messages[1].content, WORKER_INSTRUCTION); assert.equal(messages[2].content, OUTPUT_RECOVERY_HINT); assert.match(messages[3].content, /^The run is reserving its remaining time for a closing summary\. Tool execution is now disabled/);
+  appendRuntimeSystemMessages(messages, { worker: true, recoveringOutput: true, repair: "Repair line", closing: closingInstruction(SUMMARY_TIME_REASON, 3) });
+  assert.deepEqual(messages.slice(1).map(message => message.role), ["system", "system", "system", "system"]);
+  assert.equal(messages[1].content, WORKER_INSTRUCTION); assert.equal(messages[2].content, OUTPUT_RECOVERY_HINT); assert.equal(messages[3].content, "Repair line"); messages.splice(3, 1); assert.match(messages[3].content, /^The run is reserving its remaining time for a closing summary\. Tool execution is now disabled/);
   const none = [{ role: "user", content: "Hi" }];
   appendRuntimeSystemMessages(none, { worker: false, recoveringOutput: false }); assert.equal(none.length, 1);
   assert.equal(SHARED_RESERVE_REASON, "The task is reserving its last shared model request for a closing answer; Continue does not reset the shared allowance.");

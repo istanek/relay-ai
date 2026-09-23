@@ -132,10 +132,15 @@ shodně); implementace v `lib/typesafe.ts`, `lib/reviewPresentation.ts`, novém
 - **Rozhodnutí per otázka** (`ReviewAnswer`): noul `yes/no/unclear` při 0,85/0,15 (beze
   změny), Choice rozhodne jen při `confidence ≥ 0,60` a většinové volbě; záporná volba
   stahuje odpověď až od `confidence ≥ 0,80`. Pořadí verdiktu: chybějící odpovědi →
-  concern (tvrzený úspěch bez důkazu, vyvrácený výzkum, jisté „neřeší požadavek“ či „nesplněno“)
-  → poctivě vysvětlený bloker (uncertain, bez opravného kola, štítek „Jev: blocker explained“)
-  → nejasné, slabé a „neukázané“ (uncertain) → blokující mezera při příznivých rozhodnutích
-  (partial review) → supported. Prahy jsou uložené v každé účtence (`thresholds`).
+  concern (tvrzený úspěch bez důkazu, vyvrácený výzkum) → poctivě vysvětlený bloker (uncertain,
+  bez opravného kola, štítek „Jev: blocker explained“; má přednost i před jistě nesplněným
+  kritériem, protože opravné kolo by bloker jen zopakovalo) → jisté „neřeší požadavek“ či
+  „nesplněno“ (concern) → nejasné, slabé a „neukázané“ (uncertain) → blokující mezera při
+  příznivých rozhodnutích (partial review) → supported. Prahy jsou uložené v každé účtence
+  (`thresholds`); při zkrácených důkazech je rozhodnutí o příznaku nepodloženého úspěchu mezi
+  0,85 a 0,90 uloženo jako „unclear“, aby účtenka souhlasila s verdiktem. Opravné kolo po concern
+  se koná jen tehdy, když se před závěrečným tahem ještě vejde (stejná brána jako u oprav handoffu);
+  model dostává z posudku jen stav, důvod a rozhodnutí, ne celou účtenku.
 - **Mezery pokrytí** (`gaps`, `lib/reviewCoverage.ts`): deset pojmenovaných příčin místo
   jednoho booleanu; jen zkrácená odpověď/požadavek/důkazy, vynechané nástroje a kritéria
   nad osmičku mohou zabránit „supported“; zkrácený kontext, přílohy a vynechané obrázky se

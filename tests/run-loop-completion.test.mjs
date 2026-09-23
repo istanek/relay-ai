@@ -134,7 +134,14 @@ test("a reviewer outage leaves a completed run completed, while a concern retrac
   assert.equal(flagged.calls.retract, 1); assert.equal(flagged.verdict.status, "completed");
   assert.equal(await evaluateFinalAnswer(flagged.deps, flagged.round("Everything passed, really.", { storedId: "stored-2" })), "break");
   assert.equal(flagged.verdict.status, "needs_review"); assert.match(flagged.verdict.finalReason, /completion claim without supporting evidence/);
-  assert.match(flagged.verdict.repairNote ?? "", /withdrawn before the user saw it/, "The retraction leaves the model a plain-language repair note for the next round.");
+  assert.match(flagged.verdict.repairNote ?? "", /reviewer flagged: Jev flagged a completion claim without supporting evidence\. Correct the flagged claims/, "The retraction leaves the model a plain-language repair note with the reviewer's reason.");
+  const projected = JSON.parse(flagged.rows().at(-1).content);
+  assert.deepEqual(Object.keys(projected).sort(), ["coverage", "decisions", "detail", "status"], "The model-facing row is a projection, not the full receipt.");
+  assert.equal(projected.decisions.unsupported_completion, "yes");
+  const lastRound = setup();
+  Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: jev.url });
+  assert.equal(await evaluateFinalAnswer(lastRound.deps, lastRound.round("Everything passed.", { round: 7 })), "break", "No repair round fits before the closing turn.");
+  assert.equal(lastRound.calls.retract, 0); assert.equal(lastRound.verdict.status, "needs_review"); assert.equal(lastRound.verdict.repairNote, undefined);
   const blocked = setup();
   const blocker = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, { addresses_request: "explains_blocker" }, "jev-test")))); cleanups.push(() => blocker.close());
   Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: blocker.url });

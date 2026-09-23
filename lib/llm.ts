@@ -141,8 +141,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         verdict.finalReason = SHARED_RESERVE_REASON;
         final = true; prepareClosing(cfg, budget);
       }
-      // A retracted answer's review flags travel into this round as one system line, then expire; a context retry re-sends the same line.
-      const repair = verdict.repairNote; verdict.repairNote = undefined;
+      // A retracted answer's review flags travel into this round as one system line; recoveries re-send it, and it expires once the round yields a decision.
+      const repair = verdict.repairNote;
       appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), recoveringOutput: budget.recoveringOutput, repair, closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
       ledger.contextTokens = prepared.estimatedTokens;
       ledger.contextWindow = prepared.limit;
@@ -230,6 +230,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         }
         verdict.status = "budget_exhausted"; verdict.finalReason = outputLimitReason(cfg.maxTokens, cutOffTool) + (counters.outputRecoveries ? " One automatic recovery was already attempted; it will not repeat indefinitely." : ""); break;
       }
+      verdict.repairNote = undefined;
       if (!turn.toolCalls.length) {
         if (await evaluateFinalAnswer({ ctx, speaker, guard, counters, verdict, ledger, identity }, { round, storedId: stored.id, content, retractCandidate }) === "continue") continue;
         break;

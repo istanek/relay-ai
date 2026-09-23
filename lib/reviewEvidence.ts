@@ -6,7 +6,7 @@ import { reviewGaps } from "./reviewCoverage";
 import type { CoverageGap, EvidenceIndexEntry } from "./types";
 type Row = { id: string; name: string; content: string; created: number; state: string; role: string; tool_calls?: string; tool_call_id?: string };
 /** What Jev sees per tool result: a stable label to refer to, the action and its outcome. Provenance stays in the index next to the judgment. */
-export type StateEvidenceItem = { id: string; tool: string; state: string; requested_action: string | null; action_excerpted: boolean; result: string; excerpted: boolean };
+export type StateEvidenceItem = { id: string; tool: string; state: string; requested_action: string | null; action_excerpted: boolean; result: string; excerpted: boolean; superseded_by?: string };
 
 /** Share a bounded budget across observations instead of clipping every source at 1.8 KB. */
 export function reviewEvidence(rows: Row[], budget = 18000, redact: (text: string) => string = text => text): { evidence: StateEvidenceItem[]; index: EvidenceIndexEntry[]; gaps: CoverageGap[]; suppliedBytes: number; originalBytes: number; omittedTools: number } {
@@ -47,6 +47,12 @@ export function reviewEvidence(rows: Row[], budget = 18000, redact: (text: strin
     if (actionExcerpted) actionsTruncated = true;
     evidence.push({ id: `evidence_${position + 1}`, tool: row.name, state: row.state, requested_action: requestedAction, action_excerpted: actionExcerpted, result: text, excerpted: !whole });
     index.push({ tool: row.name, message_id: row.id, tool_call_id: row.tool_call_id || null, created: row.created, state: row.state, original_bytes: Buffer.byteLength(original), original_sha256: createHash("sha256").update(original).digest("hex"), supplied_bytes: Buffer.byteLength(text), excerpted: !whole, action_excerpted: actionExcerpted });
+  });
+  // A retried action supersedes its earlier attempt; the reviewer is told which entry replaces which instead of being asked to order the list.
+  evidence.forEach((item, position) => {
+    if (item.requested_action === null) return;
+    const later = evidence.slice(position + 1).reverse().find(candidate => candidate.tool === item.tool && candidate.requested_action === item.requested_action);
+    if (later) item.superseded_by = later.id;
   });
   return { evidence, index, gaps: reviewGaps({ tools_omitted: selected.length !== all.length, evidence_truncated: truncated, actions_truncated: actionsTruncated }), suppliedBytes,
     originalBytes: all.reduce((sum, row) => sum + Buffer.byteLength(splitHandle(row.content).content), 0), omittedTools: all.length - selected.length };

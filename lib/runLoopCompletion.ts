@@ -5,7 +5,7 @@ import { hasVerifiableArtifacts, verificationIsCurrent } from "./artifactVerific
 import { isPendingHandoffReply } from "./handoffContinuation";
 import { harnessSettings } from "./harnessSettings";
 import { reviewAnswer } from "./typesafe";
-import { onlyPartialReview } from "./reviewPresentation";
+import { onlyPartialReview, reviewAnswers } from "./reviewPresentation";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { classifyFailure } from "./failures";
 import { observeProgress } from "./runLoopDispatch";
@@ -78,9 +78,12 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
     try {
       const review = await reviewAnswer(ctx.conversationId, ctx.runId, content, ctx.signal);
       const reviewState = review.status === "supported" || onlyPartialReview(review) ? "done" : "warning";
-      addMessage(ctx.conversationId, "tool", JSON.stringify(review), { runId: ctx.runId, toolCallId: id, name: "review_answer", detail: review.detail, state: reviewState });
+      // The model sees the outcome and the decisions, not the full receipt; the complete review stays in the judgments table for the receipt.
+      addMessage(ctx.conversationId, "tool", JSON.stringify({ status: review.status, detail: review.detail, coverage: review.coverage, decisions: Object.fromEntries(Object.entries(reviewAnswers(review)).map(([key, answer]) => [key, answer.decision])) }), { runId: ctx.runId, toolCallId: id, name: "review_answer", detail: review.detail, state: reviewState });
       ctx.emit({ type: "stage", id, label: "Reviewing the answer with Jev", detail: review.detail, icon: "chart", state: reviewState });
-      if (review.status === "concern" && counters.semanticRepairs++ < 1) {
+      // Same gate as the handoff repair: a repair round must still fit before the closing turn, otherwise the flagged answer goes to the user as it is.
+      if (review.status === "concern" && counters.semanticRepairs < 1 && round.round + 1 < ctx.maxRounds && !ctx.summaryTimeReached()) {
+        counters.semanticRepairs++;
         // The model sees why its answer was withdrawn in plain words, not the raw review JSON.
         verdict.repairNote = `Your previous answer was withdrawn before the user saw it because the independent reviewer flagged: ${review.detail} Correct the flagged claims against the recorded tool results, or state plainly what could not be verified.`;
         round.retractCandidate(); return "continue";
