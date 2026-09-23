@@ -58,7 +58,24 @@ profile starts with the bundled team described in the 1.0.5 notes.
 
 ## Verification and limits
 
-_Filled in when the installers are built._
+All **603 regression tests** passed on native Windows ARM64 and TypeScript passed.
+In the packaged check build, the Diagnostics tab showed version 1.0.6 and the connection host without its key.
+Elon opened with 18 of 38 tools, and editing a group saved 22 (`scripts/ui-diagnostics-tools.mjs`).
+A fresh profile still started with the five bundled bots and their avatars (`scripts/ui-default-team.mjs`).
+
+Release source: tag `v1.0.6` on `main` (`73fbc90`). The isolated `.next-release` build ID is **`cu4LYnIv4q_5tKjXO2JKR`**.
+Payload audits passed for **17,444 x64 files** and **17,443 ARM64 files**.
+The NSIS decoder extracted and SHA-256-verified 17,516 and 17,515 files before the installers were accepted.
+
+```text
+c087b34e01bea3465c5f37334e9992b05e9e10fdae5ad9a4a49b1d354c8e3438  RTX-Spark-AI-1.0.6-windows-x64-setup.exe
+26282b3e30a6da47db6ff688b3d4d6e79f97c4ab8032e9bb8dbb71cfcd09cce5  RTX-Spark-AI-1.0.6-windows-arm64-setup.exe
+```
+
+Packaging note: a file left in `distwin-unpacked` by the previous build stayed locked (most likely by the virus scanner).
+Every build that reused `dist` stalled while deleting it.
+`SPARK_RELEASE_OUT` now selects a fresh output folder for both `scripts/release.mjs` and `scripts/publish-gitlab-release.mjs`.
+These installers were built into `.release/out-1.0.6`.
 
 Known limits carried forward from 1.0.5: unsigned Windows packages, no macOS
 binaries, Jev thresholds measured on a synthetic set (the author's own stored

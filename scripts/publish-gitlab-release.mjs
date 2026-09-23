@@ -15,7 +15,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -28,14 +28,15 @@ const remote = spawnSync("git", ["remote", "get-url", "origin"], { cwd: root, en
 const url = new URL(remote), host = url.host, projectPath = url.pathname.replace(/^\//, "").replace(/\.git$/, "");
 const api = `https://${host}/api/v4/projects/${encodeURIComponent(projectPath)}`;
 
+const distDir = resolve(process.env.SPARK_RELEASE_OUT || join(root, "dist"));
 const files = [
   `RTX-Spark-AI-${version}-windows-x64-setup.exe`, `RTX-Spark-AI-${version}-windows-arm64-setup.exe`,
   "SHA256SUMS.txt", "manifest-win32-x64.json", "manifest-win32-arm64.json",
-].map(name => join(root, "dist", name));
+].map(name => join(distDir, name));
 for (const file of files) if (!existsSync(file)) { console.error(`Missing release file: ${file}`); process.exit(2); }
 if (!existsSync(notesPath)) { console.error(`Missing release notes: ${notesPath}`); process.exit(2); }
 const sha256 = path => createHash("sha256").update(readFileSync(path)).digest("hex");
-const sums = readFileSync(join(root, "dist", "SHA256SUMS.txt"), "utf8");
+const sums = readFileSync(join(distDir, "SHA256SUMS.txt"), "utf8");
 for (const file of files.filter(f => f.endsWith(".exe"))) if (!sums.includes(`${sha256(file)}  ${file.split(/[\\/]/).pop()}`)) { console.error(`SHA256SUMS.txt does not list the current ${file}`); process.exit(2); }
 
 const fill = spawnSync("git", ["credential", "fill"], { cwd: root, input: `protocol=https\nhost=${host}\n\n`, encoding: "utf8" });

@@ -10,7 +10,8 @@ import { auditNsisExtraction, configureNsisCompression } from "./nsis-extraction
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8"));
-const work = join(root, ".release"), output = join(root, "dist");
+// SPARK_RELEASE_OUT picks a fresh output folder when a scanner still holds a file in dist\win-unpacked from a previous build.
+const work = join(root, ".release"), output = resolve(process.env.SPARK_RELEASE_OUT || join(root, "dist"));
 const platform = process.argv.includes("--mac") ? "darwin" : "win32";
 const requested = process.argv.find(arg => arg.startsWith("--arch="))?.slice(7) || process.env.BUILD_ARCH;
 const arches = requested ? requested.split(",") : ["x64", "arm64"];
