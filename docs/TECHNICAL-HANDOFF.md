@@ -21,8 +21,10 @@ in the published installers.
   request, keeps one reactive retry for gateways that hide the metadata, and
   names `scripts/llama-grammar-check.mjs` when a projected request is still
   rejected. That script probes a running server with one-token requests and
-  reports the offending tool. Validation at execution time is unchanged. This
-  was verified with mock servers only; the failing model was not loaded here.
+  reports the offending tool. Validation at execution time is unchanged.
+  Verified live on 2026-09-23 against the loaded Qwen3-Coder-Next-UD-Q3_K_XL: the
+  raw catalog of 36 tools is rejected (400, the exact failure above), the projected
+  catalog is accepted, and three real runs on that model completed.
 - **Picaso → Mia (cloud) ran 20 rounds and 734 s** before the user stopped it.
   The first `handoff_to_bot` failed only because `reason` exceeded 500
   characters, costing a full 50k-token request. `executeTool` now shortens an
