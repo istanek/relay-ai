@@ -60,7 +60,7 @@ profile starts with the bundled team described in the 1.0.5 notes.
 
 All **603 regression tests** passed on native Windows ARM64 and TypeScript passed.
 In the packaged check build, the Diagnostics tab showed version 1.0.6 and the connection host without its key.
-Elon opened with 18 of 38 tools, and editing a group saved 22 (`scripts/ui-diagnostics-tools.mjs`).
+Elon opened with 18 of 37 tools, and editing a group saved 22 (`scripts/ui-diagnostics-tools.mjs`).
 A fresh profile still started with the five bundled bots and their avatars (`scripts/ui-default-team.mjs`).
 
 Release source: tag `v1.0.6` on `main` (`73fbc90`). The isolated `.next-release` build ID is **`cu4LYnIv4q_5tKjXO2JKR`**.
