@@ -14,7 +14,8 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { request } from "node:https";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -51,6 +52,25 @@ const call = async (path, init = {}) => {
   return body;
 };
 
+/**
+ * Large files go through node:https, streamed and without the 300-second
+ * header timeout of fetch: GitLab answers a 175 MiB PUT only after it has stored
+ * the file, which took longer than that for 1.0.6 on this connection.
+ */
+const stream = (method, path, file) => new Promise((accept, reject) => {
+  const target = new URL(`${api}${path}`);
+  const req = request(target, { method, headers: { ...headers, ...(file ? { "content-type": "application/octet-stream", "content-length": statSync(file).size } : {}) } }, response => {
+    if (method === "GET") {
+      if (response.statusCode !== 200) { response.resume(); return reject(new Error(`GET ${path} -> ${response.statusCode}`)); }
+      const hash = createHash("sha256"); response.on("data", chunk => hash.update(chunk)); response.on("end", () => accept(hash.digest("hex"))); response.on("error", reject); return;
+    }
+    let text = ""; response.setEncoding("utf8"); response.on("data", chunk => { text += chunk; });
+    response.on("end", () => response.statusCode >= 200 && response.statusCode < 300 ? accept(text) : reject(new Error(`${method} ${path} -> ${response.statusCode}: ${text.slice(0, 300)}`)));
+  });
+  req.on("error", reject);
+  if (file) createReadStream(file).pipe(req); else req.end();
+});
+
 const project = await call("");
 console.log(`Project ${project.path_with_namespace} (id ${project.id}), tag ${tag}, ${files.length} files, notes ${notesPath}${dry ? " [dry run]" : ""}`);
 const tags = await call(`/repository/tags/${encodeURIComponent(tag)}`).catch(() => null);
@@ -58,17 +78,24 @@ if (!tags) { console.error(`Tag ${tag} is not on the remote yet. Push it first.`
 const existing = await call(`/releases/${encodeURIComponent(tag)}`).catch(() => null);
 if (existing) { console.error(`Release ${tag} already exists (${existing.assets?.links?.length ?? 0} links). Releases are immutable here; bump the version instead.`); process.exit(2); }
 
+// A file already stored under this version with the same content is not uploaded again (a retried publish resumes).
+const stored = new Map();
+for (const item of await call(`/packages?package_name=sparkai&package_version=${encodeURIComponent(version)}`).catch(() => [])) {
+  for (const entry of await call(`/packages/${item.id}/package_files`).catch(() => [])) stored.set(entry.file_name, entry);
+}
 const links = [];
 for (const file of files) {
   const name = file.split(/[\\/]/).pop(), bytes = statSync(file).size, digest = sha256(file);
   const packagePath = `/packages/generic/sparkai/${version}/${encodeURIComponent(name)}`;
   console.log(`${dry ? "would upload" : "uploading"} ${name} (${(bytes / 1024 / 1024).toFixed(1)} MiB, sha256 ${digest.slice(0, 12)}…)`);
   if (!dry) {
-    await call(packagePath, { method: "PUT", body: readFileSync(file), headers: { "content-type": "application/octet-stream" } });
-    const back = await fetch(`${api}${packagePath}`, { headers });
-    if (!back.ok) throw new Error(`Re-download of ${name} failed: ${back.status}`);
-    const verify = createHash("sha256").update(Buffer.from(await back.arrayBuffer())).digest("hex");
-    if (verify !== digest) throw new Error(`Uploaded ${name} does not match its local checksum.`);
+    const previous = stored.get(name);
+    const present = previous && previous.size === bytes && (!previous.file_sha256 || previous.file_sha256 === digest);
+    // GitLab computes file_sha256 from the bytes it stored; a match is the same proof as downloading the file again, without the second transfer.
+    if (present && previous.file_sha256 === digest) { console.log(`  verified ${name} (already stored; GitLab SHA-256 matches)`); links.push({ name, url: `https://${host}/api/v4/projects/${project.id}${packagePath}`, link_type: name.endsWith(".exe") ? "package" : "other" }); continue; }
+    if (!present) await stream("PUT", packagePath, file);
+    const verify = await stream("GET", packagePath);
+    if (verify !== digest) throw new Error(`Stored ${name} does not match its local checksum.`);
     console.log(`  verified ${name}`);
   }
   links.push({ name, url: `https://${host}/api/v4/projects/${project.id}${packagePath}`, link_type: name.endsWith(".exe") ? "package" : "other" });
