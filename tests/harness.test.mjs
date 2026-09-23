@@ -73,17 +73,18 @@ test("Workspace browses the run's pinned folder, previews files and refuses trav
 
 test("an explicit provider context rejection reduces the budget and retries without replaying actions", async () => {
   const fake = await provider((_body, response, count) => {
-    // The full tool catalog now includes MCP installation; retain enough room
-    // for the system instructions when testing a recoverable context mismatch.
-    if (count === 1) { response.writeHead(400); response.end("maximum context length is 16384 tokens"); }
+    // The full tool catalog (MCP installation, scheduling) and the system
+    // instructions take about 12.3k tokens; the fixture window leaves the saved
+    // 4,096 output intact when testing a recoverable context mismatch.
+    if (count === 1) { response.writeHead(400); response.end("maximum context length is 20480 tokens"); }
     else reply(response, { content: "Fits the smaller window." });
   });
   process.env.LLM_MAX_TOKENS = "4096";
   const root = workspace(), conv = createConversation("Context fallback"); addMessage(conv.id, "user", "Hello");
   const result = await runChat(conv.id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
-  assert.equal(result.status, "completed"); assert.equal(result.stats.contextLimit, 16384);
+  assert.equal(result.status, "completed"); assert.equal(result.stats.contextLimit, 20480);
   assert.equal(fake.requests.length, 2); assert.equal(fake.requests[1].max_tokens, 4096);
-  assert.ok(result.stats.contextTokens + fake.requests[1].max_tokens < 16384, "Input and output still fit the smaller window");
+  assert.ok(result.stats.contextTokens + fake.requests[1].max_tokens < 20480, "Input and output still fit the smaller window");
 });
 
 test("an unusably small provider context fails clearly without repeated requests", async () => {

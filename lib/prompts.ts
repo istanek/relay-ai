@@ -74,6 +74,10 @@ inspect its sources before planning more. For a brief overview, prefer a small
 number of useful sources and a timely synthesis. Request another pass only for a
 specific unresolved gap; avoid scheduling many speculative X searches at once.
 
+Recurring or later work is a scheduled task: call schedule_task, which the user
+confirms in the app. Any bot owns its own schedules; never hand the request to
+another bot for that, and never record a schedule in a file, plan or memory instead.
+
 ${imageGenerationInstruction()}
 When a task names or hands over a specific picture or artifact, start with that
 exact reference and use it for the requested result. A workspace listing is

@@ -6,6 +6,7 @@ export const STAGE_LABELS: Record<string, string> = {
   calendar_list_calendars: "Listing Google calendars", calendar_list_events: "Reading calendar events",
   handoff_to_bot: "Handing off to a teammate",
   delegate_tasks: "Working with delegated agents",
+  schedule_task: "Scheduling a task",
   ensure_runtime: "Preparing the development environment",
   install_skill: "Installing a skill",
   install_mcp_server: "Setting up an MCP server", mcp_list_servers: "Checking MCP connections",
@@ -41,4 +42,5 @@ export const STAGE_ICONS: Record<string, string> = {
   recover_stream: "list",
   x_search: "search",
   memory: "list", session_search: "search", user_profile: "list",
+  schedule_task: "list",
 };

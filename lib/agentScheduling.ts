@@ -1,0 +1,62 @@
+import { getBot } from "./bots";
+import { botIdentity, type BotProfile } from "./botTypes";
+import { nextCron } from "./cronSchedule";
+import { createTask, startScheduler } from "./scheduledTasks";
+import { approveScheduledTask } from "./toolApprovals";
+import type { ToolContext, ToolOutcome } from "./tools";
+import type { ScheduledTaskPreview } from "./types";
+import { log } from "./log";
+
+/**
+ * A bot creates a scheduled task for itself or an allowed teammate. The user
+ * confirms every schedule in the app, in Ask and Auto mode alike, because the
+ * task outlives the run. The tool result is evidence that the task exists; a
+ * declined request is an answer for the model, not a stop. Nothing here widens
+ * what the Tasks panel allows: createTask validates the same fields and limits.
+ */
+const MINUTE = 60_000;
+
+export function describeTiming(interval: number, cron: string, timezone: string): string {
+  if (cron) return `Cron ${cron} (${timezone})`;
+  if (!interval) return "Once";
+  if (interval % 1440 === 0) return interval === 1440 ? "Every day" : `Every ${interval / 1440} days`;
+  if (interval % 60 === 0) return interval === 60 ? "Every hour" : `Every ${interval / 60} hours`;
+  return `Every ${interval} minutes`;
+}
+
+function startTime(value: unknown): number | undefined {
+  if (value === undefined || value === "") return undefined;
+  const time = typeof value === "string" ? Date.parse(value) : NaN;
+  if (!Number.isFinite(time)) throw new Error("start_at must be an ISO 8601 date and time, for example 2026-09-24T09:00:00+02:00.");
+  if (time < Date.now() - MINUTE) throw new Error("start_at is in the past. Choose a time from now on.");
+  return time;
+}
+
+export async function scheduleTaskFromAgent(args: Record<string, unknown>, context: ToolContext, workspace: string): Promise<ToolOutcome> {
+  const requester = context.bot ?? getBot();
+  const target: BotProfile = args.bot_id === undefined || args.bot_id === requester.id ? requester : getBot(String(args.bot_id));
+  if (target.id !== requester.id && !requester.teammates.includes(target.id)) throw new Error(`${target.name} is not an allowed teammate of ${requester.name}. Schedule the task for yourself or an allowed teammate.`);
+  // A bot without its own model runs the task on the connection this run is using, as the Tasks panel would.
+  const endpoint = target.endpoint || context.endpoint, model = target.model || context.model;
+  if (!endpoint || !model) throw new Error(`${target.name} has no connection and model to run scheduled tasks with. Ask the user to choose them in Bot settings.`);
+  const cron = typeof args.cron === "string" ? args.cron.trim().replace(/\s+/g, " ") : "";
+  const interval = args.every_minutes === undefined ? 0 : Number(args.every_minutes);
+  if (cron && interval) throw new Error("Choose either every_minutes or cron, not both.");
+  const timezone = typeof args.timezone === "string" && args.timezone.trim() ? args.timezone.trim() : Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const start = startTime(args.start_at);
+  if (cron && start !== undefined) throw new Error("start_at does not apply to cron: the first run is the next occurrence of the expression.");
+  if (!cron && !interval && start === undefined) throw new Error("A one-time task needs start_at; a repeating task needs every_minutes or cron.");
+  // The expression and time zone are checked before the user is asked to confirm them.
+  const firstRun = cron ? nextCron(cron, timezone, Date.now()) : start ?? Date.now() + interval * MINUTE;
+  const preview: ScheduledTaskPreview = { bot: botIdentity(target, false), requestedBy: botIdentity(requester, false), name: String(args.name), prompt: String(args.prompt), timing: describeTiming(interval, cron, timezone), firstRun, model, endpoint };
+  const approved = await approveScheduledTask(preview, context, workspace);
+  if (!approved) throw new Error("The user declined this schedule. Do not create it another way; ask what to change, or continue without it.");
+  const task = createTask({ name: preview.name, prompt: preview.prompt, model, endpoint, cron, timezone, interval_minutes: interval, bot_id: target.id, ...(cron ? {} : { next_run: firstRun }) });
+  startScheduler();
+  log("info", "task.scheduled_by_agent", { runId: context.runId, taskId: task.id, requester: requester.id, owner: target.id, interval, cron: Boolean(cron) });
+  const due = new Date(task.next_run);
+  return {
+    result: { status: "created", approved: true, task: { id: task.id, name: task.name, bot_id: task.bot_id, bot_name: target.name, model: task.model, endpoint: task.endpoint, timing: preview.timing, first_run: due.toISOString(), interval_minutes: task.interval_minutes, cron: task.cron, timezone: task.timezone } },
+    detail: `Scheduled "${task.name}" for ${target.name}: ${preview.timing[0].toLowerCase()}${preview.timing.slice(1)}, first run ${due.toLocaleString("en-GB", { timeZone: timezone })}`,
+  };
+}

@@ -12,6 +12,8 @@ const provider = await fakeProvider((body, response, _count, request) => {
   if (request.method === "GET") return response.end(JSON.stringify({ data: [{ id: "source-model" }, { id: "recipient-model" }] }));
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Shared task fixture" }, finish_reason: "stop" }] }));
   requests.push(body);
+  // The first request to Picaso is an ordinary turn; the transfer happens in the second one, so the recipient's view has something to hide.
+  if (body.model === "source-model" && !/Original shared fixture request/.test(JSON.stringify(body.messages))) return reply(response, { content: "Earlier reply from Picaso." });
   if (body.model === "source-model") return reply(response, { content: "I will hand this task to Mia.", calls: [{ name: "handoff_to_bot", args: { bot_id: "coder", reason: "Mia will implement the requested fixture." } }] });
   recipientCalls++;
   assert.match(JSON.stringify(body.messages), /Original shared fixture request/);
@@ -44,6 +46,9 @@ try {
   await page.reload();
   const tab = name => page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name, exact: true });
   await tab("Picaso").waitFor();
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("Earlier fixture request.");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await page.getByText("Earlier reply from Picaso.", { exact: true }).waitFor();
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Original shared fixture request.");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByRole("button", { name: "Transfer to Mia", exact: true }).waitFor();
@@ -54,6 +59,11 @@ try {
   assert.equal(await tab("Mia").getAttribute("aria-pressed"), "true");
   assert.equal(await page.locator('.sp-bot-response[data-bot-id="spark"]').count(), 0);
   assert.equal(await page.locator('.sp-bot-response[data-bot-id="coder"]').count(), 1);
+  // The recipient's view starts where Mia took over: the earlier turn stays in Picaso's history, and the banner says so.
+  assert.equal(await page.getByText("Earlier reply from Picaso.", { exact: true }).count(), 0);
+  assert.equal(await page.getByText("Earlier fixture request.", { exact: true }).count(), 0);
+  assert.equal(await page.getByText("Original shared fixture request.", { exact: true }).count(), 1, "The request that led to the transfer stays visible");
+  await page.getByText(/1 earlier turn stays in Picaso's history./).waitFor();
   const chat = (await get("/api/conversations")).conversations[0]; assert.equal(chat.bot_id, "coder"); assert.ok(chat.handoffBotIds.includes("spark"));
   mkdirSync(output, { recursive: true });
   const capture = async name => {
@@ -67,6 +77,7 @@ try {
   await capture("recipient.png");
   await tab("Picaso").click(); await page.getByRole("button", { name: "Open Mia task", exact: true }).waitFor();
   assert.equal(await page.getByText("Mia completed the shared fixture after recovery.", { exact: true }).count(), 0);
+  assert.equal(await page.getByText("Earlier reply from Picaso.", { exact: true }).count(), 1, "The sender's history keeps its own turns");
   assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).count(), 0);
   await capture("sender.png");
   await page.getByRole("button", { name: "Open Mia task", exact: true }).click();
@@ -74,12 +85,13 @@ try {
   await page.reload(); await tab("Mia").waitFor();
   await page.locator(`[data-conversation-id="${chat.id}"] > button`).click();
   await page.getByText("Mia completed the shared fixture after recovery.", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Earlier reply from Picaso.", { exact: true }).count(), 0, "Reloaded from the database, the recipient's view still starts at the takeover");
   await page.getByRole("button", { name: "View Picaso history", exact: true }).click();
   await page.getByRole("button", { name: "Open Mia task", exact: true }).waitFor();
   assert.equal((await get("/api/conversations")).conversations.length, 1, "Views must not duplicate the task or reset its budget");
-  assert.equal(recipientCalls, 2); assert.equal(requests.length, 3); assert.deepEqual(errors, []);
+  assert.equal(recipientCalls, 2); assert.equal(requests.length, 4); assert.deepEqual(errors, []);
   writeFileSync(join(output, "proof.json"), JSON.stringify({ autoOpenedRecipient:true, separatedViews:true, reopenedHistory:true, originalContextPreserved:true, oneBoundedRecovery:true, requests:requests.length, errors }, null, 2));
-  console.log("Handoff UI passed: confirmation, automatic recipient view, source link, reload, original context and bounded stream recovery.");
+  console.log("Handoff UI passed: confirmation, automatic recipient view from the takeover turn, source link, reload, original context and bounded stream recovery.");
 } finally {
   await app?.close().catch(() => {});
   await provider.close(); temp.cleanup();

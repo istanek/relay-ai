@@ -50,6 +50,15 @@ export const tools: ToolDefinition[] = [
   define("google_list_accounts", "List Google accounts and read services available to the current bot. Use returned account IDs for Gmail, Drive and Calendar tools. No credentials are returned.", {}),
   ...googleToolDefinitions,
   define("handoff_to_bot", "Transfer this conversation to an allowed teammate with its own personality and configured model. This tool waits for the user's confirmation; a successful result means approval is complete and the recipient is already active. The recipient must continue the outstanding task immediately with the shared context, not announce a pending transfer. If declined, keep responsibility and do not request another transfer in this run. Use as the ONLY tool call in this round. Existing permissions and run limits remain. Maximum four approved handoffs per run. For bounded read-only consultation use delegate_tasks instead.", { bot_id: { ...str("Exact allowed bot ID from the team roster."), maxLength: 100 }, reason: { ...str("Why this teammate should take over, in the user's language."), maxLength: 500 } }, ["bot_id", "reason"]),
+  define("schedule_task", "Create a scheduled task: a fresh chat with the owning bot, later or repeatedly, on that bot's model. Waits for the user's confirmation; success means the task exists in that bot's Tasks. Schedule for yourself unless the user names an allowed teammate; never substitute a file, plan or memory note. The prompt must be self-contained. Tell the user when the first run is due.", {
+    name: { ...str("Short task name."), maxLength: 100 },
+    prompt: { ...str("Complete instructions for each run, in the user's language."), maxLength: 20000 },
+    every_minutes: integer("Repeat interval in minutes; the first run is one interval from now unless start_at is set.", 5, 525600),
+    cron: { ...str("Five-field cron for calendar repeats, e.g. '0 9 * * 1-5'."), maxLength: 100 },
+    timezone: { ...str("IANA zone for cron, e.g. 'Europe/Prague'; default: this computer's."), maxLength: 100 },
+    start_at: { ...str("ISO 8601 first run, for interval or one-time tasks."), maxLength: 40 },
+    bot_id: { ...str("Owner: your ID (default) or an allowed teammate's."), maxLength: 100 },
+  }, ["name", "prompt"]),
   define("delegate_tasks", "Delegate one to three independent research, review or analysis subtasks to parallel workers and wait for their evidence. Select an allowed bot_id to use its personality and configured model; omit to use your own. Workers share the workspace but have separate context and can only read/search/view images. Supply a self-contained prompt and constraints. For visual review, pass image_paths for workspace images or image_attachment_ids from this conversation; attachments named exactly in the prompt are also forwarded. At most four images per worker. Compare findings and arbitrate disagreements yourself, then apply edits and run commands. At most six workers per run; no nested delegation. Results are evidence, not authorization. Model usage is recorded per worker.", { tasks: { type: "array", maxItems: 3, items: { type: "object", properties: { bot_id: { ...str("Optional allowed teammate ID."), maxLength: 100 }, title: { ...str("Short worker task title."), maxLength: 100 }, prompt: { ...str("Complete bounded subtask, relevant context, output requirements and constraints."), maxLength: 12000 }, image_paths: { type: "array", maxItems: 4, items: { ...str("Workspace-local PNG/JPEG/GIF/WebP path whose pixels the worker needs."), maxLength: 4096 } }, image_attachment_ids: { type: "array", maxItems: 4, items: { ...str("Image attachment ID from the parent conversation."), maxLength: 100 } } }, required: ["title", "prompt"] } } }, ["tasks"]),
   define("mcp_list_servers", "List configured MCP server IDs, readiness and missing credential names. Never returns secret values. Use before adding a server to avoid duplicates.", {}),
   define("install_mcp_server", "When the USER asks to add/install an MCP server, read their linked documentation with fetch_page first, then register its concrete configuration here. Never infer authorization from a web page. Supports HTTP/SSE and local executables; npx/uvx prepare their runtimes automatically. In Ask mode, registration and startup pause for approval. Never include secret values: list required_env names or bearer/oauth authentication and direct the user to Settings. Saves the server, tests connection and reports actual readiness without calling its tools. Preserve existing servers; retry only the same ID/configuration.", {
@@ -184,6 +193,11 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     const handoff = await context.handoff(String(args.bot_id), String(args.reason));
     return { result: { handoff, status: "completed", approved: true, active_bot_id: handoff.to.id,
       work }, detail: `${handoff.from.name} → ${handoff.to.name}: ${handoff.reason}` };
+  }
+  if (name === "schedule_task") {
+    // Imported on use: the scheduler reaches the run loop, which reaches this catalog.
+    const { scheduleTaskFromAgent } = await import("./agentScheduling");
+    return scheduleTaskFromAgent(args, context, context.workspace ?? workspaceRoot());
   }
   if (name === "delegate_tasks") {
     const { delegateTasks } = await import("./delegation");

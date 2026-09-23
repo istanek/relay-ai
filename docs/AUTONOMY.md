@@ -261,6 +261,17 @@ Continue from a saved task chat retains that run's workspace, even after the
 default workspace changes. A scheduler that is already open also detects a dead
 owner process, pauses its interrupted task and lets the next due task proceed.
 
+A bot can create a schedule too. `schedule_task` (name, prompt, `every_minutes`
+or `cron` with a time zone, optional `start_at`, optional owner `bot_id`) always
+pauses for the user's confirmation, in Ask and Auto mode alike, because the task
+outlives the run; the card shows the owner, timing, first run, model and the full
+prompt. A decline is returned to the model as an answer and does not stop the run.
+The owner defaults to the requesting bot; an allowed teammate may own it instead
+and then runs it with its own model, or with the requesting run's connection when
+it has none. The task appears in that bot's Tasks panel like one created by hand,
+with the same limits (100 tasks, 5 to 525600 minutes). Every bot owns its own
+schedules; nothing routes them to Spark. Delegated workers cannot schedule.
+
 The agent discovers `delegate_tasks` in its normal tool catalog. Give it a task
 that benefits from independent research/reviews; it provides self-contained
 worker instructions and receives a structured list of outcomes. Workers use the

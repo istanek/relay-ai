@@ -5,7 +5,7 @@ import { db, getAgentState, getRun } from "./db";
 import { harnessSettings } from "./harnessSettings";
 import { pauseRunForApproval, stopRun } from "./runs";
 import type { ToolContext } from "./tools";
-import type { ToolApprovalRequest } from "./types";
+import type { ScheduledTaskPreview, ToolApprovalRequest } from "./types";
 import type { BotHandoff } from "./botTypes";
 import { taskContext } from "./taskCoordinator";
 import { appendTaskEvent, taskTransaction } from "./taskSchema";
@@ -28,7 +28,8 @@ function approvalBinding(request: ToolApprovalRequest, context: ToolContext): st
   const actor = context.bot?.id ?? request.handoff?.from.id ?? (run.bot_snapshot ? JSON.parse(run.bot_snapshot).id : "spark");
   assertGoogleConversationAccess(request.conversationId, actor);
   const profile = getBot(actor), endpoint = resolveEndpoint(context.endpoint || profile.endpoint || run.endpoint);
-  const target = request.handoff ? getBot(request.handoff.to.id) : null;
+  // A schedule binds the bot that will own it: a model or connection change before the decision invalidates the request.
+  const target = request.handoff ? getBot(request.handoff.to.id) : request.schedule ? getBot(request.schedule.bot.id) : null;
   const targetEndpoint = target ? resolveEndpoint(target.endpoint || endpoint.id) : null;
   let file: unknown = null;
   if (["write_file", "edit_file"].includes(request.tool) && typeof request.args.path === "string") {
@@ -95,7 +96,8 @@ export function decideApproval(id: string, runId: string, approved: boolean) {
   // Consume the exact pending request once; callers cannot edit its arguments.
   pending().delete(id);
   log("info", "approval.decided", { runId, tool: entry.request.tool, approved, risk: entry.request.risk?.kind ?? null });
-  if (!approved && !entry.request.handoff) stopRun(runId);
+  // Declining a transfer or a schedule is an answer the agent continues from; declining an action stops the run.
+  if (!approved && !entry.request.handoff && !entry.request.schedule) stopRun(runId);
   entry.decide(approved);
 }
 
@@ -110,9 +112,21 @@ function actionCommands(tool: string, args: Record<string, unknown>, checks: { t
 /** Responsibility changes always require consent, regardless of coding approval mode. */
 export async function approveBotHandoff(handoff: BotHandoff, context: ToolContext, workspace: string): Promise<boolean> {
   if (!context.runId) throw new Error("A bot transfer requires an active run and user confirmation.");
-  const { signal, resume } = pauseRunForApproval(context.runId);
-  const request: ToolApprovalRequest = { id: randomUUID(), runId: context.runId, conversationId: context.conversationId,
-    tool: "handoff_to_bot", workspace, args: { bot_id: handoff.to.id, reason: handoff.reason }, handoff: structuredClone(handoff), created: Date.now() };
+  return askConsent({ id: randomUUID(), runId: context.runId, conversationId: context.conversationId,
+    tool: "handoff_to_bot", workspace, args: { bot_id: handoff.to.id, reason: handoff.reason }, handoff: structuredClone(handoff), created: Date.now() }, context);
+}
+
+/** A schedule outlives the run, so the user confirms it in Ask and Auto mode alike; a decline is an answer, not a stop. */
+export async function approveScheduledTask(schedule: ScheduledTaskPreview, context: ToolContext, workspace: string): Promise<boolean> {
+  if (!context.runId) throw new Error("Scheduling a task requires an active run and user confirmation.");
+  return askConsent({ id: randomUUID(), runId: context.runId, conversationId: context.conversationId,
+    tool: "schedule_task", workspace, args: { bot_id: schedule.bot.id, name: schedule.name, timing: schedule.timing, prompt: schedule.prompt }, schedule: structuredClone(schedule), created: Date.now() }, context);
+}
+
+/** Consent questions: the run pauses, the user answers once, and either answer is returned to the caller. */
+async function askConsent(request: ToolApprovalRequest, context: ToolContext): Promise<boolean> {
+  const { signal, resume } = pauseRunForApproval(request.runId);
+  log("info", "approval.requested", { runId: request.runId, tool: request.tool, mode: "consent", risk: null });
   const abortSignal = context.signal ? AbortSignal.any([context.signal, signal]) : signal;
   try {
     abortSignal.throwIfAborted();

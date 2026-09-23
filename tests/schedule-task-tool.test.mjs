@@ -1,0 +1,118 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { tempWorkspace, useProvider } from "./helpers.mjs";
+import { createConversation, closeDb, finishRun, getRun } from "../lib/db.ts";
+import { beginRun, stopRun } from "../lib/runs.ts";
+import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
+import { getBot, saveBot } from "../lib/bots.ts";
+import { executeTool, availableTools } from "../lib/tools.ts";
+import { STAGE_LABELS } from "../lib/toolMetadata.ts";
+import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
+import { scheduledTasks, stopScheduler, settleTasks } from "../lib/scheduledTasks.ts";
+import { nextCron } from "../lib/cronSchedule.ts";
+import { asWorker } from "../lib/workerPolicy.ts";
+import { describeTiming } from "../lib/agentScheduling.ts";
+import { GET } from "../app/api/tool-approvals/route.ts";
+
+const initial = { ...process.env }, cleanups = [];
+afterEach(async () => {
+  stopScheduler(); await settleTasks();
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  closeDb(); delete globalThis.sparkToolApprovals; delete globalThis.sparkTaskStopped; delete globalThis.sparkTaskJobs;
+  for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key]; Object.assign(process.env, initial);
+});
+// Auto mode: a schedule still asks, because it outlives the run.
+function setup(botId = "spark") {
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup()); useProvider("http://127.0.0.1:1/v1");
+  Object.assign(process.env, { SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path, SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), IMAGE_GENERATOR_ENDPOINT: "" });
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto", maxRunSeconds: 30 });
+  const conv = createConversation("Schedules", botId), entry = beginRun(conv.id, temp.path, "test", "test-model");
+  cleanups.push(() => { if (getRun(entry.run.id)?.status === "running") { stopRun(entry.run.id); finishRun(entry.run.id, "stopped"); } entry.dispose(); });
+  return { entry, conv, context: { conversationId: conv.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal, bot: getBot(botId), endpoint: "test", model: "test-model" } };
+}
+async function pending(id) { for (let i = 0; i < 400; i++) { const result = pendingApprovals(id)[0]; if (result) return result; await new Promise(resolve => setTimeout(resolve, 5)); } throw new Error("No approval requested"); }
+const hourly = { name: "Hourly X check", prompt: "Check X.com for NVIDIA news from the last hour and summarize it in Czech with sources.", every_minutes: 60 };
+
+test("schedule_task asks the user even in Auto mode; a decline answers the model and the run goes on", async () => {
+  const { entry, conv, context } = setup();
+  const before = Date.now();
+  const action = executeTool("schedule_task", hourly, context);
+  const approval = await pending(conv.id);
+  assert.equal(approval.tool, "schedule_task"); assert.equal(approval.runId, entry.run.id);
+  assert.deepEqual({ ...approval.schedule, firstRun: 0 }, { bot: { id: "spark", name: "Spark", avatar: "✦", color: "#a78bfa" }, requestedBy: { id: "spark", name: "Spark", avatar: "✦", color: "#a78bfa" }, name: hourly.name, prompt: hourly.prompt, timing: "Every hour", firstRun: 0, model: "test-model", endpoint: "test" });
+  assert.ok(approval.schedule.firstRun >= before + 3_600_000 && approval.schedule.firstRun <= Date.now() + 3_600_000, "The first run is one interval from now.");
+  assert.deepEqual(approval.args, { bot_id: "spark", name: hourly.name, timing: "Every hour", prompt: hourly.prompt });
+  const fetched = await (await GET(new Request(`http://localhost/api/tool-approvals?conversationId=${conv.id}`))).json();
+  assert.equal(fetched.approvals[0].schedule.name, hourly.name, "The card receives the owner, timing and prompt.");
+  assert.equal(scheduledTasks().length, 0, "Nothing is created before the decision.");
+  decideApproval(approval.id, entry.run.id, false);
+  await assert.rejects(action, /declined this schedule.*ask what to change/);
+  assert.equal(entry.controller.signal.aborted, false, "Declining a schedule is an answer, not a stop.");
+  assert.equal(getRun(entry.run.id).status, "running"); assert.equal(scheduledTasks().length, 0); assert.equal(pendingApprovals(conv.id).length, 0);
+});
+
+test("an approved schedule belongs to the requesting bot and runs on its own model; the result names the first run", async () => {
+  const { entry, conv, context } = setup("researcher");
+  saveBot({ ...getBot("researcher"), endpoint: "test", model: "scout-model" }); context.bot = getBot("researcher");
+  const action = executeTool("schedule_task", hourly, context);
+  const approval = await pending(conv.id);
+  assert.equal(approval.schedule.bot.id, "researcher"); assert.equal(approval.schedule.model, "scout-model");
+  decideApproval(approval.id, entry.run.id, true);
+  const outcome = await action;
+  const [task] = scheduledTasks();
+  assert.equal(scheduledTasks().length, 1);
+  assert.equal(task.bot_id, "researcher", "The task is Scout's, not the coordinator's."); assert.equal(task.model, "scout-model"); assert.equal(task.endpoint, "test");
+  assert.equal(task.interval_minutes, 60); assert.equal(task.cron, ""); assert.equal(task.enabled, 1); assert.equal(task.name, hourly.name); assert.equal(task.prompt, hourly.prompt);
+  assert.equal(task.next_run, approval.schedule.firstRun);
+  assert.deepEqual(outcome.result, { status: "created", approved: true, task: { id: task.id, name: hourly.name, bot_id: "researcher", bot_name: "Scout", model: "scout-model", endpoint: "test", timing: "Every hour", first_run: new Date(task.next_run).toISOString(), interval_minutes: 60, cron: "", timezone: task.timezone } });
+  assert.match(outcome.detail, /^Scheduled "Hourly X check" for Scout: every hour, first run /);
+  assert.equal(getRun(entry.run.id).status, "running", "The run continues to tell the user.");
+});
+
+test("a bot schedules for an allowed teammate with cron and a time zone; other bots are refused before anyone is asked", async () => {
+  const { entry, conv, context } = setup();
+  saveBot({ ...getBot("spark"), teammates: ["coder"] }); saveBot({ ...getBot("coder"), endpoint: "test", model: "forge-model" }); context.bot = getBot("spark");
+  await assert.rejects(executeTool("schedule_task", { ...hourly, bot_id: "reviewer" }, context), /Sage is not an allowed teammate of Spark/);
+  await assert.rejects(executeTool("schedule_task", { ...hourly, bot_id: "nobody" }, context), /no longer exists/);
+  assert.equal(pendingApprovals(conv.id).length, 0);
+  const action = executeTool("schedule_task", { name: "Nightly build", prompt: "Build the project and report failures.", cron: "0 2 * * *", timezone: "Europe/Prague", bot_id: "coder" }, context);
+  const approval = await pending(conv.id);
+  assert.equal(approval.schedule.bot.id, "coder"); assert.equal(approval.schedule.requestedBy.id, "spark");
+  assert.equal(approval.schedule.timing, "Cron 0 2 * * * (Europe/Prague)"); assert.equal(approval.schedule.model, "forge-model");
+  decideApproval(approval.id, entry.run.id, true);
+  const outcome = await action;
+  const [task] = scheduledTasks();
+  assert.equal(task.bot_id, "coder"); assert.equal(task.cron, "0 2 * * *"); assert.equal(task.timezone, "Europe/Prague"); assert.equal(task.interval_minutes, 0); assert.equal(task.model, "forge-model");
+  assert.ok(task.next_run > Date.now()); assert.equal(task.next_run, nextCron("0 2 * * *", "Europe/Prague", Date.now()));
+  assert.equal(outcome.result.task.first_run, new Date(task.next_run).toISOString()); assert.match(outcome.detail, /for Forge: cron 0 2 \* \* \* \(Europe\/Prague\)/);
+});
+
+test("invalid schedules are refused before the user is asked, and the owner's connection is required", async () => {
+  const { conv, context } = setup();
+  const once = { name: hourly.name, prompt: hourly.prompt };
+  const attempt = (args, base = hourly) => executeTool("schedule_task", { ...base, ...args }, context);
+  await assert.rejects(attempt({ cron: "0 9 * * 1-5" }), /either every_minutes or cron/);
+  await assert.rejects(attempt({}, once), /one-time task needs start_at/);
+  await assert.rejects(attempt({ start_at: "2020-01-01T09:00:00Z" }, once), /in the past/);
+  await assert.rejects(attempt({ start_at: "tomorrow" }, once), /ISO 8601/);
+  await assert.rejects(attempt({ cron: "0 9 * * *", start_at: new Date(Date.now() + 86_400_000).toISOString() }, once), /does not apply to cron/);
+  await assert.rejects(attempt({ cron: "99 99 * * *" }, once), /no valid upcoming date/);
+  await assert.rejects(attempt({ cron: "0 9 * * *", timezone: "Mars/Olympus" }, once), /valid time zone/);
+  await assert.rejects(attempt({ every_minutes: 3 }), /every_minutes/);
+  await assert.rejects(attempt({ name: "" }), /name/);
+  assert.equal(pendingApprovals(conv.id).length, 0); assert.equal(scheduledTasks().length, 0);
+  // A bot without a model of its own runs on the requesting run's connection; without either there is nothing to schedule with.
+  await assert.rejects(executeTool("schedule_task", hourly, { ...context, endpoint: undefined, model: undefined }), /no connection and model/);
+  assert.equal(pendingApprovals(conv.id).length, 0);
+});
+
+test("delegated workers cannot schedule, and the catalog, label and timing texts are pinned", async () => {
+  const { context } = setup();
+  await assert.rejects(asWorker(() => executeTool("schedule_task", hourly, context)), /Delegated workers may only read/);
+  assert.ok(availableTools().some(tool => tool.function.name === "schedule_task"));
+  assert.equal(asWorker(() => availableTools().some(tool => tool.function.name === "schedule_task")), false, "Workers do not see the tool.");
+  assert.equal(STAGE_LABELS.schedule_task, "Scheduling a task");
+  assert.deepEqual([describeTiming(0, "", "UTC"), describeTiming(45, "", "UTC"), describeTiming(60, "", "UTC"), describeTiming(180, "", "UTC"), describeTiming(1440, "", "UTC"), describeTiming(4320, "", "UTC"), describeTiming(0, "*/5 * * * *", "UTC")],
+    ["Once", "Every 45 minutes", "Every hour", "Every 3 hours", "Every day", "Every 3 days", "Cron */5 * * * * (UTC)"]);
+});

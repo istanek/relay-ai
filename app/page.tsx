@@ -24,7 +24,7 @@ import LocalModelImageSupport from "./LocalModels";
 import ToolApproval from "./ToolApproval";
 import type { OfflineModel as LocalModel } from "@/lib/offlineModels";
 import TurnResponses from "./TurnResponses";
-import { botConversationTurns } from "@/lib/botConversationView";
+import { botConversationTurns, handoffTakeoverIndex } from "@/lib/botConversationView";
 import CodeReview, { CodeReviewContext, CopyCodeButton, type ReviewTarget } from "./CodeReview";
 import type {
   Attachment,
@@ -847,6 +847,7 @@ export default function Home() {
   const shownRun = [...turns].reverse().find(turn => turn.run)?.run;
   const visibleTurns = botConversationTurns(turns, activeBotId, conversationOwner);
   const incomingHandoff = turns.flatMap(turn => turn.responses ?? []).reverse().find(part => part.handoff?.to.id === activeBotId)?.handoff;
+  const turnsBeforeTakeover = Math.max(0, handoffTakeoverIndex(turns, activeBotId));
   const botStatus = (botId: string) => {
     const chats = conversations.filter(chat => chat.bot_id === botId);
     if (chats.some(chat => chat.running) || (conversationOwner === botId && running)) return "working";
@@ -1046,7 +1047,7 @@ export default function Home() {
               <button type="button" onClick={() => void openConversation(delegation.parentConversationId)} title={delegation.parentTitle}>← Back to parent chat</button>
             </div>}
             {!historicalBotView && <ActivityBar key={`${activeId || "new-chat"}:${activeBotId}`} turns={visibleTurns} running={running} elapsed={elapsed} />}
-            {incomingHandoff && <div className="sp-delegated-context"><div><strong>Task from {incomingHandoff.from.name}</strong><small>The original request, work and task history remain available to {activeBot.name}.</small></div><button type="button" onClick={() => activeId && void openConversation(activeId, incomingHandoff.from.id)}>View {incomingHandoff.from.name} history</button></div>}
+            {incomingHandoff && <div className="sp-delegated-context"><div><strong>Task from {incomingHandoff.from.name}</strong><small>{turnsBeforeTakeover > 0 ? `${turnsBeforeTakeover} earlier ${turnsBeforeTakeover === 1 ? "turn stays" : "turns stay"} in ${incomingHandoff.from.name}'s history. ` : ""}The original request, work and task history remain available to {activeBot.name}.</small></div><button type="button" onClick={() => activeId && void openConversation(activeId, incomingHandoff.from.id)}>View {incomingHandoff.from.name} history</button></div>}
             <div className="sp-stream" ref={streamRef} onScroll={onScroll}>
               {visibleTurns.length === 0 ? (
                 <div className="sp-intro">

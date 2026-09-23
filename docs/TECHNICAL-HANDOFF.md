@@ -169,7 +169,11 @@ before launching it. The launcher uses the existing local settings and history.
   views of **one conversation and task ledger**, not duplicated sessions or a
   reset request allowance. Historical sender views cannot submit new work.
 - `botConversationTurns` filters presentation only. The inference context keeps
-  the full conversation. `session_search` previously filtered by message author,
+  the full conversation. Since 2026-09-23 the recipient's view starts at the turn
+  in which it took the task over (`handoffTakeoverIndex`); earlier turns are the
+  sender's history, reachable from the banner, whatever bot their rows carry (rows
+  without a bot snapshot fall back to Spark, which used to leak the sender's turns
+  into Spark's view). The sender's view keeps its own turns. `session_search` previously filtered by message author,
   hiding the sender's original request from the recipient. A recorded approved
   handoff now grants the recipient recall of that conversation. Workspace and
   Google account exclusions still apply; unrelated bots' chats remain isolated.
@@ -223,6 +227,28 @@ already-running Qwen3.6 server with a harmless text request, without executing
 tools. These checks do not certify real cloud-model answers or every GGUF model.
 Ignored local evidence is under `tests/.tmp/ui-handoff-views/`,
 `tests/.tmp/llama-grammar-diagnostic/`, and the `model-handoff-*-final.log` files.
+
+Added 2026-09-23 (branch `refactor/architecture-hardening`):
+
+- **Bots own their schedules.** `schedule_task` (`lib/agentScheduling.ts`) lets a
+  bot create a scheduled task for itself or an allowed teammate; the user confirms
+  it in the chat (`ToolApproval` card with owner, timing, first run, model and the
+  prompt), in Ask and Auto mode alike, and a decline is returned to the model without
+  stopping the run. Before this tool a bot asked to "check X.com every hour" had no
+  way to create the task and improvised (a markdown file in the workspace, or a
+  handoff to Spark). Workers do not see the tool. Tests: `tests/schedule-task-tool.test.mjs`;
+  Electron: `scripts/ui-schedule-task.mjs` (card, Create task, Don't schedule) and the extended
+  `scripts/ui-handoff-views.mjs` (recipient view starts at the takeover turn), both passed on `.next-check`.
+- **Prompt size.** The catalog plus system instructions take about 12.3k tokens
+  (`schedule_task` is 1.4 KB of JSON; the largest entries are `install_mcp_server`,
+  `set_task_contract`, `delegate_tasks`). The budget fixtures in `tests/harness.test.mjs`
+  and `tests/output-recovery.test.mjs` moved from 16k windows to 20k/26k so the saved
+  output limits stay exact; any further catalog growth costs output tokens on 16k models.
+- **Test runner.** `scripts/test.mjs` now defaults `SPARK_CHAT_DB` to `:memory:`.
+  A test that touched the database before its own setup wrote into the developer's
+  `data/spark-chat.db` (28 fixture conversations had accumulated there); those rows
+  were removed by hand on 2026-09-23. Single-file runs outside the runner should set
+  the variable themselves.
 
 ## Current release status
 
@@ -778,7 +804,7 @@ proposals/reference material, not a list of implemented features.
 | Desktop startup, profile and loopback server | `electron/main.js` |
 | Conversation UI, settings and side panels | `app/page.tsx`, `app/AgentSettings.tsx`, `app/CodeReview.tsx`, `app/ArtifactPreview.tsx` |
 | Agent loop, lifecycle, context and provider adapters | `lib/llm.ts`, `lib/runs.ts`, `lib/context.ts`, `lib/prompts.ts`, `lib/provider.ts`, `lib/ollamaChat.ts`, `lib/anthropicChat.ts` |
-| Tool execution and approvals | `lib/tools.ts`, `lib/execution.ts`, `lib/toolApprovals.ts`, `lib/workspace.ts` |
+| Tool execution and approvals | `lib/tools.ts`, `lib/execution.ts`, `lib/toolApprovals.ts`, `lib/workspace.ts`, `lib/agentScheduling.ts` (a bot's own schedules, user-confirmed) |
 | SQLite, identity and memory | `lib/db.ts`, `lib/agentMemory.ts`, `lib/learning.ts` |
 | Bots, workers, scheduler and task review | `lib/bots.ts`, `lib/delegation.ts`, `lib/scheduledTasks.ts`, `lib/cronSchedule.ts`, `lib/taskReview.ts` |
 | Bot/task transfer and icons | `lib/botTransfer.ts`, `lib/botTransferValidation.ts`, `lib/botIconGeneration.ts`, `lib/botImage.ts` |

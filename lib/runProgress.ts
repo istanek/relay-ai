@@ -182,7 +182,7 @@ export class RunProgress {
       add(`artifact:${pathKey(result.path ?? args.path)}:${result.sha256 ?? hash(stableResult(result))}`);
     } else if (["verify_task", "run_command"].includes(name)) {
       add(`check:${name}:${name === "run_command" ? String(args.command).trim() : ""}:${hash(stableResult(result))}`);
-    } else if (state === "done" && ["handoff_to_bot", "set_task_contract", "delegate_tasks"].includes(name)) {
+    } else if (state === "done" && ["handoff_to_bot", "set_task_contract", "delegate_tasks", "schedule_task"].includes(name)) {
       add(`control:${name}:${hash(stableResult(result))}`);
     } else if (state === "done") {
       const evidence = name === "web_search" ? result.results : result;
