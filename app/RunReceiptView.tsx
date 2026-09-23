@@ -48,6 +48,7 @@ export default function RunReceiptView({ run, stats, error, steps, stages = [], 
     {receipt.semanticReview && <div className="sp-jev-review">
       <strong>{review?.label}</strong><p>{review?.detail}</p>
       {(receipt.semanticReview.status === "unavailable" || receipt.semanticReview.status === "concern") && review?.detail !== receipt.semanticReview.detail && <p>{receipt.semanticReview.detail}</p>}
+      {receipt.semanticReview.advisory && <p className="sp-modal-note">{receipt.semanticReview.advisory}</p>}
       <ul>{Object.entries(receipt.semanticReview.probabilities).map(([name, value]) => <li key={name}>{reviewCriterionLabel(name, receipt.semanticReview)}: {(value * 100).toFixed(1)}% probability of yes</li>)}</ul>
       <p className="sp-modal-note">These probabilities describe the criteria above, not the probability that the answer is true.</p>
       {receipt.semanticReview.evidenceBytes && <p>Tool result text supplied to Jev: {receipt.semanticReview.evidenceBytes.supplied.toLocaleString()} / {receipt.semanticReview.evidenceBytes.original.toLocaleString()} bytes{receipt.semanticReview.evidenceBytes.omittedTools > 0 ? ` · ${receipt.semanticReview.evidenceBytes.omittedTools} earlier tools omitted` : ""}.</p>}

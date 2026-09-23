@@ -35,7 +35,7 @@ export async function POST(request: Request) {
     const typeSafeEnabled = body.typeSafeEnabled === true;
     const approvalMode = body.approvalMode ?? harnessSettings().approvalMode;
     if (!["auto", "ask"].includes(approvalMode)) throw new Error("Choose Auto approval or Ask for approval.");
-    const typeSafeModel = String(body.typeSafeModel || "jev-latest").trim();
+    const typeSafeModel = String(body.typeSafeModel || "jev-1.13.0").trim();
     if (!/^[A-Za-z0-9_.-]{1,100}$/.test(typeSafeModel)) throw new Error("Invalid TypeSafe model name.");
     const newKey = body.typeSafeApiKey === undefined ? "" : validateApiKey(body.typeSafeApiKey);
     if (newKey && body.removeTypeSafeKey === true) throw new Error("Choose either replacing or removing the TypeSafe key.");

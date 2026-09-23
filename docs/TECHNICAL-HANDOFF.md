@@ -91,6 +91,16 @@ in the published installers.
   The `memory` tool description tells the model not to store what the runtime
   reports on every run. Settings → Identity & memory gained a bot picker for
   Memory and History (`tests/learning.test.mjs`).
+- **Jev, phase A of `docs/JEV-REVIEW-2026-09-23.md`.** The reviewer model is pinned to
+  `jev-1.13.0`; the date-comparison question became the single-hop
+  `presents_as_current` with the date ordering computed in code
+  (`researchCurrency`, `currencyAdvisory`) and surfaced as an advisory that never
+  changes the verdict; a reviewer outage no longer turns a completed run into
+  `needs_review`; HTTP 4xx from TypeSafe is reported as a request defect with the
+  body excerpt and logged as `review.rejected`; the review request is also passed
+  through `scrub()`; state above ~80 KB shrinks its evidence budget. The request
+  shape (question set, criteria polarity, state keys, model) is pinned in
+  `tests/services.test.mjs`.
 - **CI.** `.gitlab-ci.yml` gains a `verify` job (tests + typecheck) on every
   branch push and merge request; packaging jobs stay manual.
 - Section 7 of `ARCHITECTURE-DESKTOP.md` still lists the missing HTTP

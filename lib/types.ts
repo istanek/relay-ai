@@ -102,6 +102,8 @@ export type ConnectionSettings = {
 export type SemanticReview = {
   criteria?: Record<string, string>;
   evidenceBytes?: { supplied: number; original: number; omittedTools: number };
+  /** A code-computed note that never changes the status, e.g. research presented as current while the newest source date is old. */
+  advisory?: string;
   status: "supported" | "concern" | "uncertain" | "unavailable";
   model: string; probabilities: Record<string, number>; coverage: "complete" | "excerpted";
   detail: string; inputHash: string; ms: number; usage: { input_tokens: number; output_tokens: number } | null;

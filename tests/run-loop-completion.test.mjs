@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";
-import { tempWorkspace, useProvider } from "./helpers.mjs";
+import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
 import { closeDb, createConversation, finishRun, getAgentState, listMessages, saveContract } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
@@ -116,4 +116,23 @@ test("a failed verification while the run is stagnating closes the attempt as ne
   await assert.rejects(evaluateFinalAnswer(halted.deps, halted.round("Done.")), { name: "AbortError" });
   assert.deepEqual(halted.rows().map(row => [row.role, row.name, row.state]), [["assistant", "", "done"], ["tool", "verify_task", "stopped"]]);
   assert.equal(halted.calls.retract, 0, "An aborted verification rethrows before the answer is retracted."); assert.equal(halted.ledger.toolCount, 1);
+});
+
+test("a reviewer outage leaves a completed run completed, while a concern retracts once and then needs review", async () => {
+  const outage = setup();
+  const down = await fakeProvider((_body, response) => { response.writeHead(503); response.end("busy"); }); cleanups.push(() => down.close());
+  Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: down.url });
+  assert.equal(await evaluateFinalAnswer(outage.deps, outage.round("The report is written.")), "break");
+  assert.equal(outage.verdict.status, "completed"); assert.equal(outage.verdict.finalReason, "");
+  assert.deepEqual(outage.rows().map(row => [row.role, row.name, row.state]), [["assistant", "", "done"], ["tool", "review_answer", "warning"]]);
+  assert.deepEqual(outage.events.map(event => [event.type, event.state]), [["stage", "active"], ["stage", "warning"]]);
+  assert.match(JSON.parse(outage.rows()[1].content).detail, /HTTP 503/);
+  const flagged = setup(); // setup() resets the provider environment, so the reviewer settings are applied again below.
+  const jev = await fakeProvider((body, response) => response.end(JSON.stringify({ model: "jev-test", usage: { input_tokens: 10, output_tokens: 1 },
+    answers: Object.fromEntries(Object.keys(body.questions).map(id => [id, { type: "noul", noul: id === "unsupported_completion" ? .95 : .98 }])) }))); cleanups.push(() => jev.close());
+  Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: jev.url });
+  assert.equal(await evaluateFinalAnswer(flagged.deps, flagged.round("Everything passed.")), "continue", "The first concern retracts the answer for one repair.");
+  assert.equal(flagged.calls.retract, 1); assert.equal(flagged.verdict.status, "completed");
+  assert.equal(await evaluateFinalAnswer(flagged.deps, flagged.round("Everything passed, really.", { storedId: "stored-2" })), "break");
+  assert.equal(flagged.verdict.status, "needs_review"); assert.match(flagged.verdict.finalReason, /completion claim without supporting evidence/);
 });

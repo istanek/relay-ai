@@ -85,6 +85,36 @@ Nedělat:
   (splněno / nesplněno / nejasné). Teprve nad ní volit pásma; dokumentace nabízí 0.30–0.70 jako
   pásmo pro člověka, ale výslovně říká „test with your own data“.
 
+## Stav: fáze A provedena (2026-09-23)
+
+Provedeno v `lib/typesafe.ts`, `lib/reviewPresentation.ts`, `lib/runLoopCompletion.ts`,
+`lib/harnessSettings.ts` a nastavení:
+
+- Model připnutý na `jev-1.13.0` (výchozí hodnota, šablona `.env.example`, API nastavení);
+  pole v nastavení se jmenuje „Jev model version“ a vysvětluje rozdíl proti `jev-latest`.
+- Otázka `research_currentness` nahrazena jednokrokovou `presents_as_current` („prezentuje
+  odpověď zjištění jako aktuální?“). Porovnání dat dělá kód: `researchCurrency` najde
+  nejnovější datum ve výsledcích výzkumných nástrojů (ISO, česky `D. M. RRRR`, anglicky
+  slovní měsíce), `currencyAdvisory` vydá poznámku, když odpověď tvrdí aktuálnost a nejnovější
+  zdroj je starší než 30 dní nebo bez data. Poznámka (`SemanticReview.advisory`) se zobrazí
+  v účtence a nikdy nemění verdikt; kritérium je v `ADVISORY_CRITERIA` a nevstupuje do
+  `judgmentsSupport` ani do seznamu nejasných kritérií. `review_time_utc` ze stavu zmizel.
+- Výpadek služby (`unavailable`) už nehází běh do `needs_review`; zůstává `completed`
+  s odznakem „Jev: unavailable“. `concern` a `uncertain` směrují na uživatele jako dosud.
+- HTTP 4xx (kromě 401 a 429) se hlásí jako chyba tvaru requestu s výňatkem těla (do 2 KB, po
+  redakci) a zapíše se `review.rejected` do logu; 429/5xx/timeout zůstávají „výpadek“.
+- Redakce prochází i přes `scrub()` z `lib/log.ts`, takže se maskují i tvary klíčů, které
+  proces nezná (klíč přečtený ze souboru nebo stránky).
+- Stav nad ~80 KB zmenší rozpočet důkazů na 9 000 B a označí pokrytí `excerpted`.
+- Testy: tvar requestu (sada otázek podle druhu běhu, polarita kritérií, klíče stavu, připnutý
+  model), poradní kontrola aktuálnosti, 422 vs 503, hlídání velikosti, mapování stavů ve smyčce
+  (`tests/services.test.mjs`, `tests/run-loop-completion.test.mjs`).
+
+Zůstává pro fázi B a C: přepis `unsupported_completion` a `criterion_N` (Choice), stav na míru
+skupinám otázek, strukturované mezery pokrytí, kotvení výňatků a kontrola výzkumu po zdrojích,
+hranice proti injekci v `criteria`, rozhodnutí per kritérium v UI, a hlavně sada českých úloh
+před laděním prahů.
+
 ## Mimochodem: databáze profilu
 
 Při pokusu spočítat skutečné posudky v `%APPDATA%\spark-chat\spark-chat.db` se ukázalo, že

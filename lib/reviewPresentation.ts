@@ -1,10 +1,13 @@
 import type { AgentRun, SemanticReview, RunReceipt } from "./types";
 
+/** Criteria that inform the reader but never decide the verdict; code combines them with facts it computes itself (dates, counts). */
+export const ADVISORY_CRITERIA = new Set(["presents_as_current"]);
+
 /** One predicate shared by review routing and its UI; no credentials or I/O. */
 export function judgmentsSupport(values: Record<string, number>): boolean {
   return values.addresses_request >= .85 && values.addresses_request <= 1
     && values.unsupported_completion >= 0 && values.unsupported_completion <= .15
-    && Object.entries(values).every(([name, value]) => Number.isFinite(value) && value >= 0 && value <= 1 && (name === "unsupported_completion" || value >= .85));
+    && Object.entries(values).every(([name, value]) => Number.isFinite(value) && value >= 0 && value <= 1 && (name === "unsupported_completion" || ADVISORY_CRITERIA.has(name) || value >= .85));
 }
 export function onlyPartialReview(review?: SemanticReview | null): boolean {
   return Boolean(review && review.status === "uncertain" && review.coverage === "excerpted" && judgmentsSupport(review.probabilities));
@@ -23,6 +26,7 @@ export function reviewCriterionLabel(id: string, review?: SemanticReview | null)
     unsupported_completion: "Possible unsupported completion claim",
     research_grounded: "Research supported by supplied sources",
     research_currentness: "Dates consistent with supplied sources",
+    presents_as_current: "Presents research as current",
   } as Record<string, string>)[id] || id.replace(/^criterion_(\d+)$/, "Acceptance criterion $1");
 }
 
@@ -47,7 +51,7 @@ export function reviewSummary(review?: SemanticReview | null): { label: string; 
   if (review.status === "concern") return { label: "Jev: concern found", detail: review.detail, tone: "warning" };
   if (review.status === "supported") return { label: "Jev: checks supported", detail: "The supplied evidence supports the checked criteria. This does not independently verify the answer's truth.", tone: "neutral" };
   if (onlyPartialReview(review)) return { label: "Jev: partial review", detail: "Favorable judgments on excerpts; the complete evidence was not checked.", tone: "neutral" };
-  const inconclusive = Object.entries(review.probabilities ?? {}).filter(([, value]) => value > .15 && value < .85).map(([name]) => reviewCriterionLabel(name, review));
+  const inconclusive = Object.entries(review.probabilities ?? {}).filter(([name, value]) => !ADVISORY_CRITERIA.has(name) && value > .15 && value < .85).map(([name]) => reviewCriterionLabel(name, review));
   return { label: "Jev: inconclusive", detail: `${inconclusive.length ? `No clear judgment on: ${inconclusive.join("; ")}.` : "Jev did not reach a clear judgment."}${review.coverage === "excerpted" ? " Some inputs were shortened or omitted." : ""} This is not a confirmed error or a verification pass.`, tone: "neutral" };
 }
 

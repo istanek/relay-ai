@@ -81,7 +81,8 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
       addMessage(ctx.conversationId, "tool", JSON.stringify(review), { runId: ctx.runId, toolCallId: id, name: "review_answer", detail: review.detail, state: reviewState });
       ctx.emit({ type: "stage", id, label: "Reviewing the answer with Jev", detail: review.detail, icon: "chart", state: reviewState });
       if (review.status === "concern" && counters.semanticRepairs++ < 1) { round.retractCandidate(); return "continue"; }
-      if (review.status !== "supported") { verdict.status = "needs_review"; verdict.finalReason = review.detail; }
+      // Concern and uncertainty route the answer to the user; a reviewer outage leaves a completed run completed, visible as "Jev: unavailable".
+      if (review.status === "concern" || review.status === "uncertain") { verdict.status = "needs_review"; verdict.finalReason = review.detail; }
     } catch (error) {
       addMessage(ctx.conversationId, "tool", JSON.stringify({ error: String(error), cancelled: true }), { runId: ctx.runId, toolCallId: id, name: "review_answer", detail: String(error), state: "stopped" });
       throw error;
