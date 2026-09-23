@@ -35,13 +35,21 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
   };
   if (!request) return null;
   const handoff = request.tool === "handoff_to_bot" ? request.handoff : undefined;
+  const schedule = request.tool === "schedule_task" ? request.schedule : undefined;
+  const title = handoff ? "Transfer this task?" : schedule ? (schedule.timing === "Once" ? "Schedule this task?" : "Schedule this recurring task?") : request.risk ? "Approval required even in Auto mode" : "Approval required";
+  const subtitle = handoff ? `${handoff.from.name} → ${handoff.to.name}` : schedule ? (schedule.requestedBy.id === schedule.bot.id ? `${schedule.bot.name}'s Tasks` : `${schedule.requestedBy.name} → ${schedule.bot.name}'s Tasks`) : STAGE_LABELS[request.tool] || request.tool;
   return <section className="sp-tool-approval" aria-label="Approval required">
-    <header><strong>{handoff ? "Transfer this task?" : "Approval required"}</strong><span>{handoff ? `${handoff.from.name} → ${handoff.to.name}` : STAGE_LABELS[request.tool] || request.tool}</span></header>
-    {handoff ? <><div className="sp-routing-bot"><BotAvatar bot={handoff.to} /><div><strong>{handoff.to.name}</strong><p>{handoff.reason}</p></div></div><p>Confirm to open this task with {handoff.to.name}, including its original request and history. Keeping {handoff.from.name} lets the current agent continue.</p></> : <><p>The agent is waiting. Review this action before it runs.</p><small>Workspace: {request.workspace}</small>
+    <header><strong>{title}</strong><span>{subtitle}</span></header>
+    {handoff ? <><div className="sp-routing-bot"><BotAvatar bot={handoff.to} /><div><strong>{handoff.to.name}</strong><p>{handoff.reason}</p></div></div><p>Confirm to open this task with {handoff.to.name}, including its original request and history. Keeping {handoff.from.name} lets the current agent continue.</p></>
+    : schedule ? <><div className="sp-routing-bot"><BotAvatar bot={schedule.bot} /><div><strong>{schedule.name}</strong><p>{schedule.timing} · first run {new Date(schedule.firstRun).toLocaleString()} · {schedule.model}</p></div></div>
+      <p>Confirm to add this task to {schedule.bot.name}&apos;s Tasks. Each run opens a fresh chat with {schedule.bot.name}; pause, edit or delete it there. Declining lets the agent continue without a schedule.</p>
+      <details open key={request.id}><summary>Task instructions</summary><div className="sp-approval-arguments"><pre>{schedule.prompt}</pre></div></details></>
+    : <><p>The agent is waiting. Review this action before it runs.</p>
+    {request.risk && <p role="note"><strong>Why this pauses:</strong> {request.risk.reason} Matched <code>{request.risk.match}</code>.</p>}<small>Workspace: {request.workspace}</small>
     <details open key={request.id}><summary>Action details</summary><div className="sp-approval-arguments">
       {Object.entries(request.args).map(([key, value]) => <div key={key}><strong>{key.replaceAll("_", " ")}</strong><pre>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</pre></div>)}
     </div></details></>}
     {error && <p role="alert">{error}</p>}
-    <footer><button type="button" disabled={busy} onClick={() => void decide(false)}>{handoff ? `Keep ${handoff.from.name}` : "Reject and stop"}</button><button type="button" className="sp-approve-once" disabled={busy} onClick={() => void decide(true)}>{busy ? "Saving…" : handoff ? `Transfer to ${handoff.to.name}` : "Approve once"}</button></footer>
+    <footer><button type="button" disabled={busy} onClick={() => void decide(false)}>{handoff ? `Keep ${handoff.from.name}` : schedule ? "Don't schedule" : "Reject and stop"}</button><button type="button" className="sp-approve-once" disabled={busy} onClick={() => void decide(true)}>{busy ? "Saving…" : handoff ? `Transfer to ${handoff.to.name}` : schedule ? "Create task" : "Approve once"}</button></footer>
   </section>;
 }

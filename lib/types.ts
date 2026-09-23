@@ -64,8 +64,15 @@ export type RunStats = {
 export type RunStatus = "running" | "completed" | "stopped" | "failed" | "interrupted" | "budget_exhausted" | "needs_review";
 export type PlanStep = { step: string; status: "pending" | "in_progress" | "completed" };
 export type HarnessSettings = { maxRounds: number; maxRunSeconds: number; contextTokens: number; maxOutputTokens: number; reducerEndpoint: string; reducerModel: string; typeSafeEnabled: boolean; typeSafeModel: string; approvalMode: "auto" | "ask" };
-export type ToolApprovalRequest = { id: string; conversationId: string; runId: string; tool: string; workspace: string; args: Record<string, unknown>; created: number; handoff?: { from: BotIdentity; to: BotIdentity; reason: string } };
+/** Why Auto mode paused for a command anyway; see lib/commandSafety.ts. */
+export type CommandRisk = { kind: "process-termination" | "deletion-outside-workspace" | "system-power" | "disk-or-registry" | "history-destroying-git"; match: string; reason: string };
+/** What the user confirms before a bot's schedule_task creates the task: the owner, the timing and the complete prompt. */
+export type ScheduledTaskPreview = { bot: BotIdentity; requestedBy: BotIdentity; name: string; prompt: string; timing: string; firstRun: number; model: string; endpoint: string };
+export type ToolApprovalRequest = { id: string; conversationId: string; runId: string; tool: string; workspace: string; args: Record<string, unknown>; created: number; handoff?: { from: BotIdentity; to: BotIdentity; reason: string }; schedule?: ScheduledTaskPreview; risk?: CommandRisk };
 export type CodeProgress = { id: string; runId: string; root: string; path: string; content: string; phase: "generating" | "saved" | "not-saved"; operation: "write" | "edit"; sha256?: string };
+/** What the review panel shows: a workspace file, a pasted snippet or a draft still being generated. */
+export type ReviewFile = { kind: "file"; path: string; root: string; runId?: string; sha256?: string };
+export type ReviewTarget = ReviewFile | { kind: "snippet"; content: string; language: string } | (CodeProgress & { kind: "draft" });
 export type AgentMemoryEntry = { id: string; bot_id: string; scope: string; key: string; value: string; author: "agent" | "user"; source_conversation_id: string | null; source_message_id: string | null; created: number; updated: number };
 export type ConnectionSettings = {
   endpoints: { id: string; label: string; baseUrl: string; type: "ollama" | "openai" | "anthropic"; model: string; contextTokens: number | null; keyConfigured: boolean; apiKey?: string; removeKey?: boolean }[];
@@ -94,9 +101,29 @@ export type ConnectionSettings = {
   imageSize?: string;
   imageAlwaysUse?: boolean;
 };
+/** What the reviewer did not see whole; lib/reviewCoverage.ts says which gaps can change a status. */
+export type CoverageGap = "answer_truncated" | "request_truncated" | "evidence_truncated" | "tools_omitted" | "criteria_omitted" | "actions_truncated" | "context_trimmed" | "context_omitted" | "attachment_truncated" | "images_omitted";
+/** One typed answer per review question with the decision taken at the stored thresholds; a noul carries no confidence, a choice does. */
+export type ReviewAnswer =
+  | { kind: "noul"; value: number; confidence: null; decision: "yes" | "no" | "unclear" }
+  | { kind: "choice"; value: string; probabilities: Record<string, number>; confidence: number; decision: string };
+export type ReviewThresholds = { noulYes: number; noulNo: number; noulYesWithGap: number; choiceDecided: number; choiceConcern: number };
+/** Code-facing provenance of state.evidence, same order and length; stored next to the judgment, never sent to the reviewer. */
+export type EvidenceIndexEntry = { tool: string; message_id: string; tool_call_id: string | null; created: number; state: string; original_bytes: number; original_sha256: string; supplied_bytes: number; excerpted: boolean; action_excerpted: boolean };
 export type SemanticReview = {
   criteria?: Record<string, string>;
   evidenceBytes?: { supplied: number; original: number; omittedTools: number };
+  /** Code-computed notes that never change the status: stale research presented as current, a source that steers the reader, a served model other than the configured one. */
+  advisory?: string;
+  /** Phase B: typed answers with decisions. Absent on receipts written before; read them through reviewAnswers(). */
+  answers?: Record<string, ReviewAnswer>;
+  /** Phase B: canonical ordered list of what the review did not see whole; `coverage` is "excerpted" iff this is non-empty. */
+  gaps?: CoverageGap[];
+  /** Phase B: the thresholds the stored decisions were taken at, so receipts stay interpretable after they are retuned. */
+  thresholds?: ReviewThresholds;
+  evidenceIndex?: EvidenceIndexEntry[];
+  /** Phase B: recorded for measurement (the reviewer is English-primary); never used in the verdict. */
+  language?: "cs" | "en" | "other";
   status: "supported" | "concern" | "uncertain" | "unavailable";
   model: string; probabilities: Record<string, number>; coverage: "complete" | "excerpted";
   detail: string; inputHash: string; ms: number; usage: { input_tokens: number; output_tokens: number } | null;

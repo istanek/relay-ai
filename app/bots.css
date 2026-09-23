@@ -31,7 +31,7 @@
 .sp-intro-spark .sp-bot-avatar { width: 56px; height: 56px; font-size: 30px; border-radius: 18px; }
 .sp-bot-settings { width: min(720px, 100%); max-height: calc(100dvh - 48px); overflow: hidden; }
 .sp-bot-settings > header, .sp-bot-settings > footer, .sp-bot-settings > .sp-modal-warn { flex-shrink: 0; }
-.sp-bot-settings-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 2px 8px 4px 0; margin-top: 12px; }
+.sp-bot-settings-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 2px 8px 4px 6px; margin-top: 12px; }
 .sp-bot-settings > footer { margin-top: 0; background: var(--sp-surface); }
 .sp-bot-settings > footer button[type=submit] { background: var(--sp-accent); color: var(--sp-surface); border-color: var(--sp-accent); font-weight: 600; }
 .sp-bot-memory { margin-block: 18px; padding-top: 14px; border-top: 1px solid var(--sp-line); }

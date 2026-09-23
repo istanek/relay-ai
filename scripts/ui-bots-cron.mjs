@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
@@ -38,12 +39,13 @@ try {
   Object.assign(env, { NODE_ENV: "production", HOSTNAME: "127.0.0.1", PORT: String(port),
     SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path,
     OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false", LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_LABEL: "Test provider", LLM_TEST_TYPE: "openai", LLM_MODEL: "test-model", LLM_CONTEXT_TOKENS: "32768", LLM_MAX_TOKENS: "1024" });
+  Object.assign(env, standaloneSession(base).env);
   server = spawn(process.execPath, [join(root, process.env.SPARK_BUILD_DIR || ".next", "standalone/server.js")], { cwd: temp.path, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   server.stdout.on("data", bytes => log += bytes); server.stderr.on("data", bytes => log += bytes);
   let ready = false;
   for (let attempt = 0; attempt < 150; attempt++) {
     if (server.exitCode !== null) throw new Error(log);
-    try { if ((await fetch(base)).ok) { ready = true; break; } } catch { /* Startup. */ }
+    try { if ((await sessionFetch(env, base)).ok) { ready = true; break; } } catch { /* Startup. */ }
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   assert.ok(ready, "Isolated UI server must start."); delete env.ELECTRON_RUN_AS_NODE;
@@ -63,7 +65,7 @@ try {
   const botTab = name => page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name, exact: true });
   const panel = () => page.getByRole("region", { name: "Autonomous tasks", exact: true });
   const botDialog = () => page.getByRole("dialog", { name: "Bot settings", exact: true });
-  const get = async path => (await (await fetch(base + path)).json());
+  const get = async path => (await (await sessionFetch(env, base + path)).json());
   const idle = () => page.waitForFunction(() => document.querySelector("textarea.sp-input")?.disabled === false);
   await botTab("Forge").click(); await page.getByRole("button", { name: "Configure Forge", exact: true }).click();
   await botDialog().getByLabel("Connection", { exact: true }).selectOption("test");
@@ -147,7 +149,7 @@ try {
   await create.getByLabel("Name", { exact: true }).fill("Planner"); await create.getByLabel("Specialty", { exact: true }).fill("Planning projects"); await create.getByLabel("Personality and instructions", { exact: true }).fill("Plan practical milestones and review assumptions.");
   await create.getByRole("button", { name: "Save bot", exact: true }).click(); await botTab("Planner").waitFor(); assert.equal(await botTab("Planner").getAttribute("aria-pressed"), "true");
   await page.reload(); await page.waitForFunction(() => [...document.querySelectorAll('.sp-bot-tabs button[aria-pressed="true"]')].some(button => button.textContent.includes("Planner")));
-  const appearance = await fetch(base + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "dark" }) }); assert.equal(appearance.status, 200);
+  const appearance = await sessionFetch(env, base + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "dark" }) }); assert.equal(appearance.status, 200);
   await page.reload(); assert.equal(await page.locator("html").getAttribute("data-theme"), "dark"); await botTab("Forge").click(); await page.locator(`[data-conversation-id="${finished.history[0].conversation_id}"] > button`).click();
   await page.getByText("Forge completed the fixture.", { exact: true }).waitFor(); await capture("bot-workspace-dark.png");
   await page.getByRole("button", { name: "Configure Forge", exact: true }).click(); await botDialog().waitFor(); await capture("bot-settings-dark.png");

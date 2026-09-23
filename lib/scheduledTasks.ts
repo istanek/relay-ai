@@ -8,6 +8,7 @@ import type { ScheduledTask } from "./taskTypes";
 import { getBot } from "./bots";
 import { nextCron } from "./cronSchedule";
 import { pinGoogleTaskAccounts, bindGoogleTaskConversation } from "./googleWorkspacePolicy";
+import { describeError, log } from "./log";
 
 export function scheduledTasks(): ScheduledTask[] {
   return db().prepare("SELECT * FROM scheduled_tasks ORDER BY created DESC, id").all() as ScheduledTask[];
@@ -102,10 +103,12 @@ function claimTask(id: string, now: number) {
     db().prepare("UPDATE scheduled_tasks SET active_run=?,last_run=?,last_error='',next_run=?,enabled=?,run_requested=0 WHERE id=?")
       .run(entry.run.id, entry.run.id, next, recurring ? task.enabled : 0, task.id);
     db().exec("COMMIT");
+    log("info", "task.claimed", { taskId: task.id, runId: entry.run.id, conversationId: conversation.id, botId: task.bot_id, endpoint: task.endpoint, model: task.model });
     return entry;
   } catch (error) {
     db().exec("ROLLBACK"); entry?.dispose();
     db().prepare("UPDATE scheduled_tasks SET enabled=0,run_requested=0,last_error=? WHERE id=?").run(String(error), id);
+    log("error", "task.claim_failed", { taskId: id, ...describeError(error) });
     return null;
   }
 }
@@ -116,6 +119,7 @@ function reconcileTasks() {
     const run = getRun(task.active_run);
     if (run?.status === "running") continue;
     const completed = run?.status === "completed";
+    if (!completed) log("warn", "task.paused", { taskId: task.id, runId: task.active_run, status: run?.status ?? "missing", error: (run?.error || "").slice(0, 300) });
     db().prepare("UPDATE scheduled_tasks SET active_run=NULL,enabled=CASE WHEN ? THEN enabled ELSE 0 END,last_error=? WHERE id=? AND active_run=?")
       .run(completed ? 1 : 0, completed ? "" : (run?.error || `Last run ${run?.status ?? "missing"}. Review it before resuming.`), task.id, task.active_run);
   }
@@ -134,6 +138,7 @@ export function tickTasks(now = Date.now()) {
     if (!entry) continue;
     const jobs = shared.sparkTaskJobs ??= new Set();
     const work = executeRun(entry).catch(error => {
+      log("error", "task.run_failed", { taskId: task.id, runId: entry.run.id, ...describeError(error) });
       db().prepare("UPDATE scheduled_tasks SET enabled=0,last_error=? WHERE id=?").run(String(error), task.id);
     }).finally(() => { jobs.delete(work); reconcileTasks(); });
     jobs.add(work);
@@ -143,7 +148,7 @@ export function tickTasks(now = Date.now()) {
 export function startScheduler() {
   if (shared.sparkTaskTimer || shared.sparkTaskStopped) return;
   db();
-  shared.sparkTaskTimer = setInterval(() => { try { tickTasks(); } catch (error) { console.error("Task scheduler:", String(error)); } }, 5000);
+  shared.sparkTaskTimer = setInterval(() => { try { tickTasks(); } catch (error) { console.error("Task scheduler:", String(error)); log("error", "task.tick_failed", describeError(error)); } }, 5000);
   shared.sparkTaskTimer.unref();
   shared.__sparkStopScheduler = stopScheduler;
 }

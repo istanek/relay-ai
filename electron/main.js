@@ -1,6 +1,6 @@
 import { app, BrowserWindow, Menu, dialog, shell, safeStorage } from "electron";
 import { createServer } from "node:net";
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
@@ -26,6 +26,27 @@ const standalone = join(projectRoot, process.env.SPARK_BUILD_DIR || ".next", "st
 // A separate profile supports isolated packaged-app checks without touching a
 // tester's or developer's existing history. Normal launches keep their profile.
 if (process.env.SPARK_CHAT_PROFILE) app.setPath("userData", process.env.SPARK_CHAT_PROFILE);
+
+/**
+ * The same JSON-lines file the server writes through lib/log.ts, for the few
+ * events that happen before or after the server exists: startup, a failed
+ * start, quitting. Electron on Windows has no stdout, so this is the trace.
+ * It honors SPARK_LOG_LEVEL like the server writer; its only free-text field is
+ * the startup error, and rotation is left to the server, which writes far more.
+ */
+const LOG_LEVELS = { debug: 10, info: 20, warn: 30, error: 40 };
+function desktopLog(level, event, fields = {}) {
+  try {
+    const threshold = LOG_LEVELS[Object.hasOwn(LOG_LEVELS, process.env.SPARK_LOG_LEVEL ?? "") ? process.env.SPARK_LOG_LEVEL : "info"];
+    if (LOG_LEVELS[level] < threshold) return;
+    const directory = process.env.SPARK_LOG_DIR !== undefined ? process.env.SPARK_LOG_DIR : join(app.getPath("userData"), "logs");
+    if (!directory) return;
+    mkdirSync(directory, { recursive: true });
+    appendFileSync(join(directory, "spark-chat.log"), `${JSON.stringify({ ts: new Date().toISOString(), level, event, pid: process.pid, source: "electron-main", ...fields })}\n`);
+  } catch {
+    // Logging must never take the window down.
+  }
+}
 
 /** In development the Next dev server is already running; just point at it. */
 const devUrl = process.env.SPARK_CHAT_DEV_URL;
@@ -283,8 +304,10 @@ app.whenReady().then(async () => {
 
   try {
     const url = await startServer();
+    desktopLog("info", "app.started", { url, version: app.getVersion(), packaged: app.isPackaged, arch: process.arch, electron: process.versions.electron, buildDir: process.env.SPARK_BUILD_DIR || ".next" });
     createWindow(url);
   } catch (error) {
+    desktopLog("error", "app.start_failed", { error: String(error?.message ?? error).slice(0, 500) });
     showFailure(error);
   }
 
@@ -305,6 +328,7 @@ app.on("before-quit", (event) => {
     event.preventDefault();
     if (!shutdownStarted) {
       shutdownStarted = true;
+      desktopLog("info", "app.quit", {});
       Promise.all([globalThis.__sparkChatShutdown?.(), globalThis.__sparkChatStopDownloads?.(), globalThis.__sparkChatStopRuntime?.(), globalThis.__sparkChatStopMcp?.(), globalThis.__sparkChatStopDevelopment?.(), globalThis.__sparkChatStopLocalModel?.(), globalThis.__sparkChatStopGoogle?.()]).catch(() => {}).finally(() => { readyToQuit = true; app.quit(); });
     }
     return;

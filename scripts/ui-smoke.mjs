@@ -6,6 +6,7 @@ import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { SESSION_HEADER, sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const playwrightPath = process.env.SPARK_PLAYWRIGHT_MODULE;
 if (!playwrightPath) throw new Error("Set SPARK_PLAYWRIGHT_MODULE to the installed playwright/index.mjs path.");
@@ -42,13 +43,14 @@ smoke: try {
     LLM_ENDPOINTS: "test", LLM_TEST_URL: model.url, LLM_TEST_LABEL: "Test model", LLM_TEST_TYPE: "openai", LLM_TEST_KEY: "", LLM_TEST_MODEL: "",
     LLM_MODEL: "test-model", LLM_CONTEXT_TOKENS: "32768", LLM_MAX_TOKENS: "1024", TYPESAFE_ENABLED: "false", X_SEARCH_ENDPOINT: "", REDUCER_ENDPOINT: "", REDUCER_MODEL: "", OLLAMA_LAN_DISCOVERY: "false" };
   for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD/i.test(name)) delete env[name];
+  const url = `http://127.0.0.1:${port}`;
+  Object.assign(env, standaloneSession(url).env);
   server = spawn(process.execPath, [join(root, process.env.SPARK_BUILD_DIR || ".next", "standalone/server.js")], { cwd: root, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   server.stdout.on("data", chunk => serverLog += chunk); server.stderr.on("data", chunk => serverLog += chunk);
-  const url = `http://127.0.0.1:${port}`;
   let ready = false;
   for (let count = 0; count < 100; count++) {
     if (server.exitCode !== null) throw new Error(`UI server exited: ${serverLog}`);
-    try { if ((await fetch(url)).ok) { ready = true; break; } } catch { /* Startup in progress. */ }
+    try { if ((await sessionFetch(env, url)).ok) { ready = true; break; } } catch { /* Startup in progress. */ }
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   assert.ok(ready, "UI server did not become ready.");
@@ -153,7 +155,7 @@ smoke: try {
   await dialog.getByRole("button", { name: "Save settings", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
   console.log("UI: settings saved");
-  const saved = await (await fetch(`${url}/api/agent-settings`)).json();
+  const saved = await (await sessionFetch(env, `${url}/api/agent-settings`)).json();
   assert.equal(saved.connections.endpoints.find(endpoint => endpoint.id === "test").keyConfigured, true);
   assert.ok(!JSON.stringify(saved).includes("ui-x-placeholder"));
   assert.equal(saved.connections.googleKeyConfigured, true); assert.equal(saved.connections.serperKeyConfigured, true);
@@ -165,7 +167,7 @@ smoke: try {
   assert.equal(await dialog.getByLabel("TypeSafe API key", { exact: true }).inputValue(), "");
   await dialog.getByRole("button", { name: "Remove saved key", exact: true }).click();
   await dialog.getByRole("button", { name: "Save settings", exact: true }).click(); await dialog.waitFor({ state: "hidden" });
-  assert.equal((await (await fetch(`${url}/api/agent-settings`)).json()).typeSafeKeyConfigured, false);
+  assert.equal((await (await sessionFetch(env, `${url}/api/agent-settings`)).json()).typeSafeKeyConfigured, false);
   console.log("UI: key replacement and removal passed");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await dialog.getByRole("button", { name: "Identity & memory", exact: true }).click();
@@ -247,7 +249,7 @@ smoke: try {
   await page.locator("summary").filter({ hasText: "Run details" }).click();
   await page.getByRole("link", { name: "Download full run record" }).waitFor();
   console.log("UI: file action and receipt passed");
-  const firstId = (await (await fetch(`${url}/api/conversations`)).json()).conversations[0].id;
+  const firstId = (await (await sessionFetch(env, `${url}/api/conversations`)).json()).conversations[0].id;
   const firstRow = page.locator(`[data-conversation-id="${firstId}"]`);
   await firstRow.getByTitle("Rename chat", { exact: true }).click();
   await page.getByLabel("Chat name", { exact: true }).fill("Research notes and personal agent setup");
@@ -256,11 +258,11 @@ smoke: try {
   assert.ok(await firstRow.locator(".sp-rail-item").evaluate(node => parseFloat(getComputedStyle(node).fontSize) <= 12));
   await firstRow.getByTitle("Rename chat", { exact: true }).click();
   await page.getByLabel("Chat name", { exact: true }).fill("Do not save this"); await page.getByLabel("Chat name", { exact: true }).press("Escape");
-  assert.equal((await (await fetch(`${url}/api/conversations/${firstId}`)).json()).conversation.title, "Research notes and personal agent setup");
+  assert.equal((await (await sessionFetch(env, `${url}/api/conversations/${firstId}`)).json()).conversation.title, "Research notes and personal agent setup");
   // Exercise partial-review presentation with a response fixture, leaving the database unchanged.
   let concern = false;
   await page.route(`**/api/conversations/${firstId}`, async route => {
-    const response = await route.fetch(), value = await response.json();
+    const response = await route.fetch({ headers: { ...route.request().headers(), [SESSION_HEADER]: env.SPARK_HTTP_TOKEN } }), value = await response.json();
     const run = value.runs[0], receipt = JSON.parse(run.receipt);
     receipt.semanticReview = { status: "uncertain", coverage: "excerpted", probabilities: { addresses_request: concern ? .5 : .98, unsupported_completion: .02 }, model: "jev-fixture", ms: 1, detail: "Jev saw excerpted evidence.", inputHash: "fixture", usage: null };
     run.status = "needs_review"; run.error = "Jev saw excerpted evidence."; run.receipt = JSON.stringify(receipt);
@@ -282,7 +284,7 @@ smoke: try {
   await page.locator("textarea").fill("Slow task"); await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByText("Partial progress preserved", { exact: true }).waitFor();
   await page.getByRole("button", { name: "New chat", exact: true }).click();
-  assert.ok((await (await fetch(`${url}/api/conversations/${firstId}`)).json()).runs.some(run => run.status === "running"));
+  assert.ok((await (await sessionFetch(env, `${url}/api/conversations/${firstId}`)).json()).runs.some(run => run.status === "running"));
   await page.locator("textarea").fill("Create ui-result.txt in another chat");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByText("Created ui-result.txt and verified its contents.", { exact: true }).waitFor();

@@ -6,10 +6,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
+import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
-let app, server, base, page, log = "";
+let app, server, base, page, env, log = "";
 const errors = [];
 const provider = await fakeProvider((_body, response, _n, request) => {
   assert.equal(request.method, "GET", "This check must not run inference");
@@ -20,7 +21,7 @@ async function freePort() {
   const port = probe.address().port; await new Promise(resolve => probe.close(resolve)); return port;
 }
 try {
-  const port = await freePort(), llamaPort = await freePort(), env = { ...process.env };
+  const port = await freePort(), llamaPort = await freePort(); env = { ...process.env };
   base = `http://127.0.0.1:${port}`;
   for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(key)) delete env[key];
   Object.assign(env, { NODE_ENV:"production", HOSTNAME:"127.0.0.1", PORT:String(port), SPARK_CHAT_DB:join(temp.path,"test.db"),
@@ -30,11 +31,12 @@ try {
     LLAMA_PORT:String(llamaPort), LLAMA_SERVER_EXE:process.execPath });
   mkdirSync(join(env.SPARK_AGENT_HOME,"models"),{recursive:true});
   writeFileSync(join(env.SPARK_AGENT_HOME,"models/local-fixture.gguf"),"GGUF fixture");
+  Object.assign(env, standaloneSession(base).env);
   server = spawn(process.execPath,["--import",pathToFileURL(join(root,"tests/fixtures/local-model-runtime.mjs")).href,
     join(root,process.env.SPARK_BUILD_DIR || ".next-preview","standalone/server.js")],{cwd:temp.path,env,windowsHide:true,stdio:["ignore","pipe","pipe"]});
   server.stdout.on("data",bytes => log += bytes); server.stderr.on("data",bytes => log += bytes);
   let ready = false;
-  for (let i=0;i<150;i++) { if(server.exitCode !== null) throw new Error(log); try { if((await fetch(base)).ok) { ready=true; break; } } catch {} await new Promise(resolve=>setTimeout(resolve,100)); }
+  for (let i=0;i<150;i++) { if(server.exitCode !== null) throw new Error(log); try { if((await sessionFetch(env, base)).ok) { ready=true; break; } } catch {} await new Promise(resolve=>setTimeout(resolve,100)); }
   assert.ok(ready); delete env.ELECTRON_RUN_AS_NODE;
   app = await _electron.launch({executablePath:join(root,"node_modules/electron/dist/electron.exe"),args:[join(root,"scripts/ui-shell.cjs")],
     env:{...env,SPARK_UI_URL:base,SPARK_UI_PROFILE:join(temp.path,"profile")}});
@@ -51,7 +53,7 @@ try {
   await page.getByRole("button",{name:"Local models",exact:true}).click();
   await page.getByRole("button",{name:"Load",exact:true}).click();
   await page.waitForFunction(()=>document.querySelector(".sp-model-current strong")?.textContent === "local-fixture");
-  const loaded = await (await fetch(base+"/api/local-models")).json();
+  const loaded = await (await sessionFetch(env, base+"/api/local-models")).json();
   assert.equal(loaded.server.model,"local-fixture"); assert.equal(loaded.server.ours,true);
   await page.getByRole("button",{name:"Model",exact:true}).click();
   await page.getByLabel("Search models",{exact:true}).fill("local-fixture");
@@ -75,7 +77,7 @@ try {
   assert.equal(settings.connections.endpoints.find(endpoint=>endpoint.id==="local_llama").baseUrl,loaded.server.baseUrl);
   await page.reload();
   await page.waitForFunction(()=>document.querySelector(".sp-model-current strong")?.textContent === "local-fixture");
-  const catalog = await (await fetch(base+"/api/models")).json();
+  const catalog = await (await sessionFetch(env, base+"/api/models")).json();
   assert.deepEqual(catalog.endpoints.find(endpoint=>endpoint.id==="local_llama").models,["local-fixture"]);
   assert.deepEqual(catalog.savedChoice,{endpoint:"local_llama",model:"local-fixture"});
   await page.getByRole("button",{name:"Settings",exact:true}).click();
@@ -124,7 +126,7 @@ try {
   console.log(`PASS: ${architecture} Electron; isolated GGUF load and picker selection, saved connection/draft, late runtime exit detected by polling, durable error after reopening, loading state/buttons, startup restoration preserves cloud choice, bounded catalog refresh. No live inference or model downloads.`);
 } catch(error) { console.error(log.slice(-2000)); if(page) console.error((await page.locator("body").innerText()).slice(-3500)); throw error; }
 finally {
-  if(base) await fetch(base+"/api/local-models",{method:"DELETE",signal:AbortSignal.timeout(5000)}).catch(()=>{});
+  if(base) await sessionFetch(env, base+"/api/local-models",{method:"DELETE",signal:AbortSignal.timeout(5000)}).catch(()=>{});
   if(app) await app.close();
   if(server && server.exitCode===null) {const exited=once(server,"exit");server.kill();await exited;}
   await provider.close(); temp.cleanup();

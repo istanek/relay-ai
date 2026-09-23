@@ -100,6 +100,14 @@ serving only after it answers with the expected model; startup and later failure
 remain visible in Local models. Restoration preserves the selected chat provider
 and never downloads a missing runtime or replaces a server started elsewhere.
 
+llama.cpp turns the tool schemas into a grammar, and some builds reject the
+catalog before generating a token (`Failed to initialize samplers: failed to
+parse grammar`). The app therefore sends a detected llama.cpp server a projection
+without counted bounds; the bounds stay enforced in code. If a model still
+rejects it, run `node scripts/llama-grammar-check.mjs http://127.0.0.1:8080/v1`
+from a source checkout to see which tool the loaded model refuses; the script is
+not part of the installed app.
+
 ### Hugging Face model suitability
 
 Before downloading a model, **Settings > Local models** checks the selected
@@ -166,7 +174,20 @@ npx electron .
 Tests use isolated storage and mock providers; they do not establish the quality of
 a particular external model. Optional Electron UI checks use Playwright; set
 `SPARK_PLAYWRIGHT_MODULE` to its `index.mjs`, then run a script such as
-`node scripts/ui-autonomy.mjs`.
+`node scripts/ui-autonomy.mjs`. The GitLab pipeline runs the suite and the type
+check on every branch push and merge request (`verify` job, Windows runner).
+
+### Logs
+
+The app writes JSON lines to `logs/spark-chat.log` beside its database, on
+Windows `%APPDATA%\spark-chat\logs\`. Entries cover run start and end, tool
+failures, provider rejections and fallbacks, approvals, scheduler claims and
+local model lifecycle. Prompts, message text, command lines and provider
+response bodies are never written; known credential shapes in the remaining
+fields are masked. The file rotates at 5 MiB with three archives kept.
+`SPARK_LOG_LEVEL` (`debug` adds one line per provider request; `info` is the
+default; `warn`, `error`) and `SPARK_LOG_DIR` (an empty value disables the
+file) adjust it.
 
 ## Build installers
 
@@ -206,6 +227,11 @@ dependencies, runs checks, builds both Mac variants and opens the output folder.
   read/search, and return findings to the main agent, which performs authorized changes.
 - File tools enforce workspace paths. Shell commands run as the current user;
   they are not an OS sandbox. Choose the approval mode appropriate to the task.
+- In **Auto** approval mode a command that ends other processes, deletes outside
+  the working folder, powers the computer down, changes disks or the registry, or
+  rewrites Git history still pauses for a one-time approval, with the matched text
+  shown. This is a heuristic over the command text, not a sandbox; ordinary build,
+  test and in-workspace cleanup commands keep running unattended.
 - Provider usage, including workers, can incur charges. No paid service access,
   downloaded models, external browser CLI or third-party skill is bundled.
 

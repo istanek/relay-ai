@@ -1,6 +1,7 @@
 import { boundedNumber, combinedSignal, wait } from "./limits";
 import { sseData } from "./sse";
-import { availableTools } from "./tools";
+import type { ToolDefinition } from "./toolTypes";
+import { log } from "./log";
 import { harnessSettings } from "./harnessSettings";
 import { discoveredEndpoint } from "./ollamaDiscovery";
 import { streamOllama } from "./ollamaChat";
@@ -72,26 +73,33 @@ function quirksFor(url: string): Quirks {
 }
 export const backendQuirks = (url: string) => ({ ...quirksFor(url) });
 
-/** Retry only before a response stream starts, so completed actions are never replayed. */
-async function request(cfg: TurnConfig, messages: Message[], stream: boolean, signal?: AbortSignal, useTools = false): Promise<Response> {
+/** Retry only before a response stream starts, so completed actions are never replayed.
+ * The caller supplies the tool catalog; this module never reaches into it. */
+async function request(cfg: TurnConfig, messages: Message[], stream: boolean, signal?: AbortSignal, tools?: ToolDefinition[]): Promise<Response> {
   const known = quirksFor(cfg.endpoint.baseUrl);
   const hosted = hostedProtocol(cfg.endpoint);
   const ollama = isOllamaEndpoint(cfg.endpoint);
-  const toolDefinitions = useTools ? availableTools() : undefined;
+  const toolDefinitions = tools?.length ? tools : undefined;
   const compatibleTools = toolDefinitions ? llamaToolSchema(toolDefinitions) : undefined;
+  // llama.cpp announces itself through /props (cfg.systemMessagesFirst). It gets
+  // the grammar-friendly projection from the first request instead of learning
+  // it from a rejection; a gateway hiding that metadata still gets one retry.
+  const llamaServer = () => !hosted && !ollama && (Boolean(cfg.systemMessagesFirst) || llamaGrammarEndpoints.has(cfg.endpoint.baseUrl));
   let retries = 0;
   for (let attempt = 0; attempt < optional.length + 5; attempt += 1) {
     signal?.throwIfAborted();
+    const projected = Boolean(compatibleTools?.changed) && llamaServer();
     const body = {
       model: cfg.model, messages: cfg.systemMessagesFirst || leadingSystemEndpoints.has(cfg.endpoint.baseUrl) ? systemMessagesFirst(messages) : messages, stream,
       ...(hosted === "openai" ? { max_completion_tokens: cfg.maxTokens } : { max_tokens: cfg.maxTokens, temperature: cfg.temperature }),
       ...(stream ? { stream_options: { include_usage: true } } : {}),
-      ...(toolDefinitions ? { tools: llamaGrammarEndpoints.has(cfg.endpoint.baseUrl) ? compatibleTools!.tools : toolDefinitions } : {}),
+      ...(toolDefinitions ? { tools: projected ? compatibleTools!.tools : toolDefinitions } : {}),
       ...(ollama && (cfg.reasoningEffort || !cfg.enableThinking) ? { reasoning_effort: cfg.reasoningEffort || (/gpt-oss/i.test(cfg.model) ? "low" : "none") } : {}),
       ...(!hosted && !ollama && known.chatTemplateKwargs ? { chat_template_kwargs: { enable_thinking: cfg.enableThinking } } : {}),
       ...(!hosted && !ollama && known.thinkField ? { think: cfg.enableThinking } : {}),
     };
     let response: Response;
+    log("debug", "provider.request", { endpoint: cfg.endpoint.id, model: cfg.model, stream, attempt, tools: toolDefinitions?.length ?? 0, projected, messages: messages.length });
     try {
       response = await taskModelFetch({ purpose: stream ? "chat" : "auxiliary", endpoint: cfg.endpoint.id, model: cfg.model }, `${cfg.endpoint.baseUrl}/chat/completions`, {
         method: "POST", redirect: "error", headers: { "content-type": "application/json", ...providerHeaders(cfg.endpoint) },
@@ -105,29 +113,44 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     }
     if (response.ok && response.body) return response;
     const text = await response.text().catch(() => "");
+    // A placeholder key such as "local" would mangle the message; only a plausible credential is masked.
+    const detail = cfg.endpoint.apiKey.length >= 8 && cfg.endpoint.apiKey !== "not-needed" ? text.replaceAll(cfg.endpoint.apiKey, "[redacted]") : text;
+    const grammarRejected = /failed to (?:initialize samplers|parse grammar)/i.test(text);
+    const systemFirstRejected = /system message must be at the beginning/i.test(text);
+    const offender = optional.find(field => known[field.key] && field.rejected.test(text.toLowerCase()));
+    // The body can echo request fields, so the log keeps a classification, never the text.
+    log("warn", "provider.rejected", { endpoint: cfg.endpoint.id, model: cfg.model, status: response.status, bytes: text.length,
+      kind: grammarRejected ? "llama-grammar" : systemFirstRejected ? "system-first" : offender?.key ?? (hasImageInput(messages) && isImageInputRejection(text) ? "image-input" : "other") });
     if (hasImageInput(messages) && isImageInputRejection(text)) throw new ImageInputUnsupportedError(cfg);
     // An explicit sampler-init rejection has generated no text/tool call. Retry
     // once with representable schema bounds; never disable tools or validation.
-    if (!hosted && !ollama && response.status === 400 && compatibleTools?.changed
-      && !llamaGrammarEndpoints.has(cfg.endpoint.baseUrl)
-      && /failed to initialize samplers:\s*failed to parse grammar/i.test(text)) {
-      llamaGrammarEndpoints.add(cfg.endpoint.baseUrl); continue;
+    if (!hosted && !ollama && response.status === 400 && compatibleTools?.changed && !projected && grammarRejected) {
+      llamaGrammarEndpoints.add(cfg.endpoint.baseUrl);
+      log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "llama-grammar" });
+      continue;
     }
     // Some gateways hide llama.cpp metadata. Retry only its explicit template
     // rejection, before any stream or action starts; never retry generic 500s.
-    if ([400, 422, 500].includes(response.status) && !cfg.systemMessagesFirst && !leadingSystemEndpoints.has(cfg.endpoint.baseUrl)
-      && /system message must be at the beginning/i.test(text)) {
-      leadingSystemEndpoints.add(cfg.endpoint.baseUrl); continue;
+    if ([400, 422, 500].includes(response.status) && !cfg.systemMessagesFirst && !leadingSystemEndpoints.has(cfg.endpoint.baseUrl) && systemFirstRejected) {
+      leadingSystemEndpoints.add(cfg.endpoint.baseUrl);
+      log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "system-first" });
+      continue;
     }
-    const offender = optional.find(field => known[field.key] && field.rejected.test(text.toLowerCase()));
-    if ((response.status === 400 || response.status === 422) && offender) { known[offender.key] = false; continue; }
+    if ((response.status === 400 || response.status === 422) && offender) {
+      known[offender.key] = false;
+      log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: offender.key });
+      continue;
+    }
     if ([429, 502, 503, 504].includes(response.status) && retries++ < 2) {
       const retryAfter = response.headers.get("retry-after");
       const delay = retryAfter && !Number.isNaN(Number(retryAfter)) ? Number(retryAfter) * 1000 : retryAfter ? Date.parse(retryAfter) - Date.now() : 300 * retries;
       await wait(boundedNumber(delay, 500, 100, 10000), signal);
       continue;
     }
-    throw new Error(`Model endpoint returned ${response.status}. ${text.slice(0, 500)}`);
+    const hint = grammarRejected && projected
+      ? " The tool schema was already reduced for llama.cpp, so this server build or model template rejects the tool grammar itself. From a source checkout, `node scripts/llama-grammar-check.mjs <base-url>` finds the offending tool against the loaded model."
+      : "";
+    throw new Error(`Model endpoint returned ${response.status}. ${detail.slice(0, 500)}${hint}`);
   }
   throw new Error("Model endpoint accepted no supported request shape.");
 }
@@ -137,12 +160,14 @@ export type TurnResult = {
   generatedChars: number; finishReason: string; servedModel: string;
 };
 
-export type StreamCallbacks = { onDelta: (text: string) => void; onThinking: (text: string) => void; onToolArguments?: (index: number, name: string, raw: string, force?: boolean) => void; signal?: AbortSignal; useTools?: boolean };
+/** `tools` is the catalog offered for this turn; `useTools: false` withholds it (closing summaries). */
+export type StreamCallbacks = { onDelta: (text: string) => void; onThinking: (text: string) => void; onToolArguments?: (index: number, name: string, raw: string, force?: boolean) => void; signal?: AbortSignal; useTools?: boolean; tools?: ToolDefinition[] };
+export const offeredTools = (options: StreamCallbacks): ToolDefinition[] | undefined => options.useTools === false ? undefined : options.tools;
 export async function streamTurn(messages: Message[], cfg: TurnConfig, options: StreamCallbacks): Promise<TurnResult> {
   assertImageInputSupported(messages, cfg);
   if (cfg.endpoint.type === "anthropic") return streamAnthropic(messages, cfg, options);
   if (cfg.ollamaContext) return streamOllama(messages, cfg, options);
-  const response = await request(cfg, messages, true, options.signal, options.useTools ?? true);
+  const response = await request(cfg, messages, true, options.signal, offeredTools(options));
   const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "" };
   const partials = new Map<number, ToolCall>();
   for await (const payload of sseData(response.body!)) {

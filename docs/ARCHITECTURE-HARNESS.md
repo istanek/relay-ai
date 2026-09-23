@@ -2,6 +2,14 @@
 
 Stav zdrojů z 21. 9. 2026, pracovní větev `fix/handoff-continuation`. Příloha k [celkové architektuře](ARCHITECTURE-REVIEW.md) popisuje aktuální implementaci včetně dosud nevydaných oprav v této větvi. Neznamená, že je tato verze již v nainstalované aplikaci. Nejde o návrh, který by byl implementován automaticky podle tohoto dokumentu.
 
+> Stav k 22. 9. 2026: tato příloha je datovaný snímek. Od jeho vzniku se změnilo:
+> katalog nástrojů už neproudí z `tools.ts` do provider adaptérů, `llm.ts` ho
+> předává přes `StreamCallbacks.tools` (typy v `lib/toolTypes.ts`); serveru
+> llama.cpp se posílá projekce schémat bez počítaných mezí (`lib/llamaToolSchema.ts`);
+> Auto režim se zastaví u destruktivních příkazů podle `lib/commandSafety.ts`
+> (viz AUTONOMY.md); běhy zapisují JSON log do `<profil>/logs/` (`lib/log.ts`).
+> Rozklad `runChatWithAccounts` je popsán v TECHNICAL-HANDOFF.md.
+
 ## 1. Co je dnes koordinátor
 
 `lib/botTypes.ts` definuje výchozí profil Spark jako koordinátora. Jeho instrukce říkají, že má vlastnit výsledek, vybírat specialisty a porovnávat jejich důkazy. To je persona a instrukce jednoho modelu v běžné smyčce `runChat`; není to samostatný nadřazený proces.
@@ -45,7 +53,7 @@ Přetrvává historie a stav úkolu, nikoli živý zásobník smyčky, neukonče
 
 ## 3. Smyčka model → nástroj → výsledek
 
-Hlavní soubory: `lib/llm.ts::runChat/runChatWithAccounts`, `lib/tools.ts::{availableTools,executeTool}`, `lib/provider.ts::streamTurn`, `lib/failures.ts::classifyFailure`.
+Hlavní soubory: `lib/llm.ts::runChat/runChatWithAccounts` (skelet smyčky: řízení toku, streamovací callbacky, request s context retry), `lib/runLoopState.ts` (záznamy stavu: RunContext, RunLedger, Speaker, HandoffGuard, RecoveryCounters, OutputBudget, RepeatGuard, ProseState, LoopVerdict), `lib/runLoopTurn.ts` (context rejection, stream a output recovery), `lib/runLoopDispatch.ts::dispatchToolCall` (jedno volání nástroje, jeden řádek výsledku), `lib/runLoopHandoff.ts::createHandoffCallback`, `lib/runLoopCompletion.ts::evaluateFinalAnswer` (brány před přijetím finální odpovědi), `lib/runBudget.ts` (rozpočet uzávěru, kontextu a handoffu, texty důvodů), `lib/tools.ts::{availableTools,executeTool}`, `lib/provider.ts::streamTurn`, `lib/failures.ts::classifyFailure`.
 
 - Před každým requestem se skládá prompt z identity a paměťového snapshotu daného bota, instrukcí pro Google účty, aktuálního kontraktu/plánu a výstupního i výzkumného rozpočtu. Snapshot identity/paměti se obnovuje při startu a změně identity, nikoli samostatným načtením všech osobních dokumentů v každém kole. Kapacita konkrétního modelu/serveru se zjišťuje přes `lib/modelContext.ts::modelContext`.
 - Asistentova zpráva vznikne v DB před streamem; text a reasoning se checkpointují přibližně každých 250 ms. Mluvčí je zaznamenán snapshotem identity na zprávě.
@@ -57,7 +65,7 @@ Hlavní soubory: `lib/llm.ts::runChat/runChatWithAccounts`, `lib/tools.ts::{avai
 
 ## 4. Konkrétní rozpočty a automatické opravy
 
-Zdroj: `lib/harnessSettings.ts`, `lib/outputBudget.ts`, `lib/llm.ts`, `lib/researchBudget.ts`.
+Zdroj: `lib/harnessSettings.ts`, `lib/outputBudget.ts`, `lib/runBudget.ts`, `lib/runLoopTurn.ts` (kontextový retry, output a stream recovery), `lib/runLoopHandoff.ts` (limit 4 předání), `lib/llm.ts`, `lib/researchBudget.ts`.
 
 | Oblast | Současné chování |
 |---|---|
@@ -65,7 +73,7 @@ Zdroj: `lib/harnessSettings.ts`, `lib/outputBudget.ts`, `lib/llm.ts`, `lib/resea
 | Délka runu | Výchozí 900 s, nastavení 10–7200 s. Caller může snížit. Čas approval je pozastaven. |
 | Kontext | Výchozí 32768; nastavení 4096–1000000. Skutečný server/model může limit snížit. Nastavení nezaručuje podporu serverem. |
 | Výstup jedné odpovědi | Doporučené nastavení 16384, povolené 128–65536. Reálný request respektuje modelové maximum a rezervu pro nezbytný vstup. |
-| Závěrečné shrnutí | Jedno dodatečné kolo bez nástrojů při limitu kol; při blížícím se časovém limitu se rezervuje 20 % původního zbývajícího času, nejvýše 60 s a nejméně 1 s. Výstup shrnutí nejvýše 1024 tokenů; pomocné reduktory se vynechají. |
+| Závěrečné shrnutí | Jedno dodatečné kolo bez nástrojů při limitu kol; při blížícím se časovém limitu se rezervuje 20 % původního zbývajícího času, nejvýše 60 s a nejméně 1 s. Výstup shrnutí nejvýše 2048 tokenů (`prepareClosing` v `lib/runBudget.ts`); pomocné reduktory se vynechají. |
 | Kontextový retry | Pokud provider odmítne kontext ještě před textem/reasoningem, jeden další pokus s výslovně hlášeným menším limitem nebo tlakem 0,65. Již provedené akce se neopakují. |
 | Output recovery | Nanejvýš jedna automatická oprava čistě reasoningového vyčerpání odpovědi; snižuje thinking tam, kde to provider podporuje. Uříznuté tool argumenty se nikdy neprovedou. |
 | Handoff | Nejvýše 4 schválená předání za run; žádné nové rozpočty pro příjemce. |
@@ -98,7 +106,7 @@ Záruka je zachování zdrojové historie a rozpočtu, nikoli zachování všech
 
 ## 6. Handoff v jednom runu
 
-Zdroj: `lib/llm.ts` callback `handoff`, `lib/toolApprovals.ts::approveBotHandoff`, `lib/tools.ts` větev `handoff_to_bot`, `lib/handoffContext.ts`, `lib/handoffContinuation.ts`.
+Zdroj: `lib/runLoopHandoff.ts::createHandoffCallback` (callback předaný nástroji; jediné místo, které přepisuje mluvčího a nastavuje handoff guard; rozpočet příjemce přebírá `adoptHandoffCapacity` v `lib/runBudget.ts`), `lib/toolApprovals.ts::approveBotHandoff`, `lib/tools.ts` větev `handoff_to_bot`, `lib/handoffContext.ts`, `lib/handoffContinuation.ts`.
 
 - Předání musí být jediný tool call daného kola; musí být povoleno profilem odesílatele a směřovat k jeho povolenému teammate. Worker předávat nesmí.
 - Souhlas uživatele je vždy vyžádán v kódu, i v coding režimu Auto. Pending approval je jednorázový záznam v paměti procesu. Čas čekání neukrajuje výpočetní čas runu.
@@ -126,7 +134,7 @@ Současná implementace není systém paralelních coding specialistů s izolova
 
 ## 8. Kontrakty, verification a dokončení
 
-Zdroj: `lib/tools.ts` větve `set_task_contract`/`verify_task`, `lib/verification.ts::verifyTask`, `lib/llm.ts` větev odpovědi bez tool calls, `lib/execution.ts`, `lib/receipts.ts::buildReceipt`.
+Zdroj: `lib/tools.ts` větve `set_task_contract`/`verify_task`, `lib/verification.ts::verifyTask`, `lib/runLoopCompletion.ts::evaluateFinalAnswer` (odpověď bez tool calls: stará potvrzenka handoffu, automatické `verify_task`, volitelný Jev) a `runResumeVerification` (kontrola při Continue), `lib/execution.ts`, `lib/receipts.ts::buildReceipt`.
 
 Kontrakt je strukturovaná interpretace modelu: objective/scope/constraints/acceptance/decisions/risks/checks. Není novým uživatelským souhlasem. Po zaznamenané workspace akci **v aktuálním runu** jej `set_task_contract` nesmí nahradit. Sada workspace akcí obsahuje write/edit/image/run_command i generické `mcp_call`.
 
@@ -196,5 +204,7 @@ Samotná změna persony nebo přejmenování `delegate_tasks` takový systém ne
 | `tests/context-projection.test.mjs` | Skutečně serializovaný budget, zachování originálů, argumentové reference/recall, předzápisový guard. |
 | `tests/final-context-budget.test.mjs`, `tests/output-budget.test.mjs` | Rezerva pro vstup/výstup/shrnutí a recovery. |
 | `tests/delegated-x-search.test.mjs`, `tests/delegated-conversations.test.mjs`, `tests/research-budget.test.mjs` | Read-only policy, skutečný tok tools s mock providerem, sdílený X cap a cancellation. |
+| `tests/run-loop-trace.test.mjs` | Charakterizace smyčky: přesné pořadí StreamEvent událostí a tvar řádků v SQLite pro pět scénářů, zaznamenané před rozkladem `runChatWithAccounts`; každý přesun bloku musí zachovat stejnou stopu. |
+| `tests/run-loop-state.test.mjs`, `tests/run-loop-dispatch.test.mjs`, `tests/run-loop-completion.test.mjs` | Jednotkové testy vytažených modulů: statistiky a rozpočet, matice recovery guardů, jedno volání nástroje včetně odmítnutí a Stop, detektor opakování a stagnace, brány finální odpovědi a kontrola při Continue. |
 
 Tyto automatizované testy mají izolované profily a většinou mockované providery. Jsou důkazem konkrétních invariantů, nikoli náhradou za skutečné úlohy na cílovém modelu a platformě.

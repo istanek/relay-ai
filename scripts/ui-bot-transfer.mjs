@@ -7,6 +7,7 @@ import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { createCanvas } from "@napi-rs/canvas";
 import { fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
+import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
 const c = createCanvas(768, 512), ctx = c.getContext("2d"); ctx.fillStyle = "#7b55b7"; ctx.fillRect(0, 0, 768, 512); ctx.fillStyle = "#f8d56c"; ctx.beginPath(); ctx.arc(384, 256, 110, 0, 2 * Math.PI); ctx.fill();
@@ -22,12 +23,13 @@ try {
   for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(key)) delete env[key];
   Object.assign(env, { NODE_ENV: "production", HOSTNAME: "127.0.0.1", PORT: String(port), SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path,
     OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false", LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_TYPE: "openai", LLM_TEST_LABEL: "Fixture provider", LLM_MODEL: "test-model", IMAGE_GENERATOR_ENDPOINT: "test", IMAGE_GENERATOR_MODEL: "image-fixture", LLAMA_MODEL_DIRS: join(temp.path, "no-models") });
+  Object.assign(env, standaloneSession(base).env);
   server = spawn(process.execPath, [join(root, process.env.SPARK_BUILD_DIR || ".next-preview", "standalone/server.js")], { cwd: temp.path, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   server.stdout.on("data", bytes => log += bytes); server.stderr.on("data", bytes => log += bytes);
   let ready = false;
-  for (let i = 0; i < 150; i++) { if (server.exitCode !== null) throw new Error(log); try { if ((await fetch(base)).ok) { ready = true; break; } } catch { /* Startup. */ } await new Promise(resolve => setTimeout(resolve, 100)); }
+  for (let i = 0; i < 150; i++) { if (server.exitCode !== null) throw new Error(log); try { if ((await sessionFetch(env, base)).ok) { ready = true; break; } } catch { /* Startup. */ } await new Promise(resolve => setTimeout(resolve, 100)); }
   assert.ok(ready); delete env.ELECTRON_RUN_AS_NODE;
-  const api = async (path, body, method = "POST") => { const response = await fetch(base + path, body ? { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : undefined); assert.ok(response.ok, `${path}: ${response.status}`); return response.json(); };
+  const api = async (path, body, method = "POST") => { const response = await sessionFetch(env, base + path, body ? { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : undefined); assert.ok(response.ok, `${path}: ${response.status}`); return response.json(); };
   await api("/api/tasks", { action: "create", name: "Portable research", prompt: "Summarize fixture notes.", bot_id: "coder", endpoint: "test", model: "test-model", next_run: Date.now() + 86400000, interval_minutes: 0, cron: "0 9 * * 1-5", timezone: "Europe/Prague" });
   app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")], env: { ...env, SPARK_UI_URL: base, SPARK_UI_PROFILE: join(temp.path, "profile") } });
   const page = await app.firstWindow(); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000); page.on("pageerror", e => errors.push(e.message)); await page.emulateMedia({ reducedMotion: "reduce" });

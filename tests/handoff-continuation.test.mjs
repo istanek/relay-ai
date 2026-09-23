@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { approvedHandoffInstruction, isPendingHandoffReply } from "../lib/handoffContinuation.ts";
 import { addMessage, closeDb, createConversation, db, finishRun, getConversation, getRun, listConversations, listMessages } from "../lib/db.ts";
 import { searchSessions } from "../lib/agentMemory.ts";
-import { botConversationTurns } from "../lib/botConversationView.ts";
+import { botConversationTurns, handoffTakeoverIndex } from "../lib/botConversationView.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
@@ -148,6 +148,18 @@ test("bot chat views separate sender and recipient output while preserving the o
   const picaso = botConversationTurns(turns, "spark", "coder");
   assert.deepEqual(picaso[0].responses, [source]); assert.equal(picaso[0].responses[0].handoff.to.id, "coder");
   assert.deepEqual(turns, before, "Presentation must never discard shared execution history");
+  // The recipient's view starts where it took over: earlier turns are the sender's history, even a row an older build attributed to the recipient's identity.
+  const earlier = { id: "e", bot: handoff.from, content: "Earlier sender work", thinking: "" }, legacy = { id: "l", bot: handoff.to, content: "Row without a bot snapshot", thinking: "" };
+  const history = [{ id: "one", question: "Earlier request", responses: [earlier], stages: [{ id: "search", botId: "spark" }], reply: earlier.content, thinking: "" }, { id: "two", question: "Legacy request", responses: [legacy], stages: [], reply: legacy.content, thinking: "" }, ...turns];
+  assert.equal(handoffTakeoverIndex(history, "coder"), 2); assert.equal(handoffTakeoverIndex(history, "spark"), -1);
+  assert.deepEqual(botConversationTurns(history, "coder", "coder").map(turn => turn.id), ["turn"]);
+  assert.deepEqual(botConversationTurns(history, "coder", "coder")[0].responses, [recipient]);
+  assert.deepEqual(botConversationTurns(history, "spark", "coder").map(turn => turn.id), ["one", "turn"], "The sender's history keeps its own turns.");
+  // A transfer back in a later turn: the returning bot's view starts at the return, not at its original turns.
+  const back = { ...handoff, from: handoff.to, to: handoff.from };
+  const returned = [...history, { id: "return", question: "Take it back", responses: [{ id: "b", bot: handoff.to, content: "Returning", thinking: "", handoff: back }, { id: "c", bot: handoff.from, content: "Back with Picaso", thinking: "" }], stages: [], reply: "", thinking: "" }];
+  assert.deepEqual(botConversationTurns(returned, "spark", "spark").map(turn => turn.id), ["return"]);
+  assert.deepEqual(botConversationTurns(returned, "spark", "spark")[0].responses.map(part => part.id), ["c"]);
 });
 
 test("recipient recovers once from an incomplete cloud stream without executing its partial tool", async () => {

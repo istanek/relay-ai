@@ -10,7 +10,7 @@ const cleanups = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 const setup = async handler => { const fake = await fakeProvider(handler); cleanups.push(() => fake.close()); useProvider(fake.url); return fake; };
 const cfg = () => ({ endpoint: resolveEndpoint("test"), model: "test-model", maxTokens: 512, temperature: 0.3, enableThinking: true });
-const callbacks = () => ({ onDelta() {}, onThinking() {} });
+const callbacks = () => ({ onDelta() {}, onThinking() {}, tools: availableTools() });
 
 const grammarFailure = response => { response.writeHead(400); response.end(JSON.stringify({ error: { code: 400, message: "Failed to initialize samplers: failed to parse grammar", type: "invalid_request_error" } })); };
 const profileContent = tools => tools.find(tool => tool.function.name === "user_profile").function.parameters.properties.content;
@@ -28,7 +28,7 @@ test("llama grammar fallback retains tools and local validation, and remembers o
   assert.deepEqual(fake.requests[1].tools, projected.tools);
   assert.equal(profileContent(fake.requests[0].tools).maxLength, 6000);
   assert.equal(profileContent(fake.requests[1].tools).maxLength, undefined);
-  assert.match(profileContent(fake.requests[1].tools).description, /Maximum 6000 characters/);
+  assert.match(profileContent(fake.requests[1].tools).description, /Max 6000 chars/);
   assert.deepEqual(original, snapshot);
   await assert.rejects(executeTool("user_profile", { action: "update", content: "x".repeat(6001), expected_hash: "a".repeat(64) }, {}), /allowed length/);
   await streamTurn([{ role: "user", content: "Again" }], cfg(), callbacks());
@@ -48,14 +48,37 @@ test("grammar fallback retries once only, never drops tools or replays unrelated
   assert.equal(other.requests.length, 1);
 });
 
-test("grammar projection preserves nested schemas, small bounds, and execution definitions", () => {
-  const original = [{ type: "function", function: { name: "fixture", description: "fixture", parameters: { type: "object", required: ["items"], additionalProperties: false, properties: { items: { type: "array", maxItems: 4, items: { type: "object", properties: { large: { type: "string", minLength: 1, maxLength: 2000 }, small: { type: "string", maxLength: 40, enum: ["ok"] } } } } } } } }];
+test("grammar projection moves every counted bound into descriptions and keeps structure, enums and the execution definitions", () => {
+  const original = [{ type: "function", function: { name: "fixture", description: "fixture", parameters: { type: "object", required: ["items"], additionalProperties: false, properties: {
+    items: { type: "array", maxItems: 4, items: { type: "object", properties: { large: { type: "string", description: "Body.", minLength: 1, maxLength: 2000 }, small: { type: "string", maxLength: 40, enum: ["ok"] }, code: { type: "string", minLength: 64, maxLength: 64 } } } },
+    page: { type: "integer", description: "Page.", minimum: 1, maximum: 1000000 }, plain: { type: "string", description: "Free text." } } } } }];
   const snapshot = structuredClone(original), result = llamaToolSchema(original);
   assert.equal(result.changed, true);
-  assert.equal(result.tools[0].function.parameters.properties.items.items.properties.large.maxLength, undefined);
-  assert.equal(result.tools[0].function.parameters.properties.items.items.properties.large.minLength, 1);
-  assert.deepEqual(result.tools[0].function.parameters.properties.items.items.properties.small, snapshot[0].function.parameters.properties.items.items.properties.small);
-  assert.deepEqual(original, snapshot);
+  const projected = result.tools[0].function.parameters, item = projected.properties.items.items.properties;
+  assert.deepEqual(item.large, { type: "string", description: "Body. Max 2000 chars." }, "A one-character minimum needs no words; the maximum does.");
+  assert.deepEqual(item.small, { type: "string", description: "Max 40 chars.", enum: ["ok"] }, "Enums are cheap for the grammar and stay.");
+  assert.deepEqual(item.code, { type: "string", description: "Max 64 chars. Min 64 chars." });
+  assert.deepEqual(projected.properties.page, { type: "integer", description: "Page. Integer from 1 to 1000000." });
+  assert.deepEqual(projected.properties.items.maxItems, undefined); assert.match(projected.properties.items.description, /Max 4 items/);
+  assert.deepEqual(projected.properties.plain, snapshot[0].function.parameters.properties.plain);
+  assert.deepEqual(projected.required, ["items"]); assert.equal(projected.additionalProperties, false);
+  assert.deepEqual(original, snapshot, "The execution definitions are never mutated.");
+  assert.equal(llamaToolSchema([{ type: "function", function: { name: "free", description: "", parameters: { type: "object", properties: { text: { type: "string" } } } } }]).changed, false);
+});
+
+test("a detected llama.cpp server receives the projected schema from the first request, and an unrecoverable grammar rejection names the diagnostic", async () => {
+  const fake = await setup((body, response) => {
+    assert.equal(profileContent(body.tools).maxLength, undefined, "No request carries counted bounds when the server is known to be llama.cpp.");
+    grammarFailure(response);
+  });
+  await assert.rejects(streamTurn([{ role: "user", content: "Hi" }], { ...cfg(), systemMessagesFirst: true }, callbacks()), /failed to parse grammar[\s\S]*already reduced for llama\.cpp[\s\S]*llama-grammar-check\.mjs/);
+  assert.equal(fake.requests.length, 1, "There is nothing smaller to retry with; the request is not repeated.");
+  const healthy = await setup((body, response) => { assert.equal(profileContent(body.tools).maxLength, undefined); assert.match(profileContent(body.tools).description, /Max 6000 chars/); reply(response, { content: "ok" }); });
+  assert.equal((await streamTurn([{ role: "user", content: "Hi" }], { ...cfg(), systemMessagesFirst: true }, callbacks())).content, "ok");
+  assert.equal(healthy.requests.length, 1);
+  const hosted = await setup((body, response) => { assert.equal(profileContent(body.tools).maxLength, 6000, "Ollama endpoints keep the exact schema even when the metadata flag is set."); reply(response, { content: "cloud" }); });
+  assert.equal((await streamTurn([{ role: "user", content: "Hi" }], { ...cfg(), endpoint: { ...cfg().endpoint, type: "ollama" }, systemMessagesFirst: true }, callbacks())).content, "cloud");
+  assert.equal(hosted.requests.length, 1);
 });
 
 test("SSE handles split UTF-8, CRLF, comments and a final unterminated frame", async () => {
@@ -126,6 +149,7 @@ test("llama.cpp metadata keeps system instructions first without changing tool p
   Object.assign(config, await modelContext(config.endpoint, config.model, 32768));
   assert.equal(config.systemMessagesFirst, true);
   assert.equal((await streamTurn(messages, config, callbacks())).content, "Funguje.");
+  assert.equal(profileContent(fake.requests.at(-1).tools).maxLength, undefined, "Detected llama.cpp gets the grammar-friendly projection without a failed request first.");
   assert.deepEqual(fake.requests.at(-1).messages.slice(1), original.filter(message => message.role !== "system"));
   assert.deepEqual(messages, original, "Wire normalization must not rewrite conversation history.");
 });

@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
@@ -48,13 +49,14 @@ async function start() {
   } while (usedPorts.has(port));
   usedPorts.add(port); url = `http://127.0.0.1:${port}`;
   let log = "", ready = false;
+  Object.assign(env, standaloneSession(url).env);
   server = spawn(process.execPath, [join(root, process.env.SPARK_BUILD_DIR || ".next", "standalone/server.js")], {
     cwd: root, env: { ...env, PORT: String(port) }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"]
   });
   server.stdout.on("data", chunk => log += chunk); server.stderr.on("data", chunk => log += chunk);
   for (let attempt = 0; attempt < 100; attempt++) {
     if (server.exitCode !== null) throw new Error(log);
-    try { if ((await fetch(url)).ok) { ready = true; break; } } catch { /* startup */ }
+    try { if ((await sessionFetch(env, url)).ok) { ready = true; break; } } catch { /* startup */ }
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   assert.ok(ready, "The isolated server must start.");
@@ -169,7 +171,7 @@ try {
   await shot("coding-approval-settings.png");
   await settings.getByRole("button", { name: "Save settings", exact: true }).click();
   await settings.waitFor({ state: "hidden" });
-  const saved = await (await fetch(url + "/api/agent-settings")).json();
+  const saved = await (await sessionFetch(env, url + "/api/agent-settings")).json();
   assert.equal(saved.connections.imageAlwaysUse, true); assert.equal(saved.settings.approvalMode, "ask");
   assert.equal(saved.connections.endpoints.length, 5); assert.ok(!JSON.stringify(saved).includes("test-only-"));
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -186,7 +188,7 @@ try {
   await shot("live-code-generation.png"); releaseCode();
   let approval = page.getByRole("region", { name: "Approval required" });
   await approval.getByText("notes.md", { exact: true }).waitFor();
-  const activeChat = (await (await fetch(url + "/api/conversations")).json()).conversations.find(chat => chat.running);
+  const activeChat = (await (await sessionFetch(env, url + "/api/conversations")).json()).conversations.find(chat => chat.running);
   assert.ok(activeChat);
   await shot("coding-approval-action.png");
   // Review survives switching chats; detaching the UI does not approve the action.

@@ -10,14 +10,14 @@ import { imageType } from "../lib/artifacts.ts";
 import { publicAddress, downloadPublicImage } from "../lib/publicDownload.ts";
 import { availableTools, executeTool } from "../lib/tools.ts";
 import { buildReceipt } from "../lib/receipts.ts";
-import { reviewEvidence } from "../lib/reviewEvidence.ts";
+import { reviewEvidence, evidenceExcerpt } from "../lib/reviewEvidence.ts";
 import { reviewAnswer } from "../lib/typesafe.ts";
 import { connectionSettings, connectionConfigValues } from "../lib/connections.ts";
 import { GET as imageGet, POST as openHtml } from "../app/api/artifacts/route.ts";
 import { GET as workspaceGet } from "../app/api/workspace/route.ts";
 import { hubManifest, selectModelFiles, startModelDownload, listDownloads, cancelDownload, modelHome, searchHubModels } from "../lib/modelLibrary.ts";
 import { listLocalModels, importLocalModel } from "../lib/localModels.ts";
-import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
+import { jevAnswers, fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const initialEnv = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -129,7 +129,20 @@ test("Jev receives complete mid-sized research instead of per-tool snippets and 
   const root=setup(),conv=createConversation("News"),entry=beginRun(conv.id,root,"test","test-model");cleanups.push(()=>{finishRun(entry.run.id,"completed");entry.dispose();});
   const report="Before ".repeat(450)+"CRITICAL SOURCE DATE 2026-09-20"+" After".repeat(450);
   addMessage(conv.id,"user","Latest news on X",{runId:entry.run.id});addMessage(conv.id,"tool",JSON.stringify({report,sources:[{url:"https://x.com/example/status/1"}]}),{name:"x_search",runId:entry.run.id});
-  const server=await mock((body,response)=>{assert.ok(body.state.evidence[0].result.includes("CRITICAL SOURCE DATE"));assert.equal(body.state.evidence_coverage,"complete");assert.ok(body.questions.research_grounded);response.end(JSON.stringify({model:"jev-test",answers:Object.fromEntries(Object.keys(body.questions).map(key=>[key,{type:"noul",noul:key==="unsupported_completion"?.02:.98}]))}));});
+  const server=await mock((body,response)=>{assert.ok(body.state.evidence[0].result.includes("CRITICAL SOURCE DATE"));assert.equal(body.state.evidence_coverage,"complete");assert.ok(body.questions.research_grounded);response.end(JSON.stringify(jevAnswers(body,{},"jev-test")));});
   Object.assign(process.env,{TYPESAFE_ENABLED:"true",TYPESAFE_API_KEY:"test-jev",TYPESAFE_BASE_URL:server.url});assert.equal((await reviewAnswer(conv.id,entry.run.id,"Here are today's reported topics with sources.")).status,"supported");
-  const large=reviewEvidence([{id:"1",name:"fetch_page",role:"tool",created:1,state:"done",content:"x".repeat(50000)}]);assert.equal(large.coverage,"excerpted");assert.ok(large.suppliedBytes<=18000);
+  const refuting=await mock((body,response)=>response.end(JSON.stringify(jevAnswers(body,{research_grounded:.05},"jev-test"))));process.env.TYPESAFE_BASE_URL=refuting.url;
+  const refuted=await reviewAnswer(conv.id,entry.run.id,"Here are today's reported topics, and the CEO resigned.");assert.equal(refuted.status,"concern");assert.match(refuted.detail,/Research supported by supplied sources/);
+  const large=reviewEvidence([{id:"1",name:"fetch_page",role:"tool",created:1,state:"done",content:"x".repeat(50000)}]);assert.ok(large.gaps.includes("evidence_truncated"));assert.ok(large.suppliedBytes<=18000);
+});
+
+test("long command output keeps its failure lines when excerpted, and plain text without markers keeps head and tail", () => {
+  const lines = Array.from({ length: 600 }, (_, index) => `ok ${index + 1} - check ${index + 1} passed`); lines[190] = "FAIL 191 - config schema mismatch (expected 8080, got 3000)"; lines[420] = "not ok 421 - cache warmup timed out";
+  const content = JSON.stringify({ command: "pwsh scripts/run-checks.ps1", exitCode: 0, stdout: lines.join("\n"), stderr: "" });
+  const { evidence, gaps } = reviewEvidence([{ id: "m1", role: "tool", name: "run_command", content, created: 1, state: "done", tool_call_id: "c1" }], 4000);
+  assert.equal(evidence[0].excerpted, true); assert.deepEqual(gaps, ["evidence_truncated"]); assert.ok(Buffer.byteLength(evidence[0].result) <= 4000);
+  assert.match(evidence[0].result, /FAIL 191 - config schema mismatch/); assert.match(evidence[0].result, /not ok 421 - cache warmup timed out/); assert.match(evidence[0].result, /\[… \d+ lines omitted …\]/);
+  assert.match(evidence[0].result, /^\{"command":"pwsh scripts\/run-checks.ps1","exitCode":0,"stdout":"ok 1 - check 1 passed/, "The head is kept"); assert.match(evidence[0].result, /ok 600 - check 600 passed","stderr":""\}$/, "The tail is kept");
+  const plain = evidenceExcerpt("x".repeat(500) + "\n" + "y".repeat(500), 300); assert.match(plain, /middle omitted/, "Without a marker the head-and-tail excerpt applies");
+  assert.equal(evidenceExcerpt("short", 300), "short");
 });

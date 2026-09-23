@@ -39,7 +39,7 @@ služeb; úplná spotřeba před zavedením ledgeru se zpětně nedopočítává
 ### Odpovědný bot, handoff a Continue
 
 `recordTaskHandoff` mění odpovědného bota a zapíše audit do jedné transakce.
-[llm.ts](../lib/llm.ts) ho volá až po souhlasu, kontrole přístupu a přípravě
+[runLoopHandoff.ts](../lib/runLoopHandoff.ts) ho volá až po souhlasu, kontrole přístupu a přípravě
 cílového modelu. Handoff zachovává run, kořen úlohy i již spotřebovaný budget.
 Nepřidává oprávnění k dalším akcím.
 

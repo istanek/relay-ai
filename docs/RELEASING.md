@@ -20,7 +20,12 @@ is not implied by a successful package build.
 
 ## GitLab CI
 
-The pipeline exposes manual jobs and does not invoke paid inference. Register or
+The pipeline has one automatic job and manual packaging jobs; none invokes paid
+inference. `verify` runs `npm test` and `npm run typecheck` on every branch push
+and merge request on a Windows runner with Node.js 22.13+ (the suite needs
+PowerShell and Job Objects; Electron's binary is not downloaded). The packaging
+jobs sit in the following stage, so they can be played only after `verify`
+passed; without a Windows runner every branch pipeline waits. Register or
 assign Windows and macOS runners with Node.js, npm and Git available. macOS also
 needs its normal Apple build tools. Set `WINDOWS_RUNNER_TAG`/`MACOS_RUNNER_TAG` to
 the actual runner tags. The default placeholders are `windows` and `macos`.

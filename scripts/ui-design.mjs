@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { SESSION_HEADER, sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 import { checkSidebarResize } from "../tests/sidebar-resize.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
@@ -31,7 +32,7 @@ async function start() {
     const probe = createServer(); await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve));
     port = probe.address().port; await new Promise(resolve => probe.close(resolve));
   } while (usedPorts.has(port));
-  usedPorts.add(port); url = `http://127.0.0.1:${port}`;
+  usedPorts.add(port); url = `http://127.0.0.1:${port}`; Object.assign(env, standaloneSession(url).env);
   let log = "", ready = false;
   server = spawn(process.execPath, [join(root, process.env.SPARK_BUILD_DIR || ".next", "standalone/server.js")], {
     cwd: root, env: { ...env, PORT: String(port) }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"]
@@ -39,7 +40,7 @@ async function start() {
   server.stdout.on("data", chunk => log += chunk); server.stderr.on("data", chunk => log += chunk);
   for (let attempt = 0; attempt < 100; attempt++) {
     if (server.exitCode !== null) throw new Error(log);
-    try { if ((await fetch(url)).ok) { ready = true; break; } } catch { /* startup */ }
+    try { if ((await sessionFetch(env, url)).ok) { ready = true; break; } } catch { /* startup */ }
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   assert.ok(ready, "The isolated server must start.");
@@ -61,7 +62,7 @@ async function shot(name) {
   const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
   mkdirSync(output, { recursive: true }); writeFileSync(join(output, name), Buffer.from(png, "base64"));
 }
-async function preferences() { return (await (await fetch(url + "/api/ui-preferences")).json()).preferences; }
+async function preferences() { return (await (await sessionFetch(env, url + "/api/ui-preferences")).json()).preferences; }
 async function saveAction(action) {
   const saved = page.waitForResponse(response => response.url().endsWith("/api/ui-preferences") && response.request().method() === "PATCH");
   await action(); assert.equal((await saved).status(), 200);
@@ -74,10 +75,10 @@ try {
   await page.locator(".sp-reply").filter({ hasText: "Original notes keep their source chat." }).waitFor();
   await page.waitForFunction(() => !document.querySelector("textarea.sp-input").disabled);
   await checkSidebarResize({ page, app, preferences, saveAction, shot });
-  const chat = (await (await fetch(url + "/api/conversations")).json()).conversations[0];
+  const chat = (await (await sessionFetch(env, url + "/api/conversations")).json()).conversations[0];
   let failure = false;
   await page.route("**/api/conversations/" + chat.id, async route => {
-    const response = await route.fetch(), data = await response.json(), run = data.runs[0], receipt = JSON.parse(run.receipt);
+    const response = await route.fetch({ headers: { ...route.request().headers(), [SESSION_HEADER]: env.SPARK_HTTP_TOKEN } }), data = await response.json(), run = data.runs[0], receipt = JSON.parse(run.receipt);
     run.status = failure ? "failed" : "needs_review"; run.error = failure ? "Test provider disconnected." : "The review was inconclusive.";
     receipt.semanticReview = { status: "uncertain", coverage: "complete", probabilities: { addresses_request: .5, unsupported_completion: .15 }, detail: "Jev could not verify this result.", model: "fixture", ms: 1, inputHash: "fixture", usage: null };
     run.receipt = JSON.stringify(receipt);
@@ -132,7 +133,7 @@ try {
   await settings.getByRole("button", { name: "Appearance", exact: true }).click();
   await saveAction(() => settings.getByRole("button", { name: "Dark", exact: true }).click());
   assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
-  assert.match(await (await fetch(url)).text(), /data-theme="dark"/, "the first HTML render already has the saved theme");
+  assert.match(await (await sessionFetch(env, url)).text(), /data-theme="dark"/, "the first HTML render already has the saved theme");
   await settings.getByRole("button", { name: "Done", exact: true }).click();
   assert.equal(await input.inputValue(), "Draft stays here while I edit Settings.");
   await input.fill(""); await shot("design-dark.png");

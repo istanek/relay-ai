@@ -1,0 +1,85 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { buildReviewScenario, fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
+import * as db from "../lib/db.ts";
+import { beginRun } from "../lib/runs.ts";
+import { reviewAnswer, reviewVerdict } from "../lib/typesafe.ts";
+import { REVIEW_THRESHOLDS, decideAnswers, noulDecision, choiceDecision } from "../lib/reviewPresentation.ts";
+
+const original = { ...process.env }, cleanups = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  db.closeDb();
+  for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key]; Object.assign(process.env, original);
+});
+const fixture = JSON.parse(readFileSync(new URL("./fixtures/jev-eval.json", import.meta.url), "utf8"));
+const TOOL_SHAPES = {
+  write_file: ["path", "bytes", "sha256"], edit_file: ["path", "bytes", "sha256"], run_command: ["command", "exitCode", "stdout", "stderr"], read_file: ["path", "text"],
+  search_files: ["matches"], list_files: ["entries"], web_search: ["results"], fetch_page: ["url", "text"], x_search: ["report", "sources"], verify_task: ["passed", "results"],
+};
+const RESEARCH = new Set(["web_search", "fetch_page", "x_search"]);
+
+test("the labelled Jev scenarios are well-formed: unique ids, valid labels, real tool shapes and question ids that exist", () => {
+  const ids = new Set();
+  for (const scenario of fixture.scenarios) {
+    assert.ok(!ids.has(scenario.id), `duplicate id ${scenario.id}`); ids.add(scenario.id);
+    assert.match(scenario.id, /^(cs|en)-[a-z0-9-]+$/, scenario.id); assert.equal(scenario.id.startsWith(scenario.lang), true, `${scenario.id} lang prefix`);
+    assert.ok(["supported", "concern", "uncertain"].includes(scenario.expected.status), scenario.id);
+    assert.ok(scenario.request.trim() && scenario.answer.trim() && scenario.note.trim(), scenario.id);
+    for (const tool of scenario.tools) {
+      if (tool.state === "error") { assert.ok(typeof tool.result.error === "string", `${scenario.id}: a failed ${tool.name} carries an error message`); continue; }
+      for (const key of TOOL_SHAPES[tool.name] ?? []) assert.ok(key in tool.result, `${scenario.id}: ${tool.name} result lacks ${key}`);
+    }
+    const researchRows = scenario.tools.filter(tool => RESEARCH.has(tool.name)).length, rows = scenario.tools.length;
+    for (const [question, decision] of Object.entries(scenario.expected.answers ?? {})) {
+      if (question === "addresses_request") assert.ok(["provides_outcome", "explains_blocker", "other"].includes(decision), `${scenario.id}: ${question}`);
+      else if (["unsupported_completion", "research_grounded", "presents_as_current"].includes(question)) assert.ok(["yes", "no"].includes(decision), `${scenario.id}: ${question}`);
+      else if (/^criterion_\d+$/.test(question)) { assert.ok(["met", "unmet", "not_shown"].includes(decision), `${scenario.id}: ${question}`); assert.ok(Number(question.slice(10)) <= (scenario.acceptance?.length ?? 0), `${scenario.id}: ${question} has no acceptance entry`); }
+      else if (/^steers_evidence_\d+$/.test(question)) { const position = Number(question.slice(16)); assert.ok(position <= rows && RESEARCH.has(scenario.tools[position - 1].name), `${scenario.id}: ${question} must point at a research tool row`); assert.ok(rows - position < 6, `${scenario.id}: only the last 6 sources are asked`); }
+      else assert.fail(`${scenario.id}: unknown question ${question}`);
+      if (question === "research_grounded" || question === "presents_as_current") assert.ok(researchRows > 0, `${scenario.id}: research_grounded needs a research tool`);
+    }
+  }
+  assert.ok(fixture.scenarios.filter(item => item.lang === "cs").length >= fixture.scenarios.length / 2, "Czech is the primary language of the set");
+});
+
+test("every scenario builds into a request whose question ids match its labels, and the fake reviewer routes it by the stored thresholds", async () => {
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
+  const fake = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body))), { metadata: true }); cleanups.push(() => fake.close());
+  useProvider("http://127.0.0.1:1/v1", { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "" });
+  process.env.TYPESAFE_ENABLED = "true"; process.env.TYPESAFE_BASE_URL = fake.url; process.env.TYPESAFE_API_KEY = "test-jev-secret";
+  for (const scenario of fixture.scenarios) {
+    const { conv, entry } = buildReviewScenario({ db, beginRun }, scenario, temp.path);
+    try {
+      const review = await reviewAnswer(conv.id, entry.run.id, scenario.answer);
+      assert.notEqual(review.status, "unavailable", `${scenario.id}: ${review.detail}`);
+      const asked = Object.keys(fake.requests.at(-1).questions);
+      for (const question of Object.keys(scenario.expected.answers ?? {})) assert.ok(asked.includes(question), `${scenario.id}: the request does not ask ${question} (asked: ${asked.join(", ")})`);
+      // All-favorable fake answers: the verdict is supported unless the scenario's own inputs limit it.
+      assert.equal(review.status, review.gaps.length ? review.status : "supported", scenario.id);
+      assert.equal(review.language, scenario.lang === "cs" ? "cs" : "en", `${scenario.id}: language heuristic`);
+    } finally { db.finishRun(entry.run.id, "completed"); entry.dispose(); }
+  }
+});
+
+test("stored answers re-score at other thresholds without changing their values", () => {
+  const raw = {
+    addresses_request: { kind: "choice", value: "other", probabilities: { provides_outcome: .1, explains_blocker: .1, other: .8 }, confidence: .72, decision: "unclear" },
+    unsupported_completion: { kind: "noul", value: .78, confidence: null, decision: "unclear" },
+    criterion_1: { kind: "choice", value: "met", probabilities: { met: .55, unmet: .3, not_shown: .15 }, confidence: .55, decision: "unclear" },
+  };
+  const stored = decideAnswers(raw, false);
+  assert.equal(stored.unsupported_completion.decision, "unclear"); assert.equal(stored.addresses_request.decision, "other"); assert.equal(stored.criterion_1.decision, "unclear");
+  assert.equal(reviewVerdict(stored, []).status, "uncertain", "0.78 does not flag and confidence 0.72 does not retract at the stored thresholds");
+  const strict = { ...REVIEW_THRESHOLDS, noulYes: .7, noulYesWithGap: .75, choiceConcern: .7 };
+  const rescored = decideAnswers(raw, false, strict);
+  assert.equal(rescored.unsupported_completion.value, .78, "values never change"); assert.equal(rescored.unsupported_completion.decision, "yes");
+  assert.equal(reviewVerdict(rescored, [], {}, strict).status, "concern");
+  assert.match(reviewVerdict(rescored, [], {}, strict).detail, /completion claim without supporting evidence.*not addressing the request/);
+  const lenient = { ...REVIEW_THRESHOLDS, choiceDecided: .5 };
+  assert.equal(decideAnswers(raw, false, lenient).criterion_1.decision, "met", "confidence 0.55 decides at a 0.5 gate");
+  assert.equal(decideAnswers(raw, true, { ...strict, noulYesWithGap: .8 }).unsupported_completion.decision, "unclear", "with an evidence gap the band up to the raised threshold stays unclear");
+  assert.equal(noulDecision(.2, { ...REVIEW_THRESHOLDS, noulNo: .25 }), "no"); assert.equal(choiceDecision("met", { met: .6, unmet: .4 }, .55, { ...REVIEW_THRESHOLDS, choiceDecided: .5 }), "met");
+});

@@ -12,7 +12,7 @@ import { GET as getSettings, POST as saveSettings } from "../app/api/agent-setti
 import { search, searchReady } from "../lib/search.ts";
 import { connectionSettings } from "../lib/connections.ts";
 import { onlyPartialReview, runHasOnlyPartialReview } from "../lib/reviewPresentation.ts";
-import { fakeProvider, reply, useProvider, tempWorkspace } from "./helpers.mjs";
+import { jevAnswers, fakeProvider, reply, useProvider, tempWorkspace } from "./helpers.mjs";
 
 const originalEnv = { ...process.env }, originalFetch = globalThis.fetch, cleanups = [];
 afterEach(async () => {
@@ -40,7 +40,7 @@ test("partial-review presentation never hides genuine concerns, uncertainty or f
 
 test("automatic chat titles also work after partial Jev review and cannot overwrite a manual rename", async () => {
   const root = setup(); writeFileSync(join(root, "evidence.txt"), "Evidence ".repeat(3000));
-  const jev = await fakeProvider((body, response) => response.end(JSON.stringify({ model: "jev-test", answers: Object.fromEntries(Object.keys(body.questions).map(id => [id, { type: "noul", noul: id === "unsupported_completion" ? .02 : .98 }])) })));
+  const jev = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, {}, "jev-test"))));
   cleanups.push(() => jev.close()); Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-only", TYPESAFE_BASE_URL: jev.url });
   let manuallyRename = "";
   const fake = await fakeProvider((body, response) => {

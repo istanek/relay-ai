@@ -10,6 +10,7 @@ import { ensureLocalModelConnection } from "./localModelConnection";
 import { isModelWeightFile } from "./modelFiles";
 import { modelImageSupport, modelPathInside, preparedProjector, type ImageSupport } from "./modelVision";
 import { hiddenExternalModels, isExternalModel, modelPathKey } from "./localModelVisibility";
+import { log } from "./log";
 
 const changes = globalThis as typeof globalThis & { sparkLocalModelChanging?: boolean };
 export function localModelChanging(baseUrl: string) {
@@ -85,6 +86,7 @@ const state = () =>
 function reportFailure(message: string, clearSelection = true) {
   const current = state();
   current.error = message.slice(0, 2000);
+  log("error", "local_model.failed", { message: current.error.slice(0, 500), clearSelection });
   setSetting("models.lastError", current.error);
   if (clearSelection) setSetting("models.lastLoadedFile", "");
 }
@@ -480,6 +482,7 @@ export async function loadLocalModel(file: string, { restore = false }: { restor
 
   current.pid = child.pid ?? null;
   current.file = model.file;
+  log("info", "local_model.spawned", { model: model.name, pid: current.pid, port: llamaPort(), projector: Boolean(projector), restore });
 
   // A 17 GB model takes minutes off a cold cache, so this waits rather than
   // reporting a server that is listening but not yet answering.
@@ -493,6 +496,7 @@ export async function loadLocalModel(file: string, { restore = false }: { restor
     if (!active()) throw new Error("Local model loading was cancelled.");
     if (probe.model === model.name && isAlive(current.pid)) {
       current.loading = null;
+      log("info", "local_model.ready", { model: model.name, pid: current.pid, ms: Date.now() - (deadline - Number(process.env.LLAMA_LOAD_TIMEOUT_MS ?? 600000)) });
       setSetting("models.lastLoadedFile", model.file);
       setSetting("models.lastError", "");
       return localServerState();

@@ -1,0 +1,123 @@
+import { STAGE_LABELS, STAGE_ICONS } from "./toolMetadata";
+import { DEFAULT_BOT, type BotIdentity, type BotHandoff } from "./botTypes";
+import { runHasOnlyPartialReview } from "./reviewPresentation";
+import type { ResponsePart } from "./responsePresentation";
+import type { AgentRun, Attachment, ChatMessage, CodeProgress, Conversation, PlanStep, ReviewTarget, RunStats, TaskContract, ToolStageState } from "./types";
+
+/**
+ * React-free mapping from persisted conversation data to the presentation
+ * model the chat renders. Moved out of app/page.tsx so it can be unit-tested
+ * under node:test; nothing here touches the DOM, fetch or React state.
+ */
+export type Stage = { id: string; botId?: string; label: string; detail?: string; icon?: string; state: ToolStageState; attachments?: Attachment[] };
+
+/**
+ * One exchange, kept rather than replaced. Tool stages stay available in the
+ * expandable activity history above the conversation.
+ */
+export type Turn = {
+  responses?: ResponsePart[];
+  id: string;
+  question: string;
+  attachments: Attachment[];
+  stages: Stage[];
+  thinking: string;
+  reply: string;
+  stats: RunStats | null;
+  error: string | null;
+  done: boolean;
+  run?: AgentRun;
+};
+
+export type StoredMessage = ChatMessage & {
+  id?: string;
+  bot?: BotIdentity;
+  handoff?: BotHandoff;
+  runId?: string;
+  reasoning?: string;
+  state?: string;
+  toolCalls?: { id: string; name: string; detail?: string; state?: Stage["state"]; attachments?: Attachment[] }[];
+};
+
+/** The shape GET /api/conversations/[id] returns and the reopened-run poll reads. */
+export type ConversationSnapshot = { conversation: Conversation; messages: StoredMessage[]; runs: AgentRun[]; plan: PlanStep[]; contract: TaskContract | null; codePreview?: CodeProgress };
+
+export function artifactFromRun(run: AgentRun): ReviewTarget | null {
+  if (run.status === "running" || !run.receipt) return null;
+  try {
+    const change = JSON.parse(run.receipt).changes?.findLast((item: { path: string }) => /\.(md|markdown|png|jpe?g|webp|gif)$/i.test(item.path));
+    return change ? { kind: "file", path: change.path, root: run.workspace, runId: run.id, sha256: change.sha256 } : null;
+  } catch { return null; }
+}
+
+export function previewTarget(preview: CodeProgress): ReviewTarget {
+  return preview.phase === "saved" ? { kind: "file", path: preview.path, root: preview.root, runId: preview.runId, sha256: preview.sha256 } : { ...preview, kind: "draft" };
+}
+
+/** The turn a new user message starts with, before any stream event arrives. */
+export function newTurn(id: string, question: string, attachments: Attachment[]): Turn {
+  return { id, question, attachments, stages: [], thinking: "", reply: "", stats: null, error: null, done: false };
+}
+
+export const findActiveRun = (runs?: AgentRun[]): AgentRun | undefined => runs?.find(run => run.status === "running");
+
+/** The preview a fresh snapshot opens: the active run's draft, or the last finished run's artifact. */
+export function snapshotPreview(runs: AgentRun[] | undefined, codePreview: CodeProgress | undefined): ReviewTarget | null {
+  const active = findActiveRun(runs);
+  if (active) return codePreview?.runId === active.id ? previewTarget(codePreview) : null;
+  return runs?.length ? artifactFromRun(runs.at(-1)!) : null;
+}
+
+/**
+ * A user turn can now span several assistant messages - the rounds the agent
+ * took - so prose accumulates and tool calls become the step trail.
+ */
+export function toTurns(messages: StoredMessage[], runs: AgentRun[] = []): Turn[] {
+  const turns: Turn[] = [];
+
+  for (const message of messages) {
+    if (message.role === "user") {
+      turns.push({
+        id: `turn-${turns.length}`,
+        question: message.content,
+        attachments: message.attachments ?? [],
+        stages: [],
+        thinking: "",
+        reply: "",
+        responses: [],
+        stats: runs.find(run => run.id === message.runId)?.stats ? JSON.parse(runs.find(run => run.id === message.runId)!.stats) : null,
+        error: runs.find(run => run.id === message.runId)?.status === "failed" ? runs.find(run => run.id === message.runId)!.error : null,
+        done: runs.find(run => run.id === message.runId)?.status !== "running",
+        run: runs.find(run => run.id === message.runId),
+      });
+      continue;
+    }
+
+    // An assistant message with no question before it would mean a corrupt
+    // thread; drop it rather than render a reply to nothing.
+    const last = turns[turns.length - 1];
+    if (!last) continue;
+
+    for (const call of message.toolCalls ?? []) {
+      last.stages.push({
+        id: call.id,
+        botId: message.bot?.id ?? DEFAULT_BOT.id,
+        label: STAGE_LABELS[call.name] ?? `Running ${call.name}`,
+        detail: call.name === "review_answer" && last.run && runHasOnlyPartialReview(last.run) ? "Partial review: favorable judgments on excerpts; full evidence was not verified." : call.detail || undefined,
+        icon: STAGE_ICONS[call.name] ?? "search",
+        attachments: call.attachments,
+        state: call.name === "review_answer" && last.run && runHasOnlyPartialReview(last.run) ? "done" : call.name === "review_answer" && call.state === "error" ? "warning" : call.state ?? "done",
+      });
+    }
+
+    if (message.content.trim() && message.state !== "rejected") {
+      last.reply = last.reply ? `${last.reply}\n\n${message.content}` : message.content;
+    }
+    if (message.role === "assistant" && message.state !== "rejected" && (message.content || message.reasoning || message.handoff || message.state === "active")) {
+      last.responses!.push({ id: message.id || `reply-${last.responses!.length}`, bot: message.bot ?? DEFAULT_BOT, content: message.content, thinking: message.reasoning || "", handoff: message.handoff });
+    }
+    if (message.reasoning) last.thinking += message.reasoning;
+  }
+
+  return turns;
+}

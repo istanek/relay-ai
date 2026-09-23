@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { streamTurn, completeText, resolveEndpoint } from "../lib/provider.ts";
+import { availableTools } from "../lib/tools.ts";
 import { listModels } from "../lib/modelDiscovery.ts";
 import { modelContext } from "../lib/modelContext.ts";
 import { connectionSettings, connectionConfigValues } from "../lib/connections.ts";
@@ -31,7 +32,7 @@ async function mock(handler) {
   return fake;
 }
 const cfg = () => ({ endpoint: resolveEndpoint("test"), model: "claude-test", maxTokens: 4096, enableThinking: true, temperature: .3 });
-const callbacks = () => ({ onDelta() {}, onThinking() {} });
+const callbacks = () => ({ onDelta() {}, onThinking() {}, tools: availableTools() });
 const event = (response, value) => response.write(`event: ${value.type}\ndata: ${JSON.stringify(value)}\n\n`);
 function start(response) {
   response.writeHead(200, { "content-type": "text/event-stream" });

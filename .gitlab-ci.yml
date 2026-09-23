@@ -1,9 +1,42 @@
 stages:
+  - verify
   - package
 
 variables:
   WINDOWS_RUNNER_TAG: windows
   MACOS_RUNNER_TAG: macos
+
+# Every branch push and merge request runs the regression suite and the type
+# check. The suite needs Windows (PowerShell command tests, Job Objects) and
+# Node 22.13+ on the runner. Electron's binary is not needed for tests, so
+# install scripts are skipped; sharp and canvas ship prebuilt platform packages.
+verify:
+  stage: verify
+  tags:
+    - $WINDOWS_RUNNER_TAG
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    # A branch with an open merge request gets the merge-request pipeline only, not a second branch pipeline.
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUEST_IID
+      when: never
+    - if: $CI_COMMIT_BRANCH
+  interruptible: true
+  timeout: 45 minutes
+  cache:
+    key:
+      files:
+        - package-lock.json
+    paths:
+      - .npm/
+  script:
+    - npm ci --ignore-scripts --cache .npm --prefer-offline
+    - npm test
+    - npm run typecheck
+  artifacts:
+    when: on_failure
+    expire_in: 7 days
+    paths:
+      - tests/.tmp/**/*.log
 
 windows-preview:
   stage: package

@@ -1,0 +1,70 @@
+import { getBot } from "./bots";
+import { approveBotHandoff } from "./toolApprovals";
+import { assertGoogleConversationAccess, setGoogleActiveBot } from "./googleWorkspacePolicy";
+import { localModelChanging } from "./localModels";
+import { assertImageInputSupported, hasImageInput } from "./imageInput";
+import { modelContext } from "./modelContext";
+import { contextLimit, resolveEndpoint, type Message, type TurnConfig } from "./provider";
+import { recordTaskHandoff } from "./taskCoordinator";
+import { isWorker } from "./workerPolicy";
+import { botIdentity, type BotHandoff } from "./botTypes";
+import { adoptHandoffCapacity } from "./runBudget";
+import type { HandoffGuard, OutputBudget, RunContext, RunLedger, Speaker } from "./runLoopState";
+
+/**
+ * The `handoff` callback a tool call receives. It is the only code that
+ * reassigns the speaker (bot, endpoint, model) and the only code that arms the
+ * handoff guard (`approved`, `pendingReply`), so it lives on its own; the
+ * recipient's output ceiling is adopted through adoptHandoffCapacity in
+ * lib/runBudget.ts, the ledger's served model is also refreshed per round in
+ * lib/llm.ts and the guard's repair counter advances in lib/runLoopCompletion.ts.
+ * The callback is created per tool call, at the
+ * dispatch site, because it must see the messages as they were actually sent
+ * (a context retry rebinds them) and the size of the current tool batch.
+ */
+export type HandoffDeps = { ctx: RunContext; cfg: TurnConfig; speaker: Speaker; guard: HandoffGuard; budget: OutputBudget; ledger: RunLedger; identity: () => void };
+export type HandoffRound = { messages: Message[]; toolCallCount: number; storedId: string };
+
+export function createHandoffCallback(deps: HandoffDeps, round: HandoffRound): (id: string, reason: string) => Promise<BotHandoff> {
+  const { ctx, cfg, speaker, guard, budget, ledger } = deps;
+  return async (id, reason) => {
+    if (isWorker() || !speaker.bot.handoffs) throw new Error("Automatic handoffs are disabled for this bot.");
+    if (round.toolCallCount !== 1) throw new Error("Handoff must be the only tool call in a round. Other calls are still handled by the current bot.");
+    if (speaker.handoffs >= 4) throw new Error("Four handoffs have already been used. Complete the task with the current bot.");
+    const target = ctx.roster.find(item => item.id === id) && getBot(id);
+    if (!target || !speaker.bot.teammates.includes(id) || id === speaker.bot.id) throw new Error("This bot is not an allowed teammate. Check the team settings.");
+    if (!getBot(speaker.bot.id).teammates.includes(id)) throw new Error("This bot is no longer an allowed teammate. Check the team settings.");
+    assertGoogleConversationAccess(ctx.conversationId, speaker.bot.id);
+    assertGoogleConversationAccess(ctx.conversationId, target.id);
+    const nextEndpoint = resolveEndpoint(target.endpoint || speaker.endpoint.id), nextModel = target.model || speaker.model;
+    if (localModelChanging(nextEndpoint.baseUrl)) throw new Error("The teammate's model is still loading.");
+    if (hasImageInput(round.messages)) {
+      const capabilities = await modelContext(nextEndpoint, nextModel, contextLimit(nextEndpoint), ctx.signal);
+      assertImageInputSupported(round.messages, { endpoint: nextEndpoint, model: nextModel, ...capabilities });
+    }
+    const handoff = { from: botIdentity(speaker.bot), to: botIdentity(target), reason };
+    const approved = await approveBotHandoff(handoff, { conversationId: ctx.conversationId, runId: ctx.runId, signal: ctx.signal, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model }, ctx.root);
+    if (!approved) {
+      speaker.bot = { ...speaker.bot, handoffs: false }; deps.identity();
+      throw new Error("The user declined this transfer. Continue the task with the current bot. Do not offer or request another handoff in this run; bounded read-only teammate consultation remains available.");
+    }
+    const currentProfile = getBot(speaker.bot.id), latestTarget = getBot(id);
+    if (!currentProfile.handoffs || !currentProfile.teammates.includes(id)) throw new Error("The team settings changed while awaiting confirmation; no transfer was made.");
+    if (latestTarget.endpoint !== target.endpoint || latestTarget.model !== target.model || latestTarget.name !== target.name) throw new Error("The teammate changed while awaiting confirmation; confirm the updated teammate before transferring.");
+    assertGoogleConversationAccess(ctx.conversationId, speaker.bot.id);
+    assertGoogleConversationAccess(ctx.conversationId, target.id);
+    if (localModelChanging(nextEndpoint.baseUrl)) throw new Error("The teammate's model is still loading.");
+    const nextCapacity = await modelContext(nextEndpoint, nextModel, contextLimit(nextEndpoint), ctx.signal);
+    ctx.signal?.throwIfAborted();
+    assertImageInputSupported(round.messages, { endpoint: nextEndpoint, model: nextModel, ...nextCapacity });
+    assertGoogleConversationAccess(ctx.conversationId, target.id);
+    recordTaskHandoff(ctx.runId, { fromBotId: speaker.bot.id, toBotId: target.id, endpoint: nextEndpoint.id, model: nextModel });
+    setGoogleActiveBot(target.id);
+    speaker.bot = target; speaker.handoffs++; speaker.endpoint = nextEndpoint; speaker.model = nextModel; ledger.servedModel = nextModel;
+    adoptHandoffCapacity(cfg, budget, ctx.settings.maxTokens, { endpoint: speaker.endpoint, model: speaker.model, capacity: nextCapacity });
+    guard.approved = handoff; guard.pendingReply = true; guard.repair = false;
+    ledger.modelsUsed.add(`${speaker.endpoint.label}: ${speaker.model}`); deps.identity();
+    ctx.emit({ type: "handoff", messageId: round.storedId, handoff });
+    return handoff;
+  };
+}

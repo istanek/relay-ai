@@ -5,6 +5,153 @@ the repository to another coding agent. Private profiles, credentials, model
 weights and test conversations are not dependencies of a clean source checkout.
 The current guide below supersedes the historical archive at the end.
 
+## Architecture hardening (evening of 2026-09-22, branch `refactor/architecture-hardening`, unreleased)
+
+Two real failures from the installed **1.0.4** drove this work. Neither fix is
+in the published installers.
+
+- **Mia on local `Qwen3-Coder-Next-UD-Q3_K_XL` failed in 408 ms** with
+  `Failed to initialize samplers: failed to parse grammar`. The installed 1.0.4
+  has no grammar fallback at all; the source fallback described below only
+  removed `maxLength >= 2000` and relied on the exact error text. `lib/llamaToolSchema.ts`
+  now moves every counted bound (`minLength`, `maxLength`, `minimum`, `maximum`,
+  `maxItems`) into descriptions, keeping structure, `required` and enums.
+  `lib/provider.ts` sends that projection to a detected llama.cpp server
+  (`/props` metadata, the same signal as `systemMessagesFirst`) from the first
+  request, keeps one reactive retry for gateways that hide the metadata, and
+  names `scripts/llama-grammar-check.mjs` when a projected request is still
+  rejected. That script probes a running server with one-token requests and
+  reports the offending tool. Validation at execution time is unchanged.
+  Verified live on 2026-09-23 against the loaded Qwen3-Coder-Next-UD-Q3_K_XL: the
+  raw catalog of 36 tools is rejected (400, the exact failure above), the projected
+  catalog is accepted, and three real runs on that model completed.
+- **Picaso → Mia (cloud) ran 20 rounds and 734 s** before the user stopped it.
+  The first `handoff_to_bot` failed only because `reason` exceeded 500
+  characters, costing a full 50k-token request. `executeTool` now shortens an
+  over-long reason to its limit, and every validation error names the bound and
+  what was received. After the handoff, Mia spent eight `run_command` calls on
+  the `agent-browser` CLI, one of which was `Get-Process ... chrome | Stop-Process -Force`
+  in Auto mode. `lib/commandSafety.ts` and `approveCodingAction` now pause Auto
+  mode for process termination, power, disk/registry, history-rewriting Git and
+  recursive deletion outside the workspace; `app/ToolApproval.tsx` shows why.
+  The loop itself was model behavior on a slow external CLI; no harness change
+  ends it earlier.
+- **Import cycle removed.** `provider.ts`, `ollamaChat.ts` and `anthropicChat.ts`
+  no longer import the tool catalog; `lib/toolTypes.ts` holds the wire types and
+  `StreamCallbacks.tools` carries the catalog from `llm.ts`. Of the tests that
+  call `streamTurn` directly, `tests/provider.test.mjs` and
+  `tests/cloud-providers.test.mjs` now pass `tools: availableTools()` because
+  they assert on the catalog; the other direct callers exercise tool-less turns.
+  `lib/` has zero runtime cycles.
+- **Structured log.** `lib/log.ts` writes JSON lines to `<profile>/logs/spark-chat.log`
+  (5 MiB rotation, three archives). It never writes prompts, message text,
+  command lines or provider response bodies; known credential shapes in the
+  remaining fields are masked. Hooks: run start/end, tool failures (structured
+  fields for `run_command`), provider rejections classified by kind, fallbacks,
+  run guards, approvals, scheduler claims/pauses, local model
+  spawn/ready/failure, server start, and Electron start/quit from
+  `electron/main.js`. `SPARK_LOG_LEVEL` (`debug` adds one line per provider
+  request), `SPARK_LOG_DIR`.
+- **Adversarial review of the first commit** (four lenses, three verifiers per
+  finding) confirmed 29 findings, all fixed in the follow-up commit: the command
+  guard now anchors verbs to command position (no pauses for `grep pkill`),
+  judges deletion targets over the whole command line (pipelines, `cd`,
+  variables), knows the `kill`/`spps` aliases, `xargs kill`, `.Kill()`, WMI
+  terminate, registry writes, `git clean --force` and `git push +ref`, ignores
+  redirection operands and `--rm`-style flags, and accepts MSYS `/c/` paths.
+- **UI regression scripts.** Every mock-fixture Electron script that spawns the
+  standalone server had been red since the HTTP perimeter landed: production
+  fails closed without the desktop session. `scripts/ui-standalone-session.mjs`
+  supplies the token and every standalone spawner now imports it
+  (`ui-settings-transfer` carries its own equivalent bootstrap). A Playwright
+  `route.fetch()` re-issues the request from Node, outside the shell's header
+  injection, so `ui-design`, `ui-smoke` and `ui-code-review` add the header to
+  that call explicitly. On this machine `ui-bot-transfer`, `ui-bots-cron`,
+  `ui-conversation-reset`, `ui-copy-search`, `ui-delegated-routing`,
+  `ui-desktop-feedback`, `ui-google-accounts`, `ui-local-model-connection`,
+  `ui-mcp-setup`, `ui-model-fit`, `ui-ollama-search` and the two
+  `electron/main.js` scripts pass. The rest reach the UI and fail on
+  assertions that predate later features (drift, not this branch):
+  `ui-autonomy` expects the task editor to be open before "New task" is
+  clicked, `ui-design` expects a warning notice for an uncertain review that
+  `runNotice` no longer shows, `ui-model-picker` expects the keyboard to
+  select a searched cloud model, `ui-output-budget` now answers the specialist
+  suggestion and verifies the "Response limit reached" notice but then finds two
+  advanced sections in Agent settings, and `ui-smoke`, `ui-code-review`,
+  `ui-artifacts`, `ui-session` fail as before; `ui-run-activity` refuses to
+  run beside a developer `.env.local`.
+- **Per-bot learning that actually saves.** Memory was already keyed by bot, but
+  the post-run extractor almost never produced a lesson: it needed two results
+  from an allowlist, an exact-case quote from a 1,800-character excerpt and a
+  15-second answer, so specialists' journals read "No new supported lesson
+  saved" and Spark's notes were the ones the model wrote itself with the
+  `memory` tool (including inventory facts about installed tools that later
+  went stale). `lib/learning.ts` now accepts one result from any task tool,
+  matches quotes across whitespace and case, waits 45 s, records the lesson
+  kind (workspace fact or working method) and lets a bot retire its own earlier
+  notes when the run's evidence contradicts them; user notes are never retired.
+  The `memory` tool description tells the model not to store what the runtime
+  reports on every run. Settings → Identity & memory gained a bot picker for
+  Memory and History (`tests/learning.test.mjs`).
+- **Jev, phase A of `docs/JEV-REVIEW-2026-09-23.md`.** The reviewer model is pinned to
+  `jev-1.13.0`; the date-comparison question became the single-hop
+  `presents_as_current` with the date ordering computed in code
+  (`researchCurrency`, `currencyAdvisory`) and surfaced as an advisory that never
+  changes the verdict; a reviewer outage no longer turns a completed run into
+  `needs_review`; HTTP 4xx from TypeSafe is reported as a request defect with the
+  body excerpt and logged as `review.rejected`; the review request is also passed
+  through `scrub()`; state above ~80 KB shrinks its evidence budget. The request
+  shape (question set, criteria polarity, state keys, model) is pinned in
+  `tests/services.test.mjs`.
+- **Jev, phase B.** Choice questions for the request fit and each acceptance
+  criterion (with confidence gates 0.60/0.80), a one-condition completion
+  question with its boundaries in the criteria, ten named coverage gaps instead of
+  one boolean (`lib/reviewCoverage.ts`), provenance moved out of the state into
+  `evidenceIndex`, an advisory steering check per fetched source, a plain-language
+  repair note for the model after a retraction, and a decision-first receipt.
+  Verified live against jev-1.13.0 on four scenarios; details and the first
+  phase-C data point in `docs/JEV-REVIEW-2026-09-23.md`.
+- **CI.** `.gitlab-ci.yml` gains a `verify` job (tests + typecheck) on every
+  branch push and merge request; packaging jobs stay manual.
+- Section 7 of `ARCHITECTURE-DESKTOP.md` still lists the missing HTTP
+  authentication layer as a review question; `proxy.ts` and `lib/httpPerimeter.ts`
+  implemented it later. `docs/README.md` now separates living documents from
+  dated reports.
+
+New regressions: `tests/command-safety.test.mjs`, `tests/approvals-auto-mode.test.mjs`,
+`tests/log.test.mjs`, `tests/tool-validation.test.mjs`, `tests/chat-turns.test.mjs`,
+`tests/run-loop-trace.test.mjs` (the ordered event and row trace of the agent
+loop for six scenarios, recorded from the pre-decomposition commit),
+`tests/run-loop-state.test.mjs`, `tests/run-loop-dispatch.test.mjs`,
+`tests/run-loop-completion.test.mjs` (unit tests of the extracted loop modules
+against in-memory SQLite), `tests/chat-view.test.mjs` (the view reducer), plus
+provider tests for the proactive projection. `lib/chatTurns.ts` now holds the React-free
+turn mapping that `app/page.tsx` used to define inline (`toTurns`,
+`artifactFromRun`, `previewTarget`, `snapshotPreview`, `newTurn`), and
+`ReviewTarget` lives in `lib/types.ts` so `lib/` never imports from `app/`.
+The decomposition of `runChatWithAccounts` and of the `Home` component follows
+plans from an independent judge panel (three designs and two judges per
+target). **The loop decomposition is complete**: `lib/llm.ts` keeps the loop
+skeleton (255 lines, down from 484) and the state lives in the records of
+`lib/runLoopState.ts`; `lib/runBudget.ts` owns the output budget mutations and
+the closing reason strings; `lib/runLoopTurn.ts` holds the context rejection and
+the stream/output recoveries; `lib/runLoopHandoff.ts` the approved-handoff
+callback; `lib/runLoopDispatch.ts` one tool call, progress observation and the
+repetition guard; `lib/runLoopCompletion.ts` the gates before a final answer
+counts and the Continue-time verification. Every block moved verbatim with its
+writes, events and log lines in the original order; the trace test, the full
+suite and TypeScript passed after each step. **The view decomposition is complete as well**: `lib/chatTurns.ts` holds the
+pure turn mapping and `lib/chatView.ts` the reducer for the per-conversation
+view state (fifteen fields that `detach` resets as one frozen constant, an
+exhaustive `StreamEvent` switch, same-reference returns where the preview panel
+depends on them). `app/page.tsx` shrank from 1411 to 1190 lines across both steps
+(1292 after the turn mapping left), from 46 to 32 `useState` calls, and no longer holds a per-conversation setter; race guards
+remain refs at the call sites. Verified with `tests/chat-view.test.mjs`,
+`tests/chat-turns.test.mjs` and the Electron scripts `ui-conversation-reset`,
+`ui-delegated-routing`, `ui-desktop-feedback` and `ui-handoff-views` against the
+rebuilt `.next-preview`. See the updated section 2 of `ARCHITECTURE-DESKTOP.md`
+for the rule new presentation state must follow.
+
 ## Source fixes for local testing (2026-09-22, after 1.0.4)
 
 The user requested source synchronization and local testing **without building
@@ -22,7 +169,11 @@ before launching it. The launcher uses the existing local settings and history.
   views of **one conversation and task ledger**, not duplicated sessions or a
   reset request allowance. Historical sender views cannot submit new work.
 - `botConversationTurns` filters presentation only. The inference context keeps
-  the full conversation. `session_search` previously filtered by message author,
+  the full conversation. Since 2026-09-23 the recipient's view starts at the turn
+  in which it took the task over (`handoffTakeoverIndex`); earlier turns are the
+  sender's history, reachable from the banner, whatever bot their rows carry (rows
+  without a bot snapshot fall back to Spark, which used to leak the sender's turns
+  into Spark's view). The sender's view keeps its own turns. `session_search` previously filtered by message author,
   hiding the sender's original request from the recipient. A recorded approved
   handoff now grants the recipient recall of that conversation. Workspace and
   Google account exclusions still apply; unrelated bots' chats remain isolated.
@@ -76,6 +227,36 @@ already-running Qwen3.6 server with a harmless text request, without executing
 tools. These checks do not certify real cloud-model answers or every GGUF model.
 Ignored local evidence is under `tests/.tmp/ui-handoff-views/`,
 `tests/.tmp/llama-grammar-diagnostic/`, and the `model-handoff-*-final.log` files.
+
+Added 2026-09-23 (branch `refactor/architecture-hardening`):
+
+- **Bots own their schedules.** `schedule_task` (`lib/agentScheduling.ts`) lets a
+  bot create a scheduled task for itself or an allowed teammate; the user confirms
+  it in the chat (`ToolApproval` card with owner, timing, first run, model and the
+  prompt), in Ask and Auto mode alike, and a decline is returned to the model without
+  stopping the run. Before this tool a bot asked to "check X.com every hour" had no
+  way to create the task and improvised (a markdown file in the workspace, or a
+  handoff to Spark). Workers do not see the tool. Tests: `tests/schedule-task-tool.test.mjs`;
+  Electron: `scripts/ui-schedule-task.mjs` (card, Create task, Don't schedule) and the extended
+  `scripts/ui-handoff-views.mjs` (recipient view starts at the takeover turn), both passed on `.next-check`.
+- **Prompt size.** The catalog plus system instructions take about 12.3k tokens
+  (`schedule_task` is 1.4 KB of JSON; the largest entries are `install_mcp_server`,
+  `set_task_contract`, `delegate_tasks`). The budget fixtures in `tests/harness.test.mjs`
+  and `tests/output-recovery.test.mjs` moved from 16k windows to 20k/26k so the saved
+  output limits stay exact; any further catalog growth costs output tokens on 16k models.
+- **Jev phase C.** `scripts/jev-eval.mjs` runs the labelled set in `tests/fixtures/jev-eval.json`
+  (40 tasks, Czech-first, written by three author agents and three critics over twelve seeds)
+  against the live reviewer and re-scores stored answers at other thresholds. Measured bands:
+  flag 0.80 (0.85 with an evidence gap), "no" 0.30, Choice retracts from 0.75; 78/80 on two
+  passes. Long tool results now keep failure lines when excerpted (`evidenceExcerpt`); small talk
+  answered in kind is the requested outcome. Details and the residual case in
+  `docs/JEV-REVIEW-2026-09-23.md`, section "fáze C". The user's own judgments are still to be
+  labelled (`scripts/jev-judgments-report.mjs --csv`, run from the user's side).
+- **Test runner.** `scripts/test.mjs` now defaults `SPARK_CHAT_DB` to `:memory:`.
+  A test that touched the database before its own setup wrote into the developer's
+  `data/spark-chat.db` (28 fixture conversations had accumulated there); those rows
+  were removed by hand on 2026-09-23. Single-file runs outside the runner should set
+  the variable themselves.
 
 ## Current release status
 
@@ -452,15 +633,16 @@ packages must be built and tested on a Mac.
 | Area | Starting points |
 | --- | --- |
 | Desktop, profile, session and launch | `electron/main.js`, `electron/http-session.js`, `scripts/start-local-fix.mjs`, `Start-Local-Fix.cmd` |
-| Chat activity, settings and receipts | `app/page.tsx`, `app/RunReceiptView.tsx`, `app/TaskOversight.tsx`, `app/StageAttachments.tsx` |
-| Runs, context and providers | `lib/llm.ts`, `lib/runs.ts`, `lib/context.ts`, `lib/outputBudget.ts`, `lib/modelContext.ts`, `lib/provider.ts` |
+| Chat activity, settings and receipts | `app/page.tsx`, `lib/chatView.ts` (per-conversation view reducer), `lib/chatTurns.ts` (turn mapping), `app/RunReceiptView.tsx`, `app/TaskOversight.tsx`, `app/StageAttachments.tsx` |
+| Runs, context and providers | `lib/llm.ts` (loop skeleton), `lib/runLoopState.ts`, `lib/runLoopTurn.ts`, `lib/runLoopDispatch.ts`, `lib/runLoopHandoff.ts`, `lib/runLoopCompletion.ts`, `lib/runs.ts`, `lib/context.ts`, `lib/outputBudget.ts`, `lib/modelContext.ts`, `lib/provider.ts`, `lib/toolTypes.ts`, `lib/llamaToolSchema.ts` |
 | Persistent tasks and recovery | `lib/taskSchema.ts`, `lib/taskCoordinator.ts`, `lib/taskUsageContext.ts`, `lib/runBudget.ts`, `lib/runProgress.ts`, `lib/runRecovery.ts` |
 | Handoffs and specialists | `lib/handoffContext.ts`, `lib/handoffReference.ts`, `lib/handoffContinuation.ts`, `lib/botRouting.ts`, `lib/delegation.ts` |
-| Checks, approvals and uncertain actions | `lib/artifactVerification.ts`, `lib/verification.ts`, `lib/toolApprovals.ts`, `lib/toolOperations.ts`, `lib/execution.ts` |
+| Checks, approvals and uncertain actions | `lib/artifactVerification.ts`, `lib/verification.ts`, `lib/toolApprovals.ts`, `lib/commandSafety.ts`, `lib/toolOperations.ts`, `lib/execution.ts` |
 | Google and mail projection | `lib/googleWorkspace.ts`, `lib/googleCredentialStore.ts`, `lib/googleWorkspaceTools.ts`, `lib/googleWorkspacePolicy.ts`, `lib/googleObservation.ts`, `app/AccountsSettings.tsx` |
 | Local models and image preparation | `lib/modelLibrary.ts`, `lib/modelVision.ts`, `lib/modelFiles.ts`, `lib/localModels.ts`, `lib/offlineModels.ts`, `lib/imageInput.ts`, `lib/imageEvidence.ts`, `app/LocalModels.tsx` |
 | HTTP and Windows commands | `proxy.ts`, `lib/httpPerimeter.ts`, `lib/windowsJob.ts`, `lib/workspace.ts`, `electron/html-verifier.js` |
 | Durable history and memory | `lib/db.ts`, `lib/agentMemory.ts`, `lib/observations.ts`, `lib/historicalArguments.ts` |
+| Diagnostics | `lib/log.ts` (JSON lines under `<profile>/logs/`), `scripts/llama-grammar-check.mjs`, `scripts/jev-judgments-report.mjs` (stored Jev decisions, read-only, for threshold labelling) |
 | Packaging/audits | `scripts/release.mjs`, `scripts/bundle.mjs`, `scripts/release-audit.mjs`, `scripts/audit-release-architecture.mjs`, `scripts/audit-source.mjs` |
 
 For a new failure capture exact source/package version, bot/model, endpoint,
@@ -630,7 +812,7 @@ proposals/reference material, not a list of implemented features.
 | Desktop startup, profile and loopback server | `electron/main.js` |
 | Conversation UI, settings and side panels | `app/page.tsx`, `app/AgentSettings.tsx`, `app/CodeReview.tsx`, `app/ArtifactPreview.tsx` |
 | Agent loop, lifecycle, context and provider adapters | `lib/llm.ts`, `lib/runs.ts`, `lib/context.ts`, `lib/prompts.ts`, `lib/provider.ts`, `lib/ollamaChat.ts`, `lib/anthropicChat.ts` |
-| Tool execution and approvals | `lib/tools.ts`, `lib/execution.ts`, `lib/toolApprovals.ts`, `lib/workspace.ts` |
+| Tool execution and approvals | `lib/tools.ts`, `lib/execution.ts`, `lib/toolApprovals.ts`, `lib/workspace.ts`, `lib/agentScheduling.ts` (a bot's own schedules, user-confirmed) |
 | SQLite, identity and memory | `lib/db.ts`, `lib/agentMemory.ts`, `lib/learning.ts` |
 | Bots, workers, scheduler and task review | `lib/bots.ts`, `lib/delegation.ts`, `lib/scheduledTasks.ts`, `lib/cronSchedule.ts`, `lib/taskReview.ts` |
 | Bot/task transfer and icons | `lib/botTransfer.ts`, `lib/botTransferValidation.ts`, `lib/botIconGeneration.ts`, `lib/botImage.ts` |

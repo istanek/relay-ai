@@ -1,0 +1,43 @@
+import type { Emit, RunStats, RunStatus } from "./types";
+import type { BotHandoff, BotProfile } from "./botTypes";
+import type { Endpoint, LlmConfig } from "./provider";
+import type { RunProgress } from "./runProgress";
+
+/**
+ * The state of one agent run, split into small records that the loop in
+ * lib/llm.ts and the modules it delegates to share by reference. Each record
+ * has one owner: nothing here is copied, and a handoff or a recovery mutates
+ * the same object every closure reads. Types only, plus two pure helpers.
+ */
+
+/** Immutable per-run values, built once in runChatWithAccounts. */
+export type RunContext = { conversationId: string; runId?: string; root: string; signal?: AbortSignal; remainingMs?: () => number; emit: Emit; settings: LlmConfig; roster: BotProfile[]; maxRounds: number; summaryReserveMs: number; summaryTimeReached: () => boolean; progress: RunProgress };
+/** Counters the receipt is built from, updated after every provider request and tool call. */
+export type RunLedger = { promptTokens: number; completionTokens: number; generatedChars: number; rounds: number; toolCount: number; contextTokens: number; contextWindow: number; servedModel: string; modelsUsed: Set<string> };
+/** Who answers right now. An approved handoff reassigns every field. */
+export type Speaker = { bot: BotProfile; endpoint: Endpoint; model: string; handoffs: number };
+/** The stale-acknowledgement guard after an approved handoff; at most one repair per run. */
+export type HandoffGuard = { approved?: BotHandoff; pendingReply: boolean; repair: boolean; repairs: number };
+/** Once-only automatic recoveries. */
+export type RecoveryCounters = { semanticRepairs: number; outputRecoveries: number; streamRecoveries: number };
+/** The output ceiling the closing turn, a reported context and a handoff may lower; lib/runBudget.ts owns its mutations. */
+export type OutputBudget = { outputCeiling: number; recoveringOutput: boolean };
+/** Exact-argument repetition of whole tool batches. */
+export type RepeatGuard = { previousActions: string; repeated: number };
+/** What the user has seen so far, so a retracted candidate can restore it. */
+export type ProseState = { hadProse: boolean; visibleProse: string };
+/** How the run ends: the reason, the status a closing turn adopts, and the final status. */
+/** repairNote: set when a review concern retracts an answer; the next round carries it as one system line, then it expires. */
+export type LoopVerdict = { finalReason: string; closingStatus: RunStatus; status: RunStatus; stagnating: boolean; repairNote?: string };
+
+export function runStats(ledger: RunLedger, started: number, endpointLabel: string): RunStats {
+  const ms = Math.max(1, Date.now() - started);
+  const estimated = ledger.completionTokens === 0 && ledger.generatedChars > 0;
+  const tokens = estimated ? Math.ceil(ledger.generatedChars / 4) : ledger.completionTokens;
+  return { ms, promptTokens: ledger.promptTokens, completionTokens: tokens, tokensPerSecond: Number((tokens / (ms / 1000)).toFixed(1)), estimated,
+    model: ledger.modelsUsed.size > 1 ? [...ledger.modelsUsed].join(" → ") : ledger.servedModel, endpoint: endpointLabel,
+    rounds: ledger.rounds, toolCalls: ledger.toolCount, contextTokens: ledger.contextTokens, contextLimit: ledger.contextWindow };
+}
+
+/** Repeated inspections need measured ranges/content rather than exact argument equality; only repeated actions trip the identical-call guard. */
+export const INSPECTION_TOOLS: ReadonlySet<string> = new Set(["read_file", "search_files", "list_files", "view_image", "obs_recall", "history_recall", "session_search", "web_search", "fetch_page", "gmail_search", "gmail_read_thread", "gmail_read_messages", "drive_search", "drive_read_document", "calendar_list_calendars", "calendar_list_events"]);

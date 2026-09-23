@@ -97,6 +97,14 @@
 @media (max-width: 600px) { .sp-settings-body .sp-agent-field { grid-template-columns: 1fr; gap: 5px; } .sp-connection-heading { align-items: flex-start; } }
 .sp-modal-card { max-height: calc(100vh - 48px); overflow-y: auto; }
 .sp-jev-review { padding: 10px 0; }
+.sp-jev-criteria { list-style: none; margin: 8px 0; padding: 0; }
+.sp-jev-criteria li { display: flex; gap: 8px; align-items: baseline; }
+.sp-jev-criteria li > span:first-child { width: 1em; text-align: center; }
+.sp-jev-criteria li[data-tone="ok"] > span:first-child { color: #2f7a4a; }
+.sp-jev-criteria li[data-tone="flag"] > span:first-child, .sp-jev-criteria li[data-tone="flag"] strong { color: #a9421f; }
+.sp-jev-criteria li[data-tone="unclear"] > span:first-child { color: #8a6d1f; }
+.sp-jev-criteria li[data-tone="info"] > span:first-child { color: #52717a; }
+.sp-jev-criteria small { color: #52717a; margin-left: 4px; }
 
 /* The prism wash from the design. Purely decorative, behind everything. */
 .sp-shell::before {

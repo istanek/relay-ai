@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
@@ -31,13 +32,14 @@ async function start() {
   } while (usedPorts.has(port));
   usedPorts.add(port); url = `http://127.0.0.1:${port}`;
   let log = "", ready = false;
+  Object.assign(env, standaloneSession(url).env);
   server = spawn(process.execPath, [join(root, process.env.SPARK_BUILD_DIR || ".next", "standalone/server.js")], {
     cwd: root, env: { ...env, PORT: String(port) }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"]
   });
   server.stdout.on("data", chunk => log += chunk); server.stderr.on("data", chunk => log += chunk);
   for (let attempt = 0; attempt < 100; attempt++) {
     if (server.exitCode !== null) throw new Error(log);
-    try { if ((await fetch(url)).ok) { ready = true; break; } } catch { /* startup */ }
+    try { if ((await sessionFetch(env, url)).ok) { ready = true; break; } } catch { /* startup */ }
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   assert.ok(ready, "The isolated server must start.");
@@ -59,7 +61,7 @@ async function pick(model) {
   const saved = page.waitForResponse(response => response.url().endsWith("/api/model-choice") && response.request().method() === "POST");
   await picker.getByRole("option", { name: model, exact: true }).click();
   assert.equal((await saved).status(), 200);
-  assert.deepEqual((await (await fetch(`${url}/api/models`)).json()).savedChoice, { endpoint: "test", model });
+  assert.deepEqual((await (await sessionFetch(env, `${url}/api/models`)).json()).savedChoice, { endpoint: "test", model });
 }
 async function open(id) {
   await page.locator(`[data-conversation-id="${id}"] > .sp-rail-item`).click();
@@ -71,7 +73,7 @@ async function assertDraft(text, attachment = false) {
 }
 try {
   await start();
-  const create = async title => (await (await fetch(`${url}/api/conversations`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title }) })).json()).conversation;
+  const create = async title => (await (await sessionFetch(env, `${url}/api/conversations`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title }) })).json()).conversation;
   const first = await create("First draft"), second = await create("Second draft");
   await page.reload();
   await pick("remember-me");

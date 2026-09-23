@@ -53,17 +53,18 @@ test("saved 16k output uses 16k in a 32k context and carries small-write guidanc
   assert.equal(harnessSettings().maxOutputTokens, 16384);
 });
 
+// The catalog and instructions take about 12.3k tokens and each image reserves 4k, so one image still leaves the saved 16k output in a 36k window.
 for (const imageCount of [1, 2, 4]) test(`${imageCount} image attachment(s) reserve their actual input without changing the saved 16k output limit`, async () => {
   const { root, provider } = await setup((body, response) => {
     const images = body.messages.flatMap(message => Array.isArray(message.content) ? message.content.filter(part => part.type === "image_url") : []);
     assert.equal(images.length, imageCount, "All requested visual evidence reaches the model");
-    assert.ok(inputTokens(body) + body.max_tokens + 1024 <= 32768, "Actual input, output and safety margin fit");
+    assert.ok(inputTokens(body) + body.max_tokens + 1024 <= 36864, "Actual input, output and safety margin fit");
     assert.equal(imageCount === 1 ? body.max_tokens === 16384 : body.max_tokens < 16384, true);
     assert.ok(body.max_tokens >= 128);
     assert.match(systemText(body), new RegExp(`Response budget: ${body.max_tokens.toLocaleString("en-US")} tokens`));
     reply(response, { content: "The supplied images are visible." });
   });
-  saveHarnessSettings({ ...harnessSettings(), maxOutputTokens: 16384, contextTokens: 32768 });
+  saveHarnessSettings({ ...harnessSettings(), maxOutputTokens: 16384, contextTokens: 36864 });
   const conversation = createConversation("Visual input budget");
   const message = addMessage(conversation.id, "user", "Compare the supplied images.");
   attachImages(message.id, imageCount);
@@ -178,19 +179,20 @@ test("Continue disables local thinking after a truncated write but an unrelated 
   assert.equal(harnessSettings().maxOutputTokens, 4096);
 });
 
+// In a 26k window the half-window rule (13,312) binds, well above the 12.3k the catalog and instructions take, so the budget is exact.
 test("a provider-reported smaller context recomputes the effective budget and matching prompt without changing settings", async () => {
   const { root, provider } = await setup((body, response, count) => {
-    if (count === 1) { response.writeHead(400); return response.end("maximum context length is 16384 tokens"); }
-    assert.equal(body.max_tokens, 4096);
-    assert.match(systemText(body), /Response budget: 4,096 tokens/);
+    if (count === 1) { response.writeHead(400); return response.end("maximum context length is 26624 tokens"); }
+    assert.equal(body.max_tokens, 13312);
+    assert.match(systemText(body), /Response budget: 13,312 tokens/);
     assert.doesNotMatch(systemText(body), /Response budget: 16,384 tokens/);
-    assert.ok(inputTokens(body) + body.max_tokens + 1024 <= 16384);
+    assert.ok(inputTokens(body) + body.max_tokens + 1024 <= 26624);
     reply(response, { content: "Fits the server's actual context window." });
   });
   saveHarnessSettings({ ...harnessSettings(), maxOutputTokens: 16384, contextTokens: 32768 });
   const outcome = await runChat(fixtureConversation().id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
   assert.equal(outcome.status, "completed");
-  assert.deepEqual(provider.requests.map(body => body.max_tokens), [16384, 4096]);
+  assert.deepEqual(provider.requests.map(body => body.max_tokens), [16384, 13312]);
   assert.equal(harnessSettings().maxOutputTokens, 16384);
 });
 
@@ -205,7 +207,7 @@ test("handoff recomputes the target output budget and preserves an active recove
     reply(response, { content: "The target model can continue with complete small edits." });
   });
   cleanup.push(() => teammate.close());
-  Object.assign(process.env, { LLM_ENDPOINTS: "test,teammate", LLM_TEST_CONTEXT_TOKENS: "16384", LLM_TEAMMATE_URL: teammate.url, LLM_TEAMMATE_TYPE: "openai" });
+  Object.assign(process.env, { LLM_ENDPOINTS: "test,teammate", LLM_TEST_CONTEXT_TOKENS: "26624", LLM_TEAMMATE_URL: teammate.url, LLM_TEAMMATE_TYPE: "openai" });
   saveHarnessSettings({ ...harnessSettings(), maxOutputTokens: 16384, contextTokens: 32768 });
   saveBot({ ...getBot(), teammates: ["coder"], handoffs: true });
   saveBot({ ...getBot("coder"), endpoint: "teammate", model: "coder-model" });
@@ -220,7 +222,7 @@ test("handoff recomputes the target output budget and preserves an active recove
   decideApproval(approval.id, entry.run.id, true);
   const outcome = await work;
   assert.equal(outcome.status, "completed");
-  assert.deepEqual(provider.requests.map(body => body.max_tokens), [4096, 4096]);
+  assert.deepEqual(provider.requests.map(body => body.max_tokens), [13312, 13312], "The source's 26k window binds at half; the teammate's 32k restores 16k.");
   assert.equal(teammate.requests.length, 1);
   assert.equal(harnessSettings().maxOutputTokens, 16384);
 });

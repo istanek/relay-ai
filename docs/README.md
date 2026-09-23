@@ -1,0 +1,60 @@
+# Documentation map
+
+Two kinds of documents live here. **Living documents** describe how the
+application works now and are updated when the code changes. **Dated reports**
+record what was built, tested or fixed on a given day; they are evidence and
+history, not a description of current behavior, and they are not edited later.
+When a living document and a dated report disagree, the newer commit wins and
+the living document should be corrected.
+
+## Start here
+
+- [TECHNICAL-HANDOFF.md](TECHNICAL-HANDOFF.md): setup, code map, engineering
+  rules, current release status and open work. Read first on a new machine.
+- [TESTING.md](TESTING.md): tester guide for the installed desktop app.
+- [RELEASING.md](RELEASING.md): building and publishing installers.
+
+## Living documents
+
+| Document | Covers |
+| --- | --- |
+| [ARCHITECTURE-REVIEW.md](ARCHITECTURE-REVIEW.md) | Overall architecture and vocabulary (Czech), with three appendices: [harness](ARCHITECTURE-HARNESS.md), [data and integrations](ARCHITECTURE-DATA.md), [desktop, UI and local inference](ARCHITECTURE-DESKTOP.md). The appendices are snapshots of 2026-09-21; status notes at their top list what changed since. |
+| [ARCHITECTURE-REVIEW-DECISIONS.md](ARCHITECTURE-REVIEW-DECISIONS.md) | Which review recommendations were accepted, deferred or rejected. |
+| [AUTONOMY.md](AUTONOMY.md) | Bots, handoffs, delegated workers, schedules, approval modes and their limits. |
+| [HTTP-PERIMETER.md](HTTP-PERIMETER.md) | Loopback session, per-route policy and browser origin rules. |
+| [COMMAND-LIFETIME.md](COMMAND-LIFETIME.md) | Windows Job Objects, termination proof and uncertain operations. |
+| [MODEL-COMPATIBILITY.md](MODEL-COMPATIBILITY.md) | Hardware fit checks, GGUF/runtime pairing, image projectors. |
+| [GOOGLE-WORKSPACE.md](GOOGLE-WORKSPACE.md) | Google account setup, grants and read tools. |
+| [RESEARCH-NOTES.md](RESEARCH-NOTES.md) | Provenance of adapted research mechanisms versus paper claims. |
+| [HARNESS-REVIEW.md](HARNESS-REVIEW.md) | Implementation review of the agent loop and remaining differences to the reference design. |
+| [JEV-REVIEW-2026-09-23.md](JEV-REVIEW-2026-09-23.md) | How the optional Jev (TypeSafe) reviewer is used versus its documentation, twelve prioritized findings and a plan (Czech). |
+
+## Proposals and reference material
+
+- [SPARK-ORCHESTRATOR-PROPOSAL.md](SPARK-ORCHESTRATOR-PROPOSAL.md): future
+  coordinator design; [ORCHESTRATOR-IMPLEMENTATION-2026-09-22.md](ORCHESTRATOR-IMPLEMENTATION-2026-09-22.md)
+  states which parts exist.
+- [GOOGLE-WORKSPACE-PROPOSAL.md](GOOGLE-WORKSPACE-PROPOSAL.md): the broader
+  Google design beyond the first implementation.
+- [REVIEW-BRIEF.md](REVIEW-BRIEF.md): questions for independent review.
+- [OPENBOT-NOTES.md](OPENBOT-NOTES.md): external notes, not implemented features.
+
+## Dated reports
+
+Release notes: [1.0.0](RELEASE-1.0.0.md), [1.0.1](RELEASE-1.0.1.md),
+[1.0.2](RELEASE-1.0.2.md), [1.0.3](RELEASE-1.0.3.md),
+[1.0.4-rc.1](RELEASE-1.0.4-rc.1.md), [1.0.4](RELEASE-1.0.4.md),
+[1.0.5](RELEASE-1.0.5.md).
+
+Validation and incident records, newest first:
+
+- [ARM64-INSTALLER-FIX-2026-09-22.md](ARM64-INSTALLER-FIX-2026-09-22.md)
+- [MIA-CONTEXT-FIX-2026-09-22.md](MIA-CONTEXT-FIX-2026-09-22.md)
+- [MAIL-AND-ACTIVITY-FIX-2026-09-22.md](MAIL-AND-ACTIVITY-FIX-2026-09-22.md)
+- [LOCAL-LAUNCHER-FIX-2026-09-22.md](LOCAL-LAUNCHER-FIX-2026-09-22.md)
+- [LIVE-VALIDATION-2026-09-22.md](LIVE-VALIDATION-2026-09-22.md)
+- [DESKTOP-VALIDATION-1.0.4-rc.1.md](DESKTOP-VALIDATION-1.0.4-rc.1.md)
+- [LIVE-VALIDATION-2026-09-21.md](LIVE-VALIDATION-2026-09-21.md)
+
+Raw proof files referenced by these reports live under the ignored `tests/.tmp`
+directory on the machine that produced them; they are not part of the repository.
