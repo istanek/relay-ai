@@ -10,6 +10,8 @@ import type { Emit, RunStats, RunStatus } from "./types";
 import { OutputLimitError, effectiveOutputTokens, outputBudgetInstruction, outputLimitReason, reduceOutputReasoning } from "./outputBudget";
 import { codeProgressReporter, endCodeProgress } from "./codeProgress";
 import { isWorker } from "./workerPolicy";
+import type { ScheduledRunInfo } from "./taskTypes";
+import { scheduledRunInstruction } from "./prompts";
 import { conversationTitle } from "./chatTitles";
 import { bots, getBot, personaInstruction } from "./bots";
 import { botIdentity, type BotProfile } from "./botTypes";
@@ -43,7 +45,7 @@ export async function summariseTitle(question: string, answer: string, options: 
 
 export type RunOutcome = { status: RunStatus; reason: string; stats: RunStats };
 
-type ChatOptions = { endpoint?: string; model?: string; signal?: AbortSignal; workspace?: string; runId?: string; resume?: boolean; maxRounds?: number; bot?: BotProfile; remainingMs?: () => number };
+type ChatOptions = { endpoint?: string; model?: string; signal?: AbortSignal; workspace?: string; runId?: string; resume?: boolean; maxRounds?: number; bot?: BotProfile; remainingMs?: () => number; scheduled?: ScheduledRunInfo };
 export async function runChat(conversationId: string, emit: Emit, options: ChatOptions = {}): Promise<RunOutcome> {
   const work = () => withResearchBudget(() => withGoogleRun(conversationId, options.bot?.id ?? getBot().id, () => runChatWithAccounts(conversationId, emit, options)));
   return options.runId ? withTaskUsageContext(options.runId, work, true) : work();
@@ -73,7 +75,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   let recovery = options.resume ? recoveryInstruction(conversationId, options.runId) : "";
   const budgetedConfig = (): TurnConfig => ({ ...cfg,
     agentIdentity: `${cfg.agentIdentity ?? ""}\n\n${outputBudgetInstruction(cfg.maxTokens)}\n\n${researchBudgetInstruction()}${taskRecoveryInstruction(options.runId)}`,
-    runtimeInstruction: recovery + handoffReferenceInstruction(conversationId, options.runId, root) + progress.instruction() });
+    runtimeInstruction: recovery + handoffReferenceInstruction(conversationId, options.runId, root) + progress.instruction() + (options.scheduled ? scheduledRunInstruction(options.scheduled) : "") });
   const roster = bots();
   // The state records are shared by reference with the runLoop* modules; a
   // handoff or a recovery mutates the object every closure reads.

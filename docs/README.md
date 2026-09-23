@@ -44,7 +44,7 @@ the living document should be corrected.
 Release notes: [1.0.0](RELEASE-1.0.0.md), [1.0.1](RELEASE-1.0.1.md),
 [1.0.2](RELEASE-1.0.2.md), [1.0.3](RELEASE-1.0.3.md),
 [1.0.4-rc.1](RELEASE-1.0.4-rc.1.md), [1.0.4](RELEASE-1.0.4.md),
-[1.0.5](RELEASE-1.0.5.md).
+[1.0.5](RELEASE-1.0.5.md), [1.0.6](RELEASE-1.0.6.md).
 
 Validation and incident records, newest first:
 

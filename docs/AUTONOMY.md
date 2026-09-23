@@ -280,6 +280,16 @@ it has none. The task appears in that bot's Tasks panel like one created by hand
 with the same limits (100 tasks, 5 to 525600 minutes). Every bot owns its own
 schedules; nothing routes them to Spark. Delegated workers cannot schedule.
 
+Since 1.0.6 a scheduled run knows it is unattended: a system line names the task,
+its repeat, when this run started and when the previous run started, and tells the
+model that nobody will answer questions or approve actions, to decide and state
+assumptions itself, and to cover the period since the previous run unless the task
+says otherwise. A recurring schedule pauses only after three runs in a row that
+did not deliver an answer (a `needs_review` verdict from Jev is a delivered answer
+with a flag, not a failure); the task card shows how many failures remain before
+the pause. One-time tasks still pause on their first failure. Recurring runs skip
+the automatic lesson extraction, so hourly digests do not fill a bot's memory.
+
 The agent discovers `delegate_tasks` in its normal tool catalog. Give it a task
 that benefits from independent research/reviews; it provides self-contained
 worker instructions and receives a structured list of outcomes. Workers use the
@@ -328,4 +338,6 @@ level of delegation and cannot modify files. Separate interactive chats can stil
 use the workspace concurrently; this is not an exclusive workspace lock. There
 is no monetary cost cap or aggregate parent-plus-worker token budget; each worker's
 model usage is additional and separately recorded. Failed/stopped/interrupted,
-budget-exhausted and needs-review occurrences pause recurring schedules.
+budget-exhausted occurrences count as failures; since 1.0.6 a recurring schedule
+pauses after three failures in a row and a needs-review verdict counts as a
+delivered answer (see "Autonomous tasks" above).

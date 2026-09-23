@@ -235,6 +235,8 @@ export function db(): DatabaseSync {
   addColumn(handle, "scheduled_tasks", "run_requested", "INTEGER NOT NULL DEFAULT 0");
   addColumn(handle, "scheduled_tasks", "cron", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "scheduled_tasks", "timezone", "TEXT NOT NULL DEFAULT 'UTC'");
+  // Recurring schedules pause after three failed runs in a row, not after the first (1.0.6).
+  addColumn(handle, "scheduled_tasks", "consecutive_failures", "INTEGER NOT NULL DEFAULT 0");
   addColumn(handle, "scheduled_tasks", "bot_id", "TEXT NOT NULL DEFAULT 'spark'");
   addColumn(handle, "conversations", "bot_id", "TEXT NOT NULL DEFAULT 'spark'");
   addColumn(handle, "messages", "bot_snapshot", "TEXT NOT NULL DEFAULT ''");

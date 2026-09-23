@@ -4,7 +4,7 @@ import { executeRun } from "./execution";
 import { resolveEndpoint } from "./provider";
 import { ensureWorkspace, workspaceRoot } from "./workspace";
 import { localModelChanging } from "./localModels";
-import type { ScheduledTask } from "./taskTypes";
+import type { ScheduledRunInfo, ScheduledTask } from "./taskTypes";
 import { getBot } from "./bots";
 import { nextCron } from "./cronSchedule";
 import { pinGoogleTaskAccounts, bindGoogleTaskConversation } from "./googleWorkspacePolicy";
@@ -74,7 +74,7 @@ export function changeTask(id: string, action: "pause" | "resume" | "run" | "sto
     else if (action === "resume" || action === "run") {
       if (task.active_run) throw new Error("This task already has an active run.");
       if (action === "run") db().prepare("UPDATE scheduled_tasks SET run_requested=?,last_error='' WHERE id=?").run(Date.now(), id);
-      else db().prepare("UPDATE scheduled_tasks SET enabled=1, next_run=?, last_error='' WHERE id=?")
+      else db().prepare("UPDATE scheduled_tasks SET enabled=1, next_run=?, last_error='', consecutive_failures=0 WHERE id=?")
         .run(task.cron ? nextCron(task.cron, task.timezone, Date.now()) : Math.max(Date.now(), task.next_run), id);
     } else throw new Error("Unknown task action.");
     db().exec("COMMIT");
@@ -95,6 +95,8 @@ function claimTask(id: string, now: number) {
     if (localModelChanging(endpoint.baseUrl)) { db().exec("COMMIT"); return null; }
     const conversation = createConversation(`Task: ${task.name}`, getBot(task.bot_id).id);
     bindGoogleTaskConversation(task.id, conversation.id);
+    // The run is told when the previous occurrence started, so it can cover the period since then.
+    const previous = db().prepare("SELECT r.started FROM scheduled_task_runs t JOIN runs r ON r.id=t.run_id WHERE t.task_id=? ORDER BY r.started DESC LIMIT 1").get(task.id) as { started: number } | undefined;
     entry = beginRun(conversation.id, ensureWorkspace(task.workspace), task.endpoint, task.model);
     addMessage(conversation.id, "user", task.prompt, { runId: entry.run.id });
     const recurring = Boolean(task.cron || task.interval_minutes);
@@ -104,7 +106,8 @@ function claimTask(id: string, now: number) {
       .run(entry.run.id, entry.run.id, next, recurring ? task.enabled : 0, task.id);
     db().exec("COMMIT");
     log("info", "task.claimed", { taskId: task.id, runId: entry.run.id, conversationId: conversation.id, botId: task.bot_id, endpoint: task.endpoint, model: task.model });
-    return entry;
+    const info: ScheduledRunInfo = { name: task.name, recurring, intervalMinutes: task.interval_minutes, cron: task.cron, timezone: task.timezone, startedAt: entry.run.started, previousRunAt: previous?.started ?? null };
+    return { entry, info };
   } catch (error) {
     db().exec("ROLLBACK"); entry?.dispose();
     db().prepare("UPDATE scheduled_tasks SET enabled=0,run_requested=0,last_error=? WHERE id=?").run(String(error), id);
@@ -113,15 +116,30 @@ function claimTask(id: string, now: number) {
   }
 }
 
+/** Failed runs in a row before a recurring schedule pauses itself. */
+export const SCHEDULE_FAILURE_LIMIT = 3;
+/**
+ * A finished run either delivered an answer (completed, or needs_review: the
+ * answer reached the user with a reviewer's flag) or it did not. A one-time task
+ * pauses on its first failure; a recurring one after three in a row, so one
+ * sleeping laptop or one inconclusive review does not silence an hourly digest.
+ */
 function reconcileTasks() {
   for (const task of scheduledTasks()) {
     if (!task.active_run) continue;
     const run = getRun(task.active_run);
     if (run?.status === "running") continue;
-    const completed = run?.status === "completed";
-    if (!completed) log("warn", "task.paused", { taskId: task.id, runId: task.active_run, status: run?.status ?? "missing", error: (run?.error || "").slice(0, 300) });
-    db().prepare("UPDATE scheduled_tasks SET active_run=NULL,enabled=CASE WHEN ? THEN enabled ELSE 0 END,last_error=? WHERE id=? AND active_run=?")
-      .run(completed ? 1 : 0, completed ? "" : (run?.error || `Last run ${run?.status ?? "missing"}. Review it before resuming.`), task.id, task.active_run);
+    const delivered = run?.status === "completed" || run?.status === "needs_review";
+    const recurring = Boolean(task.cron || task.interval_minutes);
+    const failures = delivered ? 0 : task.consecutive_failures + 1;
+    const pause = !delivered && (!recurring || failures >= SCHEDULE_FAILURE_LIMIT);
+    const status = run?.status ?? "missing", reason = (run?.error || "").slice(0, 300).replace(/\.\s*$/, "");
+    if (!delivered) log(pause ? "warn" : "info", pause ? "task.paused" : "task.run_failed_once", { taskId: task.id, runId: task.active_run, status, failures, error: reason });
+    const message = delivered ? "" : pause
+      ? (run?.error || `Last run ${status}. Review it before resuming.`)
+      : `Last run ${status}${reason ? `: ${reason}` : ""}. ${SCHEDULE_FAILURE_LIMIT - failures} more failure${SCHEDULE_FAILURE_LIMIT - failures === 1 ? "" : "s"} in a row will pause this schedule.`;
+    db().prepare("UPDATE scheduled_tasks SET active_run=NULL,consecutive_failures=?,enabled=CASE WHEN ? THEN 0 ELSE enabled END,last_error=? WHERE id=? AND active_run=?")
+      .run(failures, pause ? 1 : 0, message, task.id, task.active_run);
   }
 }
 const shared = globalThis as typeof globalThis & {
@@ -134,10 +152,11 @@ export function tickTasks(now = Date.now()) {
   reconcileTasks();
   const due = (task: ScheduledTask) => Math.min(task.run_requested || Infinity, task.enabled ? task.next_run : Infinity);
   for (const task of scheduledTasks().sort((a, b) => due(a) - due(b) || a.created - b.created)) {
-    const entry = claimTask(task.id, now);
-    if (!entry) continue;
+    const claimed = claimTask(task.id, now);
+    if (!claimed) continue;
+    const { entry, info } = claimed;
     const jobs = shared.sparkTaskJobs ??= new Set();
-    const work = executeRun(entry).catch(error => {
+    const work = executeRun(entry, undefined, { scheduled: info }).catch(error => {
       log("error", "task.run_failed", { taskId: task.id, runId: entry.run.id, ...describeError(error) });
       db().prepare("UPDATE scheduled_tasks SET enabled=0,last_error=? WHERE id=?").run(String(error), task.id);
     }).finally(() => { jobs.delete(work); reconcileTasks(); });

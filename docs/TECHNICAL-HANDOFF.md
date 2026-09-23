@@ -260,6 +260,17 @@ Added 2026-09-23 (branch `refactor/architecture-hardening`):
 
 ## Current release status
 
+**1.0.6 (2026-09-23, evening) adds per-bot toolsets, a Diagnostics tab and the
+schedule failure policy.** `BotProfile.tools` is an allow-list edited by group
+(`TOOL_GROUPS` in `lib/toolMetadata.ts`); `availableTools(bot)` filters the catalog,
+`executeTool` enforces it, and `requiredInputReserve`/`prepareMessages` take the bot so the
+budget matches the request. `lib/diagnostics.ts` + `/api/diagnostics` + `DiagnosticsSettings`
+give a scrubbed, copyable report (version inlined via `next.config.ts` env). Recurring
+schedules pause after `SCHEDULE_FAILURE_LIMIT` (3) undelivered runs, `needs_review` counts as
+delivered, `consecutive_failures` is a new column; scheduled runs get
+`scheduledRunInstruction()` and skip `learnFromRun`. Tests: `bot-tools`, `diagnostics`,
+`scheduled-unattended`; the older scheduler tests were updated to the new policy.
+
 **1.0.5 is published (2026-09-23).** Tag `v1.0.5` identifies source commit
 `d9c4ffc` on `main`, merged from `refactor/architecture-hardening` (25 commits: the
 loop decomposition, Jev phases A to C, bot scheduling, the handoff view, the bundled
