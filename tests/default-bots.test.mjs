@@ -11,6 +11,7 @@ import file from "../lib/defaultBots.ts";
 
 test("the bundled team is a valid, credential-free default: unique ids, the coordinator, resolvable teammates, empty connections and valid avatars", () => {
   assert.ok(Array.isArray(file) && file.length >= 1 && file.length <= 20);
+  assert.ok(file.some(bot => bot.avatarImage), "The shipped team carries generated avatars, not the placeholder presets");
   const ids = new Set(file.map(bot => bot.id));
   assert.equal(ids.size, file.length, "unique ids"); assert.ok(ids.has("spark"), "the coordinator keeps id 'spark'");
   for (const bot of file) {
@@ -24,7 +25,7 @@ test("the bundled team is a valid, credential-free default: unique ids, the coor
 });
 
 test("a fresh profile starts with the bundled team, saving a bot keeps it, and the presets remain the fallback for a broken bundle", () => {
-  process.env.SPARK_CHAT_DB = ":memory:";
+  process.env.SPARK_CHAT_DB = ":memory:"; process.env.SPARK_DEFAULT_TEAM = "bundled";
   const fresh = bots();
   assert.deepEqual(fresh.map(bot => bot.id), file.map(bot => bot.id));
   assert.equal(getBot().id, "spark");
@@ -35,4 +36,6 @@ test("a fresh profile starts with the bundled team, saving a bot keeps it, and t
   assert.deepEqual(bots().map(bot => bot.id), file.map(bot => bot.id), "Saving writes the whole bundled team into the profile");
   assert.deepEqual(bundledBots([{ id: "broken" }]), BOT_PRESETS, "An invalid bundle falls back to the built-in presets");
   assert.deepEqual(bundledBots([]), BOT_PRESETS);
+  process.env.SPARK_DEFAULT_TEAM = "presets";
+  assert.deepEqual(bundledBots(), BOT_PRESETS, "The test runner's setting keeps the neutral presets");
 });

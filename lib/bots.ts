@@ -9,9 +9,11 @@ import bundled from "./defaultBots";
  * scripts/bundle-bots.mjs from an export of the author's bots (avatars,
  * personalities, teammate links; never connections or keys). A bundle that does
  * not validate, or lacks the coordinator, yields the built-in presets instead,
- * so a bad file can never leave the app without bots.
+ * so a bad file can never leave the app without bots. SPARK_DEFAULT_TEAM=presets
+ * (set by the test runner and its helpers) keeps the neutral presets, whose
+ * names and specialties the fixtures rely on.
  */
-export function bundledBots(input: unknown = bundled): BotProfile[] {
+export function bundledBots(input: unknown = process.env.SPARK_DEFAULT_TEAM === "presets" ? BOT_PRESETS : bundled): BotProfile[] {
   const text = (value: unknown, max: number) => typeof value === "string" && value.trim().length > 0 && value.length <= max;
   if (!Array.isArray(input) || !input.length || input.length > 20) return structuredClone(BOT_PRESETS);
   const ids = new Set(input.map(bot => bot?.id));

@@ -63,7 +63,7 @@ export function jevAnswers(body, values = {}, model = "jev-test-version") {
 }
 
 export function useProvider(url, extra = {}) {
-  Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", LLM_ENDPOINTS: "test", LLM_TEST_URL: url, LLM_TEST_TYPE: "openai", LLM_TEST_LABEL: "Test",
+  Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", SPARK_DEFAULT_TEAM: "presets", LLM_ENDPOINTS: "test", LLM_TEST_URL: url, LLM_TEST_TYPE: "openai", LLM_TEST_LABEL: "Test",
     LLM_MODEL: "test-model", LLM_MAX_TOKENS: "512", LLM_MAX_ROUNDS: "8", LLM_CONTEXT_TOKENS: "32768", AGENT_MAX_RUN_SECONDS: "60", OLLAMA_LAN_DISCOVERY: "false", AGENT_AUTO_LEARN: "false", ...extra });
   delete process.env.REDUCER_ENDPOINT;
   delete process.env.REDUCER_MODEL;
