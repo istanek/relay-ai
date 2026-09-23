@@ -21,7 +21,11 @@ test("the bundled team is a valid, credential-free default: unique ids, the coor
     assert.ok(bot.teammates.every(id => ids.has(id) && id !== bot.id), `${bot.id}: teammates resolve`);
     if (bot.avatarImage) assert.ok(validBotImage(bot.avatarImage), `${bot.id}: avatar image is a 96 × 96 PNG up to 64 KiB`);
     assert.doesNotMatch(`${bot.name} ${bot.description} ${bot.instructions}`, /(?:api[_-]?key|token|secret|password)\s*[:=]|\bsk-[A-Za-z0-9]{12,}|\[redacted\]/i, `${bot.id}: no credential-like text`);
+    // A personality that names a teammate must be able to reach it: every gate reads teammates.includes.
+    for (const other of file) if (other.id !== bot.id && new RegExp(`\\b${other.name}\\b`).test(bot.instructions)) assert.ok(bot.teammates.includes(other.id), `${bot.name} names ${other.name} but cannot reach it`);
   }
+  const coordinator = file.find(bot => bot.id === "spark");
+  assert.deepEqual([...coordinator.teammates].sort(), file.filter(bot => bot.id !== "spark").map(bot => bot.id).sort(), "The coordinator lists the whole team");
 });
 
 test("a fresh profile starts with the bundled team, saving a bot keeps it, and the presets remain the fallback for a broken bundle", () => {

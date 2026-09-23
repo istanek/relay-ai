@@ -32,6 +32,16 @@ const ids = new Set(bots.map(bot => bot.id));
 if (!ids.has("spark")) throw new Error("The bundle must contain the coordinator bot with id 'spark'.");
 if (ids.size !== bots.length) throw new Error("Duplicate bot ids.");
 for (const bot of bots) bot.teammates = bot.teammates.filter(id => ids.has(id) && id !== bot.id);
+// The coordinator reaches the whole team: a bot added later ("+ Bot") is easy to leave off Spark's list, and every gate
+// (suggestion, handoff, delegation, scheduling) reads teammates.includes. Other bots keep their own lists, but a personality
+// that names a teammate it cannot reach is a defect, not a preference.
+const coordinator = bots.find(bot => bot.id === "spark");
+coordinator.teammates = bots.filter(bot => bot.id !== "spark").map(bot => bot.id);
+const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\for (const bot of bots) bot.teammates = bot.teammates.filter(id => ids.has(id) && id !== bot.id);");
+for (const bot of bots) for (const other of bots) {
+  if (other.id === bot.id || bot.teammates.includes(other.id)) continue;
+  if (new RegExp(`\\b${escape(other.name)}\\b`).test(bot.instructions)) throw new Error(`Bot ${bot.name} names ${other.name} in its instructions but does not list it as a teammate.`);
+}
 // Anything that looks like a key or a token in a personality is a reason to stop, not to ship.
 const suspicious = /(?:api[_-]?key|token|secret|password)\s*[:=]\s*\S{8,}|\b(?:sk|xai|nvapi|ghp|glpat)-[A-Za-z0-9_-]{12,}|\[redacted\]/i;
 for (const bot of bots) for (const field of ["name", "description", "instructions"]) if (suspicious.test(bot[field])) throw new Error(`Bot ${bot.name}: ${field} contains credential-like text; edit the bot before bundling.`);
