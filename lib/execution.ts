@@ -6,6 +6,7 @@ import { recordAgentJournal, runMemoryBots } from "./agentMemory";
 import { learnFromRun, learningEnabled } from "./learning";
 import { backupAgentRun } from "./obsidian";
 import { isWorker } from "./workerPolicy";
+import type { ScheduledRunInfo } from "./taskTypes";
 import { getBot } from "./bots";
 import type { Emit, RunStats } from "./types";
 import { bindRunToTask, isTaskBudgetError } from "./taskCoordinator";
@@ -14,7 +15,7 @@ import { describeError, log } from "./log";
 
 /** Shared lifecycle for interactive chats, scheduled tasks and delegated work. */
 export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit = () => {}, options: {
-  resume?: boolean; maxRounds?: number; beforeFinish?: () => Promise<void>;
+  resume?: boolean; maxRounds?: number; beforeFinish?: () => Promise<void>; scheduled?: ScheduledRunInfo;
 } = {}) {
   return withTaskUsageContext(entry.run.id, async () => {
   const { run, controller, dispose } = entry;
@@ -27,12 +28,13 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
       if (event.type === "stats") stats = event.stats;
       emit(event);
     }, { endpoint: run.endpoint, model: run.model, workspace: run.workspace, runId: run.id,
-      signal: controller.signal, remainingMs: entry.remainingMs, resume: options.resume, maxRounds: options.maxRounds, bot: run.bot_snapshot ? JSON.parse(run.bot_snapshot) : undefined });
+      signal: controller.signal, remainingMs: entry.remainingMs, resume: options.resume, maxRounds: options.maxRounds, bot: run.bot_snapshot ? JSON.parse(run.bot_snapshot) : undefined, scheduled: options.scheduled });
     controller.signal.throwIfAborted();
     if (["completed", "needs_review"].includes(outcome.status)) await options.beforeFinish?.();
     controller.signal.throwIfAborted();
     finishRun(run.id, outcome.status, outcome.reason, outcome.stats);
-    if (outcome.status === "completed" && !isWorker()) {
+    // A recurring digest would fill a bot's memory with research trivia; one-time and interactive runs still learn.
+    if (outcome.status === "completed" && !isWorker() && !options.scheduled?.recurring) {
       // This optional post-task request cannot rewrite the already recorded outcome.
       try {
       for (const botId of runMemoryBots(run.id)) {

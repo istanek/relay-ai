@@ -48,7 +48,7 @@ export default function TasksPanel({ endpoints, choice, workspace, bot, initialT
   }
   return <section className="sp-tasks" aria-label="Autonomous tasks">
     <header><div><h1><BotAvatar bot={bot} /> {bot.name} · Tasks</h1><p>One-time work, recurring tasks and cron jobs.</p></div><button type="button" onClick={onClose}>Back to chat</button></header>
-    <p className="sp-modal-note">Keep the app open and your computer awake. Missed times run once when the app returns. Tasks run one at a time, using your existing approval and run limits. Failed or interrupted tasks pause for review.</p>
+    <p className="sp-modal-note">Keep the app open and your computer awake. Missed times run once when the app returns. Tasks run one at a time, using your existing approval and run limits. A one-time task pauses after a failed run; a recurring one after three failures in a row, so you can review it.</p>
     {(error || loadError) && <p role="alert" className="sp-modal-warn">{error || loadError}</p>}
     {editing ? typeof editing === "object" && (tasks.find(item => item.id === editing.id)?.active_run || tasks.find(item => item.id === editing.id)?.run_requested) ? <p className="sp-modal-note">Stop or cancel this task below before editing. <button type="button" onClick={() => setEditing(null)}>Close editor</button></p> : <TaskEditor key={editing === "new" ? "new" : editing.id} task={editing === "new" ? undefined : editing} bot={bot} endpoints={endpoints} choice={choice} workspace={workspace} onSave={action} onCancel={() => setEditing(null)} /> : <button type="button" onClick={() => { setError(""); setEditing("new"); }}>New task</button>}
     <div className="sp-task-list">{tasks.filter(task => task.bot_id === bot.id).map(task => {

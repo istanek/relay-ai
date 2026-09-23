@@ -131,7 +131,9 @@ function messageUnits(conversationId: string, requestIndex: number, force: boole
   return units;
 }
 
-const toolTokenEstimate = () => Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3);
+type ToolBot = Parameters<typeof availableTools>[0];
+/** The catalog the speaker will actually send; a bot with a limited toolset reserves less. */
+const toolTokenEstimate = (bot?: ToolBot) => Math.ceil(Buffer.byteLength(JSON.stringify(availableTools(bot))) / 3);
 const MEMORY_RESERVE_TOKENS = 1700;
 
 function contextWire(state: ReturnType<typeof getAgentState>, cfg: TurnConfig, workspace: string) {
@@ -149,13 +151,13 @@ function contextWire(state: ReturnType<typeof getAgentState>, cfg: TurnConfig, w
 
 /** Reserve the actual indispensable input before assigning output space.
  * History can compact; the newest user request and complete last tool group cannot. */
-export function requiredInputReserve(conversationId: string, requestIndex: number, cfg: TurnConfig, workspace: string, pressure = 1): number {
+export function requiredInputReserve(conversationId: string, requestIndex: number, cfg: TurnConfig, workspace: string, pressure = 1, bot?: ToolBot): number {
   assertGoogleConversationAccess(conversationId);
   const units = messageUnits(conversationId, requestIndex, true);
   const latestUser = [...units].reverse().find(unit => unit.user), last = units.at(-1);
   const required = units.filter(unit => unit === latestUser || unit === last);
   const wire = contextWire(getAgentState(conversationId), cfg, workspace);
-  const toolTokens = toolTokenEstimate(), requiredTokens = estimateTokens(wire(required));
+  const toolTokens = toolTokenEstimate(bot), requiredTokens = estimateTokens(wire(required));
   const limit = cfg.contextTokens ?? contextLimit(cfg.endpoint);
   // Historical memory is optional. Prefer up to 1k tokens for a useful next
   // response before allocating a summary; indispensable input may still reduce
@@ -167,14 +169,14 @@ export function requiredInputReserve(conversationId: string, requestIndex: numbe
   return toolTokens + 1024 + Math.ceil((requiredTokens + memoryReserve) / pressure);
 }
 
-export async function prepareMessages(conversationId: string, requestIndex: number, cfg: TurnConfig, workspace: string, signal?: AbortSignal, emit?: Emit, pressure = 1) {
+export async function prepareMessages(conversationId: string, requestIndex: number, cfg: TurnConfig, workspace: string, signal?: AbortSignal, emit?: Emit, pressure = 1, bot?: ToolBot) {
   signal?.throwIfAborted();
   assertGoogleConversationAccess(conversationId);
   if (!cfg.skipAuxiliaryReduction) await reduceObservations(conversationId, requestIndex, signal, emit);
   signal?.throwIfAborted();
   const state = getAgentState(conversationId);
   const limit = cfg.contextTokens ?? contextLimit(cfg.endpoint);
-  const toolTokens = toolTokenEstimate();
+  const toolTokens = toolTokenEstimate(bot);
   const budget = Math.floor((limit - cfg.maxTokens - toolTokens - 1024) * pressure);
   if (budget < 1024) throw new Error(`The model/server's ${Math.round(limit / 1024)}k context is too small for the agent's tools and reply. Choose a model with more context, or reload the local server with a larger window in Settings.`);
   const wire = contextWire(state, cfg, workspace);

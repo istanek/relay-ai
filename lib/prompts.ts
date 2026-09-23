@@ -1,3 +1,4 @@
+import type { ScheduledRunInfo } from "./taskTypes";
 import { workspaceRoot } from "./workspace";
 import { imageGenerationInstruction } from "./imageGeneration";
 import { harnessSettings } from "./harnessSettings";
@@ -18,6 +19,13 @@ export const responseLanguageReminder = `Response language for this turn: match 
  * description tends to answer from memory instead of reaching for the tools.
  * Smaller local models especially.
  */
+/** What an unattended scheduled run is told about itself, appended to the runtime instruction (lib/scheduledTasks.ts → runChat). */
+export function scheduledRunInstruction(info: ScheduledRunInfo): string {
+  const repeat = info.cron ? `It repeats on the cron schedule "${info.cron}" (${info.timezone}).` : info.intervalMinutes ? `It repeats every ${info.intervalMinutes} minutes.` : "It runs once.";
+  const previous = info.previousRunAt ? `The previous run started ${new Date(info.previousRunAt).toISOString()}.` : "This is the first run.";
+  return `\n\nUnattended scheduled run of "${info.name}", started ${new Date(info.startedAt).toISOString()}. ${repeat} ${previous} Nobody will answer a question or approve an action during this run: decide yourself and state your assumptions in the answer. Cover the period since the previous run unless the task names another window; if nothing new happened, say so in one short paragraph.`;
+}
+
 export function systemPrompt(now = new Date(), root = workspaceRoot(), personalContext = ""): string {
   const date = now.toISOString().slice(0, 10);
   const time = now.toTimeString().slice(0, 5);

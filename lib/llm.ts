@@ -10,6 +10,8 @@ import type { Emit, RunStats, RunStatus } from "./types";
 import { OutputLimitError, effectiveOutputTokens, outputBudgetInstruction, outputLimitReason, reduceOutputReasoning } from "./outputBudget";
 import { codeProgressReporter, endCodeProgress } from "./codeProgress";
 import { isWorker } from "./workerPolicy";
+import type { ScheduledRunInfo } from "./taskTypes";
+import { scheduledRunInstruction } from "./prompts";
 import { conversationTitle } from "./chatTitles";
 import { bots, getBot, personaInstruction } from "./bots";
 import { botIdentity, type BotProfile } from "./botTypes";
@@ -43,7 +45,7 @@ export async function summariseTitle(question: string, answer: string, options: 
 
 export type RunOutcome = { status: RunStatus; reason: string; stats: RunStats };
 
-type ChatOptions = { endpoint?: string; model?: string; signal?: AbortSignal; workspace?: string; runId?: string; resume?: boolean; maxRounds?: number; bot?: BotProfile; remainingMs?: () => number };
+type ChatOptions = { endpoint?: string; model?: string; signal?: AbortSignal; workspace?: string; runId?: string; resume?: boolean; maxRounds?: number; bot?: BotProfile; remainingMs?: () => number; scheduled?: ScheduledRunInfo };
 export async function runChat(conversationId: string, emit: Emit, options: ChatOptions = {}): Promise<RunOutcome> {
   const work = () => withResearchBudget(() => withGoogleRun(conversationId, options.bot?.id ?? getBot().id, () => runChatWithAccounts(conversationId, emit, options)));
   return options.runId ? withTaskUsageContext(options.runId, work, true) : work();
@@ -73,7 +75,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   let recovery = options.resume ? recoveryInstruction(conversationId, options.runId) : "";
   const budgetedConfig = (): TurnConfig => ({ ...cfg,
     agentIdentity: `${cfg.agentIdentity ?? ""}\n\n${outputBudgetInstruction(cfg.maxTokens)}\n\n${researchBudgetInstruction()}${taskRecoveryInstruction(options.runId)}`,
-    runtimeInstruction: recovery + handoffReferenceInstruction(conversationId, options.runId, root) + progress.instruction() });
+    runtimeInstruction: recovery + handoffReferenceInstruction(conversationId, options.runId, root) + progress.instruction() + (options.scheduled ? scheduledRunInstruction(options.scheduled) : "") });
   const roster = bots();
   // The state records are shared by reference with the runLoop* modules; a
   // handoff or a recovery mutates the object every closure reads.
@@ -91,7 +93,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const budget: OutputBudget = { outputCeiling: cfg.maxTokens, recoveringOutput: false };
   const preparedConfig = (requestIndex: number, pressure = 1) => {
     cfg.maxTokens = budget.outputCeiling;
-    const inputReserve = requiredInputReserve(conversationId, requestIndex, budgetedConfig(), root, pressure);
+    const inputReserve = requiredInputReserve(conversationId, requestIndex, budgetedConfig(), root, pressure, speaker.bot);
     cfg.maxTokens = Math.max(128, Math.min(budget.outputCeiling, cfg.contextTokens! - inputReserve));
     return budgetedConfig();
   };
@@ -129,11 +131,11 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       if (final) prepareClosing(cfg, budget);
       const requestIndex = nextRequestIndex(conversationId);
       let prepared: Awaited<ReturnType<typeof prepareMessages>>;
-      try { prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex), root, options.signal, emit); }
+      try { prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex), root, options.signal, emit, 1, speaker.bot); }
       catch (error) {
         if (!isTaskBudgetError(error) || !error.closingReserved || final) throw error;
         verdict.finalReason = error.message; final = true; prepareClosing(cfg, budget);
-        prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex), root, options.signal, emit);
+        prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex), root, options.signal, emit, 1, speaker.bot);
       }
       // A reducer may legitimately spend the penultimate request during context
       // preparation. Change this request to the closing answer before dispatch.
@@ -154,7 +156,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         if (force || Date.now() - lastSaved >= 250) { updateMessage(stored.id, content, reasoning, "", "active"); lastSaved = Date.now(); }
       };
       const callbacks = {
-        signal: options.signal, useTools: !final, tools: final ? undefined : availableTools(),
+        signal: options.signal, useTools: !final, tools: final ? undefined : availableTools(speaker.bot),
         onToolArguments: codeProgressReporter(options.runId, root, stored.id, emit),
         onDelta: (text: string) => {
           if (firstDelta && prose.hadProse && text) emit({ type: "delta", text: "\n\n" });
@@ -177,7 +179,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           // An explicit new capacity already shrinks the budget. A second
           // arbitrary reduction can make even the system prompt stop fitting.
           const pressure = smallerCapacity ? 1 : 0.65;
-          prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex, pressure), root, options.signal, emit, pressure);
+          prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex, pressure), root, options.signal, emit, pressure, speaker.bot);
           appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), recoveringOutput: budget.recoveringOutput, repair, closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
           ledger.contextTokens = prepared.estimatedTokens; ledger.contextWindow = prepared.limit;
           turn = await requestTurn();

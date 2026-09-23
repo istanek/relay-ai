@@ -10,11 +10,28 @@
  * model of every bot, so bundled bots inherit the app's default connection on
  * any computer. Refuses text that still looks like a credential.
  */
+import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
+// The tool groups live in TypeScript; run under the type-stripping loader like the other scripts.
+if (!process.execArgv.some(flag => flag.includes("strip-types"))) {
+  const result = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--import", pathToFileURL(join(root, "tests/register.mjs")).href, fileURLToPath(import.meta.url), ...process.argv.slice(2)], { stdio: "inherit", cwd: root });
+  process.exit(result.status ?? 1);
+}
+const { toolsInGroups } = await import("../lib/toolMetadata.ts");
+/**
+ * Tool groups per bundled bot. Specialists see a subset: shorter requests, and a
+ * research bot that cannot start editing files. The coordinator and the coder
+ * keep every tool. Bots not listed here keep every tool as well.
+ */
+const TOOLSETS = {
+  researcher: ["research", "workspace", "team", "memory", "planning"],
+  reviewer: ["research", "workspace", "editing", "team", "memory", "planning"],
+  coder: ["images", "workspace", "editing", "team", "memory", "planning"],
+};
 const source = process.argv[2];
 if (!source) { console.error("Usage: node scripts/bundle-bots.mjs <export.json>"); process.exit(2); }
 const bundle = JSON.parse(readFileSync(source, "utf8"));
@@ -25,6 +42,7 @@ const bots = bundle.bots.map(bot => {
   const profile = { id: text(bot.id, 100), name: text(bot.name, 40), avatar: text(bot.avatar, 16), color: text(bot.color, 7), description: text(bot.description, 240), instructions: text(bot.instructions, 4000),
     handoffs: bot.handoffs === true, endpoint: "", model: "", teammates: Array.isArray(bot.teammates) ? bot.teammates.filter(id => typeof id === "string") : [] };
   if (typeof bot.avatarImage === "string" && bot.avatarImage.startsWith("data:image/png;base64,") && bot.avatarImage.length <= 90_000) profile.avatarImage = bot.avatarImage;
+  if (TOOLSETS[bot.id]) profile.tools = toolsInGroups(TOOLSETS[bot.id]);
   for (const [key, value] of Object.entries(profile)) if (value === null) throw new Error(`Bot ${bot.id ?? "?"}: invalid ${key}`);
   return profile;
 });
@@ -52,5 +70,5 @@ const bundled: BotProfile[] = ${JSON.stringify(bots, null, 2)};
 export default bundled;
 `);
 console.log(`Bundled ${bots.length} bots into lib/defaultBots.ts:`);
-for (const bot of bots) console.log(`  ${bot.id.padEnd(16)} ${bot.name.padEnd(12)} ${bot.avatarImage ? `${Math.round(bot.avatarImage.length * 3 / 4 / 1024)} KiB image` : `avatar ${bot.avatar}`}  handoffs=${bot.handoffs}  teammates=${bot.teammates.join(",")}`);
+for (const bot of bots) console.log(`  ${bot.id.padEnd(16)} ${bot.name.padEnd(12)} ${bot.avatarImage ? `${Math.round(bot.avatarImage.length * 3 / 4 / 1024)} KiB image` : `avatar ${bot.avatar}`}  handoffs=${bot.handoffs}  tools=${bot.tools ? bot.tools.length : "all"}  teammates=${bot.teammates.join(",")}`);
 console.log(`Dropped: ${bundle.tasks?.length ?? 0} tasks, ${bundle.connections?.length ?? 0} connection references, every endpoint/model choice.`);

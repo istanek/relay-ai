@@ -1,7 +1,12 @@
 import type { NextConfig } from "next";
+import { createRequire } from "node:module";
+
+const { version } = createRequire(import.meta.url)("./package.json") as { version: string };
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  // The version is inlined at build time so the Diagnostics panel can show it without reading files at runtime.
+  env: { SPARK_APP_VERSION: version },
   // Next 16.3 writes AGENTS.md and CLAUDE.md into the project root on first
   // run. Nothing here asked for them.
   agentRules: false,

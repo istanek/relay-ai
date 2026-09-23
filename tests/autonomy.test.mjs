@@ -78,17 +78,27 @@ test("queued manual runs persist across reopening, preserve timing and can be ca
   assert.equal(provider.requests.length, 1); assert.equal(scheduledTasks()[0].run_requested, 0);
 });
 
-test("failed and interrupted occurrences pause without automatic replay", async () => {
+test("failed and interrupted occurrences count toward the pause; a recurring schedule stops after three in a row, without replaying the failed occurrence", async () => {
   const { provider } = await setup((_body, response) => { response.writeHead(400); response.end("Fixture failure"); });
   const scheduled = task({ interval_minutes: 5 }); tickTasks(); await settleTasks();
-  assert.equal(scheduledTasks()[0].enabled, 0); assert.match(scheduledTasks()[0].last_error, /Fixture failure|400/);
-  tickTasks(Date.now() + 3600000); assert.equal(provider.requests.length, 1);
+  let current = scheduledTasks()[0];
+  assert.equal(current.enabled, 1, "one failed occurrence keeps an hourly digest alive"); assert.equal(current.consecutive_failures, 1);
+  assert.match(current.last_error, /Fixture failure|400/); assert.match(current.last_error, /2 more failures in a row will pause this schedule/);
+  assert.equal(provider.requests.length, 1);
+  // The failed occurrence itself is not replayed; the next due occurrence runs, and the third failure in a row pauses the schedule.
+  tickTasks(Date.now() + 3600000); await settleTasks(); assert.equal(provider.requests.length, 2); assert.equal(scheduledTasks()[0].consecutive_failures, 2);
+  tickTasks(Date.now() + 7200000); await settleTasks(); assert.equal(provider.requests.length, 3);
+  current = scheduledTasks()[0];
+  assert.equal(current.enabled, 0); assert.equal(current.consecutive_failures, 3); assert.match(current.last_error, /Fixture failure|400/); assert.doesNotMatch(current.last_error, /more failure/);
+  tickTasks(Date.now() + 10800000); await settleTasks(); assert.equal(provider.requests.length, 3, "a paused schedule does not run");
   changeTask(scheduled.id, "resume");
+  assert.equal(scheduledTasks()[0].consecutive_failures, 0, "resuming gives the schedule a fresh count");
   const conv = createConversation("Interrupted occurrence"), entry = beginRun(conv.id, scheduled.workspace, "test", "test-model");
-  db().prepare("UPDATE scheduled_tasks SET active_run=?,last_run=? WHERE id=?").run(entry.run.id, entry.run.id, scheduled.id);
+  db().prepare("UPDATE scheduled_tasks SET active_run=?,last_run=?,next_run=? WHERE id=?").run(entry.run.id, entry.run.id, Date.now() + 86400000, scheduled.id);
   finishRun(entry.run.id, "interrupted", "App closed unexpectedly."); entry.dispose();
   tickTasks(Date.now() + 7200000);
-  assert.equal(scheduledTasks()[0].enabled, 0); assert.match(scheduledTasks()[0].last_error, /unexpectedly/); assert.equal(provider.requests.length, 1);
+  current = scheduledTasks()[0];
+  assert.equal(current.enabled, 1); assert.equal(current.consecutive_failures, 1); assert.match(current.last_error, /^Last run interrupted: App closed unexpectedly\. 2 more failures/); assert.equal(provider.requests.length, 3);
 });
 
 test("overdue schedules run in due order with at most one scheduled run active", async () => {
@@ -191,7 +201,11 @@ test("saved schedules survive reopening SQLite and a dead owner is paused withou
   db().prepare("UPDATE scheduled_tasks SET active_run=?,last_run=? WHERE id=?").run(entry.run.id, entry.run.id, scheduled.id);
   db().prepare("UPDATE runs SET owner_pid=0 WHERE id=?").run(entry.run.id); entry.dispose(); closeDb();
   tickTasks(Date.now() + 3600000);
-  assert.equal(getRun(entry.run.id).status, "interrupted"); assert.equal(scheduledTasks()[0].enabled, 0); assert.equal(provider.requests.length, 0);
+  assert.equal(getRun(entry.run.id).status, "interrupted");
+  // The dead occurrence is not replayed; it counts as one failure and the schedule, still enabled, claims its next due occurrence.
+  assert.equal(scheduledTasks()[0].enabled, 1); assert.equal(scheduledTasks()[0].consecutive_failures, 1);
+  assert.notEqual(scheduledTasks()[0].active_run, entry.run.id);
+  await settleTasks(); assert.equal(provider.requests.length, 1); assert.equal(scheduledTasks()[0].consecutive_failures, 0, "a completed occurrence resets the count");
 });
 
 test("an already-open scheduler recovers a dead owner without replaying its occurrence", async () => {
@@ -203,7 +217,9 @@ test("an already-open scheduler recovers a dead owner without replaying its occu
   // Keep this connection open, as when another server process dies after startup.
   tickTasks(Date.now() + 3600000);
   assert.equal(getRun(entry.run.id).status, "interrupted");
-  assert.equal(scheduledTasks()[0].enabled, 0); assert.equal(provider.requests.length, 0);
+  assert.equal(scheduledTasks()[0].enabled, 1); assert.equal(scheduledTasks()[0].consecutive_failures, 1);
+  assert.notEqual(scheduledTasks()[0].active_run, entry.run.id, "the lost occurrence is not resumed; the next due one starts");
+  await settleTasks(); assert.equal(provider.requests.length, 1);
 });
 
 test("Continue keeps a scheduled run's workspace when the default folder changes", async () => {

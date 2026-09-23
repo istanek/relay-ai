@@ -46,7 +46,8 @@ test("two live schedulers never duplicate work and the survivor recovers a dead 
     assert.equal(provider.requests.length, 1); assert.equal(taskHistory(first.id).length, 1); assert.equal(taskHistory(second.id).length, 0);
     const exited = once(children[0], "exit"); children[0].send("exit"); await exited;
     const recovered = message(children[1], "settled"); children[1].send("tick"); await recovered;
-    assert.equal(taskHistory(first.id)[0].status, "interrupted"); assert.equal(scheduledTasks().find(item => item.id === first.id).enabled, 0);
+    const survivor = scheduledTasks().find(item => item.id === first.id);
+    assert.equal(taskHistory(first.id)[0].status, "interrupted"); assert.equal(survivor.enabled, 1, "one dead occurrence does not pause a recurring schedule"); assert.equal(survivor.consecutive_failures, 1);
     assert.equal(taskHistory(second.id)[0].status, "completed"); assert.equal(provider.requests.length, 2);
     assert.equal(taskHistory(first.id).length, 1, "The possibly executed occurrence was not replayed");
   } finally {

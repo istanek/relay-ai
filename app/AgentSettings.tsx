@@ -11,6 +11,7 @@ import DevelopmentSettings from "./DevelopmentSettings";
 import { useUiPreferences } from "./UiPreferences";
 import BotTransfer from "./BotTransfer";
 import AboutSettings from "./AboutSettings";
+import DiagnosticsSettings from "./DiagnosticsSettings";
 import type { BotProfile } from "@/lib/botTypes";
 
 type Connection = ConnectionSettings["endpoints"][number];
@@ -49,7 +50,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
   const [tab, setTab] = useState("connections");
   const [expandedConnection, setExpandedConnection] = useState<string | null>(null);
   const ui = useUiPreferences();
-  const sections = [["connections", "Connections"], ["local", "Local models"], ["images", "Image generator"], ["services", "Jev, X & search"], ["agent", "Agent"], ["transfer", "Bots & tasks transfer"], ["identity", "Identity & memory"], ["mcp", "Accounts and MCP"], ["skills", "Skills"], ["obsidian", "Obsidian"], ["appearance", "Appearance"], ["about", "About"]];
+  const sections = [["connections", "Connections"], ["local", "Local models"], ["images", "Image generator"], ["services", "Jev, X & search"], ["agent", "Agent"], ["transfer", "Bots & tasks transfer"], ["identity", "Identity & memory"], ["mcp", "Accounts and MCP"], ["skills", "Skills"], ["obsidian", "Obsidian"], ["appearance", "Appearance"], ["diagnostics", "Diagnostics"], ["about", "About"]];
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [typeSafeKey, setTypeSafeKey] = useState("");
@@ -153,6 +154,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
       {settings && connections ? <fieldset className="sp-settings-body" disabled={saving}>
         {tab === "local" && localModels}
         {tab === "transfer" && <BotTransfer endpoints={endpoints} onImported={onBotsImported} />}
+        {tab === "diagnostics" && <DiagnosticsSettings />}
         {tab === "about" && <AboutSettings />}
         {tab === "mcp" && <><AccountsSettings /><h3>MCP servers</h3><IntegrationsSettings section="mcp" /></>}
         {tab === "skills" && <IntegrationsSettings key={tab} section="skills" />}
@@ -267,7 +269,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
           <p className="sp-modal-note">Agents keep working when you switch chats or reload the page. Keep the application server running. Stop cancels the selected chat's run.</p>
         </div>}
       </fieldset> : <p>Loading settings…</p>}
-      <footer>{["identity", "appearance", "mcp", "skills", "obsidian", "transfer", "about"].includes(tab) ? <><span>{tab === "about" ? "" : tab === "appearance" ? "Appearance is saved automatically." : tab === "transfer" ? "Review compatibility before importing." : "Each section has its own Save control."}</span><button type="button" onClick={onClose}>Done</button></> : <><span>Keys are stored in the app's local configuration.</span><button type="button" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button></>}</footer>
+      <footer>{["identity", "appearance", "mcp", "skills", "obsidian", "transfer", "diagnostics", "about"].includes(tab) ? <><span>{tab === "about" ? "" : tab === "diagnostics" ? "Read-only. Copy the report when asking for help." : tab === "appearance" ? "Appearance is saved automatically." : tab === "transfer" ? "Review compatibility before importing." : "Each section has its own Save control."}</span><button type="button" onClick={onClose}>Done</button></> : <><span>Keys are stored in the app's local configuration.</span><button type="button" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button></>}</footer>
       </div>
     </div>
   </section>;
