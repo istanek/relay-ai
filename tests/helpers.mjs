@@ -41,6 +41,27 @@ export function reply(response, { content = "", calls = [], thinking = "", finis
   response.end(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: finish }], usage: { prompt_tokens: 100, completion_tokens: 20 } })}\r\n\r\ndata: [DONE]`);
 }
 
+/**
+ * A TypeSafe answer set for one request body. values: a number for a noul, an
+ * option name or { choice, p } for a choice, or a raw answer object (with a
+ * `type`) passed through unchanged for malformed-answer tests.
+ */
+export function jevAnswers(body, values = {}, model = "jev-test-version") {
+  const pick = (options, option, p = 0.96) => {
+    const rest = (1 - p) / Math.max(1, options.length - 1);
+    const probabilities = Object.fromEntries(options.map(name => [name, name === option ? p : rest]));
+    return { type: "choice", choice: option, probabilities, confidence: Math.max(0, Math.min(1, (3 * p - 1) / 2)) };
+  };
+  const answers = Object.fromEntries(Object.entries(body.questions).map(([id, question]) => {
+    const value = values[id];
+    if (value && typeof value === "object" && "type" in value) return [id, value];
+    if (question.type === "noul") return [id, { type: "noul", noul: value ?? (id === "unsupported_completion" ? 0.02 : 0.98) }];
+    const options = Object.keys(question.criteria), fallback = id === "addresses_request" ? "provides_outcome" : "met";
+    return [id, pick(options, typeof value === "string" ? value : value?.choice ?? fallback, value?.p)];
+  }));
+  return { model, answers, usage: { input_tokens: 100, output_tokens: 5 } };
+}
+
 export function useProvider(url, extra = {}) {
   Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", LLM_ENDPOINTS: "test", LLM_TEST_URL: url, LLM_TEST_TYPE: "openai", LLM_TEST_LABEL: "Test",
     LLM_MODEL: "test-model", LLM_MAX_TOKENS: "512", LLM_MAX_ROUNDS: "8", LLM_CONTEXT_TOKENS: "32768", AGENT_MAX_RUN_SECONDS: "60", OLLAMA_LAN_DISCOVERY: "false", AGENT_AUTO_LEARN: "false", ...extra });

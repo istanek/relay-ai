@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";
-import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
+import { fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 import { closeDb, createConversation, finishRun, getAgentState, listMessages, saveContract } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
@@ -128,11 +128,16 @@ test("a reviewer outage leaves a completed run completed, while a concern retrac
   assert.deepEqual(outage.events.map(event => [event.type, event.state]), [["stage", "active"], ["stage", "warning"]]);
   assert.match(JSON.parse(outage.rows()[1].content).detail, /HTTP 503/);
   const flagged = setup(); // setup() resets the provider environment, so the reviewer settings are applied again below.
-  const jev = await fakeProvider((body, response) => response.end(JSON.stringify({ model: "jev-test", usage: { input_tokens: 10, output_tokens: 1 },
-    answers: Object.fromEntries(Object.keys(body.questions).map(id => [id, { type: "noul", noul: id === "unsupported_completion" ? .95 : .98 }])) }))); cleanups.push(() => jev.close());
+  const jev = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, { unsupported_completion: .95 }, "jev-test")))); cleanups.push(() => jev.close());
   Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: jev.url });
   assert.equal(await evaluateFinalAnswer(flagged.deps, flagged.round("Everything passed.")), "continue", "The first concern retracts the answer for one repair.");
   assert.equal(flagged.calls.retract, 1); assert.equal(flagged.verdict.status, "completed");
   assert.equal(await evaluateFinalAnswer(flagged.deps, flagged.round("Everything passed, really.", { storedId: "stored-2" })), "break");
   assert.equal(flagged.verdict.status, "needs_review"); assert.match(flagged.verdict.finalReason, /completion claim without supporting evidence/);
+  assert.match(flagged.verdict.repairNote ?? "", /withdrawn before the user saw it/, "The retraction leaves the model a plain-language repair note for the next round.");
+  const blocked = setup();
+  const blocker = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, { addresses_request: "explains_blocker" }, "jev-test")))); cleanups.push(() => blocker.close());
+  Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: blocker.url });
+  assert.equal(await evaluateFinalAnswer(blocked.deps, blocked.round("I could not open the repository: access denied.")), "break", "An explained blocker is routed to the user, not repaired.");
+  assert.equal(blocked.calls.retract, 0); assert.equal(blocked.verdict.status, "needs_review"); assert.match(blocked.verdict.finalReason, /explaining a blocker/);
 });

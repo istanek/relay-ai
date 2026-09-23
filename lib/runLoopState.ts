@@ -27,7 +27,8 @@ export type RepeatGuard = { previousActions: string; repeated: number };
 /** What the user has seen so far, so a retracted candidate can restore it. */
 export type ProseState = { hadProse: boolean; visibleProse: string };
 /** How the run ends: the reason, the status a closing turn adopts, and the final status. */
-export type LoopVerdict = { finalReason: string; closingStatus: RunStatus; status: RunStatus; stagnating: boolean };
+/** repairNote: set when a review concern retracts an answer; the next round carries it as one system line, then it expires. */
+export type LoopVerdict = { finalReason: string; closingStatus: RunStatus; status: RunStatus; stagnating: boolean; repairNote?: string };
 
 export function runStats(ledger: RunLedger, started: number, endpointLabel: string): RunStats {
   const ms = Math.max(1, Date.now() - started);

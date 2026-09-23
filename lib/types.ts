@@ -99,11 +99,29 @@ export type ConnectionSettings = {
   imageSize?: string;
   imageAlwaysUse?: boolean;
 };
+/** What the reviewer did not see whole; lib/reviewCoverage.ts says which gaps can change a status. */
+export type CoverageGap = "answer_truncated" | "request_truncated" | "evidence_truncated" | "tools_omitted" | "criteria_omitted" | "actions_truncated" | "context_trimmed" | "context_omitted" | "attachment_truncated" | "images_omitted";
+/** One typed answer per review question with the decision taken at the stored thresholds; a noul carries no confidence, a choice does. */
+export type ReviewAnswer =
+  | { kind: "noul"; value: number; confidence: null; decision: "yes" | "no" | "unclear" }
+  | { kind: "choice"; value: string; probabilities: Record<string, number>; confidence: number; decision: string };
+export type ReviewThresholds = { noulYes: number; noulNo: number; noulYesWithGap: number; choiceDecided: number; choiceConcern: number };
+/** Code-facing provenance of state.evidence, same order and length; stored next to the judgment, never sent to the reviewer. */
+export type EvidenceIndexEntry = { tool: string; message_id: string; tool_call_id: string | null; created: number; state: string; original_bytes: number; original_sha256: string; supplied_bytes: number; excerpted: boolean; action_excerpted: boolean };
 export type SemanticReview = {
   criteria?: Record<string, string>;
   evidenceBytes?: { supplied: number; original: number; omittedTools: number };
-  /** A code-computed note that never changes the status, e.g. research presented as current while the newest source date is old. */
+  /** Code-computed notes that never change the status: stale research presented as current, a source that steers the reader, a served model other than the configured one. */
   advisory?: string;
+  /** Phase B: typed answers with decisions. Absent on receipts written before; read them through reviewAnswers(). */
+  answers?: Record<string, ReviewAnswer>;
+  /** Phase B: canonical ordered list of what the review did not see whole; `coverage` is "excerpted" iff this is non-empty. */
+  gaps?: CoverageGap[];
+  /** Phase B: the thresholds the stored decisions were taken at, so receipts stay interpretable after they are retuned. */
+  thresholds?: ReviewThresholds;
+  evidenceIndex?: EvidenceIndexEntry[];
+  /** Phase B: recorded for measurement (the reviewer is English-primary); never used in the verdict. */
+  language?: "cs" | "en" | "other";
   status: "supported" | "concern" | "uncertain" | "unavailable";
   model: string; probabilities: Record<string, number>; coverage: "complete" | "excerpted";
   detail: string; inputHash: string; ms: number; usage: { input_tokens: number; output_tokens: number } | null;

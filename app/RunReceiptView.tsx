@@ -8,7 +8,7 @@ import type { AgentRun, Attachment, RunReceipt, RunStats, ToolStageState } from 
 import type { ReviewFile } from "./CodeReview";
 import { isMarkdown, isImage, OpenHtmlButton } from "./ArtifactPreview";
 type Stage = { id: string; label: string; detail?: string; state: ToolStageState; attachments?: Attachment[] };
-import { reviewCriterionLabel, reviewSummary, runNotice } from "@/lib/reviewPresentation";
+import { reviewGapNotes, reviewRows, reviewSummary, runNotice } from "@/lib/reviewPresentation";
 
 export default function RunReceiptView({ run, stats, error, steps, stages = [], onContinue, onReviewFile, onOpenConversation }: { run?: AgentRun; stats?: RunStats | null; error?: string | null; steps: number; stages?: Stage[]; onContinue?: () => void; onReviewFile?: (target: ReviewFile) => void; onOpenConversation?: (id: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -49,10 +49,11 @@ export default function RunReceiptView({ run, stats, error, steps, stages = [], 
       <strong>{review?.label}</strong><p>{review?.detail}</p>
       {(receipt.semanticReview.status === "unavailable" || receipt.semanticReview.status === "concern") && review?.detail !== receipt.semanticReview.detail && <p>{receipt.semanticReview.detail}</p>}
       {receipt.semanticReview.advisory && <p className="sp-modal-note">{receipt.semanticReview.advisory}</p>}
-      <ul>{Object.entries(receipt.semanticReview.probabilities).map(([name, value]) => <li key={name}>{reviewCriterionLabel(name, receipt.semanticReview)}: {(value * 100).toFixed(1)}% probability of yes</li>)}</ul>
-      <p className="sp-modal-note">These probabilities describe the criteria above, not the probability that the answer is true.</p>
+      <ul className="sp-jev-criteria" aria-label="Jev decisions">{reviewRows(receipt.semanticReview).map(row => <li key={row.id} data-tone={row.tone}><span aria-hidden="true">{row.tone === "ok" ? "✓" : row.tone === "flag" ? "!" : row.tone === "unclear" ? "?" : "○"}</span><span>{row.label}: <strong>{row.decision}</strong> <small>{row.figure}</small></span></li>)}</ul>
+      {reviewGapNotes(receipt.semanticReview).length > 0 && <p className="sp-modal-note">Review inputs: {reviewGapNotes(receipt.semanticReview).join(" · ")}.</p>}
+      <p className="sp-modal-note">Decisions apply Jev's thresholds to the criteria above; they are not the probability that the answer is true.</p>
       {receipt.semanticReview.evidenceBytes && <p>Tool result text supplied to Jev: {receipt.semanticReview.evidenceBytes.supplied.toLocaleString()} / {receipt.semanticReview.evidenceBytes.original.toLocaleString()} bytes{receipt.semanticReview.evidenceBytes.omittedTools > 0 ? ` · ${receipt.semanticReview.evidenceBytes.omittedTools} earlier tools omitted` : ""}.</p>}
-      <small>{receipt.semanticReview.model} · {receipt.semanticReview.ms} ms · evidence {receipt.semanticReview.coverage}</small>
+      <small>{receipt.semanticReview.model} · {receipt.semanticReview.ms} ms · inputs {receipt.semanticReview.coverage}</small>
     </div>}
     {sources.length > 0 && <ul>{sources.map((source, index) => <li key={index}><a href={source.url} target="_blank" rel="noreferrer">{source.title && !/^\d+$/.test(source.title.trim()) ? source.title : source.url.replace(/^https?:\/\//, "")}</a></li>)}</ul>}
     {receipt.failures.length > 0 && <p>{receipt.failures.length} failed or interrupted actions are retained in the record.</p>}

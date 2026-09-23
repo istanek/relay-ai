@@ -8,7 +8,7 @@ import { executeTool } from "../lib/tools.ts";
 import { runChat } from "../lib/llm.ts";
 import { buildReceipt } from "../lib/receipts.ts";
 import { GET as exportReceipt } from "../app/api/runs/[id]/receipt/route.ts";
-import { fakeProvider, reply, useProvider, tempWorkspace } from "./helpers.mjs";
+import { jevAnswers, fakeProvider, reply, useProvider, tempWorkspace } from "./helpers.mjs";
 import { disconnectMcp } from "../lib/mcpServers.ts";
 const cleanups = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); closeDb(); });
@@ -90,7 +90,7 @@ test("Jev concerns trigger at most one repair; repeated concerns finish as needs
   const { conv, entry, options } = setup();
   const model = await fakeProvider((_body, response, count) => reply(response, { content: `Claimed success attempt ${count}` }));
   cleanups.push(() => model.close()); process.env.LLM_TEST_URL = model.url;
-  const judge = await fakeProvider((body, response) => response.end(JSON.stringify({ model: "jev-test", answers: Object.fromEntries(Object.keys(body.questions).map(id => [id, { type: "noul", noul: .99 }])) })));
+  const judge = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, { unsupported_completion: .99 }, "jev-test"))));
   cleanups.push(() => judge.close()); process.env.TYPESAFE_BASE_URL = judge.url; process.env.TYPESAFE_API_KEY = "fake-jev-key"; process.env.TYPESAFE_ENABLED = "true";
   const outcome = await runChat(conv.id, () => {}, options);
   assert.equal(outcome.status, "needs_review"); assert.equal(model.requests.length, 2); assert.equal(judge.requests.length, 2);

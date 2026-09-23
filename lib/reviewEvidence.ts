@@ -2,9 +2,14 @@ import { createHash } from "node:crypto";
 import { excerpt } from "./limits";
 import { splitHandle } from "./observations";
 import { botToolText } from "./botImage";
+import { reviewGaps } from "./reviewCoverage";
+import type { CoverageGap, EvidenceIndexEntry } from "./types";
 type Row = { id: string; name: string; content: string; created: number; state: string; role: string; tool_calls?: string; tool_call_id?: string };
+/** What Jev sees per tool result: a stable label to refer to, the action and its outcome. Provenance stays in the index next to the judgment. */
+export type StateEvidenceItem = { id: string; tool: string; state: string; requested_action: string | null; action_excerpted: boolean; result: string; excerpted: boolean };
+
 /** Share a bounded budget across observations instead of clipping every source at 1.8 KB. */
-export function reviewEvidence(rows: Row[], budget = 18000, redact: (text: string) => string = text => text) {
+export function reviewEvidence(rows: Row[], budget = 18000, redact: (text: string) => string = text => text): { evidence: StateEvidenceItem[]; index: EvidenceIndexEntry[]; gaps: CoverageGap[]; suppliedBytes: number; originalBytes: number; omittedTools: number } {
   const calls = new Map<string, { name: string; arguments: string }>();
   for (const row of rows) {
     if (row.role !== "assistant" || !row.tool_calls) continue;
@@ -25,22 +30,24 @@ export function reviewEvidence(rows: Row[], budget = 18000, redact: (text: strin
     const share = Math.floor(remaining / pending.length);
     for (const item of pending) { const extra = Math.min(share, item.bytes - allocated[item.index]); allocated[item.index] += extra; remaining -= extra; }
   }
-  let suppliedBytes = 0, excerpted = selected.length !== all.length, argumentBudget = 6000;
-  const evidence = selected.map(({ row, original, result }, index) => {
+  let suppliedBytes = 0, truncated = false, actionsTruncated = false, argumentBudget = 6000;
+  const evidence: StateEvidenceItem[] = [], index: EvidenceIndexEntry[] = [];
+  selected.forEach(({ row, original, result }, position) => {
     // excerpt() adds a marker; reserve its bytes to keep the actual payload bounded.
-    const whole = allocated[index] >= Buffer.byteLength(result);
-    const text = whole ? result : allocated[index] > 100 ? excerpt(result, allocated[index] - 80) : "[Evidence omitted: review input budget]";
-    if (!whole) excerpted = true;
+    const whole = allocated[position] >= Buffer.byteLength(result);
+    const text = whole ? result : allocated[position] > 100 ? excerpt(result, allocated[position] - 80) : "[Evidence omitted: review input budget]";
+    if (!whole) truncated = true;
     suppliedBytes += Buffer.byteLength(text);
     const call = calls.get(row.tool_call_id || "");
     // Associate by call ID AND tool name; assistant requests are intent, not proof.
     const args = call?.name === row.name ? redact(call.arguments) : null;
     const requestedAction = args === null ? null : argumentBudget > 100 ? excerpt(args, Math.min(2400, argumentBudget)) : "";
     argumentBudget -= Buffer.byteLength(requestedAction || "");
-    if (args !== requestedAction) excerpted = true;
-    return { tool: row.name, message_id: row.id, tool_call_id: row.tool_call_id || null, created: row.created, state: row.state,
-      requested_action: requestedAction, action_excerpted: args !== requestedAction,
-      result: text, excerpted: !whole, original_bytes: Buffer.byteLength(original), original_sha256: createHash("sha256").update(original).digest("hex") };
+    const actionExcerpted = args !== requestedAction;
+    if (actionExcerpted) actionsTruncated = true;
+    evidence.push({ id: `evidence_${position + 1}`, tool: row.name, state: row.state, requested_action: requestedAction, action_excerpted: actionExcerpted, result: text, excerpted: !whole });
+    index.push({ tool: row.name, message_id: row.id, tool_call_id: row.tool_call_id || null, created: row.created, state: row.state, original_bytes: Buffer.byteLength(original), original_sha256: createHash("sha256").update(original).digest("hex"), supplied_bytes: Buffer.byteLength(text), excerpted: !whole, action_excerpted: actionExcerpted });
   });
-  return { evidence, coverage: excerpted ? "excerpted" as const : "complete" as const, suppliedBytes, originalBytes: all.reduce((sum, row) => sum + Buffer.byteLength(splitHandle(row.content).content), 0), omittedTools: all.length - selected.length };
+  return { evidence, index, gaps: reviewGaps({ tools_omitted: selected.length !== all.length, evidence_truncated: truncated, actions_truncated: actionsTruncated }), suppliedBytes,
+    originalBytes: all.reduce((sum, row) => sum + Buffer.byteLength(splitHandle(row.content).content), 0), omittedTools: all.length - selected.length };
 }

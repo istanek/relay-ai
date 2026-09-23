@@ -141,7 +141,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         verdict.finalReason = SHARED_RESERVE_REASON;
         final = true; prepareClosing(cfg, budget);
       }
-      appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), recoveringOutput: budget.recoveringOutput, closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
+      // A retracted answer's review flags travel into this round as one system line, then expire; a context retry re-sends the same line.
+      const repair = verdict.repairNote; verdict.repairNote = undefined;
+      appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), recoveringOutput: budget.recoveringOutput, repair, closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
       ledger.contextTokens = prepared.estimatedTokens;
       ledger.contextWindow = prepared.limit;
       const stored = addMessage(conversationId, "assistant", "", { runId: options.runId, state: "active", botSnapshot: JSON.stringify(botIdentity(speaker.bot)) });
@@ -176,7 +178,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           // arbitrary reduction can make even the system prompt stop fitting.
           const pressure = smallerCapacity ? 1 : 0.65;
           prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex, pressure), root, options.signal, emit, pressure);
-          appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), recoveringOutput: budget.recoveringOutput, closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
+          appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), recoveringOutput: budget.recoveringOutput, repair, closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
           ledger.contextTokens = prepared.estimatedTokens; ledger.contextWindow = prepared.limit;
           turn = await requestTurn();
         }

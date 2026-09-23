@@ -103,6 +103,14 @@ in the published installers.
   through `scrub()`; state above ~80 KB shrinks its evidence budget. The request
   shape (question set, criteria polarity, state keys, model) is pinned in
   `tests/services.test.mjs`.
+- **Jev, phase B.** Choice questions for the request fit and each acceptance
+  criterion (with confidence gates 0.60/0.80), a one-condition completion
+  question with its boundaries in the criteria, ten named coverage gaps instead of
+  one boolean (`lib/reviewCoverage.ts`), provenance moved out of the state into
+  `evidenceIndex`, an advisory steering check per fetched source, a plain-language
+  repair note for the model after a retraction, and a decision-first receipt.
+  Verified live against jev-1.13.0 on four scenarios; details and the first
+  phase-C data point in `docs/JEV-REVIEW-2026-09-23.md`.
 - **CI.** `.gitlab-ci.yml` gains a `verify` job (tests + typecheck) on every
   branch push and merge request; packaging jobs stay manual.
 - Section 7 of `ARCHITECTURE-DESKTOP.md` still lists the missing HTTP

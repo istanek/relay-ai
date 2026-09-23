@@ -49,8 +49,9 @@ export function adoptHandoffCapacity(cfg: TurnConfig, budget: OutputBudget, requ
 }
 
 /** Per-request system messages after the prepared history, in this fixed order: worker policy, output recovery, closing instruction. */
-export function appendRuntimeSystemMessages(messages: Message[], flags: { worker: boolean; recoveringOutput: boolean; closing?: string }): void {
+export function appendRuntimeSystemMessages(messages: Message[], flags: { worker: boolean; recoveringOutput: boolean; closing?: string; repair?: string }): void {
   if (flags.worker) messages.push({ role: "system", content: WORKER_INSTRUCTION });
   if (flags.recoveringOutput) messages.push({ role: "system", content: OUTPUT_RECOVERY_HINT });
+  if (flags.repair) messages.push({ role: "system", content: flags.repair });
   if (flags.closing !== undefined) messages.push({ role: "system", content: flags.closing });
 }
