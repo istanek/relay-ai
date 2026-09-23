@@ -1,0 +1,38 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { bots, bundledBots, getBot, saveBot } from "../lib/bots.ts";
+import { BOT_PRESETS } from "../lib/botTypes.ts";
+import { validBotImage } from "../lib/botImage.ts";
+import { closeDb } from "../lib/db.ts";
+
+const original = { ...process.env };
+afterEach(() => { closeDb(); for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key]; Object.assign(process.env, original); });
+import file from "../lib/defaultBots.ts";
+
+test("the bundled team is a valid, credential-free default: unique ids, the coordinator, resolvable teammates, empty connections and valid avatars", () => {
+  assert.ok(Array.isArray(file) && file.length >= 1 && file.length <= 20);
+  const ids = new Set(file.map(bot => bot.id));
+  assert.equal(ids.size, file.length, "unique ids"); assert.ok(ids.has("spark"), "the coordinator keeps id 'spark'");
+  for (const bot of file) {
+    for (const key of ["id", "name", "avatar", "color", "description", "instructions"]) assert.ok(typeof bot[key] === "string" && bot[key].trim(), `${bot.id}: ${key}`);
+    assert.match(bot.color, /^#[0-9a-f]{6}$/i, `${bot.id}: color`); assert.equal(typeof bot.handoffs, "boolean");
+    assert.equal(bot.endpoint, "", `${bot.id}: bundled bots inherit the default connection`); assert.equal(bot.model, "", `${bot.id}: no model pin`);
+    assert.ok(bot.teammates.every(id => ids.has(id) && id !== bot.id), `${bot.id}: teammates resolve`);
+    if (bot.avatarImage) assert.ok(validBotImage(bot.avatarImage), `${bot.id}: avatar image is a 96 × 96 PNG up to 64 KiB`);
+    assert.doesNotMatch(`${bot.name} ${bot.description} ${bot.instructions}`, /(?:api[_-]?key|token|secret|password)\s*[:=]|\bsk-[A-Za-z0-9]{12,}|\[redacted\]/i, `${bot.id}: no credential-like text`);
+  }
+});
+
+test("a fresh profile starts with the bundled team, saving a bot keeps it, and the presets remain the fallback for a broken bundle", () => {
+  process.env.SPARK_CHAT_DB = ":memory:";
+  const fresh = bots();
+  assert.deepEqual(fresh.map(bot => bot.id), file.map(bot => bot.id));
+  assert.equal(getBot().id, "spark");
+  assert.deepEqual(bundledBots(), fresh, "bundledBots is what an empty profile sees");
+  const first = fresh[0];
+  const saved = saveBot({ ...first, description: "Edited description" });
+  assert.equal(saved.description, "Edited description");
+  assert.deepEqual(bots().map(bot => bot.id), file.map(bot => bot.id), "Saving writes the whole bundled team into the profile");
+  assert.deepEqual(bundledBots([{ id: "broken" }]), BOT_PRESETS, "An invalid bundle falls back to the built-in presets");
+  assert.deepEqual(bundledBots([]), BOT_PRESETS);
+});

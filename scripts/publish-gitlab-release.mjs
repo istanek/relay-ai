@@ -1,0 +1,78 @@
+#!/usr/bin/env node
+/**
+ * Publish a built release to GitLab the way 1.0.0 to 1.0.4 were published:
+ * upload the installers, checksums and manifests to the project's generic
+ * package registry (package "sparkai", version = app version) and create the
+ * release for the tag with one asset link per file.
+ *
+ *   node scripts/publish-gitlab-release.mjs [--dry] [--notes docs/RELEASE-<version>.md]
+ *
+ * The token is the credential Git already stores for the GitLab host
+ * (`git credential fill`); it is used in request headers only and never printed
+ * or written. The tag must exist on the remote before the release is created.
+ * Uploads are verified by downloading each file again and comparing SHA-256.
+ */
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const args = process.argv.slice(2), dry = args.includes("--dry");
+const option = (name, fallback) => { const index = args.indexOf(name); return index >= 0 && args[index + 1] ? args[index + 1] : fallback; };
+const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const version = manifest.version, tag = `v${version}`;
+const notesPath = option("--notes", join(root, "docs", `RELEASE-${version}.md`));
+const remote = spawnSync("git", ["remote", "get-url", "origin"], { cwd: root, encoding: "utf8" }).stdout.trim();
+const url = new URL(remote), host = url.host, projectPath = url.pathname.replace(/^\//, "").replace(/\.git$/, "");
+const api = `https://${host}/api/v4/projects/${encodeURIComponent(projectPath)}`;
+
+const files = [
+  `RTX-Spark-AI-${version}-windows-x64-setup.exe`, `RTX-Spark-AI-${version}-windows-arm64-setup.exe`,
+  "SHA256SUMS.txt", "manifest-win32-x64.json", "manifest-win32-arm64.json",
+].map(name => join(root, "dist", name));
+for (const file of files) if (!existsSync(file)) { console.error(`Missing release file: ${file}`); process.exit(2); }
+if (!existsSync(notesPath)) { console.error(`Missing release notes: ${notesPath}`); process.exit(2); }
+const sha256 = path => createHash("sha256").update(readFileSync(path)).digest("hex");
+const sums = readFileSync(join(root, "dist", "SHA256SUMS.txt"), "utf8");
+for (const file of files.filter(f => f.endsWith(".exe"))) if (!sums.includes(`${sha256(file)}  ${file.split(/[\\/]/).pop()}`)) { console.error(`SHA256SUMS.txt does not list the current ${file}`); process.exit(2); }
+
+const fill = spawnSync("git", ["credential", "fill"], { cwd: root, input: `protocol=https\nhost=${host}\n\n`, encoding: "utf8" });
+const token = Object.fromEntries(fill.stdout.split(/\r?\n/).filter(Boolean).map(line => line.split(/=(.*)/s).slice(0, 2))).password;
+if (!token) { console.error(`No stored Git credential for ${host}.`); process.exit(2); }
+const headers = { "PRIVATE-TOKEN": token };
+const call = async (path, init = {}) => {
+  const response = await fetch(`${api}${path}`, { ...init, headers: { ...headers, ...(init.headers ?? {}) } });
+  const text = await response.text();
+  let body; try { body = JSON.parse(text); } catch { body = text; }
+  if (!response.ok) throw new Error(`${init.method ?? "GET"} ${path} -> ${response.status}: ${typeof body === "string" ? body.slice(0, 300) : JSON.stringify(body).slice(0, 300)}`);
+  return body;
+};
+
+const project = await call("");
+console.log(`Project ${project.path_with_namespace} (id ${project.id}), tag ${tag}, ${files.length} files, notes ${notesPath}${dry ? " [dry run]" : ""}`);
+const tags = await call(`/repository/tags/${encodeURIComponent(tag)}`).catch(() => null);
+if (!tags) { console.error(`Tag ${tag} is not on the remote yet. Push it first.`); process.exit(2); }
+const existing = await call(`/releases/${encodeURIComponent(tag)}`).catch(() => null);
+if (existing) { console.error(`Release ${tag} already exists (${existing.assets?.links?.length ?? 0} links). Releases are immutable here; bump the version instead.`); process.exit(2); }
+
+const links = [];
+for (const file of files) {
+  const name = file.split(/[\\/]/).pop(), bytes = statSync(file).size, digest = sha256(file);
+  const packagePath = `/packages/generic/sparkai/${version}/${encodeURIComponent(name)}`;
+  console.log(`${dry ? "would upload" : "uploading"} ${name} (${(bytes / 1024 / 1024).toFixed(1)} MiB, sha256 ${digest.slice(0, 12)}…)`);
+  if (!dry) {
+    await call(packagePath, { method: "PUT", body: readFileSync(file), headers: { "content-type": "application/octet-stream" } });
+    const back = await fetch(`${api}${packagePath}`, { headers });
+    if (!back.ok) throw new Error(`Re-download of ${name} failed: ${back.status}`);
+    const verify = createHash("sha256").update(Buffer.from(await back.arrayBuffer())).digest("hex");
+    if (verify !== digest) throw new Error(`Uploaded ${name} does not match its local checksum.`);
+    console.log(`  verified ${name}`);
+  }
+  links.push({ name, url: `https://${host}/api/v4/projects/${project.id}${packagePath}`, link_type: name.endsWith(".exe") ? "package" : "other" });
+}
+const description = readFileSync(notesPath, "utf8");
+if (dry) { console.log(`would create release ${tag} "${manifest.productName ?? "RTX SPARK AI"} ${version}" with ${links.length} links`); process.exit(0); }
+const release = await call("/releases", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tag_name: tag, name: `RTX SPARK AI ${version}`, description, assets: { links } }) });
+console.log(`Release created: https://${host}/${project.path_with_namespace}/-/releases/${encodeURIComponent(tag)} (${release.assets?.links?.length ?? 0} links)`);
