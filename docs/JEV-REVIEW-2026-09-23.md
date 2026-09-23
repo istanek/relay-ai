@@ -115,14 +115,14 @@ skupinám otázek, strukturované mezery pokrytí, kotvení výňatků a kontrol
 hranice proti injekci v `criteria`, rozhodnutí per kritérium v UI, a hlavně sada českých úloh
 před laděním prahů.
 
-## Mimochodem: databáze profilu
+## Mimochodem: databáze profilu (opraveno 2026-09-23 dopoledne)
 
-Při pokusu spočítat skutečné posudky v `%APPDATA%\spark-chat\spark-chat.db` se ukázalo, že
-hlavní soubor (73 KB, poslední zápis 19. 9. 13:14) obsahuje jen pět tabulek z obnovy po poškození
-(`conversations, messages, observations, attachments, settings`). Všechny ostatní tabulky a
-všechny řádky od té doby leží výhradně ve `spark-chat.db-wal` (5,4 MB, asi 1 300 rámců). Kopie
-s WAL se z jiného procesu otevřít nedá („database disk image is malformed“), sám hlavní soubor
-projde `quick_check`. Checkpoint při ukončení (`lib/db.ts:332`, `electron/main.js:337`) se tedy
-od 19. 9. do hlavního souboru neprojevil. Dokud běží aplikace, nic s tím nedělat; po jejím
-zavření zálohovat `.db`, `.db-wal` i `.db-shm` a ověřit, zda checkpoint projde a proč dosud
-neprošel (podezření: otevřený čtecí kurzor, který drží WAL, nebo checkpoint končící `busy`).
+Původní verze tohoto oddílu tvrdila, že hlavní soubor profilové databáze obsahuje jen
+tabulky z 19. 9. a že vše ostatní leží ve WAL. Bylo to špatně: prostředí, ve kterém
+běží agentovy příkazy, má nad `%APPDATA%` copy-on-write vrstvu, takže soubory, které
+agent kdy zapsal (od „obnovy“ 19. 9. po dnešní kopie), vidí jen agent ve své vrstvě,
+zatímco skutečný `spark-chat.db` uživatele má 5,5 MB, checkpointy se propisují a
+aplikace ho otevírá s 1 343 stránkami (`db.opened` v logu). Poučení je zapsané
+v paměti projektu: soubory profilu diagnostikovat jen čtením nebo výstupem od
+uživatele, nikdy zápisem. Živé posudky Jeva tedy v profilu existují; přečíst je půjde
+z uživatelovy strany (`judgments`), ne z agentova prostředí.

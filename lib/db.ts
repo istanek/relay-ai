@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentRun, ConversationDelegation, PlanStep, RunStats, RunStatus, TaskContract, Verification, RunReceipt } from "./types";
 import { migrateTaskSchema, finishTaskAttempt, taskTransaction } from "./taskSchema";
+import { log } from "./log";
 
 /**
  * node:sqlite, built into Node 22. The point of choosing it over
@@ -92,6 +93,8 @@ export function db(): DatabaseSync {
   const handle = new DatabaseSync(path);
   handle.exec("PRAGMA journal_mode = WAL");
   handle.exec("PRAGMA foreign_keys = ON");
+  // The one place that says which file holds the history; a wrong path here is otherwise invisible from outside the process.
+  log("info", "db.opened", { path, cwd: process.cwd(), pages: (handle.prepare("PRAGMA page_count").get() as { page_count: number }).page_count });
 
   handle.exec(`
     CREATE TABLE IF NOT EXISTS conversations (
