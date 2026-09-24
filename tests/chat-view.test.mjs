@@ -16,7 +16,8 @@ test("detach returns the frozen initial state, so a new per-conversation field c
     { type: "reviewOpened", target: { kind: "snippet", content: "x", language: "ts" } }, { type: "routingFinished", offer: { bot: mia, reason: "r", question: "q", attachments: [] } }, { type: "tick", seconds: 3 });
   assert.equal(chatViewReducer(busy, { type: "detach" }), EMPTY_CHAT_VIEW, "Same reference, not a copy.");
   assert.ok(Object.isFrozen(EMPTY_CHAT_VIEW)); assert.ok(Object.isFrozen(EMPTY_CHAT_VIEW.turns)); assert.ok(Object.isFrozen(EMPTY_CHAT_VIEW.plan));
-  assert.deepEqual(Object.keys(EMPTY_CHAT_VIEW).sort(), ["closedPreviewRunId", "contextInfo", "contract", "conversationLoading", "elapsed", "openedConversation", "plan", "reviewNotice", "reviewTarget", "routingChecking", "routingOffer", "runId", "running", "stopping", "turns"]);
+  assert.deepEqual(Object.keys(EMPTY_CHAT_VIEW).sort(), ["closedPreviewRunId", "contextInfo", "contract", "conversationLoading", "elapsed", "openedConversation", "plan", "reviewNotice", "reviewTarget", "routingChecking", "routingOffer", "runId", "running", "stopping", "turnRedirects", "turns"]);
+  assert.ok(Object.isFrozen(EMPTY_CHAT_VIEW.turnRedirects));
 });
 
 test("opening a conversation loads its snapshot; a running run keeps the indicator and elapsed time, a finished one clears them", () => {

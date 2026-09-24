@@ -77,6 +77,9 @@ export function toTurns(messages: StoredMessage[], runs: AgentRun[] = []): Turn[
 
   for (const message of messages) {
     if (message.role === "user") {
+      // A message delivered during a run (lib/steering.ts) belongs to the same run: the receipt, stats and error move to the latest turn.
+      const previous = turns.at(-1);
+      if (previous && message.runId && previous.run?.id === message.runId) { previous.run = undefined; previous.stats = null; previous.error = null; previous.done = true; }
       turns.push({
         id: `turn-${turns.length}`,
         question: message.content,

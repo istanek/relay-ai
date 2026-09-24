@@ -21,6 +21,7 @@ import { withResearchBudget, researchBudgetInstruction } from "./researchBudget"
 import { recoveryInstruction } from "./runRecovery";
 import { handoffReferenceInstruction } from "./handoffReference";
 import { RunProgress } from "./runProgress";
+import { hasQueuedMessages, takeQueuedMessages } from "./steering";
 import { hasVerifiableArtifacts, verificationIsCurrent } from "./artifactVerification";
 import { isTaskBudgetError, taskContext, taskRecoveryInstruction } from "./taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
@@ -129,6 +130,14 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       if (round === maxRounds && !verdict.finalReason) verdict.finalReason = attemptLimitReason(maxRounds);
       let final = Boolean(verdict.finalReason);
       if (final) prepareClosing(cfg, budget);
+      // Messages typed while the agent worked arrive here: after the previous round's tool results (provider order
+      // assistant(tool_calls) → tool → user) and never in a closing round, whose leftovers the chat sends afterwards.
+      if (!final) for (const item of takeQueuedMessages(options.runId)) {
+        const message = addMessage(conversationId, "user", item.content, { runId: options.runId });
+        emit({ type: "user_message", messageId: message.id, queueId: item.id, content: item.content });
+        repeat.previousActions = ""; repeat.repeated = 0; progress.resetForUserMessage();
+        log("info", "steering.delivered", { runId: options.runId, round, chars: item.content.length });
+      }
       const requestIndex = nextRequestIndex(conversationId);
       let prepared: Awaited<ReturnType<typeof prepareMessages>>;
       try { prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex), root, options.signal, emit, 1, speaker.bot); }
@@ -234,6 +243,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       }
       verdict.repairNote = undefined;
       if (!turn.toolCalls.length) {
+        // The user added something while the model was answering: the answer stays visible and the next round starts with the new
+        // message, instead of checking and closing a task the user has already extended.
+        if (hasQueuedMessages(options.runId) && round + 1 < maxRounds && !summaryTimeReached()) { log("info", "steering.continue", { runId: options.runId, round }); continue; }
         if (await evaluateFinalAnswer({ ctx, speaker, guard, counters, verdict, ledger, identity }, { round, storedId: stored.id, content, retractCandidate }) === "continue") continue;
         break;
       }

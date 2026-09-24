@@ -151,6 +151,9 @@ export default function Home() {
   const [uploading, setUploading] = useState(false);
   const uploadsInFlight = useRef(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  /** Messages typed while the agent works (lib/steering.ts): shown above the composer until the agent takes them. */
+  const [queued, setQueued] = useState<{ id: string; content: string }[]>([]);
+  const [followUp, setFollowUp] = useState<{ conversationId: string; text: string } | null>(null);
   const [agentSettingsOpen, setAgentSettingsOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [settingsRevision, setSettingsRevision] = useState(0);
@@ -633,14 +636,14 @@ export default function Home() {
     }
   }, [setPending, delegation, conversationLoading, routingChecking]);
 
-  const send = useCallback(async (override?: string, decision?: RoutingDecision) => {
-    const question = (decision?.question ?? override ?? draft).trim();
-    const attachments = decision?.attachments ?? (override ? [] : pending);
+  const send = useCallback(async (override?: string, decision?: RoutingDecision, followUpText?: string) => {
+    const question = (decision?.question ?? override ?? followUpText ?? draft).trim();
+    const attachments = decision?.attachments ?? (override || followUpText !== undefined ? [] : pending);
     const targetBot = decision ? bots.find(bot => bot.id === decision.botId) : activeBot;
     const selectedModel = targetBot?.endpoint && targetBot.model ? { endpoint: targetBot.endpoint, model: targetBot.model } : choice;
     if ((!question && !attachments.length) || !targetBot || delegation || historicalBotView || running || botSaving || conversationLoading || routingRequest.current || (routingOffer && !decision) || !selectedModel) return;
 
-    if (!override && !decision) {
+    if (!override && !decision && followUpText === undefined) {
       const controller = new AbortController(), navigation = navigationRef.current;
       routingRequest.current = controller; dispatch({ type: "routingStarted" });
       const timeout = setTimeout(() => controller.abort(), 4000);
@@ -696,7 +699,7 @@ export default function Home() {
 
     const turnId = `turn-${Date.now()}`;
 
-    if (!override) { setDraft(""); setPending([]); }
+    if (!override && followUpText === undefined) { setDraft(""); setPending([]); }
     dispatch({ type: "turnAdded", id: turnId, question, attachments });
     pinnedRef.current = true;
 
@@ -721,6 +724,9 @@ export default function Home() {
           break;
         case "run":
           { const target = artifactFromRun(event.run); if (target) showAutomaticReview(target); }
+          break;
+        case "user_message":
+          setQueued(current => current.filter(item => item.id !== event.queueId));
           break;
         case "title":
           setConversations((current) =>
@@ -794,6 +800,30 @@ export default function Home() {
     return () => clearInterval(timer);
   }, [loadConversations]);
 
+  /** Enter while the agent works: the message waits on the server and the agent reads it at the start of its next step. */
+  const queueDraft = useCallback(async () => {
+    const text = draft.trim();
+    if (!text || !activeId || !runId) return;
+    setDraft("");
+    try {
+      const response = await fetch("/api/chat/queue", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "queue", conversationId: activeId, runId, content: text }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not queue this message.");
+      setQueued(current => [...current, { id: data.queued.id, content: data.queued.content }]);
+    } catch (error) { setDraft(text); setUploadError((error as Error).message); }
+  }, [draft, activeId, runId, setDraft]);
+  const removeQueued = useCallback(async (id: string) => {
+    if (!activeId) return;
+    const item = queued.find(entry => entry.id === id);
+    setQueued(current => current.filter(entry => entry.id !== id));
+    try {
+      const response = await fetch("/api/chat/queue", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "remove", conversationId: activeId, id }) });
+      const data = await response.json();
+      // Already delivered: the agent has it, and the chat shows it as a new turn.
+      if (response.ok && !data.removed && item) setUploadError("The agent had already taken that message.");
+    } catch { /* The next sync shows what is still waiting. */ }
+  }, [activeId, queued]);
+
   const stop = useCallback(async () => {
     if (!runId || stopping || delegation) return;
     const navigation = navigationRef.current;
@@ -808,6 +838,46 @@ export default function Home() {
       }
     }
   }, [runId, stopping, delegation]);
+
+  // While the agent works, the waiting list follows the server: delivered messages leave it even when this window only observes the run.
+  useEffect(() => {
+    if (!running || !activeId) return;
+    const conversationId = activeId, controller = new AbortController();
+    const sync = async () => {
+      try {
+        const data = await fetch(`/api/chat/queue?conversationId=${encodeURIComponent(conversationId)}`, { cache: "no-store", signal: controller.signal }).then(response => response.json());
+        if (!controller.signal.aborted) setQueued((data.queued ?? []).map((item: { id: string; content: string }) => ({ id: item.id, content: item.content })));
+      } catch { /* The next tick retries. */ }
+    };
+    void sync();
+    const timer = setInterval(() => void sync(), 1500);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [running, activeId]);
+  // When a run ends, what it did not take is claimed: sent as the next request after a delivered answer, otherwise put back into the composer.
+  const runningRef = useRef<{ id: string | null; running: boolean }>({ id: null, running: false });
+  useEffect(() => {
+    const before = runningRef.current;
+    runningRef.current = { id: activeId, running };
+    if (running || !activeId || conversationLoading) return;
+    const conversationId = activeId, justFinished = before.running && before.id === activeId;
+    void (async () => {
+      try {
+        const response = await fetch("/api/chat/queue", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "claim", conversationId }) });
+        const data: { items?: { id: string; content: string }[]; runStatus?: string | null } = await response.json();
+        setQueued([]);
+        if (!response.ok || !data.items?.length) return;
+        const text = data.items.map(item => item.content).join("\n\n");
+        if (justFinished && (data.runStatus === "completed" || data.runStatus === "needs_review")) setFollowUp({ conversationId, text });
+        else setComposers(current => { const existing = current[conversationId]?.text ?? ""; return { ...current, [conversationId]: { text: existing ? `${text}\n\n${existing}` : text, attachments: current[conversationId]?.attachments ?? [] } }; });
+      } catch { /* Nothing claimed; a later open retries. */ }
+    })();
+  }, [running, activeId, conversationLoading]);
+  useEffect(() => {
+    if (!followUp || running || conversationLoading || followUp.conversationId !== activeId) return;
+    const text = followUp.text;
+    setFollowUp(null);
+    void send(undefined, undefined, text);
+  }, [followUp, running, conversationLoading, activeId, send]);
 
   // Reopening a conversation can observe an existing run without a second agent.
   useEffect(() => {
@@ -1085,7 +1155,11 @@ export default function Home() {
                   <AttachmentChips items={pending} onRemove={id => setPending(current => current.filter(item => item.id !== id))} />
                   {uploading && <p className="sp-staged-note">Reading…</p>}{uploadError && <p className="sp-staged-error" role="alert">{uploadError}</p>}
                 </div>}
-                <textarea ref={inputRef} className="sp-input" rows={1} value={draft} aria-label="Message" placeholder="Ask anything, or work on a file…" disabled={running || conversationLoading || routingChecking}
+                {queued.length > 0 && <div className="sp-queued" role="list" aria-label="Queued messages">
+                  {queued.map(item => <div key={item.id} className="sp-queued-item" role="listitem"><span className="sp-queued-label">Queued</span><span className="sp-queued-text">{item.content}</span><button type="button" aria-label="Remove queued message" title="Remove" onClick={() => void removeQueued(item.id)}>×</button></div>)}
+                  <small>{activeBot.name} reads {queued.length === 1 ? "this" : "these"} at the next step.</small>
+                </div>}
+                <textarea ref={inputRef} className="sp-input" rows={1} value={draft} aria-label="Message" placeholder={running ? `Add to the task, ${activeBot.name} reads it at the next step…` : "Ask anything, or work on a file…"} disabled={conversationLoading || routingChecking}
                   onChange={event => setDraft(event.target.value)}
                   onPaste={event => {
                     const images = Array.from(event.clipboardData.items).filter(item => item.kind === "file" && item.type.startsWith("image/"))
@@ -1095,16 +1169,18 @@ export default function Home() {
                     if (!event.clipboardData.getData("text/plain")) event.preventDefault();
                     void attachFiles(images);
                   }}
-                  onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} />
+                  onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void (running ? queueDraft() : send()); } }} />
                 <div className="sp-composer-actions">
                   <input ref={fileRef} type="file" multiple hidden accept="image/*,.pdf,.docx,.txt,.md,.csv,.json,.log,.xml,.yaml,.yml" onChange={event => void attachFiles(event.target.files)} />
                   <button type="button" className="sp-attach" onClick={() => fileRef.current?.click()} disabled={running || uploading || routingChecking} aria-label="Attach files" title="Attach files"><span aria-hidden="true">+</span></button>
+                  {running && <button type="button" className="sp-send sp-queue" onClick={() => void queueDraft()} disabled={!draft.trim() || !runId}
+                    aria-label="Queue message" title="Queue for the agent's next step"><span aria-hidden="true">↑</span></button>}
                   <button type="button" className="sp-send" onClick={() => running ? void stop() : void send()}
                     disabled={running ? stopping || !runId : botSaving || conversationLoading || uploading || routingChecking || (!draft.trim() && !pending.length) || (!activeBot.model && !choice)}
                     aria-label={running ? "Stop agent" : "Send message"} title={running ? "Stop agent" : "Send message"}><span aria-hidden="true">{running ? stopping || !runId ? "…" : "■" : "↑"}</span></button>
                 </div>
               </div>
-              <div className="sp-composer-meta"><span>{routingChecking ? <span role="status">Checking for a specialist…</span> : "Enter to send · Shift+Enter for a new line"}</span><span title={contextInfo ? `Approximately ${contextInfo.estimatedTokens.toLocaleString()} / ${contextInfo.limit.toLocaleString()} tokens` : undefined}>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span></div>
+              <div className="sp-composer-meta"><span>{routingChecking ? <span role="status">Checking for a specialist…</span> : running ? "Enter queues for the next step · ■ stops" : "Enter to send · Shift+Enter for a new line"}</span><span title={contextInfo ? `Approximately ${contextInfo.estimatedTokens.toLocaleString()} / ${contextInfo.limit.toLocaleString()} tokens` : undefined}>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span></div>
             </div>}
           </div>
           {reviewTarget && <CodeReview target={reviewTarget} onClose={closeReview} onEditLockChange={onEditLockChange} notice={reviewNotice} />}

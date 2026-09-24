@@ -199,6 +199,8 @@ export type StreamEvent =
   | { type: "contract"; contract: TaskContract }
   | { type: "context"; estimatedTokens: number; limit: number; omittedMessages: number }
   | { type: "error"; message: string }
+  // A message the user typed while the agent worked, delivered at the start of a round (lib/steering.ts).
+  | { type: "user_message"; messageId: string; queueId: string; content: string }
   | { type: "done" };
 
 export type Emit = (event: StreamEvent) => void;

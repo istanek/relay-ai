@@ -197,6 +197,9 @@ export class RunProgress {
     return { fresh, warning, stop: this.stopped, stalled: this.stalled };
   }
 
+  /** A message from the user during the run changes what counts as progress; earlier stalls no longer apply. */
+  resetForUserMessage() { this.stalled = 0; this.warned = false; }
+
   instruction() { return this.warned && this.stalled > 0 ? `\n\n${PROGRESS_CORRECTION}\nRecent measured activity: ${JSON.stringify(this.recent)}` : ""; }
   reason() { return "Stopped repeated inspections after a bounded correction because they produced no new evidence or changed result. Report the verified findings and their coverage; any unverified or unfinished work remains unfinished."; }
 }

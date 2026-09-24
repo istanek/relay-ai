@@ -124,7 +124,9 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
   };
   const facts: Partial<Record<CoverageGap, boolean>> = {};
   let prepared = reviewEvidence(rows, 18000, redact);
-  const userRequest = redactText(rows.find(row => row.role === "user")?.content ?? "");
+  // Messages the user added while the agent worked extend the request the answer is judged against.
+  const [firstRequest, ...added] = rows.filter(row => row.role === "user").map(row => row.content);
+  const userRequest = redactText([firstRequest ?? "", ...added.map(text => `Added while the agent was working: ${text}`)].join("\n\n"));
   answer = redactText(answer);
   const boundedAnswer = excerpt(answer, 8000);
   const boundedRequest = excerpt(userRequest, 3000);
