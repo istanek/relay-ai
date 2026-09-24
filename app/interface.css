@@ -10,6 +10,9 @@
   --sp-danger: #b03636; --sp-danger-bg: #fceeee;
   --sp-selection-bg: #5b3cba; --sp-selection-ink: #fff;
   --sp-success: #167447; --sp-success-bg: #def4e7;
+  /* Light appearance: the RTX Spark key-visual backdrop behind frosted layout panes. */
+  --sp-wallpaper: url("/backgrounds/spark-light.webp");
+  --sp-pane: rgb(255 255 255 / .5); --sp-pane-side: rgb(246 246 250 / .52); --sp-panel: transparent;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -22,6 +25,7 @@
   --sp-danger: #ffaaaa; --sp-danger-bg: #3a252b;
   --sp-selection-bg: #bea5ff; --sp-selection-ink: #171021;
   --sp-success: #78dfa9; --sp-success-bg: #153d2b;
+  --sp-wallpaper: none; --sp-pane: var(--sp-surface); --sp-pane-side: var(--sp-bg); --sp-panel: var(--sp-surface);
 }
 /* Black: a true black background with neutral greys, for OLED screens and anyone who finds the dark theme too purple. */
 :root[data-theme="black"] {
@@ -35,6 +39,7 @@
   --sp-danger: #ffaaaa; --sp-danger-bg: #2e1a1c;
   --sp-selection-bg: #bea5ff; --sp-selection-ink: #120d1a;
   --sp-success: #78dfa9; --sp-success-bg: #10301f;
+  --sp-wallpaper: none; --sp-pane: var(--sp-surface); --sp-pane-side: var(--sp-bg); --sp-panel: var(--sp-surface);
 }
 @media (prefers-color-scheme: dark) {
   :root[data-theme="system"] {
@@ -48,6 +53,7 @@
     --sp-danger: #ffaaaa; --sp-danger-bg: #3a252b;
     --sp-selection-bg: #bea5ff; --sp-selection-ink: #171021;
     --sp-success: #78dfa9; --sp-success-bg: #153d2b;
+    --sp-wallpaper: none; --sp-pane: var(--sp-surface); --sp-pane-side: var(--sp-bg); --sp-panel: var(--sp-surface);
   }
 }
 html, body { background: var(--sp-surface); color: var(--sp-ink); color-scheme: inherit; }
@@ -58,7 +64,7 @@ button { touch-action: manipulation; }
 input, select, textarea { accent-color: var(--sp-accent); }
 ::selection { background: var(--sp-selection-bg); color: var(--sp-selection-ink); text-shadow: none; }
 * { scrollbar-width: thin; scrollbar-color: var(--sp-line-strong) transparent; }
-.sp-shell { --sp-sidebar-size: min(var(--sp-sidebar-width, 224px), 50%); display: grid; grid-template-columns: var(--sp-sidebar-size) minmax(0, 1fr); grid-template-rows: 78px minmax(0, 1fr); font-size: 14px; background: var(--sp-surface); }
+.sp-shell { --sp-sidebar-size: min(var(--sp-sidebar-width, 224px), 50%); display: grid; grid-template-columns: var(--sp-sidebar-size) minmax(0, 1fr); grid-template-rows: 78px minmax(0, 1fr); font-size: 14px; background: var(--sp-surface) var(--sp-wallpaper) center / cover no-repeat; }
 .sp-shell::before { display: none; }
 .sp-sidebar-resizer { position: absolute; top: 0; bottom: 0; left: var(--sp-sidebar-size); width: 10px; transform: translateX(-50%); cursor: col-resize; touch-action: none; z-index: 10; outline: none; }
 .sp-sidebar-resizer::after { content: ""; position: absolute; inset: 0 4px; background: transparent; transition: background .12s; }
@@ -66,9 +72,9 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-sidebar-resizer:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: -2px; }
 .sp-sidebar-dragging, .sp-sidebar-dragging * { cursor: col-resize !important; user-select: none !important; }
 .sp-body { display: contents; }
-.sp-topbar { grid-column: 2; grid-row: 1; padding: 14px 28px; border-bottom: 1px solid var(--sp-line); gap: 16px; z-index: 30; }
+.sp-topbar { grid-column: 2; grid-row: 1; padding: 14px 28px; border-bottom: 1px solid var(--sp-line); gap: 16px; z-index: 30; background: var(--sp-pane); }
 .sp-page-title { font-family: inherit; font-size: 13px; line-height: 1.5; font-weight: 600; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sp-body > .sp-sidebar { grid-column: 1; grid-row: 1 / -1; background: var(--sp-bg); border-right: 1px solid var(--sp-line); padding: 0 14px 14px; gap: 0; min-width: 0; }
+.sp-body > .sp-sidebar { grid-column: 1; grid-row: 1 / -1; background: var(--sp-pane-side); border-right: 1px solid var(--sp-line); padding: 0 14px 14px; gap: 0; min-width: 0; }
 .sp-brand { display: flex; flex: 0 0 78px; align-items: center; gap: 10px; padding: 0 8px; font-size: 12px; letter-spacing: .025em; }
 .sp-brand > span { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; color: var(--sp-accent); background: var(--sp-selected); }
 .sp-brand svg, .sp-author svg { fill: currentColor; width: 20px; height: 20px; }
@@ -90,7 +96,7 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-rail-bottom .sp-agent-settings-button { display: flex; gap: 10px; align-items: center; border: 0; border-top: 1px solid var(--sp-line); border-radius: 0; background: none; color: var(--sp-ink); padding: 14px 10px 10px; }
 .sp-agent-settings-button svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.4; }
 .sp-agent-settings-button[aria-current] { color: var(--sp-accent); background: var(--sp-selected) !important; border-radius: 8px; }
-.sp-main { grid-column: 2; grid-row: 2; min-width: 0; padding: 0; }
+.sp-main { grid-column: 2; grid-row: 2; min-width: 0; padding: 0; background: var(--sp-pane); }
 .sp-chat-layout { display: flex; flex: 1; min-height: 0; min-width: 0; }
 .sp-chat-layout > .sp-panel { min-width: 0; }
 .sp-chat-reviewing .sp-stream { padding-inline: 24px; }
@@ -132,7 +138,7 @@ input, select, textarea { accent-color: var(--sp-accent); }
   .sp-code-review { width: 100%; max-width: none; min-width: 0; height: 50%; border-left: 0; border-top: 1px solid var(--sp-line-strong); }
   .sp-review-header { padding-block: 10px; }
 }
-.sp-panel { border: 0; border-radius: 0; box-shadow: none; overflow: hidden; }
+.sp-panel { border: 0; border-radius: 0; box-shadow: none; overflow: hidden; background: var(--sp-panel); }
 .sp-stream { padding: 28px 34px 18px; overscroll-behavior: contain; }
 .sp-turn { width: min(100%, 780px); margin-inline: auto; overflow-wrap: anywhere; }
 .sp-turn + .sp-turn { border: 0; margin-top: 38px; padding-top: 0; }
