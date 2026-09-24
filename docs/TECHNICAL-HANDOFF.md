@@ -313,6 +313,25 @@ Added 2026-09-23 (branch `refactor/architecture-hardening`):
   (3840x2160 webp, 108 KB) is made from the 16k key visual by
   `scripts/make-light-wallpaper.mjs`, which is byte-for-byte reproducible.
   Electron check: `scripts/ui-light-wallpaper.mjs`.
+- **Smooth long chats.** Scrolling a long chat jerked every 2 s, typing lagged and
+  streaming saturated the main thread: every render of the page re-parsed and
+  re-highlighted every reply (react-markdown builds a processor per call), about
+  0.35-0.42 s for 40 long turns, and the page rendered on the 2 s conversation
+  poll, each keystroke, each token and the run clock. Now each turn is a memoised
+  `ChatTurn` with stable props (app/page.tsx), replies render again only when
+  their text changes (app/TurnResponses.tsx, lib/markdownRender.ts: one
+  highlight.js set-up, an LRU cache of finished replies, the live reply
+  throttled to 80-250 ms), the reducer shares unchanged turns and keeps ids on
+  poll and recovery (`reconcileTurns`), and polls keep the previous value when
+  the data is equal (`keepIfEqual`). Following the newest line moved to
+  app/useStickToBottom.ts: a ResizeObserver instead of a per-render effect, and
+  only the reader's own input (wheel, keys, touch, scrollbar) lets go; no
+  `scroll-behavior: smooth` on the stream. Measured with
+  `scripts/ui-scroll-perf.mjs` on a 40-turn chat: long frames over 50 ms went
+  from 7 per 11 s of scrolling, 40 per 30 keystrokes and 52 per stream to none;
+  a keystroke's event time from 376 ms to 32 ms. Behaviour check:
+  `scripts/ui-stick-to-bottom.mjs`. Keep new per-turn props stable (a new
+  object or inline arrow per render silently brings the old cost back).
 
 **1.0.6 (2026-09-23, evening) adds per-bot toolsets, a Diagnostics tab and the
 schedule failure policy.** `BotProfile.tools` is an allow-list edited by group

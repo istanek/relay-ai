@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ICONS, type IconName } from "@/lib/icons";
 import { sseData } from "@/lib/sse";
-import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns, type ConversationSnapshot } from "@/lib/chatTurns";
+import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns, type ConversationSnapshot, type Turn } from "@/lib/chatTurns";
+import { keepIfEqual } from "@/lib/deepEqual";
 import { chatViewReducer, EMPTY_CHAT_VIEW, type RoutingOffer } from "@/lib/chatView";
 import TasksPanel from "./TasksPanel";
 import BotAvatar from "./BotAvatar";
@@ -26,6 +27,7 @@ import type { OfflineModel as LocalModel } from "@/lib/offlineModels";
 import TurnResponses from "./TurnResponses";
 import { botConversationTurns, handoffTakeoverIndex } from "@/lib/botConversationView";
 import CodeReview, { CodeReviewContext, CopyCodeButton, type ReviewTarget } from "./CodeReview";
+import { useStickToBottom } from "./useStickToBottom";
 import type {
   Attachment,
   Conversation,
@@ -117,6 +119,31 @@ function AttachmentChips({ items, onRemove }: { items: Attachment[]; onRemove?: 
   );
 }
 
+const CONTINUE_PROMPT = "Continue the previous task. First inspect the last action's effects, then finish the remaining work and verify the result.";
+
+type ChatTurnProps = {
+  turn: Turn; bot: BotProfile; historical: boolean; canContinue: boolean;
+  onOpenBot: (botId: string) => void; onReviewFile: (target: ReviewTarget) => void; onOpenConversation: (id: string) => void; onContinue: () => void;
+};
+
+/**
+ * One exchange of the chat, memoised with stable props. The page renders on every poll, keystroke and run-clock
+ * tick; a long chat must not render with it, because each reply is markdown with highlighted code (0.35-0.42 s for
+ * 40 long turns, scripts/ui-scroll-perf.mjs). A turn renders again only when the reducer gives it a new object.
+ */
+const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, onOpenBot, onReviewFile, onOpenConversation, onContinue }: ChatTurnProps) {
+  const parts = useMemo(() => turn.responses?.length ? turn.responses : [{ id: turn.id, bot, content: turn.reply, thinking: turn.thinking }],
+    [turn.responses, turn.id, turn.reply, turn.thinking, bot]);
+  return <article className="sp-turn">
+    {turn.question && <div className="sp-prompt"><p className="sp-said">{turn.question}</p><div className="sp-message-actions"><CopyCodeButton content={turn.question} label="Copy prompt" /></div></div>}
+    <AttachmentChips items={turn.attachments} />
+    <TurnResponses parts={parts} done={turn.done || historical} onOpenBot={onOpenBot} />
+
+    {!historical && <RunReceiptView onReviewFile={onReviewFile} onOpenConversation={onOpenConversation} run={turn.run} stats={turn.stats} error={turn.error} steps={turn.stages.length} stages={turn.stages}
+      onContinue={canContinue ? onContinue : undefined} />}
+  </article>;
+});
+
 export default function Home() {
   const [bots, setBots] = useState<BotProfile[]>([DEFAULT_BOT]);
   const [activeBotId, setActiveBotId] = useState("spark");
@@ -195,7 +222,8 @@ export default function Home() {
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
-  const streamRef = useRef<HTMLDivElement | null>(null);
+  const stick = useStickToBottom(running);
+  const jumpToLatest = stick.jump;
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const openReview = useCallback((target: ReviewTarget) => {
@@ -217,20 +245,7 @@ export default function Home() {
     if (node) { node.style.height = "auto"; node.style.height = `${Math.min(node.scrollHeight, 200)}px`; }
   }, [draft, activeId, agentSettingsOpen]);
 
-  // Follow the text down while it is being written, but stop following the
-  // moment the reader scrolls up to re-read something.
-  const pinnedRef = useRef(true);
-  useEffect(() => {
-    const node = streamRef.current;
-    if (!node || !pinnedRef.current) return;
-    node.scrollTop = node.scrollHeight;
-  });
-
-  const onScroll = useCallback(() => {
-    const node = streamRef.current;
-    if (!node) return;
-    pinnedRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60;
-  }, []);
+  // Following the newest line while the agent writes lives in useStickToBottom.
 
   useEffect(() => () => { abortRef.current?.abort(); routingRequest.current?.abort(); }, []);
 
@@ -240,7 +255,7 @@ export default function Home() {
       return fetch("/api/conversations")
         .then((response) => response.json())
         .then((data: { conversations: Conversation[] }) => {
-          if (revision === conversationListRevision.current) setConversations(data.conversations);
+          if (revision === conversationListRevision.current) setConversations(current => keepIfEqual(current, data.conversations));
           return data.conversations;
         })
         .catch(() => [] as Conversation[]);
@@ -301,7 +316,7 @@ export default function Home() {
         if (!response.ok) throw new Error("Could not refresh models.");
         const data: ModelCatalog = await response.json();
         if (controller.signal.aborted) return null;
-        setEndpoints(data.endpoints);
+        setEndpoints(current => keepIfEqual(current, data.endpoints));
 
         const available = data.endpoints.flatMap((endpoint) =>
           endpoint.models.map((model) => ({ endpoint: endpoint.id, model })),
@@ -342,10 +357,10 @@ export default function Home() {
 
   const applyLocalSnapshot = useCallback((data: LocalSnapshot) => {
     localServerRef.current = data.server;
-    setLocalServer(data.server);
-    setLocalModels(current => (data.models ?? current).map(model => ({ ...model,
+    setLocalServer(current => keepIfEqual(current, data.server));
+    setLocalModels(current => keepIfEqual(current, (data.models ?? current).map(model => ({ ...model,
       loaded: model.loaded && model.format !== "safetensors" && data.server.ours && data.server.running && !data.server.loading && data.server.model === model.name,
-    })));
+    }))));
   }, []);
 
   const refreshLocal = useCallback(async () => {
@@ -549,11 +564,11 @@ export default function Home() {
       const target = snapshotPreview(data.runs, data.codePreview);
       if (target) showAutomaticReview(target);
       setUploadError(null);
-      pinnedRef.current = true;
+      jumpToLatest();
       } catch (error) { if (navigation === navigationRef.current) setUploadError((error as Error).message); }
       finally { if (navigation === navigationRef.current) dispatch({ type: "loading", loading: false }); }
     },
-    [detachView, canLeaveEditor, showAutomaticReview],
+    [detachView, canLeaveEditor, showAutomaticReview, jumpToLatest],
   );
 
   const newConversation = useCallback(() => {
@@ -717,7 +732,7 @@ export default function Home() {
 
     if (!override && followUpText === undefined) { setDraft(""); setPending([]); }
     dispatch({ type: "turnAdded", id: turnId, question, attachments });
-    pinnedRef.current = true;
+    jumpToLatest();
 
     // The reducer applies each event to its turn; the effects on the sidebar,
     // the bot tab and the preview panel stay here. The stage fallback bot and
@@ -725,7 +740,8 @@ export default function Home() {
     // started, not the current render.
     const apply = (event: StreamEvent) => {
       if (abortRef.current !== controller) return;
-      dispatch({ type: "streamEvent", turnId, conversationId: conversationId!, fallbackBotId: activeBotId, event });
+      // The reducer ignores these two (their effects are below); skipping the dispatch skips a page render per event.
+      if (event.type !== "code_preview" && event.type !== "title") dispatch({ type: "streamEvent", turnId, conversationId: conversationId!, fallbackBotId: activeBotId, event });
       switch (event.type) {
         case "code_preview":
           showAutomaticReview(previewTarget(event.preview));
@@ -809,7 +825,14 @@ export default function Home() {
         }
       } catch { /* Last rendered data is still available. */ }
     }
-  }, [activeId, activeBot, activeBotId, bots, botSaving, choice, conversationLoading, delegation, historicalBotView, draft, loadConversations, pending, routingOffer, running, setDraft, setPending]);
+  }, [activeId, activeBot, activeBotId, bots, botSaving, choice, conversationLoading, delegation, historicalBotView, draft, loadConversations, pending, routingOffer, running, setDraft, setPending, jumpToLatest]);
+
+  // Stable handlers for the memoised turns. Continue always sends with the latest `send`, which changes per keystroke.
+  const sendRef = useRef(send);
+  useLayoutEffect(() => { sendRef.current = send; });
+  const continueTask = useCallback(() => void sendRef.current(CONTINUE_PROMPT), []);
+  const openBotView = useCallback((botId: string) => { const id = activeIdRef.current; if (id) void openConversation(id, botId); }, [openConversation]);
+  const openConversationById = useCallback((id: string) => void openConversation(id), [openConversation]);
 
   useEffect(() => {
     const timer = setInterval(() => void loadConversations(), 2000);
@@ -872,7 +895,7 @@ export default function Home() {
     const sync = async () => {
       try {
         const data = await fetch(`/api/chat/queue?conversationId=${encodeURIComponent(conversationId)}`, { cache: "no-store", signal: controller.signal }).then(response => response.json());
-        if (!controller.signal.aborted) setQueued((data.queued ?? []).map((item: { id: string; content: string }) => ({ id: item.id, content: item.content })));
+        if (!controller.signal.aborted) setQueued(current => keepIfEqual(current, (data.queued ?? []).map((item: { id: string; content: string }) => ({ id: item.id, content: item.content }))));
       } catch { /* The next tick retries. */ }
     };
     void sync();
@@ -890,7 +913,7 @@ export default function Home() {
       try {
         const response = await fetch("/api/chat/queue", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "claim", conversationId }) });
         const data: { items?: { id: string; content: string }[]; runStatus?: string | null } = await response.json();
-        setQueued([]);
+        setQueued(current => current.length ? [] : current);
         if (!response.ok || !data.items?.length) return;
         const text = data.items.map(item => item.content).join("\n\n");
         if (justFinished && (data.runStatus === "completed" || data.runStatus === "needs_review")) setFollowUp({ conversationId, text });
@@ -909,15 +932,17 @@ export default function Home() {
   useEffect(() => {
     if (!running || !activeId || streamingRef.current) return;
     const controller = new AbortController(), navigation = navigationRef.current;
-    let busy = false;
+    let busy = false, lastSnapshot = "";
     const refresh = async () => {
       if (busy || document.hidden || controller.signal.aborted) return;
       busy = true;
       try {
         const response = await fetch(`/api/conversations/${encodeURIComponent(activeId)}`, { signal: controller.signal, cache: "no-store" });
         if (!response.ok) return;
-        const data: ConversationSnapshot = await response.json();
-        if (controller.signal.aborted || navigation !== navigationRef.current) return;
+        const text = await response.text();
+        if (controller.signal.aborted || navigation !== navigationRef.current || text === lastSnapshot) return;
+        lastSnapshot = text;
+        const data: ConversationSnapshot = JSON.parse(text);
         if (data.conversation.bot_id !== conversationOwner && activeBotId === conversationOwner) {
           setActiveBotId(data.conversation.bot_id); lastBotChats.current[data.conversation.bot_id] = activeId;
           try { localStorage.setItem("spark-chat.bot", data.conversation.bot_id); } catch { /* Optional UI preference. */ }
@@ -941,7 +966,8 @@ export default function Home() {
   }, [activeId, activeBotId, conversationOwner, running, runId, showAutomaticReview, loadConversations]);
 
   const shownRun = [...turns].reverse().find(turn => turn.run)?.run;
-  const visibleTurns = botConversationTurns(turns, activeBotId, conversationOwner);
+  const visibleTurns = useMemo(() => botConversationTurns(turns, activeBotId, conversationOwner), [turns, activeBotId, conversationOwner]);
+  const lastVisibleTurnId = visibleTurns.at(-1)?.id;
   const incomingHandoff = turns.flatMap(turn => turn.responses ?? []).reverse().find(part => part.handoff?.to.id === activeBotId)?.handoff;
   const turnsBeforeTakeover = Math.max(0, handoffTakeoverIndex(turns, activeBotId));
   const botStatus = (botId: string) => {
@@ -1144,7 +1170,8 @@ export default function Home() {
             </div>}
             {!historicalBotView && <ActivityBar key={`${activeId || "new-chat"}:${activeBotId}`} turns={visibleTurns} running={running} elapsed={elapsed} />}
             {incomingHandoff && <div className="sp-delegated-context"><div><strong>Task from {incomingHandoff.from.name}</strong><small>{turnsBeforeTakeover > 0 ? `${turnsBeforeTakeover} earlier ${turnsBeforeTakeover === 1 ? "turn stays" : "turns stay"} in ${incomingHandoff.from.name}'s history. ` : ""}The original request, work and task history remain available to {activeBot.name}.</small></div><button type="button" onClick={() => activeId && void openConversation(activeId, incomingHandoff.from.id)}>View {incomingHandoff.from.name} history</button></div>}
-            <div className="sp-stream" ref={streamRef} onScroll={onScroll}>
+            <div className="sp-stream" ref={stick.scrollerRef}>
+              <div className={cx("sp-stream-content", visibleTurns.length === 0 && "empty")} ref={stick.contentRef}>
               {visibleTurns.length === 0 ? (
                 <div className="sp-intro">
                   <span className="sp-intro-spark"><BotAvatar bot={activeBot} /></span><h1>What shall we work on?</h1>
@@ -1153,17 +1180,11 @@ export default function Home() {
                   </p>
                 </div>
               ) : (
-                visibleTurns.map((turn) => (
-                  <article className="sp-turn" key={turn.id}>
-                    {turn.question && <div className="sp-prompt"><p className="sp-said">{turn.question}</p><div className="sp-message-actions"><CopyCodeButton content={turn.question} label="Copy prompt" /></div></div>}
-                    <AttachmentChips items={turn.attachments} />
-                    <TurnResponses parts={turn.responses?.length ? turn.responses : [{ id: turn.id, bot: activeBot, content: turn.reply, thinking: turn.thinking }]} done={turn.done || historicalBotView} onOpenBot={botId => activeId && void openConversation(activeId, botId)} />
-
-                    {!historicalBotView && <RunReceiptView onReviewFile={openReview} onOpenConversation={id => void openConversation(id)} run={turn.run} stats={turn.stats} error={turn.error} steps={turn.stages.length} stages={turn.stages}
-                      onContinue={!delegation && !running && turn.id === visibleTurns.at(-1)?.id ? () => void send("Continue the previous task. First inspect the last action's effects, then finish the remaining work and verify the result.") : undefined} />}
-                  </article>
-                ))
+                visibleTurns.map(turn => <ChatTurn key={turn.id} turn={turn} bot={activeBot} historical={historicalBotView}
+                  canContinue={!delegation && !running && turn.id === lastVisibleTurnId} onOpenBot={openBotView} onReviewFile={openReview}
+                  onOpenConversation={openConversationById} onContinue={continueTask} />)
               )}
+              </div>
             </div>
 
             {!historicalBotView && plan.length > 0 && (

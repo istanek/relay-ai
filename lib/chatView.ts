@@ -1,6 +1,7 @@
 import type { Attachment, Conversation, PlanStep, ReviewTarget, StreamEvent, TaskContract } from "./types";
 import type { BotIdentity } from "./botTypes";
-import { findActiveRun, newTurn, type ConversationSnapshot, type Turn } from "./chatTurns";
+import { findActiveRun, newTurn, reconcileTurns, type ConversationSnapshot, type Turn } from "./chatTurns";
+import { keepIfEqual } from "./deepEqual";
 
 /**
  * The per-conversation view state of the chat page, as one pure reducer.
@@ -137,12 +138,16 @@ export function chatViewReducer(state: ChatViewState, action: ChatViewAction): C
     // A dropped observer connection recovers the durable run: turns, running and runId only.
     case "recovered": {
       const active = findActiveRun(action.snapshot.runs);
-      return { ...state, ...(action.turns ? { turns: action.turns } : {}), running: Boolean(active), runId: active?.id ?? null, elapsed: active ? state.elapsed : 0 };
+      return { ...state, ...(action.turns ? { turns: reconcileTurns(state.turns, action.turns) } : {}), running: Boolean(active), runId: active?.id ?? null, elapsed: active ? state.elapsed : 0 };
     }
     // The reopened-run poll: while a run is active the tracked runId stays; when it ends the indicators clear.
+    // An unchanged snapshot returns the same state, so a poll that finds nothing new renders nothing.
     case "polled": {
       const active = findActiveRun(action.snapshot.runs);
-      const polled = { ...state, openedConversation: action.snapshot.conversation, turns: action.turns, plan: action.snapshot.plan ?? [], contract: action.snapshot.contract ?? null };
+      const turns = reconcileTurns(state.turns, action.turns), openedConversation = keepIfEqual(state.openedConversation, action.snapshot.conversation);
+      const plan = keepIfEqual(state.plan, action.snapshot.plan ?? []), contract = keepIfEqual(state.contract, action.snapshot.contract ?? null);
+      const unchanged = turns === state.turns && openedConversation === state.openedConversation && plan === state.plan && contract === state.contract;
+      const polled = unchanged ? state : { ...state, openedConversation, turns, plan, contract };
       return active ? polled : { ...polled, running: false, stopping: false, runId: null, elapsed: 0 };
     }
     case "tick": { const elapsed = state.running ? action.seconds : 0; return elapsed === state.elapsed ? state : { ...state, elapsed }; }

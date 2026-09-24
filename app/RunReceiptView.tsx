@@ -2,7 +2,7 @@
 import WorkerResults from "./WorkerResults";
 import TaskOversight from "./TaskOversight";
 import StageAttachments from "./StageAttachments";
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { ExportObsidianButton } from "./ObsidianSettings";
 import type { AgentRun, Attachment, RunReceipt, RunStats, ToolStageState } from "@/lib/types";
 import type { ReviewFile } from "./CodeReview";
@@ -10,11 +10,15 @@ import { isMarkdown, isImage, OpenHtmlButton } from "./ArtifactPreview";
 type Stage = { id: string; label: string; detail?: string; state: ToolStageState; attachments?: Attachment[] };
 import { reviewGapNotes, reviewRows, reviewSummary, runNotice } from "@/lib/reviewPresentation";
 
-export default function RunReceiptView({ run, stats, error, steps, stages = [], onContinue, onReviewFile, onOpenConversation }: { run?: AgentRun; stats?: RunStats | null; error?: string | null; steps: number; stages?: Stage[]; onContinue?: () => void; onReviewFile?: (target: ReviewFile) => void; onOpenConversation?: (id: string) => void }) {
+const NO_STAGES: Stage[] = [];
+
+/** Memoised with ChatTurn: a long chat renders its receipts again only when that turn changes. */
+export default memo(function RunReceiptView({ run, stats, error, steps, stages = NO_STAGES, onContinue, onReviewFile, onOpenConversation }: { run?: AgentRun; stats?: RunStats | null; error?: string | null; steps: number; stages?: Stage[]; onContinue?: () => void; onReviewFile?: (target: ReviewFile) => void; onOpenConversation?: (id: string) => void }) {
   const [open, setOpen] = useState(false);
-  let receipt: RunReceipt | null = null;
-  try { receipt = JSON.parse(run?.receipt || "null"); } catch { /* Retain the outcome even without a valid receipt. */ }
-  const sources = Array.from(new Map((receipt?.sources ?? []).map(source => [source.url, source])).values());
+  const receipt = useMemo(() => {
+    try { return JSON.parse(run?.receipt || "null") as RunReceipt | null; } catch { return null; /* Retain the outcome even without a valid receipt. */ }
+  }, [run?.receipt]);
+  const sources = useMemo(() => Array.from(new Map((receipt?.sources ?? []).map(source => [source.url, source])).values()), [receipt]);
   const verification = receipt?.verification, notice = runNotice(run, error), review = reviewSummary(receipt?.semanticReview);
   if (!run && !stats && !error) return null;
   return <div className="sp-run-result">
@@ -61,4 +65,4 @@ export default function RunReceiptView({ run, stats, error, steps, stages = [], 
       </>}
     </details>
   </div>;
-}
+});

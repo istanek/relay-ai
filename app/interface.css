@@ -139,7 +139,11 @@ input, select, textarea { accent-color: var(--sp-accent); }
   .sp-review-header { padding-block: 10px; }
 }
 .sp-panel { border: 0; border-radius: 0; box-shadow: none; overflow: hidden; background: var(--sp-panel); }
-.sp-stream { padding: 28px 34px 18px; overscroll-behavior: contain; }
+/* An opaque scroller is composited at every display scale (keeping ClearType); in light, --sp-panel is transparent so the wallpaper shows. */
+.sp-stream { padding: 28px 34px 18px; overscroll-behavior: contain; background: var(--sp-panel); }
+/* The turns sit in one wrapper that useStickToBottom observes; while the chat is empty it centres the intro. */
+.sp-stream-content.empty { display: flex; flex-direction: column; min-height: 100%; }
+.sp-stream-content.empty > .sp-intro { flex: 1 0 auto; height: auto; }
 .sp-turn { width: min(100%, 780px); margin-inline: auto; overflow-wrap: anywhere; }
 .sp-turn + .sp-turn { border: 0; margin-top: 38px; padding-top: 0; }
 .sp-said { display: block; width: fit-content; max-width: 88%; margin: 0 0 26px auto; padding: 12px 17px; border-radius: 14px 14px 4px 14px; background: var(--sp-said); font-size: 13px; line-height: 1.65; }
