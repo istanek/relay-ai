@@ -21,6 +21,19 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
   if (request.method === "GET") return response.end(JSON.stringify({ data: [{ id: "fixture-model" }] }));
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Steering fixture" }, finish_reason: "stop" }] }));
   requests.push(body);
+  const lastUser = body.messages.filter(message => message.role === "user").at(-1)?.content;
+  if (lastUser === "Explain it in detail.") {
+    // Phase 2: an answer that would not end on its own; only "Send now" ends this step.
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    const chunk = text => response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}
+
+`);
+    chunk("A long explanation begins");
+    const timer = setInterval(() => chunk(" and continues"), 150);
+    response.on("close", () => clearInterval(timer));
+    return;
+  }
+  if (lastUser === "Keep it short.") return reply(response, { content: "Short version: done." });
   if (requests.length === 1) { await gate; return reply(response, { content: "Looking at the workspace first.", calls: [{ name: "list_files", args: {} }] }); }
   const last = body.messages.filter(message => message.role !== "system").at(-1);
   assert.equal(last.role, "user"); assert.equal(last.content, STEER, "the queued message is the newest input of the next request");
@@ -65,9 +78,24 @@ try {
   assert.equal(await queued.count(), 0, "the chip leaves once the agent took the message");
   await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
   await capture("delivered.png");
-  assert.equal(requests.length, 2); assert.deepEqual(errors, []);
-  writeFileSync(join(output, "proof.json"), JSON.stringify({ composerOpenWhileRunning: true, queuedChip: true, deliveredAtNextStep: true, requests: requests.length, errors }, null, 2));
-  console.log("Steering UI passed: open composer while running, queued chip, delivery at the next step, answer addresses it.");
+  assert.equal(requests.length, 2);
+  // Phase 2: "Send now" interrupts an answer that would otherwise never end, and the task continues with the message.
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await box.fill("Explain it in detail.");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await page.getByText(/A long explanation begins/).waitFor();
+  await box.fill("Keep it short.");
+  await box.press("Enter");
+  await queued.getByText("Keep it short.", { exact: true }).waitFor();
+  await capture("send-now.png");
+  await page.getByRole("button", { name: "Send now", exact: true }).click();
+  await page.getByText("Short version: done.", { exact: true }).waitFor({ timeout: 15000 });
+  await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
+  assert.equal(await queued.count(), 0);
+  await capture("sent-now.png");
+  assert.equal(requests.length, 4); assert.deepEqual(errors, []);
+  writeFileSync(join(output, "proof.json"), JSON.stringify({ composerOpenWhileRunning: true, queuedChip: true, deliveredAtNextStep: true, sendNowInterruptsStep: true, requests: requests.length, errors }, null, 2));
+  console.log("Steering UI passed: open composer while running, queued chip, delivery at the next step, Send now interrupts a step and the task continues.");
 } finally {
   release?.();
   await app?.close().catch(() => {});

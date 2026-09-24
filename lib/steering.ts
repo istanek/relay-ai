@@ -71,3 +71,37 @@ export function claimLeftovers(conversationId: string): { items: QueuedMessage[]
   const last = items.at(-1);
   return { items, runStatus: last ? getRun(last.runId)?.status ?? null : null };
 }
+
+/**
+ * "Send now": the queued messages should not wait for the current step. Each
+ * round of the loop registers one step controller; interrupting it aborts the
+ * model request or the running tool of that round (not the run), every call of
+ * the round still gets a result that says it was interrupted, and the next
+ * round starts with the queued messages. Closing rounds are not interruptible:
+ * the run must still end with its summary.
+ */
+export const INTERRUPTED_BY_USER = "Interrupted by the user, who added a message. This step may be incomplete; check its effects before repeating it.";
+type Step = { controller: AbortController; interruptible: boolean };
+const stepStore = globalThis as typeof globalThis & { sparkSteeringSteps?: Map<string, Step> };
+const steps = (): Map<string, Step> => stepStore.sparkSteeringSteps ??= new Map<string, Step>();
+
+/** Start the step of a round; the returned signal combines the run's own signal with this step's. */
+export function beginStep(runId: string | undefined, runSignal: AbortSignal | undefined, interruptible: boolean): { signal: AbortSignal | undefined; interrupted: () => boolean } {
+  if (!runId) return { signal: runSignal, interrupted: () => false };
+  const controller = new AbortController();
+  steps().set(runId, { controller, interruptible });
+  const signal = runSignal ? AbortSignal.any([runSignal, controller.signal]) : controller.signal;
+  return { signal, interrupted: () => controller.signal.aborted && !runSignal?.aborted };
+}
+export function endStep(runId: string | undefined) { if (runId) steps().delete(runId); }
+
+/** Interrupt the current step so waiting messages arrive now; false when nothing waits or the step cannot be interrupted. */
+export function interruptStep(conversationId: string, runId: string): boolean {
+  const run = getRun(runId);
+  if (!run || run.conversation_id !== conversationId || run.status !== "running") throw new Error("The agent is no longer running.");
+  const step = steps().get(runId);
+  if (!step || !step.interruptible || step.controller.signal.aborted || !hasQueuedMessages(runId)) return false;
+  step.controller.abort(Object.assign(new Error(INTERRUPTED_BY_USER), { name: "AbortError", interrupted: true }));
+  log("info", "steering.interrupt", { runId, queued: queues().get(runId)?.length ?? 0 });
+  return true;
+}

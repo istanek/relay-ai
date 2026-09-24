@@ -206,7 +206,7 @@ export async function streamTurn(messages: Message[], cfg: TurnConfig, options: 
   options.signal?.throwIfAborted();
   for (const [index, call] of partials) options.onToolArguments?.(index, call.function.name, call.function.arguments, true);
   if (!result.finishReason) throw new InterruptedModelStreamError(result);
-  if (result.finishReason === "length" && partials.size) throw new OutputLimitError(result, cfg.maxTokens);
+  if (result.finishReason === "length" && partials.size) throw new OutputLimitError(result, cfg.maxTokens, [...partials.values()]);
   result.toolCalls = [...partials.entries()].sort(([a], [b]) => a - b).map(([, call]) => call);
   return result;
 }

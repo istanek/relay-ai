@@ -23,6 +23,19 @@
   --sp-selection-bg: #bea5ff; --sp-selection-ink: #171021;
   --sp-success: #78dfa9; --sp-success-bg: #153d2b;
 }
+/* Black: a true black background with neutral greys, for OLED screens and anyone who finds the dark theme too purple. */
+:root[data-theme="black"] {
+  color-scheme: dark;
+  --sp-bg: #000000; --sp-surface: #0a0a0a; --sp-inset: #141414;
+  --sp-ink: #f2f2f2; --sp-muted: #a8a8a8; --sp-faint: #8c8c8c;
+  --sp-line: #262626; --sp-line-strong: #3a3a3a;
+  --sp-accent: #b49aff; --sp-accent-hover: #c7b3ff; --sp-selected: #1c1c1c;
+  --sp-said: #171717; --sp-lift: 0 16px 40px #000a;
+  --sp-warning: #f3c16c; --sp-warning-bg: #2a2418;
+  --sp-danger: #ffaaaa; --sp-danger-bg: #2e1a1c;
+  --sp-selection-bg: #bea5ff; --sp-selection-ink: #120d1a;
+  --sp-success: #78dfa9; --sp-success-bg: #10301f;
+}
 @media (prefers-color-scheme: dark) {
   :root[data-theme="system"] {
     color-scheme: dark;
@@ -310,7 +323,7 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-advanced[open] > summary { margin-bottom: 14px; }
 .sp-settings-content > footer { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-top: 26px; padding: 18px 0 0; border-top: 1px solid var(--sp-line); font-size: 10px; color: var(--sp-muted); }
 .sp-settings-content > footer > button { flex-shrink: 0; background: var(--sp-ink); color: var(--sp-surface); border: 0; padding: 10px 14px; border-radius: 8px; cursor: pointer; font-size: 12px; }
-.sp-theme-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 24px 0; }
+.sp-theme-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 24px 0; }
 .sp-theme-options > button { display: grid; gap: 12px; padding: 12px; background: var(--sp-surface); border: 1px solid var(--sp-line-strong); border-radius: 12px; text-align: left; cursor: pointer; font-size: 12px; }
 .sp-theme-options > button[aria-pressed=true] { border-color: var(--sp-accent); box-shadow: 0 0 0 1px var(--sp-accent); color: var(--sp-accent); }
 .sp-theme-preview { display: flex; height: 80px; border: 1px solid #ddddE5; border-radius: 6px; overflow: hidden; background: #fff; }
@@ -322,6 +335,9 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-theme-preview.dark > i { background: #131418; border-color: #414250; }
 .sp-theme-preview.dark b:not(:first-child) { background: #444350; }
 .sp-theme-preview.system { background: linear-gradient(90deg, #fff 50%, #1a1b20 50%); }
+.sp-theme-preview.black { background: #0a0a0a; border-color: #3a3a3a; }
+.sp-theme-preview.black > i { background: #000; border-color: #3a3a3a; }
+.sp-theme-preview.black b:not(:first-child) { background: #333; }
 
 /* Existing inspectors and editors use the same tokens in both appearances. */
 .sp-modal { z-index: 60; background: #11121b66; }
@@ -352,10 +368,10 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-reply .sp-code-reviewable pre { cursor: pointer; }
 .hljs { background: var(--sp-inset); color: var(--sp-ink); }
 .hljs-subst { color: var(--sp-ink); }
-:root[data-theme=dark] .hljs-keyword, :root[data-theme=dark] .hljs-selector-tag { color: #d7aaff; }
-:root[data-theme=dark] .hljs-string, :root[data-theme=dark] .hljs-attr { color: #a9d7a9; }
-:root[data-theme=dark] .hljs-number, :root[data-theme=dark] .hljs-literal, :root[data-theme=dark] .hljs-title { color: #f2c087; }
-:root[data-theme=dark] .hljs-comment { color: #aba9bc; }
+:root:is([data-theme=dark], [data-theme=black]) .hljs-keyword, :root:is([data-theme=dark], [data-theme=black]) .hljs-selector-tag { color: #d7aaff; }
+:root:is([data-theme=dark], [data-theme=black]) .hljs-string, :root:is([data-theme=dark], [data-theme=black]) .hljs-attr { color: #a9d7a9; }
+:root:is([data-theme=dark], [data-theme=black]) .hljs-number, :root:is([data-theme=dark], [data-theme=black]) .hljs-literal, :root:is([data-theme=dark], [data-theme=black]) .hljs-title { color: #f2c087; }
+:root:is([data-theme=dark], [data-theme=black]) .hljs-comment { color: #aba9bc; }
 @media (prefers-color-scheme: dark) {
   :root[data-theme=system] .hljs-keyword, :root[data-theme=system] .hljs-selector-tag { color: #d7aaff; }
   :root[data-theme=system] .hljs-string, :root[data-theme=system] .hljs-attr { color: #a9d7a9; }
@@ -585,4 +601,9 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-queued-text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 5.5em; overflow: auto; }
 .sp-queued-item button { flex: none; border: 0; background: none; color: var(--sp-muted); cursor: pointer; font-size: 15px; line-height: 1; }
 .sp-queued small { color: var(--sp-muted); font-size: 11px; }
-.sp-composer-actions .sp-queue { margin-left: auto; margin-right: 8px; }
+.sp-composer-actions .sp-queue { margin-left: auto; margin-right: 2px; }
+/* Both buttons carry .sp-send (margin-left: auto); only the first one may take the free space, so Stop sits right beside it. */
+.sp-composer-actions .sp-queue + .sp-send { margin-left: 0; }
+.sp-queued-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.sp-queued-now { border: 1px solid var(--sp-accent); border-radius: 7px; padding: 3px 10px; background: var(--sp-surface); color: var(--sp-accent); font-size: 12px; font-weight: 600; cursor: pointer; }
+.sp-queued-now:hover { background: var(--sp-selected); }

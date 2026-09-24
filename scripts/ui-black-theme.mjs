@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { pathToFileURL, fileURLToPath } from "node:url";
+import { tempWorkspace } from "../tests/helpers.mjs";
+
+/**
+ * Settings > Appearance offers Black: choosing it saves the preference and turns
+ * the app background pure black with neutral surfaces.
+ *
+ *   SPARK_PLAYWRIGHT_MODULE=<playwright/index.mjs> SPARK_BUILD_DIR=.next-check node scripts/ui-black-theme.mjs
+ */
+const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
+const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
+let app;
+const errors = [], output = join(root, "tests/.tmp/ui-black-theme");
+try {
+  const env = { ...process.env };
+  for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete env[name];
+  Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: process.env.SPARK_BUILD_DIR || ".next-preview", SPARK_CHAT_PROFILE: join(temp.path, "profile"),
+    SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path,
+    LLAMA_MODEL_DIRS: join(temp.path, "external"), LLAMA_PORT: "18093", OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false",
+    LLM_ENDPOINTS: "test", LLM_TEST_URL: "http://127.0.0.1:9/v1", LLM_TEST_LABEL: "Fixture", LLM_TEST_TYPE: "openai", LLM_MODEL: "fixture-model" });
+  delete env.ELECTRON_RUN_AS_NODE;
+  const launcher = join(temp.path, "launch.cjs");
+  writeFileSync(launcher, `const { app } = require('electron'); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env, timeout: 60000 });
+  const page = await app.firstWindow(); page.setDefaultTimeout(20000); page.on("pageerror", error => errors.push(error.message));
+  await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("region", { name: "Settings", exact: true }).getByRole("button", { name: "Appearance", exact: true }).click();
+  const black = page.getByRole("group", { name: "Color theme", exact: true }).getByRole("button", { name: "Black", exact: true });
+  await black.click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "black");
+  const colors = await page.evaluate(() => { const style = getComputedStyle(document.documentElement); return { bg: style.getPropertyValue("--sp-bg").trim(), surface: style.getPropertyValue("--sp-surface").trim(), body: getComputedStyle(document.body).backgroundColor }; });
+  // The production CSS minifier shortens #000000 to #000; the painted colour is what matters.
+  assert.ok(["#000", "#000000"].includes(colors.bg), colors.bg); assert.equal(colors.surface, "#0a0a0a");
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".sp-sidebar")).backgroundColor), "rgb(0, 0, 0)", "the sidebar paints pure black");
+  assert.equal(await black.getAttribute("aria-pressed"), "true");
+  const saved = await page.evaluate(async () => (await fetch("/api/ui-preferences")).json());
+  assert.equal(saved.preferences.theme, "black", "the choice is saved");
+  mkdirSync(output, { recursive: true });
+  await page.getByRole("button", { name: "Close settings", exact: true }).click();
+  await app.evaluate(async ({ BrowserWindow }) => { await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true }); });
+  await page.waitForTimeout(350);
+  const data = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG().toString("base64"));
+  writeFileSync(join(output, "black.png"), Buffer.from(data, "base64"));
+  await page.reload(); await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "black", "the saved theme survives a reload");
+  assert.deepEqual(errors, []);
+  console.log(`Black theme UI passed: saved, applied (${colors.bg} background) and kept after reload.`);
+} finally {
+  await app?.close().catch(() => {});
+  temp.cleanup();
+}

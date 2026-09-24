@@ -2,7 +2,7 @@ import { getSetting, setSetting } from "./db";
 import { validModelChoice } from "./modelChoice";
 import { sameModel, SIDEBAR_WIDTH, type UiPreferences } from "./uiPreferenceTypes";
 const key = "ui.preferences";
-const themes = ["light", "dark", "system"];
+const themes = ["light", "dark", "black", "system"];
 function validSidebarWidth(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= SIDEBAR_WIDTH.min && value <= SIDEBAR_WIDTH.max;
 }
@@ -26,7 +26,7 @@ export function saveUiPreferences(value: unknown): UiPreferences {
   if (!Object.keys(patch).length || Object.keys(patch).some(name => !["theme", "pinnedModels", "sidebarWidth"].includes(name))) throw new Error("Unknown preference.");
   const next = uiPreferences();
   if ("theme" in patch) {
-    if (typeof patch.theme !== "string" || !themes.includes(patch.theme)) throw new Error("Choose light, dark or system appearance.");
+    if (typeof patch.theme !== "string" || !themes.includes(patch.theme)) throw new Error("Choose light, dark, black or system appearance.");
     next.theme = patch.theme as UiPreferences["theme"];
   }
   if ("pinnedModels" in patch) next.pinnedModels = pins(patch.pinnedModels);

@@ -816,9 +816,18 @@ export default function Home() {
     return () => clearInterval(timer);
   }, [loadConversations]);
 
-  /** Enter while the agent works: the message waits on the server and the agent reads it at the start of its next step. */
-  const queueDraft = useCallback(async () => {
+  /** "Send now": the agent stops its current step (generation or a running tool) and continues the task with the queued messages. */
+  const sendNow = useCallback(async () => {
+    if (!activeId || !runId) return;
+    try {
+      const response = await fetch("/api/chat/queue", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "interrupt", conversationId: activeId, runId }) });
+      if (!response.ok) { const data = await response.json(); throw new Error(data.error || "Could not interrupt the current step."); }
+    } catch (error) { setUploadError((error as Error).message); }
+  }, [activeId, runId]);
+  /** Enter while the agent works: the message waits on the server and the agent reads it at the start of its next step; Ctrl+Enter also interrupts that step. */
+  const queueDraft = useCallback(async (now = false) => {
     const text = draft.trim();
+    if (!text && now && queued.length) { void sendNow(); return; }
     if (!text || !activeId || !runId) return;
     setDraft("");
     try {
@@ -826,8 +835,9 @@ export default function Home() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not queue this message.");
       setQueued(current => [...current, { id: data.queued.id, content: data.queued.content }]);
+      if (now) void sendNow();
     } catch (error) { setDraft(text); setUploadError((error as Error).message); }
-  }, [draft, activeId, runId, setDraft]);
+  }, [draft, activeId, runId, setDraft, queued.length, sendNow]);
   const removeQueued = useCallback(async (id: string) => {
     if (!activeId) return;
     const item = queued.find(entry => entry.id === id);
@@ -1173,7 +1183,7 @@ export default function Home() {
                 </div>}
                 {queued.length > 0 && <div className="sp-queued" role="list" aria-label="Queued messages">
                   {queued.map(item => <div key={item.id} className="sp-queued-item" role="listitem"><span className="sp-queued-label">Queued</span><span className="sp-queued-text">{item.content}</span><button type="button" aria-label="Remove queued message" title="Remove" onClick={() => void removeQueued(item.id)}>×</button></div>)}
-                  <small>{activeBot.name} reads {queued.length === 1 ? "this" : "these"} at the next step.</small>
+                  <div className="sp-queued-footer"><small>{activeBot.name} reads {queued.length === 1 ? "this" : "these"} at the next step.</small><button type="button" className="sp-queued-now" onClick={() => void sendNow()} title="Interrupt the current step and continue the task with this message (Ctrl+Enter)">Send now</button></div>
                 </div>}
                 <textarea ref={inputRef} className="sp-input" rows={1} value={draft} aria-label="Message" placeholder={running ? `Add to the task, ${activeBot.name} reads it at the next step…` : "Ask anything, or work on a file…"} disabled={conversationLoading || routingChecking}
                   onChange={event => setDraft(event.target.value)}
@@ -1185,7 +1195,7 @@ export default function Home() {
                     if (!event.clipboardData.getData("text/plain")) event.preventDefault();
                     void attachFiles(images);
                   }}
-                  onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void (running ? queueDraft() : send()); } }} />
+                  onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void (running ? queueDraft(event.ctrlKey || event.metaKey) : send()); } }} />
                 <div className="sp-composer-actions">
                   <input ref={fileRef} type="file" multiple hidden accept="image/*,.pdf,.docx,.txt,.md,.csv,.json,.log,.xml,.yaml,.yml" onChange={event => void attachFiles(event.target.files)} />
                   <button type="button" className="sp-attach" onClick={() => fileRef.current?.click()} disabled={running || uploading || routingChecking} aria-label="Attach files" title="Attach files"><span aria-hidden="true">+</span></button>
@@ -1196,7 +1206,7 @@ export default function Home() {
                     aria-label={running ? "Stop agent" : "Send message"} title={running ? "Stop agent" : "Send message"}><span aria-hidden="true">{running ? stopping || !runId ? "…" : "■" : "↑"}</span></button>
                 </div>
               </div>
-              <div className="sp-composer-meta"><span>{routingChecking ? <span role="status">Checking for a specialist…</span> : running ? "Enter queues for the next step · ■ stops" : "Enter to send · Shift+Enter for a new line"}</span><span title={contextInfo ? `Approximately ${contextInfo.estimatedTokens.toLocaleString()} / ${contextInfo.limit.toLocaleString()} tokens` : undefined}>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span></div>
+              <div className="sp-composer-meta"><span>{routingChecking ? <span role="status">Checking for a specialist…</span> : running ? "Enter queues for the next step · Ctrl+Enter sends now · ■ stops" : "Enter to send · Shift+Enter for a new line"}</span><span title={contextInfo ? `Approximately ${contextInfo.estimatedTokens.toLocaleString()} / ${contextInfo.limit.toLocaleString()} tokens` : undefined}>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span></div>
             </div>}
           </div>
           {reviewTarget && <CodeReview target={reviewTarget} onClose={closeReview} onEditLockChange={onEditLockChange} notice={reviewNotice} />}

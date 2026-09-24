@@ -1,6 +1,6 @@
 import { addMessage, updateMessage } from "./db";
 import { endCodeProgress } from "./codeProgress";
-import { reduceOutputReasoning, OUTPUT_RECOVERY_HINT } from "./outputBudget";
+import { reduceOutputReasoning, OUTPUT_RECOVERY_HINT, PROSE_CONTINUATION_HINT } from "./outputBudget";
 import { InterruptedModelStreamError } from "./interruptedStream";
 import { botIdentity } from "./botTypes";
 import { log } from "./log";
@@ -41,18 +41,37 @@ export function recordStreamRecovery(error: InterruptedModelStreamError, ctx: Ru
   ctx.emit({ type: "stage", id, label: "Recovering interrupted response", icon: "list", state: "done", detail });
 }
 
-/** Only a reasoning-only cutoff is retried automatically: no action was issued, and the next request changes strategy instead of looping. */
-export const canRecoverOutput = (gate: { cutOffTool: boolean; content: string; reasoning: string; outputRecoveries: number; round: number; maxRounds: number }): boolean =>
-  !gate.cutOffTool && !gate.content.trim() && Boolean(gate.reasoning.trim()) && gate.outputRecoveries < 1 && gate.round + 1 < gate.maxRounds;
+/**
+ * Any response cut off at the output limit is retried: a long reasoning, a long
+ * answer (continued from where it stopped) or a cut-off tool call (never
+ * executed; rebuilt in smaller steps). Until 2026-09-24 only the reasoning case
+ * recovered, so a model writing a large file ended the whole run after one
+ * request. Bounded: at most twice per run, and never twice in a row, because a
+ * second consecutive cutoff means the smaller-steps request did not help.
+ */
+export const OUTPUT_RECOVERY_LIMIT = 2;
+export const canRecoverOutput = (gate: { outputRecoveries: number; round: number; maxRounds: number; lastRecoveryRound?: number }): boolean =>
+  gate.outputRecoveries < OUTPUT_RECOVERY_LIMIT && gate.round + 1 < gate.maxRounds && gate.lastRecoveryRound !== gate.round - 1;
 
-export function recordOutputRecovery(cfg: TurnConfig, ctx: RunContext, storedId: string, counters: RecoveryCounters, budget: OutputBudget): void {
+export type OutputCutoff = { kind: "reasoning" | "prose" | "tool"; tools: { name: string; argumentChars: number }[] };
+export const outputCutoff = (content: string, cutOff: { name: string; argumentChars: number }[] = []): OutputCutoff =>
+  ({ kind: cutOff.length ? "tool" : content.trim() ? "prose" : "reasoning", tools: cutOff });
+
+export function recordOutputRecovery(cfg: TurnConfig, ctx: RunContext, storedId: string, counters: RecoveryCounters, budget: OutputBudget, cutoff: OutputCutoff = { kind: "reasoning", tools: [] }, round?: number): void {
   counters.outputRecoveries += 1; budget.recoveringOutput = true;
-  log("info", "run.guard", { runId: ctx.runId, guard: "output-recovery", maxTokens: cfg.maxTokens });
+  if (round !== undefined) counters.lastOutputRecoveryRound = round;
+  log("info", "run.guard", { runId: ctx.runId, guard: "output-recovery", kind: cutoff.kind, maxTokens: cfg.maxTokens, recovery: counters.outputRecoveries });
   const reasoningChange = reduceOutputReasoning(cfg);
   const id = `recover_${storedId}`;
-  const detail = `The model used its ${cfg.maxTokens.toLocaleString("en-US")}-token response budget on reasoning. Retrying once with a request for smaller concrete steps${reasoningChange}; the token limit is unchanged.`;
+  const limit = `${cfg.maxTokens.toLocaleString("en-US")}-token`;
+  const names = [...new Set(cutoff.tools.map(tool => tool.name))].join(", "), chars = cutoff.tools.reduce((sum, tool) => sum + tool.argumentChars, 0);
+  const detail = cutoff.kind === "tool"
+    ? `The ${names} call was cut off at the ${limit} response limit after ${chars.toLocaleString("en-US")} characters and was not executed. Retrying with a request to build it in smaller complete steps${reasoningChange}; the token limit is unchanged.`
+    : cutoff.kind === "prose"
+      ? `The answer was cut off at the ${limit} response limit. Retrying with a request to continue exactly where it stopped${reasoningChange}; the token limit is unchanged.`
+      : `The model used its ${limit} response budget on reasoning. Retrying with a request for smaller concrete steps${reasoningChange}; the token limit is unchanged.`;
   // Unlike recover_stream, these rows carry no speaker snapshot; reopened chats attribute them to the default bot.
   addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "recover_output", arguments: "{}" } }]) });
-  addMessage(ctx.conversationId, "tool", JSON.stringify({ detail, instruction: OUTPUT_RECOVERY_HINT, noActionExecuted: true }), { runId: ctx.runId, name: "recover_output", toolCallId: id, detail, state: "done" });
+  addMessage(ctx.conversationId, "tool", JSON.stringify({ detail, instruction: cutoff.kind === "prose" ? PROSE_CONTINUATION_HINT : OUTPUT_RECOVERY_HINT, noActionExecuted: true }), { runId: ctx.runId, name: "recover_output", toolCallId: id, detail, state: "done" });
   ctx.emit({ type: "stage", id, label: "Recovering from response limit", detail, icon: "list", state: "done" });
 }

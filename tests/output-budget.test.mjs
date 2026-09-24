@@ -42,10 +42,11 @@ test("a persisted 1200-token limit cuts off coding; saving 16k lets the same tas
   assert.equal(stopped.status, "budget_exhausted");
   assert.match(stopped.error, /1,200 tokens/);
   assert.match(stopped.error, /No partial tool call was executed/);
-  assert.equal(JSON.parse(stopped.stats).completionTokens, 20, "Provider usage survives a cut-off tool call");
+  assert.match(stopped.error, /One automatic recovery was already attempted/, "the cut-off write recovered once; the second consecutive cutoff stops the run");
+  assert.equal(JSON.parse(stopped.stats).completionTokens, 40, "Provider usage of both cut-off requests survives");
   assert.equal(existsSync(join(root, "budget-fixture.html")), false);
-  assert.equal(listMessages(conversation.id).some(row => row.role === "tool"), false);
-  assert.equal(listMessages(conversation.id).some(row => row.tool_calls), false, "No truncated JSON re-enters context");
+  assert.deepEqual(listMessages(conversation.id).filter(row => row.role === "tool").map(row => row.name), ["recover_output"], "only the recovery note, never a truncated write");
+  assert.ok(listMessages(conversation.id).filter(row => row.tool_calls).every(row => JSON.parse(row.tool_calls).every(call => call.function.name === "recover_output")), "No truncated JSON re-enters context");
 
   const saved = await saveSettings(new Request("http://localhost/api/agent-settings", { method: "POST", headers: { origin: "http://localhost", "content-type": "application/json" }, body: JSON.stringify({ ...settings, maxOutputTokens: 16384 }) }));
   assert.equal(saved.status, 200);
@@ -54,7 +55,7 @@ test("a persisted 1200-token limit cuts off coding; saving 16k lets the same tas
   assert.equal(finished.status, "completed");
   assert.equal(readFileSync(join(root, "budget-fixture.html"), "utf8"), source);
   assert.equal(JSON.parse(finished.receipt).changes.length, 1);
-  assert.deepEqual(provider.requests.map(body => body.max_tokens), [1200, 16384, 16384]);
+  assert.deepEqual(provider.requests.map(body => body.max_tokens), [1200, 1200, 16384, 16384]);
 });
 
 for (const reasoningOnly of [false, true]) test(`output exhaustion with ${reasoningOnly ? "only reasoning" : "partial prose"} preserves progress and reports the actual per-response limit`, async () => {
@@ -62,12 +63,11 @@ for (const reasoningOnly of [false, true]) test(`output exhaustion with ${reason
   const conversation = createConversation("Cutoff"); addMessage(conversation.id, "user", "Write code");
   const result = await runChat(conversation.id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
   assert.equal(result.status, "budget_exhausted"); assert.match(result.reason, /1,200 tokens/);
-  assert.equal(provider.requests.length, reasoningOnly ? 2 : 1, "At most one changed-strategy recovery, only for reasoning-only output");
-  if (reasoningOnly) {
-    assert.match(result.reason, /One automatic recovery/);
-    assert.ok(provider.requests[1].messages.some(message => message.role === "system" && message.content.includes("small working file first")));
-    assert.equal(provider.requests[1].max_tokens, 1200, "Explicit generation limit is preserved");
-  }
+  assert.equal(provider.requests.length, 2, "one changed-strategy recovery, then the second consecutive cutoff ends the run");
+  assert.match(result.reason, /One automatic recovery/);
+  assert.ok(provider.requests[1].messages.some(message => message.role === "system" && message.content.includes("small working file first")));
+  assert.equal(provider.requests[1].max_tokens, 1200, "Explicit generation limit is preserved");
+  if (!reasoningOnly) assert.ok(provider.requests[1].messages.some(message => message.role === "tool" && /Continue exactly where it stopped/.test(message.content)), "a cut-off answer is continued, not restarted");
   const stored = listMessages(conversation.id).at(-1);
   assert.equal(reasoningOnly ? stored.reasoning : stored.content, reasoningOnly ? "Working through the code." : "Partial code explanation.");
 });
@@ -109,7 +109,7 @@ test("Continue after output cutoff supplies an incremental recovery strategy wit
   await drain(await chat(request(input))); assert.equal(listRuns(conversation.id).at(-1).status, "budget_exhausted");
   continued = true;
   await drain(await chat(request({ ...input, resume: true, message: { content: "Continue" } })));
-  assert.equal(provider.requests.length, 2); assert.equal(existsSync(join(root, "cut.html")), false);
+  assert.equal(provider.requests.length, 3, "one in-run recovery, then Continue"); assert.equal(existsSync(join(root, "cut.html")), false);
 });
 
 test("a spent round budget prevents automatic output recovery", async () => {
@@ -130,7 +130,7 @@ test("native Ollama length termination never executes even parseable tool argume
   const conversation = createConversation("Ollama cutoff"); addMessage(conversation.id, "user", "Write code");
   const result = await runChat(conversation.id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
   assert.equal(result.status, "budget_exhausted"); assert.match(result.reason, /No partial tool call was executed/);
-  assert.equal(result.stats.completionTokens, 1200);
+  assert.equal(result.stats.completionTokens, 2400, "the cut-off request and its one recovery");
   assert.equal(existsSync(join(root, "must-not-exist.txt")), false);
 });
 
