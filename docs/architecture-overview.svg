@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="976" viewBox="0 0 1600 976" font-family="Segoe UI, Inter, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#6b7280"/>
+    </marker>
+    <style>
+      .title { font-size: 30px; font-weight: 700; fill: #111827; }
+      .subtitle { font-size: 15px; fill: #6b7280; }
+      .layer { font-size: 13px; font-weight: 700; fill: #6b7280; letter-spacing: 1.2px; }
+      .box { rx: 12; ry: 12; stroke-width: 1.5; }
+      .h { font-size: 16px; font-weight: 700; fill: #111827; }
+      .t { font-size: 12.5px; fill: #374151; }
+      .s { font-size: 11.5px; fill: #6b7280; }
+      .tag { font-size: 11px; font-weight: 700; fill: #ffffff; }
+      .flow { stroke: #6b7280; stroke-width: 1.6; fill: none; marker-end: url(#arrow); }
+      .flowl { font-size: 11.5px; fill: #6b7280; }
+    </style>
+  </defs>
+  <rect width="1600" height="976" fill="#f8f7fc"/>
+  <text x="48" y="54" class="title">RTX SPARK AI · architecture (1.0.6)</text>
+  <text x="48" y="78" class="subtitle">Electron desktop shell over a local Next.js server, a team of bots on one agent loop, everything stored in a local SQLite profile.</text>
+
+  <!-- Desktop shell -->
+  <text x="48" y="118" class="layer">DESKTOP SHELL</text>
+  <rect x="48" y="128" width="1504" height="86" class="box" fill="#ffffff" stroke="#c4b5fd"/>
+  <text x="68" y="156" class="h">Electron (Windows x64 / ARM64)</text>
+  <text x="68" y="178" class="t">Native window · session token injected into every request · local launcher and unsigned NSIS installers · managed llama-server lifecycle · Chromium lent to page fetching</text>
+  <text x="68" y="198" class="s">electron/main.js · scripts/release.mjs · 7-Zip/NSIS extraction audit · payload manifests + SHA-256 · GitLab release assets</text>
+
+  <!-- UI -->
+  <text x="48" y="248" class="layer">USER INTERFACE  (Next.js 16, React)</text>
+  <rect x="48" y="258" width="360" height="118" class="box" fill="#ffffff" stroke="#e5e7eb"/>
+  <text x="66" y="284" class="h">Chat</text>
+  <text x="66" y="304" class="t">Streaming replies, thinking blocks, activity</text>
+  <text x="66" y="322" class="t">timeline, run receipts with Jev decisions,</text>
+  <text x="66" y="340" class="t">artifact preview, code review, uploads</text>
+  <text x="66" y="360" class="s">app/page.tsx · chatView reducer · RunReceiptView</text>
+
+  <rect x="424" y="258" width="360" height="118" class="box" fill="#ffffff" stroke="#e5e7eb"/>
+  <text x="442" y="284" class="h">Bots bar</text>
+  <text x="442" y="304" class="t">Team tabs with avatars, handoff banners,</text>
+  <text x="442" y="322" class="t">Bot settings (personality, model, teammates,</text>
+  <text x="442" y="340" class="t">tool groups), generated icons, transfer</text>
+  <text x="442" y="360" class="s">BotSettings · BotTransfer · ToolApproval card</text>
+
+  <rect x="800" y="258" width="360" height="118" class="box" fill="#ffffff" stroke="#e5e7eb"/>
+  <text x="818" y="284" class="h">Tasks</text>
+  <text x="818" y="304" class="t">Per-bot schedules (interval / cron), run</text>
+  <text x="818" y="322" class="t">history, pause / resume / run now, failure</text>
+  <text x="818" y="340" class="t">count before a recurring task pauses</text>
+  <text x="818" y="360" class="s">TasksPanel · schedule_task confirmation</text>
+
+  <rect x="1176" y="258" width="376" height="118" class="box" fill="#ffffff" stroke="#e5e7eb"/>
+  <text x="1194" y="284" class="h">Settings</text>
+  <text x="1194" y="304" class="t">Connections, local models, image generator,</text>
+  <text x="1194" y="322" class="t">Jev / X / search, agent limits, identity &amp;</text>
+  <text x="1194" y="340" class="t">memory, accounts &amp; MCP, skills, Diagnostics</text>
+  <text x="1194" y="360" class="s">AgentSettings · DiagnosticsSettings</text>
+
+  <!-- Perimeter -->
+  <rect x="48" y="398" width="1504" height="40" class="box" fill="#ede9fe" stroke="#c4b5fd"/>
+  <text x="68" y="424" class="t"><tspan font-weight="700" fill="#4c1d95">HTTP perimeter</tspan>  same-origin + desktop session on every /api route · every route declares its method/body policy (lib/httpPerimeter.ts) · secrets never leave the process</text>
+
+  <!-- Core -->
+  <text x="48" y="474" class="layer">AGENT CORE  (lib/)</text>
+  <rect x="48" y="484" width="520" height="190" class="box" fill="#ffffff" stroke="#a78bfa" stroke-width="2"/>
+  <text x="66" y="510" class="h">Agent loop · lib/llm.ts + runLoop*.ts</text>
+  <text x="66" y="532" class="t">plan → tool calls → deterministic checks (verify_task) → Jev review → repair or deliver</text>
+  <text x="66" y="552" class="t">Task contract with acceptance criteria · false “done” withdrawn and repaired once</text>
+  <text x="66" y="572" class="t">Budget &amp; recovery: output limit, interrupted stream, small context, compaction</text>
+  <text x="66" y="592" class="t">Speaker = bot: persona, model, toolset (availableTools(bot)), handoffs, delegation</text>
+  <text x="66" y="612" class="t">Approvals: Ask / Auto with a destructive-command floor; handoff and schedule always ask</text>
+  <text x="66" y="632" class="t">Per-bot lessons (learnFromRun), memory tool, user profile, history recall</text>
+  <text x="66" y="656" class="s">runLoopState · runBudget · runLoopHandoff · runLoopDispatch · runLoopCompletion</text>
+
+  <rect x="584" y="484" width="300" height="190" class="box" fill="#ffffff" stroke="#e5e7eb"/>
+  <text x="602" y="510" class="h">Jev review · lib/typesafe.ts</text>
+  <text x="602" y="532" class="t">Independent judge of finished answers:</text>
+  <text x="602" y="550" class="t">addresses request? unsupported success</text>
+  <text x="602" y="568" class="t">claim? research grounded? sources that</text>
+  <text x="602" y="586" class="t">steer the reader? criteria met / unmet /</text>
+  <text x="602" y="604" class="t">not shown. Coverage gaps, thresholds</text>
+  <text x="602" y="622" class="t">measured on a labelled set (78/80).</text>
+  <text x="602" y="656" class="s">reviewEvidence · reviewCoverage · jev-eval.mjs</text>
+
+  <rect x="900" y="484" width="300" height="190" class="box" fill="#ffffff" stroke="#e5e7eb"/>
+  <text x="918" y="510" class="h">Scheduler · lib/scheduledTasks.ts</text>
+  <text x="918" y="532" class="t">Claims due tasks in SQLite transactions,</text>
+  <text x="918" y="550" class="t">one run at a time, fresh chat per run,</text>
+  <text x="918" y="568" class="t">unattended-run instruction (window since</text>
+  <text x="918" y="586" class="t">previous run), pause after 3 failures,</text>
+  <text x="918" y="604" class="t">needs_review counts as delivered.</text>
+  <text x="918" y="622" class="t">Bots create tasks with schedule_task.</text>
+  <text x="918" y="656" class="s">cronSchedule · agentScheduling · taskCoordinator</text>
+
+  <rect x="1216" y="484" width="336" height="190" class="box" fill="#ffffff" stroke="#e5e7eb"/>
+  <text x="1234" y="510" class="h">Team · lib/bots.ts, botRouting.ts</text>
+  <text x="1234" y="532" class="t">Bundled team: Spark (coordinator), Elon</text>
+  <text x="1234" y="550" class="t">(web &amp; X news), Picaso (design, images),</text>
+  <text x="1234" y="568" class="t">Einstein (deep research), Mia (coding).</text>
+  <text x="1234" y="586" class="t">Teammate links, specialist suggestion,</text>
+  <text x="1234" y="604" class="t">handoff with confirmation, read-only</text>
+  <text x="1234" y="622" class="t">delegation to parallel workers.</text>
+  <text x="1234" y="656" class="s">defaultBots.ts (generated) · botTransfer · delegation</text>
+
+  <!-- Tools -->
+  <text x="48" y="712" class="layer">TOOLS  (lib/tools.ts, filtered per bot)</text>
+  <g font-size="12px" fill="#374151">
+    <rect x="48" y="722" width="176" height="72" class="box" fill="#ffffff" stroke="#e5e7eb"/><text x="60" y="744" font-weight="700">Research</text><text x="60" y="763">web_search · x_search</text><text x="60" y="781">fetch_page · obs_recall</text>
+    <rect x="236" y="722" width="176" height="72" class="box" fill="#ffffff" stroke="#e5e7eb"/><text x="248" y="744" font-weight="700">Workspace</text><text x="248" y="763">list · read · search</text><text x="248" y="781">view_image</text>
+    <rect x="424" y="722" width="176" height="72" class="box" fill="#ffffff" stroke="#e5e7eb"/><text x="436" y="744" font-weight="700">Files &amp; commands</text><text x="436" y="763">write · edit · run_command</text><text x="436" y="781">ensure_runtime</text>
+    <rect x="612" y="722" width="176" height="72" class="box" fill="#ffffff" stroke="#e5e7eb"/><text x="624" y="744" font-weight="700">Team</text><text x="624" y="763">handoff · delegate</text><text x="624" y="781">schedule_task</text>
+    <rect x="800" y="722" width="176" height="72" class="box" fill="#ffffff" stroke="#e5e7eb"/><text x="812" y="744" font-weight="700">Planning &amp; checks</text><text x="812" y="763">update_plan · contract</text><text x="812" y="781">verify_task</text>
+    <rect x="988" y="722" width="176" height="72" class="box" fill="#ffffff" stroke="#e5e7eb"/><text x="1000" y="744" font-weight="700">Memory</text><text x="1000" y="763">memory · user_profile</text><text x="1000" y="781">history · sessions</text>
+    <rect x="1176" y="722" width="176" height="72" class="box" fill="#ffffff" stroke="#e5e7eb"/><text x="1188" y="744" font-weight="700">Integrations</text><text x="1188" y="763">MCP · skills</text><text x="1188" y="781">Gmail · Drive · Calendar</text>
+    <rect x="1364" y="722" width="188" height="72" class="box" fill="#ffffff" stroke="#e5e7eb"/><text x="1376" y="744" font-weight="700">Images</text><text x="1376" y="763">generate_image</text><text x="1376" y="781">bot icons</text>
+  </g>
+
+  <!-- Providers & storage -->
+  <text x="48" y="832" class="layer">MODELS &amp; SERVICES</text>
+  <rect x="48" y="842" width="740" height="96" class="box" fill="#ffffff" stroke="#e5e7eb"/>
+  <text x="66" y="866" class="h">Model connections</text>
+  <text x="66" y="888" class="t">Local llama.cpp (managed server, GGUF library, grammar projection) · Ollama on this machine or the LAN</text>
+  <text x="66" y="906" class="t">Cloud: NVIDIA Inference · xAI / Grok · OpenAI · Anthropic · OpenRouter · Ollama Cloud · per-bot model choice</text>
+  <text x="66" y="926" class="s">Jev = TypeSafe System One API (jev-1.13.0) · X.com research via xAI · image generator · DuckDuckGo search (no key)</text>
+
+  <text x="812" y="832" class="layer">LOCAL STORAGE  (%APPDATA%\spark-chat)</text>
+  <rect x="812" y="842" width="740" height="96" class="box" fill="#fff7ed" stroke="#fdba74"/>
+  <text x="830" y="866" class="h">SQLite profile · config · logs · workspace</text>
+  <text x="830" y="888" class="t">spark-chat.db: conversations, messages, runs &amp; receipts, judgments, bots, scheduled tasks, memories, task ledger</text>
+  <text x="830" y="906" class="t">config.env: connection keys (never exported) · logs/spark-chat.log (JSON lines, scrubbed) · workspace folder for files</text>
+  <text x="830" y="926" class="s">Export/import of bots &amp; tasks · Obsidian export · Diagnostics report reads all of this without keys</text>
+
+  <!-- flows -->
+  <path class="flow" d="M 800 214 L 800 256"/>
+  <path class="flow" d="M 800 376 L 800 396"/>
+  <path class="flow" d="M 800 438 L 800 482"/>
+  <path class="flow" d="M 470 674 L 470 720"/>
+  <path class="flow" d="M 300 794 L 300 840"/>
+  <path class="flow" d="M 1170 674 L 1170 840"/>
+  <text x="480" y="704" class="flowl">the speaker's toolset</text>
+  <text x="1180" y="822" class="flowl">receipts, judgments, tasks</text>
+</svg>

@@ -1,3 +1,4 @@
+import { errorCode } from "./log";
 import type { Endpoint } from "./provider";
 import type { EndpointModels } from "./types";
 import { providerHeaders } from "./providerProtocol";
@@ -63,11 +64,11 @@ export async function listModels(endpoint: Endpoint): Promise<EndpointModels> {
         : `Endpoint returned ${response.status}.`,
     };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = error instanceof Error ? error.message : String(error), code = errorCode(error);
     return {
       ...base,
       models: [],
-      error: /timeout|abort/i.test(message) ? "No answer within 4 seconds." : message,
+      error: /timeout|abort/i.test(message) ? "No answer within 4 seconds." : code ? `${message} (${code})` : message,
     };
   }
 }

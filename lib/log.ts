@@ -43,8 +43,16 @@ export function scrub<T>(value: T): T {
   return value;
 }
 
-export function describeError(error: unknown): { name: string; message: string } {
-  return error instanceof Error ? { name: error.name, message: error.message.slice(0, 500) } : { name: "Error", message: String(error).slice(0, 500) };
+/** 'fetch failed' hides the network reason; the cause's code (ENOTFOUND, ECONNRESET, UND_ERR_SOCKET…) is kept, never the cause's message. */
+export function errorCode(error: unknown): string | undefined {
+  const value = error as { code?: unknown; cause?: { code?: unknown } } | null;
+  const code = value?.cause?.code ?? value?.code;
+  return typeof code === "string" && /^[A-Z][A-Z0-9_]{1,40}$/.test(code) ? code : undefined;
+}
+export function describeError(error: unknown): { name: string; message: string; code?: string } {
+  const code = errorCode(error);
+  const described = error instanceof Error ? { name: error.name, message: error.message.slice(0, 500) } : { name: "Error", message: String(error).slice(0, 500) };
+  return code ? { ...described, code } : described;
 }
 
 function rotate(file: string) {

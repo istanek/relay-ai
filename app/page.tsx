@@ -316,10 +316,26 @@ export default function Home() {
   }, [rememberChoice]);
 
   useEffect(() => {
-    void refreshModels();
-    const timer = setInterval(() => { if (!document.hidden) void refreshModels(); }, 60000);
+    // After sleep the first catalog often fails before the network is back: when a remote connection reports an error, look
+    // again after 5 and 15 seconds, and whenever the window becomes visible or the machine comes back online.
+    let retries: ReturnType<typeof setTimeout>[] = [];
+    const remote = (baseUrl: string) => { try { return !/^(?:127\.|localhost$|\[?::1\]?$)/.test(new URL(baseUrl).hostname); } catch { return false; } };
+    const refresh = async (quick = true) => {
+      const data = await refreshModels();
+      if (!quick || !data?.endpoints.some(endpoint => endpoint.error && remote(endpoint.baseUrl))) return;
+      retries.forEach(clearTimeout);
+      retries = [5000, 15000].map(delay => setTimeout(() => void refresh(false), delay));
+    };
+    void refresh();
+    const timer = setInterval(() => { if (!document.hidden) void refresh(); }, 60000);
+    const visible = () => { if (!document.hidden) void refresh(); };
+    const online = () => void refresh();
+    document.addEventListener("visibilitychange", visible);
+    window.addEventListener("online", online);
     return () => {
-      clearInterval(timer);
+      clearInterval(timer); retries.forEach(clearTimeout);
+      document.removeEventListener("visibilitychange", visible);
+      window.removeEventListener("online", online);
       catalogRequest.current?.abort();
     };
   }, [settingsRevision, refreshModels]);

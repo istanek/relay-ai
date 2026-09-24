@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, shell, safeStorage } from "electron";
+import { app, BrowserWindow, Menu, dialog, shell, safeStorage, powerMonitor } from "electron";
 import { createServer } from "node:net";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -342,3 +342,11 @@ app.on("before-quit", (event) => {
 });
 
 app.on("window-all-closed", () => app.quit());
+// After sleep the server's fetch transport still holds connections from before the network changed (lib/networkReset.ts).
+app.whenReady().then(() => {
+  powerMonitor.on("suspend", () => desktopLog("info", "app.suspend"));
+  for (const event of ["resume", "unlock-screen"]) powerMonitor.on(event, () => {
+    desktopLog("info", `app.${event}`);
+    try { globalThis.__sparkChatNetworkReset?.(event); } catch (error) { desktopLog("warn", "app.network_reset_failed", { error: String(error?.message ?? error).slice(0, 200) }); }
+  });
+});

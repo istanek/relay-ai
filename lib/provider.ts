@@ -1,7 +1,7 @@
 import { boundedNumber, combinedSignal, wait } from "./limits";
 import { sseData } from "./sse";
 import type { ToolDefinition } from "./toolTypes";
-import { log } from "./log";
+import { log, describeError } from "./log";
 import { harnessSettings } from "./harnessSettings";
 import { discoveredEndpoint } from "./ollamaDiscovery";
 import { streamOllama } from "./ollamaChat";
@@ -108,6 +108,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     } catch (error) {
       if (isTaskBudgetError(error)) throw error;
       signal?.throwIfAborted();
+      log("warn", "provider.fetch_failed", { endpoint: cfg.endpoint.id, attempt: retries + 1, ...describeError(error) });
       if (retries++ < 2) { await wait(300 * retries, signal); continue; }
       throw error;
     }
