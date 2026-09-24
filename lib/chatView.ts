@@ -26,12 +26,15 @@ export type ChatViewState = {
   running: boolean; stopping: boolean; runId: string | null; plan: PlanStep[]; contract: TaskContract | null; contextInfo: ContextInfo | null; elapsed: number;
   reviewTarget: ReviewTarget | null; reviewNotice: string; closedPreviewRunId: string | null;
   routingChecking: boolean; routingOffer: RoutingOffer | null;
+  /** A message delivered during a run starts a new turn; stream events addressed to the send's turn follow it there. */
+  turnRedirects: Record<string, string>;
 };
 export const EMPTY_CHAT_VIEW: ChatViewState = Object.freeze({
   openedConversation: null, conversationLoading: false, turns: Object.freeze([] as Turn[]) as Turn[],
   running: false, stopping: false, runId: null, plan: Object.freeze([] as PlanStep[]) as PlanStep[], contract: null, contextInfo: null, elapsed: 0,
   reviewTarget: null, reviewNotice: "", closedPreviewRunId: null,
   routingChecking: false, routingOffer: null,
+  turnRedirects: Object.freeze({}) as Record<string, string>,
 });
 export type ChatViewAction =
   | { type: "detach" }
@@ -58,7 +61,11 @@ export type ChatViewAction =
 
 const sameFile = (current: ReviewTarget | null, target: ReviewTarget) => current?.kind === "file" && target.kind === "file"
   && current.path === target.path && current.root === target.root && current.runId === target.runId && current.sha256 === target.sha256;
-const mapTurn = (state: ChatViewState, turnId: string, change: (turn: Turn) => Turn): ChatViewState => ({ ...state, turns: state.turns.map(turn => turn.id === turnId ? change(turn) : turn) });
+const targetTurn = (state: ChatViewState, turnId: string) => state.turnRedirects[turnId] ?? turnId;
+const mapTurn = (state: ChatViewState, turnId: string, change: (turn: Turn) => Turn): ChatViewState => {
+  const target = targetTurn(state, turnId);
+  return { ...state, turns: state.turns.map(turn => turn.id === target ? change(turn) : turn) };
+};
 const lastPart = (turn: Turn, change: (part: NonNullable<Turn["responses"]>[number]) => NonNullable<Turn["responses"]>[number]) =>
   turn.responses?.map((part, index) => index === turn.responses!.length - 1 ? change(part) : part);
 
@@ -87,6 +94,11 @@ function applyStreamEvent(state: ChatViewState, action: Extract<ChatViewAction, 
         ? { ...decorated, openedConversation: { ...current, bot_id: event.handoff.to.id, handoffBotIds: [...new Set([...(current.handoffBotIds ?? []), event.handoff.from.id])] } }
         : decorated;
     }
+    case "user_message": {
+      const previous = targetTurn(state, turnId), id = `turn-${event.messageId}`;
+      if (state.turns.some(turn => turn.id === id)) return state;
+      return { ...state, turns: [...state.turns.map(turn => turn.id === previous ? { ...turn, done: true } : turn), newTurn(id, event.content, [])], turnRedirects: { ...state.turnRedirects, [turnId]: id } };
+    }
     case "stats": return mapTurn(state, turnId, turn => ({ ...turn, stats: event.stats }));
     case "run": if (!event.run) return state; return { ...mapTurn(state, turnId, turn => ({ ...turn, run: event.run, done: event.run.status !== "running" })), runId: event.run.id };
     case "plan": return { ...state, plan: event.steps };
@@ -104,7 +116,7 @@ export function chatViewReducer(state: ChatViewState, action: ChatViewAction): C
     case "loading": return { ...state, conversationLoading: action.loading };
     case "opened": {
       const active = findActiveRun(action.snapshot.runs);
-      return { ...state, openedConversation: action.snapshot.conversation, turns: action.turns, plan: action.snapshot.plan ?? [], contract: action.snapshot.contract ?? null, contextInfo: null,
+      return { ...state, openedConversation: action.snapshot.conversation, turns: action.turns, turnRedirects: {}, plan: action.snapshot.plan ?? [], contract: action.snapshot.contract ?? null, contextInfo: null,
         runId: active?.id ?? null, running: Boolean(active), elapsed: active ? state.elapsed : 0 };
     }
     case "conversationCreated": return { ...state, openedConversation: action.conversation };

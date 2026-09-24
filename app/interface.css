@@ -577,3 +577,12 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-diagnostics-log code { color: var(--sp-muted); }
 .sp-diagnostics-level { text-transform: uppercase; font-size: 10px; letter-spacing: .04em; padding: 1px 5px; border-radius: 4px; background: var(--sp-inset); }
 .sp-diagnostics-level.is-error { color: #b91c1c; }
+
+/* Messages typed while the agent works (lib/steering.ts). */
+.sp-queued { display: grid; gap: 6px; padding: 10px 12px 0; }
+.sp-queued-item { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border: 1px dashed var(--sp-line-strong); border-radius: 8px; background: var(--sp-inset); font-size: 12.5px; }
+.sp-queued-label { flex: none; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--sp-accent); padding-top: 2px; }
+.sp-queued-text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 5.5em; overflow: auto; }
+.sp-queued-item button { flex: none; border: 0; background: none; color: var(--sp-muted); cursor: pointer; font-size: 15px; line-height: 1; }
+.sp-queued small { color: var(--sp-muted); font-size: 11px; }
+.sp-composer-actions .sp-queue { margin-left: auto; margin-right: 8px; }

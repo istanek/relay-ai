@@ -260,6 +260,29 @@ Added 2026-09-23 (branch `refactor/architecture-hardening`):
 
 ## Current release status
 
+**After 1.0.6 (2026-09-24, on `main`, not yet released):**
+
+- **Typing while the agent works.** The composer stays open during a run. Enter queues
+  the message on the server (`lib/steering.ts`, `/api/chat/queue`). The loop delivers it
+  at the start of the next round, after the tool results, so the order stays
+  assistant(tool_calls) → tool → user. A message queued during a final answer keeps
+  the run going. The chat shows queued chips, and a delivered message starts a new turn
+  (`user_message` event, `turnRedirects` in the reducer). Leftovers after the run
+  are sent as a follow-up (completed/needs_review) or returned to the composer.
+  Tests: `steering.test.mjs`; Electron check: `scripts/ui-steering.mjs`.
+- **Cloud connections after sleep.** No app cache keeps the failure. The process's
+  fetch transport (undici global dispatcher: keep-alive pool, TLS sessions) survives
+  the sleep, and only a restart replaced it. Local models on 127.0.0.1 were unaffected.
+  `lib/networkReset.ts` replaces the dispatcher on powerMonitor `resume`/`unlock-screen`
+  (`electron/main.js`) or on a clock gap over 30 s (watchdog started in
+  `instrumentation.ts`); in-flight requests finish on the old one. The window re-polls
+  the catalog 5 s and 15 s after a remote error, and on visibility and `online`.
+  Errors now carry the network cause code (`errorCode` in `lib/log.ts`, e.g.
+  "fetch failed (ENOTFOUND)"), and failed provider fetches are logged. If a wake still
+  fails, look in the log for `app.resume` / `network.reset` and the code. An ENOTFOUND
+  or EAI_AGAIN after a reset would point at DNS on the libuv threadpool, which a
+  dispatcher swap does not cure. Tests: `network-reset.test.mjs`.
+
 **1.0.6 (2026-09-23, evening) adds per-bot toolsets, a Diagnostics tab and the
 schedule failure policy.** `BotProfile.tools` is an allow-list edited by group
 (`TOOL_GROUPS` in `lib/toolMetadata.ts`); `availableTools(bot)` filters the catalog,

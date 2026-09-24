@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { pathToFileURL, fileURLToPath } from "node:url";
+import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+
+/**
+ * Typing while the agent works: the composer stays open, Enter queues the
+ * message, the queued chip shows until the agent takes it at its next step, the
+ * message appears as a new prompt, and the answer addresses it.
+ *
+ *   SPARK_PLAYWRIGHT_MODULE=<playwright/index.mjs> SPARK_BUILD_DIR=.next-check node scripts/ui-steering.mjs
+ */
+const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
+const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
+let app, release;
+const gate = new Promise(resolve => { release = resolve; });
+const errors = [], requests = [], output = join(root, "tests/.tmp/ui-steering");
+const STEER = "Also add a one-line summary at the end.";
+const provider = await fakeProvider(async (body, response, _count, request) => {
+  if (request.method === "GET") return response.end(JSON.stringify({ data: [{ id: "fixture-model" }] }));
+  if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Steering fixture" }, finish_reason: "stop" }] }));
+  requests.push(body);
+  if (requests.length === 1) { await gate; return reply(response, { content: "Looking at the workspace first.", calls: [{ name: "list_files", args: {} }] }); }
+  const last = body.messages.filter(message => message.role !== "system").at(-1);
+  assert.equal(last.role, "user"); assert.equal(last.content, STEER, "the queued message is the newest input of the next request");
+  return reply(response, { content: "Workspace checked. Summary: nothing to change." });
+}, { metadata: true });
+try {
+  const env = { ...process.env };
+  for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete env[name];
+  Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: process.env.SPARK_BUILD_DIR || ".next-preview", SPARK_CHAT_PROFILE: join(temp.path, "profile"), SPARK_DEFAULT_TEAM: "presets",
+    SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path,
+    LLAMA_MODEL_DIRS: join(temp.path, "external"), LLAMA_PORT: "18092", OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false",
+    LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_LABEL: "Fixture", LLM_TEST_TYPE: "openai", LLM_MODEL: "fixture-model", LLM_CONTEXT_TOKENS: "32768", LLM_MAX_TOKENS: "1024" });
+  delete env.ELECTRON_RUN_AS_NODE;
+  const launcher = join(temp.path, "launch.cjs");
+  writeFileSync(launcher, `const { app } = require('electron'); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env, timeout: 60000 });
+  const page = await app.firstWindow(); page.setDefaultTimeout(20000); page.on("pageerror", error => errors.push(error.message));
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  await box.waitFor();
+  mkdirSync(output, { recursive: true });
+  const capture = async name => {
+    await app.evaluate(async ({ BrowserWindow }) => { await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true }); });
+    await page.waitForTimeout(350);
+    const data = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG().toString("base64"));
+    writeFileSync(join(output, name), Buffer.from(data, "base64"));
+  };
+  await box.fill("Check the workspace.");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await page.getByRole("button", { name: "Stop agent", exact: true }).waitFor();
+  // The run holds its first model request: the composer must be open, and Enter must queue.
+  assert.equal(await box.isDisabled(), false, "the composer stays open while the agent works");
+  await page.getByRole("button", { name: "Queue message", exact: true }).waitFor();
+  await box.fill(STEER);
+  await box.press("Enter");
+  const queued = page.getByRole("list", { name: "Queued messages", exact: true });
+  await queued.getByText(STEER, { exact: true }).waitFor();
+  assert.equal(await box.inputValue(), "", "the composer clears after queueing");
+  await capture("queued.png");
+  release();
+  await page.getByText("Workspace checked. Summary: nothing to change.", { exact: true }).waitFor();
+  await page.locator(".sp-prompt .sp-said", { hasText: STEER }).waitFor();
+  assert.equal(await queued.count(), 0, "the chip leaves once the agent took the message");
+  await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
+  await capture("delivered.png");
+  assert.equal(requests.length, 2); assert.deepEqual(errors, []);
+  writeFileSync(join(output, "proof.json"), JSON.stringify({ composerOpenWhileRunning: true, queuedChip: true, deliveredAtNextStep: true, requests: requests.length, errors }, null, 2));
+  console.log("Steering UI passed: open composer while running, queued chip, delivery at the next step, answer addresses it.");
+} finally {
+  release?.();
+  await app?.close().catch(() => {});
+  await provider.close(); temp.cleanup();
+}
