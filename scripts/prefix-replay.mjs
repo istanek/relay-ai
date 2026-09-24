@@ -1,0 +1,345 @@
+// Prompt-prefix stability replay.
+//
+// llama.cpp reuses its KV cache only for the longest common token prefix with
+// the previous request in the same slot, and cloud prompt caches work the same
+// way. This script drives a scripted multi-round agent run through the real
+// chat route (app/api/chat/route.ts -> executeRun -> runChat) against an
+// in-process fake provider, captures every chat request body exactly as sent,
+// renders it the way a chat template would, and reports per request how much
+// of it equals the previous request and what broke the prefix first.
+//
+// "llama" serves /props with a chat_template, so the app merges every system
+// message into the first one (lib/messageOrder.ts) and the rendering follows
+// the Qwen3-Coder-Next template: system text, then the tool block, then the
+// history. "cloud" hides that metadata; its requests are rendered three ways
+// (tools first like GLM/Kimi, system->tools->messages in place like OpenAI
+// harmony, and all system messages hoisted like DeepSeek). Two layouts are
+// simulated from the same captured requests: Tier 1 (per-round values frozen
+// per run) and the append-only design. Add --ctx=16384 for a small window.
+//
+//   node --experimental-strip-types --no-warnings --import ./tests/register.mjs scripts/prefix-replay.mjs
+//     [--endpoint=llama,cloud] [--ctx=32768,262144] [--clock=fixed,tick61]
+//     [--no-cutoff] [--no-steer] [--no-followup] [--quiet] [--snippets] [--json=<file under tests/.tmp/speed-design>]
+//
+// Nothing here touches a real profile: SPARK_CHAT_DB is :memory:, logging is
+// off, the workspace and agent home are fresh folders under
+// tests/.tmp/speed-design/ and are removed at the end.
+//
+// The scripted conversation, the fake provider, the clock, the template
+// rendering and its MARKERS live in tests/prefixReplayKit.mjs, shared with tests.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve, relative, isAbsolute } from "node:path";
+import { fileURLToPath } from "node:url";
+import { FIRST_REQUEST, FOLLOWUP_REQUEST, FOLLOWUP_STEPS, NOTES, STEER_MESSAGE, commonPrefix, firstRunSteps, installReplayClock, render, scriptedProvider, text } from "../tests/prefixReplayKit.mjs";
+
+// ---------------------------------------------------------------- fake clock
+// Installed before any app module is imported. "fixed" runs at real speed from
+// a fixed local time; "tick61" additionally jumps 61 s after every model
+// response, as a slow model would, so the "current local time" line changes every round.
+const clock = installReplayClock();
+
+// ---------------------------------------------------------------- arguments
+const argv = process.argv.slice(2);
+const option = (name, fallback) => {
+  const hit = argv.find(arg => arg === `--${name}` || arg.startsWith(`--${name}=`));
+  if (!hit) return fallback;
+  return hit.includes("=") ? hit.slice(hit.indexOf("=") + 1) : true;
+};
+const list = (value) => String(value).split(",").map(item => item.trim()).filter(Boolean);
+const ENDPOINTS = list(option("endpoint", "llama,cloud"));
+const CONTEXTS = list(option("ctx", "32768,262144")).map(Number);
+const CLOCKS = list(option("clock", "fixed,tick61"));
+const WITH_CUTOFF = !option("no-cutoff", false), WITH_STEER = !option("no-steer", false), WITH_FOLLOWUP = !option("no-followup", false);
+const QUIET = Boolean(option("quiet", false)), SNIPPETS = Boolean(option("snippets", false));
+const JSON_OUT = option("json", "");
+
+const repo = resolve(fileURLToPath(new URL("../", import.meta.url)));
+const scratch = join(repo, "tests", ".tmp", "speed-design");
+mkdirSync(scratch, { recursive: true });
+const insideScratch = (path) => { const rel = relative(scratch, resolve(path)); return rel && !rel.startsWith("..") && !isAbsolute(rel); };
+if (JSON_OUT && !insideScratch(JSON_OUT)) throw new Error("--json must point inside tests/.tmp/speed-design/.");
+
+// ---------------------------------------------------------------- isolation
+for (const key of Object.keys(process.env)) if (/^LLM_|^REDUCER_|^TYPESAFE_|^X_SEARCH_|^SPARK_MCP_SERVERS$|^IMAGE_GENERATOR_|^SPARK_CHAT_CONFIG_FILE$/.test(key)) delete process.env[key];
+Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", SPARK_LOG_DIR: "", SPARK_DEFAULT_TEAM: "presets", AGENT_AUTO_LEARN: "false", TYPESAFE_ENABLED: "false", OLLAMA_LAN_DISCOVERY: "false" });
+
+const { useProvider } = await import("../tests/helpers.mjs");
+const { closeDb, createConversation, listRuns } = await import("../lib/db.ts");
+const { activeRun } = await import("../lib/runs.ts");
+const { queueMessage } = await import("../lib/steering.ts");
+const { systemMessagesFirst } = await import("../lib/messageOrder.ts");
+const { sseData } = await import("../lib/sse.ts");
+const { POST: chat } = await import("../app/api/chat/route.ts");
+
+// ---------------------------------------------------------------- divergence analysis
+const keyOf = (message) => message.tool_call_id ? `tool:${message.tool_call_id}` : message.tool_calls ? `call:${message.tool_calls.map(item => item.id).join(",")}` : `${message.role}:${text(message.content).slice(0, 300)}`;
+function cause(current, previous, position) {
+  if (!previous) return "first request (cold)";
+  if (position >= previous.buffer.length) return "append-only (whole previous prompt reused)";
+  const segment = current.segments.find(item => position >= item.start && position < item.start + item.bytes) ?? current.segments.at(-1);
+  const before = previous.segments.find(item => position >= item.start && position < item.start + item.bytes);
+  if (segment.tools) return current.segments.some(item => item.tools && item.bytes > 20) ? "tool catalog changed" : "tool catalog withheld (closing turn)";
+  if (segment.system) return segment.label;
+  const index = segment.index, now = current.messages[index], then = previous.messages[index];
+  if (!then) return "append (new messages)";
+  if ((then.role === "system" && now.role !== "system") || (before && isNote(previous.messages[before.index]))) return "append (previous trailing note replaced by new messages)";
+  if (keyOf(now) !== keyOf(then)) {
+    const later = previous.messages.findIndex((message, k) => k > index && keyOf(message) === keyOf(now));
+    if (later > index) return `dropped history (${later - index} message(s) compacted away at msg[${index}])`;
+    return `history changed at msg[${index}] (${now.role})`;
+  }
+  if (now.role === "tool") {
+    const a = text(now.content), b = text(then.content);
+    if (a.startsWith("[observation ") && !b.startsWith("[observation ")) return `packed observation at msg[${index}] (${now.name})`;
+    return `tool result re-projected at msg[${index}] (${now.name})`;
+  }
+  if (now.role === "assistant" && JSON.stringify(now.tool_calls) !== JSON.stringify(then.tool_calls)) return `historical arguments projected at msg[${index}] (${now.tool_calls?.map(item => item.function.name).join(",")})`;
+  return `${segment.label} changed`;
+}
+const isNote = (message) => Boolean(message) && (message.role === "system" || text(message.content).startsWith("[runtime note"));
+/** Every source of change, not only the first: a changed or newly added system
+ * region, the tool catalog, a rewritten history message, or dropped history.
+ * `invalidates` is what that change alone would force the server to re-process
+ * (all bytes from its position to the end of the request). */
+function segmentKey(segment, messages) {
+  if (segment.tools) return "tools";
+  const message = messages[segment.index];
+  const where = segment.index === 0 ? "head" : isNote(message) ? "tail" : keyOf(message);
+  if (segment.system) return `${where}|${segment.label.replace(/^(msg\[\d+\] )?system: /, "")}`;
+  return `${where}|${segment.label.replace(/^msg\[\d+\] /, "").replace(/ -> .*/, "")}`;
+}
+function sources(current, previous) {
+  if (!previous) return [];
+  const before = new Map(previous.segments.map(segment => [segmentKey(segment, previous.messages), segment]));
+  const seen = new Set(), found = [];
+  for (const segment of current.segments) {
+    const key = segmentKey(segment, current.messages); seen.add(key);
+    const old = before.get(key);
+    // Region boundaries own the "\n\n" separator in front of the next region, so compare without trailing whitespace.
+    if (old && old.text.trimEnd() === segment.text.trimEnd()) continue;
+    if (key.startsWith("tail|")) continue; // the trailing note is re-sent at the end on every request by design
+    const message = current.messages[segment.index];
+    let source;
+    if (segment.tools) source = segment.bytes > 40 ? "tool catalog changed" : "tool catalog withheld (closing turn)";
+    else if (segment.system) {
+      source = `${old ? "" : "added: "}${segment.label.replace(/^msg\[\d+\] /, "")}`;
+    } else if (!old) continue; // a new message (append)
+    else if (message?.role === "tool") source = text(message.content).startsWith("[observation ") ? `ObservationPack: packed ${message.name} result` : `tool result re-projected (${message.name})`;
+    else if (message?.role === "assistant") source = `historical ${message.tool_calls?.map(item => item.function.name).join(",")} arguments projected`;
+    else source = `${segment.label.replace(/^msg\[\d+\] /, "")} changed`;
+    found.push({ source, at: segment.start, invalidates: current.buffer.length - segment.start });
+  }
+  const dropped = previous.segments.filter(segment => !segment.system && !segment.tools && segment.index > 0 && !isNote(previous.messages[segment.index]) && !seen.has(segmentKey(segment, previous.messages)));
+  if (dropped.length) {
+    const at = Math.min(current.buffer.length, Math.min(...dropped.map(segment => segment.start)));
+    found.push({ source: `dropped history (${new Set(dropped.map(segment => segment.index)).size} message(s) compacted away)`, at, invalidates: current.buffer.length - at });
+  }
+  const merged = new Map();
+  for (const item of found) { const known = merged.get(item.source); if (!known || item.at < known.at) merged.set(item.source, item); }
+  return [...merged.values()].sort((a, b) => a.at - b.at);
+}
+const snippet = (buffer, position) => JSON.stringify(buffer.subarray(Math.max(0, position - 24), position + 24).toString("utf8")).slice(0, 80);
+
+// ---------------------------------------------------------------- design simulation
+// Moves volatile facts out of the stable head into a transient note at the very
+// end (user role where the server hoists system messages to the front), keeps
+// the memory snapshot frozen per conversation, puts compacted memory as the
+// first history message, keeps the tool catalog on every request, and at a
+// large window keeps observations in full (no ObservationPack rewrite).
+const VOLATILE = [
+  { re: /Today is (\d{4}-\d{2}-\d{2}) and the current local time is (\d{2}:\d{2})\./, head: "The current date and local time are in the runtime note at the end.", tail: m => `Current local time: ${m[1]} ${m[2]}.` },
+  { re: /Response budget: ([\d,]+) tokens total(, shared by[\s\S]*?Aim for no more than about )([\d,]+)( characters)/, head: "Response budget: the limit in the runtime note, tokens total$2the character guide in the runtime note$4", tail: m => `This response may use up to ${m[1]} tokens (about ${m[3]} characters of JSON arguments per mutation).` },
+  { re: /X research allowance: (\d+) of (\d+) passes remain/, head: "X research allowance: see the runtime note; passes remain", tail: m => `X research passes remaining: ${m[1]} of ${m[2]}.` },
+  { re: /\n\nServer-owned task state: (\{[^\n]*?\})\. /, head: "\n\nServer-owned task state: see the runtime note. ", tail: m => `Server-owned task state: ${m[1]}.` },
+  { re: /\n\nTask contract \(agent-proposed interpretation; the user's request remains authoritative\):\n(\{[^\n]*\})/, head: "", tail: m => `Task contract (agent-proposed interpretation; the user's request remains authoritative): ${m[1]}` },
+  { re: /\n\nCurrent plan \(stored task state\):\n(\[[^\n]*\])/, head: "", tail: m => `Current plan (stored task state): ${m[1]}` },
+];
+const SNAPSHOT = /\n\nHistorical memory snapshot[\s\S]*?(?=\n\nTask contract \(|\n\nCurrent plan \(|\n\nResponse language:\nWrite all)/;
+const COMPACTED = /\n\nEarlier history has been compacted\.[\s\S]*?<\/conversation_memory>/;
+function simulate(body, merged, memo, keepFull) {
+  const messages = body.messages.map(message => ({ ...message }));
+  let head = text(messages[0].content), tail = [];
+  if (merged) {
+    const cut = head.indexOf("\n\nResponse language for this turn:");
+    if (cut >= 0) { tail.push(head.slice(cut + 2)); head = head.slice(0, cut); }
+  } else {
+    while (messages.length > 1 && messages.at(-1).role === "system") tail.unshift(text(messages.pop().content));
+  }
+  const notes = [];
+  for (const item of VOLATILE) { const m = head.match(item.re); if (m) { head = head.replace(item.re, item.head); notes.push(item.tail(m)); } }
+  const snap = head.match(SNAPSHOT);
+  if (snap) { memo.snapshot ??= snap[0]; head = head.replace(SNAPSHOT, () => memo.snapshot); }
+  const compacted = head.match(COMPACTED);
+  if (compacted) head = head.replace(COMPACTED, "");
+  const rest = messages.slice(1).map(message => {
+    if (message.role === "tool") {
+      if (!text(message.content).startsWith("[observation ")) memo.full.set(message.tool_call_id, message.content);
+      else if (keepFull && memo.full.has(message.tool_call_id)) return { ...message, content: memo.full.get(message.tool_call_id) };
+    }
+    if (message.role === "assistant" && message.tool_calls) {
+      return { ...message, tool_calls: message.tool_calls.map(item => {
+        if (!/historical_tool_arguments|args_[0-9a-f]{16}/.test(item.function.arguments)) memo.args.set(item.id, item.function.arguments);
+        else if (keepFull && memo.args.has(item.id)) return { ...item, function: { ...item.function, arguments: memo.args.get(item.id) } };
+        return item;
+      }) };
+    }
+    return message;
+  });
+  const tools = body.tools ?? memo.tools; if (body.tools) memo.tools = body.tools;
+  const note = { role: merged ? "user" : "system", content: `[runtime note, not a user request]\n${[...notes, ...tail].join("\n\n")}` };
+  const out = [{ role: "system", content: head }, ...(compacted ? [{ role: "user", content: `[compacted history]${compacted[0]}` }] : []), ...rest, note];
+  return { messages: out, tools };
+}
+
+// Tier 1, the smallest change: the head keeps its layout, but the per-round
+// values are frozen at the run's first request (clock, response budget, X
+// allowance, task state, contract and plan, which the model also sees in
+// history as its own update_plan/set_task_contract calls), and the output
+// recovery hint is not repeated as a system message (the recover_output tool
+// result already carries it).
+const FREEZE = [
+  /Today is \d{4}-\d{2}-\d{2} and the current local time is \d{2}:\d{2}\./,
+  /Response budget: [\d,]+ tokens total[\s\S]*?Aim for no more than about [\d,]+ characters/,
+  /X research allowance: \d+ of \d+ passes remain/,
+  /\n\nServer-owned task state: \{[^\n]*?\}\. /,
+  /\n\nTask contract \(agent-proposed interpretation; the user's request remains authoritative\):\n\{[^\n]*\}/,
+  /\n\nCurrent plan \(stored task state\):\n\[[^\n]*\]/,
+];
+const RECOVERY_HINT = "The previous response hit its output token limit";
+function freezePerRun(body, entry, memo) {
+  const messages = body.messages.map(message => ({ ...message }));
+  let head = text(messages[0].content);
+  if (memo.run !== entry.run) { memo.run = entry.run; memo.values = FREEZE.map(re => head.match(re)?.[0] ?? null); }
+  FREEZE.forEach((re, index) => { if (re.test(head)) head = head.replace(re, () => memo.values[index] ?? ""); });
+  const hint = head.indexOf(`\n\n${RECOVERY_HINT}`);
+  if (hint >= 0) { const end = head.indexOf("\n\n", hint + 2); head = head.slice(0, hint) + (end >= 0 ? head.slice(end) : ""); }
+  messages[0] = { ...messages[0], content: head };
+  return { messages: messages.filter(message => !(message.role === "system" && text(message.content).startsWith(RECOVERY_HINT))), tools: body.tools };
+}
+
+// ---------------------------------------------------------------- one scenario
+async function scenario(endpoint, ctx, clockMode) {
+  const temp = mkdtempSync(join(scratch, "replay-"));
+  const workspace = join(temp, "workspace"), agentHome = join(temp, "agent");
+  mkdirSync(workspace, { recursive: true }); mkdirSync(agentHome, { recursive: true });
+  writeFileSync(join(workspace, "notes.txt"), NOTES);
+  let convId = "";
+  const steer = WITH_STEER ? () => queueMessage(convId, activeRun(convId).id, STEER_MESSAGE) : undefined;
+  clock.reset();
+  const provider = await scriptedProvider({ runs: [firstRunSteps({ cutoff: WITH_CUTOFF, steer }), FOLLOWUP_STEPS], llama: endpoint === "llama", ctx,
+    afterReply: clockMode === "tick61" ? () => clock.advance(61000) : undefined });
+  try {
+    useProvider(provider.url, { LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200", AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: agentHome, SPARK_LOG_DIR: "" });
+    const conversation = createConversation("Prefix replay");
+    convId = conversation.id;
+    const send = async (content) => {
+      const response = await chat(new Request("http://localhost/api/chat", { method: "POST", body: JSON.stringify({ conversationId: conversation.id, endpoint: "test", model: "test-model", message: { content } }) }));
+      if (!response.body) throw new Error(`chat route answered ${response.status}: ${await response.text()}`);
+      for await (const _ of sseData(response.body)) { /* drain */ }
+    };
+    await send(FIRST_REQUEST);
+    const runs = [listRuns(conversation.id).at(-1)];
+    if (WITH_FOLLOWUP) { provider.nextRun(); await send(FOLLOWUP_REQUEST); runs.push(listRuns(conversation.id).at(-1)); }
+    return { captured: provider.captured, runs: runs.map(run => ({ status: run.status, error: run.error.slice(0, 160) })) };
+  } finally {
+    await provider.close();
+    closeDb(); delete globalThis.sparkSteering;
+    const rel = relative(scratch, temp);
+    if (rel.startsWith("replay-") && !rel.includes("..")) rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+}
+
+// ---------------------------------------------------------------- analysis
+function analyse(captured, order, transform) {
+  const rows = []; let previous;
+  for (const entry of captured) {
+    const view = transform ? transform(entry.body, entry) : { messages: entry.body.messages, tools: entry.body.tools };
+    const current = render(view.messages, view.tools, order);
+    const prefix = previous ? commonPrefix(current.buffer, previous.buffer) : 0;
+    rows.push({ run: entry.run, round: entry.round, step: entry.step, clock: entry.clock, bytes: current.buffer.length, prefix, prefill: current.buffer.length - prefix,
+      maxTokens: entry.body.max_tokens ?? entry.body.max_completion_tokens, messages: entry.body.messages.length,
+      cause: cause(current, previous, prefix), sources: sources(current, previous), snippet: previous && prefix < previous.buffer.length ? { was: snippet(previous.buffer, prefix), now: snippet(current.buffer, prefix) } : null });
+    previous = current;
+  }
+  return rows;
+}
+const kb = (bytes) => (bytes / 1024).toFixed(1).padStart(6);
+const pct = (a, b) => b ? `${Math.round(100 * a / b)}%`.padStart(4) : "   -";
+function totals(rows) {
+  const bytes = rows.reduce((n, row) => n + row.bytes, 0), prefill = rows.reduce((n, row) => n + row.prefill, 0);
+  const warm = rows.slice(1), warmBytes = warm.reduce((n, row) => n + row.bytes, 0), warmPrefill = warm.reduce((n, row) => n + row.prefill, 0);
+  const full = warm.filter(row => row.prefix < 0.5 * row.bytes).length;
+  return { requests: rows.length, bytes, prefill, reused: bytes - prefill, warmBytes, warmPrefill, reuse: warmBytes ? (warmBytes - warmPrefill) / warmBytes : 0, fullInvalidations: full };
+}
+function printRows(title, rows) {
+  console.log(`\n${title}`);
+  console.log("  req run.rnd  time   step                              max_tok  msgs    KB  prefixKB reuse prefillKB  first divergence");
+  rows.forEach((row, index) => {
+    console.log(`  ${String(index + 1).padStart(3)} ${`${row.run}.${row.round}`.padEnd(7)} ${row.clock}  ${row.step.slice(0, 32).padEnd(33)} ${String(row.maxTokens).padStart(7)} ${String(row.messages).padStart(5)} ${kb(row.bytes)} ${kb(row.prefix)}  ${pct(row.prefix, row.bytes)} ${kb(row.prefill)}    ${row.cause}`);
+    const also = row.sources.filter(item => !row.cause.includes(item.source.replace(/^added: /, "").replace(/^ObservationPack: packed (\S+) result$/, "packed observation")));
+    if (also.length) console.log(`${" ".repeat(18)}also changed: ${also.map(item => `${item.source} @${(item.at / 1024).toFixed(1)}KB`).join("; ")}`);
+    if (SNIPPETS && row.snippet && !row.cause.startsWith("append")) console.log(`${" ".repeat(18)}was ${row.snippet.was}\n${" ".repeat(18)}now ${row.snippet.now}`);
+  });
+}
+
+// ---------------------------------------------------------------- main
+const results = [];
+for (const endpoint of ENDPOINTS) for (const ctx of CONTEXTS) for (const clockMode of CLOCKS) {
+  const { captured, runs } = await scenario(endpoint, ctx, clockMode);
+  const name = `${endpoint} ctx=${ctx} clock=${clockMode}`;
+  const order = endpoint === "llama" ? "system-tools" : "tools-first";
+  const rows = analyse(captured, order);
+  const hoisted = endpoint === "cloud" ? analyse(captured, "system-tools", body => ({ messages: systemMessagesFirst(body.messages), tools: body.tools })) : null;
+  const inPlace = endpoint === "cloud" ? analyse(captured, "system-tools") : null;
+  const memoInPlace = { full: new Map(), args: new Map(), snapshot: undefined, tools: undefined };
+  const designedInPlace = endpoint === "cloud" ? analyse(captured, "system-tools", body => simulate(body, false, memoInPlace, ctx >= 131072)) : null;
+  const frozenMemo = {}, frozenInPlaceMemo = {};
+  const frozen = analyse(captured, order, (body, entry) => freezePerRun(body, entry, frozenMemo));
+  const frozenInPlace = endpoint === "cloud" ? analyse(captured, "system-tools", (body, entry) => freezePerRun(body, entry, frozenInPlaceMemo)) : null;
+  const memo = { full: new Map(), args: new Map(), snapshot: undefined, tools: undefined };
+  const designed = analyse(captured, order, body => simulate(body, endpoint === "llama", memo, ctx >= 131072));
+  const catalog = Buffer.byteLength(JSON.stringify(captured[0]?.body.tools ?? []));
+  const head = Buffer.byteLength(text(captured[0]?.body.messages[0]?.content));
+  results.push({ name, endpoint, ctx, clockMode, runs, catalogBytes: catalog, firstSystemBytes: head, rows, hoisted, designed,
+    frozen, totals: totals(rows), hoistedTotals: hoisted && totals(hoisted), inPlaceTotals: inPlace && totals(inPlace), designedTotals: totals(designed),
+    frozenTotals: totals(frozen), frozenInPlaceTotals: frozenInPlace && totals(frozenInPlace),
+    designedInPlaceTotals: designedInPlace && totals(designedInPlace) });
+  if (!QUIET) {
+    printRows(`=== ${name} | render: ${order === "system-tools" ? "system -> tools -> history (llama.cpp Qwen3-Coder template; system messages merged to the front)" : "tools -> messages in place (GLM/Kimi-style cloud template)"} | runs: ${runs.map(run => run.status).join(", ")} | catalog ${kb(catalog).trim()} KB, first system message ${kb(head).trim()} KB`, rows);
+    if (inPlace && SNIPPETS) printRows(`--- same requests, rendered system -> tools -> messages in place (OpenAI harmony-like)`, inPlace);
+    if (designedInPlace && SNIPPETS) printRows(`--- simulated append-only design, rendered system -> tools -> messages in place`, designedInPlace);
+    if (hoisted && SNIPPETS) printRows(`--- same requests, rendered by a template that hoists every system message to the front (DeepSeek-style)`, hoisted);
+    printRows(`--- same run, Tier 1 simulated: per-round values frozen per run, recovery hint only in its tool result`, frozen);
+    printRows(`--- same run, simulated append-only design (volatile facts in a trailing note${ctx >= 131072 ? ", observations kept in full" : ""})`, designed);
+  }
+}
+
+console.log("\n=== Summary. Warm = every request after the first. Prefill = bytes after the common prefix with the previous request (what the server re-processes).");
+console.log("    'full' = warm requests whose reused prefix is under half of the request. Tier 1 = per-round values frozen per run. Append-only = Tier 1 + volatile facts in a trailing note,");
+console.log("    memory snapshot frozen per conversation, compacted memory as the first history message, tools kept on every request, observations kept in full at >=128k.");
+console.log("  scenario / rendering                      reqs  total KB |   current: prefill KB reuse full |    Tier 1: prefill KB reuse full | append-only: prefill KB reuse full");
+const cell = (t) => `${kb(t.prefill)}  ${pct(t.warmBytes - t.warmPrefill, t.warmBytes)}  ${String(t.fullInvalidations).padStart(2)}/${String(t.requests - 1).padEnd(2)}`;
+for (const result of results) {
+  const line = (label, current, tier1, design) => console.log(`  ${label.padEnd(41)} ${String(current.requests).padStart(4)} ${kb(current.bytes)}   |          ${cell(current)} |          ${tier1 ? cell(tier1) : " ".repeat(20)} |            ${design ? cell(design) : ""}`);
+  line(`${result.name}${result.endpoint === "cloud" ? " tools-first" : ""}`, result.totals, result.frozenTotals, result.designedTotals);
+  if (result.inPlaceTotals) line("   same, rendered system->tools->msgs", result.inPlaceTotals, result.frozenInPlaceTotals, result.designedInPlaceTotals);
+  if (result.hoistedTotals) line("   same, rendered hoisting all system", result.hoistedTotals);
+}
+const causes = new Map();
+for (const result of results) for (const row of result.rows.slice(1)) {
+  const key = row.cause.replace(/msg\[\d+\]/g, "msg[n]").replace(/\(\d+ message\(s\)/, "(k message(s)");
+  const item = causes.get(key) ?? { count: 0, prefill: 0 }; item.count++; item.prefill += row.prefill; causes.set(key, item);
+}
+console.log("\n=== First-divergence causes over all scenarios (count, re-processed KB)");
+for (const [key, item] of [...causes].sort((a, b) => b[1].prefill - a[1].prefill)) console.log(`  ${String(item.count).padStart(4)}  ${kb(item.prefill)}  ${key}`);
+const normalise = (source) => source.replace(/\(\d+ message\(s\)/, "(k message(s)");
+for (const result of results) {
+  const ranked = new Map(), warm = result.totals.warmBytes;
+  for (const row of result.rows.slice(1)) for (const item of row.sources) {
+    const key = normalise(item.source), known = ranked.get(key) ?? { count: 0, invalidates: 0 };
+    known.count++; known.invalidates += item.invalidates; ranked.set(key, known);
+  }
+  console.log(`\n=== Every divergence source, ${result.name}: requests where it changed, and what it alone would re-process (KB, share of all warm bytes)`);
+  for (const [key, item] of [...ranked].sort((a, b) => b[1].invalidates - a[1].invalidates)) console.log(`  ${String(item.count).padStart(3)}x ${kb(item.invalidates)} ${pct(item.invalidates, warm)}  ${key}`);
+}
+if (JSON_OUT) { writeFileSync(JSON_OUT, JSON.stringify(results, null, 1)); console.log(`\nDetails: ${JSON_OUT}`); }
