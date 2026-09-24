@@ -304,6 +304,15 @@ Added 2026-09-23 (branch `refactor/architecture-hardening`):
 - **Black appearance.** Settings > Appearance offers Black (`data-theme="black"`:
   true black background, neutral greys, the same accent). Electron check:
   `scripts/ui-black-theme.mjs`.
+- **Light wallpaper.** The light appearance (and System on a light OS) paints the
+  RTX Spark key-visual backdrop, without the laptop, behind half-transparent
+  layout panes: `--sp-wallpaper`, `--sp-pane`, `--sp-pane-side` and `--sp-panel`
+  in `app/interface.css`. The dark themes set the same tokens to their old solid
+  colours, so they look exactly as before. No `backdrop-filter`: the plate is
+  already soft, and a large blur would cost GPU time on every scroll. The asset
+  (3840x2160 webp, 108 KB) is made from the 16k key visual by
+  `scripts/make-light-wallpaper.mjs`, which is byte-for-byte reproducible.
+  Electron check: `scripts/ui-light-wallpaper.mjs`.
 
 **1.0.6 (2026-09-23, evening) adds per-bot toolsets, a Diagnostics tab and the
 schedule failure policy.** `BotProfile.tools` is an allow-list edited by group

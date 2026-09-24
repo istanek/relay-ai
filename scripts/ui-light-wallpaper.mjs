@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { pathToFileURL, fileURLToPath } from "node:url";
+import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+
+/**
+ * The light appearance paints the RTX Spark key-visual backdrop behind frosted
+ * layout panes; System follows the OS into it and out of it; Dark and Black stay
+ * solid, exactly as before.
+ *
+ *   SPARK_PLAYWRIGHT_MODULE=<playwright/index.mjs> SPARK_BUILD_DIR=.next-check node scripts/ui-light-wallpaper.mjs
+ */
+const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
+const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
+let app;
+const errors = [], output = join(root, "tests/.tmp/ui-light-wallpaper");
+const ANSWER = "Here is what I can do in this workspace:\n\n- **Plan** multi-step tasks and hand parts to specialists.\n- **Work on files**: read, write and review code.\n- **Research** the web and cite sources.\n\n```js\nconsole.log(\"hello from Spark\");\n```";
+const provider = await fakeProvider(async (body, response, _count, request) => {
+  if (request.method === "GET") return response.end(JSON.stringify({ data: [{ id: "fixture-model" }] }));
+  if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Wallpaper fixture" }, finish_reason: "stop" }] }));
+  return reply(response, { content: ANSWER });
+}, { metadata: true });
+try {
+  const env = { ...process.env };
+  for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete env[name];
+  Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: process.env.SPARK_BUILD_DIR || ".next-preview", SPARK_CHAT_PROFILE: join(temp.path, "profile"),
+    SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path,
+    LLAMA_MODEL_DIRS: join(temp.path, "external"), LLAMA_PORT: "18094", OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false",
+    LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_LABEL: "Fixture", LLM_TEST_TYPE: "openai", LLM_MODEL: "fixture-model", LLM_CONTEXT_TOKENS: "32768", LLM_MAX_TOKENS: "1024" });
+  delete env.ELECTRON_RUN_AS_NODE;
+  const launcher = join(temp.path, "launch.cjs");
+  writeFileSync(launcher, `const { app } = require('electron'); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env, timeout: 60000 });
+  const page = await app.firstWindow(); page.setDefaultTimeout(20000); page.on("pageerror", error => errors.push(error.message));
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  await box.waitFor();
+  mkdirSync(output, { recursive: true });
+  const capture = async name => {
+    await app.evaluate(async ({ BrowserWindow }) => { await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true }); });
+    await page.waitForTimeout(350);
+    const data = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG().toString("base64"));
+    writeFileSync(join(output, name), Buffer.from(data, "base64"));
+  };
+  const choose = async theme => {
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("region", { name: "Settings", exact: true }).getByRole("button", { name: "Appearance", exact: true }).click();
+    await page.getByRole("group", { name: "Color theme", exact: true }).getByRole("button", { name: theme, exact: true }).click();
+    await page.waitForFunction(value => document.documentElement.dataset.theme === value, theme.toLowerCase());
+    await page.getByRole("button", { name: "Close settings", exact: true }).click();
+  };
+  const paint = () => page.evaluate(() => {
+    const style = selector => getComputedStyle(document.querySelector(selector));
+    return { shellImage: style(".sp-shell").backgroundImage, sidebar: style(".sp-sidebar").backgroundColor, main: style(".sp-main").backgroundColor, panel: style(".sp-panel").backgroundColor, topbar: style(".sp-topbar").backgroundColor };
+  });
+  const alpha = color => { const match = /rgba?\(([^)]+)\)/.exec(color); const parts = match ? match[1].split(/[\s,/]+/).filter(Boolean) : []; return parts.length === 4 ? Number(parts[3]) : 1; };
+  const expectWallpaper = (colors, label) => {
+    assert.match(colors.shellImage, /\/backgrounds\/spark-light\.webp/, `${label}: the shell paints the wallpaper`);
+    for (const pane of ["sidebar", "main", "topbar"]) assert.ok(alpha(colors[pane]) > 0.4 && alpha(colors[pane]) < 1, `${label}: the ${pane} is frosted, not solid (${colors[pane]})`);
+    assert.equal(alpha(colors.panel), 0, `${label}: the chat panel lets the pane through (${colors.panel})`);
+  };
+  // Light: the wallpaper is served, decodes at full size and shows behind frosted panes.
+  await choose("Light");
+  const asset = await page.evaluate(async () => {
+    const response = await fetch("/backgrounds/spark-light.webp");
+    const image = new Image(); image.src = "/backgrounds/spark-light.webp"; await image.decode();
+    return { status: response.status, type: response.headers.get("content-type"), width: image.naturalWidth, height: image.naturalHeight };
+  });
+  assert.equal(asset.status, 200); assert.equal(asset.type, "image/webp"); assert.deepEqual([asset.width, asset.height], [3840, 2160]);
+  const light = await paint(); expectWallpaper(light, "light");
+  await capture("light-empty.png");
+  await box.fill("What can you do?");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await page.getByText("hello from Spark", { exact: false }).waitFor();
+  await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
+  await capture("light-chat.png");
+  // System follows the OS: a light OS shows the wallpaper, a dark OS does not.
+  await page.emulateMedia({ colorScheme: "light" });
+  await choose("System");
+  await page.waitForFunction(() => matchMedia("(prefers-color-scheme: light)").matches);
+  expectWallpaper(await paint(), "system on a light OS");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForFunction(() => matchMedia("(prefers-color-scheme: dark)").matches);
+  const systemDark = await paint();
+  assert.equal(systemDark.shellImage, "none", "system on a dark OS has no wallpaper");
+  // Dark and Black are unchanged: no wallpaper, solid panes in their own colours.
+  await choose("Dark");
+  const dark = await paint();
+  assert.equal(dark.shellImage, "none");
+  assert.deepEqual([dark.sidebar, dark.main, dark.panel, dark.topbar], ["rgb(19, 20, 24)", "rgb(26, 27, 32)", "rgb(26, 27, 32)", "rgb(26, 27, 32)"], "dark keeps its solid colours");
+  await capture("dark-chat.png");
+  await choose("Black");
+  const black = await paint();
+  assert.equal(black.shellImage, "none");
+  assert.deepEqual([black.sidebar, black.main, black.panel], ["rgb(0, 0, 0)", "rgb(10, 10, 10)", "rgb(10, 10, 10)"], "black keeps its solid colours");
+  assert.deepEqual(errors, []);
+  writeFileSync(join(output, "proof.json"), JSON.stringify({ asset, light, systemDark: systemDark.shellImage, dark, black, errors }, null, 2));
+  console.log(`Light wallpaper UI passed: ${asset.width}x${asset.height} webp behind frosted panes in Light and System-light; Dark, Black and System-dark stay solid.`);
+} finally {
+  await app?.close().catch(() => {});
+  await provider.close?.();
+  temp.cleanup();
+}
