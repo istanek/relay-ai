@@ -146,6 +146,10 @@ test("OpenAI, xAI and OpenRouter use compatible hosted request shapes and bearer
     assert.equal(req.body.think, undefined); assert.equal(req.body.chat_template_kwargs, undefined); assert.ok(req.body.tools.length);
     if (baseUrl.includes("api.openai.com")) { assert.equal(req.body.max_completion_tokens, 4096); assert.equal(req.body.max_tokens, undefined); assert.equal(req.body.temperature, undefined); }
     else assert.equal(req.body.max_tokens, 4096);
+    assert.equal(req.body.reasoning_effort, undefined, "Auto keeps each hosted model's own default");
+    await streamTurn([{ role: "user", content: "Hi" }], { ...cfg(), endpoint: { id: "hosted", label: "Cloud", type: "openai", apiKey: "test-cloud-key", baseUrl, reasoning: "high" } }, callbacks());
+    assert.equal(requests.at(-1).body.reasoning_effort, "high", "a level picked for the connection is sent");
+    assert.equal(requests.at(-1).body.chat_template_kwargs, undefined);
   }
 });
 

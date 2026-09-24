@@ -102,6 +102,27 @@ test("optional-field fallbacks stay scoped to their endpoint", async () => {
   assert.deepEqual(backendQuirks(fake.url + "/other"), { chatTemplateKwargs: true, thinkField: true });
 });
 
+test("a rejected reasoning_effort is dropped for that model only, once, and never after a stream starts", async () => {
+  let midStream = false;
+  const fake = await setup((body, response) => {
+    if (midStream) { response.writeHead(200, { "content-type": "text/event-stream" }); return response.end(`data: ${JSON.stringify({ error: { message: "reasoning_effort is not supported" } })}\n\n`); }
+    if (body.model === "model-a" && body.reasoning_effort) { response.writeHead(400); return response.end(JSON.stringify({ error: { message: "Unsupported parameter: reasoning_effort is not supported with tools for this model." } })); }
+    reply(response, { content: "ok" });
+  });
+  const picked = model => ({ ...cfg(), model, endpoint: { ...resolveEndpoint("test"), reasoning: "high" } });
+  assert.equal((await streamTurn([{ role: "user", content: "hello" }], picked("model-a"), callbacks())).content, "ok");
+  assert.deepEqual(fake.requests.map(body => body.reasoning_effort), ["high", undefined], "one retry without the field");
+  assert.deepEqual(fake.requests[1].chat_template_kwargs, { enable_thinking: true }, "the template fields stay");
+  await streamTurn([{ role: "user", content: "hello" }], picked("model-b"), callbacks());
+  assert.equal(fake.requests.at(-1).reasoning_effort, "high", "another model behind the same URL still gets its level");
+  await streamTurn([{ role: "user", content: "hello" }], picked("model-a"), callbacks());
+  assert.equal(fake.requests.length, 4); assert.equal(fake.requests.at(-1).reasoning_effort, undefined, "remembered for model-a");
+  assert.deepEqual(backendQuirks(fake.url), { chatTemplateKwargs: true, thinkField: true });
+  midStream = true;
+  await assert.rejects(streamTurn([{ role: "user", content: "hello" }], picked("model-b"), callbacks()), /reasoning_effort/);
+  assert.equal(fake.requests.length, 5, "an error inside a started stream is never retried");
+});
+
 test("transient provider failures retry before any streamed output", async () => {
   const fake = await setup((_body, response, count) => {
     if (count === 1) { response.writeHead(503, { "retry-after": "0" }); response.end("Busy"); }

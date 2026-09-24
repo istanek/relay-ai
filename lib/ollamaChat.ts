@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Message, TurnConfig, TurnResult, ToolCall, StreamCallbacks } from "./provider";
+import { reasoningFor } from "./reasoning";
 import { wait } from "./limits";
 import { OutputLimitError } from "./outputBudget";
 import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
@@ -25,6 +26,7 @@ async function streamNative(messages: Message[], cfg: TurnConfig, options: Strea
     ...(message.tool_call_id ? { tool_name: names.get(message.tool_call_id) ?? message.name, tool_call_id: message.tool_call_id } : {}),
     ...(message.tool_calls ? { tool_calls: message.tool_calls.map(call => ({ id: call.id, type: "function", function: { name: call.function.name, arguments: JSON.parse(call.function.arguments) } })) } : {}),
   }));
+  const reasoning = cfg.supportsThinking ? reasoningFor(cfg).wire : undefined;
   let response: Response | undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
     options.signal?.throwIfAborted();
@@ -35,7 +37,7 @@ async function streamNative(messages: Message[], cfg: TurnConfig, options: Strea
         headers: { "content-type": "application/json", ...(cfg.endpoint.apiKey && cfg.endpoint.apiKey !== "not-needed" ? { authorization: `Bearer ${cfg.endpoint.apiKey}` } : {}) },
         body: JSON.stringify({ model: cfg.model, messages: history, stream: true,
           options: { num_ctx: cfg.ollamaContext, num_predict: cfg.maxTokens, temperature: cfg.temperature },
-          ...(cfg.supportsThinking ? { think: cfg.reasoningEffort || (/gpt-oss/i.test(cfg.model) ? cfg.enableThinking ? "medium" : "low" : cfg.enableThinking) } : {}), ...(options.useTools !== false && options.tools?.length ? { tools: options.tools } : {}) }),
+          ...(reasoning?.kind === "think" ? { think: reasoning.value } : {}), ...(options.useTools !== false && options.tools?.length ? { tools: options.tools } : {}) }),
       });
     } catch (error) { if (isTaskBudgetError(error) || attempt === 2 || options.signal?.aborted) throw error; await wait(300 * (attempt + 1), options.signal); continue; }
     if (response.ok) { markHeaders(telemetry); break; }

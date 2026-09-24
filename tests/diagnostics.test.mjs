@@ -28,7 +28,7 @@ test("the diagnostics report names paths, counts, connection hosts and recent wa
   assert.equal(response.status, 200);
   const text = await response.text(), report = JSON.parse(text);
   assert.ok(!text.includes(KEY) && !text.includes(KEY.slice(-12)), "the configured key appears nowhere, not even inside a logged field");
-  assert.deepEqual(report.connections, [{ id: "test", label: "Test", type: "openai", host: "127.0.0.1:1", hasKey: true }]);
+  assert.deepEqual(report.connections, [{ id: "test", label: "Test", type: "openai", host: "127.0.0.1:1", hasKey: true, reasoning: "auto" }]);
   assert.equal(report.counts.conversations, 1); assert.equal(report.counts.messages, 0); assert.equal(report.counts.bots, 4); assert.deepEqual(report.counts.tasks, { enabled: 0, paused: 0 });
   assert.equal(report.profile.database, ":memory:"); assert.equal(report.profile.workspace, temp.path); assert.equal(report.profile.configPresent, false);
   assert.equal(report.profile.logFile, join(temp.path, "logs", "spark-chat.log"));

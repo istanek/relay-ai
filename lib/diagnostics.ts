@@ -19,7 +19,7 @@ export type DiagnosticsReport = {
   app: { version: string; buildDir: string; development: boolean; node: string; platform: string; arch: string; pid: number; uptimeSeconds: number };
   profile: { database: string; databaseBytes: number; pages: number; journalMode: string; configFile: string; configPresent: boolean; logDirectory: string | null; logFile: string | null; workspace: string };
   counts: { conversations: number; messages: number; runs: Record<string, number>; bots: number; tasks: { enabled: number; paused: number }; judgments: number; memories: number };
-  connections: { id: string; label: string; type: string; host: string; hasKey: boolean }[];
+  connections: { id: string; label: string; type: string; host: string; hasKey: boolean; reasoning: string }[];
   settings: { approvalMode: string; typeSafeEnabled: boolean; typeSafeModel: string; contextTokens: number; maxOutputTokens: number; maxRunSeconds: number; defaultModel: string };
   scheduler: { running: boolean };
   recentLog: { ts: string; level: string; event: string; detail: string }[];
@@ -82,7 +82,7 @@ export function diagnosticsReport(): DiagnosticsReport {
       judgments: count("SELECT count(*) AS n FROM judgments"), memories: count("SELECT count(*) AS n FROM agent_memories"),
     },
     // Keys never leave the process: only whether one is configured.
-    connections: config.endpoints.map(endpoint => ({ id: endpoint.id, label: endpoint.label, type: endpoint.type, host: host(endpoint.baseUrl), hasKey: Boolean(endpoint.apiKey) && endpoint.apiKey !== "not-needed" })),
+    connections: config.endpoints.map(endpoint => ({ id: endpoint.id, label: endpoint.label, type: endpoint.type, host: host(endpoint.baseUrl), hasKey: Boolean(endpoint.apiKey) && endpoint.apiKey !== "not-needed", reasoning: endpoint.reasoning ?? "auto" })),
     settings: { approvalMode: settings.approvalMode, typeSafeEnabled: settings.typeSafeEnabled, typeSafeModel: settings.typeSafeModel, contextTokens: settings.contextTokens, maxOutputTokens: settings.maxOutputTokens, maxRunSeconds: settings.maxRunSeconds, defaultModel: config.defaultModel || "" },
     scheduler: { running: schedulerRunning() },
     recentLog: recentLogEntries(logFile),

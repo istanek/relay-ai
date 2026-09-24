@@ -13,8 +13,10 @@ import BotTransfer from "./BotTransfer";
 import AboutSettings from "./AboutSettings";
 import DiagnosticsSettings from "./DiagnosticsSettings";
 import type { BotProfile } from "@/lib/botTypes";
+import type { ReasoningChoice } from "@/lib/reasoning";
 
 type Connection = ConnectionSettings["endpoints"][number];
+const reasoningOptions: [ReasoningChoice, string][] = [["auto", "Auto (recommended)"], ["off", "Off (fastest)"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["max", "Max (slowest)"]];
 const presets: Record<string, Pick<Connection, "label" | "baseUrl" | "type" | "model">> = {
   openai: { label: "OpenAI API", baseUrl: "https://api.openai.com/v1", type: "openai", model: "" },
   anthropic: { label: "Anthropic Claude API", baseUrl: "https://api.anthropic.com/v1", type: "anthropic", model: "" },
@@ -102,7 +104,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
     let id = preset; let index = 2;
     while (connections.endpoints.some(endpoint => endpoint.id === id)) id = `${preset}_${index++}`;
     setExpandedConnection(id);
-    setConnections({ ...connections, endpoints: [...connections.endpoints, { ...presets[preset], id, keyConfigured: false, contextTokens: null }],
+    setConnections({ ...connections, endpoints: [...connections.endpoints, { ...presets[preset], id, keyConfigured: false, contextTokens: null, reasoning: "auto" }],
       ...(forXSearch ? { xSearchEndpoint: id, xSearchModel: presets[preset].model } : {}) });
   };
   const testConnection = async (endpoint: Connection) => {
@@ -202,6 +204,9 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
                   <label className="sp-agent-field"><span>Base URL</span><input type="url" placeholder="https://server.example/v1" value={endpoint.baseUrl} onChange={event => updateConnection(endpoint.id, { baseUrl: event.target.value })} /></label>
                   <label className="sp-agent-field"><span>Model ID (optional)</span><input value={endpoint.model} placeholder="Auto-discover available models" onChange={event => updateConnection(endpoint.id, { model: event.target.value })} /></label>
                   <ContextSelect label="Server context cap (optional)" value={endpoint.contextTokens} optional onChange={contextTokens => updateConnection(endpoint.id, { contextTokens })} />
+                  <label className="sp-agent-field"><span>Reasoning</span><select aria-label="Reasoning" value={endpoint.type === "anthropic" ? "off" : endpoint.reasoning || "auto"} disabled={endpoint.type === "anthropic"} onChange={event => updateConnection(endpoint.id, { reasoning: event.target.value as ReasoningChoice })}>
+                    {reasoningOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+                  <p className="sp-modal-note">{endpoint.type === "anthropic" ? "Extended thinking for Claude is not supported in this app yet." : "Auto keeps each model's own depth, but Ollama models that default to Max run at High. A level a model lacks uses its nearest one; some models cannot turn thinking off. Recovery after an output limit and closing summaries use low reasoning."}</p>
                   <p className="sp-modal-note">A manual model ID stays available even if the server does not list it.</p>
                 </details>
                 <div className="sp-connection-test"><button type="button" disabled={Boolean(testing)} onClick={() => void testConnection(endpoint)}>{testing === endpoint.id ? "Checking…" : "Test connection"}</button><span role="status">{testResults[endpoint.id]}</span>

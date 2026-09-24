@@ -4,6 +4,7 @@ import { harnessSettings } from "./harnessSettings";
 import { systemMessagesFirst } from "./messageOrder";
 import { isWorker } from "./workerPolicy";
 import { turnLogFields, type TurnTelemetry } from "./turnTelemetry";
+import { reasoningFor, reasoningLabel } from "./reasoning";
 import type { PrepareShape } from "./context";
 import type { RunSpeed, RunStats } from "./types";
 
@@ -52,7 +53,7 @@ export function logCapacity(speed: SpeedLedger | undefined, runId: string | unde
     speed.contextSource = ctxSource; speed.outputCeiling = facts.outputCeiling;
     log("info", "run.capacity", compact({ runId, endpoint: cfg.endpoint.id, model: cfg.model, setting, cap: connection < setting ? connection : null, ctx, ctxSource,
       outputSetting: facts.outputSetting, outputCeiling: facts.outputCeiling, modelMaxOutput: facts.modelMaxOutput, thinking: cfg.enableThinking,
-      effort: cfg.reasoningEffort ?? "default", numCtx: cfg.ollamaContext, discoveryMs: whole(facts.discoveryMs), build: builds.get(cfg.endpoint.baseUrl), worker: isWorker() || null }));
+      effort: cfg.ollamaContext && !cfg.supportsThinking ? "default" : reasoningLabel(reasoningFor(cfg).wire), numCtx: cfg.ollamaContext, discoveryMs: whole(facts.discoveryMs), build: builds.get(cfg.endpoint.baseUrl), worker: isWorker() || null }));
   } catch { /* Telemetry never affects the run. */ }
 }
 

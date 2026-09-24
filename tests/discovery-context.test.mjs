@@ -56,6 +56,21 @@ test("Ollama clamps context to model capacity and native chat preserves tool cal
   assert.deepEqual(JSON.parse(result.toolCalls[0].function.arguments), { path: "example.py" });
 });
 
+test("native Ollama sends think high for a model whose default is max, low under a floor, and false for Off", async () => {
+  const bodies = [];
+  const server = await fakeProvider((body, response, _count, request) => {
+    if (request.url === "/api/show") return response.end(JSON.stringify({ model_info: { "llama.context_length": 65536 }, capabilities: ["tools", "thinking"], thinking: { values: [false, "low", "high", "max"], default: "max" } }));
+    bodies.push(body); response.writeHead(200, { "content-type": "application/x-ndjson" });
+    response.end(JSON.stringify({ message: { content: "ok" }, done: true, done_reason: "stop", prompt_eval_count: 10, eval_count: 2 }) + "\n");
+  }, { metadata: true }); cleanup.push(() => server.close());
+  useProvider(server.url, { LLM_TEST_TYPE: "ollama" }); const endpoint = resolveEndpoint("test");
+  const capacity = await modelContext(endpoint, "kimi-local", 262144);
+  assert.equal(capacity.ollamaContext, 65536); assert.equal(capacity.supportsThinking, true);
+  const config = { endpoint, model: "kimi-local", maxTokens: 512, temperature: .3, enableThinking: true, ...capacity };
+  for (const variant of [config, { ...config, reasoningEffort: "low" }, { ...config, endpoint: { ...endpoint, reasoning: "off" } }]) await streamTurn([{ role: "user", content: "hi" }], variant, { onDelta() {}, onThinking() {} });
+  assert.deepEqual(bodies.map(body => body.think), ["high", "low", false]);
+});
+
 test("loaded llama.cpp context wins over trained capacity; unknown limits stay unknown", async () => {
   const server = await fakeProvider((_body, response, _count, request) => response.end(JSON.stringify(request.url === "/props"
     ? { default_generation_settings: { n_ctx: 8192 } } : { data: [{ id: "test-model", context_length: 131072 }] })), { metadata: true });

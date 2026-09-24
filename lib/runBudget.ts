@@ -42,7 +42,7 @@ export function shrinkToReportedContext(cfg: TurnConfig, budget: OutputBudget, r
 
 /** After an approved handoff the recipient's endpoint, model and measured capacity replace the sender's; explicit resets first, then the capacity, then the ceiling. */
 export function adoptHandoffCapacity(cfg: TurnConfig, budget: OutputBudget, requestedMaxTokens: number, next: { endpoint: Endpoint; model: string; capacity: ModelContext }): void {
-  Object.assign(cfg, { endpoint: next.endpoint, model: next.model, contextTokens: next.capacity.limit, ollamaContext: undefined, supportsThinking: undefined, supportsImages: undefined, reasoningEffort: undefined, systemMessagesFirst: undefined }, next.capacity,
+  Object.assign(cfg, { endpoint: next.endpoint, model: next.model, contextTokens: next.capacity.limit, ollamaContext: undefined, supportsThinking: undefined, supportsImages: undefined, reasoningEffort: undefined, systemMessagesFirst: undefined, thinking: undefined }, next.capacity,
     { maxTokens: effectiveOutputTokens(requestedMaxTokens, next.capacity.limit, next.capacity.maxOutputTokens) });
   budget.outputCeiling = cfg.maxTokens;
   if (budget.recoveringOutput) reduceOutputReasoning(cfg);

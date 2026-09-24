@@ -2,12 +2,13 @@ import { readConfig, envKey, type Endpoint } from "./provider";
 import { validateApiKey } from "./credentials";
 import type { ConnectionSettings } from "./types";
 import { imageGenerationPath } from "./imageGeneration";
+import { isReasoningChoice, type ReasoningChoice } from "./reasoning";
 
 const hasKey = (key?: string) => Boolean(key && key !== "not-needed");
 export function connectionSettings(): ConnectionSettings {
   return {
     endpoints: readConfig().endpoints.map(({ apiKey, ...endpoint }) => ({ ...endpoint,
-      model: endpoint.model || "", contextTokens: Number(process.env[envKey(endpoint.id, "CONTEXT_TOKENS")]) || null, keyConfigured: hasKey(apiKey) })),
+      model: endpoint.model || "", contextTokens: Number(process.env[envKey(endpoint.id, "CONTEXT_TOKENS")]) || null, keyConfigured: hasKey(apiKey), reasoning: endpoint.reasoning ?? "auto" })),
     defaultModel: readConfig().defaultModel,
     ollamaDiscovery: process.env.OLLAMA_LAN_DISCOVERY !== "false",
     searchProvider: (["duckduckgo", "brave", "searxng", "google", "google-cse", "ollama"].includes(process.env.SEARCH_PROVIDER || "") ? process.env.SEARCH_PROVIDER : "duckduckgo") as ConnectionSettings["searchProvider"],
@@ -34,7 +35,7 @@ function baseUrl(value: unknown): string {
   return raw.replace(/\/+$/, "");
 }
 
-export function resolveConnectionDraft(value: unknown): Endpoint & { contextTokens: number | null } {
+export function resolveConnectionDraft(value: unknown): Endpoint & { contextTokens: number | null; reasoning: ReasoningChoice } {
   if (!value || typeof value !== "object") throw new Error("Invalid model connection.");
   const draft = value as Record<string, unknown>;
   const id = configText(draft.id, "Connection ID", 64);
@@ -51,7 +52,10 @@ export function resolveConnectionDraft(value: unknown): Endpoint & { contextToke
   }
   const contextTokens = draft.contextTokens ?? null;
   if (contextTokens !== null && (!Number.isInteger(contextTokens) || Number(contextTokens) < 4096 || Number(contextTokens) > 1000000)) throw new Error("Endpoint context must be 4,096–1,000,000 tokens, or empty for the default.");
-  return { id, label, baseUrl: url, type: draft.type as Endpoint["type"], contextTokens: contextTokens as number | null,
+  const reasoning = draft.reasoning === undefined || draft.reasoning === "" ? "auto" : draft.reasoning;
+  if (!isReasoningChoice(reasoning)) throw new Error("Choose a reasoning level: Auto, Off, Low, Medium, High or Max.");
+  // Claude runs without extended thinking in this app, so its setting is always Auto.
+  return { id, label, baseUrl: url, type: draft.type as Endpoint["type"], contextTokens: contextTokens as number | null, reasoning: draft.type === "anthropic" ? "auto" : reasoning,
     model: configText(draft.model ?? "", "Model ID"),
     apiKey: draft.removeKey === true ? "" : key || (hasKey(previous?.apiKey) ? previous!.apiKey : "") };
 }
@@ -73,13 +77,14 @@ export function connectionConfigValues(value: unknown): Record<string, string> {
   const values: Record<string, string> = {};
   // Clear removed entries too, so old secrets cannot reappear through a fallback file.
   for (const previous of readConfig().endpoints) {
-    if (!endpoints.some(endpoint => endpoint.id === previous.id)) for (const suffix of ["URL", "TYPE", "LABEL", "KEY", "CONTEXT_TOKENS", "MODEL"]) values[envKey(previous.id, suffix)] = "";
+    if (!endpoints.some(endpoint => endpoint.id === previous.id)) for (const suffix of ["URL", "TYPE", "LABEL", "KEY", "CONTEXT_TOKENS", "MODEL", "REASONING"]) values[envKey(previous.id, suffix)] = "";
   }
   for (const endpoint of endpoints) {
     Object.assign(values, { [envKey(endpoint.id, "URL")]: endpoint.baseUrl, [envKey(endpoint.id, "LABEL")]: endpoint.label,
       [envKey(endpoint.id, "TYPE")]: endpoint.type, [envKey(endpoint.id, "KEY")]: endpoint.apiKey,
       [envKey(endpoint.id, "MODEL")]: endpoint.model || "",
-      [envKey(endpoint.id, "CONTEXT_TOKENS")]: endpoint.contextTokens === null ? "" : String(endpoint.contextTokens) });
+      [envKey(endpoint.id, "CONTEXT_TOKENS")]: endpoint.contextTokens === null ? "" : String(endpoint.contextTokens),
+      [envKey(endpoint.id, "REASONING")]: endpoint.reasoning === "auto" ? "" : endpoint.reasoning });
   }
   values.LLM_ENDPOINTS = endpoints.map(endpoint => endpoint.id).join(",");
   values.LLM_MODEL = configText(draft.defaultModel, "Default model");

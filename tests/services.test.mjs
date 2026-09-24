@@ -88,6 +88,33 @@ test("invalid connection drafts cannot alter credentials, smuggle env lines or m
   assert.equal((await saveSettings(crossSite)).status, 403);
 });
 
+test("a connection's Reasoning choice saves, reloads, validates and is cleared with the connection", async () => {
+  setup();
+  const payload = await (await getSettings()).json();
+  assert.equal(payload.connections.endpoints[0].reasoning, "auto", "blank means Auto");
+  payload.connections.endpoints[0].reasoning = "high";
+  payload.connections.endpoints.push({ id: "claude", label: "Claude", type: "anthropic", baseUrl: "https://api.anthropic.com/v1", model: "", contextTokens: null, keyConfigured: false, reasoning: "max" });
+  const saved = await saveSettings(request({ ...payload.settings, connections: payload.connections }));
+  assert.equal(saved.status, 200, await saved.clone().text());
+  const disk = () => readFileSync(process.env.SPARK_CHAT_CONFIG_FILE, "utf8");
+  assert.match(disk(), /^LLM_TEST_REASONING=high$/m); assert.match(disk(), /^LLM_CLAUDE_REASONING=$/m, "Claude runs without extended thinking, so it stays Auto");
+  assert.equal(resolveEndpoint("test").reasoning, "high");
+  const reloaded = (await (await getSettings()).json()).connections;
+  assert.deepEqual(reloaded.endpoints.map(endpoint => endpoint.reasoning), ["high", "auto"]);
+  reloaded.endpoints[0].reasoning = "extreme";
+  const invalid = await saveSettings(request({ ...payload.settings, connections: reloaded }));
+  assert.equal(invalid.status, 400); assert.match((await invalid.json()).error, /reasoning level/);
+  reloaded.endpoints[0].reasoning = "";
+  const cleared = await saveSettings(request({ ...payload.settings, connections: reloaded }));
+  assert.equal(cleared.status, 200); assert.match(disk(), /^LLM_TEST_REASONING=$/m); assert.equal(resolveEndpoint("test").reasoning, undefined);
+  reloaded.endpoints[0].reasoning = "off";
+  await saveSettings(request({ ...payload.settings, connections: reloaded }));
+  assert.equal(connectionSettings().endpoints[0].reasoning, "off");
+  reloaded.endpoints = [{ ...reloaded.endpoints[1], id: "claude" }];
+  assert.equal((await saveSettings(request({ ...payload.settings, connections: reloaded }))).status, 200);
+  assert.match(disk(), /^LLM_TEST_REASONING=$/m, "a removed connection leaves no Reasoning choice behind");
+});
+
 test("settings edits reject active runs and require a key before enabling Jev", async () => {
   const root = setup();
   assert.equal((await saveSettings(request({ ...harnessSettings(), typeSafeEnabled: true }))).status, 400);

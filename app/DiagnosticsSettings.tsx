@@ -40,8 +40,8 @@ export default function DiagnosticsSettings() {
         <dt>Workspace</dt><dd>{report.profile.workspace}</dd>
       </dl>
       <h3>Connections</h3>
-      {report.connections.length ? <table><thead><tr><th>Id</th><th>Label</th><th>Type</th><th>Host</th><th>Key</th></tr></thead><tbody>
-        {report.connections.map(connection => <tr key={connection.id}><td>{connection.id}</td><td>{connection.label}</td><td>{connection.type}</td><td>{connection.host}</td><td>{connection.hasKey ? "configured" : "none"}</td></tr>)}
+      {report.connections.length ? <table><thead><tr><th>Id</th><th>Label</th><th>Type</th><th>Host</th><th>Key</th><th>Reasoning</th></tr></thead><tbody>
+        {report.connections.map(connection => <tr key={connection.id}><td>{connection.id}</td><td>{connection.label}</td><td>{connection.type}</td><td>{connection.host}</td><td>{connection.hasKey ? "configured" : "none"}</td><td>{connection.reasoning}</td></tr>)}
       </tbody></table> : <p className="sp-modal-note">No connections are configured.</p>}
       <h3>Contents</h3>
       <dl>

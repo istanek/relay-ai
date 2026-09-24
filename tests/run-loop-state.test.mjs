@@ -47,16 +47,21 @@ test("shrinkToReportedContext adopts the provider's number for the context, the 
 });
 
 test("adoptHandoffCapacity resets the sender's measured flags, applies the recipient's capacity and re-reduces reasoning during output recovery", () => {
-  const cfg = { endpoint: endpoint("sender"), model: "a", enableThinking: true, temperature: 0.3, maxTokens: 2000, contextTokens: 8192, ollamaContext: 8192, supportsThinking: true, supportsImages: true, reasoningEffort: "low", systemMessagesFirst: true };
+  const cfg = { endpoint: endpoint("sender"), model: "a", enableThinking: true, temperature: 0.3, maxTokens: 2000, contextTokens: 8192, ollamaContext: 8192, supportsThinking: true, supportsImages: true, reasoningEffort: "low", systemMessagesFirst: true, thinking: { values: ["low", "high", "max"], default: "max" } };
   const budget = { outputCeiling: 2000, recoveringOutput: false };
   adoptHandoffCapacity(cfg, budget, 16384, { endpoint: endpoint("recipient"), model: "b", capacity: { limit: 65536, supportsImages: false } });
   assert.equal(cfg.endpoint.id, "recipient"); assert.equal(cfg.model, "b"); assert.equal(cfg.contextTokens, 65536);
   assert.equal(cfg.ollamaContext, undefined); assert.equal(cfg.supportsThinking, undefined); assert.equal(cfg.reasoningEffort, undefined); assert.equal(cfg.systemMessagesFirst, undefined);
+  assert.equal(cfg.thinking, undefined, "the sender's reasoning levels do not travel to another model");
+  const kimi = { values: [false, "low", "high", "max"], default: "max" }, relisted = { ...cfg };
+  adoptHandoffCapacity(relisted, { outputCeiling: 100, recoveringOutput: false }, 16384, { endpoint: endpoint("recipient", { type: "ollama", reasoning: "medium" }), model: "kimi", capacity: { limit: 65536, thinking: kimi } });
+  assert.deepEqual(relisted.thinking, kimi); assert.equal(relisted.endpoint.reasoning, "medium", "the recipient's connection choice applies");
   assert.equal(cfg.supportsImages, false, "The recipient's measured capability wins over the reset.");
   assert.equal(cfg.maxTokens, 16384); assert.equal(budget.outputCeiling, 16384); assert.equal(cfg.enableThinking, true);
   const recovering = { ...cfg, enableThinking: true };
   adoptHandoffCapacity(recovering, { outputCeiling: 100, recoveringOutput: true }, 16384, { endpoint: endpoint("recipient"), model: "b", capacity: { limit: 65536, maxOutputTokens: 4096 } });
   assert.equal(recovering.maxTokens, 4096, "The model's own output maximum caps the requested budget."); assert.equal(recovering.enableThinking, false);
+  assert.equal(recovering.reasoningEffort, "low", "a handoff while recovering still lowers reasoning");
 });
 
 test("runtime system messages keep their fixed order and the closing reasons are the exact recorded strings", () => {
