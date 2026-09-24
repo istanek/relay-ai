@@ -1,4 +1,4 @@
-import { claimLeftovers, queueMessage, queuedMessages, removeQueuedMessage } from "@/lib/steering";
+import { claimLeftovers, interruptStep, queueMessage, queuedMessages, removeQueuedMessage } from "@/lib/steering";
 import { sameOriginJson } from "@/lib/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -9,7 +9,7 @@ export async function GET(request: Request) {
   return Response.json({ queued: conversationId ? queuedMessages(conversationId).map(({ id, runId, content, created }) => ({ id, runId, content, created })) : [] }, { headers: { "cache-control": "no-store" } });
 }
 
-/** queue: add a message for the running agent · remove: withdraw one before delivery · claim: take what a finished run did not deliver. */
+/** queue: add a message for the running agent · interrupt: stop the current step so it arrives now · remove: withdraw one before delivery · claim: take what a finished run did not deliver. */
 export async function POST(request: Request) {
   if (!sameOriginJson(request)) return Response.json({ error: "Queued messages require a same-origin JSON request." }, { status: 403 });
   let body: Record<string, unknown>;
@@ -21,6 +21,7 @@ export async function POST(request: Request) {
       const item = queueMessage(conversationId, String(body.runId ?? ""), String(body.content ?? ""));
       return Response.json({ queued: { id: item.id, runId: item.runId, content: item.content, created: item.created } });
     }
+    if (body.action === "interrupt") return Response.json({ interrupted: interruptStep(conversationId, String(body.runId ?? "")) });
     if (body.action === "remove") return Response.json({ removed: removeQueuedMessage(conversationId, String(body.id ?? "")) });
     if (body.action === "claim") {
       const { items, runStatus } = claimLeftovers(conversationId);

@@ -40,9 +40,15 @@ export function outputLimitReason(tokens: number, cutOffTool = false): string {
 /** Preserve usage and text, but never expose truncated actions for execution. */
 export class OutputLimitError extends Error {
   readonly result: TurnResult;
-  constructor(result: TurnResult, tokens: number) {
+  /** The calls that were cut off: their names and how much of their arguments arrived, for the recovery message. Never executed. */
+  readonly cutOff: { name: string; argumentChars: number }[];
+  constructor(result: TurnResult, tokens: number, calls: TurnResult["toolCalls"] = result.toolCalls) {
     super(outputLimitReason(tokens, true));
     this.name = "OutputLimitError";
+    this.cutOff = calls.map(call => ({ name: call.function.name || "tool", argumentChars: call.function.arguments.length }));
     this.result = { ...result, toolCalls: [] };
   }
 }
+
+/** After an answer was cut off mid-text: the partial answer stays in the history; the model continues it instead of starting over. */
+export const PROSE_CONTINUATION_HINT = "Your previous answer was cut off at the output token limit; its text is above. Continue exactly where it stopped, without repeating what you already wrote. If much remains, deliver it in parts, or write long content to a file through small complete edits.";

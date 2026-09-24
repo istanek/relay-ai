@@ -19,7 +19,7 @@ export type Speaker = { bot: BotProfile; endpoint: Endpoint; model: string; hand
 /** The stale-acknowledgement guard after an approved handoff; at most one repair per run. */
 export type HandoffGuard = { approved?: BotHandoff; pendingReply: boolean; repair: boolean; repairs: number };
 /** Once-only automatic recoveries. */
-export type RecoveryCounters = { semanticRepairs: number; outputRecoveries: number; streamRecoveries: number };
+export type RecoveryCounters = { semanticRepairs: number; outputRecoveries: number; streamRecoveries: number; lastOutputRecoveryRound?: number };
 /** The output ceiling the closing turn, a reported context and a handoff may lower; lib/runBudget.ts owns its mutations. */
 export type OutputBudget = { outputCeiling: number; recoveringOutput: boolean };
 /** Exact-argument repetition of whole tool batches. */

@@ -126,3 +126,69 @@ test("the chat view starts a new turn for a delivered message and later events o
   ], runs);
   assert.equal(turns.length, 2); assert.equal(turns[0].run, undefined); assert.equal(turns[0].done, true); assert.equal(turns[1].run.id, "r1");
 });
+
+// "Send now": interrupt the current step, not the run.
+import { interruptStep, INTERRUPTED_BY_USER } from "../lib/steering.ts";
+/** An SSE stream that keeps sending text until the client goes away. */
+function endlessStream(response, onStarted) {
+  response.writeHead(200, { "content-type": "text/event-stream" });
+  const chunk = text => response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`);
+  chunk("Píšu dlouhou odpověď");
+  const timer = setInterval(() => chunk(" a pokračuju"), 100);
+  response.on("close", () => clearInterval(timer));
+  onStarted();
+}
+
+test("Send now interrupts a long model answer: the partial text stays, the queued message follows it, and the task goes on in the same run", async () => {
+  let conv, entry;
+  const { temp, provider } = await setup((body, response, count) => {
+    if (count === 1) return endlessStream(response, () => setTimeout(() => { queueMessage(conv.id, entry.run.id, "Stačí stručně."); assert.equal(interruptStep(conv.id, entry.run.id), true); }, 250));
+    reply(response, { content: "Stručně: hotovo." });
+  });
+  ({ conv, entry } = running(temp));
+  addMessage(conv.id, "user", "Vysvětli to podrobně.", { runId: entry.run.id });
+  const started = Date.now();
+  const outcome = await runChat(conv.id, () => {}, { endpoint: "test", model: "test-model", workspace: temp.path, runId: entry.run.id, signal: entry.controller.signal });
+  assert.equal(outcome.status, "completed"); assert.ok(Date.now() - started < 10_000);
+  assert.equal(entry.controller.signal.aborted, false, "the run itself was not stopped");
+  const second = provider.requests[1].messages.filter(message => message.role !== "system");
+  assert.equal(second.at(-1).role, "user"); assert.equal(second.at(-1).content, "Stačí stručně.");
+  assert.equal(second.at(-2).role, "assistant"); assert.match(second.at(-2).content, /^Píšu dlouhou odpověď/, "the partial answer is kept as said");
+  assert.ok(!second.at(-2).tool_calls, "no half-streamed tool call survives");
+  const rows = listMessages(conv.id).filter(row => row.role === "assistant");
+  assert.equal(rows[0].state, "stopped"); assert.equal(rows.at(-1).content, "Stručně: hotovo.");
+});
+
+test("Send now stops a running tool; every call of the round gets an interrupted result and the next request carries the message", async () => {
+  let conv, entry;
+  const sleep = process.platform === "win32" ? "Start-Sleep -Seconds 30" : "sleep 30";
+  const { temp, provider } = await setup((body, response, count) => {
+    if (count === 1) {
+      setTimeout(() => { queueMessage(conv.id, entry.run.id, "Nečekej na to, stačí výpis souborů."); interruptStep(conv.id, entry.run.id); }, 1500);
+      return reply(response, { calls: [{ name: "run_command", args: { command: sleep } }, { name: "list_files", args: {} }] });
+    }
+    reply(response, { content: "Dobře, bez čekání." });
+  });
+  ({ conv, entry } = running(temp));
+  addMessage(conv.id, "user", "Spusť dlouhý příkaz a pak vypiš soubory.", { runId: entry.run.id });
+  const started = Date.now();
+  const outcome = await runChat(conv.id, () => {}, { endpoint: "test", model: "test-model", workspace: temp.path, runId: entry.run.id, signal: entry.controller.signal });
+  assert.equal(outcome.status, "completed"); assert.ok(Date.now() - started < 20_000, "the 30-second command did not run to its end");
+  const tools = listMessages(conv.id).filter(row => row.role === "tool");
+  assert.equal(tools.length, 2, "both calls of the interrupted round have a result");
+  assert.ok(tools.every(row => row.state === "stopped"), JSON.stringify(tools.map(row => row.state)));
+  assert.ok(tools.every(row => row.content.includes(INTERRUPTED_BY_USER)), "the model is told the step was interrupted and may be incomplete");
+  const second = provider.requests[1].messages.filter(message => message.role !== "system");
+  assert.deepEqual(second.slice(-4).map(message => message.role), ["assistant", "tool", "tool", "user"]);
+  assert.equal(second.at(-1).content, "Nečekej na to, stačí výpis souborů.");
+});
+
+test("interruptStep refuses when nothing waits, when no step runs, and for a run that ended", async () => {
+  const { temp } = await setup();
+  const { conv, entry } = running(temp);
+  assert.equal(interruptStep(conv.id, entry.run.id), false, "no step registered yet");
+  finishRun(entry.run.id, "completed");
+  assert.throws(() => interruptStep(conv.id, entry.run.id), /no longer running/);
+  const response = await POST(request({ action: "interrupt", conversationId: conv.id, runId: entry.run.id }));
+  assert.equal(response.status, 409);
+});

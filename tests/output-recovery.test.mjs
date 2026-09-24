@@ -175,7 +175,7 @@ test("Continue disables local thinking after a truncated write but an unrelated 
   assert.equal(readFileSync(join(root, "resume.html"), "utf8"), "<!doctype html><title>Resumed</title>");
   mode = "fresh";
   await runChat(fixtureConversation().id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
-  assert.equal(provider.requests.length, 4);
+  assert.equal(provider.requests.length, 5, "the first run recovers once from the cut-off write, then stops at the second consecutive cutoff");
   assert.equal(harnessSettings().maxOutputTokens, 4096);
 });
 
@@ -225,4 +225,53 @@ test("handoff recomputes the target output budget and preserves an active recove
   assert.deepEqual(provider.requests.map(body => body.max_tokens), [13312, 13312], "The source's 26k window binds at half; the teammate's 32k restores 16k.");
   assert.equal(teammate.requests.length, 1);
   assert.equal(harnessSettings().maxOutputTokens, 16384);
+});
+
+// 2026-09-24: glm-5.3-flash on Ollama cloud spent a whole 16k response on one large write_file and the run ended after that single request.
+test("a cut-off file write is not executed but recovered: the model is told what was cut and builds the file in smaller steps", async () => {
+  const { root, provider } = await setup((body, response, count) => {
+    if (count === 1) return reply(response, { content: "Writing the whole site now.", calls: [{ name: "write_file", args: '{"path":"site.html","content":"<!doctype html><html><body>' + "x".repeat(900) }], finish: "length" });
+    if (count === 2) {
+      const recovery = body.messages.filter(message => message.role === "tool").at(-1);
+      assert.equal(recovery.name, "recover_output");
+      assert.match(recovery.content, /The write_file call was cut off at the 4,096-token response limit after [\d,]+ characters and was not executed/);
+      assert.match(recovery.content, /create a small working file first/);
+      return reply(response, { calls: [{ name: "write_file", args: { path: "site.html", content: "<!doctype html><title>Site</title>", expected_hash: "" } }] });
+    }
+    reply(response, { content: "Created site.html as a small working page." });
+  });
+  const conversation = fixtureConversation();
+  const outcome = await runChat(conversation.id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
+  assert.equal(outcome.status, "completed", outcome.reason);
+  assert.equal(provider.requests.length, 3);
+  assert.equal(readFileSync(join(root, "site.html"), "utf8"), "<!doctype html><title>Site</title>", "only the complete second write reached disk");
+  assert.equal(listMessages(conversation.id).filter(row => row.name === "write_file").length, 1);
+});
+
+test("a long answer cut off mid-text continues where it stopped, with the partial text kept", async () => {
+  const { root, provider } = await setup((body, response, count) => {
+    if (count === 1) return reply(response, { content: "Kapitola 1: úvod. Kapitola 2: postup", finish: "length" });
+    const history = body.messages.filter(message => message.role !== "system");
+    const partial = history.find(message => message.role === "assistant" && message.content === "Kapitola 1: úvod. Kapitola 2: postup");
+    assert.ok(partial, "the cut-off text stays in the history");
+    assert.match(history.at(-1).content, /Continue exactly where it stopped, without repeating/);
+    reply(response, { content: " a závěr." });
+  });
+  const conversation = fixtureConversation();
+  const outcome = await runChat(conversation.id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
+  assert.equal(outcome.status, "completed", outcome.reason); assert.equal(provider.requests.length, 2);
+  assert.match(listMessages(conversation.id).find(row => row.name === "recover_output").detail, /The answer was cut off at the 4,096-token response limit/);
+});
+
+test("two cutoffs in one long task both recover when work happened between them; a third is refused", async () => {
+  const { root, provider } = await setup((body, response, count) => {
+    if (count === 1 || count === 3 || count === 5) return reply(response, { thinking: "Too much planning.", finish: "length" });
+    reply(response, { calls: [{ name: "list_files", args: {} }] });
+  });
+  const conversation = fixtureConversation();
+  const outcome = await runChat(conversation.id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
+  assert.equal(outcome.status, "budget_exhausted");
+  assert.match(outcome.reason, /2 automatic recoveries were already attempted/);
+  assert.equal(listMessages(conversation.id).filter(row => row.name === "recover_output").length, 2);
+  assert.equal(provider.requests.length, 5);
 });

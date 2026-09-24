@@ -21,13 +21,13 @@ import { withResearchBudget, researchBudgetInstruction } from "./researchBudget"
 import { recoveryInstruction } from "./runRecovery";
 import { handoffReferenceInstruction } from "./handoffReference";
 import { RunProgress } from "./runProgress";
-import { hasQueuedMessages, takeQueuedMessages } from "./steering";
+import { beginStep, endStep, hasQueuedMessages, takeQueuedMessages } from "./steering";
 import { hasVerifiableArtifacts, verificationIsCurrent } from "./artifactVerification";
 import { isTaskBudgetError, taskContext, taskRecoveryInstruction } from "./taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
 import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
 import { runStats, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type RepeatGuard, type ProseState, type LoopVerdict } from "./runLoopState";
-import { isContextRejection, canRecoverStream, recordStreamRecovery, canRecoverOutput, recordOutputRecovery } from "./runLoopTurn";
+import { isContextRejection, canRecoverStream, recordStreamRecovery, canRecoverOutput, recordOutputRecovery, outputCutoff } from "./runLoopTurn";
 import { createHandoffCallback, type HandoffDeps } from "./runLoopHandoff";
 import { dispatchToolCall, isRepeatedActionLoop } from "./runLoopDispatch";
 import { evaluateFinalAnswer, runResumeVerification } from "./runLoopCompletion";
@@ -138,6 +138,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         repeat.previousActions = ""; repeat.repeated = 0; progress.resetForUserMessage();
         log("info", "steering.delivered", { runId: options.runId, round, chars: item.content.length });
       }
+      // One interruptible step per round ("Send now" in the chat): it covers the model request and the round's tools, never the closing round.
+      const step = beginStep(options.runId, options.signal, !final);
       const requestIndex = nextRequestIndex(conversationId);
       let prepared: Awaited<ReturnType<typeof prepareMessages>>;
       try { prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex), root, options.signal, emit, 1, speaker.bot); }
@@ -165,7 +167,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         if (force || Date.now() - lastSaved >= 250) { updateMessage(stored.id, content, reasoning, "", "active"); lastSaved = Date.now(); }
       };
       const callbacks = {
-        signal: options.signal, useTools: !final, tools: final ? undefined : availableTools(speaker.bot),
+        signal: step.signal, useTools: !final, tools: final ? undefined : availableTools(speaker.bot),
         onToolArguments: codeProgressReporter(options.runId, root, stored.id, emit),
         onDelta: (text: string) => {
           if (firstDelta && prose.hadProse && text) emit({ type: "delta", text: "\n\n" });
@@ -175,7 +177,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         onThinking: (text: string) => { reasoning += text; ledger.generatedChars += text.length; checkpoint(); emit({ type: "thinking", delta: text }); },
       };
       const requestTurn = () => final ? withTaskUsagePhase("closing_summary", () => streamTurn(prepared.messages, cfg, callbacks)) : streamTurn(prepared.messages, cfg, callbacks);
-      let turn: TurnResult, cutOffTool = false;
+      let turn: TurnResult, cutOffTool = false, cutOff: { name: string; argumentChars: number }[] = [];
       try {
         try { turn = await requestTurn(); }
         catch (error) {
@@ -194,6 +196,13 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           turn = await requestTurn();
         }
       } catch (error) {
+        // "Send now": the partial answer stays as said, no half-streamed tool call runs, and the next round starts with the new message.
+        if (step.interrupted()) {
+          updateMessage(stored.id, content, reasoning, "", "stopped");
+          if (content.trim()) { prose.hadProse = true; prose.visibleProse = prose.visibleProse ? `${prose.visibleProse}\n\n${content}` : content; }
+          log("info", "steering.interrupted", { runId: options.runId, round, phase: "model", partial: content.length });
+          continue;
+        }
         if (canRecoverStream(error, { aborted: Boolean(options.signal?.aborted), final, streamRecoveries: counters.streamRecoveries, round, maxRounds, summaryTimeReached, roundsRemaining: () => taskContext(options.runId)?.roundsRemaining ?? Infinity })) {
           recordStreamRecovery(error, ctx, { storedId: stored.id, content, reasoning, earlierProse }, speaker, ledger, counters);
           continue;
@@ -206,7 +215,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           continue;
         }
         if (error instanceof OutputLimitError && !options.signal?.aborted) {
-          turn = error.result; cutOffTool = true;
+          turn = error.result; cutOffTool = true; cutOff = error.cutOff;
         } else {
           updateMessage(stored.id, content, reasoning, "", options.signal?.aborted ? "stopped" : "error");
           throw error;
@@ -235,11 +244,12 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         break;
       }
       if (turn.finishReason === "length") {
-        if (canRecoverOutput({ cutOffTool, content, reasoning, outputRecoveries: counters.outputRecoveries, round, maxRounds })) {
-          recordOutputRecovery(cfg, ctx, stored.id, counters, budget);
+        if (canRecoverOutput({ outputRecoveries: counters.outputRecoveries, round, maxRounds, lastRecoveryRound: counters.lastOutputRecoveryRound })) {
+          recordOutputRecovery(cfg, ctx, stored.id, counters, budget, outputCutoff(content, cutOff), round);
           continue;
         }
-        verdict.status = "budget_exhausted"; verdict.finalReason = outputLimitReason(cfg.maxTokens, cutOffTool) + (counters.outputRecoveries ? " One automatic recovery was already attempted; it will not repeat indefinitely." : ""); break;
+        const tried = counters.outputRecoveries === 1 ? "One automatic recovery was" : `${counters.outputRecoveries} automatic recoveries were`;
+        verdict.status = "budget_exhausted"; verdict.finalReason = outputLimitReason(cfg.maxTokens, cutOffTool) + (counters.outputRecoveries ? ` ${tried} already attempted; it will not repeat indefinitely.` : ""); break;
       }
       verdict.repairNote = undefined;
       if (!turn.toolCalls.length) {
@@ -252,8 +262,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
 
       const looping = isRepeatedActionLoop(repeat, turn.toolCalls);
       // The handoff callback is created per call so it sees the messages as sent, including a context retry.
+      // The round's tools run under the step signal: "Send now" stops the running tool and gives the rest an interrupted result.
+      const stepCtx = { ...ctx, signal: step.signal };
       for (const call of turn.toolCalls) {
-        await dispatchToolCall(call, { ctx, speaker, verdict, ledger, requestIndex, looping,
+        await dispatchToolCall(call, { ctx: stepCtx, speaker, verdict, ledger, requestIndex, looping,
           handoff: createHandoffCallback(handoffDeps, { messages: prepared.messages, toolCallCount: turn.toolCalls.length, storedId: stored.id }) });
       }
       // Finish every recorded call with a result, including calls skipped after Stop.
@@ -266,6 +278,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     }
     return { status: verdict.status, reason: verdict.finalReason, stats: stats() };
   } finally {
+    endStep(options.runId);
     if (options.runId) endCodeProgress(options.runId, emit);
     emit({ type: "stats", stats: stats() });
   }

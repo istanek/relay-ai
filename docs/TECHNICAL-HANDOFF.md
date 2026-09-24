@@ -282,6 +282,28 @@ Added 2026-09-23 (branch `refactor/architecture-hardening`):
   fails, look in the log for `app.resume` / `network.reset` and the code. An ENOTFOUND
   or EAI_AGAIN after a reset would point at DNS on the libuv threadpool, which a
   dispatcher swap does not cure. Tests: `network-reset.test.mjs`.
+- **Send now.** A queued message can interrupt the current step instead of
+  waiting for it. Each round registers one step controller (`beginStep` in
+  `lib/steering.ts`); the model request and the round's tools run under it, while
+  the run's own signal keeps Stop separate. Interrupting keeps partial prose,
+  never runs a half-streamed tool call, and gives every call of the round an
+  "Interrupted by the user" result before the next round delivers the message.
+  Closing rounds are not interruptible. The chat has a Send now button on the
+  queued list and Ctrl+Enter. Tests: `steering.test.mjs`; Electron:
+  `scripts/ui-steering.mjs` phase 2.
+- **Output-limit recovery for every cutoff.** Until now only a reasoning-only
+  cutoff recovered. A model that spent its 16k response writing one large file
+  (glm-5.3-flash on Ollama cloud, 197 s) therefore ended the run after one request.
+  Now a cut-off tool call is reported by name and size and never executed, and
+  the model is asked to build the file in smaller steps. A cut-off answer keeps
+  its text and continues where it stopped (`PROSE_CONTINUATION_HINT`). Recovery
+  runs at most twice per run and never in two consecutive rounds
+  (`canRecoverOutput`, `lastOutputRecoveryRound`). `OutputLimitError.cutOff`
+  carries the partial calls. Tests: `output-recovery.test.mjs`; the older pins in
+  `output-budget.test.mjs` count the extra recovery request.
+- **Black appearance.** Settings > Appearance offers Black (`data-theme="black"`:
+  true black background, neutral greys, the same accent). Electron check:
+  `scripts/ui-black-theme.mjs`.
 
 **1.0.6 (2026-09-23, evening) adds per-bot toolsets, a Diagnostics tab and the
 schedule failure policy.** `BotProfile.tools` is an allow-list edited by group

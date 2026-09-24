@@ -173,9 +173,9 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
         {tab === "identity" && <AgentProfile workspace={workspace} onOpenConversation={onOpenConversation} />}
         {tab === "appearance" && <div className="sp-appearance">
           <p className="sp-modal-note">Choose how Spark looks. Your preference is saved automatically.</p>
-          <div className="sp-theme-options" role="group" aria-label="Color theme">{(["light", "dark", "system"] as const).map(theme => <button type="button" key={theme} aria-pressed={ui.preferences.theme === theme} disabled={ui.saving} onClick={() => void ui.update({ theme })}>
+          <div className="sp-theme-options" role="group" aria-label="Color theme">{(["light", "dark", "black", "system"] as const).map(theme => <button type="button" key={theme} aria-pressed={ui.preferences.theme === theme} disabled={ui.saving} onClick={() => void ui.update({ theme })}>
             <span className={`sp-theme-preview ${theme}`} aria-hidden="true"><i /><span><b /><b /><b /></span></span>
-            {theme === "light" ? "Light" : theme === "dark" ? "Dark" : "System"}
+            {theme === "light" ? "Light" : theme === "dark" ? "Dark" : theme === "black" ? "Black" : "System"}
           </button>)}</div>
           {ui.error && <p className="sp-preference-error" role="alert">{ui.error}</p>}
           <p className="sp-modal-note">{ui.saving ? "Saving…" : "Applies to the whole app, including chats, settings and code."}</p>

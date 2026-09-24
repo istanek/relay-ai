@@ -19,6 +19,7 @@ test("theme, pins and sidebar width survive database reopen and independent pref
   saveUiPreferences({ pinnedModels: [...pins, pins[0]] }); saveUiPreferences({ theme: "dark" }); saveUiPreferences({ sidebarWidth: 360 }); closeDb();
   assert.deepEqual(uiPreferences(), { theme: "dark", pinnedModels: pins, sidebarWidth: 360 });
   saveUiPreferences({ pinnedModels: [pins[1]] }); assert.equal(uiPreferences().theme, "dark");
+  saveUiPreferences({ theme: "black" }); assert.equal(uiPreferences().theme, "black", "the black appearance is a saved choice like the others");
   saveUiPreferences({ theme: "system" }); assert.deepEqual(uiPreferences().pinnedModels, [pins[1]]);
 });
 test("invalid UI preferences are rejected atomically without losing saved pins", () => {
