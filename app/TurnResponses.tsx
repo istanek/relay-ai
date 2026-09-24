@@ -1,27 +1,52 @@
 "use client";
 
-import { useState } from "react";
-import Markdown from "react-markdown";
-import rehypeHighlight from "rehype-highlight";
-import remarkGfm from "remark-gfm";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { markdownCache, renderMarkdown } from "@/lib/markdownRender";
 import { presentResponses, type ResponsePart } from "@/lib/responsePresentation";
 import BotAvatar from "./BotAvatar";
 import CodeBlock from "./CodeBlock";
 import { CopyCodeButton } from "./CodeReview";
 import styles from "./turnResponses.module.css";
 
-function ResponseText({ content }: { content: string }) {
-  return <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={{ pre: CodeBlock }}>{content}</Markdown>;
+const COMPONENTS = { pre: CodeBlock };
+/**
+ * About 1.5 million characters of finished replies: a few long chats, about 30 MB of trees in production. Development
+ * elements carry debug stacks (about six times the memory), so the dev server keeps far fewer.
+ */
+const finished = markdownCache(COMPONENTS, process.env.NODE_ENV === "production" ? 1_500_000 : 200_000);
+
+/**
+ * The reply being written shows new text every 80-250 ms (longer replies take longer to parse), not on every
+ * token: each update parses the whole reply again. The full text shows as soon as the reply stops being live.
+ */
+function useThrottledText(text: string, live: boolean): string {
+  const [shown, setShown] = useState(text);
+  const shownAt = useRef(0);
+  useEffect(() => {
+    // Kept current while not live, so a reply that becomes live again (a recovered run) never shows older text.
+    if (!live) { if (text !== shown) setShown(text); return; }
+    if (text === shown) return;
+    const interval = Math.min(250, Math.max(80, text.length / 100));
+    const timer = setTimeout(() => { shownAt.current = performance.now(); setShown(text); }, Math.max(0, shownAt.current + interval - performance.now()));
+    return () => clearTimeout(timer);
+  }, [text, live, shown]);
+  return live ? shown : text;
 }
 
-export default function TurnResponses({ parts, done, onOpenBot }: { parts: ResponsePart[]; done: boolean; onOpenBot?: (botId: string) => void }) {
+/** Parses again only when its text changes; a finished reply comes from the cache. */
+const ResponseText = memo(function ResponseText({ content, live = false }: { content: string; live?: boolean }) {
+  const shown = useThrottledText(content, live);
+  return useMemo(() => live ? renderMarkdown(shown, COMPONENTS) : finished.get(shown), [shown, live]);
+});
+
+function TurnResponses({ parts, done, onOpenBot }: { parts: ResponsePart[]; done: boolean; onOpenBot?: (botId: string) => void }) {
   const [historyOpen, setHistoryOpen] = useState(false);
-  const { visible, history, activeMessageId } = presentResponses(parts);
+  const { visible, history, activeMessageId } = useMemo(() => presentResponses(parts), [parts]);
   return <>
     {visible.map(part => <section key={part.id} className={part.content.trim() ? "sp-bot-response" : undefined} data-bot-id={part.bot.id}>
       {part.content.trim() && <>
         <div className="sp-author"><BotAvatar bot={part.bot} /><strong>{part.bot.name}</strong>{!done && part.id === activeMessageId && <small>Working</small>}</div>
-        <div className={`sp-reply${!done && part.id === activeMessageId ? " streaming" : ""}`}><ResponseText content={part.content} /></div>
+        <div className={`sp-reply${!done && part.id === activeMessageId ? " streaming" : ""}`}><ResponseText content={part.content} live={!done && part.id === activeMessageId} /></div>
         <div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" /></div>
       </>}
       {part.handoff && <div className="sp-handoff" role="status"><BotAvatar bot={part.handoff.from} /><span>{part.handoff.from.name} → {part.handoff.to.name}<small>{part.handoff.reason}</small></span><BotAvatar bot={part.handoff.to} />{onOpenBot && <button type="button" onClick={() => onOpenBot(part.handoff!.to.id)}>Open {part.handoff.to.name} task</button>}</div>}
@@ -38,3 +63,6 @@ export default function TurnResponses({ parts, done, onOpenBot }: { parts: Respo
     </details>}
   </>;
 }
+
+/** A turn's replies render again only when its parts change (see ChatTurn in app/page.tsx). */
+export default memo(TurnResponses);

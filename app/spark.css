@@ -676,16 +676,16 @@
   overflow: hidden;
 }
 
+/*
+ * No scroll-behavior: smooth here. It turned every programmatic follow into an
+ * animation whose own scroll events switched following off; wheel, touchpad and
+ * keyboard scrolling stay smooth because Chromium animates those itself.
+ */
 .sp-stream {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   padding: 28px 32px;
-  scroll-behavior: smooth;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sp-stream { scroll-behavior: auto; }
 }
 
 .sp-intro {

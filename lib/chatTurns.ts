@@ -2,6 +2,7 @@ import { STAGE_LABELS, STAGE_ICONS } from "./toolMetadata";
 import { DEFAULT_BOT, type BotIdentity, type BotHandoff } from "./botTypes";
 import { runHasOnlyPartialReview } from "./reviewPresentation";
 import type { ResponsePart } from "./responsePresentation";
+import { deepEqual } from "./deepEqual";
 import type { AgentRun, Attachment, ChatMessage, CodeProgress, Conversation, PlanStep, ReviewTarget, RunStats, TaskContract, ToolStageState } from "./types";
 
 /**
@@ -57,6 +58,25 @@ export function previewTarget(preview: CodeProgress): ReviewTarget {
 /** The turn a new user message starts with, before any stream event arrives. */
 export function newTurn(id: string, question: string, attachments: Attachment[]): Turn {
   return { id, question, attachments, stages: [], thinking: "", reply: "", stats: null, error: null, done: false };
+}
+
+/**
+ * A fresh snapshot of the same conversation that shares every turn which did not change.
+ * The observed-run poll and the recovery after each run rebuild all turns from the server; without sharing, every
+ * turn is a new object, the whole chat re-renders (about 0.4 s for 40 long turns) and the live turn remounts because
+ * its id changes. A turn at the same position with the same question keeps the id it had.
+ */
+export function reconcileTurns(previous: Turn[], next: Turn[]): Turn[] {
+  let changed = previous.length !== next.length;
+  const turns = next.map((turn, index) => {
+    const old = previous[index];
+    if (!old || old.question !== turn.question) { changed = true; return turn; }
+    const candidate = turn.id === old.id ? turn : { ...turn, id: old.id };
+    if (deepEqual(old, candidate)) return old;
+    changed = true;
+    return candidate;
+  });
+  return changed ? turns : previous;
 }
 
 export const findActiveRun = (runs?: AgentRun[]): AgentRun | undefined => runs?.find(run => run.status === "running");
