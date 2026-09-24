@@ -1,6 +1,7 @@
 import { boundedNumber, combinedSignal, wait } from "./limits";
 import { sseData } from "./sse";
 import type { ToolDefinition } from "./toolTypes";
+import type { PlanStep, TaskContract } from "./types";
 import { log, describeError } from "./log";
 import { harnessSettings } from "./harnessSettings";
 import { discoveredEndpoint } from "./ollamaDiscovery";
@@ -21,7 +22,9 @@ export type Endpoint = { id: string; label: string; baseUrl: string; type: Endpo
 export type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 export type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 export type Message = { role: "system" | "user" | "assistant" | "tool"; content?: string | ContentPart[] | null; tool_calls?: ToolCall[]; tool_call_id?: string; name?: string };
-export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: boolean; reasoningEffort?: "low"; temperature: number; maxTokens: number; contextTokens?: number; ollamaContext?: number; supportsThinking?: boolean; supportsImages?: boolean; systemMessagesFirst?: boolean; agentIdentity?: string; agentMemory?: string; runtimeInstruction?: string; skipAuxiliaryReduction?: boolean };
+export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: boolean; reasoningEffort?: "low"; temperature: number; maxTokens: number; contextTokens?: number; ollamaContext?: number; supportsThinking?: boolean; supportsImages?: boolean; systemMessagesFirst?: boolean; agentIdentity?: string; agentMemory?: string; runtimeInstruction?: string; skipAuxiliaryReduction?: boolean;
+  /** Fixed per run so the prompt head stays byte-stable across its requests (prefix caches). */
+  runStartedAt?: number; runSnapshot?: { contract: TaskContract | null; plan: PlanStep[] } };
 export const envKey = (id: string, suffix: string) => `LLM_${id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${suffix}`;
 
 export function readConfig() {

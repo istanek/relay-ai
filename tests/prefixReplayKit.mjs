@@ -8,7 +8,8 @@ import { fakeProvider, reply } from "./helpers.mjs";
 // ---------------------------------------------------------------- clock
 // Starts at a fixed local time and runs at real speed (a run takes seconds, so
 // the minute is stable). advance(61000) after every reply mimics a slow model,
-// so a per-minute clock line changes every round.
+// so a per-request clock line would change every round; the run-start clock
+// changes only between runs.
 const RealDate = Date;
 const START = () => new RealDate(2026, 8, 24, 10, 0, 5).getTime();
 let installedClock;
@@ -110,18 +111,19 @@ export async function scriptedProvider({ runs, llama = true, ctx = 262144, after
 export const text = (content) => typeof content === "string" ? content : Array.isArray(content) ? content.map(part => part.type === "text" ? part.text : "[image]").join("") : "";
 /** Where each part of the first system message starts; the replay attributes a changed prefix to the part it falls in. */
 export const MARKERS = [
-  ["clock (date + HH:MM)", "Today is "],
+  ["clock (run start)", "Today is "],
   ["static instructions", "Workspace: "],
   ["identity (SOUL/USER)", "\n\nUser-configured identity"],
   ["persona / team", "\n\nActive bot: "],
   ["Google policy", "Google Workspace uses built-in account tools"],
   ["response budget", "Response budget: "],
   ["X research allowance", "X research allowance: "],
-  ["task state (remainingModelRequests)", "\n\nServer-owned task state: "],
+  ["task state (at run start)", "\n\nServer-owned task state: "],
   ["memory snapshot", "\n\nHistorical memory snapshot"],
   ["journal excerpts", "Recent workspace journal excerpts:"],
   ["task contract", "\n\nTask contract (agent-proposed"],
-  ["plan", "\n\nCurrent plan (stored task state)"],
+  ["plan (at run start)", "\n\nPlan at the start of this run"],
+  ["plan (live, compacted history)", "\n\nCurrent plan (stored task state)"],
   ["static language rules", "\n\nResponse language:\nWrite all"],
   ["conversation_memory (compaction)", "\n\nEarlier history has been compacted"],
   ["language reminder (trailing note)", "Response language for this turn:"],

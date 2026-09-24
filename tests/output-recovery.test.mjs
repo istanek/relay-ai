@@ -61,7 +61,9 @@ for (const imageCount of [1, 2, 4]) test(`${imageCount} image attachment(s) rese
     assert.ok(inputTokens(body) + body.max_tokens + 1024 <= 36864, "Actual input, output and safety margin fit");
     assert.equal(imageCount === 1 ? body.max_tokens === 16384 : body.max_tokens < 16384, true);
     assert.ok(body.max_tokens >= 128);
-    assert.match(systemText(body), new RegExp(`Response budget: ${body.max_tokens.toLocaleString("en-US")} tokens`));
+    // The prompt states the limit rounded down to 1 KiB, so small per-request swings keep the prompt prefix; max_tokens stays exact.
+    const stated = body.max_tokens >= 16384 ? 16384 : body.max_tokens < 1024 ? body.max_tokens : body.max_tokens - body.max_tokens % 1024;
+    assert.match(systemText(body), new RegExp(`Response budget: ${stated.toLocaleString("en-US")} tokens`));
     reply(response, { content: "The supplied images are visible." });
   });
   saveHarnessSettings({ ...harnessSettings(), maxOutputTokens: 16384, contextTokens: 36864 });

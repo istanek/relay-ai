@@ -10,6 +10,13 @@ export function effectiveOutputTokens(requested: number, context: number, modelM
   return Math.min(requested, modelMaximum, Math.max(128, Math.min(Math.floor(context / 2), context - inputReserve)));
 }
 
+/** The number the prompt states: the run's ceiling while a request gets all of it, otherwise the request's limit
+ * rounded down to 1 KiB, so small per-request swings do not rewrite the prompt and it never overstates max_tokens. */
+export function statedOutputTokens(ceiling: number, requestLimit: number): number {
+  if (requestLimit >= ceiling) return ceiling;
+  return requestLimit < 1024 ? requestLimit : requestLimit - requestLimit % 1024;
+}
+
 /** A conservative planning target, not a tokenizer or a restriction on file size. */
 export function outputBudgetInstruction(tokens: number): string {
   const argumentChars = Math.max(80, Math.min(6000, Math.floor(tokens * 0.75 / 100) * 100));

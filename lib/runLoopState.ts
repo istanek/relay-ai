@@ -21,8 +21,10 @@ export type Speaker = { bot: BotProfile; endpoint: Endpoint; model: string; hand
 export type HandoffGuard = { approved?: BotHandoff; pendingReply: boolean; repair: boolean; repairs: number };
 /** Once-only automatic recoveries. */
 export type RecoveryCounters = { semanticRepairs: number; outputRecoveries: number; streamRecoveries: number; lastOutputRecoveryRound?: number };
-/** The output ceiling the closing turn, a reported context and a handoff may lower; lib/runBudget.ts owns its mutations. */
-export type OutputBudget = { outputCeiling: number; recoveringOutput: boolean };
+/** The output ceiling the closing turn, a reported context and a handoff may lower; lib/runBudget.ts owns its mutations.
+ * recoveringOutput lowers reasoning (also for a handoff recipient); resumedFromCutoff alone adds the recovery hint as a
+ * system message, because within a run the recover_output tool result already carries it. */
+export type OutputBudget = { outputCeiling: number; recoveringOutput: boolean; resumedFromCutoff?: boolean };
 /** Exact-argument repetition of whole tool batches. */
 export type RepeatGuard = { previousActions: string; repeated: number };
 /** What the user has seen so far, so a retracted candidate can restore it. */

@@ -114,11 +114,13 @@ export function recordTaskHandoff(runId: string | undefined, handoff: { fromBotI
   });
 }
 
-export function taskRecoveryInstruction(runId?: string): string {
+/** atRunStart: a snapshot taken once per run, so the prompt head does not change with every request; the allowance itself is enforced live by reserveTaskRound. */
+export function taskRecoveryInstruction(runId?: string, options: { atRunStart?: boolean } = {}): string {
   const context = taskContext(runId);
   if (!context) return "";
+  const remaining = options.atRunStart ? { remainingModelRequestsAtRunStart: context.roundsRemaining } : { remainingModelRequests: context.roundsRemaining };
   return `\n\nServer-owned task state: ${JSON.stringify({ taskId: context.taskId, attempt: context.attempt, previousRunId: context.previousRunId, parentRunId: context.parentRunId,
-    remainingModelRequests: context.roundsRemaining, totalModelRequestLimit: context.roundLimit, contractVersion: context.contractVersion, criteriaFrozen: context.actionsStarted })}. Continue and consultation share this task's request allowance. A completed attempt is not independent evidence that the user's goal is satisfied. Preserve the original criteria; use actual tools to verify current artifacts.`;
+    ...remaining, totalModelRequestLimit: context.roundLimit, contractVersion: context.contractVersion, criteriaFrozen: context.actionsStarted })}. Continue and consultation share this task's request allowance. A completed attempt is not independent evidence that the user's goal is satisfied. Preserve the original criteria; use actual tools to verify current artifacts.`;
 }
 
 /** Reserve before dispatch; parallel children cannot spend the same allowance. */

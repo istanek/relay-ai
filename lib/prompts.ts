@@ -26,13 +26,14 @@ export function scheduledRunInstruction(info: ScheduledRunInfo): string {
   return `\n\nUnattended scheduled run of "${info.name}", started ${new Date(info.startedAt).toISOString()}. ${repeat} ${previous} Nobody will answer a question or approve an action during this run: decide yourself and state your assumptions in the answer. Cover the period since the previous run unless the task names another window; if nothing new happened, say so in one short paragraph.`;
 }
 
-export function systemPrompt(now = new Date(), root = workspaceRoot(), personalContext = ""): string {
-  const date = now.toISOString().slice(0, 10);
-  const time = now.toTimeString().slice(0, 5);
+/** runStart is the run's start, not the request's: a per-request clock would change the prompt head every minute and void prefix caches. */
+export function systemPrompt(runStart = new Date(), root = workspaceRoot(), personalContext = ""): string {
+  const date = runStart.toISOString().slice(0, 10);
+  const time = runStart.toTimeString().slice(0, 5);
 
   return `You are a helpful assistant running on the user's own machine.
 
-Today is ${date} and the current local time is ${time}.
+Today is ${date}; this run started at ${time} local time.
 
 Workspace: ${root}. Use file and command tools to do the requested work,
 including writing and running code. File paths are relative and confined to this

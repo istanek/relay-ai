@@ -15,7 +15,9 @@
 // (tools first like GLM/Kimi, system->tools->messages in place like OpenAI
 // harmony, and all system messages hoisted like DeepSeek). Two layouts are
 // simulated from the same captured requests: Tier 1 (per-round values frozen
-// per run) and the append-only design. Add --ctx=16384 for a small window.
+// per run; the app does this since step 2 of the speed plan, so this column
+// should equal "current" and a gap means a new per-request value in the head)
+// and the append-only design. Add --ctx=16384 for a small window.
 //
 //   node --experimental-strip-types --no-warnings --import ./tests/register.mjs scripts/prefix-replay.mjs
 //     [--endpoint=llama,cloud] [--ctx=32768,262144] [--clock=fixed,tick61]
@@ -35,7 +37,7 @@ import { FIRST_REQUEST, FOLLOWUP_REQUEST, FOLLOWUP_STEPS, NOTES, STEER_MESSAGE, 
 // ---------------------------------------------------------------- fake clock
 // Installed before any app module is imported. "fixed" runs at real speed from
 // a fixed local time; "tick61" additionally jumps 61 s after every model
-// response, as a slow model would, so the "current local time" line changes every round.
+// response, as a slow model would, so a per-request clock would change every round.
 const clock = installReplayClock();
 
 // ---------------------------------------------------------------- arguments
@@ -146,15 +148,19 @@ const snippet = (buffer, position) => JSON.stringify(buffer.subarray(Math.max(0,
 // the memory snapshot frozen per conversation, puts compacted memory as the
 // first history message, keeps the tool catalog on every request, and at a
 // large window keeps observations in full (no ObservationPack rewrite).
+// The texts as lib/prompts.ts, lib/outputBudget.ts, lib/taskCoordinator.ts and
+// lib/context.ts write them since the run-start snapshot (Tier 1); the X
+// allowance is static text now and its count travels in x_search results.
+const CLOCK = /Today is (\d{4}-\d{2}-\d{2}); this run started at (\d{2}:\d{2}) local time\./;
+const PLAN = /\n\n(?:Plan at the start of this run \(later update_plan calls supersede it\)|Current plan \(stored task state\)):\n(\[[^\n]*\])/;
 const VOLATILE = [
-  { re: /Today is (\d{4}-\d{2}-\d{2}) and the current local time is (\d{2}:\d{2})\./, head: "The current date and local time are in the runtime note at the end.", tail: m => `Current local time: ${m[1]} ${m[2]}.` },
+  { re: CLOCK, head: "The date and run start time are in the runtime note at the end.", tail: m => `Run started: ${m[1]} ${m[2]}.` },
   { re: /Response budget: ([\d,]+) tokens total(, shared by[\s\S]*?Aim for no more than about )([\d,]+)( characters)/, head: "Response budget: the limit in the runtime note, tokens total$2the character guide in the runtime note$4", tail: m => `This response may use up to ${m[1]} tokens (about ${m[3]} characters of JSON arguments per mutation).` },
-  { re: /X research allowance: (\d+) of (\d+) passes remain/, head: "X research allowance: see the runtime note; passes remain", tail: m => `X research passes remaining: ${m[1]} of ${m[2]}.` },
   { re: /\n\nServer-owned task state: (\{[^\n]*?\})\. /, head: "\n\nServer-owned task state: see the runtime note. ", tail: m => `Server-owned task state: ${m[1]}.` },
   { re: /\n\nTask contract \(agent-proposed interpretation; the user's request remains authoritative\):\n(\{[^\n]*\})/, head: "", tail: m => `Task contract (agent-proposed interpretation; the user's request remains authoritative): ${m[1]}` },
-  { re: /\n\nCurrent plan \(stored task state\):\n(\[[^\n]*\])/, head: "", tail: m => `Current plan (stored task state): ${m[1]}` },
+  { re: PLAN, head: "", tail: m => `Plan: ${m[1]}` },
 ];
-const SNAPSHOT = /\n\nHistorical memory snapshot[\s\S]*?(?=\n\nTask contract \(|\n\nCurrent plan \(|\n\nResponse language:\nWrite all)/;
+const SNAPSHOT = /\n\nHistorical memory snapshot[\s\S]*?(?=\n\nTask contract \(|\n\nPlan at the start of this run \(|\n\nCurrent plan \(|\n\nResponse language:\nWrite all)/;
 const COMPACTED = /\n\nEarlier history has been compacted\.[\s\S]*?<\/conversation_memory>/;
 function simulate(body, merged, memo, keepFull) {
   const messages = body.messages.map(message => ({ ...message }));
@@ -192,18 +198,16 @@ function simulate(body, merged, memo, keepFull) {
 }
 
 // Tier 1, the smallest change: the head keeps its layout, but the per-round
-// values are frozen at the run's first request (clock, response budget, X
-// allowance, task state, contract and plan, which the model also sees in
-// history as its own update_plan/set_task_contract calls), and the output
-// recovery hint is not repeated as a system message (the recover_output tool
-// result already carries it).
+// values are frozen at the run's first request (clock, response budget, task
+// state, contract and plan, which the model also sees in history as its own
+// update_plan/set_task_contract calls), and the output recovery hint is not
+// repeated as a system message (the recover_output tool result already carries it).
 const FREEZE = [
-  /Today is \d{4}-\d{2}-\d{2} and the current local time is \d{2}:\d{2}\./,
+  CLOCK,
   /Response budget: [\d,]+ tokens total[\s\S]*?Aim for no more than about [\d,]+ characters/,
-  /X research allowance: \d+ of \d+ passes remain/,
   /\n\nServer-owned task state: \{[^\n]*?\}\. /,
   /\n\nTask contract \(agent-proposed interpretation; the user's request remains authoritative\):\n\{[^\n]*\}/,
-  /\n\nCurrent plan \(stored task state\):\n\[[^\n]*\]/,
+  PLAN,
 ];
 const RECOVERY_HINT = "The previous response hit its output token limit";
 function freezePerRun(body, entry, memo) {

@@ -34,7 +34,8 @@ test("a large batch of speculative X searches is bounded and retained evidence r
       const results = body.messages.filter(message => message.role === "tool").map(message => JSON.parse(message.content));
       assert.equal(results.filter(result => result.sources?.length).length, 4);
       assert.equal(results.filter(result => /No further X request was sent/.test(result.error || "")).length, 3);
-      assert.match(body.messages.filter(message => message.role === "system").map(message => message.content).join("\n"), /0 of 4 passes remain/);
+      assert.deepEqual(results.filter(result => result.sources?.length).map(result => result.passesRemaining), [3, 2, 1, 0], "Each pass reports the shared allowance left");
+      assert.match(body.messages.filter(message => message.role === "system").map(message => message.content).join("\n"), /4 passes per run/);
       reply(response, { content: "Four cited announcements are available. Other labs remain unverified." });
     }
   });

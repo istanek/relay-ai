@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { withResearchBudget, withXResearchPass, researchBudgetInstruction } from "../lib/researchBudget.ts";
+import { withResearchBudget, withXResearchPass, researchBudgetInstruction, remainingXPasses } from "../lib/researchBudget.ts";
 
 test("X passes reserve a shared bounded allowance across concurrent consultations", async () => {
   let sent = 0;
@@ -9,7 +9,8 @@ test("X passes reserve a shared bounded allowance across concurrent consultation
     assert.equal(sent, 4);
     assert.equal(results.filter(result => result.status === "fulfilled").length, 4);
     for (const result of results.filter(result => result.status === "rejected")) assert.match(result.reason.message, /No further X request was sent/);
-    assert.match(researchBudgetInstruction(), /0 of 4 passes remain/);
+    assert.equal(remainingXPasses(), 0);
+    assert.match(researchBudgetInstruction(), /4 passes per run/, "The prompt text is static; the count travels in x_search results");
   });
   await withResearchBudget(() => withXResearchPass(async () => { sent++; }));
   assert.equal(sent, 5, "A separate user run has a fresh allowance");
