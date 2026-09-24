@@ -93,3 +93,51 @@ test("canRecoverStream and canRecoverOutput are once-only and respect every gate
     assert.equal(canRecoverOutput({ outputRecoveries: 0, round: 0, maxRounds: 8, ...overrides }), false, JSON.stringify(overrides));
   }
 });
+
+import { newSpeedLedger } from "../lib/runTelemetry.ts";
+const turn = (fields = {}) => ({ source: "llama.cpp", attempts: 1, waitMs: 0, headersMs: 5, ttftMs: null, firstContentMs: null, streamMs: null, promptTokens: null, cachedTokens: null, cacheWriteTokens: null,
+  prefillTokens: null, prefillMs: null, outputTokens: null, reasoningTokens: null, decodeMs: null, loadMs: null, draftTokens: null, draftAccepted: null, build: null, ...fields });
+const sample = (t, extra = {}) => ({ t: turn(t), kind: "tool", wireChars: null, sysChars: null, prefixChars: null, ...extra });
+
+test("runStats aggregates the speed ledger: token-weighted rates, median first token, cache reuse only where reported, front changes", () => {
+  assert.equal("speed" in runStats(ledger(), Date.now(), "Test"), false, "A ledger without telemetry adds no speed key.");
+  const speed = newSpeedLedger();
+  Object.assign(speed, { sources: ["llama.cpp"], outputCeiling: 16384, maxTokensMin: 12000, prepareMs: 41.4, toolsMs: 1200.2, reviewMs: 300, packedMax: 2, forcedPacking: 1, omittedMax: 3, compactions: 1 });
+  speed.samples.push(
+    sample({ promptTokens: 30000, cachedTokens: 0, prefillTokens: 30000, prefillMs: 21000, outputTokens: 400, decodeMs: 5400, ttftMs: 21400, firstContentMs: 21500, streamMs: 26800 }, { wireChars: 90000, sysChars: 20000 }),
+    sample({ promptTokens: 33000, cachedTokens: 29900, prefillTokens: 3100, prefillMs: 2200, outputTokens: 700, decodeMs: 9500, ttftMs: 2300, firstContentMs: 2400, streamMs: 11800 }, { wireChars: 99000, sysChars: 20000, prefixChars: 88000 }),
+    sample({ promptTokens: 36000, prefillTokens: 3100, prefillMs: 2250, outputTokens: 300, decodeMs: 4100, ttftMs: 2350, streamMs: 6450, waitMs: 120 }, { wireChars: 108000, sysChars: 20500, prefixChars: 10000, kind: "answer" }),
+    sample({ ttftMs: 90, firstContentMs: 90, streamMs: 500 }, { kind: undefined, outcome: "interrupted" }),
+    sample({ attempts: 2, promptTokens: 36500, outputTokens: 16384, ttftMs: 3000, streamMs: 90000, waitMs: 400 }, { kind: "cutoff" }),
+    sample({ attempts: 0, source: "openai" }, { kind: undefined, outcome: "error" }));
+  const stats = runStats(ledger({ speed }), Date.now() - 5000, "Local");
+  assert.equal(stats.rounds, 2, "Existing fields keep their meaning.");
+  const s = stats.speed;
+  assert.equal(s.source, "llama.cpp"); assert.equal(s.contextSource, "setting"); assert.equal(s.outputCeiling, 16384); assert.equal(s.maxTokensMin, 12000);
+  assert.equal(s.measured, 5, "The request that never reached the server is not measured.");
+  assert.equal(s.promptTokensMax, 36500);
+  assert.equal(s.cachedTokens, 29900); assert.equal(s.cacheHitPct, 47, "Only requests that report reuse count: 29,900 of 63,000.");
+  assert.equal(s.prefixPct, 47, "Client-side prefix over the second request on: 98,000 of 207,000 characters.");
+  assert.equal(s.frontChanges, 1, "Only the request whose repeated start is shorter than its leading system message.");
+  assert.equal(s.prefillTokens, 36200); assert.equal(s.prefillMs, 25450); assert.equal(s.prefillTps, 1422.4);
+  assert.equal(s.decodeSource, "server"); assert.equal(s.decodeTps, 73.7, "1,400 tokens over 19 s, not the average of per-request rates.");
+  assert.equal(s.ttftMs, 2350); assert.equal(s.ttftMaxMs, 21400); assert.equal(s.firstContentMs, 2400);
+  assert.equal(s.waitMs, 520); assert.equal(s.modelMs, 520 + 26800 + 11800 + 6450 + 500 + 90000);
+  assert.deepEqual([s.prepareMs, s.toolsMs, s.reviewMs], [41, 1200, 300]);
+  assert.equal(s.retries, 1); assert.equal(s.cutoffs, 1);
+  assert.deepEqual([s.packedMax, s.forcedPacking, s.omittedMax, s.compactions], [2, 1, 3, 1]);
+  assert.ok(Buffer.byteLength(JSON.stringify(s)) < 1024, "The stored aggregate stays small.");
+  for (const key of Object.keys(s)) assert.doesNotMatch(key, /(token|key|secret)$/i, key);
+});
+
+test("without server timings the decode rate is measured in the app, only over long enough outputs, and unknown cache reuse stays unknown", () => {
+  const speed = newSpeedLedger();
+  speed.sources.push("ollama-v1");
+  speed.samples.push(sample({ source: "ollama-v1", promptTokens: 31000, outputTokens: 900, ttftMs: 1000, streamMs: 10000 }),
+    sample({ source: "ollama-v1", promptTokens: 32000, outputTokens: 8, ttftMs: 900, streamMs: 1500 }));
+  const s = runStats(ledger({ speed }), Date.now(), "Cloud").speed;
+  assert.equal(s.decodeSource, "client"); assert.equal(s.decodeTps, 100, "900 tokens over the 9 s after the first token; the 8-token reply is too short to count.");
+  assert.equal(s.cachedTokens, null); assert.equal(s.cacheHitPct, null); assert.equal(s.prefillTps, null); assert.equal(s.prefixPct, null);
+  const empty = runStats(ledger({ speed: newSpeedLedger() }), Date.now(), "Cloud").speed;
+  assert.deepEqual([empty.measured, empty.decodeTps, empty.decodeSource, empty.ttftMs, empty.source], [0, null, null, null, ""]);
+});

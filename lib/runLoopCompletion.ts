@@ -10,6 +10,7 @@ import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { classifyFailure } from "./failures";
 import { observeProgress } from "./runLoopDispatch";
 import { log } from "./log";
+import { addTime } from "./runTelemetry";
 import type { HandoffGuard, LoopVerdict, RecoveryCounters, RunContext, RunLedger, Speaker } from "./runLoopState";
 
 /**
@@ -56,7 +57,9 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
     let passed = false;
     try {
       ledger.toolCount += 1;
+      const verifyStarted = performance.now();
       const check = await executeTool("verify_task", {}, { conversationId: ctx.conversationId, workspace: ctx.root, signal: ctx.signal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model });
+      addTime(ledger.speed, "toolsMs", verifyStarted);
       passed = Boolean((check.result as { passed: boolean }).passed) && verificationIsCurrent(ctx.conversationId, ctx.root);
       addMessage(ctx.conversationId, "tool", JSON.stringify(check.result), { toolCallId: id, name: "verify_task", detail: check.detail, runId: ctx.runId, state: passed ? "done" : "error" });
       observeProgress(ctx, verdict, "verify_task", {}, check.result, passed ? "done" : "error", id);
@@ -76,7 +79,9 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
     addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "review_answer", arguments: "{}" } }]) });
     ctx.emit({ type: "stage", id, label: "Reviewing the answer with Jev", icon: "chart", state: "active" });
     try {
+      const reviewStarted = performance.now();
       const review = await reviewAnswer(ctx.conversationId, ctx.runId, content, ctx.signal);
+      addTime(ledger.speed, "reviewMs", reviewStarted);
       const reviewState = review.status === "supported" || onlyPartialReview(review) ? "done" : "warning";
       // The model sees the outcome and the decisions, not the full receipt; the complete review stays in the judgments table for the receipt.
       addMessage(ctx.conversationId, "tool", JSON.stringify({ status: review.status, detail: review.detail, coverage: review.coverage, decisions: Object.fromEntries(Object.entries(reviewAnswers(review)).map(([key, answer]) => [key, answer.decision])) }), { runId: ctx.runId, toolCallId: id, name: "review_answer", detail: review.detail, state: reviewState });
@@ -107,7 +112,9 @@ export async function runResumeVerification(deps: { ctx: RunContext; speaker: Sp
   let result: unknown, detail: string, state: "done" | "error" | "stopped";
   try {
     ledger.toolCount++;
+    const verifyStarted = performance.now();
     const check = await executeTool("verify_task", {}, { conversationId: ctx.conversationId, workspace: ctx.root, signal: ctx.signal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model });
+    addTime(ledger.speed, "toolsMs", verifyStarted);
     result = check.result; detail = check.detail;
     state = verificationIsCurrent(ctx.conversationId, ctx.root) ? "done" : "error";
   } catch (error) {

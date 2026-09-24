@@ -14,6 +14,7 @@ import { isTaskBudgetError } from "./taskCoordinator";
 import { assertImageInputSupported, hasImageInput, ImageInputUnsupportedError, isImageInputRejection } from "./imageInput";
 import { llamaToolSchema } from "./llamaToolSchema";
 import { InterruptedModelStreamError } from "./interruptedStream";
+import { markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readBuild, readLlamaTimings, readOpenAiUsage, type TurnTelemetry } from "./turnTelemetry";
 
 export type EndpointType = "ollama" | "openai" | "anthropic";
 export type Endpoint = { id: string; label: string; baseUrl: string; type: EndpointType; apiKey: string; model?: string };
@@ -75,7 +76,7 @@ export const backendQuirks = (url: string) => ({ ...quirksFor(url) });
 
 /** Retry only before a response stream starts, so completed actions are never replayed.
  * The caller supplies the tool catalog; this module never reaches into it. */
-async function request(cfg: TurnConfig, messages: Message[], stream: boolean, signal?: AbortSignal, tools?: ToolDefinition[]): Promise<Response> {
+async function request(cfg: TurnConfig, messages: Message[], stream: boolean, signal?: AbortSignal, tools?: ToolDefinition[], telemetry?: TurnTelemetry): Promise<Response> {
   const known = quirksFor(cfg.endpoint.baseUrl);
   const hosted = hostedProtocol(cfg.endpoint);
   const ollama = isOllamaEndpoint(cfg.endpoint);
@@ -101,6 +102,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     let response: Response;
     log("debug", "provider.request", { endpoint: cfg.endpoint.id, model: cfg.model, stream, attempt, tools: toolDefinitions?.length ?? 0, projected, messages: messages.length });
     try {
+      if (telemetry) markDispatch(telemetry);
       response = await taskModelFetch({ purpose: stream ? "chat" : "auxiliary", endpoint: cfg.endpoint.id, model: cfg.model }, `${cfg.endpoint.baseUrl}/chat/completions`, {
         method: "POST", redirect: "error", headers: { "content-type": "application/json", ...providerHeaders(cfg.endpoint) },
         body: JSON.stringify(body), signal,
@@ -112,7 +114,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
       if (retries++ < 2) { await wait(300 * retries, signal); continue; }
       throw error;
     }
-    if (response.ok && response.body) return response;
+    if (response.ok && response.body) { if (telemetry) markHeaders(telemetry); return response; }
     const text = await response.text().catch(() => "");
     // A placeholder key such as "local" would mangle the message; only a plausible credential is masked.
     const detail = cfg.endpoint.apiKey.length >= 8 && cfg.endpoint.apiKey !== "not-needed" ? text.replaceAll(cfg.endpoint.apiKey, "[redacted]") : text;
@@ -158,18 +160,28 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
 
 export type TurnResult = {
   content: string; reasoning: string; toolCalls: ToolCall[]; promptTokens: number; completionTokens: number;
-  generatedChars: number; finishReason: string; servedModel: string;
+  generatedChars: number; finishReason: string; servedModel: string; telemetry?: TurnTelemetry;
 };
 
-/** `tools` is the catalog offered for this turn; `useTools: false` withholds it (closing summaries). */
-export type StreamCallbacks = { onDelta: (text: string) => void; onThinking: (text: string) => void; onToolArguments?: (index: number, name: string, raw: string, force?: boolean) => void; signal?: AbortSignal; useTools?: boolean; tools?: ToolDefinition[] };
+/** `tools` is the catalog offered for this turn; `useTools: false` withholds it (closing summaries).
+ * `telemetry` is caller-owned and filled in place, so the timings of a request that throws survive. */
+export type StreamCallbacks = { onDelta: (text: string) => void; onThinking: (text: string) => void; onToolArguments?: (index: number, name: string, raw: string, force?: boolean) => void; signal?: AbortSignal; useTools?: boolean; tools?: ToolDefinition[]; telemetry?: TurnTelemetry };
 export const offeredTools = (options: StreamCallbacks): ToolDefinition[] | undefined => options.useTools === false ? undefined : options.tools;
+/** The order the server sees: template servers and Anthropic take every system message up front. */
+export const sendsSystemFirst = (cfg: TurnConfig): boolean => cfg.endpoint.type === "anthropic"
+  || (!cfg.ollamaContext && (Boolean(cfg.systemMessagesFirst) || leadingSystemEndpoints.has(cfg.endpoint.baseUrl)));
 export async function streamTurn(messages: Message[], cfg: TurnConfig, options: StreamCallbacks): Promise<TurnResult> {
   assertImageInputSupported(messages, cfg);
   if (cfg.endpoint.type === "anthropic") return streamAnthropic(messages, cfg, options);
   if (cfg.ollamaContext) return streamOllama(messages, cfg, options);
-  const response = await request(cfg, messages, true, options.signal, offeredTools(options));
-  const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "" };
+  const telemetry = options.telemetry ?? newTurnTelemetry();
+  telemetry.source = isOllamaEndpoint(cfg.endpoint) ? "ollama-v1" : "openai";
+  try { return await streamCompatible(messages, cfg, options, telemetry); } finally { markEnd(telemetry); }
+}
+
+async function streamCompatible(messages: Message[], cfg: TurnConfig, options: StreamCallbacks, telemetry: TurnTelemetry): Promise<TurnResult> {
+  const response = await request(cfg, messages, true, options.signal, offeredTools(options), telemetry);
+  const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "", telemetry };
   const partials = new Map<number, ToolCall>();
   for await (const payload of sseData(response.body!)) {
     options.signal?.throwIfAborted();
@@ -177,6 +189,9 @@ export async function streamTurn(messages: Message[], cfg: TurnConfig, options: 
     let parsed;
     try { parsed = JSON.parse(payload); } catch { continue; }
     if (parsed.error) throw new Error(String(parsed.error.message ?? parsed.error));
+    readOpenAiUsage(telemetry, parsed.usage);
+    if (parsed.timings) readLlamaTimings(telemetry, parsed.timings);
+    readBuild(telemetry, parsed.system_fingerprint);
     reportTaskResponseUsage(response, { promptTokens: parsed.usage?.prompt_tokens ?? parsed.timings?.prompt_n, completionTokens: parsed.usage?.completion_tokens ?? parsed.timings?.predicted_n });
     result.promptTokens = parsed.usage?.prompt_tokens ?? parsed.timings?.prompt_n ?? result.promptTokens;
     result.completionTokens = parsed.usage?.completion_tokens ?? parsed.timings?.predicted_n ?? result.completionTokens;
@@ -185,13 +200,16 @@ export async function streamTurn(messages: Message[], cfg: TurnConfig, options: 
     const delta = parsed.choices?.[0]?.delta;
     if (!delta) continue;
     if (typeof delta.content === "string") {
+      if (delta.content) markToken(telemetry, "content");
       result.content += delta.content; result.generatedChars += delta.content.length; options.onDelta(delta.content);
     }
     const thinking = delta.reasoning_content ?? delta.reasoning ?? delta.thinking;
     if (typeof thinking === "string") {
+      if (thinking) markToken(telemetry, "reasoning");
       result.reasoning += thinking; result.generatedChars += thinking.length; options.onThinking(thinking);
     }
     for (const fragment of delta.tool_calls ?? []) {
+      markToken(telemetry, "tool");
       const index = fragment.index ?? 0;
       if (!Number.isInteger(index) || index < 0 || index >= 32) throw new Error("Model requested too many tool calls in one round (maximum 32).");
       const call = partials.get(index) ?? { id: fragment.id ?? `call_${index}`, type: "function", function: { name: "", arguments: "" } };

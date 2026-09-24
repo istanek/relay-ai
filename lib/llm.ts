@@ -31,6 +31,8 @@ import { isContextRejection, canRecoverStream, recordStreamRecovery, canRecoverO
 import { createHandoffCallback, type HandoffDeps } from "./runLoopHandoff";
 import { dispatchToolCall, isRepeatedActionLoop } from "./runLoopDispatch";
 import { evaluateFinalAnswer, runResumeVerification } from "./runLoopCompletion";
+import { addTime, logCapacity, newSpeedLedger, recordRound, type RoundKind, type RoundOutcome } from "./runTelemetry";
+import { newTurnTelemetry } from "./turnTelemetry";
 export { parseArguments } from "./runLoopDispatch";
 export { readConfig, resolveEndpoint, backendQuirks } from "./provider";
 export type { Endpoint, EndpointType, LlmConfig } from "./provider";
@@ -88,8 +90,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       + (guard.approved ? approvedHandoffInstruction(guard.approved, guard.repair) : ""); cfg.agentMemory = snapshot.memory;
   };
   identity();
-  const ledger: RunLedger = { promptTokens: 0, completionTokens: 0, generatedChars: 0, rounds: 0, toolCount: 0, contextTokens: 0, contextWindow: 0, servedModel: initialModel, modelsUsed: new Set([`${initialEndpoint.label}: ${initialModel}`]) };
+  const ledger: RunLedger = { promptTokens: 0, completionTokens: 0, generatedChars: 0, rounds: 0, toolCount: 0, contextTokens: 0, contextWindow: 0, servedModel: initialModel, modelsUsed: new Set([`${initialEndpoint.label}: ${initialModel}`]), speed: newSpeedLedger() };
+  const discoveryStarted = performance.now();
   const capacity = await modelContext(initialEndpoint, initialModel, contextLimit(initialEndpoint), options.signal);
+  const discoveryMs = performance.now() - discoveryStarted;
   Object.assign(cfg, capacity, { contextTokens: capacity.limit, maxTokens: effectiveOutputTokens(settings.maxTokens, capacity.limit, capacity.maxOutputTokens) });
   const budget: OutputBudget = { outputCeiling: cfg.maxTokens, recoveringOutput: false };
   const preparedConfig = (requestIndex: number, pressure = 1) => {
@@ -106,6 +110,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const previousRun = options.resume ? listRuns(conversationId).filter(run => run.id !== options.runId).at(-1) : undefined;
   budget.recoveringOutput = previousRun?.status === "budget_exhausted" && /output token limit|tool arguments were cut off/i.test(previousRun.error);
   if (budget.recoveringOutput) reduceOutputReasoning(cfg);
+  logCapacity(ledger.speed, options.runId, cfg, { discoveryMs, outputSetting: settings.maxTokens, outputCeiling: budget.outputCeiling, modelMaxOutput: capacity.maxOutputTokens });
   const repeat: RepeatGuard = { previousActions: "", repeated: 0 };
   const verdict: LoopVerdict = { finalReason: "", closingStatus: "budget_exhausted", status: "completed", stagnating: false };
   const ctx: RunContext = { conversationId, runId: options.runId, root, signal: options.signal, remainingMs: options.remainingMs, emit, settings, roster, maxRounds, summaryReserveMs, summaryTimeReached, progress };
@@ -141,6 +146,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       // One interruptible step per round ("Send now" in the chat): it covers the model request and the round's tools, never the closing round.
       const step = beginStep(options.runId, options.signal, !final);
       const requestIndex = nextRequestIndex(conversationId);
+      const prepareStarted = performance.now();
       let prepared: Awaited<ReturnType<typeof prepareMessages>>;
       try { prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex), root, options.signal, emit, 1, speaker.bot); }
       catch (error) {
@@ -154,6 +160,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         verdict.finalReason = SHARED_RESERVE_REASON;
         final = true; prepareClosing(cfg, budget);
       }
+      let prepareMs = performance.now() - prepareStarted;
       // A retracted answer's review flags travel into this round as one system line; recoveries re-send it, and it expires once the round yields a decision.
       const repair = verdict.repairNote;
       appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), recoveringOutput: budget.recoveringOutput, repair, closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
@@ -175,9 +182,13 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           content += text; ledger.generatedChars += text.length; checkpoint(); emit({ type: "delta", text });
         },
         onThinking: (text: string) => { reasoning += text; ledger.generatedChars += text.length; checkpoint(); emit({ type: "thinking", delta: text }); },
+        telemetry: newTurnTelemetry(),
       };
       const requestTurn = () => final ? withTaskUsagePhase("closing_summary", () => streamTurn(prepared.messages, cfg, callbacks)) : streamTurn(prepared.messages, cfg, callbacks);
       let turn: TurnResult, cutOffTool = false, cutOff: { name: string; argumentChars: number }[] = [];
+      // One run.round line per request, from the request's own telemetry record.
+      const record = (facts: { kind?: RoundKind; outcome?: RoundOutcome; turn?: TurnResult }) => recordRound(ledger.speed, { runId: options.runId, round, cfg, prepared, prepareMs,
+        tools: callbacks.tools?.length ?? 0, telemetry: callbacks.telemetry, content, reasoning, cutOff, ...facts });
       try {
         try { turn = await requestTurn(); }
         catch (error) {
@@ -185,14 +196,19 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           const reported = reportedContextLimit(error);
           const smallerCapacity = reported !== undefined && reported < cfg.contextTokens!;
           log("info", "run.guard", { runId: options.runId, guard: "context-retry", reported: reported ?? null, limit: cfg.contextTokens });
+          record({ outcome: "context-retry" });
           if (smallerCapacity) shrinkToReportedContext(cfg, budget, reported);
+          if (smallerCapacity) logCapacity(ledger.speed, options.runId, cfg, { outputSetting: settings.maxTokens, outputCeiling: budget.outputCeiling, reported: true });
           // Provider token counts are authoritative. Retry with a smaller input once.
           // An explicit new capacity already shrinks the budget. A second
           // arbitrary reduction can make even the system prompt stop fitting.
           const pressure = smallerCapacity ? 1 : 0.65;
+          const retryStarted = performance.now();
           prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex, pressure), root, options.signal, emit, pressure, speaker.bot);
+          prepareMs = performance.now() - retryStarted;
           appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), recoveringOutput: budget.recoveringOutput, repair, closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
           ledger.contextTokens = prepared.estimatedTokens; ledger.contextWindow = prepared.limit;
+          callbacks.telemetry = newTurnTelemetry();
           turn = await requestTurn();
         }
       } catch (error) {
@@ -201,9 +217,11 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           updateMessage(stored.id, content, reasoning, "", "stopped");
           if (content.trim()) { prose.hadProse = true; prose.visibleProse = prose.visibleProse ? `${prose.visibleProse}\n\n${content}` : content; }
           log("info", "steering.interrupted", { runId: options.runId, round, phase: "model", partial: content.length });
+          record({ outcome: "interrupted" });
           continue;
         }
         if (canRecoverStream(error, { aborted: Boolean(options.signal?.aborted), final, streamRecoveries: counters.streamRecoveries, round, maxRounds, summaryTimeReached, roundsRemaining: () => taskContext(options.runId)?.roundsRemaining ?? Infinity })) {
+          record({ outcome: "stream-recovery", turn: error.result });
           recordStreamRecovery(error, ctx, { storedId: stored.id, content, reasoning, earlierProse }, speaker, ledger, counters);
           continue;
         }
@@ -212,12 +230,14 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           // content or actions; preserve its ledger, then make one closing turn.
           updateMessage(stored.id, "", "", "", "rejected");
           verdict.finalReason = error.message;
+          record({ outcome: "error" });
           continue;
         }
         if (error instanceof OutputLimitError && !options.signal?.aborted) {
           turn = error.result; cutOffTool = true; cutOff = error.cutOff;
         } else {
           updateMessage(stored.id, content, reasoning, "", options.signal?.aborted ? "stopped" : "error");
+          record({ outcome: options.signal?.aborted ? "stopped" : "error" });
           throw error;
         }
       }
@@ -225,6 +245,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       ledger.promptTokens += turn.promptTokens;
       ledger.completionTokens += turn.completionTokens;
       if (turn.servedModel) ledger.servedModel = turn.servedModel;
+      record({ kind: final ? "closing" : turn.finishReason === "length" ? "cutoff" : turn.toolCalls.length ? "tool" : "answer", turn });
       prose.hadProse ||= Boolean(content.trim());
       if (content.trim()) prose.visibleProse = prose.visibleProse ? `${prose.visibleProse}\n\n${content}` : content;
       const retractCandidate = () => {
@@ -264,10 +285,13 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       // The handoff callback is created per call so it sees the messages as sent, including a context retry.
       // The round's tools run under the step signal: "Send now" stops the running tool and gives the rest an interrupted result.
       const stepCtx = { ...ctx, signal: step.signal };
-      for (const call of turn.toolCalls) {
-        await dispatchToolCall(call, { ctx: stepCtx, speaker, verdict, ledger, requestIndex, looping,
-          handoff: createHandoffCallback(handoffDeps, { messages: prepared.messages, toolCallCount: turn.toolCalls.length, storedId: stored.id }) });
-      }
+      const toolsStarted = performance.now();
+      try {
+        for (const call of turn.toolCalls) {
+          await dispatchToolCall(call, { ctx: stepCtx, speaker, verdict, ledger, requestIndex, looping,
+            handoff: createHandoffCallback(handoffDeps, { messages: prepared.messages, toolCallCount: turn.toolCalls.length, storedId: stored.id }) });
+        }
+      } finally { addTime(ledger.speed, "toolsMs", toolsStarted); }
       // Finish every recorded call with a result, including calls skipped after Stop.
       options.signal?.throwIfAborted();
       if (looping || verdict.stagnating) {

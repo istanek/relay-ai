@@ -27,12 +27,14 @@ export function archiveIfLarge(conversationId: string, tool: string, content: st
   return { content, handle, bytes };
 }
 
-export function project(storedContent: string, handle: string | null, currentRequest: number, force = false): string {
+/** `tally.packed` counts the observations sent as an excerpt or projection instead of in full. */
+export function project(storedContent: string, handle: string | null, currentRequest: number, force = false, tally?: { packed: number }): string {
   if (!handle) return storedContent;
   const observation = getObservation(handle);
   if (!observation) return storedContent;
   if (!force && currentRequest - observation.first_request <= FULL_REQUESTS) return observation.content;
   if (!force && observation.tool === "run_command" && observation.summary.startsWith("[reduction_unavailable]")) return observation.content;
+  if (tally) tally.packed += 1;
   return projectGoogleObservation(observation.tool, observation.content, observation.handle, observation.bytes, RECALL_PAGE_BYTES)
     ?? packedView(observation.handle, observation.bytes, observation.content, observation.summary);
 }

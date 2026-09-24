@@ -162,3 +162,15 @@ test("Claude settings and the image preference persist without returning keys, a
   saved.imageEndpoint = "test"; saved.xSearchEndpoint = "claude"; assert.throws(() => connectionConfigValues(saved), /X Search/);
   delete process.env.IMAGE_GENERATOR_ENDPOINT; assert.match(systemPrompt(), /Image generation is not configured/);
 });
+
+import { newTurnTelemetry } from "../lib/turnTelemetry.ts";
+test("Claude's telemetry keeps the cache read/write split while promptTokens stays their sum", async () => {
+  setup();
+  await mock((_body, response) => { start(response); toolBlock(response, "read_file", { path: "a.txt" }); finish(response, "tool_use"); });
+  const telemetry = newTurnTelemetry();
+  const result = await streamTurn([{ role: "user", content: "Read a.txt" }], cfg(), { ...callbacks(), telemetry });
+  assert.equal(result.promptTokens, 150); assert.equal(result.completionTokens, 50); assert.equal(result.telemetry, telemetry);
+  assert.equal(telemetry.source, "anthropic"); assert.equal(telemetry.promptTokens, 150);
+  assert.equal(telemetry.cachedTokens, 30); assert.equal(telemetry.cacheWriteTokens, 20); assert.equal(telemetry.outputTokens, 50);
+  assert.equal(telemetry.prefillTokens, null, "Anthropic reports no prefill split."); assert.equal(typeof telemetry.firstContentMs, "number", "A tool call starts the answer.");
+});

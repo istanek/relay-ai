@@ -79,3 +79,26 @@ test("an incomplete native Ollama stream never executes its tool calls", async (
   cleanup.push(() => server.close()); useProvider(server.url);
   await assert.rejects(streamTurn([], { endpoint: resolveEndpoint("test"), model: "test-model", maxTokens: 512, temperature: .3, enableThinking: false, ollamaContext: 32768 }, { onDelta() {}, onThinking() {} }), /before a completion marker/);
 });
+
+import { newTurnTelemetry } from "../lib/turnTelemetry.ts";
+test("the native Ollama done frame fills the speed telemetry in milliseconds, with and without the cached count", async () => {
+  let cached = true;
+  const server = await fakeProvider((_body, response) => {
+    response.writeHead(200, { "content-type": "application/x-ndjson" });
+    response.write(JSON.stringify({ model: "ollama-test", message: { thinking: "Kontrola" } }) + "\n");
+    response.write(JSON.stringify({ model: "ollama-test", message: { content: "Hotovo" } }) + "\n");
+    response.end(JSON.stringify({ done: true, done_reason: "stop", total_duration: 9_900_000_000, load_duration: 5_025_959, prompt_eval_count: 26000,
+      ...(cached ? { prompt_eval_cached_count: 25000 } : {}), prompt_eval_duration: 700_000_000, eval_count: 290, eval_duration: 4_709_213_000 }) + "\n");
+  });
+  cleanup.push(() => server.close()); useProvider(server.url);
+  const config = { endpoint: resolveEndpoint("test"), model: "test-model", maxTokens: 512, temperature: .3, enableThinking: false, ollamaContext: 32768 };
+  const telemetry = newTurnTelemetry();
+  const result = await streamTurn([{ role: "user", content: "hi" }], config, { onDelta() {}, onThinking() {}, telemetry });
+  assert.equal(result.promptTokens, 26000, "The existing accounting is unchanged."); assert.equal(result.completionTokens, 290); assert.equal(result.telemetry, telemetry);
+  assert.equal(telemetry.source, "ollama"); assert.equal(telemetry.attempts, 1);
+  assert.deepEqual([telemetry.promptTokens, telemetry.cachedTokens, telemetry.prefillTokens, telemetry.prefillMs, telemetry.outputTokens, telemetry.decodeMs, telemetry.loadMs], [26000, 25000, 1000, 700, 290, 4709, 5]);
+  assert.ok(telemetry.ttftMs <= telemetry.firstContentMs && telemetry.firstContentMs <= telemetry.streamMs);
+  cached = false;
+  const older = (await streamTurn([{ role: "user", content: "hi" }], config, { onDelta() {}, onThinking() {} })).telemetry;
+  assert.equal(older.cachedTokens, null); assert.equal(older.prefillTokens, null); assert.equal(older.prefillMs, 700);
+});
