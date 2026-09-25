@@ -8,6 +8,7 @@ import { getSetting, setSetting } from "./db";
 import { boundedNumber } from "./limits";
 import { developmentEnvironment } from "./runtimePaths";
 import { runWindowsCommand } from "./windowsJob";
+import { rewriteChains } from "./powershellChains";
 
 export const WORKSPACE_SETTING = "workspace.root";
 export const MAX_READ_BYTES = 2 * 1024 * 1024;
@@ -179,7 +180,8 @@ export function runWorkspaceCommand(command: string, timeoutMs = commandTimeoutM
   ensureWorkspace(root);
   const started = Date.now();
   if (process.platform === "win32") {
-    return runWindowsCommand(command, boundedNumber(timeoutMs, 120000, 100, 600000), root, developmentEnvironment(root), signal)
+    // Windows PowerShell 5.1 has no && or ||; the result still reports the command as the model wrote it.
+    return runWindowsCommand(rewriteChains(command), boundedNumber(timeoutMs, 120000, 100, 600000), root, developmentEnvironment(root), signal)
       .then(result => ({ command, ...result, ms: Date.now() - started }));
   }
   return new Promise((resolveResult) => {
