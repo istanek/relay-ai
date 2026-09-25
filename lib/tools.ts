@@ -13,7 +13,7 @@ import { boundedNumber } from "./limits";
 import type { Attachment, Emit, PlanStep, TaskContract } from "./types";
 import { verifyTask } from "./verification";
 import { searchX, type XSearchArgs } from "./xSearch";
-import { withXResearchPass } from "./researchBudget";
+import { remainingXPasses, withXResearchPass } from "./researchBudget";
 import { generateImage } from "./imageGeneration";
 import { readImageEvidence } from "./imageEvidence";
 import { approveCodingAction } from "./toolApprovals";
@@ -272,7 +272,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     }
     case "x_search": {
       const result = await withXResearchPass(() => searchX(args as XSearchArgs, context.signal));
-      return { result, detail: `${args.query} - ${result.sources.length} sources from X Search · ${Math.round(result.elapsedMs / 1000)}s${result.searchCalls ? ` · ${result.searchCalls} provider searches` : ""}` };
+      return { result: { ...result, passesRemaining: remainingXPasses() }, detail: `${args.query} - ${result.sources.length} sources from X Search · ${Math.round(result.elapsedMs / 1000)}s${result.searchCalls ? ` · ${result.searchCalls} provider searches` : ""}` };
     }
     case "fetch_page": {
       const page = await fetchPage(args.url as string, context.signal);

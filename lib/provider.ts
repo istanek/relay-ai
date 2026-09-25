@@ -1,6 +1,7 @@
 import { boundedNumber, combinedSignal, wait } from "./limits";
 import { sseData } from "./sse";
 import type { ToolDefinition } from "./toolTypes";
+import type { PlanStep, TaskContract } from "./types";
 import { log, describeError } from "./log";
 import { harnessSettings } from "./harnessSettings";
 import { discoveredEndpoint } from "./ollamaDiscovery";
@@ -14,15 +15,25 @@ import { isTaskBudgetError } from "./taskCoordinator";
 import { assertImageInputSupported, hasImageInput, ImageInputUnsupportedError, isImageInputRejection } from "./imageInput";
 import { llamaToolSchema } from "./llamaToolSchema";
 import { InterruptedModelStreamError } from "./interruptedStream";
+import { markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readBuild, readLlamaTimings, readOpenAiUsage, type TurnTelemetry } from "./turnTelemetry";
+import { isReasoningChoice, reasoningFields, reasoningFor, reasoningLabel, withoutEffort, type ReasoningChoice, type ReasoningFloor, type ThinkingLevels } from "./reasoning";
 
 export type EndpointType = "ollama" | "openai" | "anthropic";
-export type Endpoint = { id: string; label: string; baseUrl: string; type: EndpointType; apiKey: string; model?: string };
+export type Endpoint = { id: string; label: string; baseUrl: string; type: EndpointType; apiKey: string; model?: string; reasoning?: ReasoningChoice };
 export type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 export type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 export type Message = { role: "system" | "user" | "assistant" | "tool"; content?: string | ContentPart[] | null; tool_calls?: ToolCall[]; tool_call_id?: string; name?: string };
-export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: boolean; reasoningEffort?: "low"; temperature: number; maxTokens: number; contextTokens?: number; ollamaContext?: number; supportsThinking?: boolean; supportsImages?: boolean; systemMessagesFirst?: boolean; agentIdentity?: string; agentMemory?: string; runtimeInstruction?: string; skipAuxiliaryReduction?: boolean };
+export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: boolean; temperature: number; maxTokens: number; contextTokens?: number; ollamaContext?: number; supportsThinking?: boolean; supportsImages?: boolean; systemMessagesFirst?: boolean; agentIdentity?: string; agentMemory?: string; runtimeInstruction?: string; skipAuxiliaryReduction?: boolean;
+  /** Fixed per run so the prompt head stays byte-stable across its requests (prefix caches). */
+  runStartedAt?: number; runSnapshot?: { contract: TaskContract | null; plan: PlanStep[] };
+  /** A cap below the connection's Reasoning choice: output recovery and closing answers ("low"), auxiliary text ("off"). */
+  reasoningEffort?: ReasoningFloor;
+  /** The levels the model lists (Ollama /api/show), when it reports them. */
+  thinking?: ThinkingLevels };
 export const envKey = (id: string, suffix: string) => `LLM_${id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${suffix}`;
 
+// Blank, unknown or Auto leaves the field out; readers treat a missing choice as Auto.
+const reasoningChoice = (value?: string): { reasoning?: ReasoningChoice } => isReasoningChoice(value) && value !== "auto" ? { reasoning: value } : {};
 export function readConfig() {
   const settings = harnessSettings();
   const ids = (process.env.LLM_ENDPOINTS ?? "").split(",").map(id => id.trim()).filter(Boolean);
@@ -32,6 +43,7 @@ export function readConfig() {
     type: (process.env[envKey(id, "TYPE")] as EndpointType) ?? "openai",
     apiKey: process.env[envKey(id, "KEY")] || "not-needed",
     model: process.env[envKey(id, "MODEL")] || "",
+    ...reasoningChoice(process.env[envKey(id, "REASONING")]),
   })).filter(endpoint => endpoint.baseUrl) : [{
     id: "default", label: "Model", baseUrl: (process.env.LLM_BASE_URL ?? "http://127.0.0.1:11434/v1").replace(/\/$/, ""),
     type: (process.env.LLM_TYPE as EndpointType) ?? "ollama", apiKey: process.env.LLM_API_KEY || "not-needed",
@@ -66,6 +78,10 @@ const optional = [
   { key: "chatTemplateKwargs" as const, rejected: /chat_template_kwargs|enable_thinking/ },
   { key: "thinkField" as const, rejected: /\bthink\b/ },
 ];
+// One gateway serves models that accept an effort level and models that reject it, so this fallback is per model.
+const effortRejected = new Set<string>();
+const EFFORT_REJECTED = /reasoning[_ .-]?effort/;
+const effortKey = (cfg: TurnConfig) => `${cfg.endpoint.baseUrl}|${cfg.model}`;
 function quirksFor(url: string): Quirks {
   let value = quirks.get(url);
   if (!value) { value = { chatTemplateKwargs: process.env.LLM_CHAT_TEMPLATE_KWARGS !== "0", thinkField: process.env.LLM_THINK_FIELD !== "0" }; quirks.set(url, value); }
@@ -75,7 +91,7 @@ export const backendQuirks = (url: string) => ({ ...quirksFor(url) });
 
 /** Retry only before a response stream starts, so completed actions are never replayed.
  * The caller supplies the tool catalog; this module never reaches into it. */
-async function request(cfg: TurnConfig, messages: Message[], stream: boolean, signal?: AbortSignal, tools?: ToolDefinition[]): Promise<Response> {
+async function request(cfg: TurnConfig, messages: Message[], stream: boolean, signal?: AbortSignal, tools?: ToolDefinition[], telemetry?: TurnTelemetry): Promise<Response> {
   const known = quirksFor(cfg.endpoint.baseUrl);
   const hosted = hostedProtocol(cfg.endpoint);
   const ollama = isOllamaEndpoint(cfg.endpoint);
@@ -85,22 +101,23 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
   // the grammar-friendly projection from the first request instead of learning
   // it from a rejection; a gateway hiding that metadata still gets one retry.
   const llamaServer = () => !hosted && !ollama && (Boolean(cfg.systemMessagesFirst) || llamaGrammarEndpoints.has(cfg.endpoint.baseUrl));
+  const resolved = reasoningFor(cfg).wire;
   let retries = 0;
-  for (let attempt = 0; attempt < optional.length + 5; attempt += 1) {
+  for (let attempt = 0; attempt < optional.length + 6; attempt += 1) {
     signal?.throwIfAborted();
     const projected = Boolean(compatibleTools?.changed) && llamaServer();
-    const body = {
+    const reasoning = effortRejected.has(effortKey(cfg)) ? withoutEffort(resolved) : resolved;
+    const body: Record<string, unknown> = {
       model: cfg.model, messages: cfg.systemMessagesFirst || leadingSystemEndpoints.has(cfg.endpoint.baseUrl) ? systemMessagesFirst(messages) : messages, stream,
       ...(hosted === "openai" ? { max_completion_tokens: cfg.maxTokens } : { max_tokens: cfg.maxTokens, temperature: cfg.temperature }),
       ...(stream ? { stream_options: { include_usage: true } } : {}),
       ...(toolDefinitions ? { tools: projected ? compatibleTools!.tools : toolDefinitions } : {}),
-      ...(ollama && (cfg.reasoningEffort || !cfg.enableThinking) ? { reasoning_effort: cfg.reasoningEffort || (/gpt-oss/i.test(cfg.model) ? "low" : "none") } : {}),
-      ...(!hosted && !ollama && known.chatTemplateKwargs ? { chat_template_kwargs: { enable_thinking: cfg.enableThinking } } : {}),
-      ...(!hosted && !ollama && known.thinkField ? { think: cfg.enableThinking } : {}),
+      ...reasoningFields(reasoning, known),
     };
     let response: Response;
-    log("debug", "provider.request", { endpoint: cfg.endpoint.id, model: cfg.model, stream, attempt, tools: toolDefinitions?.length ?? 0, projected, messages: messages.length });
+    log("debug", "provider.request", { endpoint: cfg.endpoint.id, model: cfg.model, stream, attempt, tools: toolDefinitions?.length ?? 0, projected, messages: messages.length, reasoning: reasoningLabel(reasoning), maxTokens: cfg.maxTokens });
     try {
+      if (telemetry) markDispatch(telemetry);
       response = await taskModelFetch({ purpose: stream ? "chat" : "auxiliary", endpoint: cfg.endpoint.id, model: cfg.model }, `${cfg.endpoint.baseUrl}/chat/completions`, {
         method: "POST", redirect: "error", headers: { "content-type": "application/json", ...providerHeaders(cfg.endpoint) },
         body: JSON.stringify(body), signal,
@@ -112,16 +129,18 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
       if (retries++ < 2) { await wait(300 * retries, signal); continue; }
       throw error;
     }
-    if (response.ok && response.body) return response;
+    if (response.ok && response.body) { if (telemetry) markHeaders(telemetry); return response; }
     const text = await response.text().catch(() => "");
     // A placeholder key such as "local" would mangle the message; only a plausible credential is masked.
     const detail = cfg.endpoint.apiKey.length >= 8 && cfg.endpoint.apiKey !== "not-needed" ? text.replaceAll(cfg.endpoint.apiKey, "[redacted]") : text;
     const grammarRejected = /failed to (?:initialize samplers|parse grammar)/i.test(text);
     const systemFirstRejected = /system message must be at the beginning/i.test(text);
-    const offender = optional.find(field => known[field.key] && field.rejected.test(text.toLowerCase()));
+    // An error naming reasoning_effort is about that field, even when it also echoes the template fields.
+    const effortOffender = body.reasoning_effort !== undefined && EFFORT_REJECTED.test(text.toLowerCase());
+    const offender = effortOffender ? undefined : optional.find(field => known[field.key] && field.rejected.test(text.toLowerCase()));
     // The body can echo request fields, so the log keeps a classification, never the text.
     log("warn", "provider.rejected", { endpoint: cfg.endpoint.id, model: cfg.model, status: response.status, bytes: text.length,
-      kind: grammarRejected ? "llama-grammar" : systemFirstRejected ? "system-first" : offender?.key ?? (hasImageInput(messages) && isImageInputRejection(text) ? "image-input" : "other") });
+      kind: grammarRejected ? "llama-grammar" : systemFirstRejected ? "system-first" : effortOffender ? "reasoningEffort" : offender?.key ?? (hasImageInput(messages) && isImageInputRejection(text) ? "image-input" : "other") });
     if (hasImageInput(messages) && isImageInputRejection(text)) throw new ImageInputUnsupportedError(cfg);
     // An explicit sampler-init rejection has generated no text/tool call. Retry
     // once with representable schema bounds; never disable tools or validation.
@@ -135,6 +154,11 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     if ([400, 422, 500].includes(response.status) && !cfg.systemMessagesFirst && !leadingSystemEndpoints.has(cfg.endpoint.baseUrl) && systemFirstRejected) {
       leadingSystemEndpoints.add(cfg.endpoint.baseUrl);
       log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "system-first" });
+      continue;
+    }
+    if ((response.status === 400 || response.status === 422) && effortOffender) {
+      effortRejected.add(effortKey(cfg));
+      log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "reasoningEffort" });
       continue;
     }
     if ((response.status === 400 || response.status === 422) && offender) {
@@ -158,18 +182,28 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
 
 export type TurnResult = {
   content: string; reasoning: string; toolCalls: ToolCall[]; promptTokens: number; completionTokens: number;
-  generatedChars: number; finishReason: string; servedModel: string;
+  generatedChars: number; finishReason: string; servedModel: string; telemetry?: TurnTelemetry;
 };
 
-/** `tools` is the catalog offered for this turn; `useTools: false` withholds it (closing summaries). */
-export type StreamCallbacks = { onDelta: (text: string) => void; onThinking: (text: string) => void; onToolArguments?: (index: number, name: string, raw: string, force?: boolean) => void; signal?: AbortSignal; useTools?: boolean; tools?: ToolDefinition[] };
+/** `tools` is the catalog offered for this turn; `useTools: false` withholds it (closing summaries).
+ * `telemetry` is caller-owned and filled in place, so the timings of a request that throws survive. */
+export type StreamCallbacks = { onDelta: (text: string) => void; onThinking: (text: string) => void; onToolArguments?: (index: number, name: string, raw: string, force?: boolean) => void; signal?: AbortSignal; useTools?: boolean; tools?: ToolDefinition[]; telemetry?: TurnTelemetry };
 export const offeredTools = (options: StreamCallbacks): ToolDefinition[] | undefined => options.useTools === false ? undefined : options.tools;
+/** The order the server sees: template servers and Anthropic take every system message up front. */
+export const sendsSystemFirst = (cfg: TurnConfig): boolean => cfg.endpoint.type === "anthropic"
+  || (!cfg.ollamaContext && (Boolean(cfg.systemMessagesFirst) || leadingSystemEndpoints.has(cfg.endpoint.baseUrl)));
 export async function streamTurn(messages: Message[], cfg: TurnConfig, options: StreamCallbacks): Promise<TurnResult> {
   assertImageInputSupported(messages, cfg);
   if (cfg.endpoint.type === "anthropic") return streamAnthropic(messages, cfg, options);
   if (cfg.ollamaContext) return streamOllama(messages, cfg, options);
-  const response = await request(cfg, messages, true, options.signal, offeredTools(options));
-  const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "" };
+  const telemetry = options.telemetry ?? newTurnTelemetry();
+  telemetry.source = isOllamaEndpoint(cfg.endpoint) ? "ollama-v1" : "openai";
+  try { return await streamCompatible(messages, cfg, options, telemetry); } finally { markEnd(telemetry); }
+}
+
+async function streamCompatible(messages: Message[], cfg: TurnConfig, options: StreamCallbacks, telemetry: TurnTelemetry): Promise<TurnResult> {
+  const response = await request(cfg, messages, true, options.signal, offeredTools(options), telemetry);
+  const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "", telemetry };
   const partials = new Map<number, ToolCall>();
   for await (const payload of sseData(response.body!)) {
     options.signal?.throwIfAborted();
@@ -177,6 +211,9 @@ export async function streamTurn(messages: Message[], cfg: TurnConfig, options: 
     let parsed;
     try { parsed = JSON.parse(payload); } catch { continue; }
     if (parsed.error) throw new Error(String(parsed.error.message ?? parsed.error));
+    readOpenAiUsage(telemetry, parsed.usage);
+    if (parsed.timings) readLlamaTimings(telemetry, parsed.timings);
+    readBuild(telemetry, parsed.system_fingerprint);
     reportTaskResponseUsage(response, { promptTokens: parsed.usage?.prompt_tokens ?? parsed.timings?.prompt_n, completionTokens: parsed.usage?.completion_tokens ?? parsed.timings?.predicted_n });
     result.promptTokens = parsed.usage?.prompt_tokens ?? parsed.timings?.prompt_n ?? result.promptTokens;
     result.completionTokens = parsed.usage?.completion_tokens ?? parsed.timings?.predicted_n ?? result.completionTokens;
@@ -185,13 +222,16 @@ export async function streamTurn(messages: Message[], cfg: TurnConfig, options: 
     const delta = parsed.choices?.[0]?.delta;
     if (!delta) continue;
     if (typeof delta.content === "string") {
+      if (delta.content) markToken(telemetry, "content");
       result.content += delta.content; result.generatedChars += delta.content.length; options.onDelta(delta.content);
     }
     const thinking = delta.reasoning_content ?? delta.reasoning ?? delta.thinking;
     if (typeof thinking === "string") {
+      if (thinking) markToken(telemetry, "reasoning");
       result.reasoning += thinking; result.generatedChars += thinking.length; options.onThinking(thinking);
     }
     for (const fragment of delta.tool_calls ?? []) {
+      markToken(telemetry, "tool");
       const index = fragment.index ?? 0;
       if (!Number.isInteger(index) || index < 0 || index >= 32) throw new Error("Model requested too many tool calls in one round (maximum 32).");
       const call = partials.get(index) ?? { id: fragment.id ?? `call_${index}`, type: "function", function: { name: "", arguments: "" } };
@@ -213,7 +253,8 @@ export async function streamTurn(messages: Message[], cfg: TurnConfig, options: 
 
 export async function completeText(endpoint: Endpoint, model: string, system: string, input: string, signal?: AbortSignal, maxTokens = 800): Promise<string> {
   if (endpoint.type === "anthropic") return completeAnthropic(endpoint, model, system, input, combinedSignal(signal, 60000), maxTokens);
-  const response = await request({ endpoint, model, maxTokens, enableThinking: false, temperature: 0.1 }, [
+  // Titles, summaries and lessons need no deliberation: each model's lowest level (glm cannot switch thinking off).
+  const response = await request({ endpoint, model, maxTokens, enableThinking: false, temperature: 0.1, reasoningEffort: "off" }, [
     { role: "system", content: system }, { role: "user", content: input },
   ], false, combinedSignal(signal, 60000));
   const data = await response.json();

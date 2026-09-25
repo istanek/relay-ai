@@ -603,6 +603,14 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-diagnostics-log code { color: var(--sp-muted); }
 .sp-diagnostics-level { text-transform: uppercase; font-size: 10px; letter-spacing: .04em; padding: 1px 5px; border-radius: 4px; background: var(--sp-inset); }
 .sp-diagnostics-level.is-error { color: #b91c1c; }
+.sp-diagnostics td { font-variant-numeric: tabular-nums; }
+/* Headers wrap between words only; a figure and its unit stay on one line. */
+.sp-diagnostics th { overflow-wrap: normal; }
+.sp-diagnostics-speed td:nth-child(n+4) { white-space: nowrap; }
+.sp-diagnostics td small, .sp-diagnostics-missing { color: var(--sp-muted); }
+.sp-diagnostics-missing { cursor: help; }
+.sp-diagnostics-recent summary { cursor: pointer; }
+.sp-diagnostics-recent table { margin-top: 6px; }
 
 /* Messages typed while the agent works (lib/steering.ts). */
 .sp-queued { display: grid; gap: 6px; padding: 10px 12px 0; }

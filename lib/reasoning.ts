@@ -1,0 +1,124 @@
+import type { Endpoint, TurnConfig } from "./provider";
+import { hostedProtocol, isOllamaEndpoint } from "./providerProtocol";
+
+/** The per-connection "Reasoning" setting, saved as LLM_<ID>_REASONING; blank means Auto. */
+export const REASONING_CHOICES = ["auto", "off", "low", "medium", "high", "max"] as const;
+export type ReasoningChoice = typeof REASONING_CHOICES[number];
+export const isReasoningChoice = (value: unknown): value is ReasoningChoice => REASONING_CHOICES.includes(value as ReasoningChoice);
+/** A cap for one run or request: "low" for output recovery and closing answers, "off" for titles, summaries and lessons. */
+export type ReasoningFloor = "low" | "off";
+/** Ollama's /api/show `thinking`: the levels a model accepts (false: it can stop thinking) and its default. */
+export type ThinkingLevels = { values: (string | boolean)[]; default?: string | boolean };
+export type ReasoningFamily = "ollama" | "ollama-native" | "xai" | "openai" | "hosted" | "llama" | "anthropic";
+/** What goes on the wire: nothing, `reasoning_effort`, native Ollama `think`, llama.cpp template fields, or Anthropic's fixed "disabled". */
+export type ReasoningWire =
+  | { kind: "default" }
+  | { kind: "effort"; value: string }
+  | { kind: "think"; value: string | boolean }
+  | { kind: "template"; enable: boolean; effort?: string }
+  | { kind: "disabled" };
+type Level = "off" | "low" | "medium" | "high" | "max";
+const RANK: Record<Level, number> = { off: 0, low: 1, medium: 2, high: 3, max: 4 };
+const ranked = (value: unknown): value is Level => typeof value === "string" && Object.hasOwn(RANK, value);
+
+export function parseThinking(value: unknown): ThinkingLevels | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { values, default: preset } = value as { values?: unknown; default?: unknown };
+  if (!Array.isArray(values) || !values.length || values.length > 16 || !values.every(item => typeof item === "boolean" || (typeof item === "string" && item.length <= 32))) return undefined;
+  return { values, ...(typeof preset === "string" || typeof preset === "boolean" ? { default: preset } : {}) };
+}
+
+export function reasoningFamily(endpoint: Endpoint, model: string, native = false): ReasoningFamily {
+  if (endpoint.type === "anthropic") return "anthropic";
+  if (isOllamaEndpoint(endpoint)) return native ? "ollama-native" : "ollama";
+  const hosted = hostedProtocol(endpoint);
+  // Gateways serve grok and GPT under their own model paths, e.g. xai/xai/grok-4.6.
+  if (hosted === "xai" || /(^|\/)grok-4\.[5-9]/i.test(model)) return "xai";
+  if (/(^|\/)(gpt-[56]|o\d)/i.test(model)) return "openai";
+  return hosted ? "hosted" : "llama";
+}
+
+/** The listed value nearest to a level; ties go to the lower (faster) one. true means "on at the model's default". */
+function listedLevel(level: Level, values: (string | boolean)[]): string | boolean {
+  const options = values.flatMap((value): { value: string | boolean; rank: number }[] => value === false ? [{ value, rank: 0 }] : ranked(value) && value !== "off" ? [{ value, rank: RANK[value] }] : []);
+  if (level === "off") return values.includes(false) ? false : options.length ? options.reduce((a, b) => b.rank < a.rank ? b : a).value : true;
+  if (!options.some(option => option.rank > 0)) return values.includes(true) ? true : options[0]?.value ?? true;
+  const target = RANK[level];
+  return options.reduce((a, b) => Math.abs(b.rank - target) < Math.abs(a.rank - target) || (Math.abs(b.rank - target) === Math.abs(a.rank - target) && b.rank < a.rank) ? b : a).value;
+}
+
+export type ReasoningRequest = { choice?: ReasoningChoice; legacyEnable: boolean; floor?: ReasoningFloor; family: ReasoningFamily; model: string; thinking?: ThinkingLevels };
+export type ResolvedReasoning = { level: Level | "default"; wire: ReasoningWire; note?: string };
+
+/**
+ * Auto keeps each model's own depth, except that an Ollama model whose default is
+ * "max" runs at "high": glm and kimi otherwise spend whole responses thinking.
+ * Off never sends "none" or false to a model that cannot stop thinking; it gets
+ * its lowest level. Without metadata, Auto sends exactly what it sent before
+ * this setting existed. A floor only lowers: Off stays Off.
+ */
+export function resolveReasoning(request: ReasoningRequest): ResolvedReasoning {
+  const { family, model, thinking } = request;
+  if (family === "anthropic") return { level: "off", wire: { kind: "disabled" } };
+  const choice = request.choice && request.choice !== "auto" ? request.choice : request.legacyEnable ? "auto" : "off";
+  // A hosted API with no known reasoning parameter only gets a level the user picked.
+  if (family === "hosted" && (choice === "auto" || choice === "off")) return { level: "default", wire: { kind: "default" } };
+  const ollama = family === "ollama" || family === "ollama-native";
+  let level: Level | "default" = choice === "auto" ? ollama && thinking?.default === "max" ? "high" : "default" : choice;
+  if (request.floor) {
+    // llama.cpp templates only know on and off; recovery has always switched thinking off there.
+    if (request.floor === "off" || family === "llama" || level === "off" || (level === "default" && thinking?.default === false)) level = "off";
+    else if (level === "default" || RANK[level] > RANK.low) level = "low";
+  }
+  const gptOss = /gpt-oss/i.test(model);
+  const effort = (value: string): ReasoningWire => ({ kind: "effort", value });
+  if (family === "ollama" || family === "ollama-native") {
+    const send = (value: string | boolean): ReasoningWire => family === "ollama-native" ? { kind: "think", value } : value === true ? { kind: "default" } : effort(value === false ? "none" : value);
+    if (level === "default") return { level, wire: family === "ollama-native" ? { kind: "think", value: gptOss ? "medium" : true } : { kind: "default" } };
+    if (!thinking) return { level, wire: level === "off" ? send(gptOss ? "low" : false) : send(level) };
+    const listed = listedLevel(level, thinking.values);
+    const note = listed === level || (listed === false && level === "off") ? undefined : `${level} -> ${String(listed)} on ${model}`;
+    return { level, wire: send(listed), ...(note ? { note } : {}) };
+  }
+  if (level === "default") return { level, wire: family === "llama" ? { kind: "template", enable: true } : { kind: "default" } };
+  if (family === "xai") return { level, wire: effort(level === "off" ? "low" : level === "max" ? /grok-4\.[6-9]/i.test(model) ? "xhigh" : "high" : level) };
+  if (family === "openai") return { level, wire: effort(level === "off" ? "none" : level === "max" ? "xhigh" : level) };
+  if (family === "hosted") return { level, wire: level === "off" ? { kind: "default" } : effort(level === "max" ? "high" : level) };
+  return { level, wire: level === "off" ? { kind: "template", enable: false } : { kind: "template", enable: true, effort: level === "max" ? "high" : level } };
+}
+
+// The levels each model last reported, so titles and summaries outside a run can use its lowest one.
+const thinkingSeen = new Map<string, ThinkingLevels>();
+export function rememberThinking(endpoint: Endpoint, model: string, thinking: ThinkingLevels | undefined): void {
+  if (thinking) thinkingSeen.set(`${endpoint.baseUrl}|${model}`, thinking); else thinkingSeen.delete(`${endpoint.baseUrl}|${model}`);
+}
+export const knownThinking = (endpoint: Endpoint, model: string): ThinkingLevels | undefined => thinkingSeen.get(`${endpoint.baseUrl}|${model}`);
+
+/** The connection's Reasoning choice, capped by the run's floor, for the model's listed levels. */
+export function reasoningFor(cfg: TurnConfig): ResolvedReasoning {
+  return resolveReasoning({ choice: cfg.endpoint.reasoning, legacyEnable: cfg.enableThinking, floor: cfg.reasoningEffort,
+    family: reasoningFamily(cfg.endpoint, cfg.model, Boolean(cfg.ollamaContext)), model: cfg.model, thinking: cfg.thinking ?? knownThinking(cfg.endpoint, cfg.model) });
+}
+
+/** A server that rejected reasoning_effort for this model gets the same request without it. */
+export function withoutEffort(wire: ReasoningWire): ReasoningWire {
+  if (wire.kind === "effort") return { kind: "default" };
+  if (wire.kind === "template" && wire.effort) return { kind: "template", enable: wire.enable };
+  return wire;
+}
+
+/** The request fields for an OpenAI-compatible body; each template field respects its endpoint's fallback. */
+export function reasoningFields(wire: ReasoningWire, allowed: { chatTemplateKwargs: boolean; thinkField: boolean }): Record<string, unknown> {
+  if (wire.kind === "effort") return { reasoning_effort: wire.value };
+  if (wire.kind !== "template") return {};
+  return { ...(allowed.chatTemplateKwargs ? { chat_template_kwargs: { enable_thinking: wire.enable } } : {}), ...(allowed.thinkField ? { think: wire.enable } : {}),
+    ...(wire.effort ? { reasoning_effort: wire.effort } : {}) };
+}
+
+/** For logs: default, effort=high, think=false, template=off, template=on+effort=low, disabled. */
+export function reasoningLabel(wire: ReasoningWire): string {
+  if (wire.kind === "effort") return `effort=${wire.value}`;
+  if (wire.kind === "think") return `think=${String(wire.value)}`;
+  if (wire.kind === "template") return `template=${wire.enable ? "on" : "off"}${wire.effort ? `+effort=${wire.effort}` : ""}`;
+  return wire.kind;
+}

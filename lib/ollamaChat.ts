@@ -1,13 +1,21 @@
 import { randomUUID } from "node:crypto";
 import type { Message, TurnConfig, TurnResult, ToolCall, StreamCallbacks } from "./provider";
+import { reasoningFor } from "./reasoning";
 import { wait } from "./limits";
 import { OutputLimitError } from "./outputBudget";
 import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
 import { isTaskBudgetError } from "./taskCoordinator";
 import { InterruptedModelStreamError } from "./interruptedStream";
+import { markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readOllamaDone, type TurnTelemetry } from "./turnTelemetry";
 
 /** Native Ollama supports num_ctx; its OpenAI compatibility endpoint does not. */
 export async function streamOllama(messages: Message[], cfg: TurnConfig, options: StreamCallbacks): Promise<TurnResult> {
+  const telemetry = options.telemetry ?? newTurnTelemetry();
+  telemetry.source = "ollama";
+  try { return await streamNative(messages, cfg, options, telemetry); } finally { markEnd(telemetry); }
+}
+
+async function streamNative(messages: Message[], cfg: TurnConfig, options: StreamCallbacks, telemetry: TurnTelemetry): Promise<TurnResult> {
   const names = new Map(messages.flatMap(message => (message.tool_calls ?? []).map(call => [call.id, call.function.name] as const)));
   const history = messages.map(message => ({ role: message.role,
     content: Array.isArray(message.content) ? message.content.filter(part => part.type === "text").map(part => part.text).join("\n") : message.content ?? "",
@@ -18,25 +26,27 @@ export async function streamOllama(messages: Message[], cfg: TurnConfig, options
     ...(message.tool_call_id ? { tool_name: names.get(message.tool_call_id) ?? message.name, tool_call_id: message.tool_call_id } : {}),
     ...(message.tool_calls ? { tool_calls: message.tool_calls.map(call => ({ id: call.id, type: "function", function: { name: call.function.name, arguments: JSON.parse(call.function.arguments) } })) } : {}),
   }));
+  const reasoning = cfg.supportsThinking ? reasoningFor(cfg).wire : undefined;
   let response: Response | undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
     options.signal?.throwIfAborted();
     try {
+      markDispatch(telemetry);
       response = await taskModelFetch({ purpose: "chat", endpoint: cfg.endpoint.id, model: cfg.model }, `${cfg.endpoint.baseUrl.replace(/\/v1$/, "")}/api/chat`, {
         method: "POST", redirect: "error", signal: options.signal,
         headers: { "content-type": "application/json", ...(cfg.endpoint.apiKey && cfg.endpoint.apiKey !== "not-needed" ? { authorization: `Bearer ${cfg.endpoint.apiKey}` } : {}) },
         body: JSON.stringify({ model: cfg.model, messages: history, stream: true,
           options: { num_ctx: cfg.ollamaContext, num_predict: cfg.maxTokens, temperature: cfg.temperature },
-          ...(cfg.supportsThinking ? { think: cfg.reasoningEffort || (/gpt-oss/i.test(cfg.model) ? cfg.enableThinking ? "medium" : "low" : cfg.enableThinking) } : {}), ...(options.useTools !== false && options.tools?.length ? { tools: options.tools } : {}) }),
+          ...(reasoning?.kind === "think" ? { think: reasoning.value } : {}), ...(options.useTools !== false && options.tools?.length ? { tools: options.tools } : {}) }),
       });
     } catch (error) { if (isTaskBudgetError(error) || attempt === 2 || options.signal?.aborted) throw error; await wait(300 * (attempt + 1), options.signal); continue; }
-    if (response.ok) break;
+    if (response.ok) { markHeaders(telemetry); break; }
     const error = (await response.text()).slice(0, 500);
     if (![429, 502, 503, 504].includes(response.status) || attempt === 2) throw new Error(`Model endpoint returned ${response.status}. ${error}`);
     await wait(300 * (attempt + 1), options.signal);
   }
   if (!response?.ok || !response.body) throw new Error("Ollama returned no stream.");
-  const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "" };
+  const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "", telemetry };
   const reader = response.body.getReader(), decoder = new TextDecoder(); let buffer = "";
   const accept = (line: string) => {
     if (line.length > 4 * 1024 * 1024) throw new Error("Ollama stream frame too large.");
@@ -44,16 +54,17 @@ export async function streamOllama(messages: Message[], cfg: TurnConfig, options
     const data = JSON.parse(line);
     if (data.error) throw new Error(String(data.error));
     if (typeof data.model === "string") result.servedModel = data.model;
-    if (typeof data.message?.content === "string") { result.content += data.message.content; result.generatedChars += data.message.content.length; options.onDelta(data.message.content); }
-    if (typeof data.message?.thinking === "string") { result.reasoning += data.message.thinking; result.generatedChars += data.message.thinking.length; options.onThinking(data.message.thinking); }
+    if (typeof data.message?.content === "string") { if (data.message.content) markToken(telemetry, "content"); result.content += data.message.content; result.generatedChars += data.message.content.length; options.onDelta(data.message.content); }
+    if (typeof data.message?.thinking === "string") { if (data.message.thinking) markToken(telemetry, "reasoning"); result.reasoning += data.message.thinking; result.generatedChars += data.message.thinking.length; options.onThinking(data.message.thinking); }
     for (const call of data.message?.tool_calls ?? []) {
+      markToken(telemetry, "tool");
       if (result.toolCalls.length >= 32) throw new Error("Too many tool calls (maximum 32).");
       const args = JSON.stringify(call.function?.arguments ?? {});
       if (args.length > 3 * 1024 * 1024) throw new Error("Tool arguments exceed the 3 MiB limit.");
       result.toolCalls.push({ id: call.id || `call_${randomUUID()}`, type: "function", function: { name: String(call.function?.name ?? ""), arguments: args } } as ToolCall);
       options.onToolArguments?.(result.toolCalls.length - 1, String(call.function?.name ?? ""), args, true);
     }
-    if (data.done) { result.finishReason = data.done_reason || "stop"; result.promptTokens = data.prompt_eval_count || 0; result.completionTokens = data.eval_count || 0; reportTaskResponseUsage(response!, { promptTokens: data.prompt_eval_count, completionTokens: data.eval_count }); }
+    if (data.done) { readOllamaDone(telemetry, data); result.finishReason = data.done_reason || "stop"; result.promptTokens = data.prompt_eval_count || 0; result.completionTokens = data.eval_count || 0; reportTaskResponseUsage(response!, { promptTokens: data.prompt_eval_count, completionTokens: data.eval_count }); }
   };
   try {
     for (;;) {

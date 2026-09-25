@@ -33,6 +33,12 @@ async function taskImages(task: DelegatedTask, context: ToolContext, workspace: 
   return images;
 }
 
+/** The worker's usage as the parent model sees it; speed telemetry is for Diagnostics, not the parent's prompt. */
+function workerUsage(stats: string) {
+  const { speed: _speed, ...usage } = JSON.parse(stats);
+  return usage;
+}
+
 export function delegatedRuns(parentRunId: string): (AgentRun & { title: string })[] {
   return db().prepare(`SELECT r.*, d.title FROM delegated_runs d JOIN runs r ON r.id=d.run_id WHERE d.parent_run_id=? ORDER BY r.started, r.id`).all(parentRunId) as (AgentRun & { title: string })[];
 }
@@ -95,7 +101,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       context.emit?.({ type: "stage", id: entry.run.id, label: task.title, detail: `Worker ${result.run.status}`, state: result.run.status === "completed" ? "done" : "warning", icon: "list" });
       return { title: task.title, bot: botIdentity(worker, false), runId: result.run.id, conversationId: result.run.conversation_id,
         status: result.run.status, error: result.run.error, answer: result.answer.slice(0, 18000), truncated: result.answer.length > 18000,
-        usage: result.run.stats ? JSON.parse(result.run.stats) : null };
+        usage: result.run.stats ? workerUsage(result.run.stats) : null };
     } catch (error) {
       // Wait for every sibling even if persisting one worker failed; the parent
       // must not resume workspace mutations while another worker is still reading.

@@ -6,7 +6,9 @@ import { tempWorkspace } from "../tests/helpers.mjs";
 
 /**
  * 1.0.6 surfaces: the Diagnostics tab shows the build and connections without a
- * key, and Bot settings edits a bundled specialist's tool groups.
+ * key, and Bot settings edits a bundled specialist's tool groups. The Speed
+ * section reads two seeded runs (a local chat and a cloud worker), so it shows
+ * medians, dashes for what a provider did not report, and run kinds.
  *
  *   SPARK_PLAYWRIGHT_MODULE=<playwright/index.mjs> SPARK_BUILD_DIR=.next-check node scripts/ui-diagnostics-tools.mjs
  */
@@ -16,13 +18,41 @@ const { TOOL_GROUPS } = await import(pathToFileURL(join(root, "lib/toolMetadata.
 const total = TOOL_GROUPS.reduce((count, group) => count + group.tools.length, 0);
 let app;
 const errors = [], output = join(root, "tests/.tmp/ui-diagnostics-tools");
+
+/** Two finished runs with stored speed stats, written before launch so the app opens a database that has them. */
+async function seedSpeedRuns(database) {
+  process.env.SPARK_CHAT_DB = database;
+  const store = await import(pathToFileURL(join(root, "lib/db.ts")).href);
+  const speed = overrides => ({ source: "llama.cpp", contextSource: "setting", outputCeiling: 16384, maxTokensMin: 16384, measured: 4, promptTokensMax: 48000, cachedTokens: 150000,
+    cacheHitPct: 80, prefixPct: 92, frontChanges: 0, prefillTokens: 30000, prefillMs: 15000, prefillTps: 2000, decodeTps: 42.5, decodeSource: "server", reasoningTokens: 900,
+    ttftMs: 850, ttftMaxMs: 1400, firstContentMs: 2300, prepareMs: 40, waitMs: 0, modelMs: 21000, toolsMs: 6000, reviewMs: 0, retries: 0, cutoffs: 0,
+    packedMax: 0, forcedPacking: 0, omittedMax: 0, compactions: 0, ...overrides });
+  const run = (conversationId, started, model, runSpeed) => {
+    const id = `speed-fixture-${started}`;
+    store.insertRun({ id, conversation_id: conversationId, workspace: temp.path, endpoint: "test", model, status: "running", started, ended: null, error: "", stats: "" });
+    store.finishRun(id, "completed", "", { ms: 30000, completionTokens: 800, promptTokens: 160000, tokensPerSecond: 26.7, estimated: false, model, endpoint: "Fixture", rounds: 4, contextLimit: 262144, speed: runSpeed });
+    return id;
+  };
+  const now = Date.now(), chat = store.createConversation("Speed fixture").id;
+  const parent = run(chat, now - 60000, "fixture-local", speed());
+  // A visible turn, so the chat's receipt shows the generation rate beside the whole-run figure.
+  store.addMessage(chat, "user", "Fixture question", { runId: parent });
+  store.addMessage(chat, "assistant", "Fixture answer.", { runId: parent });
+  const worker = run(store.createConversation("Speed worker fixture").id, now - 30000, "fixture-cloud",
+    speed({ source: "openai", cachedTokens: null, cacheHitPct: null, prefillTokens: null, prefillMs: null, prefillTps: null, decodeTps: 88.2, decodeSource: "client", ttftMs: 2400 }));
+  store.db().prepare("INSERT INTO delegated_runs VALUES (?, ?, ?)").run(worker, parent, "Fixture worker");
+  store.closeDb();
+  return chat;
+}
+
 try {
+  const speedChat = await seedSpeedRuns(join(temp.path, "test.db"));
   const env = { ...process.env };
   for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete env[name];
   Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: process.env.SPARK_BUILD_DIR || ".next-preview", SPARK_CHAT_PROFILE: join(temp.path, "profile"),
     SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path,
     LLAMA_MODEL_DIRS: join(temp.path, "external"), LLAMA_PORT: "18091", OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false",
-    LLM_ENDPOINTS: "test", LLM_TEST_URL: "http://127.0.0.1:9/v1", LLM_TEST_LABEL: "Fixture", LLM_TEST_TYPE: "openai", LLM_TEST_KEY: "fixture-key-1234567890", LLM_MODEL: "fixture-model" });
+    LLM_ENDPOINTS: "test", LLM_TEST_URL: "http://127.0.0.1:9/v1", LLM_TEST_LABEL: "Fixture", LLM_TEST_TYPE: "openai", LLM_TEST_KEY: "fixture-key-1234567890", LLM_TEST_CONTEXT_TOKENS: "131072", LLM_MODEL: "fixture-model" });
   delete env.ELECTRON_RUN_AS_NODE;
   const launcher = join(temp.path, "launch.cjs");
   writeFileSync(launcher, `const { app } = require('electron'); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
@@ -47,8 +77,32 @@ try {
   assert.match(text, /\.next-check|\.next-preview/); assert.match(text, /test\.db/); assert.match(text, /Fixture/); assert.match(text, /127\.0\.0\.1:9/); assert.match(text, /configured/);
   assert.ok(!text.includes("fixture-key-1234567890"), "the key never reaches the panel");
   assert.match(text, /Bots\s+5/);
+  assert.match(text, /131,072/, "the connection's context cap is listed");
+
+  // Speed: per-model medians, a dash (never a zero) where the provider reported nothing, and run kinds.
+  await diagnostics.getByRole("heading", { name: "Speed", exact: true }).waitFor();
+  const speedTable = diagnostics.getByRole("table", { name: "Speed by model", exact: true });
+  const speedText = await speedTable.innerText();
+  for (const expected of [/fixture-local/, /fixture-cloud/, /42\.5 tok\/s/, /88\.2 tok\/s/, /2,000 tok\/s/, /262,144 · Agent setting/, /80%/, /70%/, /850 ms/, /2\.4 s/]) assert.match(speedText, expected);
+  const cloud = speedTable.locator("tr", { hasText: "fixture-cloud" });
+  assert.equal(await cloud.getByTitle("Not reported by this provider", { exact: true }).count(), 2, "prefill and cache reuse are dashes for the cloud model");
+  assert.equal(await speedTable.locator("tr", { hasText: "fixture-local" }).getByTitle("Not reported by this provider", { exact: true }).count(), 0);
+  assert.equal(await cloud.getByTitle("Measured in the app from the first streamed token", { exact: true }).count(), 1);
+  await diagnostics.getByText("Recent runs", { exact: true }).click();
+  const recent = diagnostics.getByRole("table", { name: "Recent runs", exact: true });
+  await recent.waitFor();
+  const recentRows = await recent.locator("tbody tr").allInnerTexts();
+  assert.equal(recentRows.length, 2);
+  assert.match(recentRows[0], /worker\s+completed\s+fixture-cloud/); assert.match(recentRows[1], /chat\s+completed\s+fixture-local/);
   await capture("diagnostics.png");
   await page.getByRole("button", { name: "Close settings", exact: true }).click();
+
+  // The receipt: the model's own generation rate beside the whole-run figure, which also counts tools.
+  await page.locator(`[data-conversation-id="${speedChat}"] > button`).click();
+  await page.locator("summary", { hasText: "Run details" }).first().click();
+  const receipt = await page.locator(".sp-stats").first().innerText();
+  assert.match(receipt, /42\.5 tok\/s generation · 26\.7 tok\/s overall · 30\.0s/);
+  await capture("receipt.png");
 
   // Bot settings: Elon ships with a limited toolset, edited by group.
   await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: "Elon", exact: true }).click();
@@ -69,8 +123,8 @@ try {
   const elon = bots.bots.find(bot => bot.name === "Elon");
   assert.equal(elon.tools.length, 22); assert.ok(elon.tools.includes("write_file") && !elon.tools.includes("generate_image"));
   assert.deepEqual(errors, []);
-  writeFileSync(join(output, "proof.json"), JSON.stringify({ diagnosticsShown: true, keyHidden: true, elonTools: elon.tools.length, errors }, null, 2));
-  console.log("Diagnostics and tools UI passed: report without the key; Elon's groups edited and saved.");
+  writeFileSync(join(output, "proof.json"), JSON.stringify({ diagnosticsShown: true, keyHidden: true, speedRows: recentRows.length, elonTools: elon.tools.length, errors }, null, 2));
+  console.log("Diagnostics and tools UI passed: report without the key; Speed medians, dashes and run kinds; Elon's groups edited and saved.");
 } finally {
   await app?.close().catch(() => {});
   temp.cleanup();

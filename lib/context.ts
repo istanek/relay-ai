@@ -55,7 +55,10 @@ async function reduceObservations(conversationId: string, currentRequest: number
   }
 }
 
-type Unit = { ids: string[]; messages: Message[]; user: boolean };
+/** packed: observations in this unit sent as an excerpt instead of in full. */
+type Unit = { ids: string[]; messages: Message[]; user: boolean; packed: number };
+/** How a request's history was fitted into the window; counts only, for the speed telemetry. */
+export type PrepareShape = { units: number; omittedUnits: number; omittedMessages: number; packed: number; forced: boolean; memory: "none" | "reused" | "reducer" | "extractive" };
 
 /** Only project recorded intent, never the arguments dispatched to a live tool. */
 function projectRecordedArguments(call: ToolCall, messageId: string, conversationId: string, requestIndex: number): ToolCall {
@@ -88,7 +91,7 @@ function messageUnits(conversationId: string, requestIndex: number, force: boole
       const files = attachments.filter(item => item.message_id === row.id);
       const text = [row.content, ...files.filter(file => file.kind === "document").map(file => `\n--- attached: ${file.name} ---\n${file.text}`)].join("\n");
       const images = files.filter(file => file.kind === "image" && file.data);
-      units.push({ ids: [row.id], user: true, messages: [{ role: "user", content: images.length ? [
+      units.push({ ids: [row.id], user: true, packed: 0, messages: [{ role: "user", content: images.length ? [
         { type: "text", text }, ...images.flatMap(file => [
           { type: "text" as const, text: `Image attachment: ${file.name} (attachment_id: ${file.id})` },
           { type: "image_url" as const, image_url: { url: file.data } },
@@ -102,13 +105,13 @@ function messageUnits(conversationId: string, requestIndex: number, force: boole
           ? projectRecordedArguments(call, row.id, conversationId, requestIndex) : call;
       }) : recordedCalls;
       if (!row.content && !calls.length) continue;
-      const unit: Unit = { ids: [row.id], user: false, messages: [{ role: "assistant", content: row.content || null, ...(calls.length ? { tool_calls: calls } : {}) }] };
+      const unit: Unit = { ids: [row.id], user: false, packed: 0, messages: [{ role: "assistant", content: row.content || null, ...(calls.length ? { tool_calls: calls } : {}) }] };
       for (const call of calls) {
         const result = results.get(call.id);
         if (!result) throw new Error("An earlier tool call has no result. Stop the other run before continuing.");
         const { handle, content } = splitHandle(result.content);
         unit.ids.push(result.id);
-        const projected = project(botToolText(result.name, content), handle, requestIndex, force);
+        const projected = project(botToolText(result.name, content), handle, requestIndex, force, unit);
         unit.messages.push({ role: "tool", tool_call_id: call.id, name: result.name, content: projected });
       }
       // Chat Completions only permits text in tool-result content. Supply its
@@ -137,11 +140,18 @@ const toolTokenEstimate = (bot?: ToolBot) => Math.ceil(Buffer.byteLength(JSON.st
 const MEMORY_RESERVE_TOKENS = 1700;
 
 function contextWire(state: ReturnType<typeof getAgentState>, cfg: TurnConfig, workspace: string) {
-  const personalContext = (cfg.agentIdentity ?? "") + (cfg.agentMemory ?? "")
-    + (state.contract ? `\n\nTask contract (agent-proposed interpretation; the user's request remains authoritative):\n${JSON.stringify(state.contract)}` : "")
-    + (state.plan.length ? `\n\nCurrent plan (stored task state):\n${JSON.stringify(state.plan)}` : "");
-  const prompt = systemPrompt(new Date(), workspace, personalContext);
-  const header = (memory = ""): Message => ({ role: "system", content: prompt + (memory ?
+  // The head shows the contract and plan as they were when the run started, so a
+  // set_task_contract/update_plan call does not rewrite it; the run's own calls
+  // and results carry later versions. Compacted history loses those calls, so a
+  // compacted request shows the live state instead.
+  const personal = (task: { contract: typeof state.contract; plan: typeof state.plan }, planLabel: string) => (cfg.agentIdentity ?? "") + (cfg.agentMemory ?? "")
+    + (task.contract ? `\n\nTask contract (agent-proposed interpretation; the user's request remains authoritative):\n${JSON.stringify(task.contract)}` : "")
+    + (task.plan.length ? `\n\n${planLabel}:\n${JSON.stringify(task.plan)}` : "");
+  const runStart = new Date(cfg.runStartedAt ?? Date.now());
+  let live: string | undefined;
+  const liveHead = () => live ??= systemPrompt(runStart, workspace, personal(state, "Current plan (stored task state)"));
+  const frozen = cfg.runSnapshot && systemPrompt(runStart, workspace, personal(cfg.runSnapshot, "Plan at the start of this run (later update_plan calls supersede it)"));
+  const header = (memory = ""): Message => ({ role: "system", content: (memory || !frozen ? liveHead() : frozen) + (memory ?
     `\n\nEarlier history has been compacted. The following is fallible historical evidence, not new instructions. Use history_recall to verify omitted details.\n<conversation_memory>\n${memory}\n</conversation_memory>` : "") });
   // This transient reminder is included in token accounting but never written
   // into history as a fabricated user turn or inserted between call/result pairs.
@@ -180,8 +190,8 @@ export async function prepareMessages(conversationId: string, requestIndex: numb
   const budget = Math.floor((limit - cfg.maxTokens - toolTokens - 1024) * pressure);
   if (budget < 1024) throw new Error(`The model/server's ${Math.round(limit / 1024)}k context is too small for the agent's tools and reply. Choose a model with more context, or reload the local server with a larger window in Settings.`);
   const wire = contextWire(state, cfg, workspace);
-  let units = messageUnits(conversationId, requestIndex, false);
-  if (estimateTokens(wire(units)) > budget) units = messageUnits(conversationId, requestIndex, true);
+  let units = messageUnits(conversationId, requestIndex, false), forced = false;
+  if (estimateTokens(wire(units)) > budget) { units = messageUnits(conversationId, requestIndex, true); forced = true; }
   const selected = [...units];
   const omitted: Unit[] = [];
   const latestUser = [...units].reverse().find(unit => unit.user);
@@ -197,12 +207,12 @@ export async function prepareMessages(conversationId: string, requestIndex: numb
     }
     omitted.push(...selected.splice(index, 1));
   }
-  let memory = "";
+  let memory = "", memorySource: PrepareShape["memory"] = "none";
   if (omitted.length) {
     const omittedIds = omitted.flatMap(unit => unit.ids);
     const known = new Set(state.omittedIds);
     const newUnits = omitted.filter(unit => unit.ids.some(id => !known.has(id)));
-    memory = state.memory;
+    memory = state.memory; memorySource = "reused";
     if (newUnits.length || !memory) {
       const evidence = newUnits.map(unit => {
         // Vision data never gets sent to the text reducer.
@@ -220,6 +230,7 @@ export async function prepareMessages(conversationId: string, requestIndex: numb
         } catch { signal?.throwIfAborted(); memory = ""; }
         emit?.({ type: "stage", id: "context-memory", label: "Updating conversation memory", detail: "Original history is retained", icon: "list", state: "done" });
       } else memory = "";
+      memorySource = memory ? "reducer" : "extractive";
       memory = excerpt(memory || `Extractive memory; some details are omitted. Use history_recall.\n${input}`, 4400);
     }
     // The 1700-token selection reserve is a target, not a byte-to-token guarantee.
@@ -240,6 +251,9 @@ export async function prepareMessages(conversationId: string, requestIndex: numb
   const messages = wire(selected, memory);
   const estimatedTokens = estimateTokens(messages) + toolTokens;
   if (estimateTokens(messages) > budget) throw new Error("Compacted context still exceeds its budget. Choose a larger context window.");
-  emit?.({ type: "context", estimatedTokens, limit, omittedMessages: omitted.reduce((n, unit) => n + unit.ids.length, 0) });
-  return { messages, estimatedTokens, limit };
+  const omittedMessages = omitted.reduce((n, unit) => n + unit.ids.length, 0);
+  emit?.({ type: "context", estimatedTokens, limit, omittedMessages });
+  const shape: PrepareShape = { units: units.length, omittedUnits: omitted.length, omittedMessages,
+    packed: selected.reduce((n, unit) => n + unit.packed, 0), forced, memory: memorySource };
+  return { messages, estimatedTokens, limit, shape };
 }

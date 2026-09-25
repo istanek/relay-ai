@@ -146,6 +146,10 @@ test("OpenAI, xAI and OpenRouter use compatible hosted request shapes and bearer
     assert.equal(req.body.think, undefined); assert.equal(req.body.chat_template_kwargs, undefined); assert.ok(req.body.tools.length);
     if (baseUrl.includes("api.openai.com")) { assert.equal(req.body.max_completion_tokens, 4096); assert.equal(req.body.max_tokens, undefined); assert.equal(req.body.temperature, undefined); }
     else assert.equal(req.body.max_tokens, 4096);
+    assert.equal(req.body.reasoning_effort, undefined, "Auto keeps each hosted model's own default");
+    await streamTurn([{ role: "user", content: "Hi" }], { ...cfg(), endpoint: { id: "hosted", label: "Cloud", type: "openai", apiKey: "test-cloud-key", baseUrl, reasoning: "high" } }, callbacks());
+    assert.equal(requests.at(-1).body.reasoning_effort, "high", "a level picked for the connection is sent");
+    assert.equal(requests.at(-1).body.chat_template_kwargs, undefined);
   }
 });
 
@@ -161,4 +165,16 @@ test("Claude settings and the image preference persist without returning keys, a
   saved.imageEndpoint = "claude"; assert.throws(() => connectionConfigValues(saved), /Images API/);
   saved.imageEndpoint = "test"; saved.xSearchEndpoint = "claude"; assert.throws(() => connectionConfigValues(saved), /X Search/);
   delete process.env.IMAGE_GENERATOR_ENDPOINT; assert.match(systemPrompt(), /Image generation is not configured/);
+});
+
+import { newTurnTelemetry } from "../lib/turnTelemetry.ts";
+test("Claude's telemetry keeps the cache read/write split while promptTokens stays their sum", async () => {
+  setup();
+  await mock((_body, response) => { start(response); toolBlock(response, "read_file", { path: "a.txt" }); finish(response, "tool_use"); });
+  const telemetry = newTurnTelemetry();
+  const result = await streamTurn([{ role: "user", content: "Read a.txt" }], cfg(), { ...callbacks(), telemetry });
+  assert.equal(result.promptTokens, 150); assert.equal(result.completionTokens, 50); assert.equal(result.telemetry, telemetry);
+  assert.equal(telemetry.source, "anthropic"); assert.equal(telemetry.promptTokens, 150);
+  assert.equal(telemetry.cachedTokens, 30); assert.equal(telemetry.cacheWriteTokens, 20); assert.equal(telemetry.outputTokens, 50);
+  assert.equal(telemetry.prefillTokens, null, "Anthropic reports no prefill split."); assert.equal(typeof telemetry.firstContentMs, "number", "A tool call starts the answer.");
 });

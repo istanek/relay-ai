@@ -9,11 +9,16 @@ export function withResearchBudget<T>(work: () => T): T {
   return research.getStore() ? work() : research.run({ passes: 0, failures: 0 }, work);
 }
 
+/** Static on purpose: the live count travels in each x_search result, so the prompt head does not change after a pass. */
 export function researchBudgetInstruction(): string {
+  if (!research.getStore()) return "";
+  return `X research allowance: ${MAX_X_PASSES} passes per run, shared with delegated consultants; each x_search result reports passesRemaining. Each pass can search multiple related topics. Stop earlier when you have useful sources. Two consecutive failed passes close X research for this run. When no passes remain, finish the requested answer or artifact from available evidence, explicitly identifying gaps. Do not restart the same research through another bot, MCP or shell to evade this allowance.`;
+}
+
+/** Passes left in this run's shared allowance; undefined outside a run. */
+export function remainingXPasses(): number | undefined {
   const budget = research.getStore();
-  if (!budget) return "";
-  const remaining = Math.max(0, MAX_X_PASSES - budget.passes);
-  return `X research allowance: ${remaining} of ${MAX_X_PASSES} passes remain for this run, shared with delegated consultants. Each pass can search multiple related topics. Stop earlier when you have useful sources. Two consecutive failed passes close X research for this run. When no passes remain, finish the requested answer or artifact from available evidence, explicitly identifying gaps. Do not restart the same research through another bot, MCP or shell to evade this allowance.`;
+  return budget ? Math.max(0, MAX_X_PASSES - budget.passes) : undefined;
 }
 
 export async function withXResearchPass<T>(work: () => Promise<T>): Promise<T> {

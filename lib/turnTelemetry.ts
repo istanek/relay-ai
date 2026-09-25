@@ -1,0 +1,165 @@
+/**
+ * Speed facts of one model request, filled in place by the provider adapters.
+ * The caller owns the record, so the timings of an aborted, interrupted or
+ * rejected request survive the throw. Pure and defensive: provider payloads are
+ * untrusted, only finite numbers >= 0 are kept, values are assigned (never
+ * summed, because some gateways repeat cumulative usage) and nothing throws.
+ * Numbers only, plus the llama.cpp build id; never text.
+ */
+export type TurnSource = "llama.cpp" | "ollama" | "ollama-v1" | "openai" | "anthropic";
+export type TurnTelemetry = {
+  source: TurnSource | null;
+  /** HTTP attempts, including transport retries and compatibility fallbacks. */
+  attempts: number;
+  /** Turn start -> dispatch of the attempt that answered. */
+  waitMs: number | null;
+  /** Dispatch -> response headers. */
+  headersMs: number | null;
+  /** Dispatch -> first generated delta of any kind, thinking included. */
+  ttftMs: number | null;
+  /** Dispatch -> first answer text or tool-call fragment. */
+  firstContentMs: number | null;
+  /** Dispatch -> end of the stream, also on abort or throw. */
+  streamMs: number | null;
+  promptTokens: number | null;
+  cachedTokens: number | null;
+  cacheWriteTokens: number | null;
+  prefillTokens: number | null;
+  prefillMs: number | null;
+  outputTokens: number | null;
+  reasoningTokens: number | null;
+  decodeMs: number | null;
+  loadMs: number | null;
+  draftTokens: number | null;
+  draftAccepted: number | null;
+  build: string | null;
+};
+type Marks = { now: () => number; created: number; dispatch?: number; headers?: number; thinking?: number; content?: number; ended: boolean };
+// Raw clock readings stay out of the record, so it serializes to derived numbers only.
+const marks = new WeakMap<TurnTelemetry, Marks>();
+type Payload = Record<string, unknown>;
+
+const num = (value: unknown): number | null => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+const payload = (value: unknown): Payload | null => value && typeof value === "object" && !Array.isArray(value) ? value as Payload : null;
+const ms = (ns: unknown) => { const value = num(ns); return value === null ? null : Math.round(value / 1e6); };
+type NumberField = { [K in keyof TurnTelemetry]: TurnTelemetry[K] extends number | null ? K : never }[keyof TurnTelemetry];
+/** A field the chunk does not carry keeps the value an earlier chunk reported. */
+function put(t: TurnTelemetry, field: NumberField, value: unknown) {
+  const known = num(value);
+  if (known !== null) t[field] = known;
+}
+
+export function newTurnTelemetry(now: () => number = () => performance.now()): TurnTelemetry {
+  const t: TurnTelemetry = { source: null, attempts: 0, waitMs: null, headersMs: null, ttftMs: null, firstContentMs: null, streamMs: null,
+    promptTokens: null, cachedTokens: null, cacheWriteTokens: null, prefillTokens: null, prefillMs: null, outputTokens: null, reasoningTokens: null,
+    decodeMs: null, loadMs: null, draftTokens: null, draftAccepted: null, build: null };
+  marks.set(t, { now, created: now(), ended: false });
+  return t;
+}
+
+export function markDispatch(t: TurnTelemetry): void {
+  const mark = marks.get(t);
+  t.attempts += 1;
+  if (mark && !mark.ended) { mark.dispatch = mark.now(); mark.headers = undefined; }
+}
+export function markHeaders(t: TurnTelemetry): void {
+  const mark = marks.get(t);
+  if (mark?.dispatch !== undefined && !mark.ended) mark.headers = mark.now();
+}
+/** Only the first delta of each kind is timed; later calls cost one comparison. */
+export function markToken(t: TurnTelemetry, kind: "reasoning" | "content" | "tool"): void {
+  const mark = marks.get(t);
+  if (!mark || mark.ended || mark.dispatch === undefined) return;
+  if (kind === "reasoning") mark.thinking ??= mark.now();
+  else mark.content ??= mark.now();
+}
+/** Idempotent: the first call fixes the timings. */
+export function markEnd(t: TurnTelemetry): void {
+  const mark = marks.get(t);
+  if (!mark || mark.ended) return;
+  mark.ended = true;
+  if (mark.dispatch === undefined) return;
+  const since = (at?: number) => at === undefined ? null : Math.max(0, Math.round(at - mark.dispatch!));
+  const first = Math.min(mark.thinking ?? Infinity, mark.content ?? Infinity);
+  t.waitMs = Math.max(0, Math.round(mark.dispatch - mark.created));
+  t.headersMs = since(mark.headers);
+  t.ttftMs = since(Number.isFinite(first) ? first : undefined);
+  t.firstContentMs = since(mark.content);
+  t.streamMs = since(mark.now());
+}
+
+/** OpenAI-compatible usage (llama.cpp, Ollama /v1, hosted gateways). */
+export function readOpenAiUsage(t: TurnTelemetry, usage: unknown): void {
+  const data = payload(usage);
+  if (!data) return;
+  put(t, "promptTokens", data.prompt_tokens);
+  put(t, "outputTokens", data.completion_tokens);
+  put(t, "cachedTokens", payload(data.prompt_tokens_details)?.cached_tokens);
+  put(t, "reasoningTokens", payload(data.completion_tokens_details)?.reasoning_tokens);
+}
+
+/** llama.cpp `timings`: prompt_n counts only newly processed tokens; usage.prompt_tokens is the whole prompt. */
+export function readLlamaTimings(t: TurnTelemetry, timings: unknown): void {
+  const data = payload(timings);
+  if (!data) return;
+  t.source = "llama.cpp";
+  put(t, "prefillTokens", data.prompt_n);
+  put(t, "prefillMs", data.prompt_ms);
+  put(t, "decodeMs", data.predicted_ms);
+  put(t, "draftTokens", data.draft_n);
+  put(t, "draftAccepted", data.draft_n_accepted);
+  if (t.outputTokens === null) put(t, "outputTokens", data.predicted_n);
+  const cached = num(data.cache_n), processed = num(data.prompt_n);
+  if (cached !== null) t.cachedTokens = cached;
+  // Older builds report no cache_n; the whole prompt minus the processed part is what was reused.
+  else if (t.cachedTokens === null && t.promptTokens !== null && processed !== null) t.cachedTokens = Math.max(0, t.promptTokens - processed);
+}
+
+/** llama.cpp's system_fingerprint names its build; kept as a short id. */
+export function readBuild(t: TurnTelemetry, fingerprint: unknown): void {
+  if (typeof fingerprint !== "string") return;
+  const build = fingerprint.replace(/[^\w.+-]/g, "").slice(0, 40);
+  if (build) t.build = build;
+}
+
+/** Native Ollama done frame; durations are nanoseconds, prompt_eval_duration covers only uncached tokens. */
+export function readOllamaDone(t: TurnTelemetry, frame: unknown): void {
+  const data = payload(frame);
+  if (!data) return;
+  put(t, "promptTokens", data.prompt_eval_count);
+  put(t, "outputTokens", data.eval_count);
+  put(t, "prefillMs", ms(data.prompt_eval_duration));
+  put(t, "decodeMs", ms(data.eval_duration));
+  put(t, "loadMs", ms(data.load_duration));
+  // Older Ollama has no cached count; then the processed share is unknown rather than guessed.
+  const cached = num(data.prompt_eval_cached_count);
+  if (cached !== null) {
+    t.cachedTokens = cached;
+    if (t.promptTokens !== null) t.prefillTokens = Math.max(0, t.promptTokens - cached);
+  }
+}
+
+/** Anthropic reports the uncached input, cache reads and cache writes separately; the prompt is their sum. */
+export function readAnthropicUsage(t: TurnTelemetry, usage: unknown): void {
+  const data = payload(usage);
+  if (!data) return;
+  const input = num(data.input_tokens), read = num(data.cache_read_input_tokens), write = num(data.cache_creation_input_tokens);
+  if (input !== null) t.promptTokens = input + (read ?? 0) + (write ?? 0);
+  if (read !== null) t.cachedTokens = read;
+  if (write !== null) t.cacheWriteTokens = write;
+  put(t, "outputTokens", data.output_tokens);
+}
+
+/** Compact log fields: integers, no nulls, no defaults (one attempt, no wait). */
+export function turnLogFields(t: TurnTelemetry): Record<string, number | string> {
+  const fields: Record<string, number | string> = {};
+  if (t.source) fields.src = t.source;
+  if (t.attempts !== 1) fields.attempts = t.attempts;
+  for (const key of ["waitMs", "headersMs", "ttftMs", "firstContentMs", "streamMs", "promptTokens", "cachedTokens", "cacheWriteTokens", "prefillTokens", "prefillMs",
+    "outputTokens", "reasoningTokens", "decodeMs", "loadMs", "draftTokens", "draftAccepted"] as const) {
+    const value = t[key];
+    if (value === null || (key === "waitMs" && value === 0)) continue;
+    fields[key] = Math.round(value);
+  }
+  return fields;
+}

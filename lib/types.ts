@@ -1,5 +1,6 @@
 /** One line of the conversation, in the shape the OpenAI chat API expects. */
 import type { BotIdentity, BotHandoff } from "./botTypes";
+import type { ReasoningChoice } from "./reasoning";
 export type ChatRole = "system" | "user" | "assistant" | "tool";
 
 /**
@@ -59,6 +60,52 @@ export type RunStats = {
   toolCalls?: number;
   contextTokens?: number;
   contextLimit?: number;
+  /** Measured per model request (lib/runTelemetry.ts); absent on runs recorded before it. */
+  speed?: RunSpeed;
+};
+
+/**
+ * Where a run's time went. null = the provider does not report it. Rates are
+ * token-weighted; ttftMs and firstContentMs are medians over the run's requests.
+ */
+export type RunSpeed = {
+  /** Provider protocol, joined with " -> " after a handoff changed it. */
+  source: string;
+  contextSource: "setting" | "connection" | "server" | "reported";
+  outputCeiling: number;
+  /** The smallest per-request output limit outside the closing turn: how far input pressure lowered it. */
+  maxTokensMin: number | null;
+  /** Requests that reached the provider. */
+  measured: number;
+  promptTokensMax: number | null;
+  cachedTokens: number | null;
+  /** Server-reported cache reuse over the requests that report it. */
+  cacheHitPct: number | null;
+  /** Client-side share of each request that repeats the previous one's start (second request on). */
+  prefixPct: number | null;
+  /** Requests whose leading system message changed, which re-processes the whole prompt on llama.cpp. */
+  frontChanges: number;
+  prefillTokens: number | null;
+  prefillMs: number | null;
+  prefillTps: number | null;
+  decodeTps: number | null;
+  decodeSource: "server" | "client" | null;
+  reasoningTokens: number | null;
+  ttftMs: number | null;
+  ttftMaxMs: number | null;
+  firstContentMs: number | null;
+  prepareMs: number;
+  waitMs: number;
+  modelMs: number;
+  toolsMs: number;
+  reviewMs: number;
+  /** Extra attempts: transport retries, context retries and stream recoveries. */
+  retries: number;
+  cutoffs: number;
+  packedMax: number;
+  forcedPacking: number;
+  omittedMax: number;
+  compactions: number;
 };
 
 export type RunStatus = "running" | "completed" | "stopped" | "failed" | "interrupted" | "budget_exhausted" | "needs_review";
@@ -75,7 +122,9 @@ export type ReviewFile = { kind: "file"; path: string; root: string; runId?: str
 export type ReviewTarget = ReviewFile | { kind: "snippet"; content: string; language: string } | (CodeProgress & { kind: "draft" });
 export type AgentMemoryEntry = { id: string; bot_id: string; scope: string; key: string; value: string; author: "agent" | "user"; source_conversation_id: string | null; source_message_id: string | null; created: number; updated: number };
 export type ConnectionSettings = {
-  endpoints: { id: string; label: string; baseUrl: string; type: "ollama" | "openai" | "anthropic"; model: string; contextTokens: number | null; keyConfigured: boolean; apiKey?: string; removeKey?: boolean }[];
+  endpoints: { id: string; label: string; baseUrl: string; type: "ollama" | "openai" | "anthropic"; model: string; contextTokens: number | null; keyConfigured: boolean; apiKey?: string; removeKey?: boolean;
+    /** Blank or missing means Auto. */
+    reasoning?: ReasoningChoice }[];
   defaultModel: string;
   ollamaDiscovery?: boolean;
   searchProvider: "duckduckgo" | "brave" | "searxng" | "google" | "google-cse" | "ollama";

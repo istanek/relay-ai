@@ -6,6 +6,7 @@ import { sseData } from "./sse";
 import { OutputLimitError } from "./outputBudget";
 import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
 import { isTaskBudgetError } from "./taskCoordinator";
+import { markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readAnthropicUsage, type TurnTelemetry } from "./turnTelemetry";
 
 type Block = Record<string, unknown> & { type: string };
 
@@ -41,7 +42,7 @@ function history(messages: Message[]) {
   return { ...(system.length ? { system } : {}), messages: turns };
 }
 
-async function request(messages: Message[], cfg: TurnConfig, stream: boolean, signal?: AbortSignal, tools?: ToolDefinition[]) {
+async function request(messages: Message[], cfg: TurnConfig, stream: boolean, signal?: AbortSignal, tools?: ToolDefinition[], telemetry?: TurnTelemetry) {
   const body = JSON.stringify({ model: cfg.model, max_tokens: cfg.maxTokens, stream, ...history(messages),
     // Extended thinking needs signed native blocks persisted across tool rounds.
     // Keep this adapter in standard mode until that separate capability is supported.
@@ -52,6 +53,7 @@ async function request(messages: Message[], cfg: TurnConfig, stream: boolean, si
     signal?.throwIfAborted();
     let response: Response;
     try {
+      if (telemetry) markDispatch(telemetry);
       response = await taskModelFetch({ purpose: stream ? "chat" : "auxiliary", endpoint: cfg.endpoint.id, model: cfg.model }, `${cfg.endpoint.baseUrl}/messages`, { method: "POST", redirect: "error", signal,
         headers: { "content-type": "application/json", ...providerHeaders(cfg.endpoint) }, body });
     } catch (error) {
@@ -60,7 +62,7 @@ async function request(messages: Message[], cfg: TurnConfig, stream: boolean, si
       if (attempt === 2) throw error;
       await wait(300 * (attempt + 1), signal); continue;
     }
-    if (response.ok && response.body) return response;
+    if (response.ok && response.body) { if (telemetry) markHeaders(telemetry); return response; }
     const detail = (await response.text()).replaceAll(cfg.endpoint.apiKey, "[redacted]").slice(0, 500);
     if ([429, 500, 502, 503, 504, 529].includes(response.status) && attempt < 2) {
       await wait(boundedNumber(Number(response.headers.get("retry-after")) * 1000, 500, 100, 10000), signal); continue;
@@ -75,11 +77,17 @@ const usageTokens = (usage: Record<string, number> | undefined) => usage
   ? (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0) : 0;
 
 export async function streamAnthropic(messages: Message[], cfg: TurnConfig, options: StreamCallbacks): Promise<TurnResult> {
-  const response = await request(messages, cfg, true, options.signal, options.useTools === false ? undefined : options.tools);
-  const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "" };
+  const telemetry = options.telemetry ?? newTurnTelemetry();
+  telemetry.source = "anthropic";
+  try { return await streamMessages(messages, cfg, options, telemetry); } finally { markEnd(telemetry); }
+}
+
+async function streamMessages(messages: Message[], cfg: TurnConfig, options: StreamCallbacks, telemetry: TurnTelemetry): Promise<TurnResult> {
+  const response = await request(messages, cfg, true, options.signal, options.useTools === false ? undefined : options.tools, telemetry);
+  const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "", telemetry };
   const blocks = new Map<number, PartialBlock>();
   let stopped = false, started = false, toolCount = 0;
-  const appendText = (text: string) => { result.content += text; result.generatedChars += text.length; options.onDelta(text); };
+  const appendText = (text: string) => { if (text) markToken(telemetry, "content"); result.content += text; result.generatedChars += text.length; options.onDelta(text); };
   for await (const payload of sseData(response.body!)) {
     options.signal?.throwIfAborted();
     if (payload.length > 4 * 1024 * 1024) throw new Error("Anthropic stream frame too large.");
@@ -91,6 +99,7 @@ export async function streamAnthropic(messages: Message[], cfg: TurnConfig, opti
       result.servedModel = event.message?.model || cfg.model;
       result.promptTokens = usageTokens(event.message?.usage);
       result.completionTokens = event.message?.usage?.output_tokens ?? 0;
+      readAnthropicUsage(telemetry, event.message?.usage);
       if (event.message?.usage) reportTaskResponseUsage(response, { promptTokens: event.message.usage.input_tokens !== undefined ? usageTokens(event.message.usage) : undefined, completionTokens: event.message.usage.output_tokens });
     } else if (event.type === "content_block_start") {
       const block = event.content_block;
@@ -111,6 +120,7 @@ export async function streamAnthropic(messages: Message[], cfg: TurnConfig, opti
       if (!block || block.closed) throw new Error("Anthropic delta has no open content block.");
       if (delta?.type === "text_delta" && block.type === "text" && typeof delta.text === "string") appendText(delta.text);
       else if (delta?.type === "input_json_delta" && block.call && typeof delta.partial_json === "string") {
+        markToken(telemetry, "tool");
         block.json += delta.partial_json; result.generatedChars += delta.partial_json.length;
         if (block.json.length > 3 * 1024 * 1024) throw new Error("Tool arguments exceed the 3 MiB limit.");
         options.onToolArguments?.(event.index, block.call.function.name, block.json);
@@ -125,6 +135,7 @@ export async function streamAnthropic(messages: Message[], cfg: TurnConfig, opti
       if (reason) result.finishReason = reason === "max_tokens" || reason === "model_context_window_exceeded" ? "length" : reason === "tool_use" ? "tool_calls" : reason === "end_turn" || reason === "stop_sequence" ? "stop" : reason;
       if (event.usage?.output_tokens !== undefined) result.completionTokens = event.usage.output_tokens; // cumulative, not a delta
       if (event.usage?.input_tokens !== undefined) result.promptTokens = usageTokens(event.usage);
+      readAnthropicUsage(telemetry, event.usage);
       if (event.usage) reportTaskResponseUsage(response, { promptTokens: event.usage.input_tokens !== undefined ? usageTokens(event.usage) : undefined, completionTokens: event.usage.output_tokens });
     } else if (event.type === "message_stop") { stopped = true; break; }
   }

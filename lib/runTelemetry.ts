@@ -1,0 +1,201 @@
+import { log } from "./log";
+import { contextLimit, sendsSystemFirst, type Message, type TurnConfig, type TurnResult } from "./provider";
+import { harnessSettings } from "./harnessSettings";
+import { systemMessagesFirst } from "./messageOrder";
+import { isWorker } from "./workerPolicy";
+import { turnLogFields, type TurnTelemetry } from "./turnTelemetry";
+import { reasoningFor, reasoningLabel } from "./reasoning";
+import type { PrepareShape } from "./context";
+import type { RunSpeed, RunStats } from "./types";
+
+/**
+ * Where a run's time goes, per model request. Writes one `run.capacity` line
+ * when the window is known (again after a handoff or a reported smaller
+ * window), one `run.round` line per request, and the RunStats.speed aggregate.
+ * Read-only: it never changes a request, an event or the loop's flow, and every
+ * entry point swallows its own errors. Lines carry numbers and ids only; field
+ * names avoid a singular "token", "key" or "secret", which lib/log.ts scrubs.
+ */
+export type RoundKind = "tool" | "answer" | "closing" | "cutoff";
+/** A request that did not complete a round. */
+export type RoundOutcome = "interrupted" | "stream-recovery" | "context-retry" | "stopped" | "error";
+type Sample = { t: TurnTelemetry; kind?: RoundKind; outcome?: RoundOutcome; wireChars: number | null; sysChars: number | null; prefixChars: number | null };
+export type SpeedLedger = {
+  sources: string[]; contextSource: RunSpeed["contextSource"]; outputCeiling: number; maxTokensMin: number | null;
+  samples: Sample[]; prepareMs: number; toolsMs: number; reviewMs: number;
+  packedMax: number; forcedPacking: number; omittedMax: number; compactions: number;
+  /** The previous request as serialized per message; another model or endpoint starts over. */
+  wire?: { key: string; parts: string[] };
+  build?: string;
+};
+
+export const newSpeedLedger = (): SpeedLedger => ({ sources: [], contextSource: "setting", outputCeiling: 0, maxTokensMin: null, samples: [],
+  prepareMs: 0, toolsMs: 0, reviewMs: 0, packedMax: 0, forcedPacking: 0, omittedMax: 0, compactions: 0 });
+
+// The build a server reported last in this process: a run's first capacity line is written before any reply.
+const builds = new Map<string, string>();
+// A request is logged once, even when a later failure reaches a second catch branch.
+const recorded = new WeakSet<TurnTelemetry>();
+const compact = (fields: Record<string, unknown>) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null && value !== undefined));
+const whole = (value: number | null | undefined) => value === null || value === undefined ? null : Math.round(value);
+
+export function addTime(speed: SpeedLedger | undefined, field: "toolsMs" | "reviewMs", started: number): void {
+  if (speed) speed[field] += performance.now() - started;
+}
+
+export type CapacityFacts = { outputSetting: number; outputCeiling: number; modelMaxOutput?: number; discoveryMs?: number; reported?: boolean };
+/** ctxSource names the bound that won: the Agent setting, a connection cap, the server's report, or a context rejection. */
+export function logCapacity(speed: SpeedLedger | undefined, runId: string | undefined, cfg: TurnConfig, facts: CapacityFacts): void {
+  if (!speed) return;
+  try {
+    const setting = harnessSettings().contextTokens, connection = contextLimit(cfg.endpoint), ctx = cfg.contextTokens ?? connection;
+    const ctxSource = facts.reported ? "reported" : ctx < connection ? "server" : connection < setting ? "connection" : "setting";
+    speed.contextSource = ctxSource; speed.outputCeiling = facts.outputCeiling;
+    log("info", "run.capacity", compact({ runId, endpoint: cfg.endpoint.id, model: cfg.model, setting, cap: connection < setting ? connection : null, ctx, ctxSource,
+      outputSetting: facts.outputSetting, outputCeiling: facts.outputCeiling, modelMaxOutput: facts.modelMaxOutput, thinking: cfg.enableThinking,
+      effort: cfg.ollamaContext && !cfg.supportsThinking ? "default" : reasoningLabel(reasoningFor(cfg).wire), numCtx: cfg.ollamaContext, discoveryMs: whole(facts.discoveryMs), build: builds.get(cfg.endpoint.baseUrl), worker: isWorker() || null }));
+  } catch { /* Telemetry never affects the run. */ }
+}
+
+const MAX_WIRE_CHARS = 4 * 1024 * 1024;
+const imageless = (key: string, value: unknown) => key === "image_url" ? { url: "[image]" } : value;
+function commonPrefix(a: string, b: string): number {
+  const length = Math.min(a.length, b.length);
+  let index = 0;
+  while (index + 4096 <= length && a.slice(index, index + 4096) === b.slice(index, index + 4096)) index += 4096;
+  while (index < length && a.charCodeAt(index) === b.charCodeAt(index)) index += 1;
+  return index;
+}
+export type WireShape = { wireChars: number; sysChars: number; prefixChars: number | null; parts: string[] };
+/**
+ * The request in the order the server sees it, images as placeholders, and how
+ * much of its start repeats the previous request: a client-side proxy for the
+ * prefix a server cache can reuse. null above 4 MB, where it is not worth the time.
+ */
+export function wireShape(messages: Message[], systemFirst: boolean, previous?: string[]): WireShape | null {
+  const wire = systemFirst ? systemMessagesFirst(messages) : messages;
+  const parts: string[] = [];
+  let wireChars = 0;
+  for (const message of wire) {
+    const part = Array.isArray(message.content) ? JSON.stringify(message, imageless) : JSON.stringify(message);
+    wireChars += part.length;
+    if (wireChars > MAX_WIRE_CHARS) return null;
+    parts.push(part);
+  }
+  let prefixChars: number | null = null;
+  if (previous) {
+    prefixChars = 0;
+    for (let index = 0; index < parts.length && index < previous.length; index += 1) {
+      if (parts[index] === previous[index]) { prefixChars += parts[index].length; continue; }
+      prefixChars += commonPrefix(parts[index], previous[index]);
+      break;
+    }
+  }
+  return { wireChars, sysChars: wire[0]?.role === "system" ? parts[0].length : 0, prefixChars, parts };
+}
+
+export type RoundFacts = {
+  runId?: string; round: number; kind?: RoundKind; outcome?: RoundOutcome; cfg: TurnConfig;
+  prepared: { messages: Message[]; estimatedTokens: number; shape?: PrepareShape }; prepareMs: number; tools: number;
+  telemetry: TurnTelemetry; content: string; reasoning: string; turn?: TurnResult; cutOff?: { argumentChars: number }[];
+};
+/** Adds one request to the ledger and writes its `run.round` line (about 450-600 bytes). */
+export function recordRound(speed: SpeedLedger | undefined, facts: RoundFacts): void {
+  if (!speed || recorded.has(facts.telemetry)) return;
+  recorded.add(facts.telemetry);
+  try {
+    const { cfg, prepared, telemetry: t } = facts, shape = prepared.shape;
+    let wire: WireShape | null = null;
+    // A request that never reached the server is no cache baseline for the next one.
+    if (t.attempts > 0) {
+      const key = `${cfg.endpoint.id}\n${cfg.model}`;
+      wire = wireShape(prepared.messages, sendsSystemFirst(cfg), speed.wire?.key === key ? speed.wire.parts : undefined);
+      speed.wire = wire ? { key, parts: wire.parts } : undefined;
+    }
+    // Only a completed round names its protocol: llama.cpp identifies itself in the final usage chunk.
+    if (t.source && facts.kind && !speed.sources.includes(t.source)) speed.sources.push(t.source);
+    speed.samples.push({ t, kind: facts.kind, outcome: facts.outcome, wireChars: wire?.wireChars ?? null, sysChars: wire?.sysChars ?? null, prefixChars: wire?.prefixChars ?? null });
+    speed.prepareMs += facts.prepareMs;
+    // The closing turn's fixed 2,048 cap says nothing about input pressure.
+    if (facts.kind !== "closing") speed.maxTokensMin = Math.min(speed.maxTokensMin ?? Infinity, cfg.maxTokens);
+    if (shape) {
+      speed.packedMax = Math.max(speed.packedMax, shape.packed); speed.omittedMax = Math.max(speed.omittedMax, shape.omittedUnits);
+      if (shape.forced) speed.forcedPacking += 1;
+      if (shape.memory === "reducer" || shape.memory === "extractive") speed.compactions += 1;
+    }
+    const build = t.build && t.build !== speed.build ? t.build : undefined;
+    if (t.build) { speed.build = t.build; builds.set(cfg.endpoint.baseUrl, t.build); }
+    const { src, ...timing } = turnLogFields(t);
+    const argChars = (facts.turn?.toolCalls ?? []).reduce((sum, call) => sum + call.function.arguments.length, 0) + (facts.cutOff ?? []).reduce((sum, call) => sum + call.argumentChars, 0);
+    log("info", "run.round", fitLine(compact({ runId: facts.runId, round: facts.round, kind: facts.kind, outcome: facts.outcome, model: cfg.model.slice(0, 64), src,
+      ctx: cfg.contextTokens, maxTokens: cfg.maxTokens, estTokens: prepared.estimatedTokens, tools: facts.tools, prepareMs: whole(facts.prepareMs),
+      omitted: shape?.omittedUnits || null, packed: shape?.packed || null, forced: shape?.forced || null, memory: shape && shape.memory !== "none" ? shape.memory : null,
+      wireChars: wire?.wireChars, sysChars: wire?.sysChars, prefixChars: wire?.prefixChars, ...timing,
+      thinkChars: facts.reasoning.length || null, textChars: facts.content.length || null, argChars: argChars || null,
+      finish: facts.turn?.finishReason || null, calls: facts.turn?.toolCalls.length || null, build })));
+  } catch { /* Telemetry never affects the run. */ }
+}
+
+// ts, level, event and pid take about 80 of a line's 650 bytes. A typical line fits
+// whole; with rare extras (retries, drafts, compaction) the least useful fields give way.
+const ROUND_FIELD_BYTES = 560;
+const SHED = ["headersMs", "calls", "tools", "build", "draftTokens", "draftAccepted", "estTokens", "forced", "memory", "omitted", "packed", "loadMs", "cacheWriteTokens"];
+function fitLine(fields: Record<string, unknown>) {
+  for (const key of SHED) {
+    if (Buffer.byteLength(JSON.stringify(fields)) <= ROUND_FIELD_BYTES) break;
+    delete fields[key];
+  }
+  return fields;
+}
+
+const known = (values: (number | null)[]) => values.filter((value): value is number => value !== null);
+const total = (values: number[]) => values.reduce((sum, value) => sum + value, 0);
+const median = (values: number[]) => values.length ? [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] : null;
+const rate = (units: number, ms: number) => ms > 0 ? Number((units / ms * 1000).toFixed(1)) : null;
+const percent = (part: number, of: number) => of > 0 ? Math.round(100 * part / of) : null;
+
+/** The run aggregate stored in RunStats.speed (under 1 KB of JSON). */
+export function speedStats(speed: SpeedLedger): RunSpeed {
+  const sent = speed.samples.filter(sample => sample.t.attempts > 0), all = speed.samples;
+  const cache = sent.filter(sample => sample.t.cachedTokens !== null && sample.t.promptTokens !== null);
+  const prefixed = sent.filter(sample => sample.prefixChars !== null && sample.wireChars !== null);
+  const prefill = sent.filter(sample => sample.t.prefillTokens !== null && sample.t.prefillMs !== null);
+  // Server-measured decode where the provider reports it; otherwise the app's clock from the first delta,
+  // only over outputs long enough for the rate to mean something.
+  const serverDecode = sent.filter(sample => sample.t.outputTokens !== null && sample.t.decodeMs !== null);
+  const clientDecode = sent.filter(sample => (sample.t.outputTokens ?? 0) >= 16 && sample.t.streamMs !== null && sample.t.ttftMs !== null && sample.t.streamMs - sample.t.ttftMs >= 200);
+  const decodeSource = serverDecode.length ? "server" : clientDecode.length ? "client" : null;
+  const decodeTps = decodeSource === "server" ? rate(total(serverDecode.map(sample => sample.t.outputTokens!)), total(serverDecode.map(sample => sample.t.decodeMs!)))
+    : decodeSource === "client" ? rate(total(clientDecode.map(sample => sample.t.outputTokens!)), total(clientDecode.map(sample => sample.t.streamMs! - sample.t.ttftMs!))) : null;
+  const ttft = known(sent.map(sample => sample.t.ttftMs)), prompts = known(sent.map(sample => sample.t.promptTokens));
+  const prefillTokens = known(sent.map(sample => sample.t.prefillTokens)), prefillMs = known(sent.map(sample => sample.t.prefillMs));
+  const reasoning = known(sent.map(sample => sample.t.reasoningTokens));
+  return {
+    source: speed.sources.join(" -> ") || (all.at(-1)?.t.source ?? ""), contextSource: speed.contextSource, outputCeiling: speed.outputCeiling, maxTokensMin: speed.maxTokensMin, measured: sent.length,
+    promptTokensMax: prompts.length ? Math.max(...prompts) : null,
+    cachedTokens: cache.length ? total(cache.map(sample => sample.t.cachedTokens!)) : null,
+    cacheHitPct: cache.length ? percent(total(cache.map(sample => sample.t.cachedTokens!)), total(cache.map(sample => sample.t.promptTokens!))) : null,
+    prefixPct: prefixed.length ? percent(total(prefixed.map(sample => sample.prefixChars!)), total(prefixed.map(sample => sample.wireChars!))) : null,
+    frontChanges: prefixed.filter(sample => sample.sysChars !== null && sample.prefixChars! < sample.sysChars).length,
+    prefillTokens: prefillTokens.length ? total(prefillTokens) : null, prefillMs: prefillMs.length ? Math.round(total(prefillMs)) : null,
+    prefillTps: prefill.length ? rate(total(prefill.map(sample => sample.t.prefillTokens!)), total(prefill.map(sample => sample.t.prefillMs!))) : null,
+    decodeTps, decodeSource, reasoningTokens: reasoning.length ? total(reasoning) : null,
+    ttftMs: median(ttft), ttftMaxMs: ttft.length ? Math.max(...ttft) : null, firstContentMs: median(known(sent.map(sample => sample.t.firstContentMs))),
+    prepareMs: Math.round(speed.prepareMs), waitMs: total(known(all.map(sample => sample.t.waitMs))),
+    modelMs: total(known(all.map(sample => sample.t.waitMs))) + total(known(all.map(sample => sample.t.streamMs))),
+    toolsMs: Math.round(speed.toolsMs), reviewMs: Math.round(speed.reviewMs),
+    retries: total(all.map(sample => Math.max(0, sample.t.attempts - 1))) + all.filter(sample => sample.outcome === "context-retry" || sample.outcome === "stream-recovery").length,
+    cutoffs: all.filter(sample => sample.kind === "cutoff").length,
+    packedMax: speed.packedMax, forcedPacking: speed.forcedPacking, omittedMax: speed.omittedMax, compactions: speed.compactions,
+  };
+}
+
+/** The flat subset `run.finished` carries; stats from older runs simply lack it. */
+export function runFinishedFields(stats: Partial<RunStats> | null): Record<string, unknown> {
+  if (!stats || typeof stats !== "object") return {};
+  const speed = stats.speed && typeof stats.speed === "object" ? stats.speed : undefined;
+  return compact({ contextLimit: stats.contextLimit, ...(speed ? { ctxSource: speed.contextSource, outputCeiling: speed.outputCeiling, cacheHitPct: speed.cacheHitPct,
+    prefixPct: speed.prefixPct, frontChanges: speed.frontChanges, prefillMs: speed.prefillMs, ttftMs: speed.ttftMs, decodeTps: speed.decodeTps,
+    modelMs: speed.modelMs, toolsMs: speed.toolsMs, prepareMs: speed.prepareMs, reviewMs: speed.reviewMs, packed: speed.packedMax, omitted: speed.omittedMax,
+    compactions: speed.compactions, retries: speed.retries, cutoffs: speed.cutoffs } : {}) });
+}

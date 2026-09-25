@@ -20,6 +20,8 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
   }, [run?.receipt]);
   const sources = useMemo(() => Array.from(new Map((receipt?.sources ?? []).map(source => [source.url, source])).values()), [receipt]);
   const verification = receipt?.verification, notice = runNotice(run, error), review = reviewSummary(receipt?.semanticReview);
+  // tokensPerSecond divides by the whole run, tools and review included; the model's own rate is shown beside it when measured.
+  const generation = typeof stats?.speed?.decodeTps === "number" ? stats.speed.decodeTps : null;
   if (!run && !stats && !error) return null;
   return <div className="sp-run-result">
     {!!receipt?.changes.length && run && onReviewFile && <div className="sp-changed-files" aria-label="Changed files">{Array.from(new Map(receipt.changes.map(change => [change.path, change])).values()).map(change =>
@@ -34,7 +36,9 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
       {run?.status === "running" && <p role="status">The agent is working. Results update here as each step finishes.</p>}
       {run && run.status !== "running" && <ExportObsidianButton kind="report" runId={run.id} label="Export report to Obsidian" />}
       {(run?.error || error) && (run?.error || error) !== receipt?.semanticReview?.detail && <p className="sp-run-error-detail">{run?.error || error}</p>}
-      {stats && <p className="sp-stats">{stats.model} on {stats.endpoint} · {stats.completionTokens} tokens{stats.estimated && " (estimated)"} · {stats.tokensPerSecond} tok/s · {(stats.ms / 1000).toFixed(1)}s</p>}
+      {stats && <p className="sp-stats">{stats.model} on {stats.endpoint} · {stats.completionTokens} tokens{stats.estimated && " (estimated)"}{generation !== null
+        ? <> · <span title={stats.speed?.decodeSource === "server" ? "Generation rate measured by the server" : "Generation rate measured in the app"}>{generation} tok/s generation</span> · <span title="Output tokens over the whole run time, tools included">{stats.tokensPerSecond} tok/s overall</span></>
+        : ` · ${stats.tokensPerSecond} tok/s`} · {(stats.ms / 1000).toFixed(1)}s</p>}
       {(notice || run?.status === "needs_review") && onContinue && <button type="button" className="sp-continue" onClick={onContinue}>Continue task</button>}
       {receipt && <><p>{receipt.changes.length} file changes · {verification ? verification.passed ? `${verification.results.length} checks passed` : "Checks failed" : "No acceptance checks run"}</p>
     {receipt.task && <small>Recorded task {receipt.task.taskId} · attempt {receipt.task.attempt} · criteria version {receipt.task.contractVersion}</small>}

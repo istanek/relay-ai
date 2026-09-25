@@ -102,6 +102,27 @@ test("optional-field fallbacks stay scoped to their endpoint", async () => {
   assert.deepEqual(backendQuirks(fake.url + "/other"), { chatTemplateKwargs: true, thinkField: true });
 });
 
+test("a rejected reasoning_effort is dropped for that model only, once, and never after a stream starts", async () => {
+  let midStream = false;
+  const fake = await setup((body, response) => {
+    if (midStream) { response.writeHead(200, { "content-type": "text/event-stream" }); return response.end(`data: ${JSON.stringify({ error: { message: "reasoning_effort is not supported" } })}\n\n`); }
+    if (body.model === "model-a" && body.reasoning_effort) { response.writeHead(400); return response.end(JSON.stringify({ error: { message: "Unsupported parameter: reasoning_effort is not supported with tools for this model." } })); }
+    reply(response, { content: "ok" });
+  });
+  const picked = model => ({ ...cfg(), model, endpoint: { ...resolveEndpoint("test"), reasoning: "high" } });
+  assert.equal((await streamTurn([{ role: "user", content: "hello" }], picked("model-a"), callbacks())).content, "ok");
+  assert.deepEqual(fake.requests.map(body => body.reasoning_effort), ["high", undefined], "one retry without the field");
+  assert.deepEqual(fake.requests[1].chat_template_kwargs, { enable_thinking: true }, "the template fields stay");
+  await streamTurn([{ role: "user", content: "hello" }], picked("model-b"), callbacks());
+  assert.equal(fake.requests.at(-1).reasoning_effort, "high", "another model behind the same URL still gets its level");
+  await streamTurn([{ role: "user", content: "hello" }], picked("model-a"), callbacks());
+  assert.equal(fake.requests.length, 4); assert.equal(fake.requests.at(-1).reasoning_effort, undefined, "remembered for model-a");
+  assert.deepEqual(backendQuirks(fake.url), { chatTemplateKwargs: true, thinkField: true });
+  midStream = true;
+  await assert.rejects(streamTurn([{ role: "user", content: "hello" }], picked("model-b"), callbacks()), /reasoning_effort/);
+  assert.equal(fake.requests.length, 5, "an error inside a started stream is never retried");
+});
+
 test("transient provider failures retry before any streamed output", async () => {
   const fake = await setup((_body, response, count) => {
     if (count === 1) { response.writeHead(503, { "retry-after": "0" }); response.end("Busy"); }
@@ -174,4 +195,60 @@ test("other internal server errors are never mistaken for a template ordering fa
   const fake = await setup((_body, response) => { response.writeHead(500); response.end("CUDA allocation failed"); });
   await assert.rejects(streamTurn([{ role: "user", content: "Hello" }], cfg(), callbacks()), /CUDA allocation failed/);
   assert.equal(fake.requests.length, 1);
+});
+
+// Speed telemetry: read-only capture of what the server reports, filled into a caller-owned record.
+import { newTurnTelemetry } from "../lib/turnTelemetry.ts";
+const sse = (response, value) => response.write(`data: ${JSON.stringify(value)}\n\n`);
+
+test("a llama.cpp stream's final usage chunk fills the telemetry without changing the token accounting", async () => {
+  await setup((_body, response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    const fingerprint = "b6123-8a1f2c3";
+    sse(response, { model: "qwen", system_fingerprint: fingerprint, choices: [{ delta: { reasoning_content: "Checking." } }] });
+    sse(response, { model: "qwen", system_fingerprint: fingerprint, choices: [{ delta: { content: "Hotovo." } }] });
+    sse(response, { model: "qwen", system_fingerprint: fingerprint, choices: [{ delta: {}, finish_reason: "stop" }] });
+    sse(response, { model: "qwen", system_fingerprint: fingerprint, choices: [], usage: { prompt_tokens: 47880, completion_tokens: 612, total_tokens: 48492, prompt_tokens_details: { cached_tokens: 46950 } },
+      timings: { cache_n: 46950, prompt_n: 930, prompt_ms: 640.2, predicted_n: 612, predicted_ms: 8290.4, predicted_per_second: 73.8 } });
+    response.end("data: [DONE]\n\n");
+  });
+  const telemetry = newTurnTelemetry();
+  const result = await streamTurn([{ role: "user", content: "hi" }], cfg(), { ...callbacks(), telemetry });
+  assert.equal(result.telemetry, telemetry, "The caller's record is the one filled in.");
+  assert.equal(result.content, "Hotovo."); assert.equal(result.promptTokens, 47880); assert.equal(result.completionTokens, 612); assert.equal(result.finishReason, "stop");
+  assert.equal(telemetry.source, "llama.cpp"); assert.equal(telemetry.build, "b6123-8a1f2c3"); assert.equal(telemetry.attempts, 1);
+  assert.deepEqual([telemetry.promptTokens, telemetry.cachedTokens, telemetry.prefillTokens, telemetry.outputTokens], [47880, 46950, 930, 612]);
+  assert.equal(telemetry.prefillMs, 640.2); assert.equal(telemetry.decodeMs, 8290.4);
+  for (const key of ["headersMs", "ttftMs", "firstContentMs", "streamMs"]) assert.equal(typeof telemetry[key], "number", key);
+  assert.ok(telemetry.ttftMs <= telemetry.firstContentMs && telemetry.firstContentMs <= telemetry.streamMs);
+  const plain = await setup((_body, response) => reply(response, { content: "ok" }));
+  const own = await streamTurn([{ role: "user", content: "hi" }], cfg(), callbacks());
+  assert.equal(own.telemetry.source, "openai", "Without a caller record the adapter keeps its own; a server without timings stays OpenAI-compatible.");
+  assert.equal(own.telemetry.cachedTokens, null); assert.equal(own.telemetry.decodeMs, null); assert.equal(plain.requests.length, 1);
+});
+
+test("a retried request counts both attempts and the wait before the one that answered", async () => {
+  const fake = await setup((_body, response, count) => {
+    if (count === 1) { response.writeHead(429, { "retry-after": "0" }); response.end("Busy"); }
+    else reply(response, { content: "recovered" });
+  });
+  const telemetry = newTurnTelemetry();
+  const result = await streamTurn([{ role: "user", content: "hello" }], cfg(), { ...callbacks(), telemetry });
+  assert.equal(result.content, "recovered"); assert.equal(fake.requests.length, 2);
+  assert.equal(telemetry.attempts, 2); assert.ok(telemetry.waitMs > 0, `waitMs ${telemetry.waitMs}`);
+});
+
+test("an aborted stream still leaves its timings on the caller's record", async () => {
+  const controller = new AbortController();
+  await setup((_body, response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    sse(response, { choices: [{ delta: { content: "partial" } }] });
+    const timer = setInterval(() => sse(response, { choices: [{ delta: { content: " more" } }] }), 50);
+    response.on("close", () => clearInterval(timer));
+  });
+  const telemetry = newTurnTelemetry();
+  await assert.rejects(streamTurn([{ role: "user", content: "hi" }], cfg(), { ...callbacks(), signal: controller.signal, telemetry,
+    onDelta: () => setTimeout(() => controller.abort(), 20) }), /abort/i);
+  assert.equal(typeof telemetry.streamMs, "number"); assert.equal(typeof telemetry.firstContentMs, "number");
+  assert.equal(telemetry.promptTokens, null, "Nothing reported, nothing invented.");
 });

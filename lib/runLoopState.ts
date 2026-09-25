@@ -2,6 +2,7 @@ import type { Emit, RunStats, RunStatus } from "./types";
 import type { BotHandoff, BotProfile } from "./botTypes";
 import type { Endpoint, LlmConfig } from "./provider";
 import type { RunProgress } from "./runProgress";
+import { speedStats, type SpeedLedger } from "./runTelemetry";
 
 /**
  * The state of one agent run, split into small records that the loop in
@@ -13,15 +14,17 @@ import type { RunProgress } from "./runProgress";
 /** Immutable per-run values, built once in runChatWithAccounts. */
 export type RunContext = { conversationId: string; runId?: string; root: string; signal?: AbortSignal; remainingMs?: () => number; emit: Emit; settings: LlmConfig; roster: BotProfile[]; maxRounds: number; summaryReserveMs: number; summaryTimeReached: () => boolean; progress: RunProgress };
 /** Counters the receipt is built from, updated after every provider request and tool call. */
-export type RunLedger = { promptTokens: number; completionTokens: number; generatedChars: number; rounds: number; toolCount: number; contextTokens: number; contextWindow: number; servedModel: string; modelsUsed: Set<string> };
+export type RunLedger = { promptTokens: number; completionTokens: number; generatedChars: number; rounds: number; toolCount: number; contextTokens: number; contextWindow: number; servedModel: string; modelsUsed: Set<string>; speed?: SpeedLedger };
 /** Who answers right now. An approved handoff reassigns every field. */
 export type Speaker = { bot: BotProfile; endpoint: Endpoint; model: string; handoffs: number };
 /** The stale-acknowledgement guard after an approved handoff; at most one repair per run. */
 export type HandoffGuard = { approved?: BotHandoff; pendingReply: boolean; repair: boolean; repairs: number };
 /** Once-only automatic recoveries. */
 export type RecoveryCounters = { semanticRepairs: number; outputRecoveries: number; streamRecoveries: number; lastOutputRecoveryRound?: number };
-/** The output ceiling the closing turn, a reported context and a handoff may lower; lib/runBudget.ts owns its mutations. */
-export type OutputBudget = { outputCeiling: number; recoveringOutput: boolean };
+/** The output ceiling the closing turn, a reported context and a handoff may lower; lib/runBudget.ts owns its mutations.
+ * recoveringOutput lowers reasoning (also for a handoff recipient); resumedFromCutoff alone adds the recovery hint as a
+ * system message, because within a run the recover_output tool result already carries it. */
+export type OutputBudget = { outputCeiling: number; recoveringOutput: boolean; resumedFromCutoff?: boolean };
 /** Exact-argument repetition of whole tool batches. */
 export type RepeatGuard = { previousActions: string; repeated: number };
 /** What the user has seen so far, so a retracted candidate can restore it. */
@@ -36,7 +39,8 @@ export function runStats(ledger: RunLedger, started: number, endpointLabel: stri
   const tokens = estimated ? Math.ceil(ledger.generatedChars / 4) : ledger.completionTokens;
   return { ms, promptTokens: ledger.promptTokens, completionTokens: tokens, tokensPerSecond: Number((tokens / (ms / 1000)).toFixed(1)), estimated,
     model: ledger.modelsUsed.size > 1 ? [...ledger.modelsUsed].join(" → ") : ledger.servedModel, endpoint: endpointLabel,
-    rounds: ledger.rounds, toolCalls: ledger.toolCount, contextTokens: ledger.contextTokens, contextLimit: ledger.contextWindow };
+    rounds: ledger.rounds, toolCalls: ledger.toolCount, contextTokens: ledger.contextTokens, contextLimit: ledger.contextWindow,
+    ...(ledger.speed ? { speed: speedStats(ledger.speed) } : {}) };
 }
 
 /** Repeated inspections need measured ranges/content rather than exact argument equality; only repeated actions trip the identical-call guard. */

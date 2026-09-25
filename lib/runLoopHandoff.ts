@@ -9,6 +9,7 @@ import { recordTaskHandoff } from "./taskCoordinator";
 import { isWorker } from "./workerPolicy";
 import { botIdentity, type BotHandoff } from "./botTypes";
 import { adoptHandoffCapacity } from "./runBudget";
+import { logCapacity } from "./runTelemetry";
 import type { HandoffGuard, OutputBudget, RunContext, RunLedger, Speaker } from "./runLoopState";
 
 /**
@@ -54,7 +55,9 @@ export function createHandoffCallback(deps: HandoffDeps, round: HandoffRound): (
     assertGoogleConversationAccess(ctx.conversationId, speaker.bot.id);
     assertGoogleConversationAccess(ctx.conversationId, target.id);
     if (localModelChanging(nextEndpoint.baseUrl)) throw new Error("The teammate's model is still loading.");
+    const discoveryStarted = performance.now();
     const nextCapacity = await modelContext(nextEndpoint, nextModel, contextLimit(nextEndpoint), ctx.signal);
+    const discoveryMs = performance.now() - discoveryStarted;
     ctx.signal?.throwIfAborted();
     assertImageInputSupported(round.messages, { endpoint: nextEndpoint, model: nextModel, ...nextCapacity });
     assertGoogleConversationAccess(ctx.conversationId, target.id);
@@ -62,6 +65,7 @@ export function createHandoffCallback(deps: HandoffDeps, round: HandoffRound): (
     setGoogleActiveBot(target.id);
     speaker.bot = target; speaker.handoffs++; speaker.endpoint = nextEndpoint; speaker.model = nextModel; ledger.servedModel = nextModel;
     adoptHandoffCapacity(cfg, budget, ctx.settings.maxTokens, { endpoint: speaker.endpoint, model: speaker.model, capacity: nextCapacity });
+    logCapacity(ledger.speed, ctx.runId, cfg, { discoveryMs, outputSetting: ctx.settings.maxTokens, outputCeiling: budget.outputCeiling, modelMaxOutput: nextCapacity.maxOutputTokens });
     guard.approved = handoff; guard.pendingReply = true; guard.repair = false;
     ledger.modelsUsed.add(`${speaker.endpoint.label}: ${speaker.model}`); deps.identity();
     ctx.emit({ type: "handoff", messageId: round.storedId, handoff });

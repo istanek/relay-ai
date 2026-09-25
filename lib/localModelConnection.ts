@@ -32,8 +32,9 @@ export function ensureLocalModelConnection(baseUrl: string): Endpoint {
       [envKey(item.id, "MODEL")]: item.model || "",
     });
   }
-  // Do not inherit a removed connection's context override when reusing its ID.
+  // Do not inherit a removed connection's context override or Reasoning choice when reusing its ID.
   values[envKey(id, "CONTEXT_TOKENS")] = "";
+  values[envKey(id, "REASONING")] = "";
   try { saveConfigValues(values); }
   catch { throw new Error(`The model is loaded, but its connection could not be saved. Add an OpenAI-compatible connection for ${baseUrl} in Settings > Connections.`); }
   return endpoint;

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
-import { closeDb, createConversation } from "../lib/db.ts";
+import { closeDb, createConversation, db, finishRun, insertRun } from "../lib/db.ts";
 import { log } from "../lib/log.ts";
 import { diagnosticsReport, recentLogEntries } from "../lib/diagnostics.ts";
 import { GET } from "../app/api/diagnostics/route.ts";
@@ -28,7 +28,8 @@ test("the diagnostics report names paths, counts, connection hosts and recent wa
   assert.equal(response.status, 200);
   const text = await response.text(), report = JSON.parse(text);
   assert.ok(!text.includes(KEY) && !text.includes(KEY.slice(-12)), "the configured key appears nowhere, not even inside a logged field");
-  assert.deepEqual(report.connections, [{ id: "test", label: "Test", type: "openai", host: "127.0.0.1:1", hasKey: true }]);
+  assert.deepEqual(report.connections, [{ id: "test", label: "Test", type: "openai", host: "127.0.0.1:1", hasKey: true, reasoning: "auto", contextCap: null }]);
+  assert.deepEqual(report.speed, { models: [], recent: [] }, "no measured runs yet");
   assert.equal(report.counts.conversations, 1); assert.equal(report.counts.messages, 0); assert.equal(report.counts.bots, 4); assert.deepEqual(report.counts.tasks, { enabled: 0, paused: 0 });
   assert.equal(report.profile.database, ":memory:"); assert.equal(report.profile.workspace, temp.path); assert.equal(report.profile.configPresent, false);
   assert.equal(report.profile.logFile, join(temp.path, "logs", "spark-chat.log"));
@@ -57,4 +58,57 @@ test("diagnosticsReport works without a log directory and with an empty database
   const report = diagnosticsReport();
   assert.equal(report.profile.logFile, null); assert.deepEqual(report.recentLog, []);
   assert.equal(report.counts.conversations, 0); assert.equal(report.connections[0].hasKey, false, "a placeholder key counts as none");
+});
+
+/** A RunStats.speed as lib/runTelemetry.ts stores it; the overrides are what a test varies. */
+const speed = (overrides = {}) => ({ source: "llama.cpp", contextSource: "setting", outputCeiling: 16384, maxTokensMin: 16384, measured: 3, promptTokensMax: 50000,
+  cachedTokens: 40000, cacheHitPct: 80, prefixPct: 90, frontChanges: 0, prefillTokens: 10000, prefillMs: 5000, prefillTps: 2000, decodeTps: 40, decodeSource: "server",
+  reasoningTokens: 100, ttftMs: 800, ttftMaxMs: 1200, firstContentMs: 2000, prepareMs: 30, waitMs: 0, modelMs: 9000, toolsMs: 1000, reviewMs: 0, retries: 0, cutoffs: 0,
+  packedMax: 0, forcedPacking: 0, omittedMax: 0, compactions: 0, ...overrides });
+function seedRun(conversationId, started, { model = "qwen-local", endpoint = "Local", ms = 10000, stats = {}, runSpeed } = {}) {
+  const id = `run-${started}`;
+  insertRun({ id, conversation_id: conversationId, workspace: "/w", endpoint: "test", model, status: "running", started, ended: null, error: "", stats: "" });
+  finishRun(id, "completed", "", { ms, completionTokens: 100, promptTokens: 1000, tokensPerSecond: 10, estimated: false, model, endpoint, rounds: 3, contextLimit: 262144, ...stats, ...(runSpeed ? { speed: runSpeed } : {}) });
+  return id;
+}
+
+test("the speed report groups medians per model, labels workers and scheduled runs, skips older runs and keeps missing values null", async () => {
+  useProvider("http://127.0.0.1:1/v1", { LLM_TEST_KEY: KEY, LLM_TEST_CONTEXT_TOKENS: "131072" });
+  const chat = createConversation("Chat").id, workerChat = createConversation("Worker").id, taskChat = createConversation("Task").id;
+  const first = seedRun(chat, 1000, { runSpeed: speed({ decodeTps: 40, ttftMs: 800, cacheHitPct: 80, modelMs: 9000 }) });
+  seedRun(chat, 2000, { runSpeed: speed({ decodeTps: 50, ttftMs: 1000, cacheHitPct: 60, modelMs: 5000 }) });
+  seedRun(chat, 3000, { model: "qwen-local" }); // recorded before speed telemetry
+  // A cloud model: no cache or prefill figures, a garbage value, and a provider string carrying the key.
+  seedRun(chat, 4000, { model: "glm-cloud", endpoint: "Ollama Cloud", stats: { contextLimit: 65536 },
+    runSpeed: speed({ source: `openai ${KEY}`, contextSource: "server", cacheHitPct: null, cachedTokens: null, prefixPct: null, prefillTps: null, decodeTps: 90, decodeSource: "client", ttftMs: -5, firstContentMs: "soon" }) });
+  const worker = seedRun(workerChat, 5000, { model: "glm-cloud", endpoint: "Ollama Cloud", runSpeed: speed({ source: "openai", cacheHitPct: null, prefixPct: null, prefillTps: null, decodeTps: 70, decodeSource: "client", ttftMs: 3000 }) });
+  db().prepare("INSERT INTO delegated_runs VALUES (?, ?, ?)").run(worker, first, "Fixture worker");
+  const scheduled = seedRun(taskChat, 6000, { runSpeed: speed({ decodeTps: 60, ttftMs: 900, cacheHitPct: 70, modelMs: 7000 }) });
+  db().prepare("INSERT INTO scheduled_tasks (id, name, prompt, workspace, endpoint, model, next_run, created) VALUES ('task-1', 'Nightly', 'Check', '/w', 'test', 'qwen-local', 0, 0)").run();
+  db().prepare("INSERT INTO scheduled_task_runs VALUES ('task-1', ?)").run(scheduled);
+
+  const response = await GET(), text = await response.text(), { speed: report, connections } = JSON.parse(text);
+  assert.ok(!text.includes(KEY), "a key inside stored stats is masked like everywhere else in the report");
+  assert.equal(connections[0].contextCap, 131072, "the connection's own window cap is reported");
+  assert.deepEqual(report.models.map(row => [row.model, row.endpoint, row.runs]), [["qwen-local", "Local", 3], ["glm-cloud", "Ollama Cloud", 2]], "newest model first; the run without speed is not counted");
+  const [local, cloud] = report.models;
+  assert.equal(local.decodeTps, 50); assert.equal(local.ttftMs, 900); assert.equal(local.cacheHitPct, 70); assert.equal(local.modelShare, 70, "medians of the per-run values");
+  assert.equal(local.decodeSource, "server"); assert.equal(local.source, "llama.cpp"); assert.equal(local.contextLimit, 262144); assert.equal(local.contextSource, "setting"); assert.equal(local.outputCeiling, 16384);
+  assert.equal(cloud.cacheHitPct, null); assert.equal(cloud.prefillTps, null); assert.equal(cloud.prefixPct, null, "not reported stays null, never 0");
+  assert.equal(cloud.decodeTps, 80, "even count: the mean of the middle two"); assert.equal(cloud.decodeSource, "client");
+  assert.equal(cloud.ttftMs, 3000, "a negative stored value is ignored"); assert.equal(cloud.firstContentMs, 2000);
+  assert.equal(cloud.contextLimit, 262144, "window facts come from the model's latest run"); assert.equal(cloud.contextSource, "setting");
+  assert.deepEqual(report.recent.map(run => [run.runId, run.kind]), [["run-6000", "scheduled"], ["run-5000", "worker"], ["run-4000", "chat"], ["run-2000", "chat"], ["run-1000", "chat"]]);
+  const glm = report.recent[2];
+  assert.equal(glm.cacheHitPct, null); assert.equal(glm.ttftMs, null); assert.equal(glm.contextLimit, 65536); assert.equal(glm.decodeTps, 90);
+  assert.equal(glm.status, "completed"); assert.equal(glm.rounds, 3); assert.equal(glm.ms, 10000); assert.equal(glm.toolsMs, 1000); assert.equal(typeof glm.ended, "number");
+});
+
+test("the speed report keeps the eight most recent models and the last twelve runs", () => {
+  useProvider("http://127.0.0.1:1/v1");
+  const chat = createConversation("Many models").id;
+  for (let index = 1; index <= 14; index += 1) seedRun(chat, index * 1000, { model: `model-${index}`, runSpeed: speed() });
+  const { models, recent } = diagnosticsReport().speed;
+  assert.deepEqual(models.map(row => row.model), Array.from({ length: 8 }, (_, index) => `model-${14 - index}`));
+  assert.equal(recent.length, 12); assert.equal(recent[0].model, "model-14"); assert.equal(recent.at(-1).model, "model-3");
 });
