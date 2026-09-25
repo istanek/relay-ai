@@ -1,4 +1,4 @@
-import { addMessage, appendRuntimeNote, getAgentState, listMessages, listRuns, nextRequestIndex, runContextBlocks, saveRunContextBlock, updateMessage } from "./db";
+import { addMessage, appendRuntimeNote, getAgentState, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock, updateMessage } from "./db";
 import { estimateTokens, requiredInputReserve, prepareMessages } from "./context";
 import { availableTools } from "./tools";
 import { log } from "./log";
@@ -106,13 +106,15 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const discoveryMs = performance.now() - discoveryStarted;
   Object.assign(cfg, capacity, { contextTokens: capacity.limit, maxTokens: effectiveOutputTokens(settings.maxTokens, capacity.limit, capacity.maxOutputTokens) });
   const budget: OutputBudget = { outputCeiling: cfg.maxTokens, recoveringOutput: false, resumedFromCutoff: false };
-  // room: what the context leaves for the response after the indispensable input; max_tokens is min(ceiling, room).
+  // room: what the context leaves for the response after the indispensable input; max_tokens is min(ceiling, room), at
+  // least 128 tokens, or at least the limit the model reads when that is smaller: a note is what may leave less than 128,
+  // and the limit it states still fits. A room below both fails in prepareMessages, as before.
   let room = cfg.maxTokens;
-  const preparedConfig = (requestIndex: number, pressure = 1) => {
+  const preparedConfig = (requestIndex: number, pressure: number, told?: number) => {
     cfg.maxTokens = budget.outputCeiling;
     const inputReserve = requiredInputReserve(conversationId, requestIndex, budgetedConfig(), root, pressure, speaker.bot);
     room = cfg.contextTokens! - inputReserve;
-    cfg.maxTokens = Math.max(128, Math.min(budget.outputCeiling, room));
+    cfg.maxTokens = Math.max(Math.min(128, told ?? 128), Math.min(budget.outputCeiling, room));
     return budgetedConfig();
   };
   // The run block is set once, before the first request. `statements` records what the block and later notes told the
@@ -125,30 +127,45 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     cfg.runContext = { runId: options.runId, block, anchor };
     if (options.runId) saveRunContextBlock(options.runId, block);
   };
-  // The limit a note states must not exceed max_tokens once the note is in the prompt, so the room is reduced by the
-  // note, sized with the widest limit line. Without other facts, no note is needed while the told limit still fits.
-  const limitFor = (told: number | undefined, facts: string) => {
+  // The limit a note or the block states must not exceed max_tokens once it is in the prompt. It sits in an indispensable
+  // unit, which requiredInputReserve counts divided by the pressure (0.65 after a context rejection), so the room is
+  // reduced by the note's tokens over the pressure, sized with the widest limit line. Without other facts, no note is
+  // needed while the told limit still fits. extra: a shortfall measured after an earlier attempt.
+  const limitFor = (told: number | undefined, facts: string, pressure: number, extra: number) => {
+    if (!facts && !extra && limitToTell(told, budget.outputCeiling, room) === null) return null;
     const noteTokens = estimateTokens([{ role: "user", content: `${NOTE_LABEL}\n${[facts, limitNote(budget.outputCeiling)].filter(Boolean).join("\n\n")}` }]);
-    if (!facts && limitToTell(told, budget.outputCeiling, room) === null) return null;
-    return limitToTell(told, budget.outputCeiling, room - noteTokens);
+    return limitToTell(told, budget.outputCeiling, room - Math.ceil(noteTokens / pressure) - extra);
   };
-  /** The config for one request, after telling the model what changed since its previous request: on the first request
-   * through the run block, later as a note on the run's last rendered row before this round's steering rows.
-   * omitted: the rows this request is expected to compact away; what they told counts as untold. */
-  const noteRound = (requestIndex: number, first: boolean, steering: ReadonlySet<string>, pressure: number, omitted: ReadonlySet<string>): TurnConfig => {
-    if (first) {
-      setBlock(null);
-      preparedConfig(requestIndex, pressure);
-      const limit = limitFor(baseline.limit, "");
-      statements = [{ told: limit === null ? { ...baseline } : { ...baseline, limit } }];
-      if (limit !== null) setBlock(limit);
-      return preparedConfig(requestIndex, pressure);
-    }
-    const config = preparedConfig(requestIndex, pressure);
+  // A request can be prepared again before it is sent: another pass, the closing answer, a retry after a context
+  // rejection. The model never read what the earlier preparation wrote, so it is taken back and every preparation starts
+  // from what sent requests told: one request never adds two limit lines, and a retry charges its note at its pressure.
+  type Draft = { requestIndex: number; statements: Statement[]; notes: { row: string; before: string }[]; sent: boolean };
+  let draft: Draft | undefined;
+  const copied = (items: Statement[]) => items.map(item => ({ ...item, told: { ...item.told } }));
+  const takeBackDraft = () => { for (const note of draft?.notes.splice(0).reverse() ?? []) restoreRuntimeNote(note.row, note.before); };
+  const startDraft = (requestIndex: number) => {
+    if (draft?.requestIndex !== requestIndex) { draft = { requestIndex, statements: copied(statements), notes: [], sent: false }; return; }
+    takeBackDraft(); statements = copied(draft.statements); draft.sent = false;
+  };
+  /** The first request tells the run's facts in its block, and the response limit when the head's does not fit. */
+  const tellInBlock = (requestIndex: number, pressure: number, extra: number) => {
+    setBlock(null);
+    preparedConfig(requestIndex, pressure);
+    const limit = limitFor(baseline.limit, "", pressure, extra);
+    statements = [{ told: limit === null ? { ...baseline } : { ...baseline, limit } }];
+    if (limit !== null) setBlock(limit);
+    return preparedConfig(requestIndex, pressure, limit ?? undefined);
+  };
+  /** A later request tells what changed since the previous one in a note on the run's last rendered row before this
+   * round's steering rows. omitted: the rows it is expected to compact away; what they told counts as untold. */
+  const tellInNote = (requestIndex: number, steering: ReadonlySet<string>, pressure: number, omitted: ReadonlySet<string>, extra: number) => {
     const told = visibleTold(statements, omitted);
+    const config = preparedConfig(requestIndex, pressure, told.limit);
     const now: NoteState = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progress.instruction().trim(), repair: verdict.repairNote,
       handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim() };
-    const facts = runtimeNote(told, now), limit = limitFor(told.limit, facts.text);
+    let facts = runtimeNote(told, now), limit = limitFor(told.limit, facts.text, pressure, extra);
+    // A note whose facts would leave the response less than 128 tokens tells only the limit; the facts wait for a later round.
+    if (facts.text && typeof limit === "number" && limit < 128) { facts = { ...facts, text: "", facts: {} }; limit = limitFor(told.limit, "", pressure, extra); }
     const note = [facts.text, limit === null ? "" : limitNote(limit)].filter(Boolean).join("\n\n");
     const quiet = () => {
       if (!Object.keys(facts.silent).length) return;
@@ -156,12 +173,24 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       if (last && !last.row) Object.assign(last.told, facts.silent); else statements.push({ told: facts.silent });
     };
     if (!note) { quiet(); return config; }
-    const target = noteTarget(listMessages(conversationId), options.runId, rowsAtStart.length, steering, omitted);
+    const rows = listMessages(conversationId), target = noteTarget(rows, options.runId, rowsAtStart.length, steering, omitted);
     if (!target) return config; // Nothing to attach it to yet; nothing is recorded, so a later round tells it.
+    draft?.notes.push({ row: target, before: rows.find(row => row.id === target)?.runtime_note ?? "" });
     appendRuntimeNote(target, note);
     statements.push({ row: target, told: limit === null ? facts.facts : { ...facts.facts, limit } });
     quiet();
-    return preparedConfig(requestIndex, pressure);
+    return preparedConfig(requestIndex, pressure, visibleTold(statements, omitted).limit);
+  };
+  /** The config for one request, after telling the model what changed since its previous request. The note's cost is
+   * estimated before it is written; should the measured room fall short of the stated limit, a smaller one is told. */
+  const noteRound = (requestIndex: number, first: boolean, steering: ReadonlySet<string>, pressure: number, omitted: ReadonlySet<string>): TurnConfig => {
+    for (let attempt = 1, extra = 0; ; attempt += 1) {
+      startDraft(requestIndex);
+      const config = first ? tellInBlock(requestIndex, pressure, extra) : tellInNote(requestIndex, steering, pressure, omitted, extra);
+      const shortfall = (visibleTold(statements, omitted).limit ?? budget.outputCeiling) - Math.min(budget.outputCeiling, room);
+      if (shortfall <= 0 || attempt === 3) return config;
+      extra += shortfall;
+    }
   };
   // The rows the previous request compacted away: the first guess for this one.
   let lastOmitted: ReadonlySet<string> = new Set();
@@ -173,7 +202,11 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     for (let pass = 1; ; pass += 1) {
       const prepared = await prepareMessages(conversationId, requestIndex, noteRound(requestIndex, first, steering, pressure, assumed), root, options.signal, emit, pressure, speaker.bot);
       const omitted = lastOmitted = new Set(prepared.omittedIds);
-      if (first || pass === 3 || sameTold(visibleTold(statements, assumed), visibleTold(statements, omitted))) return prepared;
+      if (first || pass === 3 || sameTold(visibleTold(statements, assumed), visibleTold(statements, omitted))) {
+        const stated = visibleTold(statements, omitted).limit ?? budget.outputCeiling;
+        if (stated > cfg.maxTokens) log("warn", "run.guard", { runId: options.runId, guard: "stated-limit", stated, maxTokens: cfg.maxTokens });
+        return prepared;
+      }
       assumed = omitted;
     }
   };
@@ -275,7 +308,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         onThinking: (text: string) => { reasoning += text; ledger.generatedChars += text.length; checkpoint(); emit({ type: "thinking", delta: text }); },
         telemetry: newTurnTelemetry(),
       };
-      const requestTurn = () => final ? withTaskUsagePhase("closing_summary", () => streamTurn(prepared.messages, cfg, callbacks)) : streamTurn(prepared.messages, cfg, callbacks);
+      const requestTurn = () => {
+        if (draft) draft.sent = true;
+        return final ? withTaskUsagePhase("closing_summary", () => streamTurn(prepared.messages, cfg, callbacks)) : streamTurn(prepared.messages, cfg, callbacks);
+      };
       let turn: TurnResult, cutOffTool = false, cutOff: { name: string; argumentChars: number }[] = [];
       // One run.round line per request, from the request's own telemetry record.
       const record = (facts: { kind?: RoundKind; outcome?: RoundOutcome; turn?: TurnResult }) => recordRound(ledger.speed, { runId: options.runId, round, cfg, prepared, prepareMs,
@@ -393,6 +429,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     }
     return { status: verdict.status, reason: verdict.finalReason, stats: stats() };
   } finally {
+    // A request that failed or was stopped while it was prepared was never sent; its notes would only be read later.
+    if (draft && !draft.sent) try { takeBackDraft(); } catch { /* The run's own error matters more; an unsent note only costs a later prefix. */ }
     endStep(options.runId);
     if (options.runId) endCodeProgress(options.runId, emit);
     emit({ type: "stats", stats: stats() });

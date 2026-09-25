@@ -83,9 +83,13 @@ export const FOLLOWUP_STEPS = [
  *  `llama` serves /props with a chat_template, so the app treats the server as
  *  llama.cpp (system messages merged into the first one); otherwise metadata is
  *  404 like a hosted API. A request without tools is the closing turn;
- *  non-streamed requests (titles, learning, summaries) get a fixed short answer. */
-export async function scriptedProvider({ runs, llama = true, ctx = 262144, afterReply } = {}) {
+ *  non-streamed requests (titles, learning, summaries) get a fixed short answer.
+ *  `reject`: the streamed requests (1-based, both runs) answered with a context
+ *  rejection, like a server that counts more tokens than the app's estimate; the
+ *  app retries them with less input, and the retry plays the step. */
+export async function scriptedProvider({ runs, llama = true, ctx = 262144, afterReply, reject = [] } = {}) {
   const state = { run: 0, step: 0 }, captured = [];
+  let streamed = 0;
   const json = (response, value, status = 200) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(value)); };
   const provider = await fakeProvider(async (body, response, _count, request) => {
     const url = request.url ?? "";
@@ -96,6 +100,10 @@ export async function scriptedProvider({ runs, llama = true, ctx = 262144, after
       response.writeHead(404); response.end(); return;
     }
     if (!body.stream) return json(response, { choices: [{ message: { content: "Prefix replay" }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 3 } });
+    if (reject.includes(++streamed)) {
+      captured.push({ run: state.run + 1, round: state.step + 1, step: "rejected (context)", clock: new Date().toTimeString().slice(0, 5), body });
+      return json(response, { error: { message: "This model's maximum context length is exceeded by the request" } }, 400);
+    }
     const plan = runs[state.run], item = plan[Math.min(state.step, plan.length - 1)];
     captured.push({ run: state.run + 1, round: state.step + 1, step: body.tools?.length ? item.label : "closing (no tools)", clock: new Date().toTimeString().slice(0, 5), body });
     state.step++;

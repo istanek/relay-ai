@@ -49,13 +49,13 @@ async function send(conversationId, content) {
   for await (const _ of sseData(response.body)) { /* wait for the durable run */ }
 }
 
-async function scriptedConversation({ llama, env = {}, runs, between, ctx = 262144, steer = true }) {
+async function scriptedConversation({ llama, env = {}, runs, between, ctx = 262144, steer = true, reject }) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   const workspace = join(temp.path, "workspace");
   mkdirSync(workspace, { recursive: true }); writeFileSync(join(workspace, "notes.txt"), NOTES);
   let conversationId = "";
   clock.reset();
-  const provider = await scriptedProvider({ llama, ctx, afterReply: () => clock.advance(61000),
+  const provider = await scriptedProvider({ llama, ctx, reject, afterReply: () => clock.advance(61000),
     runs: runs ?? [firstRunSteps({ steer: steer ? () => queueMessage(conversationId, activeRun(conversationId).id, STEER_MESSAGE) : undefined }), FOLLOWUP_STEPS] });
   cleanups.push(() => provider.close());
   useProvider(provider.url, { LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200",
@@ -176,6 +176,25 @@ for (const [llama, steer] of [[true, true], [false, true], [true, false]]) test(
     assert.notEqual(messages[index + 1]?.role, "tool");
   });
 });
+
+// A server that counts more tokens than the estimate rejects a request, and the app prepares it again at pressure 0.65,
+// which counts the indispensable input (a note in it too) at 1/0.65. The retry still states a limit no larger than its
+// max_tokens, replaces the rejected request's note instead of adding a second limit line, and a retried final answer fits.
+// Streamed requests in the first case: 1 is the first (its limit is in the run block), 10 the second run_command after
+// one retry (a note), 14 the final answer after two. In the second, the final answer's retry has less than 128 tokens
+// once its note is in: it gets what is left, and the note states that.
+for (const [reject, retried, small] of [[[1, 10, 14], ["list_files", "run_command", "final answer 4 KB"], false], [[12], ["final answer 4 KB"], true]])
+  for (const llama of [true, false]) test(`16k ${llama ? "llama.cpp" : "cloud"}, context rejections at ${reject.join(", ")}: every retry states a limit no larger than max_tokens, and the run completes`, async () => {
+    const { captured, statuses } = await scriptedConversation({ llama, ctx: 16384, reject });
+    assert.deepEqual(statuses, ["completed", "completed"]);
+    assertStatedLimits(captured);
+    const rejected = captured.flatMap((entry, index) => entry.step === "rejected (context)" ? [[entry, captured[index + 1]]] : []);
+    assert.deepEqual(rejected.map(([, retry]) => retry.step), retried);
+    for (const [entry, retry] of rejected) assert.ok(retry.body.max_tokens < entry.body.max_tokens, "the retry leaves the response less room");
+    if (small) assert.ok(rejected.at(-1)[1].body.max_tokens < 128, `the retry leaves ${rejected.at(-1)[1].body.max_tokens} tokens`);
+    for (const entry of captured) for (const message of entry.body.messages.filter(isNote))
+      assert.ok((text(message.content).match(/Response limit/g) ?? []).length <= 1, `request ${entry.run}.${entry.round} (${entry.step}): one limit line per note`);
+  });
 
 test("a note never goes before a steering message that was already sent; it follows that message", async () => {
   // Request 1 lists files and a steering message is queued; request 2 carries it and is stopped by Send now before any
@@ -323,7 +342,7 @@ test("a delegated worker's block states the task it shares with its parent; the 
   assert.equal(listMessages(result.conversationId).filter(row => row.role === "user").length, 1, "the block is never stored as a message");
 });
 
-test("the stated response limit is the ceiling or the room rounded down to 1 KiB, never above max_tokens; more room needs a step", () => {
+test("the stated response limit is the ceiling or the room rounded down to 1 KiB, never above max_tokens; more room needs a step or a 1 KiB level", () => {
   assert.equal(statedOutputTokens(16384, 16384), 16384);
   assert.equal(statedOutputTokens(13000, 13000), 13000, "a request that gets the whole ceiling states it exactly");
   assert.equal(statedOutputTokens(16384, 13000), 12288);
@@ -345,4 +364,11 @@ test("the stated response limit is the ceiling or the room rounded down to 1 KiB
   assert.equal(limitToTell(3072, 2048, 5000), undefined, "a closing answer's smaller ceiling replaces a larger told limit");
   assert.equal(limitToTell(Infinity, 16384, 20000), undefined, "an unknown earlier limit is replaced by the current one");
   assert.equal(limitToTell(Infinity, 4096, 2000), 1024);
+  // Below 1 KiB a told limit is not rounded: it rises at the first 1 KiB level, or when the room doubles.
+  assert.equal(limitToTell(322, 4096, 1800), 1024, "a small limit does not stay while the room is back above 1 KiB");
+  assert.equal(limitToTell(174, 4096, 1700), 1024);
+  assert.equal(limitToTell(946, 4096, 1900), 1024);
+  assert.equal(limitToTell(322, 4096, 500), null);
+  assert.equal(limitToTell(322, 4096, 700), 700);
+  assert.equal(limitToTell(300, 512, 600), undefined, "a ceiling below 1 KiB: the full budget again");
 });

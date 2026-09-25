@@ -671,6 +671,12 @@ export function appendRuntimeNote(messageId: string, note: string) {
     .run(note, note, messageId);
 }
 
+/** Takes back notes of a request that is prepared again before it is sent (the model never read them): `note` is the
+ * row's note before that request. */
+export function restoreRuntimeNote(messageId: string, note: string) {
+  db().prepare("UPDATE messages SET runtime_note = ? WHERE id = ?").run(note, messageId);
+}
+
 export function finishRun(id: string, status: RunStatus, error = "", stats?: RunStats) {
   const handle = db();
   taskTransaction(handle, () => {
