@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, finishRun, getRun, setSetting } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, db, finishRun, getRun, setSetting } from "../lib/db.ts";
+import { diagnosticsReport } from "../lib/diagnostics.ts";
 import { beginRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { asWorker } from "../lib/workerPolicy.ts";
@@ -182,9 +183,13 @@ test("an approved handoff to another model logs its capacity and starts a new pr
 
 test("a delegated worker's run is logged as a worker", async () => {
   const fixture = await setup((_body, response) => stream(response, { content: "Worker findings." }));
-  const entry = start(fixture.root);
+  const parent = start(fixture.root), entry = start(fixture.root);
+  db().prepare("INSERT INTO delegated_runs VALUES (?, ?, ?)").run(entry.run.id, parent.run.id, "Fixture worker");
   await asWorker(() => executeRun(entry, () => {}, { maxRounds: 8 }));
   assert.equal(getRun(entry.run.id).status, "completed");
+  const [recent] = diagnosticsReport().speed.recent;
+  assert.equal(recent.runId, entry.run.id); assert.equal(recent.kind, "worker", "Diagnostics labels the run by its worker link.");
+  assert.equal(recent.model, "qwen", "the model the server says it ran"); assert.equal(typeof recent.decodeTps, "number"); assert.equal(recent.cacheHitPct, 0);
   assert.equal(fixture.events("run.started", entry.run.id)[0].worker, true);
   assert.equal(fixture.events("run.capacity", entry.run.id)[0].worker, true);
   assert.equal(fixture.events("run.round", entry.run.id).length, fixture.bodies.length);

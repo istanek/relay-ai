@@ -2,11 +2,12 @@ import { existsSync, openSync, readSync, closeSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { db, dbPath } from "./db";
 import { logDirectory, scrub } from "./log";
-import { readConfig } from "./provider";
+import { envKey, readConfig } from "./provider";
 import { harnessSettings } from "./harnessSettings";
 import { workspaceRoot } from "./workspace";
 import { schedulerRunning } from "./scheduledTasks";
 import { bots } from "./bots";
+import type { RunSpeed, RunStats } from "./types";
 
 /**
  * What a support conversation needs first: where this app keeps its data,
@@ -19,10 +20,27 @@ export type DiagnosticsReport = {
   app: { version: string; buildDir: string; development: boolean; node: string; platform: string; arch: string; pid: number; uptimeSeconds: number };
   profile: { database: string; databaseBytes: number; pages: number; journalMode: string; configFile: string; configPresent: boolean; logDirectory: string | null; logFile: string | null; workspace: string };
   counts: { conversations: number; messages: number; runs: Record<string, number>; bots: number; tasks: { enabled: number; paused: number }; judgments: number; memories: number };
-  connections: { id: string; label: string; type: string; host: string; hasKey: boolean; reasoning: string }[];
+  /** contextCap: the connection's own window limit; null when it follows the Agent setting. */
+  connections: { id: string; label: string; type: string; host: string; hasKey: boolean; reasoning: string; contextCap: number | null }[];
   settings: { approvalMode: string; typeSafeEnabled: boolean; typeSafeModel: string; contextTokens: number; maxOutputTokens: number; maxRunSeconds: number; defaultModel: string };
   scheduler: { running: boolean };
+  speed: { models: SpeedModel[]; recent: SpeedRun[] };
   recentLog: { ts: string; level: string; event: string; detail: string }[];
+};
+/** Medians over a model's recent runs; the window facts are its latest run's. null = not reported. */
+export type SpeedModel = {
+  model: string; endpoint: string; source: string; runs: number;
+  contextLimit: number | null; contextSource: RunSpeed["contextSource"] | null; outputCeiling: number | null;
+  ttftMs: number | null; firstContentMs: number | null; decodeTps: number | null; decodeSource: RunSpeed["decodeSource"]; prefillTps: number | null;
+  cacheHitPct: number | null; prefixPct: number | null;
+  /** Percent of a run's wall time spent waiting on and streaming from the model. */
+  modelShare: number | null;
+};
+export type SpeedRun = {
+  runId: string; ended: number | null; kind: "chat" | "worker" | "scheduled"; status: string; model: string; endpoint: string;
+  rounds: number | null; ms: number | null; ttftMs: number | null; decodeTps: number | null; prefillTps: number | null; cacheHitPct: number | null;
+  promptTokensMax: number | null; contextLimit: number | null; modelMs: number | null; toolsMs: number | null; prepareMs: number | null; reviewMs: number | null;
+  packed: number | null; omitted: number | null; retries: number | null; cutoffs: number | null;
 };
 
 const LOG_TAIL_BYTES = 262_144, LOG_ENTRIES = 40;
@@ -51,6 +69,72 @@ export function recentLogEntries(file: string | null, limit = LOG_ENTRIES): Diag
 }
 
 const host = (url: string) => { try { return new URL(url).host; } catch { return "(invalid URL)"; } };
+
+const SPEED_SCAN = 100, SPEED_MODELS = 8, SPEED_RECENT = 12;
+const CONTEXT_SOURCES: readonly unknown[] = ["setting", "connection", "server", "reported"] satisfies RunSpeed["contextSource"][];
+type SpeedRow = { id: string; status: string; ended: number | null; stats: string; kind: SpeedRun["kind"] };
+type MeasuredRun = { row: SpeedRow; stats: Partial<RunStats>; speed: Partial<RunSpeed> };
+// Stored stats are trusted only as far as their shape: anything but a finite number >= 0 reads as "not reported".
+const measured = (value: unknown): number | null => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+const short = (value: unknown) => typeof value === "string" ? value.slice(0, 120) : "";
+function median(values: (number | null)[], digits = 0): number | null {
+  const known = values.filter((value): value is number => value !== null).sort((a, b) => a - b);
+  if (!known.length) return null;
+  const middle = known.length >> 1, value = known.length % 2 ? known[middle] : (known[middle - 1] + known[middle]) / 2;
+  return Number(value.toFixed(digits));
+}
+
+/**
+ * Where recent runs spent their time, from RunStats.speed (lib/runTelemetry.ts).
+ * Runs recorded before speed telemetry are skipped. The kind comes from the
+ * worker and schedule link tables, so a worker's run never counts as chat.
+ */
+export function speedReport(): DiagnosticsReport["speed"] {
+  let rows: SpeedRow[];
+  try {
+    rows = db().prepare(`SELECT r.id, r.status, r.ended, r.stats,
+      CASE WHEN d.run_id IS NOT NULL THEN 'worker' WHEN s.run_id IS NOT NULL THEN 'scheduled' ELSE 'chat' END AS kind
+      FROM runs r LEFT JOIN delegated_runs d ON d.run_id=r.id LEFT JOIN scheduled_task_runs s ON s.run_id=r.id
+      WHERE r.stats != '' ORDER BY r.started DESC, r.rowid DESC LIMIT ?`).all(SPEED_SCAN) as SpeedRow[];
+  } catch { return { models: [], recent: [] }; }
+  const runs: MeasuredRun[] = [];
+  for (const row of rows) {
+    try {
+      const stats = JSON.parse(row.stats) as Partial<RunStats> | null;
+      if (stats?.speed && typeof stats.speed === "object") runs.push({ row, stats, speed: stats.speed });
+    } catch { /* A damaged stats cell is not a speed finding. */ }
+  }
+  // Newest first, so the eight models kept are the ones used most recently.
+  const groups = new Map<string, MeasuredRun[]>();
+  for (const run of runs) {
+    const key = JSON.stringify([short(run.stats.model), short(run.stats.endpoint)]), group = groups.get(key);
+    if (group) group.push(run);
+    else if (groups.size < SPEED_MODELS) groups.set(key, [run]);
+  }
+  const models = [...groups.values()].map((group): SpeedModel => {
+    const [latest] = group, typical = (read: (speed: Partial<RunSpeed>) => unknown, digits = 0) => median(group.map(run => measured(read(run.speed))), digits);
+    return {
+      model: short(latest.stats.model), endpoint: short(latest.stats.endpoint), source: short(latest.speed.source), runs: group.length,
+      contextLimit: measured(latest.stats.contextLimit), contextSource: CONTEXT_SOURCES.includes(latest.speed.contextSource) ? latest.speed.contextSource! : null,
+      outputCeiling: measured(latest.speed.outputCeiling) || null,
+      ttftMs: typical(speed => speed.ttftMs), firstContentMs: typical(speed => speed.firstContentMs),
+      decodeTps: typical(speed => speed.decodeTps, 1), decodeSource: group.map(run => run.speed.decodeSource).find(source => source === "server" || source === "client") ?? null,
+      prefillTps: typical(speed => speed.prefillTps, 1), cacheHitPct: typical(speed => speed.cacheHitPct), prefixPct: typical(speed => speed.prefixPct),
+      modelShare: median(group.map(run => {
+        const model = measured(run.speed.modelMs), total = measured(run.stats.ms);
+        return model !== null && total ? Math.min(100, 100 * model / total) : null;
+      })),
+    };
+  });
+  const recent = runs.slice(0, SPEED_RECENT).map(({ row, stats, speed }): SpeedRun => ({
+    runId: row.id, ended: measured(row.ended), kind: row.kind, status: row.status, model: short(stats.model), endpoint: short(stats.endpoint),
+    rounds: measured(stats.rounds), ms: measured(stats.ms), ttftMs: measured(speed.ttftMs), decodeTps: measured(speed.decodeTps), prefillTps: measured(speed.prefillTps),
+    cacheHitPct: measured(speed.cacheHitPct), promptTokensMax: measured(speed.promptTokensMax), contextLimit: measured(stats.contextLimit),
+    modelMs: measured(speed.modelMs), toolsMs: measured(speed.toolsMs), prepareMs: measured(speed.prepareMs), reviewMs: measured(speed.reviewMs),
+    packed: measured(speed.packedMax), omitted: measured(speed.omittedMax), retries: measured(speed.retries), cutoffs: measured(speed.cutoffs),
+  }));
+  return { models, recent };
+}
 
 /** Known credential values (environment and connection keys) are removed wherever they appear, on top of the pattern-based scrub. */
 function maskKnownSecrets<T>(report: T, config: ReturnType<typeof readConfig>): T {
@@ -82,9 +166,11 @@ export function diagnosticsReport(): DiagnosticsReport {
       judgments: count("SELECT count(*) AS n FROM judgments"), memories: count("SELECT count(*) AS n FROM agent_memories"),
     },
     // Keys never leave the process: only whether one is configured.
-    connections: config.endpoints.map(endpoint => ({ id: endpoint.id, label: endpoint.label, type: endpoint.type, host: host(endpoint.baseUrl), hasKey: Boolean(endpoint.apiKey) && endpoint.apiKey !== "not-needed", reasoning: endpoint.reasoning ?? "auto" })),
+    connections: config.endpoints.map(endpoint => ({ id: endpoint.id, label: endpoint.label, type: endpoint.type, host: host(endpoint.baseUrl), hasKey: Boolean(endpoint.apiKey) && endpoint.apiKey !== "not-needed", reasoning: endpoint.reasoning ?? "auto",
+      contextCap: Number(process.env[envKey(endpoint.id, "CONTEXT_TOKENS")]) || null })),
     settings: { approvalMode: settings.approvalMode, typeSafeEnabled: settings.typeSafeEnabled, typeSafeModel: settings.typeSafeModel, contextTokens: settings.contextTokens, maxOutputTokens: settings.maxOutputTokens, maxRunSeconds: settings.maxRunSeconds, defaultModel: config.defaultModel || "" },
     scheduler: { running: schedulerRunning() },
+    speed: speedReport(),
     recentLog: recentLogEntries(logFile),
   }), config);
 }

@@ -4,6 +4,40 @@ import type { DiagnosticsReport } from "@/lib/diagnostics";
 
 const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 const duration = (seconds: number) => seconds < 90 ? `${seconds} s` : seconds < 5400 ? `${Math.round(seconds / 60)} min` : `${(seconds / 3600).toFixed(1)} h`;
+const elapsed = (ms: number) => ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
+const rate = (perSecond: number) => `${perSecond.toLocaleString("en-US")} tok/s`;
+const percent = (value: number) => `${value}%`;
+const WINDOW_SOURCE: Record<string, string> = { setting: "Agent setting", connection: "connection cap", server: "server", reported: "reported by server" };
+/** null means the provider never sent the figure: a dash, never a zero. */
+const figure = (value: number | null, format: (value: number) => string) => value === null ? <span className="sp-diagnostics-missing" title="Not reported by this provider">—</span> : format(value);
+const decodeTitle = (source: string | null) => source === "server" ? "Measured by the server" : source === "client" ? "Measured in the app from the first streamed token" : undefined;
+
+/** Medians per model, then the latest runs; the numbers come from each run's stored speed stats. */
+function SpeedSection({ speed }: { speed: DiagnosticsReport["speed"] }) {
+  if (!speed.models.length) return <p className="sp-modal-note">No measured runs yet. Speed is recorded for every run from this version on.</p>;
+  return <>
+    <table className="sp-diagnostics-speed" aria-label="Speed by model"><thead><tr><th>Model</th><th>Runs</th><th>Window</th><th>First token</th><th>Answer starts</th><th>Generation</th><th>Prefill</th><th>Cache reuse</th><th>Model share of time</th></tr></thead><tbody>
+      {speed.models.map(row => <tr key={`${row.model} ${row.endpoint}`}>
+        <td>{row.model}<small> · {row.endpoint}{row.source ? ` · ${row.source}` : ""}</small></td><td>{row.runs}</td>
+        <td>{figure(row.contextLimit, limit => `${limit.toLocaleString("en-US")}${row.contextSource ? ` · ${WINDOW_SOURCE[row.contextSource] ?? row.contextSource}` : ""}`)}</td>
+        <td>{figure(row.ttftMs, elapsed)}</td><td>{figure(row.firstContentMs, elapsed)}</td>
+        <td title={decodeTitle(row.decodeSource)}>{figure(row.decodeTps, rate)}</td><td>{figure(row.prefillTps, rate)}</td>
+        <td>{figure(row.cacheHitPct, percent)}</td><td>{figure(row.modelShare, percent)}</td>
+      </tr>)}
+    </tbody></table>
+    <p className="sp-modal-note">Medians over each model&apos;s recent runs, measured per model request. First token includes thinking; Answer starts is the first text or tool call. Generation is measured by the server where it reports it (llama.cpp, Ollama), otherwise in the app. Prefill needs server timings. Cache reuse is the share of prompt tokens the server reused; cloud connections may not report it.</p>
+    <details className="sp-diagnostics-recent"><summary>Recent runs</summary>
+      <table aria-label="Recent runs"><thead><tr><th>Ended</th><th>Kind</th><th>Status</th><th>Model</th><th>Rounds</th><th>Total</th><th>First token</th><th>Generation</th><th>Cache reuse</th><th>Tools</th><th>Jev</th></tr></thead><tbody>
+        {speed.recent.map(run => <tr key={run.runId}>
+          <td title={run.runId}>{run.ended === null ? "—" : new Date(run.ended).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</td>
+          <td>{run.kind}</td><td>{run.status}</td><td>{run.model}</td><td>{figure(run.rounds, String)}</td><td>{figure(run.ms, elapsed)}</td>
+          <td>{figure(run.ttftMs, elapsed)}</td><td>{figure(run.decodeTps, rate)}</td><td>{figure(run.cacheHitPct, percent)}</td>
+          <td>{figure(run.toolsMs, elapsed)}</td><td>{figure(run.reviewMs, elapsed)}</td>
+        </tr>)}
+      </tbody></table>
+    </details>
+  </>;
+}
 
 /** Where this app keeps its data, what it is connected to and what the log complained about, in one copyable report. Read-only; never shows a key. */
 export default function DiagnosticsSettings() {
@@ -40,8 +74,8 @@ export default function DiagnosticsSettings() {
         <dt>Workspace</dt><dd>{report.profile.workspace}</dd>
       </dl>
       <h3>Connections</h3>
-      {report.connections.length ? <table><thead><tr><th>Id</th><th>Label</th><th>Type</th><th>Host</th><th>Key</th><th>Reasoning</th></tr></thead><tbody>
-        {report.connections.map(connection => <tr key={connection.id}><td>{connection.id}</td><td>{connection.label}</td><td>{connection.type}</td><td>{connection.host}</td><td>{connection.hasKey ? "configured" : "none"}</td><td>{connection.reasoning}</td></tr>)}
+      {report.connections.length ? <table><thead><tr><th>Id</th><th>Label</th><th>Type</th><th>Host</th><th>Key</th><th>Reasoning</th><th>Context cap</th></tr></thead><tbody>
+        {report.connections.map(connection => <tr key={connection.id}><td>{connection.id}</td><td>{connection.label}</td><td>{connection.type}</td><td>{connection.host}</td><td>{connection.hasKey ? "configured" : "none"}</td><td>{connection.reasoning}</td><td>{connection.contextCap ? connection.contextCap.toLocaleString("en-US") : "Agent setting"}</td></tr>)}
       </tbody></table> : <p className="sp-modal-note">No connections are configured.</p>}
       <h3>Contents</h3>
       <dl>
@@ -54,6 +88,8 @@ export default function DiagnosticsSettings() {
       </dl>
       <h3>Settings</h3>
       <dl><dt>Approval mode</dt><dd>{report.settings.approvalMode}</dd><dt>Jev</dt><dd>{report.settings.typeSafeEnabled ? `on · ${report.settings.typeSafeModel}` : "off"}</dd><dt>Context</dt><dd>{report.settings.contextTokens.toLocaleString("en-US")} tokens · {report.settings.maxOutputTokens.toLocaleString("en-US")} output · {report.settings.maxRunSeconds} s per run</dd><dt>Default model</dt><dd>{report.settings.defaultModel || "picker choice"}</dd></dl>
+      <h3>Speed</h3>
+      <SpeedSection speed={report.speed} />
       <h3>Recent warnings and errors</h3>
       {report.recentLog.length ? <ol className="sp-diagnostics-log">{report.recentLog.map((entry, index) => <li key={index}><span className={`sp-diagnostics-level is-${entry.level}`}>{entry.level}</span> <time dateTime={entry.ts}>{entry.ts.replace("T", " ").slice(0, 19)}</time> <strong>{entry.event}</strong> <code>{entry.detail}</code></li>)}</ol> : <p className="sp-modal-note">Nothing in the tail of the current log.</p>}
     </>}
