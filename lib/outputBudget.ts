@@ -21,11 +21,21 @@ export function statedOutputTokens(ceiling: number, requestLimit: number): numbe
 /** A conservative planning target, not a tokenizer or a restriction on file size. */
 export const argumentCharGuide = (tokens: number) => Math.max(80, Math.min(6000, Math.floor(tokens * 0.75 / 100) * 100));
 
-/** The prompt head states the run's ceiling; a request limit below 75% of it is told in a note instead (lib/runContext.ts),
- * less the note's own tokens and rounded down to 1 KiB, so it never overstates max_tokens. undefined: the ceiling applies. */
-export function notedOutputLimit(ceiling: number, requestLimit: number, noteTokens: number): number | undefined {
-  if (requestLimit >= ceiling * 0.75) return undefined;
-  return statedOutputTokens(ceiling, Math.max(1, requestLimit - noteTokens));
+/** More room than the model was told is worth a note only from this gain on; less room is always told. */
+const limitRaiseStep = (ceiling: number) => Math.max(1024, Math.floor(ceiling / 8));
+
+/**
+ * The response limit a round must state, when the prompt head states the run's ceiling and notes state smaller limits
+ * (lib/runContext.ts). told: the limit the model reads last (undefined: the head's ceiling; Infinity: unknown, so it is
+ * stated). room: what the context leaves for this request's response once the note is in the prompt; max_tokens is
+ * min(ceiling, room). Returns null when the told limit still fits and more room is not worth a note, undefined for "the
+ * full budget again", otherwise room rounded down to 1 KiB. The model is never told more than max_tokens.
+ */
+export function limitToTell(told: number | undefined, ceiling: number, room: number): number | undefined | null {
+  const next = room >= ceiling ? undefined : statedOutputTokens(ceiling, Math.max(1, room));
+  const current = told ?? ceiling;
+  if (current <= Math.min(ceiling, room) && (next ?? ceiling) < current + limitRaiseStep(ceiling)) return null;
+  return next === told ? null : next;
 }
 
 export function outputBudgetInstruction(tokens: number): string {

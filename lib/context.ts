@@ -92,6 +92,7 @@ function messageUnits(conversationId: string, requestIndex: number, force: boole
   const blocks = runContextBlocks(conversationId);
   if (current?.runId && current.block && !blocks.has(current.runId)) blocks.set(current.runId, current.block);
   const envelope = (text: string): Message => ({ role: "user", content: `${RUN_CONTEXT_LABEL}\n${text}` });
+  const note = (text: string): Message => ({ role: "user", content: `${NOTE_LABEL}\n${text}` });
   let pending = current && !current.runId && current.block ? current.block : undefined;
   if (pending !== undefined && !rows.some(row => row.id === current?.anchor)) {
     units.push({ ids: [], user: false, packed: 0, messages: [envelope(pending)], block: "current" });
@@ -108,12 +109,13 @@ function messageUnits(conversationId: string, requestIndex: number, force: boole
       const files = attachments.filter(item => item.message_id === row.id);
       const text = [row.content, ...files.filter(file => file.kind === "document").map(file => `\n--- attached: ${file.name} ---\n${file.text}`)].join("\n");
       const images = files.filter(file => file.kind === "image" && file.data);
+      // A note on a user row (an earlier steering message that the round's note follows) comes after it, in its unit.
       units.push({ ids: [row.id], user: true, packed: 0, ...(blockKind ? { block: blockKind } : {}), messages: [...block.map(item => envelope(item.text)), { role: "user", content: images.length ? [
         { type: "text", text }, ...images.flatMap(file => [
           { type: "text" as const, text: `Image attachment: ${file.name} (attachment_id: ${file.id})` },
           { type: "image_url" as const, image_url: { url: file.data } },
         ]),
-      ] : text }] });
+      ] : text }, ...(row.runtime_note ? [note(row.runtime_note)] : [])] });
     } else {
       const recordedCalls: ToolCall[] = row.tool_calls ? JSON.parse(row.tool_calls) : [];
       const calls = force ? recordedCalls.map(call => {
@@ -145,7 +147,7 @@ function messageUnits(conversationId: string, requestIndex: number, force: boole
         ]);
       });
       if (imageParts.length) unit.messages.push({ role: "user", content: imageParts });
-      if (row.runtime_note) unit.messages.push({ role: "user", content: `${NOTE_LABEL}\n${row.runtime_note}` });
+      if (row.runtime_note) unit.messages.push(note(row.runtime_note));
       units.push(unit);
     }
   }
@@ -227,8 +229,8 @@ export async function prepareMessages(conversationId: string, requestIndex: numb
     omitted.push(...selected.splice(index, 1));
   }
   let memory = "", memorySource: PrepareShape["memory"] = "none";
+  const omittedIds = omitted.flatMap(unit => unit.ids);
   if (omitted.length) {
-    const omittedIds = omitted.flatMap(unit => unit.ids);
     const known = new Set(state.omittedIds);
     const newUnits = omitted.filter(unit => unit.ids.some(id => !known.has(id)));
     memory = state.memory; memorySource = "reused";
@@ -275,5 +277,6 @@ export async function prepareMessages(conversationId: string, requestIndex: numb
   emit?.({ type: "context", estimatedTokens, limit, omittedMessages });
   const shape: PrepareShape = { units: units.length, omittedUnits: omitted.length, omittedMessages,
     packed: selected.reduce((n, unit) => n + unit.packed, 0), forced, memory: memorySource };
-  return { messages, estimatedTokens, limit, shape };
+  // omittedIds: the rows this request compacted away; a note on one of them is not read, so lib/llm.ts tells it again.
+  return { messages, estimatedTokens, limit, shape, omittedIds };
 }

@@ -62,11 +62,11 @@ for (const imageCount of [1, 2, 4]) test(`${imageCount} image attachment(s) rese
     assert.ok(inputTokens(body) + body.max_tokens + 1024 <= 36864, "Actual input, output and safety margin fit");
     assert.equal(imageCount === 1 ? body.max_tokens === 16384 : body.max_tokens < 16384, true);
     assert.ok(body.max_tokens >= 128);
-    // The head states the run's ceiling, so it stays the same for every request; a limit below 75% of it is told in the
-    // run block, rounded down to 1 KiB and never above max_tokens.
+    // The head states the run's ceiling, so it stays the same for every request; a smaller limit is told in the run
+    // block, rounded down to 1 KiB and never above max_tokens.
     assert.match(systemText(body), /Response budget: 16,384 tokens/);
     const limit = blockText(body).match(/Response limit until a later note: ([\d,]+) tokens/);
-    assert.equal(Boolean(limit), body.max_tokens < 16384 * 0.75, `max_tokens ${body.max_tokens}`);
+    assert.equal(Boolean(limit), body.max_tokens < 16384, `max_tokens ${body.max_tokens}`);
     if (limit) { const stated = Number(limit[1].replace(/,/g, "")); assert.ok(stated <= body.max_tokens && (stated % 1024 === 0 || stated < 1024)); }
     reply(response, { content: "The supplied images are visible." });
   });

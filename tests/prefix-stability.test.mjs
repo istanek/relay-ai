@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { FIRST_REQUEST, FOLLOWUP_REQUEST, FOLLOWUP_STEPS, STEER_MESSAGE, call, firstRunSteps, installReplayClock, scriptedProvider, text } from "./prefixReplayKit.mjs";
+import { FIRST_REQUEST, FOLLOWUP_REQUEST, FOLLOWUP_STEPS, STEER_MESSAGE, call, firstRunSteps, installReplayClock, scriptedProvider, statedLimit, text } from "./prefixReplayKit.mjs";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 /**
@@ -16,14 +16,14 @@ import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
  * results stay under 10 KiB, below the ObservationPack threshold.
  */
 const clock = installReplayClock(); // before any app module reads the time
-const { closeDb, createConversation, addMessage, getRun, listMessages, listRuns, finishRun, runContextBlocks, savePlan } = await import("../lib/db.ts");
+const { closeDb, createConversation, addMessage, appendRuntimeNote, getRun, listMessages, listRuns, finishRun, runContextBlocks, savePlan } = await import("../lib/db.ts");
 const { activeRun, beginRun, stopRun } = await import("../lib/runs.ts");
-const { queueMessage } = await import("../lib/steering.ts");
+const { interruptStep, queueMessage } = await import("../lib/steering.ts");
 const { sseData } = await import("../lib/sse.ts");
 const { prepareMessages } = await import("../lib/context.ts");
 const { resolveEndpoint } = await import("../lib/provider.ts");
-const { OUTPUT_RECOVERY_HINT, notedOutputLimit, statedOutputTokens } = await import("../lib/outputBudget.ts");
-const { NOTE_LABEL, RUN_CONTEXT_LABEL, runContextBlock } = await import("../lib/runContext.ts");
+const { OUTPUT_RECOVERY_HINT, limitToTell, statedOutputTokens } = await import("../lib/outputBudget.ts");
+const { NOTE_LABEL, RUN_CONTEXT_LABEL, noteTarget, runContextBlock } = await import("../lib/runContext.ts");
 const { forgetAgentMemory, listAgentMemories, putAgentMemory } = await import("../lib/agentMemory.ts");
 const { getBot, saveBot } = await import("../lib/bots.ts");
 const { delegateTasks } = await import("../lib/delegation.ts");
@@ -49,16 +49,16 @@ async function send(conversationId, content) {
   for await (const _ of sseData(response.body)) { /* wait for the durable run */ }
 }
 
-async function scriptedConversation({ llama, env = {}, runs, between }) {
+async function scriptedConversation({ llama, env = {}, runs, between, ctx = 262144, steer = true }) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   const workspace = join(temp.path, "workspace");
   mkdirSync(workspace, { recursive: true }); writeFileSync(join(workspace, "notes.txt"), NOTES);
   let conversationId = "";
   clock.reset();
-  const provider = await scriptedProvider({ llama, ctx: 262144, afterReply: () => clock.advance(61000),
-    runs: runs ?? [firstRunSteps({ steer: () => queueMessage(conversationId, activeRun(conversationId).id, STEER_MESSAGE) }), FOLLOWUP_STEPS] });
+  const provider = await scriptedProvider({ llama, ctx, afterReply: () => clock.advance(61000),
+    runs: runs ?? [firstRunSteps({ steer: steer ? () => queueMessage(conversationId, activeRun(conversationId).id, STEER_MESSAGE) : undefined }), FOLLOWUP_STEPS] });
   cleanups.push(() => provider.close());
-  useProvider(provider.url, { LLM_CONTEXT_TOKENS: "262144", LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200",
+  useProvider(provider.url, { LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200",
     AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_LOG_DIR: "", SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "", ...env });
   conversationId = createConversation("Prefix stability").id;
   await send(conversationId, FIRST_REQUEST);
@@ -76,6 +76,14 @@ const history = (body, llama) => {
   while (end > 0 && rest[end - 1].role === "system") end--;
   return rest.slice(0, end);
 };
+
+/** The model is never told a larger response limit than the request's max_tokens, closing requests included. */
+function assertStatedLimits(captured) {
+  for (const entry of captured) {
+    const stated = statedLimit(entry.body.messages);
+    assert.ok(stated !== undefined && stated <= entry.body.max_tokens, `request ${entry.run}.${entry.round} (${entry.step}) states ${stated} tokens, max_tokens is ${entry.body.max_tokens}`);
+  }
+}
 
 /** Every request of both runs starts with the whole previous request: the same head, then the previous history. */
 function assertAppendOnly(captured, llama) {
@@ -120,6 +128,7 @@ function assertScriptedRuns({ captured, statuses }, llama) {
   assert.equal(steered.body.messages[at - 1].role, "tool");
   // Nothing changed during the run that needs telling: 80 requests left and the whole response budget.
   assert.equal(requests.at(-1).body.messages.filter(isNote).length, 0);
+  assertStatedLimits(captured);
 }
 
 test("llama.cpp: every request of both runs repeats the previous request and only appends", async () => {
@@ -146,6 +155,75 @@ test("the remaining-requests note appears once per value from five down, appende
   const firstNote = requests.find(entry => entry.body.messages.some(isNote));
   assert.match(text(firstNote.body.messages[0].content), /Response budget: 16,384/);
   assert.doesNotMatch(text(firstNote.body.messages[0].content), /Model requests left/);
+  assert.ok(captured.some(entry => !entry.body.tools?.length), "the closing request is checked too");
+  assertStatedLimits(captured);
+});
+
+// At 16k the window leaves less than the 4,096-token ceiling for every response, and from the seventh request on each
+// request compacts history (which at this size breaks the prefix anyway). A note that told the limit is often in the
+// history that goes, so the limit is told again in the same request, on a row it keeps.
+for (const [llama, steer] of [[true, true], [false, true], [true, false]]) test(`16k ${llama ? "llama.cpp" : "cloud"}${steer ? " with a steering message" : ""}: every request, compacting ones included, states a limit no larger than max_tokens`, async () => {
+  const { captured, statuses } = await scriptedConversation({ llama, ctx: 16384, steer });
+  assert.deepEqual(statuses, ["completed", "completed"]);
+  assertStatedLimits(captured);
+  const compacting = captured.filter(entry => text(entry.body.messages[0].content).includes("<conversation_memory>"));
+  assert.ok(compacting.length >= 5, "the scripted runs compact history");
+  assert.ok(captured.every(entry => entry.body.max_tokens < 4096), "no request gets the whole ceiling");
+  for (const entry of captured) entry.body.messages.forEach((message, index, messages) => {
+    if (!isNote(message)) return;
+    // A note follows its round's tool results, an assistant answer or an earlier steering message, never inside a call group.
+    assert.ok(["tool", "assistant", "user"].includes(messages[index - 1].role) && !isNote(messages[index - 1]) && !isBlock(messages[index - 1]));
+    assert.notEqual(messages[index + 1]?.role, "tool");
+  });
+});
+
+test("a note never goes before a steering message that was already sent; it follows that message", async () => {
+  // Request 1 lists files and a steering message is queued; request 2 carries it and is stopped by Send now before any
+  // output, so its row stays empty and is not rendered; request 3 brings a second steering message and the first
+  // remaining-requests note (7 - 2 = 5). Request 2 was sent as [..., tools, steering 1]; request 3 must extend it.
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
+  let conversationId = "";
+  const streamed = [];
+  const provider = await fakeProvider((body, response) => {
+    if (!body.stream) { response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify({ choices: [{ message: { content: "Title" }, finish_reason: "stop" }] })); return; }
+    streamed.push(body);
+    const run = activeRun(conversationId).id;
+    if (streamed.length === 1) { queueMessage(conversationId, run, "Also count the words."); return reply(response, call("list_files", {})); }
+    if (streamed.length === 2) {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      setTimeout(() => { queueMessage(conversationId, run, "And print the result."); interruptStep(conversationId, run); }, 250);
+      return;
+    }
+    reply(response, { content: "Done." });
+  });
+  cleanups.push(() => provider.close());
+  useProvider(provider.url, { SPARK_TASK_MAX_ROUNDS: "7", AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_LOG_DIR: "", SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "" });
+  conversationId = createConversation("Note after steering").id;
+  await send(conversationId, "List the files.");
+  assert.equal(streamed.length, 3);
+  const stopped = listMessages(conversationId).filter(row => row.role === "assistant" && row.state === "stopped");
+  assert.equal(stopped.length, 1); assert.equal(stopped[0].content, "", "the stopped response had no output");
+  const [, second, third] = streamed;
+  const sent = second.messages.slice(0, -1); // without the trailing language reminder
+  assert.deepEqual(third.messages.slice(0, sent.length), sent, "the third request extends the second");
+  const roles = third.messages.slice(sent.length - 2).map(message => isNote(message) ? "note" : message.role === "user" ? `user: ${message.content}` : message.role);
+  assert.deepEqual(roles.slice(0, 5), ["tool", "user: Also count the words.", "note", "user: And print the result.", "system"]);
+  assert.match(text(third.messages.find(isNote).content), /including this one: 5\./);
+});
+
+test("the note target is the last rendered row before this round's steering, or that steering message when compaction drops the row", () => {
+  const rows = [
+    { id: "u0", role: "user", run_id: "r", content: "Build it." },
+    { id: "a1", role: "assistant", run_id: "r", content: "", tool_calls: JSON.stringify([{ id: "c1", type: "function", function: { name: "list_files", arguments: "{}" } }]) },
+    { id: "t1", role: "tool", run_id: "r", content: "[]" },
+    { id: "u1", role: "user", run_id: "r", content: "Also a footer." },
+    { id: "a2", role: "assistant", run_id: "r", content: "", tool_calls: "" },
+    { id: "u2", role: "user", run_id: "r", content: "And a header." },
+  ];
+  assert.equal(noteTarget(rows, "r", 0, new Set(["u2"])), "u1", "the stopped empty row is skipped; the sent steering message is not jumped over");
+  assert.equal(noteTarget(rows.slice(0, 3), "r", 0, new Set()), "a1", "after the round's tool results");
+  assert.equal(noteTarget(rows, "r", 0, new Set(["u2"]), new Set(["u1"])), "u2", "compacted away: the note follows this round's steering");
+  assert.equal(noteTarget(rows.slice(0, 3), "r", 0, new Set(), new Set()), "a1");
 });
 
 test("memory saved between runs is told in the follow-up's block; a forgotten snapshot note rebuilds the head", async () => {
@@ -245,7 +323,7 @@ test("a delegated worker's block states the task it shares with its parent; the 
   assert.equal(listMessages(result.conversationId).filter(row => row.role === "user").length, 1, "the block is never stored as a message");
 });
 
-test("the stated response limit is the ceiling or the request limit less the note, rounded down to 1 KiB, never above max_tokens", () => {
+test("the stated response limit is the ceiling or the room rounded down to 1 KiB, never above max_tokens; more room needs a step", () => {
   assert.equal(statedOutputTokens(16384, 16384), 16384);
   assert.equal(statedOutputTokens(13000, 13000), 13000, "a request that gets the whole ceiling states it exactly");
   assert.equal(statedOutputTokens(16384, 13000), 12288);
@@ -253,9 +331,18 @@ test("the stated response limit is the ceiling or the request limit less the not
   assert.equal(statedOutputTokens(16384, 2047), 1024);
   assert.equal(statedOutputTokens(16384, 900), 900);
   assert.equal(statedOutputTokens(4096, 5000), 4096);
-  assert.equal(notedOutputLimit(16384, 13000, 80), undefined, "at 75% of the ceiling or more the head's budget applies");
-  assert.equal(notedOutputLimit(4096, 3100, 80), undefined);
-  assert.equal(notedOutputLimit(4096, 3000, 80), 2048);
-  assert.equal(notedOutputLimit(4096, 2100, 80), 1024);
-  assert.equal(notedOutputLimit(4096, 900, 80), 820);
+  // limitToTell(told, ceiling, room): told undefined is the head's ceiling; null means no note is needed.
+  assert.equal(limitToTell(undefined, 16384, 20000), null, "the head's budget fits");
+  assert.equal(limitToTell(undefined, 16384, 16384), null);
+  assert.equal(limitToTell(undefined, 16384, 13000), 12288, "any room below the ceiling is told, not only below 75% of it");
+  assert.equal(limitToTell(undefined, 4096, 3664), 3072);
+  assert.equal(limitToTell(3072, 4096, 1500), 1024, "less room is always told");
+  assert.equal(limitToTell(900, 4096, 850), 850);
+  assert.equal(limitToTell(1024, 4096, 1900), null, "a told limit that still fits stays; 1 KiB more is not worth a note");
+  assert.equal(limitToTell(1024, 4096, 3500), 3072, "a step more is told");
+  assert.equal(limitToTell(15360, 16384, 20000), null);
+  assert.equal(limitToTell(12288, 16384, 20000), undefined, "the full budget again");
+  assert.equal(limitToTell(3072, 2048, 5000), undefined, "a closing answer's smaller ceiling replaces a larger told limit");
+  assert.equal(limitToTell(Infinity, 16384, 20000), undefined, "an unknown earlier limit is replaced by the current one");
+  assert.equal(limitToTell(Infinity, 4096, 2000), 1024);
 });

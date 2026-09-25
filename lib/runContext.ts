@@ -12,9 +12,10 @@ import { argumentCharGuide } from "./outputBudget";
  *   Continue and scheduling facts) is a run context block, stored once
  *   (runs.context_block) and rendered as a user-role envelope just before the
  *   run's first row (lib/context.ts);
- * - what changes during a run is a note on the last assistant row of the run
- *   (messages.runtime_note), written only when a value changes and rendered
- *   after that row's tool results.
+ * - what changes during a run is a note on the run's last rendered row
+ *   (messages.runtime_note), written only when a value changes, or when
+ *   compaction took away the note that told it, and rendered after that row's
+ *   tool results.
  * Envelopes are never stored as messages, so every "latest user request"
  * lookup keeps reading real user rows.
  */
@@ -55,30 +56,55 @@ export function withoutMemoryChanges(block: string): string {
 export const isAppEnvelope = (message: { role: string; content?: unknown }) => message.role === "user" && typeof message.content === "string"
   && (message.content.startsWith(RUN_CONTEXT_LABEL) || message.content.startsWith(NOTE_LABEL));
 
+/** Every limit statement starts with this, so a later run can tell whether an earlier one may still be in the prompt. */
+export const LIMIT_NOTE_PREFIX = "Response limit";
+
 /** undefined: the response budget in the system message applies again. */
 export function limitNote(limit: number | undefined): string {
-  return limit === undefined ? "Response limit: the full response budget again."
-    : `Response limit until a later note: ${limit.toLocaleString("en-US")} tokens (about ${argumentCharGuide(limit).toLocaleString("en-US")} characters of tool arguments per mutation); the context window leaves less than the response budget.`;
+  return limit === undefined ? `${LIMIT_NOTE_PREFIX}: the full response budget again.`
+    : `${LIMIT_NOTE_PREFIX} until a later note: ${limit.toLocaleString("en-US")} tokens (about ${argumentCharGuide(limit).toLocaleString("en-US")} characters of tool arguments per mutation); the context window leaves less than the response budget.`;
 }
 
-/** What the model has been told in this run, by the run block and then by notes. */
+/** What the model has been told in this run, by the run block and then by notes. limit: undefined is the head's budget;
+ * Infinity at run start means an earlier run's note may state another limit, so the run block states the current one. */
 export type NoteState = { remaining?: number; limit?: number; correction: string; repair?: string; handoffReference: string };
+type Fact = Exclude<keyof NoteState, "limit">;
+const FACTS: Fact[] = ["remaining", "correction", "repair", "handoffReference"];
 
-/** Only a changed value becomes a note, so every fact is told once and stays in history. The limit line is added by the caller. */
-export function runtimeNote(told: NoteState, now: NoteState): string {
-  return [
-    now.remaining !== undefined && now.remaining <= 5 && now.remaining !== told.remaining
-      ? `Model requests left for this task, including this one: ${now.remaining}. The last is kept for the closing answer; consultants share them.` : "",
-    now.correction && !told.correction ? now.correction : "",
-    now.repair && now.repair !== told.repair ? now.repair : "",
-    now.handoffReference !== told.handoffReference ? now.handoffReference || "The earlier handoff image references no longer apply." : "",
-  ].filter(Boolean).join("\n\n");
+/** Only a changed value becomes a note, so every fact is told once and stays in history. The limit line is added by the
+ * caller. facts: what the note tells; the other changes are silent (a count above five, a cleared correction). */
+export function runtimeNote(told: NoteState, now: NoteState): { text: string; facts: Partial<NoteState>; silent: Partial<NoteState> } {
+  const lines: string[] = [], facts: Partial<NoteState> = {}, silent: Partial<NoteState> = {};
+  const tell = (fact: Fact, line: string) => { lines.push(line); Object.assign(facts, { [fact]: now[fact] }); };
+  if (now.remaining !== undefined && now.remaining <= 5 && now.remaining !== told.remaining)
+    tell("remaining", `Model requests left for this task, including this one: ${now.remaining}. The last is kept for the closing answer; consultants share them.`);
+  if (now.correction && !told.correction) tell("correction", now.correction);
+  if (now.repair && now.repair !== told.repair) tell("repair", now.repair);
+  if (now.handoffReference !== told.handoffReference) tell("handoffReference", now.handoffReference || "The earlier handoff image references no longer apply.");
+  for (const fact of FACTS) if (!(fact in facts) && now[fact] !== told[fact]) Object.assign(silent, { [fact]: now[fact] });
+  return { text: lines.join("\n\n"), facts, silent };
 }
 
-/** The row this round's note goes on: the run's last rendered assistant row before this round's steering rows, so the
- * model reads previous tools → note → steering, and nothing it was already sent changes. */
-export function noteTarget(rows: MessageRow[], runId: string | undefined, since: number, steering: ReadonlySet<string>): string | undefined {
+/** One change the model was told (row: the note's row) or that needed no note (no row), in the order they happened.
+ * The run block's facts have no row either: the current run's block is never compacted away. */
+export type Statement = { row?: string; told: Partial<NoteState> };
+
+/** What the model reads in a request that compacts `omitted` away: each fact as its last statement that is still there.
+ * A compacted note's facts are then told again, the response limit above all. */
+export function visibleTold(statements: readonly Statement[], omitted: ReadonlySet<string>): NoteState {
+  return Object.assign({ correction: "", handoffReference: "" }, ...statements.filter(item => !item.row || !omitted.has(item.row)).map(item => item.told));
+}
+
+export const sameTold = (a: NoteState, b: NoteState) => a.limit === b.limit && FACTS.every(fact => a[fact] === b[fact]);
+
+/** The row this round's note goes on: the run's last rendered row before this round's steering rows (an assistant row,
+ * after its tool results, or an earlier steering message), so the model reads previous tools → note → steering, and
+ * nothing it was already sent changes. When compaction takes that row away in this request (`omitted`, small windows),
+ * the note follows this round's last steering message, the one row the request keeps. */
+export function noteTarget(rows: MessageRow[], runId: string | undefined, since: number, steering: ReadonlySet<string>, omitted: ReadonlySet<string> = new Set()): string | undefined {
   const cut = rows.findIndex(row => steering.has(row.id));
-  return rows.slice(0, cut < 0 ? rows.length : cut).filter((row, index) => (runId ? row.run_id === runId : index >= since)
-    && row.role === "assistant" && Boolean(row.content || (row.tool_calls && row.tool_calls !== "[]"))).at(-1)?.id;
+  const rendered = (row: MessageRow) => row.role === "user" || (row.role === "assistant" && Boolean(row.content || (row.tool_calls && row.tool_calls !== "[]")));
+  const last = rows.slice(0, cut < 0 ? rows.length : cut).filter((row, index) => (runId ? row.run_id === runId : index >= since) && rendered(row)).at(-1);
+  if (last && !omitted.has(last.id)) return last.id;
+  return rows.filter(row => steering.has(row.id) && !omitted.has(row.id)).at(-1)?.id;
 }

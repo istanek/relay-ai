@@ -167,6 +167,21 @@ export function render(messages, tools, order) {
   const buffer = Buffer.from(segments.map(segment => segment.text).join(""));
   return { segments, buffer, messages };
 }
+/** The response limit a request states last, in reading order: the head's "Response budget", then each "Response limit"
+ *  line of a run block or note ("the full response budget again" is the head's number). It must never exceed max_tokens. */
+export function statedLimit(messages) {
+  const count = (digits) => Number(digits.replace(/,/g, ""));
+  let budget, stated;
+  for (const message of messages) {
+    const content = text(message.content);
+    const head = message.role === "system" && content.match(/Response budget: ([\d,]+) tokens/);
+    if (head) stated = budget = count(head[1]);
+    if (message.role === "user" && (content.startsWith("[Run context from the app") || content.startsWith("[Note from the app")))
+      for (const line of content.matchAll(/Response limit until a later note: ([\d,]+) tokens|Response limit: the full response budget again/g)) stated = line[1] ? count(line[1]) : budget;
+  }
+  return stated;
+}
+
 /** Length of the common prefix of two byte buffers: what a prefix cache could reuse. */
 export function commonPrefix(a, b) {
   const n = Math.min(a.length, b.length); let i = 0;
