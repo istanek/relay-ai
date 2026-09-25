@@ -41,6 +41,8 @@ export type MessageRow = {
   run_id: string;
   reasoning: string;
   state: string;
+  /** Runtime facts the app told the model after this row's round (lib/runContext.ts); never shown as chat text. */
+  runtime_note?: string;
 };
 
 /**
@@ -243,6 +245,11 @@ export function db(): DatabaseSync {
   addColumn(handle, "runs", "bot_snapshot", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "agent_state", "contract", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "agent_state", "verification", "TEXT NOT NULL DEFAULT ''");
+  // Append-only prompts (speed plan step 4): a head frozen per conversation and bot,
+  // a per-run context block and per-round notes, so later requests extend earlier ones.
+  addColumn(handle, "agent_state", "head_snapshot", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "runs", "context_block", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "messages", "runtime_note", "TEXT NOT NULL DEFAULT ''");
 
   // Preserve existing notes and run IDs while adding independent bot ownership.
   // Unattributed legacy notes belong to Spark; they must not leak to other bots.
@@ -508,6 +515,7 @@ export function addMessage(
     run_id: extra.runId ?? "",
     reasoning: extra.reasoning ?? "",
     state: extra.state ?? "done",
+    runtime_note: "",
   };
   db()
     .prepare(
@@ -632,12 +640,35 @@ export function insertRun(run: AgentRun) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(run.id, run.conversation_id, run.status, run.workspace, run.endpoint, run.model, run.started, process.pid);
 }
 
+// The run context block is prompt text for the model; runs sent to the UI and receipts leave it out.
+const withoutBlock = (row: (AgentRun & { context_block?: string }) | undefined): AgentRun | undefined => {
+  if (!row) return undefined;
+  const { context_block: _block, ...run } = row;
+  return run;
+};
+
 export function getRun(id: string): AgentRun | null {
-  return (db().prepare("SELECT * FROM runs WHERE id = ?").get(id) as AgentRun | undefined) ?? null;
+  return withoutBlock(db().prepare("SELECT * FROM runs WHERE id = ?").get(id) as AgentRun | undefined) ?? null;
 }
 
 export function listRuns(conversationId: string): AgentRun[] {
-  return db().prepare("SELECT * FROM runs WHERE conversation_id = ? ORDER BY rowid").all(conversationId) as AgentRun[];
+  return (db().prepare("SELECT * FROM runs WHERE conversation_id = ? ORDER BY rowid").all(conversationId) as AgentRun[]).map(row => withoutBlock(row)!);
+}
+
+/** Stored once per run, before its first model request; later requests and runs render the same bytes. */
+export function saveRunContextBlock(runId: string, block: string) {
+  db().prepare("UPDATE runs SET context_block = ? WHERE id = ?").run(block, runId);
+}
+
+export function runContextBlocks(conversationId: string): Map<string, string> {
+  const rows = db().prepare("SELECT id, context_block FROM runs WHERE conversation_id = ? AND context_block <> '' ORDER BY rowid").all(conversationId) as { id: string; context_block: string }[];
+  return new Map(rows.map(row => [row.id, row.context_block]));
+}
+
+/** Notes are only added: a second note for the same row follows the first, so what was already sent stays a prefix. */
+export function appendRuntimeNote(messageId: string, note: string) {
+  db().prepare("UPDATE messages SET runtime_note = CASE WHEN runtime_note = '' THEN ? ELSE runtime_note || char(10) || char(10) || ? END WHERE id = ?")
+    .run(note, note, messageId);
 }
 
 export function finishRun(id: string, status: RunStatus, error = "", stats?: RunStats) {
@@ -666,6 +697,17 @@ export function saveMemory(conversationId: string, memory: string, omittedIds: s
   db().prepare(`INSERT INTO agent_state (conversation_id, memory, omitted_ids) VALUES (?, ?, ?)
     ON CONFLICT(conversation_id) DO UPDATE SET memory = excluded.memory, omitted_ids = excluded.omitted_ids`)
     .run(conversationId, memory, JSON.stringify(omittedIds));
+}
+
+/** JSON per bot (lib/promptHead.ts); empty until a run of the new layout starts. */
+export function getHeadSnapshot(conversationId: string): string {
+  const row = db().prepare("SELECT head_snapshot FROM agent_state WHERE conversation_id = ?").get(conversationId) as { head_snapshot: string } | undefined;
+  return row?.head_snapshot ?? "";
+}
+
+export function saveHeadSnapshot(conversationId: string, snapshot: string) {
+  db().prepare(`INSERT INTO agent_state (conversation_id, head_snapshot) VALUES (?, ?)
+    ON CONFLICT(conversation_id) DO UPDATE SET head_snapshot = excluded.head_snapshot`).run(conversationId, snapshot);
 }
 
 export function saveObservationSummary(handle: string, summary: string) {

@@ -183,8 +183,10 @@ test("Continue executes unchanged checks before first model request and supplies
   addMessage(conversation.id, "user", "Continue", { runId: next.run.id });
   const provider = await fakeProvider((body, response, count) => {
     if (count === 1) {
-      assert.match(body.messages.at(-1).content, /Continue recovery packet/);
-      assert.doesNotMatch(body.messages[0].content, /Continue recovery packet/);
+      // The packet is in the run's context block, the user-role envelope just before "Continue"; the head does not change.
+      const resumed = body.messages.findIndex(message => message.role === "user" && message.content === "Continue");
+      assert.match(body.messages[resumed - 1].content, /^\[Run context from the app, not a user request\][\s\S]*Continue recovery packet/);
+      assert.ok(body.messages.filter(message => message.role === "system").every(message => !/Continue recovery packet/.test(message.content)));
       const latest = body.messages.findLast(message => message.role === "tool");
       assert.equal(latest.role, "tool");
       assert.match(latest.content, /Original acceptance/);

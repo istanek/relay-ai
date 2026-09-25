@@ -66,11 +66,13 @@ test("adoptHandoffCapacity resets the sender's measured flags, applies the recip
 
 test("runtime system messages keep their fixed order and the closing reasons are the exact recorded strings", () => {
   const messages = [{ role: "user", content: "Hi" }];
-  appendRuntimeSystemMessages(messages, { worker: true, recoveringOutput: true, repair: "Repair line", closing: closingInstruction(SUMMARY_TIME_REASON, 3) });
-  assert.deepEqual(messages.slice(1).map(message => message.role), ["system", "system", "system", "system"]);
-  assert.equal(messages[1].content, WORKER_INSTRUCTION); assert.equal(messages[2].content, OUTPUT_RECOVERY_HINT); assert.equal(messages[3].content, "Repair line"); messages.splice(3, 1); assert.match(messages[3].content, /^The run is reserving its remaining time for a closing summary\. Tool execution is now disabled/);
+  // The recovery hint and a review repair are not system messages any more: they reach the model in the history (lib/runContext.ts).
+  appendRuntimeSystemMessages(messages, { worker: true, closing: closingInstruction(SUMMARY_TIME_REASON, 3) });
+  assert.deepEqual(messages.slice(1).map(message => message.role), ["system", "system"]);
+  assert.equal(messages[1].content, WORKER_INSTRUCTION); assert.match(messages[2].content, /^The run is reserving its remaining time for a closing summary\. Tool execution is now disabled/);
+  assert.ok(messages.every(message => message.content !== OUTPUT_RECOVERY_HINT));
   const none = [{ role: "user", content: "Hi" }];
-  appendRuntimeSystemMessages(none, { worker: false, recoveringOutput: false }); assert.equal(none.length, 1);
+  appendRuntimeSystemMessages(none, { worker: false }); assert.equal(none.length, 1);
   assert.equal(SHARED_RESERVE_REASON, "The task is reserving its last shared model request for a closing answer; Continue does not reset the shared allowance.");
   assert.equal(attemptLimitReason(20), "Reached this attempt's limit of 20 tool rounds. Continue uses the remaining shared task allowance; it does not reset that allowance.");
 });

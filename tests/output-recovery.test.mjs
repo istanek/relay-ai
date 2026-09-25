@@ -31,6 +31,7 @@ function fixtureConversation() {
   return conversation;
 }
 const systemText = body => body.messages.filter(message => message.role === "system").map(message => message.content).join("\n");
+const blockText = body => body.messages.filter(message => message.role === "user" && typeof message.content === "string" && message.content.startsWith("[Run context from the app")).map(message => message.content).join("\n");
 const inputTokens = body => estimateTokens(body.messages) + Math.ceil(Buffer.byteLength(JSON.stringify(body.tools ?? [])) / 3);
 const request = body => new Request("http://localhost/api/chat", { method: "POST", body: JSON.stringify(body) });
 async function drain(response) { for await (const _ of sseData(response.body)) { /* Wait for the durable run. */ } }
@@ -61,9 +62,12 @@ for (const imageCount of [1, 2, 4]) test(`${imageCount} image attachment(s) rese
     assert.ok(inputTokens(body) + body.max_tokens + 1024 <= 36864, "Actual input, output and safety margin fit");
     assert.equal(imageCount === 1 ? body.max_tokens === 16384 : body.max_tokens < 16384, true);
     assert.ok(body.max_tokens >= 128);
-    // The prompt states the limit rounded down to 1 KiB, so small per-request swings keep the prompt prefix; max_tokens stays exact.
-    const stated = body.max_tokens >= 16384 ? 16384 : body.max_tokens < 1024 ? body.max_tokens : body.max_tokens - body.max_tokens % 1024;
-    assert.match(systemText(body), new RegExp(`Response budget: ${stated.toLocaleString("en-US")} tokens`));
+    // The head states the run's ceiling, so it stays the same for every request; a limit below 75% of it is told in the
+    // run block, rounded down to 1 KiB and never above max_tokens.
+    assert.match(systemText(body), /Response budget: 16,384 tokens/);
+    const limit = blockText(body).match(/Response limit until a later note: ([\d,]+) tokens/);
+    assert.equal(Boolean(limit), body.max_tokens < 16384 * 0.75, `max_tokens ${body.max_tokens}`);
+    if (limit) { const stated = Number(limit[1].replace(/,/g, "")); assert.ok(stated <= body.max_tokens && (stated % 1024 === 0 || stated < 1024)); }
     reply(response, { content: "The supplied images are visible." });
   });
   saveHarnessSettings({ ...harnessSettings(), maxOutputTokens: 16384, contextTokens: 36864 });
@@ -161,7 +165,9 @@ test("Continue disables local thinking after a truncated write but an unrelated 
     assert.equal(body.chat_template_kwargs.enable_thinking, mode === "fresh");
     assert.equal(body.think, mode === "fresh");
     if (mode === "resume" && !body.messages.some(message => message.role === "tool" && message.name === "write_file")) {
-      assert.match(systemText(body), /No incomplete tool call was executed/);
+      // A Continue after a cutoff gets the recovery hint in its run block, not in the head or a system message.
+      assert.match(blockText(body), /No incomplete tool call was executed/);
+      assert.doesNotMatch(systemText(body), /No incomplete tool call was executed/);
       return reply(response, { calls: [{ name: "write_file", args: { path: "resume.html", content: "<!doctype html><title>Resumed</title>", expected_hash: "" } }] });
     }
     reply(response, { content: "Done." });

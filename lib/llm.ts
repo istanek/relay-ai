@@ -1,13 +1,14 @@
-import { addMessage, getAgentState, listMessages, listRuns, nextRequestIndex, updateMessage } from "./db";
-import { requiredInputReserve, prepareMessages } from "./context";
+import { addMessage, appendRuntimeNote, getAgentState, listMessages, listRuns, nextRequestIndex, saveRunContextBlock, updateMessage } from "./db";
+import { estimateTokens, requiredInputReserve, prepareMessages } from "./context";
 import { availableTools } from "./tools";
 import { log } from "./log";
 import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, type TurnConfig, type TurnResult } from "./provider";
 import { modelContext, reportedContextLimit } from "./modelContext";
-import { agentSnapshot } from "./agentMemory";
+import { conversationHead, MAX_MEMORY_CHANGE_CHARS, type ConversationHead } from "./promptHead";
+import { NOTE_LABEL, limitNote, noteTarget, runContextBlock, runtimeNote, type NoteState, type RunBlockParts } from "./runContext";
 import { workspaceRoot } from "./workspace";
 import type { Emit, RunStats, RunStatus } from "./types";
-import { OutputLimitError, effectiveOutputTokens, outputBudgetInstruction, outputLimitReason, reduceOutputReasoning, statedOutputTokens } from "./outputBudget";
+import { OUTPUT_RECOVERY_HINT, OutputLimitError, effectiveOutputTokens, notedOutputLimit, outputBudgetInstruction, outputLimitReason, reduceOutputReasoning } from "./outputBudget";
 import { codeProgressReporter, endCodeProgress } from "./codeProgress";
 import { isWorker } from "./workerPolicy";
 import type { ScheduledRunInfo } from "./taskTypes";
@@ -71,32 +72,32 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const initialModel = options.model || settings.defaultModel;
   if (!initialModel) throw new Error("Choose a model before starting the agent.");
   const root = options.workspace ?? workspaceRoot();
-  // The prompt head is built from values fixed at run start (clock, contract and
-  // plan, task state, X allowance), so each request of the run extends the
-  // previous one and llama.cpp and cloud prompt caches can reuse its prefix.
+  // Append-only prompts (lib/runContext.ts): the head is the same for every request of the conversation and bot, the
+  // facts fixed for this run are its context block before its first row, and facts that change are notes appended to
+  // the history. Each request then extends the previous one, so llama.cpp and cloud prompt caches reuse its prefix.
+  const runStart = new Date();
   const startState = getAgentState(conversationId);
-  const cfg: TurnConfig = { endpoint: initialEndpoint, model: initialModel, enableThinking: settings.enableThinking, temperature: settings.temperature, maxTokens: settings.maxTokens,
-    runStartedAt: Date.now(), runSnapshot: { contract: startState.contract, plan: startState.plan } };
-  const runLimits = `${researchBudgetInstruction()}${taskRecoveryInstruction(options.runId, { atRunStart: true })}`;
-  // Include the current output budget in normal context accounting, including
-  // the first request and retries after the provider reports a smaller window.
+  const rowsAtStart = listMessages(conversationId);
+  const cfg: TurnConfig = { endpoint: initialEndpoint, model: initialModel, enableThinking: settings.enableThinking, temperature: settings.temperature, maxTokens: settings.maxTokens };
+  const researchLimits = researchBudgetInstruction();
   const progress = new RunProgress();
-  let recovery = options.resume ? recoveryInstruction(conversationId, options.runId) : "";
+  // The head states the run's output ceiling; a smaller limit for one request is a note.
   const budgetedConfig = (): TurnConfig => ({ ...cfg,
-    agentIdentity: `${cfg.agentIdentity ?? ""}\n\n${outputBudgetInstruction(statedOutputTokens(budget.outputCeiling, cfg.maxTokens))}\n\n${runLimits}`,
-    runtimeInstruction: recovery + handoffReferenceInstruction(conversationId, options.runId, root) + progress.instruction() + (options.scheduled ? scheduledRunInstruction(options.scheduled) : "") });
+    agentIdentity: `${cfg.agentIdentity ?? ""}\n\n${outputBudgetInstruction(budget.outputCeiling)}${researchLimits ? `\n\n${researchLimits}` : ""}` });
   const roster = bots();
   // The state records are shared by reference with the runLoop* modules; a
   // handoff or a recovery mutates the object every closure reads.
   const speaker: Speaker = { bot: options.bot ?? getBot(), endpoint: initialEndpoint, model: initialModel, handoffs: 0 };
   const guard: HandoffGuard = { pendingReply: false, repair: false, repairs: 0 };
-  // Memory is ranked once per bot and run: a handoff repair or a declined transfer keeps the head's snapshot.
-  const snapshots = new Map<string, ReturnType<typeof agentSnapshot>>();
+  // The identity and memory snapshot is frozen per conversation and bot (lib/promptHead.ts) and read once per bot and
+  // run. Memory changed since then goes in the run block; a bot joining by handoff gets a head with its current memory,
+  // because the block is already sent and the head changes with the bot anyway.
+  const startBot = speaker.bot.id, heads = new Map<string, ConversationHead>();
   const identity = () => {
-    let snapshot = snapshots.get(speaker.bot.id);
-    if (!snapshot) snapshots.set(speaker.bot.id, snapshot = agentSnapshot(root, listMessages(conversationId).filter(row => row.role === "user").at(-1)?.content || "", speaker.bot.id));
-    cfg.agentIdentity = snapshot.identity + personaInstruction(speaker.bot, roster, isWorker()) + googleAccountInstructions()
-      + (guard.approved ? approvedHandoffInstruction(guard.approved, guard.repair) : ""); cfg.agentMemory = snapshot.memory;
+    let head = heads.get(speaker.bot.id);
+    if (!head) heads.set(speaker.bot.id, head = conversationHead(conversationId, root, speaker.bot.id, speaker.bot.id === startBot ? MAX_MEMORY_CHANGE_CHARS : 0));
+    cfg.agentIdentity = head.identity + personaInstruction(speaker.bot, roster, isWorker()) + googleAccountInstructions()
+      + (guard.approved ? approvedHandoffInstruction(guard.approved, guard.repair) : ""); cfg.agentMemory = head.memory;
   };
   identity();
   const ledger: RunLedger = { promptTokens: 0, completionTokens: 0, generatedChars: 0, rounds: 0, toolCount: 0, contextTokens: 0, contextWindow: 0, servedModel: initialModel, modelsUsed: new Set([`${initialEndpoint.label}: ${initialModel}`]), speed: newSpeedLedger() };
@@ -110,6 +111,42 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     const inputReserve = requiredInputReserve(conversationId, requestIndex, budgetedConfig(), root, pressure, speaker.bot);
     cfg.maxTokens = Math.max(128, Math.min(budget.outputCeiling, cfg.contextTokens! - inputReserve));
     return budgetedConfig();
+  };
+  // The run block is set once, before the first request; `told` is what the block and later notes have told the model.
+  const anchor = options.runId ? undefined : rowsAtStart.filter(row => row.role === "user").at(-1)?.id;
+  let blockParts: Omit<RunBlockParts, "firstRoundNote"> | undefined, firstNote = "";
+  let told: NoteState = { correction: "", handoffReference: "" }, limitRow: string | undefined;
+  const setBlock = (limit: number | undefined) => {
+    const block = runContextBlock({ ...blockParts!, firstRoundNote: [firstNote, limit === undefined ? "" : limitNote(limit)].filter(Boolean).join("\n\n") });
+    cfg.runContext = { runId: options.runId, block, anchor };
+    if (options.runId) saveRunContextBlock(options.runId, block);
+  };
+  /** The config for one request, after telling the model what changed since its previous request: on the first request
+   * through the run block, later as a note on the run's last assistant row before this round's steering rows. */
+  // A stated limit must not exceed max_tokens once its own note is in the prompt: the note is sized with the widest limit.
+  const limitFor = (requestLimit: number, facts = "") => notedOutputLimit(budget.outputCeiling, requestLimit,
+    estimateTokens([{ role: "user", content: `${NOTE_LABEL}\n${[facts, limitNote(budget.outputCeiling)].filter(Boolean).join("\n\n")}` }]));
+  const noteRound = (requestIndex: number, first: boolean, steering: ReadonlySet<string>, pressure = 1): TurnConfig => {
+    const config = preparedConfig(requestIndex, pressure);
+    if (first) {
+      const limit = limitFor(config.maxTokens);
+      if (limit === told.limit) return config;
+      told.limit = limit; setBlock(limit);
+      return preparedConfig(requestIndex, pressure);
+    }
+    // Compacted history can drop the unit that carried the last limit note (small windows); the limit is then told again.
+    if (limitRow && getAgentState(conversationId).omittedIds.includes(limitRow)) { told = { ...told, limit: undefined }; limitRow = undefined; }
+    const now: NoteState = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progress.instruction().trim(), repair: verdict.repairNote,
+      handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim() };
+    const facts = runtimeNote(told, now), limit = limitFor(config.maxTokens, facts);
+    const note = [facts, limit !== told.limit ? limitNote(limit) : ""].filter(Boolean).join("\n\n");
+    if (!note) { told = { ...now, limit }; return config; }
+    const target = noteTarget(listMessages(conversationId), options.runId, rowsAtStart.length, steering);
+    if (!target) return config; // Nothing to attach it to yet; `told` stays, so a later round tells it.
+    appendRuntimeNote(target, note);
+    if (limit !== told.limit) limitRow = limit === undefined ? undefined : target;
+    told = { ...now, limit };
+    return preparedConfig(requestIndex, pressure);
   };
   const started = Date.now();
   const summaryReserveMs = Math.min(60000, Math.max(1000, (options.remainingMs?.() ?? Infinity) * 0.2));
@@ -132,8 +169,15 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   try {
     if (options.resume && (existingContract?.checks.length || hasVerifiableArtifacts(conversationId, options.runId)) && !verificationIsCurrent(conversationId, root)) {
       await runResumeVerification({ ctx, speaker, ledger, verdict });
-      recovery = recoveryInstruction(conversationId, options.runId);
     }
+    // After the resume verification, so the recovery packet reports the current check results.
+    blockParts = { runStart, taskState: taskRecoveryInstruction(options.runId, { atRunStart: true }), memoryChanges: heads.get(startBot)?.changes ?? "",
+      contract: startState.contract, plan: startState.plan, scheduled: options.scheduled ? scheduledRunInstruction(options.scheduled) : "",
+      recovery: options.resume ? recoveryInstruction(conversationId, options.runId) : "", handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim(),
+      outputRecovery: budget.resumedFromCutoff ? OUTPUT_RECOVERY_HINT : "" };
+    told = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progress.instruction().trim(), handoffReference: blockParts.handoffReference };
+    firstNote = told.correction;
+    setBlock(undefined);
     // One closing answer is allowed after the bounded action budget. The shared
     // request meter protects its final slot from actions, retries and reducers.
     for (let round = 0; round <= maxRounds; round += 1) {
@@ -146,8 +190,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       if (final) prepareClosing(cfg, budget);
       // Messages typed while the agent worked arrive here: after the previous round's tool results (provider order
       // assistant(tool_calls) → tool → user) and never in a closing round, whose leftovers the chat sends afterwards.
+      const steered = new Set<string>();
       if (!final) for (const item of takeQueuedMessages(options.runId)) {
         const message = addMessage(conversationId, "user", item.content, { runId: options.runId });
+        steered.add(message.id);
         emit({ type: "user_message", messageId: message.id, queueId: item.id, content: item.content });
         repeat.previousActions = ""; repeat.repeated = 0; progress.resetForUserMessage();
         log("info", "steering.delivered", { runId: options.runId, round, chars: item.content.length });
@@ -157,7 +203,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       const requestIndex = nextRequestIndex(conversationId);
       const prepareStarted = performance.now();
       let prepared: Awaited<ReturnType<typeof prepareMessages>>;
-      try { prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex), root, options.signal, emit, 1, speaker.bot); }
+      try { prepared = await prepareMessages(conversationId, requestIndex, noteRound(requestIndex, round === 0, steered), root, options.signal, emit, 1, speaker.bot); }
       catch (error) {
         if (!isTaskBudgetError(error) || !error.closingReserved || final) throw error;
         verdict.finalReason = error.message; final = true; prepareClosing(cfg, budget);
@@ -170,10 +216,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         final = true; prepareClosing(cfg, budget);
       }
       let prepareMs = performance.now() - prepareStarted;
-      // A retracted answer's review flags travel into this round as one system line; recoveries re-send it, and it expires once the round yields a decision.
-      const repair = verdict.repairNote;
-      // Within a run the recover_output tool result carries the recovery hint; only a Continue after a cutoff repeats it here.
-      appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), recoveringOutput: Boolean(budget.resumedFromCutoff), repair, closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
+      // The recovery hint reaches the model through the recover_output result (or the run block after a Continue), and a
+      // retracted answer's review flags through a note, so only the worker policy and the closing instruction are added here.
+      appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
       ledger.contextTokens = prepared.estimatedTokens;
       ledger.contextWindow = prepared.limit;
       const stored = addMessage(conversationId, "assistant", "", { runId: options.runId, state: "active", botSnapshot: JSON.stringify(botIdentity(speaker.bot)) });
@@ -214,9 +259,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           // arbitrary reduction can make even the system prompt stop fitting.
           const pressure = smallerCapacity ? 1 : 0.65;
           const retryStarted = performance.now();
-          prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex, pressure), root, options.signal, emit, pressure, speaker.bot);
+          prepared = await prepareMessages(conversationId, requestIndex, noteRound(requestIndex, round === 0, steered, pressure), root, options.signal, emit, pressure, speaker.bot);
           prepareMs = performance.now() - retryStarted;
-          appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), recoveringOutput: Boolean(budget.resumedFromCutoff), repair, closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
+          appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
           ledger.contextTokens = prepared.estimatedTokens; ledger.contextWindow = prepared.limit;
           callbacks.telemetry = newTurnTelemetry();
           turn = await requestTurn();

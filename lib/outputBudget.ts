@@ -11,16 +11,25 @@ export function effectiveOutputTokens(requested: number, context: number, modelM
   return Math.min(requested, modelMaximum, Math.max(128, Math.min(Math.floor(context / 2), context - inputReserve)));
 }
 
-/** The number the prompt states: the run's ceiling while a request gets all of it, otherwise the request's limit
- * rounded down to 1 KiB, so small per-request swings do not rewrite the prompt and it never overstates max_tokens. */
+/** A limit as the prompt states it: the run's ceiling while a request gets all of it, otherwise the request's limit
+ * rounded down to 1 KiB, so small per-request swings do not add notes and it never overstates max_tokens. */
 export function statedOutputTokens(ceiling: number, requestLimit: number): number {
   if (requestLimit >= ceiling) return ceiling;
   return requestLimit < 1024 ? requestLimit : requestLimit - requestLimit % 1024;
 }
 
 /** A conservative planning target, not a tokenizer or a restriction on file size. */
+export const argumentCharGuide = (tokens: number) => Math.max(80, Math.min(6000, Math.floor(tokens * 0.75 / 100) * 100));
+
+/** The prompt head states the run's ceiling; a request limit below 75% of it is told in a note instead (lib/runContext.ts),
+ * less the note's own tokens and rounded down to 1 KiB, so it never overstates max_tokens. undefined: the ceiling applies. */
+export function notedOutputLimit(ceiling: number, requestLimit: number, noteTokens: number): number | undefined {
+  if (requestLimit >= ceiling * 0.75) return undefined;
+  return statedOutputTokens(ceiling, Math.max(1, requestLimit - noteTokens));
+}
+
 export function outputBudgetInstruction(tokens: number): string {
-  const argumentChars = Math.max(80, Math.min(6000, Math.floor(tokens * 0.75 / 100) * 100));
+  const argumentChars = argumentCharGuide(tokens);
   return `Response budget: ${tokens.toLocaleString("en-US")} tokens total, shared by reasoning, prose and tool arguments. When creating or editing code, reserve most of this budget for one complete file mutation per response and keep reasoning brief. Aim for no more than about ${argumentChars.toLocaleString("en-US")} characters of serialized JSON arguments per mutation; this is a conservative guide, not an exact token count. Inspect existing files first. Create a small working file first, then add functionality with separate complete edit_file calls using the returned file hash and stable, unique insertion anchors. For a requested single HTML file, keep CSS and JavaScript in that same file and add them incrementally. Preserve all requested functionality across steps; a smaller first write is not a finished deliverable. Never attempt a large application or repeat the whole growing file in one response. Verify the completed result after the incremental edits.`;
 }
 

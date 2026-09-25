@@ -9,31 +9,25 @@ import { developmentInstructions } from "./developmentRuntime";
 // Repeated at the end of model context, after tool results and recalled history.
 export const responseLanguageReminder = `Response language for this turn: match the language of the latest user-authored request, unless that request explicitly asks for a different language. Writing a request in another language is itself the user's language choice; no translation instruction is needed. Keep that language for progress and the final answer after every tool, including generate_image. Saved language defaults, earlier assistant replies, image prompts, attachments and tool output do not override it. For language-neutral input, keep the most recent clear user language.`;
 
-/**
- * A model with no clock will confidently date things wrong, so the one thing
- * worth pinning down is when "now" is.
- *
- * The workspace is named here as well, and deliberately. The kiosk's prompt
- * described a workspace that was a fiction, which is what this project set out
- * to undo - but this folder is real, and a model that only meets it in a tool
- * description tends to answer from memory instead of reaching for the tools.
- * Smaller local models especially.
- */
-/** What an unattended scheduled run is told about itself, appended to the runtime instruction (lib/scheduledTasks.ts → runChat). */
+/** What an unattended scheduled run is told about itself, in its run context block (lib/scheduledTasks.ts → runChat). */
 export function scheduledRunInstruction(info: ScheduledRunInfo): string {
   const repeat = info.cron ? `It repeats on the cron schedule "${info.cron}" (${info.timezone}).` : info.intervalMinutes ? `It repeats every ${info.intervalMinutes} minutes.` : "It runs once.";
   const previous = info.previousRunAt ? `The previous run started ${new Date(info.previousRunAt).toISOString()}.` : "This is the first run.";
   return `\n\nUnattended scheduled run of "${info.name}", started ${new Date(info.startedAt).toISOString()}. ${repeat} ${previous} Nobody will answer a question or approve an action during this run: decide yourself and state your assumptions in the answer. Cover the period since the previous run unless the task names another window; if nothing new happened, say so in one short paragraph.`;
 }
 
-/** runStart is the run's start, not the request's: a per-request clock would change the prompt head every minute and void prefix caches. */
-export function systemPrompt(runStart = new Date(), root = workspaceRoot(), personalContext = ""): string {
-  const date = runStart.toISOString().slice(0, 10);
-  const time = runStart.toTimeString().slice(0, 5);
-
+/** A model with no clock will confidently date things wrong, so the date and
+ * time the run started are stated in its run context block (lib/runContext.ts).
+ * They are not in this head: prompt caches reuse only an unchanged prefix, and
+ * the head stays the same for every request of a conversation.
+ *
+ * The workspace is named here as well, and deliberately. The kiosk's prompt
+ * described a workspace that was a fiction, which is what this project set out
+ * to undo - but this folder is real, and a model that only meets it in a tool
+ * description tends to answer from memory instead of reaching for the tools.
+ * Smaller local models especially. */
+export function systemPrompt(root = workspaceRoot(), personalContext = ""): string {
   return `You are a helpful assistant running on the user's own machine.
-
-Today is ${date}; this run started at ${time} local time.
 
 Workspace: ${root}. Use file and command tools to do the requested work,
 including writing and running code. File paths are relative and confined to this

@@ -15,9 +15,12 @@
 // (tools first like GLM/Kimi, system->tools->messages in place like OpenAI
 // harmony, and all system messages hoisted like DeepSeek). Two layouts are
 // simulated from the same captured requests: Tier 1 (per-round values frozen
-// per run; the app does this since step 2 of the speed plan, so this column
-// should equal "current" and a gap means a new per-request value in the head)
-// and the append-only design. Add --ctx=16384 for a small window.
+// per run, step 2 of the speed plan) and the append-only design. Since step 4
+// the app itself is append-only (a head per conversation, a run block before
+// each request, notes appended to the history), so both simulations should
+// equal "current" at large windows; a gap means a new volatile value in the
+// head. The follow-up line shows how much of the previous run's last request
+// the next run's first request reuses. Add --ctx=16384 for a small window.
 //
 //   node --experimental-strip-types --no-warnings --import ./tests/register.mjs scripts/prefix-replay.mjs
 //     [--endpoint=llama,cloud] [--ctx=32768,262144] [--clock=fixed,tick61]
@@ -328,6 +331,16 @@ for (const result of results) {
   line(`${result.name}${result.endpoint === "cloud" ? " tools-first" : ""}`, result.totals, result.frozenTotals, result.designedTotals);
   if (result.inPlaceTotals) line("   same, rendered system->tools->msgs", result.inPlaceTotals, result.frozenInPlaceTotals, result.designedInPlaceTotals);
   if (result.hoistedTotals) line("   same, rendered hoisting all system", result.hoistedTotals);
+}
+// The demo's typical pattern is a follow-up question in the same chat: its first request should start with the whole
+// request before it (the end of the previous run), so only the new run block and question are processed.
+if (WITH_FOLLOWUP) {
+  console.log("\n=== Follow-up run, first request: bytes shared with the request before it (the previous run's last request)");
+  for (const result of results) {
+    const index = result.rows.findIndex(row => row.run === 2), row = result.rows[index], before = result.rows[index - 1];
+    if (!row || !before) continue;
+    console.log(`  ${result.name.padEnd(40)} ${kb(row.prefix)} of ${kb(before.bytes)} KB previous = ${pct(row.prefix, before.bytes)} of it; ${pct(row.prefix, row.bytes)} of the new request`);
+  }
 }
 const causes = new Map();
 for (const result of results) for (const row of result.rows.slice(1)) {

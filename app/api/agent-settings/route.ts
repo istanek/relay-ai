@@ -19,7 +19,7 @@ export async function POST(request: Request) {
     for (const [key, [min, max]] of Object.entries(ranges)) {
       if (!Number.isInteger(body[key]) || body[key] < min || body[key] > max) throw new Error(`${key} must be from ${min} to ${max}.`);
     }
-    const reservedInput = Math.ceil((Buffer.byteLength(JSON.stringify(tools)) + Buffer.byteLength(systemPrompt(new Date(), "[workspace]"))) / 3) + 2048;
+    const reservedInput = Math.ceil((Buffer.byteLength(JSON.stringify(tools)) + Buffer.byteLength(systemPrompt("[workspace]"))) / 3) + 2048;
     const minimumContext = Math.ceil((body.maxOutputTokens + reservedInput) / 1000) * 1000;
     if (body.contextTokens < minimumContext) throw new Error(`Use at least ${minimumContext.toLocaleString("en-US")} context tokens for this output limit and the current tools, or lower the output limit.`);
     const reducerEndpoint = String(body.reducerEndpoint ?? "");

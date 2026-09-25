@@ -109,28 +109,24 @@ export async function scriptedProvider({ runs, llama = true, ctx = 262144, after
 
 // ---------------------------------------------------------------- rendering
 export const text = (content) => typeof content === "string" ? content : Array.isArray(content) ? content.map(part => part.type === "text" ? part.text : "[image]").join("") : "";
-/** Where each part of the first system message starts; the replay attributes a changed prefix to the part it falls in. */
+/** Where each part of a system message starts; the replay attributes a changed prefix to the part it falls in. Since
+ *  step 4 the clock, task state, carried contract and plan, Continue packet, handoff references and recovery hint are in
+ *  each run's context block, and changing facts in notes: user-role envelopes in the history, not system text. */
 export const MARKERS = [
-  ["clock (run start)", "Today is "],
   ["static instructions", "Workspace: "],
   ["identity (SOUL/USER)", "\n\nUser-configured identity"],
   ["persona / team", "\n\nActive bot: "],
   ["Google policy", "Google Workspace uses built-in account tools"],
   ["response budget", "Response budget: "],
   ["X research allowance", "X research allowance: "],
-  ["task state (at run start)", "\n\nServer-owned task state: "],
   ["memory snapshot", "\n\nHistorical memory snapshot"],
   ["journal excerpts", "Recent workspace journal excerpts:"],
-  ["task contract", "\n\nTask contract (agent-proposed"],
-  ["plan (at run start)", "\n\nPlan at the start of this run"],
+  ["task contract (live, compacted history)", "\n\nTask contract (agent-proposed"],
   ["plan (live, compacted history)", "\n\nCurrent plan (stored task state)"],
   ["static language rules", "\n\nResponse language:\nWrite all"],
   ["conversation_memory (compaction)", "\n\nEarlier history has been compacted"],
-  ["language reminder (trailing note)", "Response language for this turn:"],
-  ["progress correction", "The harness observed repeated inspection"],
-  ["handoff reference", "Approved handoff"],
+  ["language reminder (trailing)", "Response language for this turn:"],
   ["worker policy", "You are a delegated research/review worker"],
-  ["output-recovery hint", "The previous response hit its output token limit"],
   ["closing instruction", "Tool execution is now disabled for this closing answer"],
 ];
 export function systemRegions(content, where) {
@@ -146,7 +142,8 @@ export function systemRegions(content, where) {
   return regions;
 }
 const renderCalls = (message) => (message.tool_calls ?? []).map(item => `\n<tool_call>${item.function.name} ${item.function.arguments}</tool_call>`).join("");
-const messageLabel = (message, index) => `msg[${index}] ${message.role}${message.name ? ` ${message.name}` : message.tool_calls ? ` -> ${message.tool_calls.map(item => item.function.name).join(",")}` : ""}`;
+const envelopeLabel = (message) => message.role !== "user" ? "" : text(message.content).startsWith("[Run context from the app") ? " (run block)" : text(message.content).startsWith("[Note from the app") ? " (note)" : "";
+const messageLabel = (message, index) => `msg[${index}] ${message.role}${envelopeLabel(message)}${message.name ? ` ${message.name}` : message.tool_calls ? ` -> ${message.tool_calls.map(item => item.function.name).join(",")}` : ""}`;
 
 /** order "system-tools": first system message, then the tool block, then the rest (Qwen3/Qwen3-Coder, DeepSeek templates).
  *  order "tools-first": the tool block, then every message in place (GLM, Kimi style). */
