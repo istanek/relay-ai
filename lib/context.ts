@@ -11,7 +11,7 @@ import { reduceCommandLog, hasKnownSecret } from "./evidenceReducer";
 import { botToolText } from "./botImage";
 import { assertGoogleConversationAccess, hasGoogleSources } from "./googleWorkspacePolicy";
 import { historicalArgumentReference } from "./historicalArguments";
-import { NOTE_LABEL, RUN_CONTEXT_LABEL, type RunContextRef } from "./runContext";
+import { NOTE_LABEL, RUN_CONTEXT_LABEL, isAppEnvelope, type RunContextRef } from "./runContext";
 
 /** Explicitly an estimate: tokenizers and vision encoders differ by provider. */
 export function estimateTokens(messages: Message[]): number {
@@ -234,8 +234,9 @@ export async function prepareMessages(conversationId: string, requestIndex: numb
     memory = state.memory; memorySource = "reused";
     if (newUnits.length || !memory) {
       const evidence = newUnits.map(unit => {
-        // Vision data never gets sent to the text reducer.
-        const text = JSON.stringify(unit.messages, (key, value) => key === "image_url" ? "[image attachment]" : value);
+        // Vision data never gets sent to the text reducer. Run blocks and notes are app state, not history: in front of an
+        // old request a block would take the start of its excerpt, which is where the user's goal is.
+        const text = JSON.stringify(unit.messages.filter(message => !isAppEnvelope(message)), (key, value) => key === "image_url" ? "[image attachment]" : value);
         return `[message ids: ${unit.ids.join(", ")}]\n${excerpt(text, unit.user ? 1600 : 900)}`;
       }).join("\n\n");
       const input = excerpt(`Previous memory:\n${memory}\n\nNewly omitted messages:\n${evidence}`, 24000);

@@ -95,7 +95,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const startBot = speaker.bot.id, heads = new Map<string, ConversationHead>();
   const identity = () => {
     let head = heads.get(speaker.bot.id);
-    if (!head) heads.set(speaker.bot.id, head = conversationHead(conversationId, root, speaker.bot.id, speaker.bot.id === startBot ? MAX_MEMORY_CHANGE_CHARS : 0));
+    if (!head) heads.set(speaker.bot.id, head = conversationHead(conversationId, root, speaker.bot.id, speaker.bot.id === startBot ? MAX_MEMORY_CHANGE_CHARS : 0, options.runId));
     cfg.agentIdentity = head.identity + personaInstruction(speaker.bot, roster, isWorker()) + googleAccountInstructions()
       + (guard.approved ? approvedHandoffInstruction(guard.approved, guard.repair) : ""); cfg.agentMemory = head.memory;
   };

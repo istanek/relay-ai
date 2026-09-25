@@ -16,7 +16,7 @@ import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
  * results stay under 10 KiB, below the ObservationPack threshold.
  */
 const clock = installReplayClock(); // before any app module reads the time
-const { closeDb, createConversation, addMessage, getRun, listMessages, listRuns, finishRun, savePlan } = await import("../lib/db.ts");
+const { closeDb, createConversation, addMessage, getRun, listMessages, listRuns, finishRun, runContextBlocks, savePlan } = await import("../lib/db.ts");
 const { activeRun, beginRun, stopRun } = await import("../lib/runs.ts");
 const { queueMessage } = await import("../lib/steering.ts");
 const { sseData } = await import("../lib/sse.ts");
@@ -42,6 +42,12 @@ const NOTES = Array.from({ length: 40 }, (_, i) => `Line ${i + 1}: the KV cache 
 const RECOVERY_START = OUTPUT_RECOVERY_HINT.slice(0, 48);
 const isBlock = message => message.role === "user" && text(message.content).startsWith(RUN_CONTEXT_LABEL);
 const isNote = message => message.role === "user" && text(message.content).startsWith(NOTE_LABEL);
+const MEMORY_PART = /\n\nMemory notes changed since the snapshot[^\n]*\n[^\n]*/;
+
+async function send(conversationId, content) {
+  const response = await chat(new Request("http://localhost/api/chat", { method: "POST", body: JSON.stringify({ conversationId, endpoint: "test", model: "test-model", message: { content } }) }));
+  for await (const _ of sseData(response.body)) { /* wait for the durable run */ }
+}
 
 async function scriptedConversation({ llama, env = {}, runs, between }) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
@@ -55,15 +61,11 @@ async function scriptedConversation({ llama, env = {}, runs, between }) {
   useProvider(provider.url, { LLM_CONTEXT_TOKENS: "262144", LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200",
     AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_LOG_DIR: "", SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "", ...env });
   conversationId = createConversation("Prefix stability").id;
-  const send = async (content) => {
-    const response = await chat(new Request("http://localhost/api/chat", { method: "POST", body: JSON.stringify({ conversationId, endpoint: "test", model: "test-model", message: { content } }) }));
-    for await (const _ of sseData(response.body)) { /* wait for the durable run */ }
-  };
-  await send(FIRST_REQUEST);
+  await send(conversationId, FIRST_REQUEST);
   await between?.({ conversationId, workspace });
   provider.nextRun();
-  await send(FOLLOWUP_REQUEST);
-  return { captured: provider.captured, conversationId, workspace };
+  await send(conversationId, FOLLOWUP_REQUEST);
+  return { captured: provider.captured, conversationId, workspace, statuses: listRuns(conversationId).map(run => run.status) };
 }
 
 /** The history as sent; on cloud the trailing runtime system messages are not history and may change. */
@@ -89,7 +91,8 @@ function assertAppendOnly(captured, llama) {
   return requests;
 }
 
-function assertScriptedRuns(captured, llama) {
+function assertScriptedRuns({ captured, statuses }, llama) {
+  assert.deepEqual(statuses, ["completed", "completed"]);
   const requests = assertAppendOnly(captured, llama);
   const run1 = requests.filter(entry => entry.run === 1), run2 = requests.filter(entry => entry.run === 2);
   assert.ok(run1.length >= 10 && run2.length >= 2, "both runs have their scripted rounds");
@@ -120,18 +123,19 @@ function assertScriptedRuns(captured, llama) {
 }
 
 test("llama.cpp: every request of both runs repeats the previous request and only appends", async () => {
-  assertScriptedRuns((await scriptedConversation({ llama: true })).captured, true);
+  assertScriptedRuns(await scriptedConversation({ llama: true }), true);
 });
 
 test("cloud: every request of both runs repeats the previous history; only the trailing system messages may change", async () => {
-  const { captured } = await scriptedConversation({ llama: false });
-  assertScriptedRuns(captured, false);
+  const result = await scriptedConversation({ llama: false }), { captured } = result;
+  assertScriptedRuns(result, false);
   const last = captured.at(-1).body.messages.at(-1);
   assert.equal(last.role, "system"); assert.match(last.content, /^Response language for this turn:/);
 });
 
 test("the remaining-requests note appears once per value from five down, appended after the round's tool results", async () => {
-  const { captured } = await scriptedConversation({ llama: true, env: { SPARK_TASK_MAX_ROUNDS: "10" } });
+  const { captured, statuses } = await scriptedConversation({ llama: true, env: { SPARK_TASK_MAX_ROUNDS: "10" } });
+  assert.equal(statuses[0], "budget_exhausted", "the first run spends the ten-request allowance; its closing answer ends it");
   const requests = assertAppendOnly(captured, true);
   const notes = captured.at(-1).body.messages.filter(isNote).map(message => text(message.content));
   assert.deepEqual(notes.map(note => Number(note.match(/including this one: (\d+)\./)?.[1])), [5, 4, 3, 2, 1]);
@@ -146,8 +150,9 @@ test("the remaining-requests note appears once per value from five down, appende
 
 test("memory saved between runs is told in the follow-up's block; a forgotten snapshot note rebuilds the head", async () => {
   let noteId;
-  const { captured, conversationId, workspace } = await scriptedConversation({ llama: true, runs: [[{ label: "answer", reply: { content: "Done." } }], [{ label: "answer", reply: { content: "Done again." } }]],
+  const { captured, conversationId, workspace, statuses } = await scriptedConversation({ llama: true, runs: [[{ label: "answer", reply: { content: "Done." } }], [{ label: "answer", reply: { content: "Done again." } }]],
     between: ({ workspace }) => { noteId = putAgentMemory({ scope: "workspace", key: "deploy_rule", value: "Deploy only from the release branch." }, workspace).id; } });
+  assert.deepEqual(statuses, ["completed", "completed"]);
   const [first, second] = captured;
   assert.equal(second.body.messages[0].content, first.body.messages[0].content, "a new note does not change the head");
   const block = text(second.body.messages.filter(isBlock).at(-1).content);
@@ -158,9 +163,41 @@ test("memory saved between runs is told in the follow-up's block; a forgotten sn
   const bot = getBot().id;
   assert.doesNotMatch(conversationHead(conversationId, workspace, bot).memory, /deploy_rule/, "the snapshot keeps its notes; changes stay in blocks");
   assert.match(conversationHead(conversationId, workspace, bot, 0).memory, /deploy_rule/, "no room for changes: the head is rebuilt with the note");
+  // The rebuilt snapshot has current memory, so the block told against the old one would contradict it: it loses its memory part.
+  const sent = text(second.body.messages.filter(isBlock).at(-1).content).slice(RUN_CONTEXT_LABEL.length + 1);
+  assert.equal(runContextBlocks(conversationId).get(listRuns(conversationId)[1].id), sent.replace(MEMORY_PART, ""));
+  assert.notEqual(sent.replace(MEMORY_PART, ""), sent);
   forgetAgentMemory(note.id, workspace, note.updated);
   const rebuilt = conversationHead(conversationId, workspace, bot);
   assert.doesNotMatch(rebuilt.memory, /deploy_rule/); assert.equal(rebuilt.changes, "");
+});
+
+test("a note told in a run block and forgotten later leaves the prompt; the next block tells the remaining changes again", async () => {
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
+  const bodies = [];
+  clock.reset();
+  const provider = await fakeProvider((body, response) => { bodies.push(body); clock.advance(61000); reply(response, { content: "Done." }); });
+  cleanups.push(() => provider.close());
+  useProvider(provider.url, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_LOG_DIR: "", SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "" });
+  const conversationId = createConversation("Forgotten note").id;
+  await send(conversationId, "First question.");
+  const wrong = putAgentMemory({ scope: "workspace", key: "deploy_rule", value: "WRONG-RULE: deploy from main." }, temp.path);
+  putAgentMemory({ scope: "workspace", key: "test_rule", value: "KEPT-RULE: run the tests before a release." }, temp.path);
+  await send(conversationId, "Second question.");
+  forgetAgentMemory(wrong.id, temp.path, wrong.updated);
+  await send(conversationId, "Third question.");
+  assert.deepEqual(listRuns(conversationId).map(run => run.status), ["completed", "completed", "completed"]);
+  assert.equal(bodies.length, 3);
+  const [, second, third] = bodies, blocks = body => body.messages.filter(isBlock).map(message => text(message.content));
+  assert.match(blocks(second)[1], /WRONG-RULE/); assert.match(blocks(second)[1], /KEPT-RULE/);
+  assert.ok(!JSON.stringify(third.messages).includes("WRONG-RULE"), "the forgotten note is nowhere in the next run's prompt");
+  assert.ok(![...runContextBlocks(conversationId).values()].some(block => block.includes("WRONG-RULE")), "nor in the stored blocks");
+  // The head was not rebuilt; the second run's block lost only its memory part, and the third block tells the kept note again.
+  assert.equal(third.messages[0].content, second.messages[0].content);
+  assert.equal(blocks(third)[1], blocks(second)[1].replace(MEMORY_PART, ""));
+  assert.match(blocks(third)[2], /KEPT-RULE/);
+  const changed = second.messages.findIndex((message, index) => index > 1 && isBlock(message));
+  assert.deepEqual(third.messages.slice(0, changed), second.messages.slice(0, changed), "the prompt before the changed block is still a shared prefix");
 });
 
 test("a Continue shows the carried plan and contract in its block; compacted history falls back to the live plan in the head", async () => {
