@@ -124,7 +124,11 @@ export type AgentMemoryEntry = { id: string; bot_id: string; scope: string; key:
 export type ConnectionSettings = {
   endpoints: { id: string; label: string; baseUrl: string; type: "ollama" | "openai" | "anthropic"; model: string; contextTokens: number | null; keyConfigured: boolean; apiKey?: string; removeKey?: boolean;
     /** Blank or missing means Auto. */
-    reasoning?: ReasoningChoice }[];
+    reasoning?: ReasoningChoice;
+    /** The connection to the llama-server this app starts: its context field sets that server's window. */
+    localServer?: boolean;
+    /** contextTokens is LLAMA_MAX_CTX from config.env, shown until a window is saved on the connection. */
+    contextFrom?: "LLAMA_MAX_CTX" }[];
   defaultModel: string;
   ollamaDiscovery?: boolean;
   searchProvider: "duckduckgo" | "brave" | "searxng" | "google" | "google-cse" | "ollama";

@@ -1,10 +1,37 @@
 import { saveConfigValues } from "./credentials";
 import { envKey, readConfig, type Endpoint } from "./provider";
+import { harnessSettings } from "./harnessSettings";
+import { boundedNumber } from "./limits";
+
+export const llamaPort = () => Number(process.env.LLAMA_PORT ?? 8080);
+export const llamaBaseUrl = () => `http://127.0.0.1:${llamaPort()}/v1`;
 
 function normalizedUrl(value: string) {
   const url = new URL(value);
   if (url.hostname === "localhost") url.hostname = "127.0.0.1";
   return url.href.replace(/\/+$/, "");
+}
+const sameServer = (a: string, b: string) => { try { return normalizedUrl(a) === normalizedUrl(b); } catch { return false; } };
+
+/** The connection that talks to the llama-server this app starts, if one exists. */
+export function localServerConnection(endpoints: Endpoint[] = readConfig().endpoints): Endpoint | undefined {
+  return endpoints.find(endpoint => endpoint.type === "openai" && sameServer(endpoint.baseUrl, llamaBaseUrl()));
+}
+
+/** LLAMA_MAX_CTX from config.env, which set the launch window before the local connection did; in the connection's range. */
+export function legacyWindow(): number | null {
+  const raw = process.env.LLAMA_MAX_CTX?.trim();
+  return raw && Number.isFinite(Number(raw)) && Number(raw) > 0 ? boundedNumber(raw, 0, 4096, 1000000) : null;
+}
+
+/**
+ * The inputs of the local server window (lib/localWindow.ts): the local connection's saved window,
+ * read like contextLimit() reads it, LLAMA_MAX_CTX and the Agent setting.
+ */
+export function localWindowSetting(): { setting: number | null; legacy: number | null; agent: number } {
+  const connection = localServerConnection(), raw = connection ? process.env[envKey(connection.id, "CONTEXT_TOKENS")] : undefined;
+  const setting = raw && Number.isFinite(Number(raw)) ? boundedNumber(raw, 0, 4096, 1000000) : null;
+  return { setting, legacy: legacyWindow(), agent: harnessSettings().contextTokens };
 }
 
 /** A successfully loaded model must also be reachable through the model picker. */

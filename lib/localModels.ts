@@ -1,16 +1,19 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, openSync, readSync, closeSync, readdirSync, statSync, lstatSync, readFileSync } from "node:fs";
 import { basename, join, dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { harnessSettings } from "./harnessSettings";
 import { db, getSetting, setSetting } from "./db";
 import { modelHome, llamaExecutable, importModelFiles } from "./modelLibrary";
 import { ensureLlamaRuntime } from "./nativeRuntime";
-import { ensureLocalModelConnection } from "./localModelConnection";
+import { ensureLocalModelConnection, llamaBaseUrl, llamaPort, localWindowSetting } from "./localModelConnection";
+import { requestedWindow, type LocalWindowFacts, type WindowLimit } from "./localWindow";
+import { ggufMemoryMetadata } from "./modelMemoryMetadata";
+import type { ModelMemoryMetadata } from "./modelFitTypes";
 import { isModelWeightFile } from "./modelFiles";
 import { modelImageSupport, modelPathInside, preparedProjector, type ImageSupport } from "./modelVision";
 import { hiddenExternalModels, isExternalModel, modelPathKey } from "./localModelVisibility";
 import { log } from "./log";
+export { llamaBaseUrl, llamaPort } from "./localModelConnection";
 
 const changes = globalThis as typeof globalThis & { sparkLocalModelChanging?: boolean };
 export function localModelChanging(baseUrl: string) {
@@ -69,12 +72,25 @@ export type LocalServerState = {
   restoring: boolean;
   /** Reported by the running server, never inferred from model/projector filenames. */
   supportsImages?: boolean;
+  /** The running server's window per slot (/props n_ctx) and its slot count. */
+  contextTokens?: number;
+  slots?: number;
+  /** The --ctx-size this app started the running server with. */
+  launchedContext?: number;
 };
 
+/** How this app started the running server: its window and why, and the prompt checkpoints it asked for. */
+export type LocalLaunch = {
+  pid: number | null; file: string; ctx: number; limit: WindowLimit; trained: number | null;
+  kind: LocalWindowFacts["kind"]; checkpointMinStep: number | null;
+  /** From the server's /props once it answers. */
+  reported: number | null; slots: number | null;
+};
 type LlamaState = {
   pid: number | null; file: string | null; loading: string | null; error: string | null;
   generation?: number; controller?: AbortController; stopping?: Promise<{ stopped: boolean; reason?: string }>;
   restoring?: boolean; restoreStarted?: boolean; restorePromise?: Promise<void>;
+  launch?: LocalLaunch;
 };
 const globalForLlama = globalThis as unknown as {
   sparkChatLlama?: LlamaState;
@@ -91,8 +107,6 @@ function reportFailure(message: string, clearSelection = true) {
   if (clearSelection) setSetting("models.lastLoadedFile", "");
 }
 
-export const llamaPort = () => Number(process.env.LLAMA_PORT ?? 8080);
-export const llamaBaseUrl = () => `http://127.0.0.1:${llamaPort()}/v1`;
 const defaultExe = llamaExecutable;
 
 /**
@@ -301,16 +315,19 @@ export async function localServerState(): Promise<LocalServerState> {
   }
 
   const probe = await portAnswers();
-  let supportsImages: boolean | undefined;
+  let supportsImages: boolean | undefined, contextTokens: number | undefined, slots: number | undefined;
   if (probe.model) {
     try {
       const response = await fetch(`${llamaBaseUrl().replace(/\/v1$/, "")}/props`, { redirect: "error", signal: AbortSignal.timeout(2000) });
       if (response.ok) {
         const props = await response.json();
         if (typeof props?.modalities?.vision === "boolean") supportsImages = props.modalities.vision;
+        contextTokens = whole(props?.default_generation_settings?.n_ctx); slots = whole(props?.total_slots);
       } else await response.body?.cancel();
     } catch { /* Older/custom servers may not advertise modalities. */ }
   }
+  const launch = ours ? localLaunch() : null;
+  if (launch && contextTokens) { launch.reported = contextTokens; launch.slots = slots ?? null; }
 
   return {
     running: Boolean(probe.model) && !current.loading,
@@ -324,21 +341,82 @@ export async function localServerState(): Promise<LocalServerState> {
     error: current.error,
     restoring: Boolean(current.restoring),
     ...(supportsImages !== undefined ? { supportsImages } : {}),
+    ...(contextTokens ? { contextTokens } : {}), ...(slots ? { slots } : {}),
+    ...(launch && !current.loading ? { launchedContext: launch.ctx } : {}),
   };
 }
 
-/**
- * Context is taken from what the model was trained for, capped by config: the
- * two models on this machine want 262144 and 8192, and one setting for both
- * would either waste a window or blow past it.
- */
-function contextFor(model: LocalModel): number {
-  const cap = Math.min(harnessSettings().contextTokens, Number(process.env.LLAMA_MAX_CTX || 1000000));
-  if (!model.trainedContext) return cap;
-  return Math.min(model.trainedContext, cap);
+const whole = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+
+/** How this app started the server that is running now; null when none of its own runs. */
+export function localLaunch(): LocalLaunch | null {
+  const current = state(), launch = current.launch;
+  return launch && launch.pid === current.pid && launch.file === current.file && isAlive(current.pid) ? launch : null;
 }
 
-function baseArgs(model: LocalModel, projector?: string): string[] {
+/**
+ * The window llama-server starts with: the local connection's Server context window, else
+ * LLAMA_MAX_CTX, else the Agent setting, never above what the model was trained for (the
+ * models on this machine want 262144 and 8192, and one value for both would either waste a
+ * window or blow past it).
+ */
+export function launchContext(model: Pick<LocalModel, "trainedContext">): { tokens: number; limit: WindowLimit } {
+  const requested = requestedWindow(localWindowSetting());
+  return model.trainedContext && model.trainedContext < requested.tokens ? { tokens: model.trainedContext, limit: "trained" } : { tokens: requested.tokens, limit: requested.source };
+}
+export const contextFor = (model: Pick<LocalModel, "trainedContext">): number => launchContext(model).tokens;
+
+/** The layout facts of a GGUF from its first 512 KiB, where the architecture keys sit before the tokenizer. */
+export function modelLayout(file: string): ModelMemoryMetadata {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, "r");
+    const buffer = Buffer.alloc(512 * 1024);
+    return ggufMemoryMetadata(buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, 0)));
+  } catch { return {}; }
+  finally { if (fd !== undefined) closeSync(fd); }
+}
+/** Hybrid (every Nth layer full attention), sliding-window and recurrent models cannot roll their cache back to an arbitrary position. */
+export function layoutKind(layout: ModelMemoryMetadata): LocalLaunch["kind"] {
+  return layout.fullAttentionInterval ? "hybrid" : layout.slidingWindow ? "sliding-window" : layout.recurrent ? "recurrent" : null;
+}
+
+/**
+ * Such a model reuses a cached prompt only from a checkpoint at or before the first changed token.
+ * llama-server b10360 spaces checkpoints at least 8,192 tokens apart, and the prompt changes a few
+ * thousand tokens in, so every change re-processed the whole prompt; 1,024 keeps a usable one near.
+ */
+export const CHECKPOINT_MIN_STEP = 1024;
+const helpShared = globalThis as typeof globalThis & { sparkLlamaHelp?: Map<string, Promise<string>> };
+/** The binary's --help text, read once per build (path, size and time), since an older build rejects flags it does not know. */
+export function llamaHelp(server: string): Promise<string> {
+  let key: string;
+  try { const info = statSync(server); key = `${server}|${info.size}|${info.mtimeMs}`; } catch { return Promise.resolve(""); }
+  const helpProbes = helpShared.sparkLlamaHelp ??= new Map();
+  let probe = helpProbes.get(key);
+  if (!probe) {
+    probe = new Promise<string>(resolve => {
+      try {
+        execFile(server, ["--help"], { windowsHide: true, timeout: 15000, maxBuffer: 4 * 1024 * 1024 },
+          // Some builds exit non-zero after printing the usage; the text is what counts.
+          (_error, stdout, stderr) => resolve(`${stdout ?? ""}\n${stderr ?? ""}`));
+      } catch { resolve(""); }
+    });
+    helpProbes.set(key, probe);
+  }
+  return probe;
+}
+
+async function launchPlan(model: LocalModel, signal: AbortSignal): Promise<Omit<LocalLaunch, "pid" | "reported" | "slots">> {
+  const window = launchContext(model), kind = layoutKind(modelLayout(model.file));
+  // A value the user set, as a flag or through llama-server's own variable, is theirs.
+  const userSet = /(?:^|\s)(?:--checkpoint-min-step|-cms)(?:[\s=]|$)/.test(process.env.LLAMA_EXTRA_ARGS ?? "") || Boolean(process.env.LLAMA_ARG_CHECKPOINT_MIN_SPACING_NT?.trim());
+  const supported = Boolean(kind) && !userSet && /--checkpoint-min-step\b/.test(await llamaHelp(model.server));
+  signal.throwIfAborted();
+  return { file: model.file, ctx: window.tokens, limit: window.limit, trained: model.trainedContext || null, kind, checkpointMinStep: supported ? CHECKPOINT_MIN_STEP : null };
+}
+
+function baseArgs(model: LocalModel, plan: Pick<LocalLaunch, "ctx" | "checkpointMinStep">, projector?: string): string[] {
   const extra = (process.env.LLAMA_EXTRA_ARGS ?? "").trim();
   if (projector) {
     modelPathInside(modelHome(), projector);
@@ -350,9 +428,10 @@ function baseArgs(model: LocalModel, projector?: string): string[] {
     "--host", "127.0.0.1",
     "--port", String(llamaPort()),
     "--n-gpu-layers", process.env.LLAMA_NGL ?? "99",
-    "--ctx-size", String(contextFor(model)),
+    "--ctx-size", String(plan.ctx),
     // Tool calling needs the model's own chat template applied.
     "--jinja",
+    ...(plan.checkpointMinStep ? ["--checkpoint-min-step", String(plan.checkpointMinStep)] : []),
     ...(extra ? extra.split(/\s+/) : []),
     ...(projector ? ["--mmproj", projector] : []),
   ];
@@ -441,7 +520,9 @@ export async function loadLocalModel(file: string, { restore = false }: { restor
   try {
     if (!existsSync(model.server)) model.server = await ensureLlamaRuntime(controller.signal);
     controller.signal.throwIfAborted();
-    const child = spawn(model.server, baseArgs(model, projector), {
+    const plan = await launchPlan(model, controller.signal);
+    if (!active()) throw new Error("Local model loading was cancelled.");
+    const child = spawn(model.server, baseArgs(model, plan, projector), {
     detached: false,
     stdio: ["ignore", "ignore", "pipe"],
     windowsHide: true,
@@ -482,7 +563,9 @@ export async function loadLocalModel(file: string, { restore = false }: { restor
 
   current.pid = child.pid ?? null;
   current.file = model.file;
-  log("info", "local_model.spawned", { model: model.name, pid: current.pid, port: llamaPort(), projector: Boolean(projector), restore });
+  current.launch = { ...plan, pid: current.pid, reported: null, slots: null };
+  log("info", "local_model.spawned", { model: model.name, pid: current.pid, port: llamaPort(), projector: Boolean(projector), restore,
+    ctx: plan.ctx, ctxLimit: plan.limit, trained: plan.trained, kind: plan.kind, checkpointMinStep: plan.checkpointMinStep });
 
   // A 17 GB model takes minutes off a cold cache, so this waits rather than
   // reporting a server that is listening but not yet answering.
@@ -496,10 +579,13 @@ export async function loadLocalModel(file: string, { restore = false }: { restor
     if (!active()) throw new Error("Local model loading was cancelled.");
     if (probe.model === model.name && isAlive(current.pid)) {
       current.loading = null;
-      log("info", "local_model.ready", { model: model.name, pid: current.pid, ms: Date.now() - (deadline - Number(process.env.LLAMA_LOAD_TIMEOUT_MS ?? 600000)) });
+      const ms = Date.now() - (deadline - Number(process.env.LLAMA_LOAD_TIMEOUT_MS ?? 600000));
       setSetting("models.lastLoadedFile", model.file);
       setSetting("models.lastError", "");
-      return localServerState();
+      // The server's own n_ctx and slots come from /props, which localServerState reads.
+      const ready = await localServerState();
+      log("info", "local_model.ready", { model: model.name, pid: current.pid, ms, ctx: ready.contextTokens ?? null, slots: ready.slots ?? null });
+      return ready;
     }
     await delay(250, undefined, { signal: controller.signal });
   }

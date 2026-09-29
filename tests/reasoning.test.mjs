@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { knownThinking, parseThinking, reasoningFamily, reasoningFields, reasoningLabel, resolveReasoning, withoutEffort } from "../lib/reasoning.ts";
+import { fallbackThinking, knownThinking, parseThinking, reasoningFamily, reasoningFields, reasoningFor, reasoningLabel, resolveReasoning, withoutEffort } from "../lib/reasoning.ts";
 import { modelContext } from "../lib/modelContext.ts";
 import { completeText, resolveEndpoint } from "../lib/provider.ts";
 import { addMessage, closeDb, createConversation, listMessages } from "../lib/db.ts";
@@ -171,4 +171,29 @@ test("grok behind a gateway: Auto sends nothing, recovery sends low; a saved Hig
     assert.equal(process.env.LLM_TEST_REASONING, saved, "recovery never changes the saved choice");
     closeDb(); for (const fn of cleanup.splice(0).reverse()) await fn();
   }
+});
+
+test("without reported levels, glm-5.3-flash, glm-5.3 and kimi-k3 on Ollama still run Auto at high; levels a server reports win", () => {
+  const ollama = { id: "o", label: "Ollama", type: "ollama", baseUrl: "http://127.0.0.1:9/v1", apiKey: "" };
+  const label = (model, extra = {}) => reasoningLabel(reasoningFor({ endpoint: ollama, model, enableThinking: true, temperature: .3, maxTokens: 512, ...extra }).wire);
+  assert.equal(label("glm-5.3-flash"), "effort=high"); assert.equal(label("glm-5.3"), "effort=high"); assert.equal(label("kimi-k3:cloud"), "effort=high");
+  assert.equal(label("deepseek-v4.1-flash"), "default", "a model outside the table keeps its default");
+  assert.equal(label("glm-5.3-flash", { thinking: { values: ["low", "high"], default: "high" } }), "default", "reported levels win over the table");
+  assert.equal(label("glm-5.3-flash", { reasoningEffort: "off" }), "effort=low", "a title on glm: its lowest level, never none");
+  assert.equal(label("kimi-k3", { reasoningEffort: "off" }), "effort=none");
+  assert.equal(label("glm-5.3-flash", { endpoint: { ...ollama, type: "openai", baseUrl: "https://gateway.example/v1" } }), "template=on", "the table is for Ollama only");
+  assert.deepEqual(fallbackThinking("GLM-5.3-Flash"), GLM);
+});
+
+test("glm on Ollama whose /api/show does not answer: the agent turn sends high, a title low", async () => {
+  const { root, chats } = await run((body, response, _count, request) => {
+    if (request.url.startsWith("/api/")) { response.writeHead(404); return response.end("not found"); }
+    if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "A title" }, finish_reason: "stop" }] }));
+    reply(response, { content: "Done." });
+  }, { LLM_TEST_TYPE: "ollama", LLM_MODEL: "glm-5.3-flash" });
+  const conv = conversation();
+  assert.equal((await runChat(conv.id, () => {}, { endpoint: "test", model: "glm-5.3-flash", workspace: root })).status, "completed");
+  assert.deepEqual(chats().filter(body => body.stream).map(body => body.reasoning_effort), ["high"]);
+  await completeText(resolveEndpoint("test"), "glm-5.3-flash", "System", "Title this");
+  assert.equal(chats().at(-1).reasoning_effort, "low");
 });

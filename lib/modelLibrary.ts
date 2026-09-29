@@ -11,7 +11,8 @@ import { ensureLlamaRuntime, llamaExecutable, nativeRuntimeStatus, runtimeSuppor
 import { modelHardware } from "./modelHardware";
 import { assessModelFit } from "./modelFit";
 import { ggufMemoryMetadata } from "./modelMemoryMetadata";
-import { harnessSettings } from "./harnessSettings";
+import { localWindowSetting } from "./localModelConnection";
+import { requestedWindow } from "./localWindow";
 import type { HardwareSnapshot, ModelFit, ModelMemoryMetadata } from "./modelFitTypes";
 import { isModelWeightFile } from "./modelFiles";
 import { managedModelSnapshot, modelPathInside, modelRelativePath, selectImageProjector, snapshotProjector, verifyModelFile, type ModelSnapshot } from "./modelVision";
@@ -128,7 +129,8 @@ async function downloadAssessment(manifest: HubManifest, format: ModelFormat, fi
     } catch { signal?.throwIfAborted(); /* An unverified cache estimate must not become a false green badge. */ }
   }
   signal?.throwIfAborted();
-  const context = Math.min(harnessSettings().contextTokens, Math.max(1, Number(process.env.LLAMA_MAX_CTX) || 1000000));
+  // The window a load would start this model with (lib/localModels.ts launchContext); the fit clamps it to the trained context.
+  const context = requestedWindow(localWindowSetting()).tokens;
   const fit = assessModelFit({ hardware: hardware || await modelHardware(modelHome(), refresh), weightBytes: selected.filter(f => /\.(gguf|safetensors)$/i.test(f.path)).reduce((sum, f) => sum + f.bytes, 0), downloadBytes: selected.reduce((sum, f) => sum + f.bytes, 0), metadata,
     contextTokens: context, customRuntime: !!process.env.LLAMA_EXTRA_ARGS?.trim(), cpuOnly: process.env.LLAMA_NGL === "0" });
   const projector = format === "gguf" ? selectImageProjector(manifest.files, file) : undefined;
@@ -254,7 +256,7 @@ async function imagePreparation(file: string, signal?: AbortSignal) {
   const present = existsSync(target);
   if (present) await verifyModelFile(target, projector, signal);
   const fit = assessModelFit({ hardware: await modelHardware(modelHome()), weightBytes: weights.reduce((sum, weight) => sum + weight.bytes, 0) + projector.bytes,
-    downloadBytes: present ? 0 : projector.bytes, contextTokens: harnessSettings().contextTokens, customRuntime: !!process.env.LLAMA_EXTRA_ARGS?.trim(), cpuOnly: process.env.LLAMA_NGL === "0" });
+    downloadBytes: present ? 0 : projector.bytes, contextTokens: requestedWindow(localWindowSetting()).tokens, customRuntime: !!process.env.LLAMA_EXTRA_ARGS?.trim(), cpuOnly: process.env.LLAMA_NGL === "0" });
   fit.imageComponent = { file: projector.path, bytes: projector.bytes };
   fit.reasons.push("Only the missing image component is downloaded. The memory estimate includes the existing text model and projector, but image encoding can need additional memory.");
   return { snapshot, manifest, projector, target, present, fit };

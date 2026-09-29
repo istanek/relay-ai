@@ -4,44 +4,132 @@ import { parseThinking, rememberThinking, type ThinkingLevels } from "./reasonin
 
 export type ModelContext = { limit: number; maxOutputTokens?: number; ollamaContext?: number; supportsThinking?: boolean; supportsImages?: boolean; systemMessagesFirst?: boolean; thinking?: ThinkingLevels };
 const positive = (value: unknown): number | undefined => typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
-export async function modelContext(endpoint: Endpoint, model: string, requested: number, signal?: AbortSignal): Promise<ModelContext> {
+
+/** Loopback, private and link-local addresses and LAN names: a server on this machine or network. */
+export function isLocalHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (host.includes(":")) return host === "::1" || /^f[cd][0-9a-f]{2}:/.test(host) || /^fe[89ab][0-9a-f]:/.test(host);
+  const v4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 127 || a === 10 || a === 0 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+  }
+  return !host.includes(".") || /\.(?:localhost|local|lan|internal|home\.arpa)$/.test(host);
+}
+
+/** What the probes found, before the Agent's window is applied. */
+type Facts =
+  | { kind: "anthropic"; maxInput?: number; maxOutput?: number }
+  | { kind: "ollama"; showed: boolean; limits: number[]; supportsImages?: boolean; thinking?: ThinkingLevels; native: boolean; supportsThinking: boolean; running?: number }
+  | { kind: "openai"; served?: number; listed?: number; supportsImages?: boolean; systemFirst: boolean };
+type Probe = { facts: Facts; complete: boolean };
+type Reply = { ok: boolean; status: number; data: any } | null;
+
+/**
+ * One discovery pass; each request gets `timeoutMs`, and a caller's signal stops them all.
+ * `complete` means every request got an answer that will not change on a retry: the data, or a
+ * 404/405 for an endpoint the server does not have. A timeout, an auth failure or a 5xx is not.
+ */
+async function probe(endpoint: Endpoint, model: string, timeoutMs: number, caller?: AbortSignal): Promise<Probe> {
   const headers = providerHeaders(endpoint);
   const root = endpoint.baseUrl.replace(/\/v1$/, "");
+  const replies: Reply[] = [];
   const read = async (url: string, body?: unknown) => {
+    let reply: Reply = null;
     try {
       const response = await fetch(url, { method: body ? "POST" : "GET", redirect: "error", headers: { ...headers, ...(body ? { "content-type": "application/json" } : {}) },
-        ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.any([AbortSignal.timeout(2000), ...(signal ? [signal] : [])]) });
-      return response.ok ? await response.json() : null;
-    } catch { signal?.throwIfAborted(); return null; }
+        ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(caller ? [caller] : [])]) });
+      reply = { ok: response.ok, status: response.status, data: response.ok ? await response.json() : null };
+      if (!response.ok) await response.body?.cancel().catch(() => {});
+    } catch { caller?.throwIfAborted(); }
+    replies.push(reply);
+    return reply?.data ?? null;
   };
+  const complete = () => replies.every(reply => reply && (reply.ok || reply.status === 404 || reply.status === 405));
   if (endpoint.type === "anthropic") {
     const data = await read(`${endpoint.baseUrl}/models/${encodeURIComponent(model)}`);
-    return { limit: Math.min(requested, positive(data?.max_input_tokens) ?? requested), maxOutputTokens: positive(data?.max_tokens) };
+    return { facts: { kind: "anthropic", maxInput: positive(data?.max_input_tokens), maxOutput: positive(data?.max_tokens) }, complete: complete() };
   }
   // An ollama.com URL saved as OpenAI-compatible is still Ollama and reports the same metadata.
   if (isOllamaEndpoint(endpoint)) {
     const data = await read(`${root}/api/show`, { model });
     const supportsImages = Array.isArray(data?.capabilities) && data.capabilities.every((value: unknown) => typeof value === "string")
       ? data.capabilities.includes("vision") : undefined;
-    const thinking = parseThinking(data?.thinking);
-    if (data) rememberThinking(endpoint, model, thinking);
-    const levels = thinking ? { thinking } : {};
     const limits = Object.entries(data?.model_info ?? {}).filter(([key]) => key.endsWith(".context_length")).map(([, value]) => positive(value)).filter((value): value is number => Boolean(value));
-    if (limits.length) {
-      const limit = Math.min(requested, ...limits);
-      return { limit, supportsImages, ...levels, ...(!data.remote_model && new URL(root).hostname !== "ollama.com" ? { ollamaContext: limit, supportsThinking: data.capabilities?.includes("thinking") === true } : {}) };
+    const facts: Facts = { kind: "ollama", showed: Boolean(data), limits, supportsImages, thinking: parseThinking(data?.thinking),
+      native: Boolean(data) && !data.remote_model && new URL(root).hostname !== "ollama.com", supportsThinking: data?.capabilities?.includes("thinking") === true };
+    if (!limits.length) {
+      const running = await read(`${root}/api/ps`);
+      facts.running = positive(running?.models?.find?.((item: { name: string; model: string }) => item.name === model || item.model === model || item.name === `${model}:latest`)?.context_length);
     }
-    const running = await read(`${root}/api/ps`);
-    const loaded = running?.models?.find((item: { name: string; model: string }) => item.name === model || item.model === model || item.name === `${model}:latest`);
-    return { limit: Math.min(requested, positive(loaded?.context_length) ?? requested), supportsImages, ...levels };
+    return { facts, complete: complete() };
   }
   const [props, models] = await Promise.all([hostedProtocol(endpoint) ? null : read(`${root}/props`), read(`${endpoint.baseUrl}/models`)]);
-  const entry = models?.data?.find((item: { id: string }) => item.id === model);
-  const supportsImages = typeof props?.modalities?.vision === "boolean"
-    && (!props.model_alias || props.model_alias === model) ? props.modalities.vision : undefined;
-  return { systemMessagesFirst: typeof props?.chat_template === "string" && Boolean(props.chat_template), supportsImages,
-    limit: Math.min(requested, positive(props?.default_generation_settings?.n_ctx) ?? requested,
-    positive(entry?.context_length) ?? positive(entry?.max_model_len) ?? positive(entry?.meta?.n_ctx_train) ?? requested) };
+  const entry = models?.data?.find?.((item: { id: string }) => item.id === model);
+  return { complete: complete(), facts: { kind: "openai", systemFirst: typeof props?.chat_template === "string" && Boolean(props.chat_template),
+    supportsImages: typeof props?.modalities?.vision === "boolean" && (!props.model_alias || props.model_alias === model) ? props.modalities.vision : undefined,
+    served: positive(props?.default_generation_settings?.n_ctx), listed: positive(entry?.context_length) ?? positive(entry?.max_model_len) ?? positive(entry?.meta?.n_ctx_train) } };
+}
+
+function fromFacts(endpoint: Endpoint, model: string, facts: Facts, requested: number): ModelContext {
+  if (facts.kind === "anthropic") return { limit: Math.min(requested, facts.maxInput ?? requested), maxOutputTokens: facts.maxOutput };
+  if (facts.kind === "openai") return { systemMessagesFirst: facts.systemFirst, supportsImages: facts.supportsImages, limit: Math.min(requested, facts.served ?? requested, facts.listed ?? requested) };
+  if (facts.showed) rememberThinking(endpoint, model, facts.thinking);
+  const levels = facts.thinking ? { thinking: facts.thinking } : {};
+  if (facts.limits.length) {
+    const limit = Math.min(requested, ...facts.limits);
+    return { limit, supportsImages: facts.supportsImages, ...levels, ...(facts.native ? { ollamaContext: limit, supportsThinking: facts.supportsThinking } : {}) };
+  }
+  return { limit: Math.min(requested, facts.running ?? requested), supportsImages: facts.supportsImages, ...levels };
+}
+
+// Cloud facts per connection type, URL and model: a run, each delegated worker and a handoff would otherwise wait
+// seconds for the same answers. On globalThis, so saving connections clears the cache every route bundle reads.
+const CACHE_MS = 10 * 60_000, RETRY_MS = 60_000;
+/** `complete`: the value came from a complete probe. A failed probe is retried after a minute, not on every run. */
+type Entry = { value: Facts; until: number; complete: boolean };
+type FactCache = { generation: number; facts: Map<string, Entry>; pending: Map<string, Promise<Facts>> };
+const shared = globalThis as typeof globalThis & { sparkModelFacts?: FactCache };
+const factCache = () => shared.sparkModelFacts ??= { generation: 0, facts: new Map(), pending: new Map() };
+/** Saving connections forgets every cached answer, including probes still in flight. */
+export function clearModelContextCache(): void {
+  const cache = factCache();
+  cache.generation += 1; cache.facts.clear(); cache.pending.clear();
+}
+function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
+/**
+ * The window a model can use, capped by `requested`, and what the server says about thinking,
+ * images and message order. A server on this machine or network is asked each time within 2 s:
+ * its loaded window changes with a reload. A cloud one gets 5 s, and its answers are kept for
+ * 10 minutes; when it does not answer in time, the last complete answers are used.
+ */
+export async function modelContext(endpoint: Endpoint, model: string, requested: number, signal?: AbortSignal): Promise<ModelContext> {
+  signal?.throwIfAborted();
+  if (isLocalHost(new URL(endpoint.baseUrl).hostname)) return fromFacts(endpoint, model, (await probe(endpoint, model, 2000, signal)).facts, requested);
+  const cache = factCache(), key = `${endpoint.type}|${endpoint.baseUrl}|${model}`, known = cache.facts.get(key);
+  if (known && Date.now() < known.until) return fromFacts(endpoint, model, known.value, requested);
+  let pending = cache.pending.get(key);
+  if (!pending) {
+    const generation = cache.generation;
+    // Not tied to one caller's signal: a worker that stops must not fail the probe the others wait for.
+    const started: Promise<Facts> = probe(endpoint, model, 5000).then(result => {
+      const entry: Entry = result.complete ? { value: result.facts, until: Date.now() + CACHE_MS, complete: true }
+        : { value: known?.complete ? known.value : result.facts, until: Date.now() + RETRY_MS, complete: Boolean(known?.complete) };
+      if (generation === cache.generation) cache.facts.set(key, entry);
+      return entry.value;
+    }).finally(() => { if (cache.pending.get(key) === started) cache.pending.delete(key); });
+    cache.pending.set(key, pending = started);
+  }
+  return fromFacts(endpoint, model, await untilAborted(pending, signal), requested);
 }
 
 /** Recover only explicitly reported context capacities, never an arbitrary token count in an error. */

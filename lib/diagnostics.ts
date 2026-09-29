@@ -8,6 +8,7 @@ import { workspaceRoot } from "./workspace";
 import { schedulerRunning } from "./scheduledTasks";
 import { bots } from "./bots";
 import type { RunSpeed, RunStats } from "./types";
+import { describeLocalWindow, type LocalWindowFacts, type WindowLimit } from "./localWindow";
 
 /**
  * What a support conversation needs first: where this app keeps its data,
@@ -23,6 +24,8 @@ export type DiagnosticsReport = {
   /** contextCap: the connection's own window limit; null when it follows the Agent setting. */
   connections: { id: string; label: string; type: string; host: string; hasKey: boolean; reasoning: string; contextCap: number | null }[];
   settings: { approvalMode: string; typeSafeEnabled: boolean; typeSafeModel: string; contextTokens: number; maxOutputTokens: number; maxRunSeconds: number; defaultModel: string };
+  /** The local llama-server window: its inputs (lib/localWindow.ts), the window the agent uses and what limits it. */
+  localServer: (LocalWindowFacts & { window: number; launch: number; limits: WindowLimit[]; memoryFit: number | null; reloadNeeded: boolean }) | null;
   scheduler: { running: boolean };
   speed: { models: SpeedModel[]; recent: SpeedRun[] };
   recentLog: { ts: string; level: string; event: string; detail: string }[];
@@ -145,7 +148,9 @@ function maskKnownSecrets<T>(report: T, config: ReturnType<typeof readConfig>): 
   return JSON.parse(text);
 }
 
-export function diagnosticsReport(): DiagnosticsReport {
+/** `local`: the local server window's facts, which the route reads asynchronously (lib/localWindowFacts.ts). */
+export function diagnosticsReport(local: LocalWindowFacts | null = null): DiagnosticsReport {
+  const view = local && describeLocalWindow(local);
   const handle = db();
   const count = (sql: string) => { try { return (handle.prepare(sql).get() as { n: number }).n; } catch { return -1; } };
   const path = dbPath();
@@ -169,6 +174,7 @@ export function diagnosticsReport(): DiagnosticsReport {
     connections: config.endpoints.map(endpoint => ({ id: endpoint.id, label: endpoint.label, type: endpoint.type, host: host(endpoint.baseUrl), hasKey: Boolean(endpoint.apiKey) && endpoint.apiKey !== "not-needed", reasoning: endpoint.reasoning ?? "auto",
       contextCap: Number(process.env[envKey(endpoint.id, "CONTEXT_TOKENS")]) || null })),
     settings: { approvalMode: settings.approvalMode, typeSafeEnabled: settings.typeSafeEnabled, typeSafeModel: settings.typeSafeModel, contextTokens: settings.contextTokens, maxOutputTokens: settings.maxOutputTokens, maxRunSeconds: settings.maxRunSeconds, defaultModel: config.defaultModel || "" },
+    localServer: local && view ? { ...local, window: view.window, launch: view.launch.tokens, limits: view.limits, memoryFit: view.memoryFit, reloadNeeded: view.reloadNeeded } : null,
     scheduler: { running: schedulerRunning() },
     speed: speedReport(),
     recentLog: recentLogEntries(logFile),

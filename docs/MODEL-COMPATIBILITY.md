@@ -15,11 +15,17 @@ not start a transfer, install a runtime, change the active model or change conte
 The hardware overview shows RAM, available RAM, GPU identity/VRAM where measured,
 disk space and unified memory. NVIDIA RTX Spark N1X is recognized by its specific
 device name in both NVIDIA and Windows fallback probes; its RAM and GPU memory
-are counted once, as for GB10. This does not measure the CUDA allocation limit.
-The existing conservative shared-memory allowance remains in effect.
+are counted once, as for GB10. On Windows, N1X reports only the GPU's dedicated
+carve-out (16,320 MiB on the 64 GiB machine), memory the operating system does
+not count as RAM; a unified GPU total below half of RAM is taken as such a
+carve-out and added to RAM before the 70% allowance (46.2 + 15.9 GiB gives a
+43.5 GiB budget). A unified GPU that reports about the whole pool is not added
+again. This does not measure the CUDA allocation limit.
 
-The two models use hybrid architectures whose context cache is not estimated by
-this implementation. They therefore show **Context memory unverified**, even when
+The two models use hybrid architectures: only every fourth layer keeps a
+key/value cache. When the GGUF header names `full_attention_interval`, the cache
+is estimated for those layers plus a 512 MiB recurrent-state allowance (below).
+Without a readable header they show **Context memory unverified**, even when
 their weights fit. **Starter pick · verify fit** is provisional: it requires a
 known budget, sufficient current free memory, disk space and at least 4 GiB beyond
 weights plus the normal runtime reserve. Unknown/custom/CPU-only configurations,
@@ -164,13 +170,18 @@ metadata. It uses a Range request, bounds the bytes consumed even when a server
 ignores Range, and cancels the stream afterwards. It does not download or load the
 whole model, run inference, execute repository code or trust model-card instructions.
 Parsed headers are cached for up to 32 variants; a direct download can still use
-the weight-only assessment when no header check was done. Safetensors and unknown
-or hybrid architectures retain an unknown context-cache estimate.
+the weight-only assessment when no header check was done. Safetensors,
+sliding-window and unknown architectures retain an unknown context-cache estimate.
 
 For recognized full-attention GGUF decoder layouts, the F16 cache estimate for
 one context is `layers * KV heads * (key width + value width) * 2 * context`.
-Context follows the app's configured cap, limited by available training metadata.
-The estimate does not model recurrent/MLA/hybrid caches, sliding-window savings,
+For hybrids that name their interval (qwen3next, qwen35, qwen35moe), layers is
+the block count divided by `full_attention_interval`, plus 512 MiB for the
+recurrent state: Qwen3-Coder-Next needs 24 KiB per token, Qwen3.8 27B 64 KiB.
+Context is the window a local load would start with: the local connection's
+Server context window, `LLAMA_MAX_CTX` while that is empty, else the Agent
+context window, limited by available training metadata. The estimate does not
+model MLA caches, sliding-window savings, per-slot recurrent checkpoints,
 parallel requests or custom runtime arguments. Unknown values stay unknown;
 they are not replaced by zero. The provisional runtime reserve is the larger of
 1 GiB and 20% of weight-file size. Discrete GPUs additionally retain the larger of
