@@ -1,14 +1,14 @@
 import { addMessage, appendRuntimeNote, getAgentState, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock, updateMessage } from "./db";
-import { estimateTokens, requiredInputReserve, prepareMessages } from "./context";
+import { requiredInputReserve, prepareMessages } from "./context";
 import { availableTools } from "./tools";
 import { log } from "./log";
 import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, type TurnConfig, type TurnResult } from "./provider";
 import { modelContext, reportedContextLimit } from "./modelContext";
 import { conversationHead, MAX_MEMORY_CHANGE_CHARS, type ConversationHead } from "./promptHead";
-import { LIMIT_NOTE_PREFIX, NOTE_LABEL, limitNote, noteTarget, runContextBlock, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "./runContext";
+import { LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "./runContext";
 import { workspaceRoot } from "./workspace";
 import type { Emit, RunStats, RunStatus } from "./types";
-import { OUTPUT_RECOVERY_HINT, OutputLimitError, effectiveOutputTokens, limitToTell, outputBudgetInstruction, outputLimitReason, reduceOutputReasoning } from "./outputBudget";
+import { OUTPUT_RECOVERY_HINT, OutputLimitError, effectiveOutputTokens, limitToTell, outputBudgetInstruction, outputLimitReason, reduceOutputReasoning, statedOutputTokens } from "./outputBudget";
 import { codeProgressReporter, endCodeProgress } from "./codeProgress";
 import { isWorker } from "./workerPolicy";
 import type { ScheduledRunInfo } from "./taskTypes";
@@ -81,9 +81,12 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const cfg: TurnConfig = { endpoint: initialEndpoint, model: initialModel, enableThinking: settings.enableThinking, temperature: settings.temperature, maxTokens: settings.maxTokens };
   const researchLimits = researchBudgetInstruction();
   const progress = new RunProgress();
-  // The head states the run's output ceiling; a smaller limit for one request is a note.
+  // The head states the run's output ceiling; a smaller limit for one request is a note. A head that stated the request's
+  // own limit was a few tokens shorter at small limits; limitOverhead lets that difference use the margin.
   const budgetedConfig = (): TurnConfig => ({ ...cfg,
-    agentIdentity: `${cfg.agentIdentity ?? ""}\n\n${outputBudgetInstruction(budget.outputCeiling)}${researchLimits ? `\n\n${researchLimits}` : ""}` });
+    agentIdentity: `${cfg.agentIdentity ?? ""}\n\n${outputBudgetInstruction(budget.outputCeiling)}${researchLimits ? `\n\n${researchLimits}` : ""}`,
+    limitOverhead: Math.max(0, Math.ceil((Buffer.byteLength(outputBudgetInstruction(budget.outputCeiling))
+      - Buffer.byteLength(outputBudgetInstruction(statedOutputTokens(budget.outputCeiling, cfg.maxTokens)))) / 3)) });
   const roster = bots();
   // The state records are shared by reference with the runLoop* modules; a
   // handoff or a recovery mutates the object every closure reads.
@@ -107,14 +110,14 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   Object.assign(cfg, capacity, { contextTokens: capacity.limit, maxTokens: effectiveOutputTokens(settings.maxTokens, capacity.limit, capacity.maxOutputTokens) });
   const budget: OutputBudget = { outputCeiling: cfg.maxTokens, recoveringOutput: false, resumedFromCutoff: false };
   // room: what the context leaves for the response after the indispensable input; max_tokens is min(ceiling, room), at
-  // least 128 tokens, or at least the limit the model reads when that is smaller: a note is what may leave less than 128,
-  // and the limit it states still fits. A room below both fails in prepareMessages, as before.
+  // least 128 tokens, as before run blocks and notes. Their labels and limit lines take it only above 1 KiB
+  // (requiredInputReserve); a room below 128 fails in prepareMessages, as before.
   let room = cfg.maxTokens;
-  const preparedConfig = (requestIndex: number, pressure: number, told?: number) => {
+  const preparedConfig = (requestIndex: number, pressure: number) => {
     cfg.maxTokens = budget.outputCeiling;
     const inputReserve = requiredInputReserve(conversationId, requestIndex, budgetedConfig(), root, pressure, speaker.bot);
     room = cfg.contextTokens! - inputReserve;
-    cfg.maxTokens = Math.max(Math.min(128, told ?? 128), Math.min(budget.outputCeiling, room));
+    cfg.maxTokens = Math.max(128, Math.min(budget.outputCeiling, room));
     return budgetedConfig();
   };
   // The run block is set once, before the first request. `statements` records what the block and later notes told the
@@ -127,15 +130,14 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     cfg.runContext = { runId: options.runId, block, anchor };
     if (options.runId) saveRunContextBlock(options.runId, block);
   };
-  // The limit a note or the block states must not exceed max_tokens once it is in the prompt. It sits in an indispensable
-  // unit, which requiredInputReserve counts divided by the pressure (0.65 after a context rejection), so the room is
-  // reduced by the note's tokens over the pressure, sized with the widest limit line. Without other facts, no note is
-  // needed while the told limit still fits. extra: a shortfall measured after an earlier attempt.
-  const limitFor = (told: number | undefined, facts: string, pressure: number, extra: number) => {
-    if (!facts && !extra && limitToTell(told, budget.outputCeiling, room) === null) return null;
-    const noteTokens = estimateTokens([{ role: "user", content: `${NOTE_LABEL}\n${[facts, limitNote(budget.outputCeiling)].filter(Boolean).join("\n\n")}` }]);
-    return limitToTell(told, budget.outputCeiling, room - Math.ceil(noteTokens / pressure) - extra);
-  };
+  // The limit a note or the block states must not exceed max_tokens once it is in the prompt. A note's other facts are
+  // input, which requiredInputReserve counts divided by the pressure (0.65 after a context rejection), so they are taken
+  // from the room first. Its label and limit line take room only from a response above 1 KiB that the memory reserve does
+  // not pay them from (requiredInputReserve), and that limit is rounded down to 1 KiB anyway; noteRound measures what is
+  // left. No note is needed while the told limit still fits. extra: a shortfall measured after an earlier attempt.
+  const roomAfter = (facts: string, pressure: number, extra: number) => room - extra - (facts ? Math.ceil(Math.ceil(Buffer.byteLength(JSON.stringify(facts)) / 3) / pressure) : 0);
+  const limitFor = (told: number | undefined, facts: string, pressure: number, extra: number) =>
+    limitToTell(told, budget.outputCeiling, Math.max(128, roomAfter(facts, pressure, extra)));
   // A request can be prepared again before it is sent: another pass, the closing answer, a retry after a context
   // rejection. The model never read what the earlier preparation wrote, so it is taken back and every preparation starts
   // from what sent requests told: one request never adds two limit lines, and a retry charges its note at its pressure.
@@ -154,18 +156,19 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     const limit = limitFor(baseline.limit, "", pressure, extra);
     statements = [{ told: limit === null ? { ...baseline } : { ...baseline, limit } }];
     if (limit !== null) setBlock(limit);
-    return preparedConfig(requestIndex, pressure, limit ?? undefined);
+    return preparedConfig(requestIndex, pressure);
   };
   /** A later request tells what changed since the previous one in a note on the run's last rendered row before this
    * round's steering rows. omitted: the rows it is expected to compact away; what they told counts as untold. */
   const tellInNote = (requestIndex: number, steering: ReadonlySet<string>, pressure: number, omitted: ReadonlySet<string>, extra: number) => {
     const told = visibleTold(statements, omitted);
-    const config = preparedConfig(requestIndex, pressure, told.limit);
+    const config = preparedConfig(requestIndex, pressure);
     const now: NoteState = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progress.instruction().trim(), repair: verdict.repairNote,
       handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim() };
-    let facts = runtimeNote(told, now), limit = limitFor(told.limit, facts.text, pressure, extra);
-    // A note whose facts would leave the response less than 128 tokens tells only the limit; the facts wait for a later round.
-    if (facts.text && typeof limit === "number" && limit < 128) { facts = { ...facts, text: "", facts: {} }; limit = limitFor(told.limit, "", pressure, extra); }
+    let facts = runtimeNote(told, now);
+    // Facts that would leave the response less than 128 tokens wait for a later round; the note tells only the limit.
+    if (facts.text && roomAfter(facts.text, pressure, extra) < 128) facts = { ...facts, text: "", facts: {} };
+    const limit = limitFor(told.limit, facts.text, pressure, extra);
     const note = [facts.text, limit === null ? "" : limitNote(limit)].filter(Boolean).join("\n\n");
     const quiet = () => {
       if (!Object.keys(facts.silent).length) return;
@@ -179,15 +182,15 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     appendRuntimeNote(target, note);
     statements.push({ row: target, told: limit === null ? facts.facts : { ...facts.facts, limit } });
     quiet();
-    return preparedConfig(requestIndex, pressure, visibleTold(statements, omitted).limit);
+    return preparedConfig(requestIndex, pressure);
   };
-  /** The config for one request, after telling the model what changed since its previous request. The note's cost is
-   * estimated before it is written; should the measured room fall short of the stated limit, a smaller one is told. */
+  /** The config for one request, after telling the model what changed since its previous request. The cost of a note's
+   * facts is estimated before it is written; should max_tokens fall short of the stated limit, a smaller one is told. */
   const noteRound = (requestIndex: number, first: boolean, steering: ReadonlySet<string>, pressure: number, omitted: ReadonlySet<string>): TurnConfig => {
     for (let attempt = 1, extra = 0; ; attempt += 1) {
       startDraft(requestIndex);
       const config = first ? tellInBlock(requestIndex, pressure, extra) : tellInNote(requestIndex, steering, pressure, omitted, extra);
-      const shortfall = (visibleTold(statements, omitted).limit ?? budget.outputCeiling) - Math.min(budget.outputCeiling, room);
+      const shortfall = (visibleTold(statements, omitted).limit ?? budget.outputCeiling) - cfg.maxTokens;
       if (shortfall <= 0 || attempt === 3) return config;
       extra += shortfall;
     }

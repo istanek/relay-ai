@@ -26,6 +26,9 @@ export type Message = { role: "system" | "user" | "assistant" | "tool"; content?
 export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: boolean; temperature: number; maxTokens: number; contextTokens?: number; ollamaContext?: number; supportsThinking?: boolean; supportsImages?: boolean; systemMessagesFirst?: boolean; agentIdentity?: string; agentMemory?: string; skipAuxiliaryReduction?: boolean;
   /** The run whose context block the history renders, and marks as indispensable (lib/runContext.ts). */
   runContext?: RunContextRef;
+  /** Tokens the head spends stating the run's ceiling instead of this request's own limit (lib/llm.ts). Like the run
+   * block's and notes' labels and limit lines, they may use the context margin (lib/context.ts). */
+  limitOverhead?: number;
   /** A cap below the connection's Reasoning choice: output recovery and closing answers ("low"), auxiliary text ("off"). */
   reasoningEffort?: ReasoningFloor;
   /** The levels the model lists (Ollama /api/show), when it reports them. */

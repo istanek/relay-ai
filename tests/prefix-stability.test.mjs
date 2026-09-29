@@ -178,11 +178,12 @@ for (const [llama, steer] of [[true, true], [false, true], [true, false]]) test(
 });
 
 // A server that counts more tokens than the estimate rejects a request, and the app prepares it again at pressure 0.65,
-// which counts the indispensable input (a note in it too) at 1/0.65. The retry still states a limit no larger than its
-// max_tokens, replaces the rejected request's note instead of adding a second limit line, and a retried final answer fits.
-// Streamed requests in the first case: 1 is the first (its limit is in the run block), 10 the second run_command after
-// one retry (a note), 14 the final answer after two. In the second, the final answer's retry has less than 128 tokens
-// once its note is in: it gets what is left, and the note states that.
+// which counts the indispensable input at 1/0.65. The retry still states a limit no larger than its max_tokens, replaces
+// the rejected request's note instead of adding a second limit line, and a retried final answer fits. Streamed requests
+// in the first case: 1 is the first (its limit is in the run block), 10 the second run_command after one retry (a note),
+// 14 the final answer after two. In the second, the final answer's retry is left less than 1 KiB: there the labels and
+// limit lines of the block and notes use the context margin, so it gets what it got before them (about 450-490 tokens
+// here, depending on the workspace path; 26 when they took the response's room).
 for (const [reject, retried, small] of [[[1, 10, 14], ["list_files", "run_command", "final answer 4 KB"], false], [[12], ["final answer 4 KB"], true]])
   for (const llama of [true, false]) test(`16k ${llama ? "llama.cpp" : "cloud"}, context rejections at ${reject.join(", ")}: every retry states a limit no larger than max_tokens, and the run completes`, async () => {
     const { captured, statuses } = await scriptedConversation({ llama, ctx: 16384, reject });
@@ -191,10 +192,67 @@ for (const [reject, retried, small] of [[[1, 10, 14], ["list_files", "run_comman
     const rejected = captured.flatMap((entry, index) => entry.step === "rejected (context)" ? [[entry, captured[index + 1]]] : []);
     assert.deepEqual(rejected.map(([, retry]) => retry.step), retried);
     for (const [entry, retry] of rejected) assert.ok(retry.body.max_tokens < entry.body.max_tokens, "the retry leaves the response less room");
-    if (small) assert.ok(rejected.at(-1)[1].body.max_tokens < 128, `the retry leaves ${rejected.at(-1)[1].body.max_tokens} tokens`);
+    if (small) {
+      const retry = rejected.at(-1)[1].body;
+      assert.ok(retry.max_tokens >= 400, `the retry leaves ${retry.max_tokens} tokens`);
+      assert.equal(statedLimit(retry.messages), retry.max_tokens, "below 1 KiB the limit is stated exactly");
+    }
     for (const entry of captured) for (const message of entry.body.messages.filter(isNote))
       assert.ok((text(message.content).match(/Response limit/g) ?? []).length <= 1, `request ${entry.run}.${entry.round} (${entry.step}): one limit line per note`);
   });
+
+/** One run whose first message carries `paste` KiB of pasted rows: list_files, read_file of a `read` KiB file (a steering
+ * message is queued while that request is served when `steer`), update_plan, a final answer. */
+async function pastedRun({ ctx, paste, read, steer = false, llama = true }) {
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
+  const workspace = join(temp.path, "workspace");
+  mkdirSync(workspace, { recursive: true });
+  const rows = (kib, from) => { let text = ""; for (let i = from; Buffer.byteLength(text) < kib * 1024; i++) text += `Row ${String(i).padStart(5, "0")}: measurement ${(i * 7919) % 10007} units, status ok.\n`; return text; };
+  writeFileSync(join(workspace, "big.txt"), rows(read, 0));
+  let conversationId = "";
+  clock.reset();
+  const provider = await scriptedProvider({ llama, ctx, afterReply: () => clock.advance(61000), runs: [[
+    { label: "list_files", reply: call("list_files", {}) },
+    { label: "read_file", reply: call("read_file", { path: "big.txt" }), before: steer ? () => queueMessage(conversationId, activeRun(conversationId).id, "Please also count the rows.") : undefined },
+    { label: "update_plan", reply: call("update_plan", { steps: [{ step: "Read big.txt", status: "completed" }, { step: "Answer", status: "in_progress" }] }) },
+    { label: "final answer", reply: { content: "The file has many rows." } },
+  ]] });
+  cleanups.push(() => provider.close());
+  useProvider(provider.url, { LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200",
+    AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_LOG_DIR: "", SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "" });
+  conversationId = createConversation("Pasted context").id;
+  const request = "Read big.txt and tell me what it holds. Context pasted below.\n" + rows(paste, 90000).slice(0, paste * 1024);
+  await send(conversationId, request);
+  return { captured: provider.captured, request, statuses: listRuns(conversationId).map(run => run.status) };
+}
+
+// The run's first message is compacted like any earlier message once a steering message is the latest request; only
+// the run block before it stays indispensable. Before blocks the numbers were the same: 16,384 at 32k, and at 16k
+// 2,125 and 1,973 after the steering message (while the first message stayed: 1,024 at 4-7 KiB, 229 and 2 at 10 KiB).
+for (const [ctx, paste, least] of [[32768, 40, 16384], [16384, 10, 1900]]) test(`${ctx / 1024}k: a ${paste} KiB first message compacts after a steering message, and the response gets its room back`, async () => {
+  const { captured, request, statuses } = await pastedRun({ ctx, paste, read: 4, steer: true });
+  assert.deepEqual(statuses, ["completed"]);
+  assertStatedLimits(captured);
+  const steered = captured.filter(entry => entry.body.messages.some(message => message.role === "user" && message.content === "Please also count the rows."));
+  assert.equal(steered.length, 2, "update_plan and the final answer follow the steering message");
+  for (const entry of steered) {
+    assert.ok(!entry.body.messages.some(message => message.content === request), `${entry.step}: the first message is compacted`);
+    assert.ok(entry.body.messages.some(isBlock), `${entry.step}: the run block stays`);
+    assert.ok(entry.body.max_tokens >= least, `${entry.step}: max_tokens ${entry.body.max_tokens}`);
+  }
+  assert.ok(captured.slice(0, 2).every(entry => entry.body.messages.some(message => message.content === request)), "before the steering message the first message is the latest request");
+});
+
+// At the edge of a 16k window a pasted first message leaves a few hundred tokens: every request still gets at least 128
+// (161 in the third before run blocks; 9 when their labels and limit lines took the response's room) and states no more.
+test("16k: an 8 KiB pasted first message completes with at least 128 tokens for every response", async () => {
+  const { captured, statuses } = await pastedRun({ ctx: 16384, paste: 8, read: 2 });
+  assert.deepEqual(statuses, ["completed"]);
+  assert.equal(captured.length, 4);
+  assertStatedLimits(captured);
+  for (const entry of captured) assert.ok(entry.body.max_tokens >= 128, `${entry.step}: max_tokens ${entry.body.max_tokens}`);
+  assert.ok(captured[2].body.max_tokens < 1024, "the third request is at the edge");
+});
 
 test("a note never goes before a steering message that was already sent; it follows that message", async () => {
   // Request 1 lists files and a steering message is queued; request 2 carries it and is stopped by Send now before any

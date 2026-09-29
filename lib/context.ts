@@ -11,7 +11,7 @@ import { reduceCommandLog, hasKnownSecret } from "./evidenceReducer";
 import { botToolText } from "./botImage";
 import { assertGoogleConversationAccess, hasGoogleSources } from "./googleWorkspacePolicy";
 import { historicalArgumentReference } from "./historicalArguments";
-import { NOTE_LABEL, RUN_CONTEXT_LABEL, isAppEnvelope, type RunContextRef } from "./runContext";
+import { LIMIT_NOTE_PREFIX, NOTE_LABEL, RUN_CONTEXT_LABEL, isAppEnvelope, type RunContextRef } from "./runContext";
 
 /** Explicitly an estimate: tokenizers and vision encoders differ by provider. */
 export function estimateTokens(messages: Message[]): number {
@@ -57,8 +57,9 @@ async function reduceObservations(conversationId: string, currentRequest: number
 }
 
 /** packed: observations in this unit sent as an excerpt instead of in full.
- * block: the unit carries a run context block; the current run's is indispensable, like the latest user request. */
-type Unit = { ids: string[]; messages: Message[]; user: boolean; packed: number; block?: "current" | "earlier" };
+ * block: the unit carries a run context block; the current run's is a unit of its own and indispensable, like the latest
+ * user request. overhead: what the unit's app envelopes add beyond their facts (see envelopeOverhead). */
+type Unit = { ids: string[]; messages: Message[]; user: boolean; packed: number; block?: "current" | "earlier"; overhead: number };
 /** How a request's history was fitted into the window; counts only, for the speed telemetry. */
 export type PrepareShape = { units: number; omittedUnits: number; omittedMessages: number; packed: number; forced: boolean; memory: "none" | "reused" | "reducer" | "extractive" };
 
@@ -82,40 +83,63 @@ function projectRecordedArguments(call: ToolCall, messageId: string, conversatio
   return { ...call, function: { ...call.function, arguments: JSON.stringify(args) } };
 }
 
+/**
+ * What an app envelope (a run block or a note) adds beyond the facts it tells: its label, the message around it and its
+ * response-limit lines, a few dozen tokens. The head used to carry the same facts, and its budget number was the
+ * response limit. requiredInputReserve decides what pays for this overhead in the indispensable units.
+ */
+function envelopeOverhead(message: Message): number {
+  if (!isAppEnvelope(message)) return 0;
+  // The facts are the lines after the label except limit lines; the blank line before a limit line goes with it.
+  const facts = (message.content as string).split("\n").slice(1).filter(line => !line.startsWith(LIMIT_NOTE_PREFIX)).join("\n").trim();
+  return Math.max(0, estimateTokens([message]) - Math.ceil(Buffer.byteLength(JSON.stringify(facts)) / 3));
+}
+const overheadOf = (units: Unit[]) => units.reduce((sum, unit) => sum + unit.overhead, 0);
+
 function messageUnits(conversationId: string, requestIndex: number, force: boolean, current?: RunContextRef): Unit[] {
   const rows = listMessages(conversationId);
   const attachments = listAttachments(rows.filter(row => row.role === "user" || row.role === "tool").map(row => row.id));
   const results = new Map(rows.filter(row => row.role === "tool").map(row => [row.tool_call_id, row]));
   const units: Unit[] = [];
-  // Each run's block goes just before the run's first row: in that row's unit when it is the run's request, otherwise
-  // as a unit of its own. Every later request and run renders it in the same place with the same bytes.
+  const unitOf = (fields: Omit<Unit, "overhead">): Unit => ({ ...fields, overhead: fields.messages.reduce((sum, message) => sum + envelopeOverhead(message), 0) });
+  // Each run's block goes just before the run's first row, and every later request and run renders it in the same place
+  // with the same bytes. The current run's block is a unit of its own: it is indispensable, the run's request is not once
+  // a steering message is the latest request, so a large first message compacts as it did before blocks. An earlier
+  // run's block stays in its request's unit and goes with it.
   const blocks = runContextBlocks(conversationId);
   if (current?.runId && current.block && !blocks.has(current.runId)) blocks.set(current.runId, current.block);
   const envelope = (text: string): Message => ({ role: "user", content: `${RUN_CONTEXT_LABEL}\n${text}` });
   const note = (text: string): Message => ({ role: "user", content: `${NOTE_LABEL}\n${text}` });
+  const blockUnit = (texts: string[], block: "current" | "earlier") => unitOf({ ids: [], user: false, packed: 0, messages: texts.map(envelope), block });
   let pending = current && !current.runId && current.block ? current.block : undefined;
   if (pending !== undefined && !rows.some(row => row.id === current?.anchor)) {
-    units.push({ ids: [], user: false, packed: 0, messages: [envelope(pending)], block: "current" });
+    units.push(blockUnit([pending], "current"));
     pending = undefined;
   }
   for (const row of rows) {
     if (row.role === "tool") continue;
-    const block: { text: string; current: boolean }[] = [];
-    if (row.run_id && blocks.has(row.run_id)) { block.push({ text: blocks.get(row.run_id)!, current: row.run_id === current?.runId }); blocks.delete(row.run_id); }
-    if (pending !== undefined && row.id === current?.anchor) { block.push({ text: pending, current: true }); pending = undefined; }
-    const blockKind = block.length ? block.some(item => item.current) ? "current" as const : "earlier" as const : undefined;
-    if (blockKind && row.role !== "user") units.push({ ids: [], user: false, packed: 0, messages: block.map(item => envelope(item.text)), block: blockKind });
+    let earlier: string[] = [];
+    const own: string[] = [];
+    if (row.run_id && blocks.has(row.run_id)) { (row.run_id === current?.runId ? own : earlier).push(blocks.get(row.run_id)!); blocks.delete(row.run_id); }
+    if (pending !== undefined && row.id === current?.anchor) { own.push(pending); pending = undefined; }
+    if (own.length) {
+      // Only a run without a runs row (tests) can put its block on a row that has an earlier run's block; that comes first.
+      if (earlier.length) units.push(blockUnit(earlier, "earlier"));
+      units.push(blockUnit(own, "current"));
+      earlier = [];
+    }
+    if (earlier.length && row.role !== "user") units.push(blockUnit(earlier, "earlier"));
     if (row.role === "user") {
       const files = attachments.filter(item => item.message_id === row.id);
       const text = [row.content, ...files.filter(file => file.kind === "document").map(file => `\n--- attached: ${file.name} ---\n${file.text}`)].join("\n");
       const images = files.filter(file => file.kind === "image" && file.data);
       // A note on a user row (an earlier steering message that the round's note follows) comes after it, in its unit.
-      units.push({ ids: [row.id], user: true, packed: 0, ...(blockKind ? { block: blockKind } : {}), messages: [...block.map(item => envelope(item.text)), { role: "user", content: images.length ? [
+      units.push(unitOf({ ids: [row.id], user: true, packed: 0, ...(earlier.length ? { block: "earlier" as const } : {}), messages: [...earlier.map(envelope), { role: "user", content: images.length ? [
         { type: "text", text }, ...images.flatMap(file => [
           { type: "text" as const, text: `Image attachment: ${file.name} (attachment_id: ${file.id})` },
           { type: "image_url" as const, image_url: { url: file.data } },
         ]),
-      ] : text }, ...(row.runtime_note ? [note(row.runtime_note)] : [])] });
+      ] : text }, ...(row.runtime_note ? [note(row.runtime_note)] : [])] }));
     } else {
       const recordedCalls: ToolCall[] = row.tool_calls ? JSON.parse(row.tool_calls) : [];
       const calls = force ? recordedCalls.map(call => {
@@ -124,7 +148,7 @@ function messageUnits(conversationId: string, requestIndex: number, force: boole
           ? projectRecordedArguments(call, row.id, conversationId, requestIndex) : call;
       }) : recordedCalls;
       if (!row.content && !calls.length) continue;
-      const unit: Unit = { ids: [row.id], user: false, packed: 0, messages: [{ role: "assistant", content: row.content || null, ...(calls.length ? { tool_calls: calls } : {}) }] };
+      const unit: Unit = { ids: [row.id], user: false, packed: 0, overhead: 0, messages: [{ role: "assistant", content: row.content || null, ...(calls.length ? { tool_calls: calls } : {}) }] };
       for (const call of calls) {
         const result = results.get(call.id);
         if (!result) throw new Error("An earlier tool call has no result. Stop the other run before continuing.");
@@ -147,13 +171,13 @@ function messageUnits(conversationId: string, requestIndex: number, force: boole
         ]);
       });
       if (imageParts.length) unit.messages.push({ role: "user", content: imageParts });
-      if (row.runtime_note) unit.messages.push(note(row.runtime_note));
+      if (row.runtime_note) { const message = note(row.runtime_note); unit.messages.push(message); unit.overhead = envelopeOverhead(message); }
       units.push(unit);
     }
   }
   // The current run has no rows yet: its block goes where they will follow.
   const own = current?.runId ? blocks.get(current.runId) : undefined;
-  if (own !== undefined) units.push({ ids: [], user: false, packed: 0, messages: [envelope(own)], block: "current" });
+  if (own !== undefined) units.push(blockUnit([own], "current"));
   return units;
 }
 
@@ -180,15 +204,21 @@ function contextWire(state: ReturnType<typeof getAgentState>, cfg: TurnConfig, w
     { role: "system", content: responseLanguageReminder }];
 }
 
+/** The units no compaction drops: the latest user request, the complete last tool group and the current run's block. */
+function indispensable(units: Unit[]): (unit: Unit) => boolean {
+  const latestUser = [...units].reverse().find(unit => unit.user), last = units.at(-1);
+  return unit => unit === latestUser || unit === last || unit.block === "current";
+}
+
 /** Reserve the actual indispensable input before assigning output space.
  * History can compact; the newest user request and complete last tool group cannot. */
 export function requiredInputReserve(conversationId: string, requestIndex: number, cfg: TurnConfig, workspace: string, pressure = 1, bot?: ToolBot): number {
   assertGoogleConversationAccess(conversationId);
   const units = messageUnits(conversationId, requestIndex, true, cfg.runContext);
-  const latestUser = [...units].reverse().find(unit => unit.user), last = units.at(-1);
-  const required = units.filter(unit => unit === latestUser || unit === last || unit.block === "current");
+  const required = units.filter(indispensable(units));
   const wire = contextWire(getAgentState(conversationId), cfg, workspace);
-  const toolTokens = toolTokenEstimate(bot), requiredTokens = estimateTokens(wire(required));
+  const overhead = overheadOf(required);
+  const toolTokens = toolTokenEstimate(bot), requiredTokens = estimateTokens(wire(required)) - overhead;
   const limit = cfg.contextTokens ?? contextLimit(cfg.endpoint);
   // Historical memory is optional. Prefer up to 1k tokens for a useful next
   // response before allocating a summary; indispensable input may still reduce
@@ -197,7 +227,12 @@ export function requiredInputReserve(conversationId: string, requestIndex: numbe
   const inputBudget = Math.floor((limit - toolTokens - 1024 - responseReserve) * pressure);
   const memoryReserve = required.length < units.length
     ? Math.min(MEMORY_RESERVE_TOKENS, Math.max(0, inputBudget - requiredTokens)) : 0;
-  return toolTokens + 1024 + Math.ceil((requiredTokens + memoryReserve) / pressure);
+  const reserve = toolTokens + 1024 + Math.ceil((requiredTokens + memoryReserve) / pressure);
+  // The app envelopes' overhead (their labels and limit lines) comes out of the memory reserve first, then out of the
+  // response while it keeps the reserved 1 KiB, and only then out of the margin (prepareMessages): a small response gets
+  // the room it had before run blocks and notes, and a larger one leaves the margin whole.
+  const unpaid = Math.ceil(Math.max(0, overhead - memoryReserve) / pressure);
+  return Math.min(reserve + unpaid, Math.max(reserve, limit - responseReserve));
 }
 
 export async function prepareMessages(conversationId: string, requestIndex: number, cfg: TurnConfig, workspace: string, signal?: AbortSignal, emit?: Emit, pressure = 1, bot?: ToolBot) {
@@ -215,15 +250,17 @@ export async function prepareMessages(conversationId: string, requestIndex: numb
   if (estimateTokens(wire(units)) > budget) { units = messageUnits(conversationId, requestIndex, true, cfg.runContext); forced = true; }
   const selected = [...units];
   const omitted: Unit[] = [];
-  const latestUser = [...units].reverse().find(unit => unit.user);
-  const last = units.at(-1);
+  const kept = indispensable(units);
+  // The indispensable units' envelope overhead may use the margin when no memory is left to pay it (requiredInputReserve),
+  // and so may the head's statement of the ceiling instead of this request's limit.
+  const margin = overheadOf(units.filter(kept)) + (cfg.limitOverhead ?? 0);
   // Prefer a bounded historical summary over older full units. If only the
   // indispensable units remain, fit the summary to their actual spare space.
   // Never split call/result groups or drop the latest user request for memory.
   while (estimateTokens(wire(selected)) + (omitted.length ? MEMORY_RESERVE_TOKENS : 0) > budget) {
-    const index = selected.findIndex(unit => unit !== latestUser && unit !== last && unit.block !== "current");
+    const index = selected.findIndex(unit => !kept(unit));
     if (index === -1) {
-      if (estimateTokens(wire(selected)) > budget) throw new Error("The current message and latest tool result exceed the estimated context budget. Use a smaller attachment or a model with a larger configured context window.");
+      if (estimateTokens(wire(selected)) - margin > budget) throw new Error("The current message and latest tool result exceed the estimated context budget. Use a smaller attachment or a model with a larger configured context window.");
       break;
     }
     omitted.push(...selected.splice(index, 1));
@@ -272,7 +309,7 @@ export async function prepareMessages(conversationId: string, requestIndex: numb
   }
   const messages = wire(selected, memory);
   const estimatedTokens = estimateTokens(messages) + toolTokens;
-  if (estimateTokens(messages) > budget) throw new Error("Compacted context still exceeds its budget. Choose a larger context window.");
+  if (estimateTokens(messages) - margin > budget) throw new Error("Compacted context still exceeds its budget. Choose a larger context window.");
   const omittedMessages = omitted.reduce((n, unit) => n + unit.ids.length, 0);
   emit?.({ type: "context", estimatedTokens, limit, omittedMessages });
   const shape: PrepareShape = { units: units.length, omittedUnits: omitted.length, omittedMessages,

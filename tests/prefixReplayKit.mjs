@@ -185,7 +185,7 @@ export function statedLimit(messages) {
     const head = message.role === "system" && content.match(/Response budget: ([\d,]+) tokens/);
     if (head) stated = budget = count(head[1]);
     if (message.role === "user" && (content.startsWith("[Run context from the app") || content.startsWith("[Note from the app")))
-      for (const line of content.matchAll(/Response limit until a later note: ([\d,]+) tokens|Response limit: the full response budget again/g)) stated = line[1] ? count(line[1]) : budget;
+      for (const line of content.matchAll(/Response limit: ([\d,]+) tokens|Response limit: the full response budget again/g)) stated = line[1] ? count(line[1]) : budget;
   }
   return stated;
 }

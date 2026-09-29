@@ -59,10 +59,12 @@ export const isAppEnvelope = (message: { role: string; content?: unknown }) => m
 /** Every limit statement starts with this, so a later run can tell whether an earlier one may still be in the prompt. */
 export const LIMIT_NOTE_PREFIX = "Response limit";
 
-/** undefined: the response budget in the system message applies again. */
+/** undefined: the response budget in the system message applies again. The last limit the model reads applies. Below
+ * 1 KiB the line is only the number: that is where every token counts, and the head already asks for small mutations. */
 export function limitNote(limit: number | undefined): string {
-  return limit === undefined ? `${LIMIT_NOTE_PREFIX}: the full response budget again.`
-    : `${LIMIT_NOTE_PREFIX} until a later note: ${limit.toLocaleString("en-US")} tokens (about ${argumentCharGuide(limit).toLocaleString("en-US")} characters of tool arguments per mutation); the context window leaves less than the response budget.`;
+  if (limit === undefined) return `${LIMIT_NOTE_PREFIX}: the full response budget again.`;
+  const guide = limit >= 1024 ? ` (about ${argumentCharGuide(limit).toLocaleString("en-US")} characters of tool arguments per mutation)` : "";
+  return `${LIMIT_NOTE_PREFIX}: ${limit.toLocaleString("en-US")} tokens${guide}.`;
 }
 
 /** What the model has been told in this run, by the run block and then by notes. limit: undefined is the head's budget;
