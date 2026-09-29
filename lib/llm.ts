@@ -1,5 +1,5 @@
 import { addMessage, appendRuntimeNote, getAgentState, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock, updateMessage } from "./db";
-import { requiredInputReserve, prepareMessages, summarizeForCompaction } from "./context";
+import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction } from "./context";
 import { availableTools } from "./tools";
 import { log } from "./log";
 import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, type TurnConfig, type TurnResult } from "./provider";
@@ -235,7 +235,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const previousRun = options.resume ? listRuns(conversationId).filter(run => run.id !== options.runId).at(-1) : undefined;
   budget.recoveringOutput = budget.resumedFromCutoff = previousRun?.status === "budget_exhausted" && /output token limit|tool arguments were cut off/i.test(previousRun.error);
   if (budget.recoveringOutput) reduceOutputReasoning(cfg);
-  logCapacity(ledger.speed, options.runId, cfg, { discoveryMs, outputSetting: settings.maxTokens, outputCeiling: budget.outputCeiling, modelMaxOutput: capacity.maxOutputTokens });
+  logCapacity(ledger.speed, options.runId, cfg, { discoveryMs, outputSetting: settings.maxTokens, outputCeiling: budget.outputCeiling, outputReserve: outputReserveFor(cfg, speaker.bot), modelMaxOutput: capacity.maxOutputTokens });
   const repeat: RepeatGuard = { previousActions: "", repeated: 0 };
   const verdict: LoopVerdict = { finalReason: "", closingStatus: "budget_exhausted", status: "completed", stagnating: false };
   const ctx: RunContext = { conversationId, runId: options.runId, root, signal: options.signal, remainingMs: options.remainingMs, emit, settings, roster, maxRounds, summaryReserveMs, summaryTimeReached, progress };
@@ -342,7 +342,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           log("info", "run.guard", { runId: options.runId, guard: "context-retry", reported: reported ?? null, limit: cfg.contextTokens });
           record({ outcome: "context-retry" });
           if (smallerCapacity) shrinkToReportedContext(cfg, budget, reported);
-          if (smallerCapacity) logCapacity(ledger.speed, options.runId, cfg, { outputSetting: settings.maxTokens, outputCeiling: budget.outputCeiling, reported: true });
+          if (smallerCapacity) logCapacity(ledger.speed, options.runId, cfg, { outputSetting: settings.maxTokens, outputCeiling: budget.outputCeiling, outputReserve: outputReserveFor(cfg, speaker.bot), reported: true });
           // Provider token counts are authoritative. Retry with a smaller input once.
           // An explicit new capacity already shrinks the budget. A second
           // arbitrary reduction can make even the system prompt stop fitting.

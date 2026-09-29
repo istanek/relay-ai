@@ -43,7 +43,7 @@ export function addTime(speed: SpeedLedger | undefined, field: "toolsMs" | "revi
   if (speed) speed[field] += performance.now() - started;
 }
 
-export type CapacityFacts = { outputSetting: number; outputCeiling: number; modelMaxOutput?: number; discoveryMs?: number; reported?: boolean };
+export type CapacityFacts = { outputSetting: number; outputCeiling: number; outputReserve?: number; modelMaxOutput?: number; discoveryMs?: number; reported?: boolean };
 /** ctxSource names the bound that won: the Agent setting, a connection cap, the server's report, or a context rejection. */
 export function logCapacity(speed: SpeedLedger | undefined, runId: string | undefined, cfg: TurnConfig, facts: CapacityFacts): void {
   if (!speed) return;
@@ -52,7 +52,7 @@ export function logCapacity(speed: SpeedLedger | undefined, runId: string | unde
     const ctxSource = facts.reported ? "reported" : ctx < connection ? "server" : connection < setting ? "connection" : "setting";
     speed.contextSource = ctxSource; speed.outputCeiling = facts.outputCeiling;
     log("info", "run.capacity", compact({ runId, endpoint: cfg.endpoint.id, model: cfg.model, setting, cap: connection < setting ? connection : null, ctx, ctxSource,
-      outputSetting: facts.outputSetting, outputCeiling: facts.outputCeiling, modelMaxOutput: facts.modelMaxOutput, thinking: cfg.enableThinking,
+      outputSetting: facts.outputSetting, outputCeiling: facts.outputCeiling, outputReserve: facts.outputReserve, modelMaxOutput: facts.modelMaxOutput, thinking: cfg.enableThinking,
       effort: cfg.ollamaContext && !cfg.supportsThinking ? "default" : reasoningLabel(reasoningFor(cfg).wire), numCtx: cfg.ollamaContext, discoveryMs: whole(facts.discoveryMs), build: builds.get(cfg.endpoint.baseUrl), worker: isWorker() || null }));
   } catch { /* Telemetry never affects the run. */ }
 }

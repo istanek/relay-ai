@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { addAttachment, addMessage, appendRuntimeNote, closeDb, createConversation, getAgentState, listAttachments, listMessages, restoreRuntimeNote } from "../lib/db.ts";
 import { limitNote, runContextBlock } from "../lib/runContext.ts";
 import { estimateTokens, prepareMessages, requiredInputReserve } from "../lib/context.ts";
+import { plannedOutputReserve } from "../lib/contextPolicy.ts";
 import { resolveEndpoint } from "../lib/provider.ts";
 import { availableTools } from "../lib/tools.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
@@ -42,7 +43,8 @@ async function fixture() {
     requiredTokens: estimateTokens(mandatory), toolTokens: Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3) };
 }
 
-for (const pressure of [1, 0.65]) for (const spare of [0, 500, 1200]) {
+// 12,000 spare tokens leave more than the response's planned reserve (lib/contextPolicy.ts), so there a memory fits too.
+for (const pressure of [1, 0.65]) for (const spare of [0, 500, 1200, 12000]) {
   test(`four complete visual results survive with ${spare} extra tokens at pressure ${pressure}`, async () => {
     const f = await fixture();
     const contextTokens = f.toolTokens + 1024 + 128 + Math.ceil((f.requiredTokens + spare) / pressure);
@@ -51,7 +53,9 @@ for (const pressure of [1, 0.65]) for (const spare of [0, 500, 1200]) {
     assert.ok(reserve + 128 <= contextTokens, "Optional historical memory must leave room for a minimum response");
     cfg.maxTokens = Math.max(128, Math.min(cfg.maxTokens, contextTokens - reserve));
     const withoutMemory = contextTokens - f.toolTokens - 1024 - Math.ceil(f.requiredTokens / pressure);
+    const planned = plannedOutputReserve(contextTokens, 16384, f.toolTokens);
     assert.ok(cfg.maxTokens >= Math.min(1024, withoutMemory), "Optional memory must not consume the available useful response allowance");
+    assert.ok(cfg.maxTokens >= Math.min(planned, withoutMemory), `Optional memory never takes the response's planned reserve of ${planned} tokens`);
     const budget = Math.floor((contextTokens - cfg.maxTokens - f.toolTokens - 1024) * pressure);
     const prepared = await prepareMessages(f.conversation.id, 2, cfg, f.root, undefined, undefined, pressure);
     assert.ok(estimateTokens(prepared.messages) <= budget);
@@ -69,8 +73,10 @@ for (const pressure of [1, 0.65]) for (const spare of [0, 500, 1200]) {
       "Every image and its identifying text remains byte-for-byte intact after all four tool results");
     assert.equal(envelope.content.filter(part => part.type === "image_url").length, 4);
     const state = getAgentState(f.conversation.id);
-    if (spare <= 500) assert.equal(state.memory, "", "Near the boundary, mandatory input and a useful response take precedence over historical memory");
-    else assert.ok(state.memory && Buffer.byteLength(state.memory) < 4400, "Memory fits only the space actually left");
+    if (spare <= 1200) {
+      assert.ok(withoutMemory <= planned);
+      assert.equal(state.memory, "", "Near the boundary, mandatory input and the response's planned reserve take precedence over historical memory");
+    } else assert.ok(state.memory && Buffer.byteLength(state.memory) < 4400, "Memory fits only the space left after the planned reserve");
     assert.deepEqual(listMessages(f.conversation.id), f.rows);
     assert.deepEqual(listAttachments(f.rows.map(row => row.id)), f.attachments);
   });

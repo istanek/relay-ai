@@ -13,13 +13,28 @@ export const COMPACT_HIGH = 0.9;
 export const COMPACT_LOW = 0.6;
 
 /**
- * The input budget the thresholds apply to: the window without the tool catalog, the 1 KiB margin and the response
- * reserve. The reserve is the run's output ceiling (not a closing answer's smaller one or one request's limit, so the
- * budget does not move within a run), but at most a third of what the tools leave: at 32k a whole 16k ceiling would
- * leave the history about 4k tokens and compact it every round, which a 27B model spent 44 minutes looping on. From
- * 64k up the third is larger than a 16k ceiling, so the reserve is the ceiling.
+ * Adaptive output reservation. The history is planned against this response reserve, not the run's whole output
+ * ceiling. Each request then gets max_tokens = min(ceiling, what its actual prompt leaves), which compaction keeps at or
+ * above the reserve (the optional memory never takes it, lib/context.ts), so a round that needs a long output (a large
+ * write_file, a thinking model) gets it whenever the prompt leaves room; output-limit recovery stays the safety net.
+ * Below 64k the reserve is a quarter of the window, at least 4 KiB and at most the ceiling; from 64k it is the ceiling,
+ * as before. It is never more than a third of what the tool catalog leaves (step 5): at 16k a 4 KiB reserve would leave
+ * a compaction step no room for any history, and a large catalog would shrink it the same way.
  */
-export function compactionBudget(limit: number, toolTokens: number, outputReserve: number, pressure = 1): number {
-  const room = limit - toolTokens - 1024;
-  return Math.floor((room - Math.max(0, Math.min(outputReserve, Math.floor(room / 3)))) * pressure);
+export const FULL_RESERVE_WINDOW = 65536;
+export const OUTPUT_RESERVE_SHARE = 0.25;
+export const OUTPUT_RESERVE_FLOOR = 4096;
+
+export function plannedOutputReserve(limit: number, ceiling: number, toolTokens: number): number {
+  const share = limit >= FULL_RESERVE_WINDOW ? ceiling : Math.min(ceiling, Math.max(OUTPUT_RESERVE_FLOOR, Math.floor(limit * OUTPUT_RESERVE_SHARE)));
+  return Math.max(0, Math.min(share, Math.floor((limit - toolTokens - 1024) / 3)));
+}
+
+/**
+ * The input budget the thresholds apply to: the window without the tool catalog, the 1 KiB margin and the planned
+ * response reserve. The reserve follows the run's output ceiling (not a closing answer's smaller one or one request's
+ * limit, so the budget does not move within a run).
+ */
+export function compactionBudget(limit: number, toolTokens: number, outputCeiling: number, pressure = 1): number {
+  return Math.floor((limit - toolTokens - 1024 - plannedOutputReserve(limit, outputCeiling, toolTokens)) * pressure);
 }

@@ -12,7 +12,7 @@ import { botToolText } from "./botImage";
 import { assertGoogleConversationAccess, hasGoogleSources } from "./googleWorkspacePolicy";
 import { historicalArgumentReference } from "./historicalArguments";
 import { COMPACTED_LABEL, LIMIT_NOTE_PREFIX, NOTE_LABEL, RUN_CONTEXT_LABEL, isAppEnvelope, type RunContextRef } from "./runContext";
-import { COMPACT_HIGH, COMPACT_LOW, compactionBudget } from "./contextPolicy";
+import { COMPACT_HIGH, COMPACT_LOW, compactionBudget, plannedOutputReserve } from "./contextPolicy";
 import { log } from "./log";
 
 /** Explicitly an estimate: tokenizers and vision encoders differ by provider. */
@@ -213,6 +213,9 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
 type ToolBot = Parameters<typeof availableTools>[0];
 /** The catalog the speaker will actually send; a bot with a limited toolset reserves less. */
 const toolTokenEstimate = (bot?: ToolBot) => Math.ceil(Buffer.byteLength(JSON.stringify(availableTools(bot))) / 3);
+/** The response room compaction keeps free for this speaker (lib/contextPolicy.ts), for the run.capacity log. */
+export const outputReserveFor = (cfg: TurnConfig, bot?: ToolBot) =>
+  plannedOutputReserve(cfg.contextTokens ?? contextLimit(cfg.endpoint), cfg.outputReserve ?? cfg.maxTokens, toolTokenEstimate(bot));
 const MEMORY_RESERVE_TOKENS = 1700;
 
 /** The compacted memory, the first history message: the same bytes until the next compaction step. task: the contract
@@ -318,24 +321,27 @@ function planContext(conversationId: string, cfg: TurnConfig, workspace: string,
 }
 
 /** Reserve the actual input before assigning output space: the history as stored, or as this request's compaction step
- * leaves it. Only a rebuilt memory is optional, after up to 1k tokens for a useful response. */
+ * leaves it. Only a rebuilt memory is optional, after the response's planned reserve. */
 export function requiredInputReserve(conversationId: string, _requestIndex: number, cfg: TurnConfig, workspace: string, pressure = 1, bot?: ToolBot): number {
   assertGoogleConversationAccess(conversationId);
   const plan = planContext(conversationId, cfg, workspace, pressure, bot);
   const toolTokens = toolTokenEstimate(bot), limit = cfg.contextTokens ?? contextLimit(cfg.endpoint);
   const overhead = overheadOf(plan.selected.filter(plan.kept)), inputTokens = plan.base - overhead;
-  // Historical memory is optional. Prefer up to 1k tokens for a useful next
-  // response before allocating a summary; indispensable input may still reduce
-  // that response down to the run's 128-token minimum in the caller.
+  // Historical memory is optional: it gets what the input leaves after the response's planned reserve
+  // (lib/contextPolicy.ts), or after 1k tokens when this request's limit is smaller, so a rebuilt memory never takes the
+  // room compaction keeps for the response. Indispensable input may still reduce the response down to the run's
+  // 128-token minimum in the caller.
   const responseReserve = Math.max(128, Math.min(cfg.maxTokens, 1024));
-  const inputBudget = Math.floor((limit - toolTokens - 1024 - responseReserve) * pressure);
+  const kept = Math.max(responseReserve, Math.min(cfg.maxTokens, plannedOutputReserve(limit, cfg.outputReserve ?? cfg.maxTokens, toolTokens)));
+  const inputBudget = Math.floor((limit - toolTokens - 1024 - kept) * pressure);
   // A rebuilt memory, or a stored one that no longer fits, is fitted to what is left; otherwise the stored memory is sent.
   const optional = plan.rebuild ? MEMORY_RESERVE_TOKENS : plan.refit ? plan.memoryTokens : undefined;
   const memoryReserve = optional === undefined ? plan.memoryTokens : Math.min(optional, Math.max(0, inputBudget - inputTokens));
   const reserve = toolTokens + 1024 + Math.ceil((inputTokens + memoryReserve) / pressure);
   // The app envelopes' overhead (their labels and limit lines) comes out of a rebuilt memory's reserve first, then out of
   // the response while it keeps the reserved 1 KiB, and only then out of the margin (prepareMessages): a small response
-  // gets the room it had before run blocks and notes, and a larger one leaves the margin whole.
+  // gets the room it had before run blocks and notes, and a larger one leaves the margin whole. So a response at its
+  // planned reserve can be those few dozen tokens short of it.
   const unpaid = Math.ceil(Math.max(0, overhead - (optional === undefined ? 0 : memoryReserve)) / pressure);
   return Math.min(reserve + unpaid, Math.max(reserve, limit - responseReserve));
 }
