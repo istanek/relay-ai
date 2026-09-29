@@ -49,6 +49,9 @@ export async function summariseTitle(question: string, answer: string, options: 
 
 export type RunOutcome = { status: RunStatus; reason: string; stats: RunStats };
 
+/** The short form of a withdrawn answer's reason, for a repair round with no room for the full one. */
+const BRIEF_REPAIR = "Your previous answer was withdrawn before the user saw it because the independent reviewer flagged unsupported claims. Correct them, or say plainly what is not verified.";
+
 type ChatOptions = { endpoint?: string; model?: string; signal?: AbortSignal; workspace?: string; runId?: string; resume?: boolean; maxRounds?: number; bot?: BotProfile; remainingMs?: () => number; scheduled?: ScheduledRunInfo };
 export async function runChat(conversationId: string, emit: Emit, options: ChatOptions = {}): Promise<RunOutcome> {
   const work = () => withResearchBudget(() => withGoogleRun(conversationId, options.bot?.id ?? getBot().id, () => runChatWithAccounts(conversationId, emit, options)));
@@ -167,7 +170,11 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim() };
     let facts = runtimeNote(told, now);
     // Facts that would leave the response less than 128 tokens wait for a later round; the note tells only the limit.
-    if (facts.text && roomAfter(facts.text, pressure, extra) < 128) facts = { ...facts, text: "", facts: {} };
+    // A withdrawn answer is still told, briefly, when the full reason does not fit: the repair round needs it.
+    if (facts.text && roomAfter(facts.text, pressure, extra) < 128) {
+      const brief = now.repair ? runtimeNote(told, { ...told, repair: BRIEF_REPAIR }) : null;
+      facts = brief?.text && roomAfter(brief.text, pressure, extra) >= 128 ? brief : { ...facts, text: "", facts: {} };
+    }
     const limit = limitFor(told.limit, facts.text, pressure, extra);
     const note = [facts.text, limit === null ? "" : limitNote(limit)].filter(Boolean).join("\n\n");
     const quiet = () => {
@@ -402,7 +409,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         const tried = counters.outputRecoveries === 1 ? "One automatic recovery was" : `${counters.outputRecoveries} automatic recoveries were`;
         verdict.status = "budget_exhausted"; verdict.finalReason = outputLimitReason(cfg.maxTokens, cutOffTool) + (counters.outputRecoveries ? ` ${tried} already attempted; it will not repeat indefinitely.` : ""); break;
       }
-      verdict.repairNote = undefined;
+      // The withdrawal reason expires once a sent request told it; a round with no room for it keeps it for the next.
+      if (statements.some(item => item.told.repair === verdict.repairNote || item.told.repair === BRIEF_REPAIR)) verdict.repairNote = undefined;
       if (!turn.toolCalls.length) {
         // The user added something while the model was answering: the answer stays visible and the next round starts with the new
         // message, instead of checking and closing a task the user has already extended.
