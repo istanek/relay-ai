@@ -1,5 +1,5 @@
 import { addMessage, appendRuntimeNote, getAgentState, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock, updateMessage } from "./db";
-import { requiredInputReserve, prepareMessages } from "./context";
+import { requiredInputReserve, prepareMessages, summarizeForCompaction } from "./context";
 import { availableTools } from "./tools";
 import { log } from "./log";
 import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, type TurnConfig, type TurnResult } from "./provider";
@@ -112,6 +112,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const discoveryMs = performance.now() - discoveryStarted;
   Object.assign(cfg, capacity, { contextTokens: capacity.limit, maxTokens: effectiveOutputTokens(settings.maxTokens, capacity.limit, capacity.maxOutputTokens) });
   const budget: OutputBudget = { outputCeiling: cfg.maxTokens, recoveringOutput: false, resumedFromCutoff: false };
+  // Compaction measures the history against a budget that reserves the run's ceiling, so a closing answer's smaller one
+  // or one request's limit does not move its thresholds (lib/contextPolicy.ts).
+  cfg.outputReserve = budget.outputCeiling;
   // room: what the context leaves for the response after the indispensable input; max_tokens is min(ceiling, room), at
   // least 128 tokens, as before run blocks and notes. Their labels and limit lines take it only above 1 KiB
   // (requiredInputReserve); a room below 128 fails in prepareMessages, as before.
@@ -209,6 +212,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
    * prepared again; the same selection then reuses the stored memory. */
   const prepareRound = async (requestIndex: number, first: boolean, steering: ReadonlySet<string>, pressure = 1) => {
     let assumed = lastOmitted;
+    // Only a run's first request may restore history compacted for a smaller window: a restore rewrites the prefix.
+    cfg.restoreHistory = first;
+    // A compaction step's summaries are written before the response limit is planned, so its views are the size planned.
+    await summarizeForCompaction(conversationId, { ...budgetedConfig(), maxTokens: budget.outputCeiling }, root, pressure, speaker.bot, options.signal, emit);
     for (let pass = 1; ; pass += 1) {
       const prepared = await prepareMessages(conversationId, requestIndex, noteRound(requestIndex, first, steering, pressure, assumed), root, options.signal, emit, pressure, speaker.bot);
       const omitted = lastOmitted = new Set(prepared.omittedIds);

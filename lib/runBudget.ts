@@ -37,6 +37,7 @@ export function prepareClosing(cfg: TurnConfig, budget: OutputBudget): void {
 export function shrinkToReportedContext(cfg: TurnConfig, budget: OutputBudget, reported: number): void {
   cfg.contextTokens = reported;
   budget.outputCeiling = effectiveOutputTokens(budget.outputCeiling, reported);
+  if (cfg.outputReserve !== undefined) cfg.outputReserve = effectiveOutputTokens(cfg.outputReserve, reported);
   if (cfg.ollamaContext) cfg.ollamaContext = reported;
 }
 
@@ -44,7 +45,7 @@ export function shrinkToReportedContext(cfg: TurnConfig, budget: OutputBudget, r
 export function adoptHandoffCapacity(cfg: TurnConfig, budget: OutputBudget, requestedMaxTokens: number, next: { endpoint: Endpoint; model: string; capacity: ModelContext }): void {
   Object.assign(cfg, { endpoint: next.endpoint, model: next.model, contextTokens: next.capacity.limit, ollamaContext: undefined, supportsThinking: undefined, supportsImages: undefined, reasoningEffort: undefined, systemMessagesFirst: undefined, thinking: undefined }, next.capacity,
     { maxTokens: effectiveOutputTokens(requestedMaxTokens, next.capacity.limit, next.capacity.maxOutputTokens) });
-  budget.outputCeiling = cfg.maxTokens;
+  budget.outputCeiling = cfg.outputReserve = cfg.maxTokens;
   if (budget.recoveringOutput) reduceOutputReasoning(cfg);
 }
 

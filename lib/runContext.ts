@@ -21,6 +21,8 @@ import { argumentCharGuide } from "./outputBudget";
  */
 export const RUN_CONTEXT_LABEL = "[Run context from the app, not a user request]";
 export const NOTE_LABEL = "[Note from the app, not a user request]";
+/** The first history message after a compaction step (lib/contextPolicy.ts), the same bytes until the next step. */
+export const COMPACTED_LABEL = "[Earlier conversation, compacted by the app; fallible evidence]";
 
 /** The current run. Its block is also stored in runs.context_block; a run without a runs row (tests) renders it from here.
  * anchor: without a runId, the user row the block goes before (the request at run start); none puts it first. */
@@ -52,9 +54,9 @@ export function withoutMemoryChanges(block: string): string {
   return block.split("\n\n").filter(part => !part.startsWith(`${MEMORY_CHANGES_LABEL}\n`)).join("\n\n");
 }
 
-/** App envelopes (run blocks and notes) are prompt state, not conversation history. */
+/** App envelopes (run blocks, notes and compacted memory) are prompt state, not conversation history. */
 export const isAppEnvelope = (message: { role: string; content?: unknown }) => message.role === "user" && typeof message.content === "string"
-  && (message.content.startsWith(RUN_CONTEXT_LABEL) || message.content.startsWith(NOTE_LABEL));
+  && (message.content.startsWith(RUN_CONTEXT_LABEL) || message.content.startsWith(NOTE_LABEL) || message.content.startsWith(COMPACTED_LABEL));
 
 /** Every limit statement starts with this, so a later run can tell whether an earlier one may still be in the prompt. */
 export const LIMIT_NOTE_PREFIX = "Response limit";

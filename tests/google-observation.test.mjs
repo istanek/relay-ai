@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { projectGoogleObservation } from '../lib/googleObservation.ts';
 import { archiveIfLarge, project, recall } from '../lib/observations.ts';
-import { createConversation, closeDb } from '../lib/db.ts';
+import { createConversation, closeDb, markObservationsPacked } from '../lib/db.ts';
 
 afterEach(() => closeDb());
 const messages = Array.from({ length: 20 }, (_, i) => ({ id: `m${i}`, threadId: `t${i}`, subject: 'Important subject '.repeat(60), from: 'sender@example.test', date: '2026-09-22', snippet: 'Preview of this email '.repeat(40), labels: ['CATEGORY_UPDATES'], categories: ['updates'], url: `https://mail.google.com/mail/u/0/#all/t${i}` }));
@@ -12,9 +12,11 @@ test('context pressure preserves every Gmail row and cursor instead of broken JS
   const conversation = createConversation('Gmail context regression'), content = JSON.stringify(search());
   const stored = archiveIfLarge(conversation.id, 'gmail_search', content, 5);
   assert.ok(stored.handle);
-  assert.equal(project(content, stored.handle, 5), content);
-  for (const [request, force] of [[5, true], [9, false]]) {
-    const packed = project(content, stored.handle, request, force), result = JSON.parse(packed);
+  assert.equal(project(content, stored.handle), content);
+  // The view a compaction step sends, and the same view once that step has packed the observation.
+  for (const packStep of [false, true]) {
+    if (packStep) markObservationsPacked([stored.handle], 9);
+    const packed = project(content, stored.handle, packStep ? 'stored' : 'pack'), result = JSON.parse(packed);
     assert.deepEqual(result.data.messages.map(row => row.id), messages.map(row => row.id));
     assert.equal(result.sourceAccount, 'account-1'); assert.equal(result.service, 'gmail');
     assert.equal(result.data.nextPageToken, 'opaque+/=cursor'); assert.equal(result.data.hasMore, true);

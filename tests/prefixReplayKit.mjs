@@ -89,7 +89,7 @@ export const FOLLOWUP_STEPS = [
  *  app retries them with less input, and the retry plays the step. */
 export async function scriptedProvider({ runs, llama = true, ctx = 262144, afterReply, reject = [] } = {}) {
   const state = { run: 0, step: 0 }, captured = [];
-  let streamed = 0;
+  let streamed = 0, auxiliary = 0;
   const json = (response, value, status = 200) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(value)); };
   const provider = await fakeProvider(async (body, response, _count, request) => {
     const url = request.url ?? "";
@@ -99,7 +99,7 @@ export async function scriptedProvider({ runs, llama = true, ctx = 262144, after
       if (url.endsWith("/models")) return json(response, { data: [{ id: "test-model", meta: { n_ctx_train: 262144 } }] });
       response.writeHead(404); response.end(); return;
     }
-    if (!body.stream) return json(response, { choices: [{ message: { content: "Prefix replay" }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 3 } });
+    if (!body.stream) { auxiliary++; return json(response, { choices: [{ message: { content: "Prefix replay" }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 3 } }); }
     if (reject.includes(++streamed)) {
       captured.push({ run: state.run + 1, round: state.step + 1, step: "rejected (context)", clock: new Date().toTimeString().slice(0, 5), body });
       return json(response, { error: { message: "This model's maximum context length is exceeded by the request" } }, 400);
@@ -112,14 +112,15 @@ export async function scriptedProvider({ runs, llama = true, ctx = 262144, after
     else reply(response, item.reply);
     afterReply?.();
   }, { metadata: true });
-  return { ...provider, captured, nextRun() { state.run++; state.step = 0; } };
+  return { ...provider, captured, nextRun() { state.run++; state.step = 0; }, auxiliary: () => auxiliary };
 }
 
 // ---------------------------------------------------------------- rendering
 export const text = (content) => typeof content === "string" ? content : Array.isArray(content) ? content.map(part => part.type === "text" ? part.text : "[image]").join("") : "";
 /** Where each part of a system message starts; the replay attributes a changed prefix to the part it falls in. Since
  *  step 4 the clock, task state, carried contract and plan, Continue packet, handoff references and recovery hint are in
- *  each run's context block, and changing facts in notes: user-role envelopes in the history, not system text. */
+ *  each run's context block, and changing facts in notes: user-role envelopes in the history, not system text. Since
+ *  step 5 the compacted memory, with the contract and plan it was built with, is the first history message. */
 export const MARKERS = [
   ["static instructions", "Workspace: "],
   ["identity (SOUL/USER)", "\n\nUser-configured identity"],
@@ -129,10 +130,7 @@ export const MARKERS = [
   ["X research allowance", "X research allowance: "],
   ["memory snapshot", "\n\nHistorical memory snapshot"],
   ["journal excerpts", "Recent workspace journal excerpts:"],
-  ["task contract (live, compacted history)", "\n\nTask contract (agent-proposed"],
-  ["plan (live, compacted history)", "\n\nCurrent plan (stored task state)"],
   ["static language rules", "\n\nResponse language:\nWrite all"],
-  ["conversation_memory (compaction)", "\n\nEarlier history has been compacted"],
   ["language reminder (trailing)", "Response language for this turn:"],
   ["worker policy", "You are a delegated research/review worker"],
   ["closing instruction", "Tool execution is now disabled for this closing answer"],
@@ -150,7 +148,9 @@ export function systemRegions(content, where) {
   return regions;
 }
 const renderCalls = (message) => (message.tool_calls ?? []).map(item => `\n<tool_call>${item.function.name} ${item.function.arguments}</tool_call>`).join("");
-const envelopeLabel = (message) => message.role !== "user" ? "" : text(message.content).startsWith("[Run context from the app") ? " (run block)" : text(message.content).startsWith("[Note from the app") ? " (note)" : "";
+export const isCompactedMemory = (message) => message?.role === "user" && text(message.content).startsWith("[Earlier conversation, compacted by the app");
+const envelopeLabel = (message) => message.role !== "user" ? "" : text(message.content).startsWith("[Run context from the app") ? " (run block)"
+  : text(message.content).startsWith("[Note from the app") ? " (note)" : isCompactedMemory(message) ? " (compacted memory)" : "";
 const messageLabel = (message, index) => `msg[${index}] ${message.role}${envelopeLabel(message)}${message.name ? ` ${message.name}` : message.tool_calls ? ` -> ${message.tool_calls.map(item => item.function.name).join(",")}` : ""}`;
 
 /** order "system-tools": first system message, then the tool block, then the rest (Qwen3/Qwen3-Coder, DeepSeek templates).

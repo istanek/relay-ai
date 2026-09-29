@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { FIRST_REQUEST, FOLLOWUP_REQUEST, FOLLOWUP_STEPS, STEER_MESSAGE, call, firstRunSteps, installReplayClock, scriptedProvider, statedLimit, text } from "./prefixReplayKit.mjs";
+import { FIRST_REQUEST, FOLLOWUP_REQUEST, FOLLOWUP_STEPS, STEER_MESSAGE, call, firstRunSteps, installReplayClock, isCompactedMemory, scriptedProvider, statedLimit, text } from "./prefixReplayKit.mjs";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 /**
@@ -159,15 +159,19 @@ test("the remaining-requests note appears once per value from five down, appende
   assertStatedLimits(captured);
 });
 
-// At 16k the window leaves less than the 4,096-token ceiling for every response, and from the seventh request on each
-// request compacts history (which at this size breaks the prefix anyway). A note that told the limit is often in the
-// history that goes, so the limit is told again in the same request, on a row it keeps.
+// At 16k the window leaves less than the 4,096-token ceiling for every response, and the history compacts every few
+// requests. The compacted memory is the first history message, so the head never changes and a compaction step keeps
+// the head and the tools as the prefix. A note that told the limit is often in the history that goes, so the limit is
+// told again in the same request, on a row it keeps.
 for (const [llama, steer] of [[true, true], [false, true], [true, false]]) test(`16k ${llama ? "llama.cpp" : "cloud"}${steer ? " with a steering message" : ""}: every request, compacting ones included, states a limit no larger than max_tokens`, async () => {
   const { captured, statuses } = await scriptedConversation({ llama, ctx: 16384, steer });
   assert.deepEqual(statuses, ["completed", "completed"]);
   assertStatedLimits(captured);
-  const compacting = captured.filter(entry => text(entry.body.messages[0].content).includes("<conversation_memory>"));
+  const compacting = captured.filter(entry => isCompactedMemory(entry.body.messages[1]));
   assert.ok(compacting.length >= 5, "the scripted runs compact history");
+  const withTools = captured.filter(entry => entry.body.tools?.length);
+  assert.ok(withTools.every(entry => entry.body.messages[0].content === withTools[0].body.messages[0].content), "compaction never changes the head");
+  assert.ok(captured.every(entry => !text(entry.body.messages[0].content).includes("conversation_memory")));
   assert.ok(captured.every(entry => entry.body.max_tokens < 4096), "no request gets the whole ceiling");
   for (const entry of captured) entry.body.messages.forEach((message, index, messages) => {
     if (!isNote(message)) return;
@@ -355,7 +359,7 @@ test("a note told in a run block and forgotten later leaves the prompt; the next
   assert.deepEqual(third.messages.slice(0, changed), second.messages.slice(0, changed), "the prompt before the changed block is still a shared prefix");
 });
 
-test("a Continue shows the carried plan and contract in its block; compacted history falls back to the live plan in the head", async () => {
+test("a Continue shows the carried plan and contract in its block; compacted history shows the live plan in the compacted-memory message", async () => {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   useProvider("http://127.0.0.1:1/v1", { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_LOG_DIR: "", SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "" });
   const conversation = createConversation("Plan snapshot");
@@ -369,13 +373,20 @@ test("a Continue shows the carried plan and contract in its block; compacted his
   assert.ok(text(prepared[1].content).includes(`Plan at the start of this run (later update_plan calls supersede it):\n${JSON.stringify(started)}`));
   assert.match(text(prepared[1].content), /this run started at 09:30 local time/);
   assert.ok(!text(prepared[0].content).includes(JSON.stringify(started)) && !text(prepared[0].content).includes(JSON.stringify(live)));
-  // A small window compacts the old turn away; the head then carries the memory and the live plan, and the block stays.
+  // A small window compacts the old turn away; the first history message then carries the memory and the live plan as
+  // they were at that step, the head stays as it was, and the block stays.
   addMessage(conversation.id, "assistant", "Earlier notes " + "detail ".repeat(9000));
   addMessage(conversation.id, "user", "Now add the footer.");
   const compacted = (await prepareMessages(conversation.id, 2, { ...cfg, contextTokens: 24576 }, temp.path)).messages;
-  assert.match(text(compacted[0].content), /<conversation_memory>/);
-  assert.ok(text(compacted[0].content).includes(`Current plan (stored task state):\n${JSON.stringify(live)}`));
+  assert.equal(compacted[0].content, prepared[0].content, "compaction does not change the head");
+  assert.ok(isCompactedMemory(compacted[1]));
+  assert.match(text(compacted[1].content), /<conversation_memory>/);
+  assert.ok(text(compacted[1].content).includes(`Plan when the history was compacted (later update_plan calls supersede it):\n${JSON.stringify(live)}`));
   assert.ok(compacted.some(isBlock), "the current run's block is indispensable");
+  // Until the next step the message is the same bytes, whatever the plan says by then.
+  savePlan(conversation.id, [...live, { step: "Add the footer", status: "in_progress" }]);
+  const later = (await prepareMessages(conversation.id, 3, { ...cfg, contextTokens: 24576 }, temp.path)).messages;
+  assert.deepEqual(later[1], compacted[1]);
 });
 
 test("a delegated worker's block states the task it shares with its parent; the worker policy stays a trailing system message", async () => {

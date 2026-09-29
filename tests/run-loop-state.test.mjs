@@ -26,10 +26,11 @@ test("runStats derives estimated tokens from characters only when the provider r
 });
 
 test("prepareClosing bounds the closing answer to 2048 tokens without auxiliary reduction and keeps a smaller ceiling", () => {
-  const cfg = { endpoint: endpoint("test"), model: "m", enableThinking: true, temperature: 0.3, maxTokens: 4096, contextTokens: 32768 };
+  const cfg = { endpoint: endpoint("test"), model: "m", enableThinking: true, temperature: 0.3, maxTokens: 4096, contextTokens: 32768, outputReserve: 4096 };
   const budget = { outputCeiling: 4096, recoveringOutput: false };
   prepareClosing(cfg, budget);
   assert.equal(budget.outputCeiling, 2048); assert.equal(cfg.maxTokens, 2048); assert.equal(cfg.skipAuxiliaryReduction, true); assert.equal(cfg.enableThinking, false);
+  assert.equal(cfg.outputReserve, 4096, "the compaction budget keeps the run's reserve: a closing answer does not move its thresholds");
   const small = { endpoint: endpoint("test"), model: "m", enableThinking: false, temperature: 0.3, maxTokens: 900, contextTokens: 8192 };
   const smallBudget = { outputCeiling: 1200, recoveringOutput: false };
   prepareClosing(small, smallBudget);
@@ -37,9 +38,10 @@ test("prepareClosing bounds the closing answer to 2048 tokens without auxiliary 
 });
 
 test("shrinkToReportedContext adopts the provider's number for the context, the ceiling and a native Ollama window", () => {
-  const cfg = { endpoint: endpoint("test"), model: "m", enableThinking: true, temperature: 0.3, maxTokens: 8192, contextTokens: 32768, ollamaContext: 32768 };
+  const cfg = { endpoint: endpoint("test"), model: "m", enableThinking: true, temperature: 0.3, maxTokens: 8192, contextTokens: 32768, ollamaContext: 32768, outputReserve: 8192 };
   const budget = { outputCeiling: 8192, recoveringOutput: false };
   shrinkToReportedContext(cfg, budget, 8192);
+  assert.equal(cfg.outputReserve, budget.outputCeiling, "the compaction reserve shrinks with the reported window");
   assert.equal(cfg.contextTokens, 8192); assert.equal(cfg.ollamaContext, 8192); assert.ok(budget.outputCeiling < 8192, `ceiling ${budget.outputCeiling} must leave room for input`);
   const plain = { endpoint: endpoint("test"), model: "m", enableThinking: true, temperature: 0.3, maxTokens: 8192, contextTokens: 32768 };
   shrinkToReportedContext(plain, { outputCeiling: 8192, recoveringOutput: false }, 16384);
@@ -58,6 +60,7 @@ test("adoptHandoffCapacity resets the sender's measured flags, applies the recip
   assert.deepEqual(relisted.thinking, kimi); assert.equal(relisted.endpoint.reasoning, "medium", "the recipient's connection choice applies");
   assert.equal(cfg.supportsImages, false, "The recipient's measured capability wins over the reset.");
   assert.equal(cfg.maxTokens, 16384); assert.equal(budget.outputCeiling, 16384); assert.equal(cfg.enableThinking, true);
+  assert.equal(cfg.outputReserve, 16384, "compaction measures the recipient's window against the recipient's ceiling");
   const recovering = { ...cfg, enableThinking: true };
   adoptHandoffCapacity(recovering, { outputCeiling: 100, recoveringOutput: true }, 16384, { endpoint: endpoint("recipient"), model: "b", capacity: { limit: 65536, maxOutputTokens: 4096 } });
   assert.equal(recovering.maxTokens, 4096, "The model's own output maximum caps the requested budget."); assert.equal(recovering.enableThinking, false);

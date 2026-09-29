@@ -60,8 +60,11 @@ test("extractive memory fits its actual serialized budget while preserving the l
   assert.ok(estimateTokens(prepared.messages) <= budget);
   assert.equal(prepared.messages.findLast(message => message.role === "user").content, request);
   assert.equal(prepared.messages.findLast(message => message.role === "tool").tool_call_id, "latest");
-  assert.match(prepared.messages[0].content, /fallible historical evidence/);
-  assert.match(prepared.messages[0].content, /excerpt; middle omitted/);
+  // Since step 5 the compacted memory is the first history message, not part of the head.
+  assert.doesNotMatch(prepared.messages[0].content, /conversation_memory/);
+  assert.ok(prepared.messages[1].content.startsWith("[Earlier conversation, compacted by the app; fallible evidence]"));
+  assert.match(prepared.messages[1].content, /fallible historical evidence/);
+  assert.match(prepared.messages[1].content, /excerpt; middle omitted/);
   assert.ok(getAgentState(conversation.id).memory.length < escapedMemory.length);
   assert.deepEqual(listMessages(conversation.id), before);
   assertPairs(prepared.messages);

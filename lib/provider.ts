@@ -29,6 +29,11 @@ export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: bo
   /** Tokens the head spends stating the run's ceiling instead of this request's own limit (lib/llm.ts). Like the run
    * block's and notes' labels and limit lines, they may use the context margin (lib/context.ts). */
   limitOverhead?: number;
+  /** The run's output ceiling, which the compaction budget reserves (lib/contextPolicy.ts): unlike maxTokens it stays
+   * the same for a closing answer and for one request's smaller limit. Absent: this request's maxTokens. */
+  outputReserve?: number;
+  /** A run's first request: history compacted for a smaller window than this one is restored when it fits. */
+  restoreHistory?: boolean;
   /** A cap below the connection's Reasoning choice: output recovery and closing answers ("low"), auxiliary text ("off"). */
   reasoningEffort?: ReasoningFloor;
   /** The levels the model lists (Ollama /api/show), when it reports them. */

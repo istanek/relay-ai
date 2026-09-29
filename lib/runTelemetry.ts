@@ -121,7 +121,7 @@ export function recordRound(speed: SpeedLedger | undefined, facts: RoundFacts): 
     if (shape) {
       speed.packedMax = Math.max(speed.packedMax, shape.packed); speed.omittedMax = Math.max(speed.omittedMax, shape.omittedUnits);
       if (shape.forced) speed.forcedPacking += 1;
-      if (shape.memory === "reducer" || shape.memory === "extractive") speed.compactions += 1;
+      if (shape.compacted) speed.compactions += 1;
     }
     const build = t.build && t.build !== speed.build ? t.build : undefined;
     if (t.build) { speed.build = t.build; builds.set(cfg.endpoint.baseUrl, t.build); }
@@ -129,7 +129,7 @@ export function recordRound(speed: SpeedLedger | undefined, facts: RoundFacts): 
     const argChars = (facts.turn?.toolCalls ?? []).reduce((sum, call) => sum + call.function.arguments.length, 0) + (facts.cutOff ?? []).reduce((sum, call) => sum + call.argumentChars, 0);
     log("info", "run.round", fitLine(compact({ runId: facts.runId, round: facts.round, kind: facts.kind, outcome: facts.outcome, model: cfg.model.slice(0, 64), src,
       ctx: cfg.contextTokens, maxTokens: cfg.maxTokens, estTokens: prepared.estimatedTokens, tools: facts.tools, prepareMs: whole(facts.prepareMs),
-      omitted: shape?.omittedUnits || null, packed: shape?.packed || null, forced: shape?.forced || null, memory: shape && shape.memory !== "none" ? shape.memory : null,
+      omitted: shape?.omittedUnits || null, packed: shape?.packed || null, forced: shape?.forced || null, compacted: shape?.compacted || null, memory: shape && shape.memory !== "none" ? shape.memory : null,
       wireChars: wire?.wireChars, sysChars: wire?.sysChars, prefixChars: wire?.prefixChars, ...timing,
       thinkChars: facts.reasoning.length || null, textChars: facts.content.length || null, argChars: argChars || null,
       finish: facts.turn?.finishReason || null, calls: facts.turn?.toolCalls.length || null, build })));
@@ -139,7 +139,7 @@ export function recordRound(speed: SpeedLedger | undefined, facts: RoundFacts): 
 // ts, level, event and pid take about 80 of a line's 650 bytes. A typical line fits
 // whole; with rare extras (retries, drafts, compaction) the least useful fields give way.
 const ROUND_FIELD_BYTES = 560;
-const SHED = ["headersMs", "calls", "tools", "build", "draftTokens", "draftAccepted", "estTokens", "forced", "memory", "omitted", "packed", "loadMs", "cacheWriteTokens"];
+const SHED = ["headersMs", "calls", "tools", "build", "draftTokens", "draftAccepted", "estTokens", "forced", "memory", "omitted", "packed", "compacted", "loadMs", "cacheWriteTokens"];
 function fitLine(fields: Record<string, unknown>) {
   for (const key of SHED) {
     if (Buffer.byteLength(JSON.stringify(fields)) <= ROUND_FIELD_BYTES) break;
