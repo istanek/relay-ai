@@ -83,9 +83,13 @@ export const FOLLOWUP_STEPS = [
  *  `llama` serves /props with a chat_template, so the app treats the server as
  *  llama.cpp (system messages merged into the first one); otherwise metadata is
  *  404 like a hosted API. A request without tools is the closing turn;
- *  non-streamed requests (titles, learning, summaries) get a fixed short answer. */
-export async function scriptedProvider({ runs, llama = true, ctx = 262144, afterReply } = {}) {
+ *  non-streamed requests (titles, learning, summaries) get a fixed short answer.
+ *  `reject`: the streamed requests (1-based, both runs) answered with a context
+ *  rejection, like a server that counts more tokens than the app's estimate; the
+ *  app retries them with less input, and the retry plays the step. */
+export async function scriptedProvider({ runs, llama = true, ctx = 262144, afterReply, reject = [] } = {}) {
   const state = { run: 0, step: 0 }, captured = [];
+  let streamed = 0, auxiliary = 0;
   const json = (response, value, status = 200) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(value)); };
   const provider = await fakeProvider(async (body, response, _count, request) => {
     const url = request.url ?? "";
@@ -95,7 +99,11 @@ export async function scriptedProvider({ runs, llama = true, ctx = 262144, after
       if (url.endsWith("/models")) return json(response, { data: [{ id: "test-model", meta: { n_ctx_train: 262144 } }] });
       response.writeHead(404); response.end(); return;
     }
-    if (!body.stream) return json(response, { choices: [{ message: { content: "Prefix replay" }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 3 } });
+    if (!body.stream) { auxiliary++; return json(response, { choices: [{ message: { content: "Prefix replay" }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 3 } }); }
+    if (reject.includes(++streamed)) {
+      captured.push({ run: state.run + 1, round: state.step + 1, step: "rejected (context)", clock: new Date().toTimeString().slice(0, 5), body });
+      return json(response, { error: { message: "This model's maximum context length is exceeded by the request" } }, 400);
+    }
     const plan = runs[state.run], item = plan[Math.min(state.step, plan.length - 1)];
     captured.push({ run: state.run + 1, round: state.step + 1, step: body.tools?.length ? item.label : "closing (no tools)", clock: new Date().toTimeString().slice(0, 5), body });
     state.step++;
@@ -104,33 +112,27 @@ export async function scriptedProvider({ runs, llama = true, ctx = 262144, after
     else reply(response, item.reply);
     afterReply?.();
   }, { metadata: true });
-  return { ...provider, captured, nextRun() { state.run++; state.step = 0; } };
+  return { ...provider, captured, nextRun() { state.run++; state.step = 0; }, auxiliary: () => auxiliary };
 }
 
 // ---------------------------------------------------------------- rendering
 export const text = (content) => typeof content === "string" ? content : Array.isArray(content) ? content.map(part => part.type === "text" ? part.text : "[image]").join("") : "";
-/** Where each part of the first system message starts; the replay attributes a changed prefix to the part it falls in. */
+/** Where each part of a system message starts; the replay attributes a changed prefix to the part it falls in. Since
+ *  step 4 the clock, task state, carried contract and plan, Continue packet, handoff references and recovery hint are in
+ *  each run's context block, and changing facts in notes: user-role envelopes in the history, not system text. Since
+ *  step 5 the compacted memory, with the contract and plan it was built with, is the first history message. */
 export const MARKERS = [
-  ["clock (run start)", "Today is "],
   ["static instructions", "Workspace: "],
   ["identity (SOUL/USER)", "\n\nUser-configured identity"],
   ["persona / team", "\n\nActive bot: "],
   ["Google policy", "Google Workspace uses built-in account tools"],
   ["response budget", "Response budget: "],
   ["X research allowance", "X research allowance: "],
-  ["task state (at run start)", "\n\nServer-owned task state: "],
   ["memory snapshot", "\n\nHistorical memory snapshot"],
   ["journal excerpts", "Recent workspace journal excerpts:"],
-  ["task contract", "\n\nTask contract (agent-proposed"],
-  ["plan (at run start)", "\n\nPlan at the start of this run"],
-  ["plan (live, compacted history)", "\n\nCurrent plan (stored task state)"],
   ["static language rules", "\n\nResponse language:\nWrite all"],
-  ["conversation_memory (compaction)", "\n\nEarlier history has been compacted"],
-  ["language reminder (trailing note)", "Response language for this turn:"],
-  ["progress correction", "The harness observed repeated inspection"],
-  ["handoff reference", "Approved handoff"],
+  ["language reminder (trailing)", "Response language for this turn:"],
   ["worker policy", "You are a delegated research/review worker"],
-  ["output-recovery hint", "The previous response hit its output token limit"],
   ["closing instruction", "Tool execution is now disabled for this closing answer"],
 ];
 export function systemRegions(content, where) {
@@ -146,7 +148,10 @@ export function systemRegions(content, where) {
   return regions;
 }
 const renderCalls = (message) => (message.tool_calls ?? []).map(item => `\n<tool_call>${item.function.name} ${item.function.arguments}</tool_call>`).join("");
-const messageLabel = (message, index) => `msg[${index}] ${message.role}${message.name ? ` ${message.name}` : message.tool_calls ? ` -> ${message.tool_calls.map(item => item.function.name).join(",")}` : ""}`;
+export const isCompactedMemory = (message) => message?.role === "user" && text(message.content).startsWith("[Earlier conversation, compacted by the app");
+const envelopeLabel = (message) => message.role !== "user" ? "" : text(message.content).startsWith("[Run context from the app") ? " (run block)"
+  : text(message.content).startsWith("[Note from the app") ? " (note)" : isCompactedMemory(message) ? " (compacted memory)" : "";
+const messageLabel = (message, index) => `msg[${index}] ${message.role}${envelopeLabel(message)}${message.name ? ` ${message.name}` : message.tool_calls ? ` -> ${message.tool_calls.map(item => item.function.name).join(",")}` : ""}`;
 
 /** order "system-tools": first system message, then the tool block, then the rest (Qwen3/Qwen3-Coder, DeepSeek templates).
  *  order "tools-first": the tool block, then every message in place (GLM, Kimi style). */
@@ -170,6 +175,21 @@ export function render(messages, tools, order) {
   const buffer = Buffer.from(segments.map(segment => segment.text).join(""));
   return { segments, buffer, messages };
 }
+/** The response limit a request states last, in reading order: the head's "Response budget", then each "Response limit"
+ *  line of a run block or note ("the full response budget again" is the head's number). It must never exceed max_tokens. */
+export function statedLimit(messages) {
+  const count = (digits) => Number(digits.replace(/,/g, ""));
+  let budget, stated;
+  for (const message of messages) {
+    const content = text(message.content);
+    const head = message.role === "system" && content.match(/Response budget: ([\d,]+) tokens/);
+    if (head) stated = budget = count(head[1]);
+    if (message.role === "user" && (content.startsWith("[Run context from the app") || content.startsWith("[Note from the app")))
+      for (const line of content.matchAll(/Response limit: ([\d,]+) tokens|Response limit: the full response budget again/g)) stated = line[1] ? count(line[1]) : budget;
+  }
+  return stated;
+}
+
 /** Length of the common prefix of two byte buffers: what a prefix cache could reuse. */
 export function commonPrefix(a, b) {
   const n = Math.min(a.length, b.length); let i = 0;

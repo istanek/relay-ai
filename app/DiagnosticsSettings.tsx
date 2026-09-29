@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import type { DiagnosticsReport } from "@/lib/diagnostics";
+import { LocalWindowLimits } from "./LocalWindowLimits";
 
 const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 const duration = (seconds: number) => seconds < 90 ? `${seconds} s` : seconds < 5400 ? `${Math.round(seconds / 60)} min` : `${(seconds / 3600).toFixed(1)} h`;
@@ -77,6 +78,10 @@ export default function DiagnosticsSettings() {
       {report.connections.length ? <table><thead><tr><th>Id</th><th>Label</th><th>Type</th><th>Host</th><th>Key</th><th>Reasoning</th><th>Context cap</th></tr></thead><tbody>
         {report.connections.map(connection => <tr key={connection.id}><td>{connection.id}</td><td>{connection.label}</td><td>{connection.type}</td><td>{connection.host}</td><td>{connection.hasKey ? "configured" : "none"}</td><td>{connection.reasoning}</td><td>{connection.contextCap ? connection.contextCap.toLocaleString("en-US") : "Agent setting"}</td></tr>)}
       </tbody></table> : <p className="sp-modal-note">No connections are configured.</p>}
+      {report.localServer && <>
+        <h3>Local model server</h3>
+        <LocalWindowLimits facts={report.localServer} settingLabel="Server context window" />
+      </>}
       <h3>Contents</h3>
       <dl>
         <dt>Conversations</dt><dd>{report.counts.conversations} <small>· {report.counts.messages} messages</small></dd>

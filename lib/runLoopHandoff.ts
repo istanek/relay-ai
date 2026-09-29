@@ -4,6 +4,7 @@ import { assertGoogleConversationAccess, setGoogleActiveBot } from "./googleWork
 import { localModelChanging } from "./localModels";
 import { assertImageInputSupported, hasImageInput } from "./imageInput";
 import { modelContext } from "./modelContext";
+import { outputReserveFor } from "./context";
 import { contextLimit, resolveEndpoint, type Message, type TurnConfig } from "./provider";
 import { recordTaskHandoff } from "./taskCoordinator";
 import { isWorker } from "./workerPolicy";
@@ -65,7 +66,7 @@ export function createHandoffCallback(deps: HandoffDeps, round: HandoffRound): (
     setGoogleActiveBot(target.id);
     speaker.bot = target; speaker.handoffs++; speaker.endpoint = nextEndpoint; speaker.model = nextModel; ledger.servedModel = nextModel;
     adoptHandoffCapacity(cfg, budget, ctx.settings.maxTokens, { endpoint: speaker.endpoint, model: speaker.model, capacity: nextCapacity });
-    logCapacity(ledger.speed, ctx.runId, cfg, { discoveryMs, outputSetting: ctx.settings.maxTokens, outputCeiling: budget.outputCeiling, modelMaxOutput: nextCapacity.maxOutputTokens });
+    logCapacity(ledger.speed, ctx.runId, cfg, { discoveryMs, outputSetting: ctx.settings.maxTokens, outputCeiling: budget.outputCeiling, outputReserve: outputReserveFor(cfg, speaker.bot), modelMaxOutput: nextCapacity.maxOutputTokens });
     guard.approved = handoff; guard.pendingReply = true; guard.repair = false;
     ledger.modelsUsed.add(`${speaker.endpoint.label}: ${speaker.model}`); deps.identity();
     ctx.emit({ type: "handoff", messageId: round.storedId, handoff });

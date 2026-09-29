@@ -2,11 +2,11 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createConversation, closeDb, listMessages, listRuns, getAgentState, addMessage, updateMessage, finishRun } from "../lib/db.ts";
+import { createConversation, closeDb, listMessages, listRuns, getAgentState, addMessage, updateMessage, finishRun, markObservationsPacked } from "../lib/db.ts";
 import { archiveIfLarge, project, recall, withHandle } from "../lib/observations.ts";
 import { parseArguments, runChat } from "../lib/llm.ts";
 import { executeTool } from "../lib/tools.ts";
-import { prepareMessages } from "../lib/context.ts";
+import { prepareMessages, summarizeForCompaction } from "../lib/context.ts";
 import { resolveEndpoint } from "../lib/provider.ts";
 import { beginRun } from "../lib/runs.ts";
 import { sseData } from "../lib/sse.ts";
@@ -109,15 +109,20 @@ test("local model changes exclude concurrent reloads and new agent starts on tha
   finally { finishRun(run.run.id, "completed"); run.dispose(); }
 });
 
-test("single-line JSON is packed after exactly two requests; recall reproduces UTF-8 without crossing conversations", () => {
+test("single-line JSON stays whole until a compaction step packs it; recall reproduces UTF-8 without crossing conversations", () => {
   useProvider("http://127.0.0.1:1/v1");
   const conversation = createConversation("Archive");
   const other = createConversation("Other");
   const original = JSON.stringify({ text: "Příliš žluťoučký 🦊\n".repeat(9000) });
   const packed = archiveIfLarge(conversation.id, "fetch_page", original, 5);
-  assert.equal(project(original, packed.handle, 6), original);
-  assert.equal(project(original, packed.handle, 7), original);
-  assert.ok(Buffer.byteLength(project(original, packed.handle, 8)) < 1600);
+  // No packing by age: an observation is whole on every request until a compaction step sets packed_at.
+  for (let request = 0; request < 12; request++) assert.equal(project(original, packed.handle), original);
+  assert.ok(Buffer.byteLength(project(original, packed.handle, "pack")) < 1600, "the view a compaction step would send");
+  markObservationsPacked([packed.handle], 9);
+  const view = project(original, packed.handle);
+  assert.ok(Buffer.byteLength(view) < 1600);
+  assert.equal(project(original, packed.handle), view, "a packed view is byte-stable");
+  assert.equal(project(original, packed.handle, "full"), original);
   const first = recall(packed.handle, 1, conversation.id);
   const recovered = Array.from({ length: first.pages }, (_, index) => recall(packed.handle, index + 1, conversation.id).text).join("");
   assert.equal(recovered, original);
@@ -230,7 +235,11 @@ test("context compaction retains the newest request, complete call groups and re
   assert.ok(prepared.messages.length < before);
   assert.ok(prepared.estimatedTokens + 512 < 16000);
   assert.equal(prepared.messages.findLast(message => message.role === "user").content, "Latest request must stay intact.");
-  assert.ok(prepared.messages[0].content.includes("conversation_memory"));
+  // The compacted memory is the first history message; the head stays the same with or without it.
+  assert.ok(!prepared.messages[0].content.includes("conversation_memory"));
+  assert.equal(prepared.messages[1].role, "user");
+  assert.ok(prepared.messages[1].content.startsWith("[Earlier conversation, compacted by the app; fallible evidence]"));
+  assert.ok(prepared.messages[1].content.includes("conversation_memory"));
   for (let index = 0; index < prepared.messages.length; index++) {
     const message = prepared.messages[index];
     for (const call of message.tool_calls ?? []) assert.equal(prepared.messages[index + 1].tool_call_id, call.id);
@@ -251,14 +260,29 @@ test("verified log receipts are cached and preserve recoverable originals", asyn
   addMessage(conversation.id, "user", "Fix the build");
   const content = JSON.stringify({ exitCode: 2, stderr: "missing config.json\n".repeat(2000) });
   const archive = archiveIfLarge(conversation.id, "run_command", content, 1);
-  const cfg = { endpoint: resolveEndpoint("test"), model: "test-model", maxTokens: 512, temperature: 0.3, enableThinking: false };
-  await prepareMessages(conversation.id, 4, cfg, root);
-  await prepareMessages(conversation.id, 5, cfg, root);
+  const group = (id, name, result) => {
+    addMessage(conversation.id, "assistant", "", { toolCalls: JSON.stringify([{ id, type: "function", function: { name, arguments: "{}" } }]) });
+    addMessage(conversation.id, "tool", result, { toolCallId: id, name });
+  };
+  group("build", "run_command", withHandle(content, archive.handle));
+  group("listing", "list_files", '{"entries":["config.example.json"]}');
+  addMessage(conversation.id, "user", "Add the missing config.");
+  // The log is whole until the history passes 90% of the budget; the compaction step that packs it reduces it once,
+  // before its response limit is planned and its packed view first sent, and the view stays the same bytes afterwards.
+  const cfg = { endpoint: resolveEndpoint("test"), model: "test-model", maxTokens: 512, contextTokens: 24576, temperature: 0.3, enableThinking: false };
+  assert.equal(await summarizeForCompaction(conversation.id, cfg, root), 1);
+  const first = await prepareMessages(conversation.id, 4, cfg, root);
+  assert.equal(await summarizeForCompaction(conversation.id, cfg, root), 0, "no step is due after it");
+  const second = await prepareMessages(conversation.id, 5, cfg, root);
+  assert.equal(first.shape.compacted, true); assert.equal(second.shape.compacted, false);
   assert.equal(fake.requests.length, 1);
   assert.equal(fake.requests[0].model, "cheap-model");
   assert.equal(fake.requests[0].tools, undefined);
-  assert.ok(project(content, archive.handle, 4).includes("verified_log_receipt"));
-  assert.ok(project(content, archive.handle, 4).includes('"exit_code":2'));
+  const view = first.messages.find(message => message.tool_call_id === "build").content;
+  assert.equal(second.messages.find(message => message.tool_call_id === "build").content, view);
+  assert.equal(project(content, archive.handle), view);
+  assert.ok(view.includes("verified_log_receipt"));
+  assert.ok(view.includes('"exit_code":2'));
   assert.equal(recall(archive.handle, 1, conversation.id).text, content.slice(0, 4096));
 });
 

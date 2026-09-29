@@ -7,6 +7,12 @@ export type HardwareSnapshot = {
 export type ModelMemoryMetadata = {
   architecture?: string; layers?: number; embedding?: number; heads?: number;
   kvHeads?: number; keyLength?: number; valueLength?: number; context?: number;
+  /** Hybrid models (qwen3next, qwen35): every Nth layer is full attention, the others are recurrent. */
+  fullAttentionInterval?: number;
+  /** Sliding-window attention span in tokens (laguna). */
+  slidingWindow?: number;
+  /** The file has ssm.* keys: a recurrent state that llama.cpp cannot roll back to an earlier position. */
+  recurrent?: boolean;
 };
 export type ModelFit = {
   status: "fits" | "caution" | "not-recommended" | "unknown";

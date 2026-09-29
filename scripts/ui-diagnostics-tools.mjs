@@ -52,7 +52,9 @@ try {
   Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: process.env.SPARK_BUILD_DIR || ".next-preview", SPARK_CHAT_PROFILE: join(temp.path, "profile"),
     SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path,
     LLAMA_MODEL_DIRS: join(temp.path, "external"), LLAMA_PORT: "18091", OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false",
-    LLM_ENDPOINTS: "test", LLM_TEST_URL: "http://127.0.0.1:9/v1", LLM_TEST_LABEL: "Fixture", LLM_TEST_TYPE: "openai", LLM_TEST_KEY: "fixture-key-1234567890", LLM_TEST_CONTEXT_TOKENS: "131072", LLM_MODEL: "fixture-model" });
+    LLM_ENDPOINTS: "test", LLM_TEST_URL: "http://127.0.0.1:9/v1", LLM_TEST_LABEL: "Fixture", LLM_TEST_TYPE: "openai", LLM_TEST_KEY: "fixture-key-1234567890", LLM_TEST_CONTEXT_TOKENS: "131072", LLM_MODEL: "fixture-model",
+    // Set here, so a development .env.local (read as a fallback) cannot decide the local window section.
+    LLM_CONTEXT_TOKENS: "262144", LLAMA_MAX_CTX: "49152" });
   delete env.ELECTRON_RUN_AS_NODE;
   const launcher = join(temp.path, "launch.cjs");
   writeFileSync(launcher, `const { app } = require('electron'); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
@@ -78,6 +80,7 @@ try {
   assert.ok(!text.includes("fixture-key-1234567890"), "the key never reaches the panel");
   assert.match(text, /Bots\s+5/);
   assert.match(text, /131,072/, "the connection's context cap is listed");
+  assert.match(text, /Local model server\s+Agent uses\s+49,152 tokens · limited by LLAMA_MAX_CTX\s+Server starts with\s+49,152 tokens/, "the local server window and what limits it");
 
   // Speed: per-model medians, a dash (never a zero) where the provider reported nothing, and run kinds.
   await diagnostics.getByRole("heading", { name: "Speed", exact: true }).waitFor();

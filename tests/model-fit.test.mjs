@@ -2,7 +2,8 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { inspectHardware, parseNvidiaMemory, availableDisk } from "../lib/modelHardware.ts";
-import { assessModelFit, estimateKv } from "../lib/modelFit.ts";
+import { assessModelFit, contextMemory, estimateKv, memoryPlan, RECURRENT_STATE_BYTES } from "../lib/modelFit.ts";
+import { ggufHeader, laguna, qwen35, qwen3next } from "./ggufFixture.mjs";
 import { ggufMemoryMetadata } from "../lib/modelMemoryMetadata.ts";
 import { checkModelDownload, startModelDownload, listDownloads, stopModelDownloads } from "../lib/modelLibrary.ts";
 import { POST } from "../app/api/model-library/route.ts";
@@ -99,4 +100,34 @@ test("unreadable headers remain uncertain, invalid selections do not probe model
   const before = f.requests.length; await assert.rejects(checkModelDownload("fixture/unknown", f.revision, "gguf", "absent.gguf")); assert.equal(f.requests.length, before + 1);
   const foreign = new Request("http://localhost/api/model-library", { method: "POST", headers: { origin: "https://evil.test", "content-type": "application/json" }, body: JSON.stringify({ action: "check-fit" }) });
   assert.equal((await POST(foreign)).status, 403); assert.equal(listDownloads().length, 0);
+});
+
+// The owner's RTX Spark N1X: 64 GiB installed, 46.2 GiB visible to Windows, 16,320 MiB dedicated to the GPU.
+const n1x = (extra = {}) => hardware({ arch: "arm64", ramTotal: 49606561792, ramAvailable: 40 * GiB, gpus: [{ name: "NVIDIA RTX Spark N1X", total: 16320 * 1024 ** 2, free: 15 * GiB, unified: true }], ...extra });
+test("hybrid and sliding-window layouts are read from GGUF metadata", () => {
+  const next = ggufMemoryMetadata(ggufHeader(qwen3next()));
+  assert.deepEqual([next.architecture, next.layers, next.kvHeads, next.keyLength, next.fullAttentionInterval, next.recurrent, next.slidingWindow], ["qwen3next", 48, 2, 256, 4, true, undefined]);
+  const swa = ggufMemoryMetadata(ggufHeader(laguna()));
+  assert.deepEqual([swa.architecture, swa.slidingWindow, swa.heads, swa.recurrent], ["laguna", 512, undefined, undefined], "per-layer head counts stay unknown");
+});
+test("a hybrid model's cache counts only its full-attention layers, plus the recurrent state", () => {
+  const next = ggufMemoryMetadata(ggufHeader(qwen3next()));
+  assert.deepEqual(contextMemory(next), { perToken: 24576, fixed: RECURRENT_STATE_BYTES, attentionLayers: 12 });
+  assert.equal(estimateKv(next, 131072), 3 * GiB + RECURRENT_STATE_BYTES);
+  assert.equal(contextMemory(ggufMemoryMetadata(ggufHeader(qwen35()))).perToken, 65536, "16 of 65 blocks keep a cache");
+  assert.equal(estimateKv(ggufMemoryMetadata(ggufHeader(laguna())), 32768), null, "sliding-window caches stay unknown");
+  assert.equal(estimateKv({ ...next, fullAttentionInterval: undefined }, 32768), null, "without its interval a hybrid stays unknown");
+});
+test("RTX Spark N1X plans with RAM plus the GPU's dedicated memory, so Qwen3-Coder-Next is judged by its context", () => {
+  const plan = memoryPlan(n1x());
+  assert.equal(plan.carveOut, 16320 * 1024 ** 2); assert.equal(Number((plan.capacity / GiB).toFixed(2)), 43.5);
+  const coder = contextTokens => assessModelFit({ hardware: n1x(), weightBytes: 36282685440, downloadBytes: 0, metadata: ggufMemoryMetadata(ggufHeader(qwen3next())), contextTokens });
+  // Before: weights plus 20% alone (40.6 GiB) exceeded 70% of the RAM Windows sees (32.3 GiB), at any context.
+  const small = coder(32768);
+  assert.notEqual(small.status, "not-recommended"); assert.equal(small.kvBytes, 24576 * 32768 + RECURRENT_STATE_BYTES);
+  assert.ok(small.reasons.some(reason => reason.includes("dedicated 15.9 GiB")) && small.reasons.some(reason => reason.includes("12 full-attention layers")));
+  const full = coder(262144);
+  assert.equal(full.status, "not-recommended"); assert.ok(full.reasons.some(reason => /context memory need 47\.\d GiB/.test(reason)));
+  assert.ok(full.suggestions.some(suggestion => suggestion.includes("Server context window")));
+  assert.equal(memoryPlan(n1x({ ramTotal: 48 * GiB, gpus: [{ name: "NVIDIA GB10", total: 46 * GiB, free: 40 * GiB, unified: true }] })).capacity, 48 * GiB * .7, "a unified GPU reporting about the whole pool is not counted twice");
 });

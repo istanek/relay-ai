@@ -1,7 +1,7 @@
 import type { Endpoint, Message, TurnConfig } from "./provider";
 import type { ModelContext } from "./modelContext";
 import type { OutputBudget } from "./runLoopState";
-import { effectiveOutputTokens, reduceOutputReasoning, OUTPUT_RECOVERY_HINT } from "./outputBudget";
+import { effectiveOutputTokens, reduceOutputReasoning } from "./outputBudget";
 import { WORKER_INSTRUCTION } from "./workerPolicy";
 
 /** Positive settings remain explicit limits. Auto is bounded by the shared
@@ -37,6 +37,7 @@ export function prepareClosing(cfg: TurnConfig, budget: OutputBudget): void {
 export function shrinkToReportedContext(cfg: TurnConfig, budget: OutputBudget, reported: number): void {
   cfg.contextTokens = reported;
   budget.outputCeiling = effectiveOutputTokens(budget.outputCeiling, reported);
+  if (cfg.outputReserve !== undefined) cfg.outputReserve = effectiveOutputTokens(cfg.outputReserve, reported);
   if (cfg.ollamaContext) cfg.ollamaContext = reported;
 }
 
@@ -44,14 +45,13 @@ export function shrinkToReportedContext(cfg: TurnConfig, budget: OutputBudget, r
 export function adoptHandoffCapacity(cfg: TurnConfig, budget: OutputBudget, requestedMaxTokens: number, next: { endpoint: Endpoint; model: string; capacity: ModelContext }): void {
   Object.assign(cfg, { endpoint: next.endpoint, model: next.model, contextTokens: next.capacity.limit, ollamaContext: undefined, supportsThinking: undefined, supportsImages: undefined, reasoningEffort: undefined, systemMessagesFirst: undefined, thinking: undefined }, next.capacity,
     { maxTokens: effectiveOutputTokens(requestedMaxTokens, next.capacity.limit, next.capacity.maxOutputTokens) });
-  budget.outputCeiling = cfg.maxTokens;
+  budget.outputCeiling = cfg.outputReserve = cfg.maxTokens;
   if (budget.recoveringOutput) reduceOutputReasoning(cfg);
 }
 
-/** Per-request system messages after the prepared history, in this fixed order: worker policy, output recovery, closing instruction. */
-export function appendRuntimeSystemMessages(messages: Message[], flags: { worker: boolean; recoveringOutput: boolean; closing?: string; repair?: string }): void {
+/** Per-request system messages after the prepared history, in this fixed order: worker policy, closing instruction.
+ * Both are the same on every request they appear in; facts that change are notes in the history (lib/runContext.ts). */
+export function appendRuntimeSystemMessages(messages: Message[], flags: { worker: boolean; closing?: string }): void {
   if (flags.worker) messages.push({ role: "system", content: WORKER_INSTRUCTION });
-  if (flags.recoveringOutput) messages.push({ role: "system", content: OUTPUT_RECOVERY_HINT });
-  if (flags.repair) messages.push({ role: "system", content: flags.repair });
   if (flags.closing !== undefined) messages.push({ role: "system", content: flags.closing });
 }

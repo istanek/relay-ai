@@ -24,17 +24,20 @@ export function trustedAppSession(http) {
   });
   isolated.webRequest.onBeforeSendHeaders((details, callback) => {
     const headers = { ...details.requestHeaders };
-    for (const name of Object.keys(headers)) if (name.toLowerCase() === SESSION_HEADER) delete headers[name];
-    const target = new URL(details.url);
-    const current = details.frame?.url;
-    const initiator = details.initiatorOrigin;
-    // Browser-started initial navigation has no initiator. Other requests must
-    // come from the allowed app frame, not an external iframe/redirect target.
-    const frameAllowed = details.resourceType === "mainFrame"
-      ? !initiator || initiator === http.origin
-      : initiator === http.origin || (!initiator && current && new URL(current).origin === http.origin);
-    if (clients.has(details.webContentsId) && target.origin === http.origin && frameAllowed) headers[SESSION_HEADER] = http.token;
-    callback({ requestHeaders: headers });
+    // The request always continues: an error here (a frame torn down while the app quits) must neither stall it nor
+    // become an uncaught main-process exception. Without the header the server simply refuses the request.
+    try {
+      for (const name of Object.keys(headers)) if (name.toLowerCase() === SESSION_HEADER) delete headers[name];
+      const target = new URL(details.url);
+      const current = details.frame?.url;
+      const initiator = details.initiatorOrigin;
+      // Browser-started initial navigation has no initiator. Other requests must
+      // come from the allowed app frame, not an external iframe/redirect target.
+      const frameAllowed = details.resourceType === "mainFrame"
+        ? !initiator || initiator === http.origin
+        : initiator === http.origin || (!initiator && current && new URL(current).origin === http.origin);
+      if (clients.has(details.webContentsId) && target.origin === http.origin && frameAllowed) headers[SESSION_HEADER] = http.token;
+    } finally { callback({ requestHeaders: headers }); }
   });
   return { session: isolated, register(contents) { clients.add(contents.id); contents.once("destroyed", () => clients.delete(contents.id)); } };
 }

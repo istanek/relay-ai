@@ -86,6 +86,8 @@ type LocalServer = {
   loading: string | null;
   error: string | null;
   restoring?: boolean;
+  /** The running server's window per slot, as its /props reports it. */
+  contextTokens?: number;
 };
 
 type ModelCatalog = { endpoints: EndpointModels[]; savedChoice?: Choice | null };
@@ -983,7 +985,7 @@ export default function Home() {
             <ModelLibrary disabled={localChanging || running || conversations.some(chat => chat.running)} onDownloaded={() => void refreshLocal()} />
             <div className="sp-local-toolbar"><strong>Downloaded models</strong><button type="button" aria-label="Refresh local models" disabled={localRefreshing || localChanging} onClick={() => void refreshLocal()}>{localRefreshing ? "Refreshing…" : "Refresh"}</button></div>
             <p className="sp-modal-note">All saved models are listed here. GGUF loads locally with llama.cpp; other formats show their server requirements.</p>
-            <p className="sp-modal-note">Uses the context window saved in Agent settings, capped by the model and any server configuration limit. Reload a loaded model to apply a new context size.</p>
+            <p className="sp-modal-note">llama-server starts with the Server context window of the Local · llama.cpp connection in Connections, or the Agent context window when that is empty, never more than the model was trained for. Reload a loaded model to apply a new size.</p>
             <p className="sp-modal-note">The last successfully loaded model loads again when the app starts. Stop turns off this automatic loading until you load a model again.</p>
             <p className="sp-modal-note">
               Files found on this machine. Loading one starts llama-server on port{" "}
@@ -1052,7 +1054,7 @@ export default function Home() {
                 {localBusy === "stop" ? "Stopping local model…" : loadingLocalName
                   ? `${localServer?.restoring ? "Restoring" : "Loading"} ${loadingLocalName}…`
                   : localServer?.ours && localServer.running && localServer.model
-                  ? `Serving ${localServer.model ?? "…"} (pid ${localServer.pid})`
+                  ? `Serving ${localServer.model ?? "…"} (pid ${localServer.pid})${localServer.contextTokens ? ` · ${localServer.contextTokens.toLocaleString("en-US")}-token window` : ""}`
                   : localServer?.ours
                     ? "Local model is not responding"
                   : localServer?.occupied || localServer?.running

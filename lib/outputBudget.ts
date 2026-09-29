@@ -11,16 +11,39 @@ export function effectiveOutputTokens(requested: number, context: number, modelM
   return Math.min(requested, modelMaximum, Math.max(128, Math.min(Math.floor(context / 2), context - inputReserve)));
 }
 
-/** The number the prompt states: the run's ceiling while a request gets all of it, otherwise the request's limit
- * rounded down to 1 KiB, so small per-request swings do not rewrite the prompt and it never overstates max_tokens. */
+/** A limit as the prompt states it: the run's ceiling while a request gets all of it, otherwise the request's limit
+ * rounded down to 1 KiB, so small per-request swings do not add notes and it never overstates max_tokens. */
 export function statedOutputTokens(ceiling: number, requestLimit: number): number {
   if (requestLimit >= ceiling) return ceiling;
   return requestLimit < 1024 ? requestLimit : requestLimit - requestLimit % 1024;
 }
 
 /** A conservative planning target, not a tokenizer or a restriction on file size. */
+export const argumentCharGuide = (tokens: number) => Math.max(80, Math.min(6000, Math.floor(tokens * 0.75 / 100) * 100));
+
+/** More room than the model was told is worth a note only from this gain on; less room is always told. */
+const limitRaiseStep = (ceiling: number) => Math.max(1024, Math.floor(ceiling / 8));
+
+/**
+ * The response limit a round must state, when the prompt head states the run's ceiling and notes state smaller limits
+ * (lib/runContext.ts). told: the limit the model reads last (undefined: the head's ceiling; Infinity: unknown, so it is
+ * stated). room: what the context leaves for this request's response once the note is in the prompt, at least 128;
+ * max_tokens is min(ceiling, room). Returns null when the told limit still fits and more room is not worth a note,
+ * undefined for "the full budget again", otherwise room rounded down to 1 KiB. The model is never told more than
+ * max_tokens.
+ */
+export function limitToTell(told: number | undefined, ceiling: number, room: number): number | undefined | null {
+  const next = room >= ceiling ? undefined : statedOutputTokens(ceiling, Math.max(1, room));
+  const current = told ?? ceiling, offered = next ?? ceiling;
+  // A limit below 1 KiB is not rounded, so it rises at the first 1 KiB level (or when the room doubles, or to the whole
+  // budget): kept small, it pushes a small model toward tiny edits and more rounds. From 1 KiB up it rises by a step.
+  const raise = current < 1024 ? offered >= Math.min(1024, 2 * current) || next === undefined : offered >= current + limitRaiseStep(ceiling);
+  if (current <= Math.min(ceiling, room) && !raise) return null;
+  return next === told ? null : next;
+}
+
 export function outputBudgetInstruction(tokens: number): string {
-  const argumentChars = Math.max(80, Math.min(6000, Math.floor(tokens * 0.75 / 100) * 100));
+  const argumentChars = argumentCharGuide(tokens);
   return `Response budget: ${tokens.toLocaleString("en-US")} tokens total, shared by reasoning, prose and tool arguments. When creating or editing code, reserve most of this budget for one complete file mutation per response and keep reasoning brief. Aim for no more than about ${argumentChars.toLocaleString("en-US")} characters of serialized JSON arguments per mutation; this is a conservative guide, not an exact token count. Inspect existing files first. Create a small working file first, then add functionality with separate complete edit_file calls using the returned file hash and stable, unique insertion anchors. For a requested single HTML file, keep CSS and JavaScript in that same file and add them incrementally. Preserve all requested functionality across steps; a smaller first write is not a finished deliverable. Never attempt a large application or repeat the whole growing file in one response. Verify the completed result after the incremental edits.`;
 }
 

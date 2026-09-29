@@ -10,6 +10,10 @@ if (process.env.SPARK_TEST_LLAMA_SERVER === "1") {
     if (request.method === "GET" && request.url === "/v1/models") {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ data: [{ id: value("--alias") }] }));
+    } else if (request.method === "GET" && request.url === "/props") {
+      // What llama-server reports for the window it was started with: n_ctx per slot, 4 slots sharing it.
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ default_generation_settings: { n_ctx: Number(value("--ctx-size")) }, total_slots: 4, model_alias: value("--alias") }));
     } else { response.writeHead(404); response.end("No inference in this fixture."); }
   }).listen(Number(value("--port")), "127.0.0.1");
 } else {

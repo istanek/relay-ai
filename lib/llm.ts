@@ -1,13 +1,14 @@
-import { addMessage, getAgentState, listMessages, listRuns, nextRequestIndex, updateMessage } from "./db";
-import { requiredInputReserve, prepareMessages } from "./context";
+import { addMessage, appendRuntimeNote, getAgentState, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock, updateMessage } from "./db";
+import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction } from "./context";
 import { availableTools } from "./tools";
 import { log } from "./log";
 import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, type TurnConfig, type TurnResult } from "./provider";
 import { modelContext, reportedContextLimit } from "./modelContext";
-import { agentSnapshot } from "./agentMemory";
+import { conversationHead, MAX_MEMORY_CHANGE_CHARS, type ConversationHead } from "./promptHead";
+import { LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "./runContext";
 import { workspaceRoot } from "./workspace";
 import type { Emit, RunStats, RunStatus } from "./types";
-import { OutputLimitError, effectiveOutputTokens, outputBudgetInstruction, outputLimitReason, reduceOutputReasoning, statedOutputTokens } from "./outputBudget";
+import { OUTPUT_RECOVERY_HINT, OutputLimitError, effectiveOutputTokens, limitToTell, outputBudgetInstruction, outputLimitReason, reduceOutputReasoning, statedOutputTokens } from "./outputBudget";
 import { codeProgressReporter, endCodeProgress } from "./codeProgress";
 import { isWorker } from "./workerPolicy";
 import type { ScheduledRunInfo } from "./taskTypes";
@@ -48,6 +49,9 @@ export async function summariseTitle(question: string, answer: string, options: 
 
 export type RunOutcome = { status: RunStatus; reason: string; stats: RunStats };
 
+/** The short form of a withdrawn answer's reason, for a repair round with no room for the full one. */
+const BRIEF_REPAIR = "Your previous answer was withdrawn before the user saw it because the independent reviewer flagged unsupported claims. Correct them, or say plainly what is not verified.";
+
 type ChatOptions = { endpoint?: string; model?: string; signal?: AbortSignal; workspace?: string; runId?: string; resume?: boolean; maxRounds?: number; bot?: BotProfile; remainingMs?: () => number; scheduled?: ScheduledRunInfo };
 export async function runChat(conversationId: string, emit: Emit, options: ChatOptions = {}): Promise<RunOutcome> {
   const work = () => withResearchBudget(() => withGoogleRun(conversationId, options.bot?.id ?? getBot().id, () => runChatWithAccounts(conversationId, emit, options)));
@@ -71,32 +75,35 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const initialModel = options.model || settings.defaultModel;
   if (!initialModel) throw new Error("Choose a model before starting the agent.");
   const root = options.workspace ?? workspaceRoot();
-  // The prompt head is built from values fixed at run start (clock, contract and
-  // plan, task state, X allowance), so each request of the run extends the
-  // previous one and llama.cpp and cloud prompt caches can reuse its prefix.
+  // Append-only prompts (lib/runContext.ts): the head is the same for every request of the conversation and bot, the
+  // facts fixed for this run are its context block before its first row, and facts that change are notes appended to
+  // the history. Each request then extends the previous one, so llama.cpp and cloud prompt caches reuse its prefix.
+  const runStart = new Date();
   const startState = getAgentState(conversationId);
-  const cfg: TurnConfig = { endpoint: initialEndpoint, model: initialModel, enableThinking: settings.enableThinking, temperature: settings.temperature, maxTokens: settings.maxTokens,
-    runStartedAt: Date.now(), runSnapshot: { contract: startState.contract, plan: startState.plan } };
-  const runLimits = `${researchBudgetInstruction()}${taskRecoveryInstruction(options.runId, { atRunStart: true })}`;
-  // Include the current output budget in normal context accounting, including
-  // the first request and retries after the provider reports a smaller window.
+  const rowsAtStart = listMessages(conversationId);
+  const cfg: TurnConfig = { endpoint: initialEndpoint, model: initialModel, enableThinking: settings.enableThinking, temperature: settings.temperature, maxTokens: settings.maxTokens };
+  const researchLimits = researchBudgetInstruction();
   const progress = new RunProgress();
-  let recovery = options.resume ? recoveryInstruction(conversationId, options.runId) : "";
+  // The head states the run's output ceiling; a smaller limit for one request is a note. A head that stated the request's
+  // own limit was a few tokens shorter at small limits; limitOverhead lets that difference use the margin.
   const budgetedConfig = (): TurnConfig => ({ ...cfg,
-    agentIdentity: `${cfg.agentIdentity ?? ""}\n\n${outputBudgetInstruction(statedOutputTokens(budget.outputCeiling, cfg.maxTokens))}\n\n${runLimits}`,
-    runtimeInstruction: recovery + handoffReferenceInstruction(conversationId, options.runId, root) + progress.instruction() + (options.scheduled ? scheduledRunInstruction(options.scheduled) : "") });
+    agentIdentity: `${cfg.agentIdentity ?? ""}\n\n${outputBudgetInstruction(budget.outputCeiling)}${researchLimits ? `\n\n${researchLimits}` : ""}`,
+    limitOverhead: Math.max(0, Math.ceil((Buffer.byteLength(outputBudgetInstruction(budget.outputCeiling))
+      - Buffer.byteLength(outputBudgetInstruction(statedOutputTokens(budget.outputCeiling, cfg.maxTokens)))) / 3)) });
   const roster = bots();
   // The state records are shared by reference with the runLoop* modules; a
   // handoff or a recovery mutates the object every closure reads.
   const speaker: Speaker = { bot: options.bot ?? getBot(), endpoint: initialEndpoint, model: initialModel, handoffs: 0 };
   const guard: HandoffGuard = { pendingReply: false, repair: false, repairs: 0 };
-  // Memory is ranked once per bot and run: a handoff repair or a declined transfer keeps the head's snapshot.
-  const snapshots = new Map<string, ReturnType<typeof agentSnapshot>>();
+  // The identity and memory snapshot is frozen per conversation and bot (lib/promptHead.ts) and read once per bot and
+  // run. Memory changed since then goes in the run block; a bot joining by handoff gets a head with its current memory,
+  // because the block is already sent and the head changes with the bot anyway.
+  const startBot = speaker.bot.id, heads = new Map<string, ConversationHead>();
   const identity = () => {
-    let snapshot = snapshots.get(speaker.bot.id);
-    if (!snapshot) snapshots.set(speaker.bot.id, snapshot = agentSnapshot(root, listMessages(conversationId).filter(row => row.role === "user").at(-1)?.content || "", speaker.bot.id));
-    cfg.agentIdentity = snapshot.identity + personaInstruction(speaker.bot, roster, isWorker()) + googleAccountInstructions()
-      + (guard.approved ? approvedHandoffInstruction(guard.approved, guard.repair) : ""); cfg.agentMemory = snapshot.memory;
+    let head = heads.get(speaker.bot.id);
+    if (!head) heads.set(speaker.bot.id, head = conversationHead(conversationId, root, speaker.bot.id, speaker.bot.id === startBot ? MAX_MEMORY_CHANGE_CHARS : 0, options.runId));
+    cfg.agentIdentity = head.identity + personaInstruction(speaker.bot, roster, isWorker()) + googleAccountInstructions()
+      + (guard.approved ? approvedHandoffInstruction(guard.approved, guard.repair) : ""); cfg.agentMemory = head.memory;
   };
   identity();
   const ledger: RunLedger = { promptTokens: 0, completionTokens: 0, generatedChars: 0, rounds: 0, toolCount: 0, contextTokens: 0, contextWindow: 0, servedModel: initialModel, modelsUsed: new Set([`${initialEndpoint.label}: ${initialModel}`]), speed: newSpeedLedger() };
@@ -105,11 +112,120 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const discoveryMs = performance.now() - discoveryStarted;
   Object.assign(cfg, capacity, { contextTokens: capacity.limit, maxTokens: effectiveOutputTokens(settings.maxTokens, capacity.limit, capacity.maxOutputTokens) });
   const budget: OutputBudget = { outputCeiling: cfg.maxTokens, recoveringOutput: false, resumedFromCutoff: false };
-  const preparedConfig = (requestIndex: number, pressure = 1) => {
+  // Compaction measures the history against a budget that reserves the run's ceiling, so a closing answer's smaller one
+  // or one request's limit does not move its thresholds (lib/contextPolicy.ts).
+  cfg.outputReserve = budget.outputCeiling;
+  // room: what the context leaves for the response after the indispensable input; max_tokens is min(ceiling, room), at
+  // least 128 tokens, as before run blocks and notes. Their labels and limit lines take it only above 1 KiB
+  // (requiredInputReserve); a room below 128 fails in prepareMessages, as before.
+  let room = cfg.maxTokens;
+  const preparedConfig = (requestIndex: number, pressure: number) => {
     cfg.maxTokens = budget.outputCeiling;
     const inputReserve = requiredInputReserve(conversationId, requestIndex, budgetedConfig(), root, pressure, speaker.bot);
-    cfg.maxTokens = Math.max(128, Math.min(budget.outputCeiling, cfg.contextTokens! - inputReserve));
+    room = cfg.contextTokens! - inputReserve;
+    cfg.maxTokens = Math.max(128, Math.min(budget.outputCeiling, room));
     return budgetedConfig();
+  };
+  // The run block is set once, before the first request. `statements` records what the block and later notes told the
+  // model, and where, so a note that compaction takes away is told again (lib/runContext.ts).
+  const anchor = options.runId ? undefined : rowsAtStart.filter(row => row.role === "user").at(-1)?.id;
+  let blockParts: Omit<RunBlockParts, "firstRoundNote"> | undefined, firstNote = "";
+  let baseline: NoteState = { correction: "", handoffReference: "" }, statements: Statement[] = [];
+  const setBlock = (limit: number | undefined | null) => {
+    const block = runContextBlock({ ...blockParts!, firstRoundNote: [firstNote, limit === null ? "" : limitNote(limit)].filter(Boolean).join("\n\n") });
+    cfg.runContext = { runId: options.runId, block, anchor };
+    if (options.runId) saveRunContextBlock(options.runId, block);
+  };
+  // The limit a note or the block states must not exceed max_tokens once it is in the prompt. A note's other facts are
+  // input, which requiredInputReserve counts divided by the pressure (0.65 after a context rejection), so they are taken
+  // from the room first. Its label and limit line take room only from a response above 1 KiB that the memory reserve does
+  // not pay them from (requiredInputReserve), and that limit is rounded down to 1 KiB anyway; noteRound measures what is
+  // left. No note is needed while the told limit still fits. extra: a shortfall measured after an earlier attempt.
+  const roomAfter = (facts: string, pressure: number, extra: number) => room - extra - (facts ? Math.ceil(Math.ceil(Buffer.byteLength(JSON.stringify(facts)) / 3) / pressure) : 0);
+  const limitFor = (told: number | undefined, facts: string, pressure: number, extra: number) =>
+    limitToTell(told, budget.outputCeiling, Math.max(128, roomAfter(facts, pressure, extra)));
+  // A request can be prepared again before it is sent: another pass, the closing answer, a retry after a context
+  // rejection. The model never read what the earlier preparation wrote, so it is taken back and every preparation starts
+  // from what sent requests told: one request never adds two limit lines, and a retry charges its note at its pressure.
+  type Draft = { requestIndex: number; statements: Statement[]; notes: { row: string; before: string }[]; sent: boolean };
+  let draft: Draft | undefined;
+  const copied = (items: Statement[]) => items.map(item => ({ ...item, told: { ...item.told } }));
+  const takeBackDraft = () => { for (const note of draft?.notes.splice(0).reverse() ?? []) restoreRuntimeNote(note.row, note.before); };
+  const startDraft = (requestIndex: number) => {
+    if (draft?.requestIndex !== requestIndex) { draft = { requestIndex, statements: copied(statements), notes: [], sent: false }; return; }
+    takeBackDraft(); statements = copied(draft.statements); draft.sent = false;
+  };
+  /** The first request tells the run's facts in its block, and the response limit when the head's does not fit. */
+  const tellInBlock = (requestIndex: number, pressure: number, extra: number) => {
+    setBlock(null);
+    preparedConfig(requestIndex, pressure);
+    const limit = limitFor(baseline.limit, "", pressure, extra);
+    statements = [{ told: limit === null ? { ...baseline } : { ...baseline, limit } }];
+    if (limit !== null) setBlock(limit);
+    return preparedConfig(requestIndex, pressure);
+  };
+  /** A later request tells what changed since the previous one in a note on the run's last rendered row before this
+   * round's steering rows. omitted: the rows it is expected to compact away; what they told counts as untold. */
+  const tellInNote = (requestIndex: number, steering: ReadonlySet<string>, pressure: number, omitted: ReadonlySet<string>, extra: number) => {
+    const told = visibleTold(statements, omitted);
+    const config = preparedConfig(requestIndex, pressure);
+    const now: NoteState = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progress.instruction().trim(), repair: verdict.repairNote,
+      handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim() };
+    let facts = runtimeNote(told, now);
+    // Facts that would leave the response less than 128 tokens wait for a later round; the note tells only the limit.
+    // A withdrawn answer is still told, briefly, when the full reason does not fit: the repair round needs it.
+    if (facts.text && roomAfter(facts.text, pressure, extra) < 128) {
+      const brief = now.repair ? runtimeNote(told, { ...told, repair: BRIEF_REPAIR }) : null;
+      facts = brief?.text && roomAfter(brief.text, pressure, extra) >= 128 ? brief : { ...facts, text: "", facts: {} };
+    }
+    const limit = limitFor(told.limit, facts.text, pressure, extra);
+    const note = [facts.text, limit === null ? "" : limitNote(limit)].filter(Boolean).join("\n\n");
+    const quiet = () => {
+      if (!Object.keys(facts.silent).length) return;
+      const last = statements.at(-1);
+      if (last && !last.row) Object.assign(last.told, facts.silent); else statements.push({ told: facts.silent });
+    };
+    if (!note) { quiet(); return config; }
+    const rows = listMessages(conversationId), target = noteTarget(rows, options.runId, rowsAtStart.length, steering, omitted);
+    if (!target) return config; // Nothing to attach it to yet; nothing is recorded, so a later round tells it.
+    draft?.notes.push({ row: target, before: rows.find(row => row.id === target)?.runtime_note ?? "" });
+    appendRuntimeNote(target, note);
+    statements.push({ row: target, told: limit === null ? facts.facts : { ...facts.facts, limit } });
+    quiet();
+    return preparedConfig(requestIndex, pressure);
+  };
+  /** The config for one request, after telling the model what changed since its previous request. The cost of a note's
+   * facts is estimated before it is written; should max_tokens fall short of the stated limit, a smaller one is told. */
+  const noteRound = (requestIndex: number, first: boolean, steering: ReadonlySet<string>, pressure: number, omitted: ReadonlySet<string>): TurnConfig => {
+    for (let attempt = 1, extra = 0; ; attempt += 1) {
+      startDraft(requestIndex);
+      const config = first ? tellInBlock(requestIndex, pressure, extra) : tellInNote(requestIndex, steering, pressure, omitted, extra);
+      const shortfall = (visibleTold(statements, omitted).limit ?? budget.outputCeiling) - cfg.maxTokens;
+      if (shortfall <= 0 || attempt === 3) return config;
+      extra += shortfall;
+    }
+  };
+  // The rows the previous request compacted away: the first guess for this one.
+  let lastOmitted: ReadonlySet<string> = new Set();
+  /** One request's messages. When the request compacts away a note whose facts the model still needs (the response limit
+   * above all, so it never reads a larger limit than max_tokens), they are told again on a row it keeps and the request is
+   * prepared again; the same selection then reuses the stored memory. */
+  const prepareRound = async (requestIndex: number, first: boolean, steering: ReadonlySet<string>, pressure = 1) => {
+    let assumed = lastOmitted;
+    // Only a run's first request may restore history compacted for a smaller window: a restore rewrites the prefix.
+    cfg.restoreHistory = first;
+    // A compaction step's summaries are written before the response limit is planned, so its views are the size planned.
+    await summarizeForCompaction(conversationId, { ...budgetedConfig(), maxTokens: budget.outputCeiling }, root, pressure, speaker.bot, options.signal, emit);
+    for (let pass = 1; ; pass += 1) {
+      const prepared = await prepareMessages(conversationId, requestIndex, noteRound(requestIndex, first, steering, pressure, assumed), root, options.signal, emit, pressure, speaker.bot);
+      const omitted = lastOmitted = new Set(prepared.omittedIds);
+      if (first || pass === 3 || sameTold(visibleTold(statements, assumed), visibleTold(statements, omitted))) {
+        const stated = visibleTold(statements, omitted).limit ?? budget.outputCeiling;
+        if (stated > cfg.maxTokens) log("warn", "run.guard", { runId: options.runId, guard: "stated-limit", stated, maxTokens: cfg.maxTokens });
+        return prepared;
+      }
+      assumed = omitted;
+    }
   };
   const started = Date.now();
   const summaryReserveMs = Math.min(60000, Math.max(1000, (options.remainingMs?.() ?? Infinity) * 0.2));
@@ -119,7 +235,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const previousRun = options.resume ? listRuns(conversationId).filter(run => run.id !== options.runId).at(-1) : undefined;
   budget.recoveringOutput = budget.resumedFromCutoff = previousRun?.status === "budget_exhausted" && /output token limit|tool arguments were cut off/i.test(previousRun.error);
   if (budget.recoveringOutput) reduceOutputReasoning(cfg);
-  logCapacity(ledger.speed, options.runId, cfg, { discoveryMs, outputSetting: settings.maxTokens, outputCeiling: budget.outputCeiling, modelMaxOutput: capacity.maxOutputTokens });
+  logCapacity(ledger.speed, options.runId, cfg, { discoveryMs, outputSetting: settings.maxTokens, outputCeiling: budget.outputCeiling, outputReserve: outputReserveFor(cfg, speaker.bot), modelMaxOutput: capacity.maxOutputTokens });
   const repeat: RepeatGuard = { previousActions: "", repeated: 0 };
   const verdict: LoopVerdict = { finalReason: "", closingStatus: "budget_exhausted", status: "completed", stagnating: false };
   const ctx: RunContext = { conversationId, runId: options.runId, root, signal: options.signal, remainingMs: options.remainingMs, emit, settings, roster, maxRounds, summaryReserveMs, summaryTimeReached, progress };
@@ -132,8 +248,20 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   try {
     if (options.resume && (existingContract?.checks.length || hasVerifiableArtifacts(conversationId, options.runId)) && !verificationIsCurrent(conversationId, root)) {
       await runResumeVerification({ ctx, speaker, ledger, verdict });
-      recovery = recoveryInstruction(conversationId, options.runId);
     }
+    // After the resume verification, so the recovery packet reports the current check results.
+    blockParts = { runStart, taskState: taskRecoveryInstruction(options.runId, { atRunStart: true }), memoryChanges: heads.get(startBot)?.changes ?? "",
+      contract: startState.contract, plan: startState.plan, scheduled: options.scheduled ? scheduledRunInstruction(options.scheduled) : "",
+      recovery: options.resume ? recoveryInstruction(conversationId, options.runId) : "", handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim(),
+      outputRecovery: budget.resumedFromCutoff ? OUTPUT_RECOVERY_HINT : "" };
+    // A limit an earlier run's note or block stated may still be in the prompt, after the head: the block states the current one.
+    const earlierLimit = rowsAtStart.some(row => row.runtime_note?.includes(LIMIT_NOTE_PREFIX))
+      || [...runContextBlocks(conversationId)].some(([runId, block]) => runId !== options.runId && block.includes(LIMIT_NOTE_PREFIX));
+    baseline = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progress.instruction().trim(), handoffReference: blockParts.handoffReference,
+      limit: earlierLimit ? Infinity : undefined };
+    firstNote = baseline.correction;
+    setBlock(null);
+    statements = [{ told: { ...baseline } }];
     // One closing answer is allowed after the bounded action budget. The shared
     // request meter protects its final slot from actions, retries and reducers.
     for (let round = 0; round <= maxRounds; round += 1) {
@@ -146,8 +274,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       if (final) prepareClosing(cfg, budget);
       // Messages typed while the agent worked arrive here: after the previous round's tool results (provider order
       // assistant(tool_calls) → tool → user) and never in a closing round, whose leftovers the chat sends afterwards.
+      const steered = new Set<string>();
       if (!final) for (const item of takeQueuedMessages(options.runId)) {
         const message = addMessage(conversationId, "user", item.content, { runId: options.runId });
+        steered.add(message.id);
         emit({ type: "user_message", messageId: message.id, queueId: item.id, content: item.content });
         repeat.previousActions = ""; repeat.repeated = 0; progress.resetForUserMessage();
         log("info", "steering.delivered", { runId: options.runId, round, chars: item.content.length });
@@ -157,23 +287,24 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       const requestIndex = nextRequestIndex(conversationId);
       const prepareStarted = performance.now();
       let prepared: Awaited<ReturnType<typeof prepareMessages>>;
-      try { prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex), root, options.signal, emit, 1, speaker.bot); }
+      try { prepared = await prepareRound(requestIndex, round === 0, steered); }
       catch (error) {
         if (!isTaskBudgetError(error) || !error.closingReserved || final) throw error;
         verdict.finalReason = error.message; final = true; prepareClosing(cfg, budget);
-        prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex), root, options.signal, emit, 1, speaker.bot);
+        prepared = await prepareRound(requestIndex, round === 0, steered);
       }
       // A reducer may legitimately spend the penultimate request during context
-      // preparation. Change this request to the closing answer before dispatch.
+      // preparation. Change this request to the closing answer before dispatch,
+      // prepared again because the closing answer has a smaller response limit.
       if (!final && (taskContext(options.runId)?.roundsRemaining ?? Infinity) <= 1) {
         verdict.finalReason = SHARED_RESERVE_REASON;
         final = true; prepareClosing(cfg, budget);
+        prepared = await prepareRound(requestIndex, round === 0, steered);
       }
       let prepareMs = performance.now() - prepareStarted;
-      // A retracted answer's review flags travel into this round as one system line; recoveries re-send it, and it expires once the round yields a decision.
-      const repair = verdict.repairNote;
-      // Within a run the recover_output tool result carries the recovery hint; only a Continue after a cutoff repeats it here.
-      appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), recoveringOutput: Boolean(budget.resumedFromCutoff), repair, closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
+      // The recovery hint reaches the model through the recover_output result (or the run block after a Continue), and a
+      // retracted answer's review flags through a note, so only the worker policy and the closing instruction are added here.
+      appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
       ledger.contextTokens = prepared.estimatedTokens;
       ledger.contextWindow = prepared.limit;
       const stored = addMessage(conversationId, "assistant", "", { runId: options.runId, state: "active", botSnapshot: JSON.stringify(botIdentity(speaker.bot)) });
@@ -194,7 +325,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         onThinking: (text: string) => { reasoning += text; ledger.generatedChars += text.length; checkpoint(); emit({ type: "thinking", delta: text }); },
         telemetry: newTurnTelemetry(),
       };
-      const requestTurn = () => final ? withTaskUsagePhase("closing_summary", () => streamTurn(prepared.messages, cfg, callbacks)) : streamTurn(prepared.messages, cfg, callbacks);
+      const requestTurn = () => {
+        if (draft) draft.sent = true;
+        return final ? withTaskUsagePhase("closing_summary", () => streamTurn(prepared.messages, cfg, callbacks)) : streamTurn(prepared.messages, cfg, callbacks);
+      };
       let turn: TurnResult, cutOffTool = false, cutOff: { name: string; argumentChars: number }[] = [];
       // One run.round line per request, from the request's own telemetry record.
       const record = (facts: { kind?: RoundKind; outcome?: RoundOutcome; turn?: TurnResult }) => recordRound(ledger.speed, { runId: options.runId, round, cfg, prepared, prepareMs,
@@ -208,15 +342,15 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           log("info", "run.guard", { runId: options.runId, guard: "context-retry", reported: reported ?? null, limit: cfg.contextTokens });
           record({ outcome: "context-retry" });
           if (smallerCapacity) shrinkToReportedContext(cfg, budget, reported);
-          if (smallerCapacity) logCapacity(ledger.speed, options.runId, cfg, { outputSetting: settings.maxTokens, outputCeiling: budget.outputCeiling, reported: true });
+          if (smallerCapacity) logCapacity(ledger.speed, options.runId, cfg, { outputSetting: settings.maxTokens, outputCeiling: budget.outputCeiling, outputReserve: outputReserveFor(cfg, speaker.bot), reported: true });
           // Provider token counts are authoritative. Retry with a smaller input once.
           // An explicit new capacity already shrinks the budget. A second
           // arbitrary reduction can make even the system prompt stop fitting.
           const pressure = smallerCapacity ? 1 : 0.65;
           const retryStarted = performance.now();
-          prepared = await prepareMessages(conversationId, requestIndex, preparedConfig(requestIndex, pressure), root, options.signal, emit, pressure, speaker.bot);
+          prepared = await prepareRound(requestIndex, round === 0, steered, pressure);
           prepareMs = performance.now() - retryStarted;
-          appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), recoveringOutput: Boolean(budget.resumedFromCutoff), repair, closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
+          appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
           ledger.contextTokens = prepared.estimatedTokens; ledger.contextWindow = prepared.limit;
           callbacks.telemetry = newTurnTelemetry();
           turn = await requestTurn();
@@ -282,7 +416,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         const tried = counters.outputRecoveries === 1 ? "One automatic recovery was" : `${counters.outputRecoveries} automatic recoveries were`;
         verdict.status = "budget_exhausted"; verdict.finalReason = outputLimitReason(cfg.maxTokens, cutOffTool) + (counters.outputRecoveries ? ` ${tried} already attempted; it will not repeat indefinitely.` : ""); break;
       }
-      verdict.repairNote = undefined;
+      // The withdrawal reason expires once a sent request told it; a round with no room for it keeps it for the next.
+      if (statements.some(item => item.told.repair === verdict.repairNote || item.told.repair === BRIEF_REPAIR)) verdict.repairNote = undefined;
       if (!turn.toolCalls.length) {
         // The user added something while the model was answering: the answer stays visible and the next round starts with the new
         // message, instead of checking and closing a task the user has already extended.
@@ -312,6 +447,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     }
     return { status: verdict.status, reason: verdict.finalReason, stats: stats() };
   } finally {
+    // A request that failed or was stopped while it was prepared was never sent; its notes would only be read later.
+    if (draft && !draft.sent) try { takeBackDraft(); } catch { /* The run's own error matters more; an unsent note only costs a later prefix. */ }
     endStep(options.runId);
     if (options.runId) endCodeProgress(options.runId, emit);
     emit({ type: "stats", stats: stats() });

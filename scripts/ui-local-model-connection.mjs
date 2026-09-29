@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:net";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
@@ -28,7 +28,9 @@ try {
     SPARK_CHAT_CONFIG_FILE:join(temp.path,"config.env"), SPARK_AGENT_HOME:join(temp.path,"agent"), AGENT_WORKSPACE:temp.path,
     OLLAMA_LAN_DISCOVERY:"false", TYPESAFE_ENABLED:"false", AGENT_AUTO_LEARN:"false", LLM_ENDPOINTS:"test", LLM_TEST_URL:provider.url,
     LLM_TEST_TYPE:"openai", LLM_TEST_LABEL:"Fixture provider", LLM_MODEL:"test-model", LLAMA_MODEL_DIRS:join(temp.path,"no-external-models"),
-    LLAMA_PORT:String(llamaPort), LLAMA_SERVER_EXE:process.execPath });
+    LLAMA_PORT:String(llamaPort), LLAMA_SERVER_EXE:process.execPath,
+    // The owner's situation: an old LLAMA_MAX_CTX decides the launch window until the connection holds one.
+    LLM_CONTEXT_TOKENS:"131072", LLAMA_MAX_CTX:"65536" });
   mkdirSync(join(env.SPARK_AGENT_HOME,"models"),{recursive:true});
   writeFileSync(join(env.SPARK_AGENT_HOME,"models/local-fixture.gguf"),"GGUF fixture");
   Object.assign(env, standaloneSession(base).env);
@@ -55,19 +57,36 @@ try {
   await page.waitForFunction(()=>document.querySelector(".sp-model-current strong")?.textContent === "local-fixture");
   const loaded = await (await sessionFetch(env, base+"/api/local-models")).json();
   assert.equal(loaded.server.model,"local-fixture"); assert.equal(loaded.server.ours,true);
+  assert.deepEqual([loaded.server.launchedContext,loaded.server.contextTokens,loaded.server.slots],[65536,65536,4],"LLAMA_MAX_CTX set the first launch");
   await page.getByRole("button",{name:"Model",exact:true}).click();
   await page.getByLabel("Search models",{exact:true}).fill("local-fixture");
   await page.getByRole("option",{name:"local-fixture",exact:true}).waitFor();
   assert.equal(await page.getByRole("option",{name:"local-fixture",exact:true}).isEnabled(),true);
-  const output = join(root,"tests/.tmp/ui-local-model-connection"); mkdirSync(output,{recursive:true});
+  const shots = join(root,"tests/.tmp/ui-local-model-connection"); mkdirSync(shots,{recursive:true});
   await app.evaluate(async ({BrowserWindow})=>{await BrowserWindow.getAllWindows()[0].webContents.capturePage();});
   await page.waitForTimeout(250);
   const png = await app.evaluate(async ({BrowserWindow})=>(await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
-  writeFileSync(join(output,"loaded-local-model.png"),Buffer.from(png,"base64"));
+  writeFileSync(join(shots,"loaded-local-model.png"),Buffer.from(png,"base64"));
   await page.getByRole("option",{name:"local-fixture",exact:true}).click();
   await page.getByRole("button",{name:"Connections",exact:true}).click();
   assert.equal(await page.getByLabel("Name",{exact:true}).inputValue(),"Kept draft");
   await page.getByRole("button",{name:/Local · llama.cpp/}).waitFor();
+  // The local connection's field is the server window: shown from LLAMA_MAX_CTX, with what limits the agent's window.
+  const localCard = page.getByRole("region",{name:"Local · llama.cpp",exact:true});
+  await localCard.getByRole("button",{name:/Local · llama.cpp/}).click();
+  const windowField = localCard.getByRole("combobox",{name:"Server context window",exact:true});
+  assert.equal(await windowField.inputValue(),"65536");
+  await localCard.getByText(/comes from LLAMA_MAX_CTX in config\.env/).waitFor();
+  const limits = localCard.getByRole("definition").first();
+  await limits.filter({hasText:"65,536 tokens"}).waitFor();
+  assert.match(await limits.innerText(),/limited by the Server context window/);
+  await windowField.selectOption("131072");
+  await localCard.getByText("running with 65,536 until the model is loaded again",{exact:false}).waitFor();
+  assert.match(await limits.innerText(),/65,536 tokens · limited by the running server/);
+  await localCard.scrollIntoViewIfNeeded();
+  await app.evaluate(async ({BrowserWindow})=>{await BrowserWindow.getAllWindows()[0].webContents.capturePage();});
+  await page.waitForTimeout(250);
+  writeFileSync(join(shots,"local-window.png"),Buffer.from(await app.evaluate(async ({BrowserWindow})=>(await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64")),"base64"));
   const saved = page.waitForResponse(response=>response.url().endsWith("/api/agent-settings") && response.request().method()==="POST");
   await page.getByRole("button",{name:"Save settings",exact:true}).click();
   const savedResponse = await saved; assert.equal(savedResponse.status(),200);
@@ -75,6 +94,8 @@ try {
   assert.equal(settings.connections.endpoints.length,2);
   assert.equal(settings.connections.endpoints.find(endpoint=>endpoint.id==="test").label,"Kept draft");
   assert.equal(settings.connections.endpoints.find(endpoint=>endpoint.id==="local_llama").baseUrl,loaded.server.baseUrl);
+  const savedConfig = readFileSync(env.SPARK_CHAT_CONFIG_FILE,"utf8");
+  assert.match(savedConfig,/^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=131072$/m); assert.match(savedConfig,/^LLAMA_MAX_CTX=$/m,"the old setting is removed");
   await page.reload();
   await page.waitForFunction(()=>document.querySelector(".sp-model-current strong")?.textContent === "local-fixture");
   const catalog = await (await sessionFetch(env, base+"/api/models")).json();
@@ -82,8 +103,13 @@ try {
   assert.deepEqual(catalog.savedChoice,{endpoint:"local_llama",model:"local-fixture"});
   await page.getByRole("button",{name:"Settings",exact:true}).click();
   await page.getByRole("button",{name:"Local models",exact:true}).click();
-  await page.locator(".sp-local-status").filter({hasText:"Serving local-fixture"}).waitFor();
-  process.kill(loaded.server.pid);
+  await page.locator(".sp-local-status").filter({hasText:"Serving local-fixture"}).filter({hasText:"65,536-token window"}).waitFor();
+  // Reload applies the saved window.
+  await page.getByRole("button",{name:"Reload",exact:true}).click();
+  await page.locator(".sp-local-status").filter({hasText:"131,072-token window"}).waitFor();
+  const reloaded = await (await sessionFetch(env, base+"/api/local-models")).json();
+  assert.deepEqual([reloaded.server.launchedContext,reloaded.server.contextTokens],[131072,131072]);
+  process.kill(reloaded.server.pid);
   await page.waitForFunction(()=>document.querySelector(".sp-model-current small")?.textContent.includes("unavailable"));
   await page.locator(".sp-modal-warn[role=alert]").filter({hasText:/local-fixture|llama-server/}).waitFor();
   assert.ok(!(await page.locator(".sp-local-status").innerText()).includes("Serving"));

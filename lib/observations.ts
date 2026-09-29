@@ -3,7 +3,6 @@ import { boundedNumber, excerpt } from "./limits";
 import { projectGoogleObservation } from "./googleObservation";
 
 export const PACK_THRESHOLD_BYTES = 10 * 1024;
-export const FULL_REQUESTS = 2;
 export const EXCERPT_BYTES = 1024;
 export const RECALL_PAGE_BYTES = 4 * 1024;
 
@@ -27,13 +26,16 @@ export function archiveIfLarge(conversationId: string, tool: string, content: st
   return { content, handle, bytes };
 }
 
-/** `tally.packed` counts the observations sent as an excerpt or projection instead of in full. */
-export function project(storedContent: string, handle: string | null, currentRequest: number, force = false, tally?: { packed: number }): string {
+/**
+ * An observation is sent in full until a compaction step packs it (packed_at, lib/contextPolicy.ts), and from then on
+ * as the same packed view: its summary is written in that step, before the view is first sent. mode "pack": the view
+ * the step would send; "full": ignore packed_at (a restored history). `tally.packed` counts packed views.
+ */
+export function project(storedContent: string, handle: string | null, mode: "stored" | "pack" | "full" = "stored", tally?: { packed: number }): string {
   if (!handle) return storedContent;
   const observation = getObservation(handle);
   if (!observation) return storedContent;
-  if (!force && currentRequest - observation.first_request <= FULL_REQUESTS) return observation.content;
-  if (!force && observation.tool === "run_command" && observation.summary.startsWith("[reduction_unavailable]")) return observation.content;
+  if (mode === "full" || (mode === "stored" && observation.packed_at == null)) return observation.content;
   if (tally) tally.packed += 1;
   return projectGoogleObservation(observation.tool, observation.content, observation.handle, observation.bytes, RECALL_PAGE_BYTES)
     ?? packedView(observation.handle, observation.bytes, observation.content, observation.summary);

@@ -41,12 +41,15 @@ export type MessageRow = {
   run_id: string;
   reasoning: string;
   state: string;
+  /** Runtime facts the app told the model after this row's round (lib/runContext.ts); never shown as chat text. */
+  runtime_note?: string;
 };
 
 /**
- * A tool result too large to keep re-sending. Held whole here; the model sees
- * it in full for the first couple of provider requests and a handle after
- * that, and can page back through this row on demand.
+ * A large tool result (or the large arguments of a past write/edit). Held
+ * whole here; the model sees it in full until a compaction step packs it
+ * (lib/contextPolicy.ts), then a handle and an excerpt, and can page back
+ * through this row on demand.
  */
 export type ObservationRow = {
   handle: string;
@@ -58,7 +61,15 @@ export type ObservationRow = {
   first_request: number;
   created: number;
   summary: string;
+  /** The request whose compaction step packed it; null while it is sent in full. */
+  packed_at: number | null;
 };
+
+/** The last compaction step of a conversation (agent_state.compaction), or the restore that undid one. task: the contract
+ * and plan the compacted-memory message states, frozen with it. limit: the window it compacted for; a larger window
+ * restores the history. memory and forced: how the step's request was fitted, for its telemetry (lib/context.ts). */
+export type CompactionRecord = { atRequest: number; limit: number; budget: number; beforeTokens: number; afterTokens: number;
+  packed: number; omitted: number; task: string; memory?: "none" | "reused" | "reducer" | "extractive"; forced?: boolean };
 
 export type AttachmentRow = {
   id: string;
@@ -243,6 +254,15 @@ export function db(): DatabaseSync {
   addColumn(handle, "runs", "bot_snapshot", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "agent_state", "contract", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "agent_state", "verification", "TEXT NOT NULL DEFAULT ''");
+  // Append-only prompts (speed plan step 4): a head frozen per conversation and bot,
+  // a per-run context block and per-round notes, so later requests extend earlier ones.
+  addColumn(handle, "agent_state", "head_snapshot", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "runs", "context_block", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "messages", "runtime_note", "TEXT NOT NULL DEFAULT ''");
+  // Compaction with hysteresis (speed plan step 5): an observation is sent in full until a compaction step packs it,
+  // and the step's memory, omitted rows and numbers stay until the next step.
+  addColumn(handle, "observations", "packed_at", "INTEGER");
+  addColumn(handle, "agent_state", "compaction", "TEXT NOT NULL DEFAULT ''");
 
   // Preserve existing notes and run IDs while adding independent bot ownership.
   // Unattributed legacy notes belong to Spark; they must not leak to other bots.
@@ -508,6 +528,7 @@ export function addMessage(
     run_id: extra.runId ?? "",
     reasoning: extra.reasoning ?? "",
     state: extra.state ?? "done",
+    runtime_note: "",
   };
   db()
     .prepare(
@@ -535,9 +556,9 @@ export function addMessage(
 // --- observations -----------------------------------------------------------
 
 /**
- * The counter ObservationPack ages results against. Bumped once per provider
- * request, so "sent in full for the next two requests" is a subtraction
- * rather than a guess.
+ * The conversation's provider request counter, bumped once per request. It
+ * dates observations (first_request) and the compaction step that packed
+ * them (packed_at), and names a request in logs.
  */
 export function nextRequestIndex(conversationId: string): number {
   db()
@@ -556,7 +577,7 @@ export function currentRequestIndex(conversationId: string): number {
   return row?.requests ?? 0;
 }
 
-export function addObservation(row: Omit<ObservationRow, "created" | "summary">) {
+export function addObservation(row: Omit<ObservationRow, "created" | "summary" | "packed_at">) {
   db()
     .prepare(
       `INSERT INTO observations (handle, conversation_id, tool, bytes, content, first_request, created)
@@ -632,12 +653,41 @@ export function insertRun(run: AgentRun) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(run.id, run.conversation_id, run.status, run.workspace, run.endpoint, run.model, run.started, process.pid);
 }
 
+// The run context block is prompt text for the model; runs sent to the UI and receipts leave it out.
+const withoutBlock = (row: (AgentRun & { context_block?: string }) | undefined): AgentRun | undefined => {
+  if (!row) return undefined;
+  const { context_block: _block, ...run } = row;
+  return run;
+};
+
 export function getRun(id: string): AgentRun | null {
-  return (db().prepare("SELECT * FROM runs WHERE id = ?").get(id) as AgentRun | undefined) ?? null;
+  return withoutBlock(db().prepare("SELECT * FROM runs WHERE id = ?").get(id) as AgentRun | undefined) ?? null;
 }
 
 export function listRuns(conversationId: string): AgentRun[] {
-  return db().prepare("SELECT * FROM runs WHERE conversation_id = ? ORDER BY rowid").all(conversationId) as AgentRun[];
+  return (db().prepare("SELECT * FROM runs WHERE conversation_id = ? ORDER BY rowid").all(conversationId) as AgentRun[]).map(row => withoutBlock(row)!);
+}
+
+/** Stored once per run, before its first model request; later requests and runs render the same bytes. */
+export function saveRunContextBlock(runId: string, block: string) {
+  db().prepare("UPDATE runs SET context_block = ? WHERE id = ?").run(block, runId);
+}
+
+export function runContextBlocks(conversationId: string): Map<string, string> {
+  const rows = db().prepare("SELECT id, context_block FROM runs WHERE conversation_id = ? AND context_block <> '' ORDER BY rowid").all(conversationId) as { id: string; context_block: string }[];
+  return new Map(rows.map(row => [row.id, row.context_block]));
+}
+
+/** Notes are only added: a second note for the same row follows the first, so what was already sent stays a prefix. */
+export function appendRuntimeNote(messageId: string, note: string) {
+  db().prepare("UPDATE messages SET runtime_note = CASE WHEN runtime_note = '' THEN ? ELSE runtime_note || char(10) || char(10) || ? END WHERE id = ?")
+    .run(note, note, messageId);
+}
+
+/** Takes back notes of a request that is prepared again before it is sent (the model never read them): `note` is the
+ * row's note before that request. */
+export function restoreRuntimeNote(messageId: string, note: string) {
+  db().prepare("UPDATE messages SET runtime_note = ? WHERE id = ?").run(note, messageId);
 }
 
 export function finishRun(id: string, status: RunStatus, error = "", stats?: RunStats) {
@@ -649,12 +699,13 @@ export function finishRun(id: string, status: RunStatus, error = "", stats?: Run
   });
 }
 
-export function getAgentState(conversationId: string): { plan: PlanStep[]; memory: string; omittedIds: string[]; contract: TaskContract | null; verification: Verification | null } {
+export function getAgentState(conversationId: string): { plan: PlanStep[]; memory: string; omittedIds: string[]; contract: TaskContract | null; verification: Verification | null; compaction: CompactionRecord | null } {
   const row = db().prepare("SELECT * FROM agent_state WHERE conversation_id = ?").get(conversationId) as
-    { plan: string; memory: string; omitted_ids: string; contract: string; verification: string } | undefined;
+    { plan: string; memory: string; omitted_ids: string; contract: string; verification: string; compaction: string } | undefined;
   return row ? { plan: JSON.parse(row.plan), memory: row.memory, omittedIds: JSON.parse(row.omitted_ids),
-    contract: row.contract ? JSON.parse(row.contract) : null, verification: row.verification ? JSON.parse(row.verification) : null }
-    : { plan: [], memory: "", omittedIds: [], contract: null, verification: null };
+    contract: row.contract ? JSON.parse(row.contract) : null, verification: row.verification ? JSON.parse(row.verification) : null,
+    compaction: row.compaction ? JSON.parse(row.compaction) : null }
+    : { plan: [], memory: "", omittedIds: [], contract: null, verification: null, compaction: null };
 }
 
 export function savePlan(conversationId: string, steps: PlanStep[]) {
@@ -666,6 +717,40 @@ export function saveMemory(conversationId: string, memory: string, omittedIds: s
   db().prepare(`INSERT INTO agent_state (conversation_id, memory, omitted_ids) VALUES (?, ?, ?)
     ON CONFLICT(conversation_id) DO UPDATE SET memory = excluded.memory, omitted_ids = excluded.omitted_ids`)
     .run(conversationId, memory, JSON.stringify(omittedIds));
+}
+
+/** One compaction step's result, written together: later requests render exactly this until the next step. */
+export function saveCompaction(conversationId: string, memory: string, omittedIds: string[], record: CompactionRecord) {
+  db().prepare(`INSERT INTO agent_state (conversation_id, memory, omitted_ids, compaction) VALUES (?, ?, ?, ?)
+    ON CONFLICT(conversation_id) DO UPDATE SET memory = excluded.memory, omitted_ids = excluded.omitted_ids, compaction = excluded.compaction`)
+    .run(conversationId, memory, JSON.stringify(omittedIds), JSON.stringify(record));
+}
+
+/** Packs observations for good: a packed view is never sent in full again, unless restoreCompaction undoes the step. */
+export function markObservationsPacked(handles: string[], requestIndex: number) {
+  const statement = db().prepare("UPDATE observations SET packed_at = ? WHERE handle = ? AND packed_at IS NULL");
+  for (const handle of handles) statement.run(requestIndex, handle);
+}
+
+/** A larger window than the history was compacted for: everything is sent in full again. Rows and archives stay; the
+ * record notes the restore, for the window it restored to. */
+export function restoreCompaction(conversationId: string, record: CompactionRecord) {
+  const handle = db();
+  taskTransaction(handle, () => {
+    handle.prepare("UPDATE observations SET packed_at = NULL WHERE conversation_id = ?").run(conversationId);
+    handle.prepare("UPDATE agent_state SET memory = '', omitted_ids = '[]', compaction = ? WHERE conversation_id = ?").run(JSON.stringify(record), conversationId);
+  });
+}
+
+/** JSON per bot (lib/promptHead.ts); empty until a run of the new layout starts. */
+export function getHeadSnapshot(conversationId: string): string {
+  const row = db().prepare("SELECT head_snapshot FROM agent_state WHERE conversation_id = ?").get(conversationId) as { head_snapshot: string } | undefined;
+  return row?.head_snapshot ?? "";
+}
+
+export function saveHeadSnapshot(conversationId: string, snapshot: string) {
+  db().prepare(`INSERT INTO agent_state (conversation_id, head_snapshot) VALUES (?, ?)
+    ON CONFLICT(conversation_id) DO UPDATE SET head_snapshot = excluded.head_snapshot`).run(conversationId, snapshot);
 }
 
 export function saveObservationSummary(handle: string, summary: string) {

@@ -6,6 +6,7 @@ import { db, closeDb, createConversation, finishRun } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { createTask, changeTask, scheduledTasks, tickTasks, settleTasks, stopScheduler, SCHEDULE_FAILURE_LIMIT } from "../lib/scheduledTasks.ts";
 import { scheduledRunInstruction } from "../lib/prompts.ts";
+import { RUN_CONTEXT_LABEL } from "../lib/runContext.ts";
 
 const original = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -59,13 +60,16 @@ test("a scheduled run is told it is unattended, how it repeats and when the prev
   const task = hourly();
   tickTasks(Date.now()); await settleTasks();
   assert.equal(bodies.length, 1);
-  const system = bodies[0].messages.filter(message => message.role === "system").map(message => message.content).join("\n");
-  assert.match(system, /Unattended scheduled run of "Hourly X digest", started \d{4}-\d{2}-\d{2}T[\d:.]+Z\. It repeats every 60 minutes\. This is the first run\./);
-  assert.match(system, /Nobody will answer a question or approve an action during this run/);
-  assert.match(system, /Cover the period since the previous run/);
+  // The unattended line is part of the run's context block, a user-role envelope before the scheduled prompt.
+  const block = body => body.messages.filter(message => message.role === "user" && message.content.startsWith(RUN_CONTEXT_LABEL)).map(message => message.content).join("\n");
+  const first = block(bodies[0]);
+  assert.ok(!bodies[0].messages.some(message => message.role === "system" && /Unattended scheduled run/.test(message.content)));
+  assert.match(first, /Unattended scheduled run of "Hourly X digest", started \d{4}-\d{2}-\d{2}T[\d:.]+Z\. It repeats every 60 minutes\. This is the first run\./);
+  assert.match(first, /Nobody will answer a question or approve an action during this run/);
+  assert.match(first, /Cover the period since the previous run/);
   changeTask(task.id, "run"); tickTasks(Date.now()); await settleTasks();
   assert.equal(bodies.length, 2);
-  const second = bodies[1].messages.filter(message => message.role === "system").map(message => message.content).join("\n");
+  const second = block(bodies[1]);
   assert.match(second, /The previous run started \d{4}-\d{2}-\d{2}T[\d:.]+Z\./);
   assert.equal(scheduledTasks().find(item => item.id === task.id).consecutive_failures, 0);
   // The instruction is a pure function of the claim; a cron task names its expression and zone.

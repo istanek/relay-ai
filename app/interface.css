@@ -612,6 +612,19 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-diagnostics-recent summary { cursor: pointer; }
 .sp-diagnostics-recent table { margin-top: 6px; }
 
+/* What sets and limits the local server window (app/LocalWindowLimits.tsx), in Connections and Diagnostics. */
+.sp-local-window { display: grid; gap: 6px; }
+.sp-local-window .sp-modal-note { margin: 0; font-size: 11px; color: var(--sp-muted); }
+dl.sp-window-limits { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0; font-size: 11px; }
+.sp-window-limits > div { display: grid; grid-template-columns: minmax(120px, 11em) minmax(0, 1fr); gap: 12px; padding: 3px 8px; border-radius: 6px; }
+.sp-window-limits dt { color: var(--sp-muted); }
+.sp-window-limits dt em { margin-left: 6px; font-style: normal; font-size: 9px; text-transform: uppercase; letter-spacing: .04em; color: var(--sp-accent); }
+.sp-window-limits dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.sp-window-limits small { color: var(--sp-muted); }
+.sp-window-limits > .is-limit { background: var(--sp-selected); }
+.sp-window-limits > .is-warning { background: var(--sp-warning-bg); }
+.sp-window-limits > .is-warning dd { color: var(--sp-warning); }
+
 /* Messages typed while the agent works (lib/steering.ts). */
 .sp-queued { display: grid; gap: 6px; padding: 10px 12px 0; }
 .sp-queued-item { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border: 1px dashed var(--sp-line-strong); border-radius: 8px; background: var(--sp-inset); font-size: 12.5px; }

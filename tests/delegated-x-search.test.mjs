@@ -77,7 +77,7 @@ test("delegated X passes share the parent's four-pass allowance across concurren
   const turns = new Map();
   const { entry, context } = await setup((body, response, _count, request) => {
     if (request.url.endsWith("/responses")) { searches++; return citedResponse(response); }
-    const prompt = body.messages.find(message => message.role === "user").content;
+    const prompt = body.messages.find(message => message.role === "user" && !message.content.startsWith("[Run context from the app")).content;
     const turn = (turns.get(prompt) ?? 0) + 1; turns.set(prompt, turn);
     if (turn <= 2) return reply(response, { calls: [{ name: "x_search", args: { query: `${prompt}, pass ${turn}` } }] });
     return reply(response, { content: `Available evidence is at ${citation}; further research stopped at the shared allowance.` });

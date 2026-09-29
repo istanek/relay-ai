@@ -2,7 +2,8 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { addMessage, closeDb, createConversation, getAgentState, getObservation, listMessages, listObservations, saveMemory } from "../lib/db.ts";
+import { addMessage, appendRuntimeNote, closeDb, createConversation, getAgentState, getObservation, insertRun, listMessages, listObservations, saveMemory, saveRunContextBlock } from "../lib/db.ts";
+import { runContextBlock } from "../lib/runContext.ts";
 import { estimateTokens, prepareMessages, requiredInputReserve } from "../lib/context.ts";
 import { resolveEndpoint } from "../lib/provider.ts";
 import { availableTools, executeTool } from "../lib/tools.ts";
@@ -59,11 +60,34 @@ test("extractive memory fits its actual serialized budget while preserving the l
   assert.ok(estimateTokens(prepared.messages) <= budget);
   assert.equal(prepared.messages.findLast(message => message.role === "user").content, request);
   assert.equal(prepared.messages.findLast(message => message.role === "tool").tool_call_id, "latest");
-  assert.match(prepared.messages[0].content, /fallible historical evidence/);
-  assert.match(prepared.messages[0].content, /excerpt; middle omitted/);
+  // Since step 5 the compacted memory is the first history message, not part of the head.
+  assert.doesNotMatch(prepared.messages[0].content, /conversation_memory/);
+  assert.ok(prepared.messages[1].content.startsWith("[Earlier conversation, compacted by the app; fallible evidence]"));
+  assert.match(prepared.messages[1].content, /fallible historical evidence/);
+  assert.match(prepared.messages[1].content, /excerpt; middle omitted/);
   assert.ok(getAgentState(conversation.id).memory.length < escapedMemory.length);
   assert.deepEqual(listMessages(conversation.id), before);
   assertPairs(prepared.messages);
+});
+
+test("compacted memory keeps the start of an old request that had a run block; run blocks and notes are not evidence", async () => {
+  const { root, cfg } = setup();
+  const conversation = createConversation("Run block before an old request");
+  // A Continue-sized block: clock, task state and a carried three-step plan, in the same unit as the request it precedes.
+  const block = runContextBlock({ runStart: new Date(2026, 8, 24, 9, 30), memoryChanges: "", contract: null, scheduled: "", recovery: "", handoffReference: "", outputRecovery: "", firstRoundNote: "",
+    taskState: `Server-owned task state: ${JSON.stringify({ taskId: "t".repeat(36), attempt: 2, remainingModelRequestsAtRunStart: 80, totalModelRequestLimit: 80 })}. ${"Task state detail. ".repeat(20)}`,
+    plan: [{ step: "Inspect the brief and existing files", status: "completed" }, { step: "Write the page", status: "in_progress" }, { step: "Verify the page in a browser", status: "pending" }] });
+  for (const id of ["old-run", "new-run"]) insertRun({ id, conversation_id: conversation.id, status: "completed", workspace: root, endpoint: "test", model: "fixture", started: Date.now() });
+  saveRunContextBlock("old-run", block);
+  addMessage(conversation.id, "user", `GOAL-START: build a dashboard for the sales team. ${"Constraint detail. ".repeat(60)}GOAL-END`, { runId: "old-run" });
+  const answer = addMessage(conversation.id, "assistant", `Earlier notes ${"detail ".repeat(9000)}`, { runId: "old-run" });
+  appendRuntimeNote(answer.id, `Model requests left for this task, including this one: 3. ${"Note detail. ".repeat(40)}`);
+  addMessage(conversation.id, "user", "Now add the footer.", { runId: "new-run" });
+  const prepared = await prepareMessages(conversation.id, 2, { ...cfg, contextTokens: 24576, skipAuxiliaryReduction: true }, root);
+  assert.equal(prepared.shape.memory, "extractive");
+  const memory = getAgentState(conversation.id).memory;
+  assert.match(memory, /GOAL-START: build a dashboard/); assert.match(memory, /GOAL-END/);
+  assert.doesNotMatch(memory, /Run context from the app|Note from the app|Server-owned task state|Verify the page in a browser/);
 });
 
 test("large recorded write/edit arguments project under pressure and exact originals remain scoped and recoverable", async () => {

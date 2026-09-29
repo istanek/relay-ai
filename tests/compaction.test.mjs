@@ -1,0 +1,244 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { FIRST_REQUEST, FOLLOWUP_REQUEST, FOLLOWUP_STEPS, NOTES, STEER_MESSAGE, firstRunSteps, isCompactedMemory, scriptedProvider, statedLimit, text } from "./prefixReplayKit.mjs";
+import { tempWorkspace, useProvider } from "./helpers.mjs";
+import { addMessage, closeDb, createConversation, getAgentState, getObservation, listMessages, listRuns } from "../lib/db.ts";
+import { archiveIfLarge, withHandle } from "../lib/observations.ts";
+import { estimateTokens, prepareMessages } from "../lib/context.ts";
+import { COMPACT_HIGH, COMPACT_LOW, compactionBudget } from "../lib/contextPolicy.ts";
+import { resolveEndpoint } from "../lib/provider.ts";
+import { availableTools, executeTool } from "../lib/tools.ts";
+import { activeRun } from "../lib/runs.ts";
+import { queueMessage } from "../lib/steering.ts";
+import { sseData } from "../lib/sse.ts";
+import { POST as chat } from "../app/api/chat/route.ts";
+
+/**
+ * Compaction with hysteresis (speed plan step 5, lib/contextPolicy.ts): the history is rendered from stored state and
+ * rewritten only by a compaction step when a request passes 90% of the budget; the step packs, then omits, down to 60%,
+ * and the requests after it only append. The scripted two-run coding conversation of the replay kit goes through the
+ * real chat route; a reducer model is configured, so any auxiliary summary shows up as a request to it.
+ */
+const original = { ...process.env }, cleanups = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  closeDb(); delete globalThis.sparkSteering;
+  for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
+  Object.assign(process.env, original);
+});
+
+const REDUCER = { REDUCER_ENDPOINT: "test", REDUCER_MODEL: "reducer-fixture" };
+const logLines = (directory) => {
+  const file = join(directory, "spark-chat.log");
+  return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
+};
+
+async function scripted({ ctx, llama = true }) {
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
+  const workspace = join(temp.path, "workspace"), logs = join(temp.path, "logs");
+  mkdirSync(workspace, { recursive: true }); writeFileSync(join(workspace, "notes.txt"), NOTES);
+  let conversationId = "";
+  const provider = await scriptedProvider({ llama, ctx, runs: [firstRunSteps({ steer: () => queueMessage(conversationId, activeRun(conversationId).id, STEER_MESSAGE) }), FOLLOWUP_STEPS] });
+  cleanups.push(() => provider.close());
+  useProvider(provider.url, { LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200",
+    AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_LOG_DIR: logs, SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "" });
+  Object.assign(process.env, REDUCER); // after useProvider, which clears the reducer
+  conversationId = createConversation("Compaction").id;
+  for (const content of [FIRST_REQUEST, FOLLOWUP_REQUEST]) {
+    const response = await chat(new Request("http://localhost/api/chat", { method: "POST", body: JSON.stringify({ conversationId, endpoint: "test", model: "test-model", message: { content } }) }));
+    for await (const _ of sseData(response.body)) { /* wait for the durable run */ }
+    provider.nextRun();
+  }
+  const lines = logLines(logs);
+  return { captured: provider.captured, reducerCalls: provider.requests.filter(body => body.model === REDUCER.REDUCER_MODEL).length, conversationId, workspace,
+    statuses: listRuns(conversationId).map(run => run.status), steps: lines.filter(line => line.event === "context.compacted") };
+}
+
+/** The first read_file result sent whole (the 20 KB notes.txt) and the request it first appears in. */
+function largeRead(captured) {
+  for (const [at, entry] of captured.entries()) {
+    const message = entry.body.messages.find(item => item.role === "tool" && item.name === "read_file" && Buffer.byteLength(text(item.content)) > 10240);
+    if (message) return { at, message };
+  }
+  return { at: -1 };
+}
+const resultOf = (entry, id) => entry.body.messages.find(item => item.tool_call_id === id)?.content;
+
+/** Requests with tools (no closing answer here) keep the head and extend the previous request, except at `steps`. */
+function assertAppendOnly(captured, steps) {
+  const requests = captured.filter(entry => entry.body.tools?.length);
+  requests.forEach((entry, k) => {
+    assert.equal(entry.body.messages[0].content, requests[0].body.messages[0].content, `${entry.run}.${entry.round}: the head never changes`);
+    if (k === 0 || steps.has(entry)) return;
+    const before = requests[k - 1].body.messages.slice(1), now = entry.body.messages.slice(1);
+    assert.deepEqual(now.slice(0, before.length), before, `${entry.run}.${entry.round} (${entry.step}) extends the previous request`);
+  });
+}
+
+test("at 256k the 20 KB read_file stays whole for both runs: no compaction step, no packed view, no reducer request", async () => {
+  const run = await scripted({ ctx: 262144 });
+  assert.deepEqual(run.statuses, ["completed", "completed"]);
+  const { at, message } = largeRead(run.captured);
+  assert.ok(at >= 0 && at < 3, "the file is read in the first rounds");
+  for (const entry of run.captured.slice(at)) assert.equal(resultOf(entry, message.tool_call_id), message.content, `${entry.run}.${entry.round} (${entry.step}) sends the file whole`);
+  assert.equal(run.steps.length, 0);
+  assert.equal(run.reducerCalls, 0);
+  assert.ok(run.captured.every(entry => !JSON.stringify(entry.body.messages).includes("[observation obs_") && !entry.body.messages.some(isCompactedMemory)),
+    "nothing is packed, so the model never needs obs_recall");
+  assertAppendOnly(run.captured, new Set());
+});
+
+test("at 32k one compaction step packs the read_file with its one summary; the view stays the same bytes and obs_recall pages recover it", async () => {
+  const run = await scripted({ ctx: 32768 });
+  assert.deepEqual(run.statuses, ["completed", "completed"]);
+  for (const entry of run.captured) assert.ok(statedLimit(entry.body.messages) <= entry.body.max_tokens, `${entry.run}.${entry.round}: the stated limit fits max_tokens`);
+  assert.equal(run.steps.length, 1, "one step for both runs");
+  const [step] = run.steps;
+  assert.ok(step.beforeTokens > COMPACT_HIGH * step.budget, "the step starts above 90% of the budget");
+  assert.ok(step.afterTokens <= COMPACT_LOW * step.budget, "and ends at or below 60%");
+  // The log line carries numbers and ids only.
+  for (const [key, value] of Object.entries(step)) {
+    if (["ts", "level", "event"].includes(key)) continue;
+    if (key === "runId") assert.match(value, /^[a-z0-9]+$/); else assert.equal(typeof value, "number", key);
+  }
+  assert.equal(step.reduced, 1); assert.equal(run.reducerCalls, 1, "the reducer summarizes only what the step packs, in the step");
+  const { at, message } = largeRead(run.captured);
+  const packedAt = run.captured.findIndex(entry => (resultOf(entry, message.tool_call_id) ?? message.content) !== message.content);
+  assert.equal(step.request, packedAt + 1, "the step is the request the view first appears in");
+  assert.ok(packedAt > at + 1, "the file was sent whole for several rounds before the step");
+  const view = resultOf(run.captured[packedAt], message.tool_call_id);
+  assert.match(view, /^\[observation obs_/); assert.match(view, /Model-generated evidence summary/);
+  for (const entry of run.captured.slice(packedAt)) assert.equal(resultOf(entry, message.tool_call_id), view, `${entry.run}.${entry.round}: the packed view is byte-stable`);
+  // Full re-processing happens only at the step: every other request extends the one before it, across both runs.
+  assertAppendOnly(run.captured, new Set([run.captured[packedAt]]));
+  const handle = view.match(/obs_[A-Za-z0-9_]+/)[0];
+  let recovered = "", pages = 1;
+  for (let page = 1; page <= pages; page++) {
+    const outcome = await executeTool("obs_recall", { handle, page }, { conversationId: run.conversationId, workspace: run.workspace });
+    pages = outcome.result.pages; recovered += outcome.result.text;
+  }
+  assert.equal(recovered, message.content); assert.equal(getObservation(handle).packed_at, step.request);
+});
+
+for (const llama of [true, false]) test(`16k ${llama ? "llama.cpp" : "cloud"}: the scripted runs complete; steps never change the head, keep the latest request and pair every call with its result`, async () => {
+  const run = await scripted({ ctx: 16384, llama });
+  assert.deepEqual(run.statuses, ["completed", "completed"]);
+  assert.ok(run.steps.length >= 2, "a 16k window compacts");
+  for (const step of run.steps) for (const [key, value] of Object.entries(step)) {
+    if (!["ts", "level", "event", "runId"].includes(key)) assert.equal(typeof value, "number", `context.compacted ${key} is a number`);
+  }
+  const withTools = run.captured.filter(entry => entry.body.tools?.length);
+  let latest = FIRST_REQUEST;
+  for (const entry of run.captured) {
+    const messages = entry.body.messages, users = messages.filter(item => item.role === "user" && typeof item.content === "string");
+    assert.ok(statedLimit(messages) <= entry.body.max_tokens);
+    if (users.some(item => item.content === STEER_MESSAGE)) latest = STEER_MESSAGE;
+    if (entry.run === 2) latest = FOLLOWUP_REQUEST;
+    assert.ok(users.some(item => item.content === latest), `${entry.run}.${entry.round}: the latest request is sent`);
+    messages.forEach((message, index) => {
+      for (const [offset, call] of (message.tool_calls ?? []).entries()) assert.equal(messages[index + offset + 1]?.tool_call_id, call.id, "a call is followed by its result");
+      if (index > 1) assert.ok(!isCompactedMemory(message), "the compacted memory is only ever the first history message");
+    });
+  }
+  assert.ok(withTools.every(entry => entry.body.messages[0].content === withTools[0].body.messages[0].content), "the head never changes");
+});
+
+function setup() {
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
+  useProvider("http://127.0.0.1:1/v1");
+  Object.assign(process.env, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_MCP_SERVERS: "", SPARK_LOG_DIR: join(temp.path, "logs") });
+  return temp.path;
+}
+const call = (id, name) => ({ id, type: "function", function: { name, arguments: JSON.stringify({ path: `${id}.log` }) } });
+/** One read_file round: a 12 KiB archived result on odd rounds, a 2 KiB plain one on even rounds. */
+function round(conversationId, index) {
+  const body = `Log ${index}: ` + `entry ${index} status ok, nothing unusual in this line.\n`.repeat(index % 2 ? 230 : 38);
+  const content = JSON.stringify({ path: `c${index}.log`, text: body });
+  const archive = archiveIfLarge(conversationId, "read_file", content, index);
+  addMessage(conversationId, "assistant", "", { toolCalls: JSON.stringify([call(`c${index}`, "read_file")]) });
+  addMessage(conversationId, "tool", withHandle(content, archive.handle), { toolCallId: `c${index}`, name: "read_file" });
+}
+
+test("past 90% of the budget one step packs and omits down to 60%; the requests after it only append until 90% is passed again", async () => {
+  const root = setup();
+  const conversation = createConversation("Hysteresis");
+  addMessage(conversation.id, "user", "Inspect the logs one by one and report anything unusual.");
+  const cfg = { endpoint: resolveEndpoint("test"), model: "fixture", contextTokens: 32768, maxTokens: 4096, outputReserve: 16384, temperature: 0, enableThinking: false, skipAuxiliaryReduction: true };
+  const budget = compactionBudget(32768, Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3), 16384);
+  let previous, steps = [];
+  for (let index = 1; index <= 40; index++) {
+    round(conversation.id, index);
+    const prepared = await prepareMessages(conversation.id, index, cfg, root), input = estimateTokens(prepared.messages);
+    assert.ok(prepared.messages.some(message => message.role === "user" && message.content.startsWith("Inspect the logs")), "the latest request is never dropped");
+    assert.equal(prepared.messages.at(-2).tool_call_id, `c${index}`, "the last tool group is never dropped");
+    assert.equal(prepared.messages.at(-2).content.startsWith("[observation"), false, "the last tool group is whole");
+    if (prepared.shape.compacted) {
+      steps.push(index);
+      assert.ok(input <= COMPACT_LOW * budget, `request ${index}: the step ends at ${input} tokens, over 60% of ${budget}`);
+      const record = getAgentState(conversation.id).compaction;
+      assert.equal(record.atRequest, index); assert.ok(record.beforeTokens > COMPACT_HIGH * budget); assert.equal(record.afterTokens, input);
+    } else {
+      assert.ok(input <= COMPACT_HIGH * budget, `request ${index}: ${input} tokens are over 90% without a step`);
+      if (previous) assert.deepEqual(prepared.messages.slice(0, previous.length - 1), previous.slice(0, -1), `request ${index} extends request ${index - 1}`);
+    }
+    previous = prepared.messages;
+  }
+  assert.ok(steps.length >= 3, `steps at requests ${steps.join(", ")}`);
+  for (let k = 1; k < steps.length; k++) assert.ok(steps[k] - steps[k - 1] >= 3, `steps at requests ${steps.join(", ")} come several requests apart`);
+  // Packing comes first: the first step only packs; later ones also omit and write the memory as the first history message.
+  const state = getAgentState(conversation.id);
+  assert.ok(state.omittedIds.length > 0 && state.memory.length > 0);
+  assert.ok(isCompactedMemory(previous[1]) && !previous[0].content.includes("conversation_memory"));
+  const firstStep = logLines(join(root, "logs")).find(line => line.event === "context.compacted");
+  assert.ok(firstStep.packed > 0 && firstStep.omittedUnits === 0, JSON.stringify(firstStep));
+  assert.equal(listMessages(conversation.id).length, 81, "compaction never rewrites or drops stored rows");
+});
+
+test("a larger window restores history compacted for a smaller one, at a run's first request only", async () => {
+  const root = setup();
+  const conversation = createConversation("Restore");
+  addMessage(conversation.id, "user", "Inspect the logs.");
+  for (let index = 1; index <= 12; index++) round(conversation.id, index);
+  const cfg = { endpoint: resolveEndpoint("test"), model: "fixture", contextTokens: 16384, maxTokens: 1024, outputReserve: 4096, temperature: 0, enableThinking: false, skipAuxiliaryReduction: true };
+  const small = await prepareMessages(conversation.id, 1, cfg, root);
+  assert.ok(small.shape.compacted && small.shape.omittedUnits > 0 && isCompactedMemory(small.messages[1]));
+  const wide = { ...cfg, contextTokens: 262144, outputReserve: 16384 };
+  const kept = await prepareMessages(conversation.id, 2, wide, root);
+  assert.deepEqual(kept.messages.slice(0, -1), small.messages.slice(0, -1), "within a run the stored state stays: its prefix is warm");
+  assert.equal(kept.shape.compacted, false);
+  const same = await prepareMessages(conversation.id, 3, { ...cfg, restoreHistory: true }, root);
+  assert.ok(isCompactedMemory(same.messages[1]), "the same window keeps its compaction at a run's first request");
+  const restored = await prepareMessages(conversation.id, 4, { ...wide, restoreHistory: true }, root);
+  assert.ok(!restored.messages.some(isCompactedMemory));
+  assert.equal(restored.shape.compacted, true, "a restore rewrites the prompt like a step");
+  assert.equal(restored.shape.omittedUnits, 0); assert.equal(restored.shape.packed, 0);
+  assert.equal(restored.messages.filter(message => message.role === "tool").length, 12, "every tool result is whole again");
+  const state = getAgentState(conversation.id);
+  assert.deepEqual([state.memory, state.omittedIds, state.compaction.limit, state.compaction.omitted], ["", [], 262144, 0]);
+  const next = await prepareMessages(conversation.id, 5, { ...wide, restoreHistory: true }, root);
+  assert.equal(next.shape.compacted, false, "the restored history stays as it is");
+  assert.deepEqual(next.messages, restored.messages);
+  assert.ok(logLines(join(root, "logs")).some(line => line.event === "context.restored" && line.limit === 262144));
+});
+
+test("a handoff to a smaller window takes one compaction step at the recipient's next request", async () => {
+  const root = setup();
+  const conversation = createConversation("Handoff window");
+  addMessage(conversation.id, "user", "Inspect the logs.");
+  for (let index = 1; index <= 10; index++) round(conversation.id, index);
+  const wide = { endpoint: resolveEndpoint("test"), model: "fixture", contextTokens: 262144, maxTokens: 16384, outputReserve: 16384, temperature: 0, enableThinking: false, skipAuxiliaryReduction: true };
+  const before = await prepareMessages(conversation.id, 1, wide, root);
+  assert.equal(before.shape.compacted, false); assert.equal(before.shape.packed, 0);
+  // adoptHandoffCapacity (lib/runBudget.ts) gives the recipient its own window and ceiling; the run continues.
+  const small = { ...wide, contextTokens: 32768, maxTokens: 8192, outputReserve: 16384 };
+  const budget = compactionBudget(32768, Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3), 16384);
+  const after = await prepareMessages(conversation.id, 2, small, root);
+  assert.equal(after.shape.compacted, true);
+  assert.ok(estimateTokens(after.messages) <= COMPACT_LOW * budget);
+  assert.equal(after.messages.at(-2).tool_call_id, "c10", "the last tool group stays");
+  assert.equal(after.messages[0].content, before.messages[0].content, "the head stays");
+  const next = await prepareMessages(conversation.id, 3, small, root);
+  assert.equal(next.shape.compacted, false); assert.deepEqual(next.messages, after.messages);
+});

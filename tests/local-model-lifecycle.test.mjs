@@ -3,13 +3,16 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeDb, getSetting, setSetting } from "../lib/db.ts";
 import * as local from "../lib/localModels.ts";
 import { readConfig } from "../lib/provider.ts";
 import { POST as loadModel, DELETE as stopModel } from "../app/api/local-models/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
+import { ggufHeader, laguna, llama, qwen3next } from "./ggufFixture.mjs";
+import { localWindowFacts } from "../lib/localWindowFacts.ts";
+import { describeLocalWindow } from "../lib/localWindow.ts";
 
 const initial = { ...process.env };
 const localUrl = "http://127.0.0.1:18080/v1";
@@ -21,6 +24,8 @@ afterEach(() => {
   delete globalThis.sparkChatLlama;
   delete globalThis.sparkLocalModelChanging;
   delete globalThis.sparkNativeRuntime;
+  delete globalThis.sparkLlamaHelp;
+  delete globalThis.sparkHardwareProbe;
   temp?.cleanup(); temp = undefined;
   for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key];
   Object.assign(process.env, initial);
@@ -43,7 +48,8 @@ function setup() {
   mkdirSync(folder, { recursive: true });
   const first = join(folder, "qwen-fixture.gguf"), second = join(folder, "second-fixture.gguf");
   writeFileSync(first, "GGUF fixture"); writeFileSync(second, "GGUF fixture");
-  const h = { first, second, children: [], kills: [], requests: [], nativeCommands: [], foreign: null, ready: true, autoExit: true, status: 200 };
+  // help: the mocked binary's --help text (undefined: --help is not expected); props: what its /props answers.
+  const h = { first, second, children: [], kills: [], requests: [], nativeCommands: [], helpCalls: [], help: undefined, props: undefined, foreign: null, ready: true, autoExit: true, status: 200 };
   const exit = (child, code = 0, signal = null) => {
     child.alive = false; child.exitCode = code; child.signalCode = signal;
     child.emit("exit", code, signal);
@@ -71,12 +77,14 @@ function setup() {
     return child;
   });
   mock.method(childProcess, "execFile", (...args) => {
+    if (args[1]?.[0] === "--help" && h.help !== undefined) { h.helpCalls.push(args[0]); args.at(-1)(null, h.help, ""); return; }
     h.nativeCommands.push(args);
     throw new Error("Native runtime installation must not run in lifecycle tests.");
   });
   syncBuiltinESMExports();
   mock.method(globalThis, "fetch", async url => {
     h.requests.push(String(url));
+    if (h.props && String(url) === localUrl.replace(/\/v1$/, "/props") && h.children.some(child => child.alive)) return Response.json(h.props);
     assert.equal(String(url), `${localUrl}/models`, "Restoring may only probe the local model endpoint.");
     await h.beforeProbe?.();
     const child = h.children.findLast(item => item.alive);
@@ -339,4 +347,72 @@ test("Stop during timeout cleanup prevents the older Load from restoring a failu
   assert.equal(status.loading, null); assert.equal(status.error, null);
   assert.ok(!getSetting("models.lastLoadedFile"));
   assert.ok(!getSetting("models.lastError"), "Explicit Stop must not acquire a late timeout diagnostic.");
+});
+
+// The launch window and the prompt-checkpoint flag (speed plan step 6). Every process, --help and HTTP answer is mocked.
+const HELP = "-c,    --ctx-size N                     size of the prompt context\n-cms,  --checkpoint-min-step N          minimum spacing between context checkpoints in tokens (default: 8192)\n";
+const arg = (child, flag) => child.args.includes(flag) ? child.args[child.args.indexOf(flag) + 1] : undefined;
+const localConnection = (extra = {}) => Object.assign(process.env, { LLM_ENDPOINTS: "test,local_llama", LLM_LOCAL_LLAMA_URL: localUrl, LLM_LOCAL_LLAMA_TYPE: "openai", LLM_LOCAL_LLAMA_LABEL: "Local · llama.cpp", ...extra });
+const logged = event => readFileSync(join(process.env.SPARK_LOG_DIR, "spark-chat.log"), "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(entry => entry.event === event);
+const modelFile = (name, header) => { const file = join(process.env.SPARK_AGENT_HOME, "models", name); writeFileSync(file, ggufHeader(header)); return file; };
+
+test("the launch window: the Agent setting, the local connection's window (even above it), LLAMA_MAX_CTX only until one is saved, never above the trained context", async () => {
+  const h = setup(); process.env.SPARK_LOG_DIR = join(temp.path, "logs");
+  const shortModel = modelFile("short-fixture.gguf", llama(8192));
+  const started = async (file = h.first) => { await local.loadLocalModel(file); return Number(arg(h.children.at(-1), "--ctx-size")); };
+  assert.equal(await started(), 32768, "no local connection: the Agent setting");
+  localConnection({ LLM_LOCAL_LLAMA_CONTEXT_TOKENS: "131072" });
+  assert.equal(await started(), 131072, "the connection's window, above the Agent's 32,768");
+  process.env.LLM_LOCAL_LLAMA_CONTEXT_TOKENS = ""; process.env.LLAMA_MAX_CTX = "16384";
+  assert.equal(await started(), 16384, "LLAMA_MAX_CTX while the connection has no window");
+  process.env.LLM_LOCAL_LLAMA_CONTEXT_TOKENS = "65536";
+  assert.equal(await started(), 65536, "a saved window wins over LLAMA_MAX_CTX");
+  assert.equal(await started(shortModel), 8192, "an 8k-trained model starts at 8k");
+  assert.equal(local.contextFor({ trainedContext: 262144 }), 65536); assert.equal(local.contextFor({ trainedContext: 0 }), 65536);
+  assert.deepEqual(logged("local_model.spawned").map(entry => [entry.ctx, entry.ctxLimit, entry.trained]), [[32768, "agent", null], [131072, "setting", null], [16384, "legacy", null], [65536, "setting", null], [8192, "trained", 8192]]);
+  assert.deepEqual(h.helpCalls, [], "models that can roll back their cache need no --help check");
+  assert.ok(h.children.every(child => !child.args.includes("--checkpoint-min-step")));
+});
+
+test("hybrid and sliding-window models start with --checkpoint-min-step 1024 when the build lists it; --help runs once per build and a user's value is kept", async () => {
+  const h = setup(); h.help = HELP; process.env.SPARK_LOG_DIR = join(temp.path, "logs");
+  const hybrid = modelFile("coder-fixture.gguf", qwen3next()), swa = modelFile("laguna-fixture.gguf", laguna()), plain = modelFile("plain-fixture.gguf", llama(32768));
+  await local.loadLocalModel(hybrid); assert.equal(arg(h.children.at(-1), "--checkpoint-min-step"), "1024");
+  await local.loadLocalModel(swa); assert.equal(arg(h.children.at(-1), "--checkpoint-min-step"), "1024");
+  await local.loadLocalModel(plain); assert.equal(arg(h.children.at(-1), "--checkpoint-min-step"), undefined);
+  assert.deepEqual(h.helpCalls, [process.execPath], "one --help for the build");
+  assert.deepEqual(logged("local_model.spawned").map(entry => [entry.kind, entry.checkpointMinStep]), [["hybrid", 1024], ["sliding-window", 1024], [null, null]]);
+  process.env.LLAMA_EXTRA_ARGS = "--checkpoint-min-step 4096";
+  await local.loadLocalModel(hybrid);
+  assert.equal(h.children.at(-1).args.filter(value => value === "--checkpoint-min-step").length, 1); assert.equal(arg(h.children.at(-1), "--checkpoint-min-step"), "4096");
+  process.env.LLAMA_EXTRA_ARGS = ""; process.env.LLAMA_ARG_CHECKPOINT_MIN_SPACING_NT = "2048";
+  await local.loadLocalModel(hybrid); assert.equal(arg(h.children.at(-1), "--checkpoint-min-step"), undefined, "llama-server reads the user's variable itself");
+});
+
+test("an older llama-server whose --help lacks the flag starts a hybrid model without it", async () => {
+  const h = setup(); h.help = "-c,    --ctx-size N\n--swa-full\n";
+  const loaded = await local.loadLocalModel(modelFile("coder-fixture.gguf", qwen3next()));
+  assert.equal(loaded.error, null); assert.equal(arg(h.children.at(-1), "--checkpoint-min-step"), undefined);
+  assert.deepEqual(h.helpCalls, [process.execPath]);
+});
+
+test("the window facts read the running server's n_ctx and slots, the model's trained context and a memory estimate, without asking the server again", async () => {
+  const h = setup(); h.help = HELP; h.props = { default_generation_settings: { n_ctx: 32768 }, total_slots: 4 };
+  process.env.SPARK_LOG_DIR = join(temp.path, "logs"); process.env.LLM_CONTEXT_TOKENS = "262144"; process.env.LLAMA_MAX_CTX = "32768";
+  localConnection();
+  const GiB = 1024 ** 3;
+  globalThis.sparkHardwareProbe = { at: Date.now(), value: Promise.resolve({ checkedAt: Date.now(), platform: "win32", arch: "arm64", cpu: "Fixture", ramTotal: 48 * GiB, ramAvailable: 40 * GiB, diskFree: null,
+    gpus: [{ name: "NVIDIA RTX Spark N1X", total: 16 * GiB, free: 15 * GiB, unified: true }], notes: [] }) };
+  const loaded = await local.loadLocalModel(modelFile("coder-fixture.gguf", qwen3next()));
+  assert.deepEqual([loaded.contextTokens, loaded.slots, loaded.launchedContext], [32768, 4, 32768]);
+  assert.deepEqual(logged("local_model.ready").map(entry => [entry.ctx, entry.slots]), [[32768, 4]]);
+  const requests = h.requests.length, facts = await localWindowFacts();
+  assert.equal(h.requests.length, requests, "the facts come from what the load recorded");
+  assert.deepEqual({ ...facts, memory: undefined }, { setting: null, legacy: 32768, agent: 262144, model: "coder-fixture", trained: 262144, launched: 32768, reported: 32768, slots: 4, memory: undefined, checkpointMinStep: 1024, kind: "hybrid" });
+  assert.equal(facts.memory.perToken, 24576); assert.equal(facts.memory.budget, (48 + 16) * GiB * .7);
+  const view = describeLocalWindow(facts);
+  assert.equal(view.window, 32768); assert.deepEqual(view.limits, ["legacy"]); assert.equal(view.reloadNeeded, false);
+  await local.stopLocalServer();
+  const stopped = await localWindowFacts();
+  assert.deepEqual([stopped.launched, stopped.reported, stopped.model], [null, null, null], "after Stop nothing is running or remembered");
 });

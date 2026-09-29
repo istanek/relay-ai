@@ -94,10 +94,21 @@ export function rememberThinking(endpoint: Endpoint, model: string, thinking: Th
 }
 export const knownThinking = (endpoint: Endpoint, model: string): ThinkingLevels | undefined => thinkingSeen.get(`${endpoint.baseUrl}|${model}`);
 
+// Ollama's /api/show for these models (2026-09-24), for when it gave no answer in time: glm-5.3-flash then ran a
+// whole run at its default "max". Metadata the server reports always wins.
+const MAX_BY_DEFAULT: Record<string, ThinkingLevels> = {
+  "glm-5.3-flash": { values: ["low", "high", "max"], default: "max" },
+  "glm-5.3": { values: ["low", "high", "max"], default: "max" },
+  "kimi-k3": { values: [false, "low", "high", "max"], default: "max" },
+};
+/** Built-in levels of a few Ollama models that think at "max" by default; a tag such as ":cloud" is ignored. */
+export const fallbackThinking = (model: string): ThinkingLevels | undefined => MAX_BY_DEFAULT[model.toLowerCase().replace(/:[^/]*$/, "")];
+
 /** The connection's Reasoning choice, capped by the run's floor, for the model's listed levels. */
 export function reasoningFor(cfg: TurnConfig): ResolvedReasoning {
-  return resolveReasoning({ choice: cfg.endpoint.reasoning, legacyEnable: cfg.enableThinking, floor: cfg.reasoningEffort,
-    family: reasoningFamily(cfg.endpoint, cfg.model, Boolean(cfg.ollamaContext)), model: cfg.model, thinking: cfg.thinking ?? knownThinking(cfg.endpoint, cfg.model) });
+  const family = reasoningFamily(cfg.endpoint, cfg.model, Boolean(cfg.ollamaContext));
+  const thinking = cfg.thinking ?? knownThinking(cfg.endpoint, cfg.model) ?? (family === "ollama" || family === "ollama-native" ? fallbackThinking(cfg.model) : undefined);
+  return resolveReasoning({ choice: cfg.endpoint.reasoning, legacyEnable: cfg.enableThinking, floor: cfg.reasoningEffort, family, model: cfg.model, thinking });
 }
 
 /** A server that rejected reasoning_effort for this model gets the same request without it. */

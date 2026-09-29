@@ -17,6 +17,8 @@ import { GET as getSettings, POST as saveSettings } from "../app/api/agent-setti
 import { POST as testConnection } from "../app/api/agent-settings/test/route.ts";
 import { GET as getModels } from "../app/api/models/route.ts";
 import { fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
+import { contextFor } from "../lib/localModels.ts";
+import { clearModelContextCache, modelContext } from "../lib/modelContext.ts";
 import { choiceDecision, noulDecision, onlyPartialReview, reviewGapNotes, reviewRows, reviewSummary } from "../lib/reviewPresentation.ts";
 import { evidenceCoverage, reviewGaps } from "../lib/reviewCoverage.ts";
 
@@ -113,6 +115,49 @@ test("a connection's Reasoning choice saves, reloads, validates and is cleared w
   reloaded.endpoints = [{ ...reloaded.endpoints[1], id: "claude" }];
   assert.equal((await saveSettings(request({ ...payload.settings, connections: reloaded }))).status, 200);
   assert.match(disk(), /^LLM_TEST_REASONING=$/m, "a removed connection leaves no Reasoning choice behind");
+});
+
+test("the local connection's window: shown from LLAMA_MAX_CTX until saved, then kept on the connection, LLAMA_MAX_CTX removed and logged", async () => {
+  const root = setup(), config = process.env.SPARK_CHAT_CONFIG_FILE;
+  Object.assign(process.env, { LLAMA_PORT: "18093", LLM_ENDPOINTS: "test,local_llama", LLM_LOCAL_LLAMA_URL: "http://127.0.0.1:18093/v1", LLM_LOCAL_LLAMA_TYPE: "openai",
+    LLM_LOCAL_LLAMA_LABEL: "Local · llama.cpp", LLAMA_MAX_CTX: "32768", LLM_TEST_KEY: "cloud-secret-value", SPARK_LOG_DIR: join(root, "logs") });
+  writeFileSync(config, "UNRELATED=keep-me\nLLAMA_MAX_CTX=32768\nLLM_TEST_KEY=cloud-secret-value\n");
+  const payload = await (await getSettings()).json(), [cloud, local] = payload.connections.endpoints;
+  assert.deepEqual([cloud.contextTokens, cloud.localServer, cloud.contextFrom], [null, undefined, undefined]);
+  assert.deepEqual([local.contextTokens, local.localServer, local.contextFrom], [32768, true, "LLAMA_MAX_CTX"], "the field shows what the launch uses");
+  const save = async () => { const response = await saveSettings(request({ ...payload.settings, maxOutputTokens: 16384, connections: payload.connections })); return { status: response.status, body: await response.json() }; };
+  assert.equal((await save()).status, 200);
+  const disk = readFileSync(config, "utf8");
+  assert.match(disk, /^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=32768$/m); assert.match(disk, /^LLAMA_MAX_CTX=$/m, "blank, so a fallback file cannot bring it back");
+  assert.match(disk, /^UNRELATED=keep-me$/m); assert.equal(process.env.LLAMA_MAX_CTX, "");
+  const removed = readFileSync(join(root, "logs", "spark-chat.log"), "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(entry => entry.event === "config.llama_max_ctx_removed");
+  assert.equal(removed.length, 1);
+  const { ts: _ts, level: _level, pid: _pid, event: _event, ...fields } = removed[0];
+  assert.deepEqual(fields, { previous: 32768, window: 32768 }, "only this key's own value is logged");
+  const reloaded = (await (await getSettings()).json()).connections.endpoints[1];
+  assert.deepEqual([reloaded.contextTokens, reloaded.contextFrom], [32768, undefined]);
+  assert.equal((await save()).status, 200); assert.equal(readFileSync(join(root, "logs", "spark-chat.log"), "utf8").match(/llama_max_ctx_removed/g).length, 1, "removed once");
+  // The launch follows the saved window. It only needs the tools and a short reply, unlike another connection's cap.
+  payload.connections.endpoints[1] = { ...reloaded, contextTokens: 16384 };
+  assert.equal((await save()).status, 200); assert.equal(contextFor({ trainedContext: 262144 }), 16384);
+  payload.connections.endpoints[0].contextTokens = 16384;
+  const cloudCap = await save(); assert.equal(cloudCap.status, 400); assert.match(cloudCap.body.error, /Each connection needs at least 31,000/);
+  payload.connections.endpoints[0].contextTokens = null; payload.connections.endpoints[1].contextTokens = 8192;
+  const tooSmall = await save(); assert.equal(tooSmall.status, 400); assert.match(tooSmall.body.error, /local server window needs at least 16,000/);
+});
+
+test("saving connections forgets cached cloud model facts; saving other settings keeps them", async () => {
+  setup();
+  const original = globalThis.fetch; let calls = 0;
+  cleanups.push(() => { globalThis.fetch = original; clearModelContextCache(); });
+  globalThis.fetch = async () => { calls++; return Response.json({ model_info: { "fixture.context_length": 131072 } }); };
+  const cloud = { id: "cloud", label: "Cloud", type: "ollama", baseUrl: "https://ollama.com/v1", apiKey: "cloud-fixture-key" };
+  await modelContext(cloud, "fixture", 262144); await modelContext(cloud, "fixture", 262144); assert.equal(calls, 1);
+  const payload = await (await getSettings()).json();
+  assert.equal((await saveSettings(request(payload.settings))).status, 200);
+  await modelContext(cloud, "fixture", 262144); assert.equal(calls, 1, "no connection changed");
+  assert.equal((await saveSettings(request({ ...payload.settings, connections: payload.connections }))).status, 200);
+  assert.equal((await modelContext(cloud, "fixture", 262144)).limit, 131072); assert.equal(calls, 2);
 });
 
 test("settings edits reject active runs and require a key before enabling Jev", async () => {

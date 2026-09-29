@@ -15,9 +15,12 @@
 // (tools first like GLM/Kimi, system->tools->messages in place like OpenAI
 // harmony, and all system messages hoisted like DeepSeek). Two layouts are
 // simulated from the same captured requests: Tier 1 (per-round values frozen
-// per run; the app does this since step 2 of the speed plan, so this column
-// should equal "current" and a gap means a new per-request value in the head)
-// and the append-only design. Add --ctx=16384 for a small window.
+// per run, step 2 of the speed plan) and the append-only design. Since step 4
+// the app itself is append-only (a head per conversation, a run block before
+// each request, notes appended to the history), so both simulations should
+// equal "current" at large windows; a gap means a new volatile value in the
+// head. The follow-up line shows how much of the previous run's last request
+// the next run's first request reuses. Add --ctx=16384 for a small window.
 //
 //   node --experimental-strip-types --no-warnings --import ./tests/register.mjs scripts/prefix-replay.mjs
 //     [--endpoint=llama,cloud] [--ctx=32768,262144] [--clock=fixed,tick61]
@@ -29,10 +32,10 @@
 //
 // The scripted conversation, the fake provider, the clock, the template
 // rendering and its MARKERS live in tests/prefixReplayKit.mjs, shared with tests.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FIRST_REQUEST, FOLLOWUP_REQUEST, FOLLOWUP_STEPS, NOTES, STEER_MESSAGE, commonPrefix, firstRunSteps, installReplayClock, render, scriptedProvider, text } from "../tests/prefixReplayKit.mjs";
+import { FIRST_REQUEST, FOLLOWUP_REQUEST, FOLLOWUP_STEPS, NOTES, STEER_MESSAGE, commonPrefix, firstRunSteps, installReplayClock, isCompactedMemory, render, scriptedProvider, text } from "../tests/prefixReplayKit.mjs";
 
 // ---------------------------------------------------------------- fake clock
 // Installed before any app module is imported. "fixed" runs at real speed from
@@ -84,6 +87,7 @@ function cause(current, previous, position) {
   if (segment.system) return segment.label;
   const index = segment.index, now = current.messages[index], then = previous.messages[index];
   if (!then) return "append (new messages)";
+  if (isCompactedMemory(now) || isCompactedMemory(then)) return `compaction step: compacted memory at msg[${index}]`;
   if ((then.role === "system" && now.role !== "system") || (before && isNote(previous.messages[before.index]))) return "append (previous trailing note replaced by new messages)";
   if (keyOf(now) !== keyOf(then)) {
     const later = previous.messages.findIndex((message, k) => k > index && keyOf(message) === keyOf(now));
@@ -106,7 +110,7 @@ const isNote = (message) => Boolean(message) && (message.role === "system" || te
 function segmentKey(segment, messages) {
   if (segment.tools) return "tools";
   const message = messages[segment.index];
-  const where = segment.index === 0 ? "head" : isNote(message) ? "tail" : keyOf(message);
+  const where = segment.index === 0 ? "head" : isNote(message) ? "tail" : isCompactedMemory(message) ? "memory" : keyOf(message);
   if (segment.system) return `${where}|${segment.label.replace(/^(msg\[\d+\] )?system: /, "")}`;
   return `${where}|${segment.label.replace(/^msg\[\d+\] /, "").replace(/ -> .*/, "")}`;
 }
@@ -125,7 +129,8 @@ function sources(current, previous) {
     if (segment.tools) source = segment.bytes > 40 ? "tool catalog changed" : "tool catalog withheld (closing turn)";
     else if (segment.system) {
       source = `${old ? "" : "added: "}${segment.label.replace(/^msg\[\d+\] /, "")}`;
-    } else if (!old) continue; // a new message (append)
+    } else if (isCompactedMemory(message)) source = old ? "compacted memory rewritten (compaction step)" : "compacted memory added (compaction step)";
+    else if (!old) continue; // a new message (append)
     else if (message?.role === "tool") source = text(message.content).startsWith("[observation ") ? `ObservationPack: packed ${message.name} result` : `tool result re-projected (${message.name})`;
     else if (message?.role === "assistant") source = `historical ${message.tool_calls?.map(item => item.function.name).join(",")} arguments projected`;
     else source = `${segment.label.replace(/^msg\[\d+\] /, "")} changed`;
@@ -233,7 +238,8 @@ async function scenario(endpoint, ctx, clockMode) {
   const provider = await scriptedProvider({ runs: [firstRunSteps({ cutoff: WITH_CUTOFF, steer }), FOLLOWUP_STEPS], llama: endpoint === "llama", ctx,
     afterReply: clockMode === "tick61" ? () => clock.advance(61000) : undefined });
   try {
-    useProvider(provider.url, { LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200", AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: agentHome, SPARK_LOG_DIR: "" });
+    // The scenario's own log (numbers and ids only), read for its context.compacted lines and removed with the folder.
+    useProvider(provider.url, { LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200", AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: agentHome, SPARK_LOG_DIR: join(temp, "logs") });
     const conversation = createConversation("Prefix replay");
     convId = conversation.id;
     const send = async (content) => {
@@ -244,7 +250,10 @@ async function scenario(endpoint, ctx, clockMode) {
     await send(FIRST_REQUEST);
     const runs = [listRuns(conversation.id).at(-1)];
     if (WITH_FOLLOWUP) { provider.nextRun(); await send(FOLLOWUP_REQUEST); runs.push(listRuns(conversation.id).at(-1)); }
-    return { captured: provider.captured, runs: runs.map(run => ({ status: run.status, error: run.error.slice(0, 160) })) };
+    const logFile = join(temp, "logs", "spark-chat.log");
+    const compactions = (existsSync(logFile) ? readFileSync(logFile, "utf8").split("\n") : []).filter(Boolean).map(line => JSON.parse(line))
+      .filter(line => line.event === "context.compacted").map(({ request, beforeTokens, afterTokens, budget, packed, omittedUnits, reduced }) => ({ request, beforeTokens, afterTokens, budget, packed, omittedUnits, reduced }));
+    return { captured: provider.captured, auxiliary: provider.auxiliary(), compactions, runs: runs.map(run => ({ status: run.status, error: run.error.slice(0, 160) })) };
   } finally {
     await provider.close();
     closeDb(); delete globalThis.sparkSteering;
@@ -286,10 +295,22 @@ function printRows(title, rows) {
   });
 }
 
+/** How many requests after the first run's 20 KB read_file result still carry it in full (the result as first sent). */
+function readFileKept(captured) {
+  let result, full = 0, later = 0;
+  for (const entry of captured) {
+    const message = entry.body.messages.find(item => item.role === "tool" && item.name === "read_file" && Buffer.byteLength(text(item.content)) > 10240);
+    if (!result) { if (message) result = message; continue; }
+    later++;
+    if (entry.body.messages.some(item => item.tool_call_id === result.tool_call_id && item.content === result.content)) full++;
+  }
+  return { full, later };
+}
+
 // ---------------------------------------------------------------- main
 const results = [];
 for (const endpoint of ENDPOINTS) for (const ctx of CONTEXTS) for (const clockMode of CLOCKS) {
-  const { captured, runs } = await scenario(endpoint, ctx, clockMode);
+  const { captured, runs, compactions, auxiliary } = await scenario(endpoint, ctx, clockMode);
   const name = `${endpoint} ctx=${ctx} clock=${clockMode}`;
   const order = endpoint === "llama" ? "system-tools" : "tools-first";
   const rows = analyse(captured, order);
@@ -304,7 +325,7 @@ for (const endpoint of ENDPOINTS) for (const ctx of CONTEXTS) for (const clockMo
   const designed = analyse(captured, order, body => simulate(body, endpoint === "llama", memo, ctx >= 131072));
   const catalog = Buffer.byteLength(JSON.stringify(captured[0]?.body.tools ?? []));
   const head = Buffer.byteLength(text(captured[0]?.body.messages[0]?.content));
-  results.push({ name, endpoint, ctx, clockMode, runs, catalogBytes: catalog, firstSystemBytes: head, rows, hoisted, designed,
+  results.push({ name, endpoint, ctx, clockMode, runs, compactions, auxiliary, readFile: readFileKept(captured), catalogBytes: catalog, firstSystemBytes: head, rows, hoisted, designed,
     frozen, totals: totals(rows), hoistedTotals: hoisted && totals(hoisted), inPlaceTotals: inPlace && totals(inPlace), designedTotals: totals(designed),
     frozenTotals: totals(frozen), frozenInPlaceTotals: frozenInPlace && totals(frozenInPlace),
     designedInPlaceTotals: designedInPlace && totals(designedInPlace) });
@@ -328,6 +349,26 @@ for (const result of results) {
   line(`${result.name}${result.endpoint === "cloud" ? " tools-first" : ""}`, result.totals, result.frozenTotals, result.designedTotals);
   if (result.inPlaceTotals) line("   same, rendered system->tools->msgs", result.inPlaceTotals, result.frozenInPlaceTotals, result.designedInPlaceTotals);
   if (result.hoistedTotals) line("   same, rendered hoisting all system", result.hoistedTotals);
+}
+// The demo's typical pattern is a follow-up question in the same chat: its first request should start with the whole
+// request before it (the end of the previous run), so only the new run block and question are processed.
+if (WITH_FOLLOWUP) {
+  console.log("\n=== Follow-up run, first request: bytes shared with the request before it (the previous run's last request)");
+  for (const result of results) {
+    const index = result.rows.findIndex(row => row.run === 2), row = result.rows[index], before = result.rows[index - 1];
+    if (!row || !before) continue;
+    console.log(`  ${result.name.padEnd(40)} ${kb(row.prefix)} of ${kb(before.bytes)} KB previous = ${pct(row.prefix, before.bytes)} of it; ${pct(row.prefix, row.bytes)} of the new request`);
+  }
+}
+// Step 5 (compaction with hysteresis): history is rewritten only by a compaction step, so a warm request that re-processes
+// more than half of the prompt must be one; at a large window the 20 KB read_file stays in full for the whole run.
+// The conversation's request counter starts at 1 and the scenario has no retries, so request k is captured row k.
+console.log("\n=== Compaction steps (context.compacted: request, tokens before -> after), warm requests re-processing over half the prompt outside them, the 20 KB read_file");
+for (const result of results) {
+  const steps = new Set(result.compactions.map(item => item.request));
+  const outside = result.rows.slice(1).filter((row, index) => row.prefix < 0.5 * row.bytes && !steps.has(index + 2)).length;
+  const list = result.compactions.map(item => `#${item.request} ${item.beforeTokens}->${item.afterTokens}`).join(", ") || "none";
+  console.log(`  ${result.name.padEnd(40)} steps: ${String(result.compactions.length).padStart(2)} (${list}); full outside steps: ${outside}; read_file in full in ${result.readFile.full}/${result.readFile.later} later requests; auxiliary requests: ${result.auxiliary}`);
 }
 const causes = new Map();
 for (const result of results) for (const row of result.rows.slice(1)) {

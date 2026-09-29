@@ -12,6 +12,7 @@ import { useUiPreferences } from "./UiPreferences";
 import BotTransfer from "./BotTransfer";
 import AboutSettings from "./AboutSettings";
 import DiagnosticsSettings from "./DiagnosticsSettings";
+import { LocalWindowNote } from "./LocalWindowLimits";
 import type { BotProfile } from "@/lib/botTypes";
 import type { ReasoningChoice } from "@/lib/reasoning";
 
@@ -200,13 +201,15 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
                   <label className="sp-agent-field"><span>Server type</span><select aria-label="Server type" value={endpoint.type} onChange={event => updateConnection(endpoint.id, { type: event.target.value as Connection["type"] })}><option value="ollama">Ollama</option><option value="openai">OpenAI-compatible</option><option value="anthropic">Anthropic Messages API</option></select></label>
                 </div>
                 <KeyField label="API key" configured={endpoint.keyConfigured} value={endpoint.apiKey} removed={endpoint.removeKey} onChange={(apiKey, removeKey) => updateConnection(endpoint.id, { apiKey, removeKey })} />
+                {/* The local connection's field decides the window llama-server starts with; elsewhere it only lowers the Agent setting. */}
+                <ContextSelect label={endpoint.localServer ? "Server context window" : "Server context cap (optional)"} value={endpoint.contextTokens} optional onChange={contextTokens => updateConnection(endpoint.id, { contextTokens, contextFrom: undefined })} />
+                {endpoint.localServer && <LocalWindowNote connection={endpoint} agent={settings.contextTokens} />}
+                <label className="sp-agent-field"><span>Reasoning</span><select aria-label="Reasoning" value={endpoint.type === "anthropic" ? "off" : endpoint.reasoning || "auto"} disabled={endpoint.type === "anthropic"} onChange={event => updateConnection(endpoint.id, { reasoning: event.target.value as ReasoningChoice })}>
+                  {reasoningOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+                <p className="sp-modal-note">{endpoint.type === "anthropic" ? "Extended thinking for Claude is not supported in this app yet." : "Auto keeps each model's own depth, but Ollama models that default to Max run at High. A level a model lacks uses its nearest one; some models cannot turn thinking off. Recovery after an output limit and closing summaries use low reasoning."}</p>
                 <details className="sp-advanced" open={!endpoint.baseUrl || undefined}><summary>Advanced options</summary>
                   <label className="sp-agent-field"><span>Base URL</span><input type="url" placeholder="https://server.example/v1" value={endpoint.baseUrl} onChange={event => updateConnection(endpoint.id, { baseUrl: event.target.value })} /></label>
                   <label className="sp-agent-field"><span>Model ID (optional)</span><input value={endpoint.model} placeholder="Auto-discover available models" onChange={event => updateConnection(endpoint.id, { model: event.target.value })} /></label>
-                  <ContextSelect label="Server context cap (optional)" value={endpoint.contextTokens} optional onChange={contextTokens => updateConnection(endpoint.id, { contextTokens })} />
-                  <label className="sp-agent-field"><span>Reasoning</span><select aria-label="Reasoning" value={endpoint.type === "anthropic" ? "off" : endpoint.reasoning || "auto"} disabled={endpoint.type === "anthropic"} onChange={event => updateConnection(endpoint.id, { reasoning: event.target.value as ReasoningChoice })}>
-                    {reasoningOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-                  <p className="sp-modal-note">{endpoint.type === "anthropic" ? "Extended thinking for Claude is not supported in this app yet." : "Auto keeps each model's own depth, but Ollama models that default to Max run at High. A level a model lacks uses its nearest one; some models cannot turn thinking off. Recovery after an output limit and closing summaries use low reasoning."}</p>
                   <p className="sp-modal-note">A manual model ID stays available even if the server does not list it.</p>
                 </details>
                 <div className="sp-connection-test"><button type="button" disabled={Boolean(testing)} onClick={() => void testConnection(endpoint)}>{testing === endpoint.id ? "Checking…" : "Test connection"}</button><span role="status">{testResults[endpoint.id]}</span>
@@ -258,7 +261,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
           <p className="sp-modal-note">Ask pauses before file writes, edits, commands, runtime setup and MCP calls. You see the action and choose Approve once or Reject and stop. Reading files does not need approval. Auto runs these actions directly with your account permissions.</p>
           <DevelopmentSettings />
           <ContextSelect value={settings.contextTokens} onChange={contextTokens => setSettings({ ...settings, contextTokens: contextTokens || 32768 })} />
-          <p className="sp-modal-note">32k is a practical starting point. Larger windows hold more history and need more memory. The agent uses the smaller of your choice and the capacity reported by the model or loaded server. Optional connection caps can lower it further. Servers that do not report a limit use this value until they report one in an error.</p>
+          <p className="sp-modal-note">32k is a practical starting point. Larger windows hold more history and need more memory. The agent uses the smaller of your choice and the capacity reported by the model or loaded server. Optional connection caps can lower it further. Servers that do not report a limit use this value until they report one in an error. The local llama.cpp server starts with its connection&apos;s Server context window, or this value when that is empty.</p>
           <details className="sp-advanced"><summary>Advanced settings</summary>
           {numeric("maxRounds", "Tool rounds per attempt (0 = Auto)", 0, 100)}{numeric("maxRunSeconds", "Time per attempt (seconds)", 10, 7200)}
           {numeric("maxOutputTokens", "Generation per response (tokens)", 128, 65536)}

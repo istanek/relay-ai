@@ -1,8 +1,10 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { addAttachment, addMessage, closeDb, createConversation, getAgentState, listAttachments, listMessages } from "../lib/db.ts";
+import { addAttachment, addMessage, appendRuntimeNote, closeDb, createConversation, getAgentState, listAttachments, listMessages, restoreRuntimeNote } from "../lib/db.ts";
+import { limitNote, runContextBlock } from "../lib/runContext.ts";
 import { estimateTokens, prepareMessages, requiredInputReserve } from "../lib/context.ts";
+import { plannedOutputReserve } from "../lib/contextPolicy.ts";
 import { resolveEndpoint } from "../lib/provider.ts";
 import { availableTools } from "../lib/tools.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
@@ -41,7 +43,8 @@ async function fixture() {
     requiredTokens: estimateTokens(mandatory), toolTokens: Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3) };
 }
 
-for (const pressure of [1, 0.65]) for (const spare of [0, 500, 1200]) {
+// 12,000 spare tokens leave more than the response's planned reserve (lib/contextPolicy.ts), so there a memory fits too.
+for (const pressure of [1, 0.65]) for (const spare of [0, 500, 1200, 12000]) {
   test(`four complete visual results survive with ${spare} extra tokens at pressure ${pressure}`, async () => {
     const f = await fixture();
     const contextTokens = f.toolTokens + 1024 + 128 + Math.ceil((f.requiredTokens + spare) / pressure);
@@ -50,7 +53,9 @@ for (const pressure of [1, 0.65]) for (const spare of [0, 500, 1200]) {
     assert.ok(reserve + 128 <= contextTokens, "Optional historical memory must leave room for a minimum response");
     cfg.maxTokens = Math.max(128, Math.min(cfg.maxTokens, contextTokens - reserve));
     const withoutMemory = contextTokens - f.toolTokens - 1024 - Math.ceil(f.requiredTokens / pressure);
+    const planned = plannedOutputReserve(contextTokens, 16384, f.toolTokens);
     assert.ok(cfg.maxTokens >= Math.min(1024, withoutMemory), "Optional memory must not consume the available useful response allowance");
+    assert.ok(cfg.maxTokens >= Math.min(planned, withoutMemory), `Optional memory never takes the response's planned reserve of ${planned} tokens`);
     const budget = Math.floor((contextTokens - cfg.maxTokens - f.toolTokens - 1024) * pressure);
     const prepared = await prepareMessages(f.conversation.id, 2, cfg, f.root, undefined, undefined, pressure);
     assert.ok(estimateTokens(prepared.messages) <= budget);
@@ -68,8 +73,10 @@ for (const pressure of [1, 0.65]) for (const spare of [0, 500, 1200]) {
       "Every image and its identifying text remains byte-for-byte intact after all four tool results");
     assert.equal(envelope.content.filter(part => part.type === "image_url").length, 4);
     const state = getAgentState(f.conversation.id);
-    if (spare <= 500) assert.equal(state.memory, "", "Near the boundary, mandatory input and a useful response take precedence over historical memory");
-    else assert.ok(state.memory && Buffer.byteLength(state.memory) < 4400, "Memory fits only the space actually left");
+    if (spare <= 1200) {
+      assert.ok(withoutMemory <= planned);
+      assert.equal(state.memory, "", "Near the boundary, mandatory input and the response's planned reserve take precedence over historical memory");
+    } else assert.ok(state.memory && Buffer.byteLength(state.memory) < 4400, "Memory fits only the space left after the planned reserve");
     assert.deepEqual(listMessages(f.conversation.id), f.rows);
     assert.deepEqual(listAttachments(f.rows.map(row => row.id)), f.attachments);
   });
@@ -101,3 +108,55 @@ for (const pressure of [1, 0.65]) {
     assert.deepEqual(listAttachments(f.rows.map(row => row.id)), f.attachments);
   });
 }
+
+// Run blocks and notes (lib/runContext.ts) carry facts the head used to carry, plus a label and, at small windows, a
+// response-limit line. That framing is paid from the memory reserve, then from a response above 1 KiB, and only then
+// from the 1,024-token margin, so a small response keeps the room the same input gave it without the framing.
+test("run block and note framing takes no response room below 1 KiB, comes from memory, and above 1 KiB leaves the margin whole", async () => {
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
+  useProvider("http://127.0.0.1:1/v1");
+  Object.assign(process.env, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_MCP_SERVERS: "" });
+  const conversation = createConversation("Envelope framing");
+  const request = addMessage(conversation.id, "user", "Summarize the pasted rows.\n" + "Row: measurement 42 units, status ok.\n".repeat(200));
+  const facts = { runStart: new Date(2026, 8, 24, 9, 30), taskState: 'Server-owned task state: {"remainingModelRequestsAtRunStart":80}.', memoryChanges: "", contract: null, plan: [],
+    scheduled: "", recovery: "", handoffReference: "", outputRecovery: "" };
+  const plain = runContextBlock({ ...facts, firstRoundNote: "" }), stated = runContextBlock({ ...facts, firstRoundNote: limitNote(700) });
+  const cfg = (block, contextTokens) => ({ endpoint: resolveEndpoint("test"), model: "fixture", contextTokens, maxTokens: 4096, temperature: 0, enableThinking: false, runContext: { block, anchor: request.id } });
+  const roomy = requiredInputReserve(conversation.id, 1, cfg(plain, 65536), temp.path);
+  // Each envelope's framing is estimated on its own, so a reserve may differ from the one without it by a rounding token.
+  const near = (actual, expected) => assert.ok(Math.abs(actual - expected) <= 1, `${actual} is not ${expected}`);
+
+  // About 600 tokens of room: the limit line in the block and a limit note on the request take none of it.
+  const tight = roomy + 600;
+  const reserve = requiredInputReserve(conversation.id, 1, cfg(plain, tight), temp.path);
+  assert.ok(tight - reserve > 600 && tight - reserve < 1024, "the block's label already uses the margin here");
+  appendRuntimeNote(request.id, limitNote(600));
+  near(requiredInputReserve(conversation.id, 1, cfg(stated, tight), temp.path), reserve);
+  const small = { ...cfg(stated, tight), maxTokens: tight - requiredInputReserve(conversation.id, 1, cfg(stated, tight), temp.path) };
+  const prepared = await prepareMessages(conversation.id, 1, small, temp.path);
+  assert.ok(prepared.messages.some(message => typeof message.content === "string" && message.content.endsWith(limitNote(600))), "the note is sent");
+  assert.ok(prepared.estimatedTokens + small.maxTokens + 1024 > tight, "the framing uses the margin");
+  assert.ok(prepared.estimatedTokens + small.maxTokens + 1024 <= tight + 100, "only the framing uses it");
+  // The head states the run's ceiling where it used to state this request's limit, a few tokens more; limitOverhead
+  // (lib/llm.ts) lets those use the margin too. Past the largest response that fits without it, one fits with it.
+  const fits = (maxTokens, limitOverhead) => prepareMessages(conversation.id, 1, { ...small, maxTokens, limitOverhead }, temp.path).then(() => true, () => false);
+  let most = small.maxTokens, over = tight;
+  while (most + 1 < over) { const middle = Math.floor((most + over) / 2); if (await fits(middle, 0)) most = middle; else over = middle; }
+  assert.equal(await fits(most + 3, 0), false);
+  assert.equal(await fits(most + 3, 3), true, "the head's longer statement uses the margin");
+  restoreRuntimeNote(request.id, "");
+
+  // Plenty of room and nothing to compact: the limit line takes its tokens from the response, and the margin stays whole.
+  const wide = roomy + 6000, line = requiredInputReserve(conversation.id, 1, cfg(stated, wide), temp.path) - roomy;
+  assert.ok(line > 0 && line < 30, `the limit line costs ${line} tokens`);
+  const large = { ...cfg(stated, wide), maxTokens: wide - roomy - line };
+  const full = await prepareMessages(conversation.id, 1, large, temp.path);
+  assert.ok(full.estimatedTokens + large.maxTokens + 1024 <= wide);
+
+  // Earlier history to compact: the memory reserve pays for the line, the response keeps its room.
+  const later = addMessage(conversation.id, "user", "And the earlier rows too?");
+  const history = (block, contextTokens) => ({ ...cfg(block, contextTokens), runContext: { block, anchor: later.id } });
+  const withMemory = requiredInputReserve(conversation.id, 2, history(plain, 16384), temp.path);
+  near(requiredInputReserve(conversation.id, 2, history(stated, 16384), temp.path), withMemory);
+  assert.ok(16384 - withMemory < 4096, "the response is below the ceiling, so the reserve decides it");
+});

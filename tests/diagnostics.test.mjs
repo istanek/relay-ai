@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
-import { closeDb, createConversation, db, finishRun, insertRun } from "../lib/db.ts";
+import { closeDb, createConversation, db, finishRun, insertRun, setSetting } from "../lib/db.ts";
+import { ggufHeader, qwen3next } from "./ggufFixture.mjs";
 import { log } from "../lib/log.ts";
 import { diagnosticsReport, recentLogEntries } from "../lib/diagnostics.ts";
 import { GET } from "../app/api/diagnostics/route.ts";
@@ -111,4 +112,22 @@ test("the speed report keeps the eight most recent models and the last twelve ru
   const { models, recent } = diagnosticsReport().speed;
   assert.deepEqual(models.map(row => row.model), Array.from({ length: 8 }, (_, index) => `model-${14 - index}`));
   assert.equal(recent.length, 12); assert.equal(recent[0].model, "model-14"); assert.equal(recent.at(-1).model, "model-3");
+});
+
+test("the report explains the local server window: what sets it, what limits it and a memory estimate for the last model", async () => {
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
+  useProvider("http://127.0.0.1:1/v1", { LLM_CONTEXT_TOKENS: "262144", LLAMA_MAX_CTX: "32768", LLAMA_PORT: "18094", LLM_ENDPOINTS: "test,local_llama",
+    LLM_LOCAL_LLAMA_URL: "http://127.0.0.1:18094/v1", LLM_LOCAL_LLAMA_TYPE: "openai", LLAMA_EXTRA_ARGS: "", LLAMA_NGL: "99", SPARK_AGENT_HOME: join(temp.path, "agent") });
+  const model = join(temp.path, "coder-fixture.gguf"); writeFileSync(model, ggufHeader(qwen3next()));
+  setSetting("models.lastLoadedFile", model);
+  const GiB = 1024 ** 3;
+  globalThis.sparkHardwareProbe = { at: Date.now(), value: Promise.resolve({ checkedAt: Date.now(), platform: "win32", arch: "arm64", cpu: "Fixture", ramTotal: 48 * GiB, ramAvailable: 40 * GiB,
+    diskFree: null, gpus: [{ name: "NVIDIA RTX Spark N1X", total: 16 * GiB, free: 15 * GiB, unified: true }], notes: [] }) };
+  cleanups.push(() => { delete globalThis.sparkHardwareProbe; delete globalThis.sparkChatLlama; });
+  const local = (await (await GET()).json()).localServer;
+  const { memory, ...rest } = local;
+  assert.deepEqual(rest, { setting: null, legacy: 32768, agent: 262144, model: "coder-fixture", trained: 262144, launched: null, reported: null, slots: null,
+    checkpointMinStep: null, kind: "hybrid", window: 32768, launch: 32768, limits: ["legacy"], memoryFit: local.memoryFit, reloadNeeded: false });
+  assert.equal(memory.perToken, 24576); assert.equal(memory.budget, 64 * GiB * .7); assert.ok(local.memoryFit > 32768);
+  assert.equal(diagnosticsReport().localServer, null, "the synchronous report leaves the section out");
 });

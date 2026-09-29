@@ -158,7 +158,7 @@ test("the one-source runtime reference survives removal of the original handoff 
   addMessage(f.conversation.id, "assistant", "", { runId: resumed.run.id, toolCalls: JSON.stringify([call]) });
   addMessage(f.conversation.id, "tool", '{"entries":["images"]}', { runId: resumed.run.id, toolCallId: call.id, name: "list_files" });
   const cfg = { endpoint: resolveEndpoint("test"), model: "fixture", contextTokens: 65536, maxTokens: 512, temperature: 0, enableThinking: false, skipAuxiliaryReduction: true,
-    runtimeInstruction: instruction(f, resumed) };
+    runContext: { runId: resumed.run.id, block: instruction(f, resumed).trim() } };
   const full = await prepareMessages(f.conversation.id, 1, cfg, f.root);
   const mandatory = full.messages.filter(message => !message.tool_calls?.some(item => item.function.name === "handoff_to_bot") && message.name !== "handoff_to_bot");
   const toolTokens = Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3);
@@ -173,5 +173,5 @@ test("the one-source runtime reference survives removal of the original handoff 
   assert.match(wire, /images\/render-2\.png/);
   assert.doesNotMatch(wire, /render-[0134]\.png|PRIVATE-AVATAR/);
   assert.deepEqual(listMessages(f.conversation.id), rows);
-  assert.equal(instruction(f, resumed), cfg.runtimeInstruction);
+  assert.equal(instruction(f, resumed).trim(), cfg.runContext.block);
 });

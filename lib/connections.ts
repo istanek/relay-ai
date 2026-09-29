@@ -3,12 +3,19 @@ import { validateApiKey } from "./credentials";
 import type { ConnectionSettings } from "./types";
 import { imageGenerationPath } from "./imageGeneration";
 import { isReasoningChoice, type ReasoningChoice } from "./reasoning";
+import { legacyWindow, localServerConnection } from "./localModelConnection";
 
 const hasKey = (key?: string) => Boolean(key && key !== "not-needed");
 export function connectionSettings(): ConnectionSettings {
+  const endpoints = readConfig().endpoints, local = localServerConnection(endpoints)?.id, legacy = legacyWindow();
   return {
-    endpoints: readConfig().endpoints.map(({ apiKey, ...endpoint }) => ({ ...endpoint,
-      model: endpoint.model || "", contextTokens: Number(process.env[envKey(endpoint.id, "CONTEXT_TOKENS")]) || null, keyConfigured: hasKey(apiKey), reasoning: endpoint.reasoning ?? "auto" })),
+    endpoints: endpoints.map(({ apiKey, ...endpoint }) => {
+      const contextTokens = Number(process.env[envKey(endpoint.id, "CONTEXT_TOKENS")]) || null;
+      // The local connection's field sets the window llama-server starts with. Until it holds a value, LLAMA_MAX_CTX does, so the field shows it.
+      const fromLegacy = endpoint.id === local && !contextTokens && legacy !== null;
+      return { ...endpoint, model: endpoint.model || "", contextTokens: fromLegacy ? legacy : contextTokens, keyConfigured: hasKey(apiKey), reasoning: endpoint.reasoning ?? "auto",
+        ...(endpoint.id === local ? { localServer: true } : {}), ...(fromLegacy ? { contextFrom: "LLAMA_MAX_CTX" as const } : {}) };
+    }),
     defaultModel: readConfig().defaultModel,
     ollamaDiscovery: process.env.OLLAMA_LAN_DISCOVERY !== "false",
     searchProvider: (["duckduckgo", "brave", "searxng", "google", "google-cse", "ollama"].includes(process.env.SEARCH_PROVIDER || "") ? process.env.SEARCH_PROVIDER : "duckduckgo") as ConnectionSettings["searchProvider"],
@@ -87,6 +94,9 @@ export function connectionConfigValues(value: unknown): Record<string, string> {
       [envKey(endpoint.id, "REASONING")]: endpoint.reasoning === "auto" ? "" : endpoint.reasoning });
   }
   values.LLM_ENDPOINTS = endpoints.map(endpoint => endpoint.id).join(",");
+  // The local connection's window, which the field showed from LLAMA_MAX_CTX while it was empty, is now saved with the
+  // connection; a leftover LLAMA_MAX_CTX would silently override it. Blank, so a fallback file cannot bring it back.
+  if (localServerConnection(endpoints) && legacyWindow() !== null) values.LLAMA_MAX_CTX = "";
   values.LLM_MODEL = configText(draft.defaultModel, "Default model");
   values.OLLAMA_LAN_DISCOVERY = draft.ollamaDiscovery === false ? "false" : "true";
   // The single-endpoint form has now been migrated, including its key.

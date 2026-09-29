@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { sameOriginJson } from "@/lib/http";
 import { ensureLocalModelConnection } from "@/lib/localModelConnection";
 import { connectionSettings } from "@/lib/connections";
+import { localWindowFacts } from "@/lib/localWindowFacts";
 
 function busy() { return db().prepare("SELECT id FROM runs WHERE status = 'running' LIMIT 1").get(); }
 
@@ -13,6 +14,8 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 900;
 
 export async function GET(request?: Request) {
+  // Settings > Connections: what sets and limits the local server window. Reads no server.
+  if (request && new URL(request.url).searchParams.get("window") === "1") return Response.json({ window: await localWindowFacts() }, { headers: { "cache-control": "no-store" } });
   const server = await localServerState();
   const normalize = (url: string) => url.replace("localhost", "127.0.0.1").replace(/\/+$/, "");
   const connection = connectionSettings().endpoints.find(item => item.type === "openai" && normalize(item.baseUrl) === normalize(server.baseUrl));
