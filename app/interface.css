@@ -235,6 +235,11 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-staged { background: none; border-radius: inherit; padding: 12px 12px 0; }
 .sp-chip { background: var(--sp-inset); font-size: 11px; border-radius: 7px; }
 .sp-chip em { font-size: 10px; color: var(--sp-muted); }
+/* Where a sent attachment was saved in the workspace, or that it was not; the tooltip has the rest. */
+.sp-chip .sp-chip-path { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 10px; color: var(--sp-muted); }
+.sp-chip .sp-chip-path[data-tone="warning"] { color: var(--sp-warning); }
+/* A sent chip carries the path too: room for a pasted screenshot's name and its path side by side. */
+.sp-turn .sp-chip { max-width: min(100%, 520px); }
 .sp-staged-error { color: var(--sp-danger); }
 .sp-composer-meta { display: flex; justify-content: space-between; gap: 12px; margin: 9px 3px 0; color: var(--sp-muted); font-size: 10px; }
 /* Model picker: compact selection, pinned items, collapsed connections. */

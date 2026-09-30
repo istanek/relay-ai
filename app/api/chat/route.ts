@@ -9,6 +9,9 @@ import { getBot } from "@/lib/bots";
 import { assertBotRoutingConversation, keepRunWithCurrentBot } from "@/lib/botRouting";
 import { resumeTaskOwner } from "@/lib/taskCoordinator";
 import { assertGoogleConversationAccess } from "@/lib/googleWorkspacePolicy";
+import { discardPendingUploads, isUploadId, saveUploads, type AttachmentFileResult } from "@/lib/attachmentFiles";
+import { harnessSettings } from "@/lib/harnessSettings";
+import { log } from "@/lib/log";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,6 +30,7 @@ export async function POST(request: Request) {
   const attachments: Attachment[] = rawAttachments.filter(entry => entry && typeof entry === "object").map(entry => ({
     id: String(entry.id ?? ""), name: String(entry.name ?? "file"), mime: String(entry.mime ?? ""),
     kind: entry.kind === "image" ? "image" : "document", text: String(entry.text ?? ""), data: String(entry.data ?? ""), note: "",
+    ...(isUploadId(entry.upload) ? { upload: entry.upload } : {}),
   }));
   if (!content && !attachments.length) return Response.json({ error: "A message or attachment is required." }, { status: 400 });
   if (content.length > 200000 || attachments.reduce((n, item) => n + item.text.length + item.data.length, 0) > 30 * 1024 * 1024) {
@@ -53,15 +57,33 @@ export async function POST(request: Request) {
   }
   const { run, controller: runController, dispose } = entry;
   const priorCount = listMessages(conversationId).length;
+  const uploads = [...new Set(attachments.flatMap(file => file.upload ? [file.upload] : []))];
+  let saved = new Map<string, AttachmentFileResult>();
   try {
     if (body.resume !== true) { saveContract(conversationId, null); savePlan(conversationId, []); }
     saveVerification(conversationId, null);
+    // The originals go into the run's workspace before the message is stored, so the stored rows name them. A message
+    // that fails to store keeps its pending originals for the retry, which finds these same files again.
+    if (uploads.length && harnessSettings().saveAttachments) saved = await saveUploads(run.workspace, uploads);
     const message = addMessage(conversationId, "user", content, { runId: run.id });
-    for (const file of attachments) addAttachment(message.id, file);
+    for (const file of attachments) {
+      const result = file.upload ? saved.get(file.upload) : undefined;
+      addAttachment(message.id, { ...file, workspace_path: result?.path ?? "", save_error: result?.error ?? "" });
+    }
   } catch (error) {
     finishRun(run.id, "failed", String(error)); dispose();
     return Response.json({ error: "Could not save the message." }, { status: 500 });
   }
+  await discardPendingUploads(uploads);
+  if (saved.size) {
+    const results = [...saved.values()];
+    log(results.some(result => result.error) ? "warn" : "info", "attachments.saved", { runId: run.id, written: results.filter(result => result.path && !result.reused).length,
+      reused: results.filter(result => result.reused).length, failed: results.filter(result => result.error).length });
+  }
+  const savedFiles = attachments.flatMap(file => {
+    const result = file.upload ? saved.get(file.upload) : undefined;
+    return result ? [{ id: file.id, ...(result.path ? { path: result.path } : {}), ...(result.error ? { error: result.error } : {}) }] : [];
+  });
   // The server owns the run. Navigation only detaches its stream observer.
   let closed = false;
   const disconnected = () => { closed = true; };
@@ -75,6 +97,8 @@ export async function POST(request: Request) {
         try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`)); }
         catch { closed = true; }
       };
+      // First, so the chips of the new turn show where the files are (or why they are not) while the agent works.
+      if (savedFiles.length) emit({ type: "attachment_files", files: savedFiles });
       try {
         await executeRun(entry, emit, { resume: body.resume === true, beforeFinish: async () => {
           if (priorCount === 0 && getConversation(conversationId)?.title === "New chat") {

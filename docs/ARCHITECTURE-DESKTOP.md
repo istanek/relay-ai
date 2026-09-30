@@ -160,6 +160,23 @@ calls `beginRun()` with an immutable run workspace. A resumed task uses the last
 run's workspace. A fresh task clears the old plan and contract; every new run
 clears prior verification before storing its user message.
 
+Chat attachments are also workspace files (`lib/attachmentFiles.ts`). The
+upload route keeps each original byte for byte under the agent home's
+`tmp/uploads` and gives its attachments an `upload` id; the chat route, before
+storing the user message, copies each sent original into `attachments/` at the
+root of the run's workspace through `resolveInside` (the file tools'
+confinement), then deletes the pending copy. A removed attachment is never sent,
+so it is never written; unsent originals are swept after a day. Names are
+basenames with Windows-invalid characters and device names replaced, trailing
+dots/spaces removed and a 100-character cap; a different file is never
+overwritten (`-2`, `-3` …) and identical bytes reuse the existing file. The
+attachment row stores `workspace_path` (or `save_error`), and the model reads it
+on the line it already gets: `Image attachment: hero.png (attachment_id: …,
+saved as attachments/hero.png)` or `--- attached: brief.pdf (saved as
+attachments/brief.pdf) ---`. Rows without a path render exactly as before. A
+failed save does not stop the message. Settings > Agent > Save chat attachments
+into the workspace turns this off (`harness.settings.saveAttachments`).
+
 The response is `text/event-stream`. `executeRun()` owns the execution; request
 abort/cancel only prevents further enqueues to that observer. **Closing a panel,
 switching bots or aborting the fetch is not a Stop operation.** Stop uses
@@ -176,6 +193,9 @@ app process through its own controller map.
 - `handoff { messageId, handoff }` decorates that specific response segment.
 - `stage` updates a tool step by its ID and state.
 - `code_preview { preview }` carries the typed preview described in section 3.
+- `attachment_files { files }`, the first frame when attachments were sent, puts
+  each saved path (or the reason it was not saved) on the new turn's chips by the
+  ids the composer sent.
 
 `toTurns()` reconstructs the same presentation from persisted messages/runs.
 `GET /api/conversations/[id]` returns the conversation, non-tool messages with
@@ -262,6 +282,10 @@ still active, polling continues. There is no SSE event-ID replay protocol.
 - Composer image paste in `app/page.tsx`: image file items enter the existing
   upload pipeline. Pure-image paste prevents default; text-containing paste is
   left to the browser, preserving ordinary text behavior and the current draft.
+  Pasted uploads are marked `source=clipboard`; Chromium names clipboard
+  pictures `image.png`, so those get a readable name such as
+  `screenshot-2026-09-29-2315.png`. A sent chip shows its saved workspace path
+  (full location in the tooltip) or a short "not saved to workspace" note.
 - `app/BotSettings.tsx` (the actual current filename, not `BotEditor.tsx`) and
   `app/bots.css`: scrollable settings body with Save/Cancel outside that scroll
   body; the supplied bot-scoped memory/history content expands inside it.

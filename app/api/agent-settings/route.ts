@@ -47,8 +47,11 @@ export async function POST(request: Request) {
     const newKey = body.typeSafeApiKey === undefined ? "" : validateApiKey(body.typeSafeApiKey);
     if (newKey && body.removeTypeSafeKey === true) throw new Error("Choose either replacing or removing the TypeSafe key.");
     if (typeSafeEnabled && (body.removeTypeSafeKey === true || (!newKey && !typeSafeKeyConfigured()))) throw new Error("Enter the TypeSafe API key before enabling Jev, or turn its review off.");
+    if (body.saveAttachments !== undefined && typeof body.saveAttachments !== "boolean") throw new Error("Choose whether to save chat attachments into the workspace.");
+    // An older client that does not send the switch keeps the saved choice.
+    const saveAttachments = body.saveAttachments ?? harnessSettings().saveAttachments;
     const settings: HarnessSettings = { maxRounds: body.maxRounds, maxRunSeconds: body.maxRunSeconds, contextTokens: body.contextTokens,
-      maxOutputTokens: body.maxOutputTokens, reducerEndpoint, reducerModel, typeSafeEnabled, typeSafeModel, approvalMode };
+      maxOutputTokens: body.maxOutputTokens, reducerEndpoint, reducerModel, typeSafeEnabled, typeSafeModel, approvalMode, saveAttachments };
     if (newKey || body.removeTypeSafeKey === true) values.TYPESAFE_API_KEY = newKey;
     const legacy = values.LLAMA_MAX_CTX === "" ? legacyWindow() : null;
     if (Object.keys(values).length) saveConfigValues(values);

@@ -43,6 +43,8 @@ export async function GET(_request: Request, context: Context) {
       text: row.text,
       data: row.data,
       note: "",
+      ...(row.workspace_path ? { path: row.workspace_path } : {}),
+      ...(row.save_error ? { saveError: row.save_error } : {}),
     });
     byMessage.set(row.message_id, list);
   }

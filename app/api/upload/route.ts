@@ -1,4 +1,7 @@
 import { extract } from "@/lib/extract";
+import { saveFailure, stashUpload, uploadName } from "@/lib/attachmentFiles";
+import { harnessSettings } from "@/lib/harnessSettings";
+import { log } from "@/lib/log";
 import type { Attachment } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -7,7 +10,9 @@ export const dynamic = "force-dynamic";
 /**
  * Files land here before the message is sent, so the reading happens once and
  * the result is what gets stored and re-sent. A scan read at upload time means
- * reopening the conversation later does not re-run a vision model.
+ * reopening the conversation later does not re-run a vision model. The original
+ * bytes wait on the server until the message is sent, which saves them into the
+ * workspace (lib/attachmentFiles.ts), unless that setting is off.
  */
 export async function POST(request: Request) {
   let form: FormData;
@@ -22,13 +27,27 @@ export async function POST(request: Request) {
     return Response.json({ error: "No files in the request." }, { status: 400 });
   }
 
+  // The composer marks pasted pictures: those arrive as "image.png" and get a readable name instead.
+  const clipboard = form.get("source") === "clipboard";
+  const keepOriginals = harnessSettings().saveAttachments;
   const attachments: Attachment[] = [];
   const failures: string[] = [];
 
   for (const file of files) {
     try {
       const bytes = Buffer.from(await file.arrayBuffer());
-      attachments.push(...(await extract(file.name, file.type, bytes)));
+      const name = uploadName(file.name, file.type, clipboard);
+      const read = await extract(name, file.type, bytes);
+      let upload: string | undefined;
+      if (keepOriginals) {
+        try { upload = await stashUpload(name, file.type, bytes); }
+        catch (error) {
+          // The attachment still works; only its copy in the workspace is lost.
+          log("warn", "attachments.stash_failed", { code: (error as NodeJS.ErrnoException).code ?? "" });
+          failures.push(`${name} can be sent, but not saved in the workspace: ${saveFailure(error)}`);
+        }
+      }
+      attachments.push(...read.map(item => upload ? { ...item, upload } : item));
     } catch (error) {
       // One unreadable file should not lose the others.
       failures.push(error instanceof Error ? error.message : String(error));

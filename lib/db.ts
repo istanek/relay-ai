@@ -82,6 +82,10 @@ export type AttachmentRow = {
   text: string;
   /** data: URL, for images. */
   data: string;
+  /** Where the original was saved in the run's workspace (lib/attachmentFiles.ts), e.g. attachments/hero.png; '' when not saved. */
+  workspace_path: string;
+  /** Why saving the original into the workspace failed; the attachment was still sent. */
+  save_error: string;
 };
 
 /**
@@ -263,6 +267,10 @@ export function db(): DatabaseSync {
   // and the step's memory, omitted rows and numbers stay until the next step.
   addColumn(handle, "observations", "packed_at", "INTEGER");
   addColumn(handle, "agent_state", "compaction", "TEXT NOT NULL DEFAULT ''");
+  // Chat attachments saved as workspace files: the path the model is told, or why saving failed. Older rows keep ''
+  // and render exactly as before, so an existing conversation's prompt does not change.
+  addColumn(handle, "attachments", "workspace_path", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "attachments", "save_error", "TEXT NOT NULL DEFAULT ''");
 
   // Preserve existing notes and run IDs while adding independent bot ownership.
   // Unattributed legacy notes belong to Spark; they must not leak to other bots.
@@ -601,11 +609,11 @@ export function listObservations(conversationId: string): ObservationRow[] {
 
 export function addAttachment(
   messageId: string,
-  attachment: Omit<AttachmentRow, "id" | "message_id">,
+  attachment: Omit<AttachmentRow, "id" | "message_id" | "workspace_path" | "save_error"> & Partial<Pick<AttachmentRow, "workspace_path" | "save_error">>,
 ) {
   db()
     .prepare(
-      "INSERT INTO attachments (id, message_id, name, mime, kind, text, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO attachments (id, message_id, name, mime, kind, text, data, workspace_path, save_error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .run(
       newId(),
@@ -615,6 +623,8 @@ export function addAttachment(
       attachment.kind,
       attachment.text,
       attachment.data,
+      attachment.workspace_path ?? "",
+      attachment.save_error ?? "",
     );
 }
 

@@ -100,6 +100,16 @@ function applyStreamEvent(state: ChatViewState, action: Extract<ChatViewAction, 
       if (state.turns.some(turn => turn.id === id)) return state;
       return { ...state, turns: [...state.turns.map(turn => turn.id === previous ? { ...turn, done: true } : turn), newTurn(id, event.content, [])], turnRedirects: { ...state.turnRedirects, [turnId]: id } };
     }
+    // Where the sent attachments were saved in the workspace; the chips of the turn are matched by the ids the composer sent.
+    case "attachment_files": {
+      if (!Array.isArray(event.files)) return state;
+      const saved = new Map(event.files.map(file => [file.id, file])), target = targetTurn(state, turnId);
+      if (!state.turns.some(turn => turn.id === target && turn.attachments.some(item => saved.has(item.id)))) return state;
+      return mapTurn(state, turnId, turn => ({ ...turn, attachments: turn.attachments.map(item => {
+        const file = saved.get(item.id);
+        return file ? { ...item, ...(file.path ? { path: file.path } : {}), ...(file.error ? { saveError: file.error } : {}) } : item;
+      }) }));
+    }
     case "stats": return mapTurn(state, turnId, turn => ({ ...turn, stats: event.stats }));
     case "run": if (!event.run) return state; return { ...mapTurn(state, turnId, turn => ({ ...turn, run: event.run, done: event.run.status !== "running" })), runId: event.run.id };
     case "plan": return { ...state, plan: event.steps };

@@ -20,6 +20,12 @@ export type Attachment = {
   data: string;
   /** Short line for the UI: "4 pages", "scanned, read as 2 images". */
   note: string;
+  /** The original the server keeps until the message is sent (lib/attachmentFiles.ts); the pages of a scan share one. */
+  upload?: string;
+  /** Where the original was saved in the workspace, e.g. attachments/hero.png. */
+  path?: string;
+  /** Why saving the original into the workspace failed; the attachment was still sent. */
+  saveError?: string;
 };
 
 export type ChatMessage = {
@@ -110,7 +116,9 @@ export type RunSpeed = {
 
 export type RunStatus = "running" | "completed" | "stopped" | "failed" | "interrupted" | "budget_exhausted" | "needs_review";
 export type PlanStep = { step: string; status: "pending" | "in_progress" | "completed" };
-export type HarnessSettings = { maxRounds: number; maxRunSeconds: number; contextTokens: number; maxOutputTokens: number; reducerEndpoint: string; reducerModel: string; typeSafeEnabled: boolean; typeSafeModel: string; approvalMode: "auto" | "ask" };
+export type HarnessSettings = { maxRounds: number; maxRunSeconds: number; contextTokens: number; maxOutputTokens: number; reducerEndpoint: string; reducerModel: string; typeSafeEnabled: boolean; typeSafeModel: string; approvalMode: "auto" | "ask";
+  /** Copy chat attachments into the workspace's attachments/ folder when a message is sent (lib/attachmentFiles.ts). */
+  saveAttachments: boolean };
 /** Why Auto mode paused for a command anyway; see lib/commandSafety.ts. */
 export type CommandRisk = { kind: "process-termination" | "deletion-outside-workspace" | "system-power" | "disk-or-registry" | "history-destroying-git"; match: string; reason: string };
 /** What the user confirms before a bot's schedule_task creates the task: the owner, the timing and the complete prompt. */
@@ -258,6 +266,8 @@ export type StreamEvent =
   | { type: "error"; message: string }
   // A message the user typed while the agent worked, delivered at the start of a round (lib/steering.ts).
   | { type: "user_message"; messageId: string; queueId: string; content: string }
+  // Where the sent attachments' originals were saved in the workspace, by the ids the composer sent them with.
+  | { type: "attachment_files"; files: { id: string; path?: string; error?: string }[] }
   | { type: "done" };
 
 export type Emit = (event: StreamEvent) => void;

@@ -101,15 +101,25 @@ type Workspace = { root: string; files: number; canBrowse: boolean };
 /** Just the last part of a path, for a button that has no room for the rest. */
 const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
-function AttachmentChips({ items, onRemove }: { items: Attachment[]; onRemove?: (id: string) => void }) {
+/** The saved file's full location for the tooltip, in the separators the workspace path already uses. */
+function savedLocation(path: string, root?: string) {
+  if (!root) return path;
+  const separator = root.includes("\\") ? "\\" : "/";
+  return `${root.replace(/[\\/]+$/, "")}${separator}${path.split("/").join(separator)}`;
+}
+
+function AttachmentChips({ items, onRemove, root }: { items: Attachment[]; onRemove?: (id: string) => void; root?: string }) {
   if (!items.length) return null;
   return (
     <ul className="sp-chips">
       {items.map((item) => (
-        <li key={item.id} className="sp-chip">
+        <li key={item.id} className="sp-chip" title={item.path ? `Saved in the workspace: ${savedLocation(item.path, root)}`
+          : item.saveError ? `Not saved in the workspace. ${item.saveError} The attachment was still sent.` : undefined}>
           <Glyph name={item.kind === "image" ? "photo" : "docs"} />
           <span>{item.name}</span>
           {item.note && <em>{item.note}</em>}
+          {item.path && <small className="sp-chip-path">{item.path}</small>}
+          {!item.path && item.saveError && <small className="sp-chip-path" data-tone="warning">not saved to workspace</small>}
           {onRemove && (
             <button type="button" onClick={() => onRemove(item.id)} aria-label={`Remove ${item.name}`}>
               &times;
@@ -138,7 +148,7 @@ const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, on
     [turn.responses, turn.id, turn.reply, turn.thinking, bot]);
   return <article className="sp-turn">
     {turn.question && <div className="sp-prompt"><p className="sp-said">{turn.question}</p><div className="sp-message-actions"><CopyCodeButton content={turn.question} label="Copy prompt" /></div></div>}
-    <AttachmentChips items={turn.attachments} />
+    <AttachmentChips items={turn.attachments} root={turn.run?.workspace} />
     <TurnResponses parts={parts} done={turn.done || historical} onOpenBot={onOpenBot} />
 
     {!historical && <RunReceiptView onReviewFile={onReviewFile} onOpenConversation={onOpenConversation} run={turn.run} stats={turn.stats} error={turn.error} steps={turn.stages.length} stages={turn.stages}
@@ -641,7 +651,7 @@ export default function Home() {
     [loadConversations, renameDraft, renameSaving],
   );
 
-  const attachFiles = useCallback(async (files: FileList | File[] | null) => {
+  const attachFiles = useCallback(async (files: FileList | File[] | null, source?: "clipboard") => {
     if (!files?.length || delegation || conversationLoading || routingChecking) return;
     uploadsInFlight.current++;
     setUploading(true);
@@ -649,6 +659,8 @@ export default function Home() {
 
     const form = new FormData();
     for (const file of Array.from(files)) form.append("files", file);
+    // A pasted picture has no real name ("image.png"); the server gives it a readable one.
+    if (source) form.append("source", source);
 
     try {
       const response = await fetch("/api/upload", { method: "POST", body: form });
@@ -1216,7 +1228,7 @@ export default function Home() {
                     if (!images.length) return;
                     // Keep native insertion for plain text copied with an image.
                     if (!event.clipboardData.getData("text/plain")) event.preventDefault();
-                    void attachFiles(images);
+                    void attachFiles(images, "clipboard");
                   }}
                   onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void (running ? queueDraft(event.ctrlKey || event.metaKey) : send()); } }} />
                 <div className="sp-composer-actions">

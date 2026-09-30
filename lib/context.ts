@@ -145,12 +145,14 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
     if (earlier.length && row.role !== "user") units.push(blockUnit(earlier, "earlier", `block:${row.run_id}`));
     if (row.role === "user") {
       const files = attachments.filter(item => item.message_id === row.id);
-      const text = [row.content, ...files.filter(file => file.kind === "document").map(file => `\n--- attached: ${file.name} ---\n${file.text}`)].join("\n");
+      // A saved original is named where the model already reads about the attachment; a row without one (older
+      // messages, the setting off, a failed save) renders exactly as before, so an existing prefix does not change.
+      const text = [row.content, ...files.filter(file => file.kind === "document").map(file => `\n--- attached: ${file.name}${file.workspace_path ? ` (saved as ${file.workspace_path})` : ""} ---\n${file.text}`)].join("\n");
       const images = files.filter(file => file.kind === "image" && file.data);
       // A note on a user row (an earlier steering message that the round's note follows) comes after it, in its unit.
       units.push(unitOf({ ids: [row.id], key: row.id, user: true, packed: 0, ...(earlier.length ? { block: "earlier" as const } : {}), messages: [...earlier.map(envelope), { role: "user", content: images.length ? [
         { type: "text", text }, ...images.flatMap(file => [
-          { type: "text" as const, text: `Image attachment: ${file.name} (attachment_id: ${file.id})` },
+          { type: "text" as const, text: `Image attachment: ${file.name} (attachment_id: ${file.id}${file.workspace_path ? `, saved as ${file.workspace_path}` : ""})` },
           { type: "image_url" as const, image_url: { url: file.data } },
         ]),
       ] : text }, ...(row.runtime_note ? [note(row.runtime_note)] : [])] }));
