@@ -219,6 +219,10 @@ export type EndpointModels = {
   baseUrl: string;
   models: string[];
   error: string | null;
+  /** The connection's Reasoning choice; absent means Auto (a network-discovered Ollama server has no setting). */
+  reasoning?: ReasoningChoice;
+  /** The connection to the llama-server this app starts. */
+  localServer?: boolean;
 };
 
 /** Everything the UI can receive over the SSE channel. */

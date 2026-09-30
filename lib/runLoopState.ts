@@ -2,6 +2,7 @@ import type { Emit, RunStats, RunStatus } from "./types";
 import type { BotHandoff, BotProfile } from "./botTypes";
 import type { Endpoint, LlmConfig } from "./provider";
 import type { RunProgress } from "./runProgress";
+import type { ModelReasoning } from "./uiPreferenceTypes";
 import { speedStats, type SpeedLedger } from "./runTelemetry";
 
 /**
@@ -11,8 +12,10 @@ import { speedStats, type SpeedLedger } from "./runTelemetry";
  * the same object every closure reads. Types only, plus two pure helpers.
  */
 
-/** Immutable per-run values, built once in runChatWithAccounts. */
-export type RunContext = { conversationId: string; runId?: string; root: string; signal?: AbortSignal; remainingMs?: () => number; emit: Emit; settings: LlmConfig; roster: BotProfile[]; maxRounds: number; summaryReserveMs: number; summaryTimeReached: () => boolean; progress: RunProgress };
+/** Immutable per-run values, built once in runChatWithAccounts. modelReasoning: the model menu's per-model Reasoning
+ * choices as the run started, used for a handoff recipient's model and by delegated workers (lib/modelReasoning.ts). */
+export type RunContext = { conversationId: string; runId?: string; root: string; signal?: AbortSignal; remainingMs?: () => number; emit: Emit; settings: LlmConfig; roster: BotProfile[]; maxRounds: number; summaryReserveMs: number; summaryTimeReached: () => boolean; progress: RunProgress;
+  modelReasoning?: readonly ModelReasoning[] };
 /** Counters the receipt is built from, updated after every provider request and tool call. */
 export type RunLedger = { promptTokens: number; completionTokens: number; generatedChars: number; rounds: number; toolCount: number; contextTokens: number; contextWindow: number; servedModel: string; modelsUsed: Set<string>; speed?: SpeedLedger };
 /** Who answers right now. An approved handoff reassigns every field. */

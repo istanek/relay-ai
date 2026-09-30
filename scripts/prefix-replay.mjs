@@ -21,10 +21,13 @@
 // equal "current" at large windows; a gap means a new volatile value in the
 // head. The follow-up line shows how much of the previous run's last request
 // the next run's first request reuses. Add --ctx=16384 for a small window.
+// --switch-reasoning saves Off for the model in the model menu between the runs (lib/modelReasoning.ts) and reports
+// each run's enable_thinking and whether the follow-up's head is byte-identical; the rendering here does not model
+// what a chat template itself does with enable_thinking (its generation prompt).
 //
 //   node --experimental-strip-types --no-warnings --import ./tests/register.mjs scripts/prefix-replay.mjs
 //     [--endpoint=llama,cloud] [--ctx=32768,262144] [--clock=fixed,tick61]
-//     [--no-cutoff] [--no-steer] [--no-followup] [--quiet] [--snippets] [--json=<file under tests/.tmp/speed-design>]
+//     [--no-cutoff] [--no-steer] [--no-followup] [--switch-reasoning] [--quiet] [--snippets] [--json=<file under tests/.tmp/speed-design>]
 //
 // Nothing here touches a real profile: SPARK_CHAT_DB is :memory:, logging is
 // off, the workspace and agent home are fresh folders under
@@ -55,6 +58,7 @@ const ENDPOINTS = list(option("endpoint", "llama,cloud"));
 const CONTEXTS = list(option("ctx", "32768,262144")).map(Number);
 const CLOCKS = list(option("clock", "fixed,tick61"));
 const WITH_CUTOFF = !option("no-cutoff", false), WITH_STEER = !option("no-steer", false), WITH_FOLLOWUP = !option("no-followup", false);
+const SWITCH_REASONING = Boolean(option("switch-reasoning", false));
 const QUIET = Boolean(option("quiet", false)), SNIPPETS = Boolean(option("snippets", false));
 const JSON_OUT = option("json", "");
 
@@ -74,6 +78,7 @@ const { activeRun } = await import("../lib/runs.ts");
 const { queueMessage } = await import("../lib/steering.ts");
 const { systemMessagesFirst } = await import("../lib/messageOrder.ts");
 const { sseData } = await import("../lib/sse.ts");
+const { saveUiPreferences } = await import("../lib/uiPreferences.ts");
 const { POST: chat } = await import("../app/api/chat/route.ts");
 
 // ---------------------------------------------------------------- divergence analysis
@@ -249,6 +254,8 @@ async function scenario(endpoint, ctx, clockMode) {
     };
     await send(FIRST_REQUEST);
     const runs = [listRuns(conversation.id).at(-1)];
+    // The model menu's Reasoning for this model, changed between the runs: the follow-up resolves it when it starts.
+    if (WITH_FOLLOWUP && SWITCH_REASONING) saveUiPreferences({ modelReasoning: [{ endpoint: "test", model: "test-model", reasoning: "off" }] });
     if (WITH_FOLLOWUP) { provider.nextRun(); await send(FOLLOWUP_REQUEST); runs.push(listRuns(conversation.id).at(-1)); }
     const logFile = join(temp, "logs", "spark-chat.log");
     const compactions = (existsSync(logFile) ? readFileSync(logFile, "utf8").split("\n") : []).filter(Boolean).map(line => JSON.parse(line))
@@ -325,7 +332,10 @@ for (const endpoint of ENDPOINTS) for (const ctx of CONTEXTS) for (const clockMo
   const designed = analyse(captured, order, body => simulate(body, endpoint === "llama", memo, ctx >= 131072));
   const catalog = Buffer.byteLength(JSON.stringify(captured[0]?.body.tools ?? []));
   const head = Buffer.byteLength(text(captured[0]?.body.messages[0]?.content));
-  results.push({ name, endpoint, ctx, clockMode, runs, compactions, auxiliary, readFile: readFileKept(captured), catalogBytes: catalog, firstSystemBytes: head, rows, hoisted, designed,
+  const firstOf = run => captured.find(entry => entry.run === run && entry.body.tools?.length);
+  const reasoning = { run1: firstOf(1)?.body.chat_template_kwargs?.enable_thinking ?? null, run2: firstOf(2)?.body.chat_template_kwargs?.enable_thinking ?? null,
+    sameHead: Boolean(firstOf(1) && firstOf(2)) && text(firstOf(1).body.messages[0].content) === text(firstOf(2).body.messages[0].content) };
+  results.push({ name, endpoint, ctx, clockMode, runs, compactions, auxiliary, readFile: readFileKept(captured), catalogBytes: catalog, firstSystemBytes: head, reasoning, rows, hoisted, designed,
     frozen, totals: totals(rows), hoistedTotals: hoisted && totals(hoisted), inPlaceTotals: inPlace && totals(inPlace), designedTotals: totals(designed),
     frozenTotals: totals(frozen), frozenInPlaceTotals: frozenInPlace && totals(frozenInPlace),
     designedInPlaceTotals: designedInPlace && totals(designedInPlace) });
@@ -359,6 +369,10 @@ if (WITH_FOLLOWUP) {
     if (!row || !before) continue;
     console.log(`  ${result.name.padEnd(40)} ${kb(row.prefix)} of ${kb(before.bytes)} KB previous = ${pct(row.prefix, before.bytes)} of it; ${pct(row.prefix, row.bytes)} of the new request`);
   }
+}
+if (WITH_FOLLOWUP && SWITCH_REASONING) {
+  console.log("\n=== Reasoning switched to Off between the runs: enable_thinking in each run's first request, and the follow-up's head against the first run's");
+  for (const result of results) console.log(`  ${result.name.padEnd(40)} run 1 ${String(result.reasoning.run1).padEnd(5)}  run 2 ${String(result.reasoning.run2).padEnd(5)}  head ${result.reasoning.sameHead ? "byte-identical" : "CHANGED"}`);
 }
 // Step 5 (compaction with hysteresis): history is rewritten only by a compaction step, so a warm request that re-processes
 // more than half of the prompt must be one; at a large window the 20 KB read_file stays in full for the whole run.

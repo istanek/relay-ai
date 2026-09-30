@@ -28,6 +28,7 @@ const { forgetAgentMemory, listAgentMemories, putAgentMemory } = await import(".
 const { getBot, saveBot } = await import("../lib/bots.ts");
 const { delegateTasks } = await import("../lib/delegation.ts");
 const { WORKER_INSTRUCTION } = await import("../lib/workerPolicy.ts");
+const { saveUiPreferences } = await import("../lib/uiPreferences.ts");
 const { POST: chat } = await import("../app/api/chat/route.ts");
 
 const original = { ...process.env }, cleanups = [];
@@ -133,6 +134,16 @@ function assertScriptedRuns({ captured, statuses }, llama) {
 
 test("llama.cpp: every request of both runs repeats the previous request and only appends", async () => {
   assertScriptedRuns(await scriptedConversation({ llama: true }), true);
+});
+
+test("switching the model's Reasoning between runs keeps the head and every request append-only; only the template switch changes", async () => {
+  // The model menu saves Off for this model after the first run; the follow-up resolves it when it starts.
+  const result = await scriptedConversation({ llama: true, between: () => { saveUiPreferences({ modelReasoning: [{ endpoint: "test", model: "test-model", reasoning: "off" }] }); } });
+  assertScriptedRuns(result, true);
+  const requests = result.captured.filter(entry => entry.body.tools?.length);
+  const enabled = run => requests.filter(entry => entry.run === run).map(entry => entry.body.chat_template_kwargs?.enable_thinking);
+  assert.equal(enabled(1)[0], true, "the first run thinks (the connection's Auto)");
+  assert.ok(enabled(2).length >= 2 && enabled(2).every(value => value === false), "the follow-up runs with thinking off");
 });
 
 test("cloud: every request of both runs repeats the previous history; only the trailing system messages may change", async () => {

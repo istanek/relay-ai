@@ -29,9 +29,12 @@ import { googleAccountsForBot, assertGoogleToolAccess, recordGoogleSource, asser
 export { STAGE_ICONS, STAGE_LABELS } from "./toolMetadata";
 
 import type { Schema, ToolDefinition } from "./toolTypes";
+import type { ModelReasoning } from "./uiPreferenceTypes";
 export type { Schema, ToolDefinition } from "./toolTypes";
 export type ToolOutcome = { result: unknown; detail: string; images?: Attachment[] };
-export type ToolContext = { conversationId: string; workspace?: string; signal?: AbortSignal; emit?: Emit; runId?: string; bot?: BotProfile; endpoint?: string; model?: string; handoff?: (id: string, reason: string) => Promise<BotHandoff> };
+/** modelReasoning: the per-model Reasoning choices as the calling run started; its delegated workers use them too. */
+export type ToolContext = { conversationId: string; workspace?: string; signal?: AbortSignal; emit?: Emit; runId?: string; bot?: BotProfile; endpoint?: string; model?: string; handoff?: (id: string, reason: string) => Promise<BotHandoff>;
+  modelReasoning?: readonly ModelReasoning[] };
 export type ToolRunner = (name: string, args: Record<string, unknown>, context: ToolContext) => Promise<ToolOutcome>;
 
 const str = (description: string, optionalEmpty = false): Schema => ({ type: "string", description, minLength: optionalEmpty ? 0 : 1 });

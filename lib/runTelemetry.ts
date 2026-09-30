@@ -53,7 +53,8 @@ export function logCapacity(speed: SpeedLedger | undefined, runId: string | unde
     speed.contextSource = ctxSource; speed.outputCeiling = facts.outputCeiling;
     log("info", "run.capacity", compact({ runId, endpoint: cfg.endpoint.id, model: cfg.model, setting, cap: connection < setting ? connection : null, ctx, ctxSource,
       outputSetting: facts.outputSetting, outputCeiling: facts.outputCeiling, outputReserve: facts.outputReserve, modelMaxOutput: facts.modelMaxOutput, thinking: cfg.enableThinking,
-      effort: cfg.ollamaContext && !cfg.supportsThinking ? "default" : reasoningLabel(reasoningFor(cfg).wire), numCtx: cfg.ollamaContext, discoveryMs: whole(facts.discoveryMs), build: builds.get(cfg.endpoint.baseUrl), worker: isWorker() || null }));
+      effort: cfg.ollamaContext && !cfg.supportsThinking ? "default" : reasoningLabel(reasoningFor(cfg).wire), reasoningSource: cfg.reasoningSource,
+      numCtx: cfg.ollamaContext, discoveryMs: whole(facts.discoveryMs), build: builds.get(cfg.endpoint.baseUrl), worker: isWorker() || null }));
   } catch { /* Telemetry never affects the run. */ }
 }
 

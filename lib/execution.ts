@@ -9,6 +9,7 @@ import { isWorker } from "./workerPolicy";
 import type { ScheduledRunInfo } from "./taskTypes";
 import { getBot } from "./bots";
 import type { Emit, RunStats } from "./types";
+import type { ModelReasoning } from "./uiPreferenceTypes";
 import { bindRunToTask, isTaskBudgetError } from "./taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
 import { describeError, log } from "./log";
@@ -16,7 +17,7 @@ import { runFinishedFields } from "./runTelemetry";
 
 /** Shared lifecycle for interactive chats, scheduled tasks and delegated work. */
 export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit = () => {}, options: {
-  resume?: boolean; maxRounds?: number; beforeFinish?: () => Promise<void>; scheduled?: ScheduledRunInfo;
+  resume?: boolean; maxRounds?: number; beforeFinish?: () => Promise<void>; scheduled?: ScheduledRunInfo; modelReasoning?: readonly ModelReasoning[];
 } = {}) {
   return withTaskUsageContext(entry.run.id, async () => {
   const { run, controller, dispose } = entry;
@@ -29,7 +30,8 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
       if (event.type === "stats") stats = event.stats;
       emit(event);
     }, { endpoint: run.endpoint, model: run.model, workspace: run.workspace, runId: run.id,
-      signal: controller.signal, remainingMs: entry.remainingMs, resume: options.resume, maxRounds: options.maxRounds, bot: run.bot_snapshot ? JSON.parse(run.bot_snapshot) : undefined, scheduled: options.scheduled });
+      signal: controller.signal, remainingMs: entry.remainingMs, resume: options.resume, maxRounds: options.maxRounds, bot: run.bot_snapshot ? JSON.parse(run.bot_snapshot) : undefined, scheduled: options.scheduled,
+      modelReasoning: options.modelReasoning });
     controller.signal.throwIfAborted();
     if (["completed", "needs_review"].includes(outcome.status)) await options.beforeFinish?.();
     controller.signal.throwIfAborted();

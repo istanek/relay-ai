@@ -16,7 +16,7 @@ import { assertImageInputSupported, hasImageInput, ImageInputUnsupportedError, i
 import { llamaToolSchema } from "./llamaToolSchema";
 import { InterruptedModelStreamError } from "./interruptedStream";
 import { markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readBuild, readLlamaTimings, readOpenAiUsage, type TurnTelemetry } from "./turnTelemetry";
-import { isReasoningChoice, reasoningFields, reasoningFor, reasoningLabel, withoutEffort, type ReasoningChoice, type ReasoningFloor, type ThinkingLevels } from "./reasoning";
+import { isReasoningChoice, reasoningFields, reasoningFor, reasoningLabel, withoutEffort, type ModelReasoningChoice, type ReasoningChoice, type ReasoningFloor, type ReasoningSource, type ThinkingLevels } from "./reasoning";
 
 export type EndpointType = "ollama" | "openai" | "anthropic";
 export type Endpoint = { id: string; label: string; baseUrl: string; type: EndpointType; apiKey: string; model?: string; reasoning?: ReasoningChoice };
@@ -36,6 +36,10 @@ export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: bo
   restoreHistory?: boolean;
   /** A cap below the connection's Reasoning choice: output recovery and closing answers ("low"), auxiliary text ("off"). */
   reasoningEffort?: ReasoningFloor;
+  /** The run's Reasoning choice, resolved when it starts and again for a handoff recipient (lib/modelReasoning.ts);
+   * undefined with a source means the connection's Auto. Without a source the connection's choice applies. */
+  reasoningChoice?: ModelReasoningChoice;
+  reasoningSource?: ReasoningSource;
   /** The levels the model lists (Ollama /api/show), when it reports them. */
   thinking?: ThinkingLevels };
 export const envKey = (id: string, suffix: string) => `LLM_${id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${suffix}`;
@@ -123,7 +127,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
       ...reasoningFields(reasoning, known),
     };
     let response: Response;
-    log("debug", "provider.request", { endpoint: cfg.endpoint.id, model: cfg.model, stream, attempt, tools: toolDefinitions?.length ?? 0, projected, messages: messages.length, reasoning: reasoningLabel(reasoning), maxTokens: cfg.maxTokens });
+    log("debug", "provider.request", { endpoint: cfg.endpoint.id, model: cfg.model, stream, attempt, tools: toolDefinitions?.length ?? 0, projected, messages: messages.length, reasoning: reasoningLabel(reasoning), reasoningSource: cfg.reasoningSource, maxTokens: cfg.maxTokens });
     try {
       if (telemetry) markDispatch(telemetry);
       response = await taskModelFetch({ purpose: stream ? "chat" : "auxiliary", endpoint: cfg.endpoint.id, model: cfg.model }, `${cfg.endpoint.baseUrl}/chat/completions`, {

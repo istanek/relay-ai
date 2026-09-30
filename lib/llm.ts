@@ -34,6 +34,8 @@ import { dispatchToolCall, isRepeatedActionLoop } from "./runLoopDispatch";
 import { evaluateFinalAnswer, runResumeVerification } from "./runLoopCompletion";
 import { addTime, logCapacity, newSpeedLedger, recordRound, type RoundKind, type RoundOutcome } from "./runTelemetry";
 import { newTurnTelemetry } from "./turnTelemetry";
+import { modelReasoningSnapshot, runReasoning } from "./modelReasoning";
+import type { ModelReasoning } from "./uiPreferenceTypes";
 export { parseArguments } from "./runLoopDispatch";
 export { readConfig, resolveEndpoint, backendQuirks } from "./provider";
 export type { Endpoint, EndpointType, LlmConfig } from "./provider";
@@ -52,7 +54,9 @@ export type RunOutcome = { status: RunStatus; reason: string; stats: RunStats };
 /** The short form of a withdrawn answer's reason, for a repair round with no room for the full one. */
 const BRIEF_REPAIR = "Your previous answer was withdrawn before the user saw it because the independent reviewer flagged unsupported claims. Correct them, or say plainly what is not verified.";
 
-type ChatOptions = { endpoint?: string; model?: string; signal?: AbortSignal; workspace?: string; runId?: string; resume?: boolean; maxRounds?: number; bot?: BotProfile; remainingMs?: () => number; scheduled?: ScheduledRunInfo };
+/** modelReasoning: a delegated worker's parent run's per-model Reasoning choices; other runs read them when they start. */
+type ChatOptions = { endpoint?: string; model?: string; signal?: AbortSignal; workspace?: string; runId?: string; resume?: boolean; maxRounds?: number; bot?: BotProfile; remainingMs?: () => number; scheduled?: ScheduledRunInfo;
+  modelReasoning?: readonly ModelReasoning[] };
 export async function runChat(conversationId: string, emit: Emit, options: ChatOptions = {}): Promise<RunOutcome> {
   const work = () => withResearchBudget(() => withGoogleRun(conversationId, options.bot?.id ?? getBot().id, () => runChatWithAccounts(conversationId, emit, options)));
   return options.runId ? withTaskUsageContext(options.runId, work, true) : work();
@@ -81,7 +85,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const runStart = new Date();
   const startState = getAgentState(conversationId);
   const rowsAtStart = listMessages(conversationId);
-  const cfg: TurnConfig = { endpoint: initialEndpoint, model: initialModel, enableThinking: settings.enableThinking, temperature: settings.temperature, maxTokens: settings.maxTokens };
+  // Reasoning is chosen once per run: the model's own choice, else its connection's (lib/modelReasoning.ts).
+  const modelReasoning = options.modelReasoning ?? modelReasoningSnapshot();
+  const cfg: TurnConfig = { endpoint: initialEndpoint, model: initialModel, enableThinking: settings.enableThinking, temperature: settings.temperature, maxTokens: settings.maxTokens,
+    ...runReasoning(initialEndpoint, initialModel, modelReasoning) };
   const researchLimits = researchBudgetInstruction();
   const progress = new RunProgress();
   // The head states the run's output ceiling; a smaller limit for one request is a note. A head that stated the request's
@@ -238,7 +245,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   logCapacity(ledger.speed, options.runId, cfg, { discoveryMs, outputSetting: settings.maxTokens, outputCeiling: budget.outputCeiling, outputReserve: outputReserveFor(cfg, speaker.bot), modelMaxOutput: capacity.maxOutputTokens });
   const repeat: RepeatGuard = { previousActions: "", repeated: 0 };
   const verdict: LoopVerdict = { finalReason: "", closingStatus: "budget_exhausted", status: "completed", stagnating: false };
-  const ctx: RunContext = { conversationId, runId: options.runId, root, signal: options.signal, remainingMs: options.remainingMs, emit, settings, roster, maxRounds, summaryReserveMs, summaryTimeReached, progress };
+  const ctx: RunContext = { conversationId, runId: options.runId, root, signal: options.signal, remainingMs: options.remainingMs, emit, settings, roster, maxRounds, summaryReserveMs, summaryTimeReached, progress, modelReasoning };
   const handoffDeps: HandoffDeps = { ctx, cfg, speaker, guard, budget, ledger, identity };
   const stats = () => runStats(ledger, started, speaker.endpoint.label);
   emit({ type: "plan", steps: startState.plan });

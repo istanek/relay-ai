@@ -5,6 +5,16 @@ import { hostedProtocol, isOllamaEndpoint } from "./providerProtocol";
 export const REASONING_CHOICES = ["auto", "off", "low", "medium", "high", "max"] as const;
 export type ReasoningChoice = typeof REASONING_CHOICES[number];
 export const isReasoningChoice = (value: unknown): value is ReasoningChoice => REASONING_CHOICES.includes(value as ReasoningChoice);
+/**
+ * A model's own choice from the model menu (ui.preferences), which wins over its connection's. "on" is thinking at the
+ * model's own depth whatever the connection or LLM_ENABLE_THINKING says: llama.cpp chat templates switch thinking with
+ * enable_thinking, and a level means something else per template (Qwen3.8: low, medium, xhigh) or nothing, so the
+ * local connection offers On and Off instead of levels.
+ */
+export type ModelReasoningChoice = ReasoningChoice | "on";
+export const isModelReasoningChoice = (value: unknown): value is ModelReasoningChoice => value === "on" || isReasoningChoice(value);
+/** Whose choice a run uses: the model's own, or its connection's (which may be Auto). */
+export type ReasoningSource = "model" | "connection";
 /** A cap for one run or request: "low" for output recovery and closing answers, "off" for titles, summaries and lessons. */
 export type ReasoningFloor = "low" | "off";
 /** Ollama's /api/show `thinking`: the levels a model accepts (false: it can stop thinking) and its default. */
@@ -47,7 +57,7 @@ function listedLevel(level: Level, values: (string | boolean)[]): string | boole
   return options.reduce((a, b) => Math.abs(b.rank - target) < Math.abs(a.rank - target) || (Math.abs(b.rank - target) === Math.abs(a.rank - target) && b.rank < a.rank) ? b : a).value;
 }
 
-export type ReasoningRequest = { choice?: ReasoningChoice; legacyEnable: boolean; floor?: ReasoningFloor; family: ReasoningFamily; model: string; thinking?: ThinkingLevels };
+export type ReasoningRequest = { choice?: ModelReasoningChoice; legacyEnable: boolean; floor?: ReasoningFloor; family: ReasoningFamily; model: string; thinking?: ThinkingLevels };
 export type ResolvedReasoning = { level: Level | "default"; wire: ReasoningWire; note?: string };
 
 /**
@@ -55,7 +65,8 @@ export type ResolvedReasoning = { level: Level | "default"; wire: ReasoningWire;
  * "max" runs at "high": glm and kimi otherwise spend whole responses thinking.
  * Off never sends "none" or false to a model that cannot stop thinking; it gets
  * its lowest level. Without metadata, Auto sends exactly what it sent before
- * this setting existed. A floor only lowers: Off stays Off.
+ * this setting existed. On is the model's own depth, never switched off by the
+ * legacy flag. A floor only lowers: Off stays Off.
  */
 export function resolveReasoning(request: ReasoningRequest): ResolvedReasoning {
   const { family, model, thinking } = request;
@@ -64,7 +75,7 @@ export function resolveReasoning(request: ReasoningRequest): ResolvedReasoning {
   // A hosted API with no known reasoning parameter only gets a level the user picked.
   if (family === "hosted" && (choice === "auto" || choice === "off")) return { level: "default", wire: { kind: "default" } };
   const ollama = family === "ollama" || family === "ollama-native";
-  let level: Level | "default" = choice === "auto" ? ollama && thinking?.default === "max" ? "high" : "default" : choice;
+  let level: Level | "default" = choice === "auto" ? ollama && thinking?.default === "max" ? "high" : "default" : choice === "on" ? "default" : choice;
   if (request.floor) {
     // llama.cpp templates only know on and off; recovery has always switched thinking off there.
     if (request.floor === "off" || family === "llama" || level === "off" || (level === "default" && thinking?.default === false)) level = "off";
@@ -104,11 +115,13 @@ const MAX_BY_DEFAULT: Record<string, ThinkingLevels> = {
 /** Built-in levels of a few Ollama models that think at "max" by default; a tag such as ":cloud" is ignored. */
 export const fallbackThinking = (model: string): ThinkingLevels | undefined => MAX_BY_DEFAULT[model.toLowerCase().replace(/:[^/]*$/, "")];
 
-/** The connection's Reasoning choice, capped by the run's floor, for the model's listed levels. */
+/** The run's Reasoning choice (the model's own, else its connection's: lib/modelReasoning.ts), capped by the run's floor,
+ * for the model's listed levels. A config no run resolved (titles, summaries, lessons) uses the connection's choice. */
 export function reasoningFor(cfg: TurnConfig): ResolvedReasoning {
   const family = reasoningFamily(cfg.endpoint, cfg.model, Boolean(cfg.ollamaContext));
   const thinking = cfg.thinking ?? knownThinking(cfg.endpoint, cfg.model) ?? (family === "ollama" || family === "ollama-native" ? fallbackThinking(cfg.model) : undefined);
-  return resolveReasoning({ choice: cfg.endpoint.reasoning, legacyEnable: cfg.enableThinking, floor: cfg.reasoningEffort, family, model: cfg.model, thinking });
+  const choice = cfg.reasoningSource ? cfg.reasoningChoice : cfg.endpoint.reasoning;
+  return resolveReasoning({ choice, legacyEnable: cfg.enableThinking, floor: cfg.reasoningEffort, family, model: cfg.model, thinking });
 }
 
 /** A server that rejected reasoning_effort for this model gets the same request without it. */

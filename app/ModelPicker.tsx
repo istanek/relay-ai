@@ -1,14 +1,20 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
 import type { EndpointModels } from "@/lib/types";
-import { modelDisplayName, sameModel, type ModelReference } from "@/lib/uiPreferenceTypes";
+import type { ModelReasoningChoice } from "@/lib/reasoning";
+import { reasoningMenu } from "@/lib/reasoningMenu";
+import { MODEL_REASONING_LIMIT, modelDisplayName, modelReasoningFor, sameModel, type ModelReference } from "@/lib/uiPreferenceTypes";
 import { useUiPreferences } from "./UiPreferences";
 
 type LocalStatus = { baseUrl: string; running: boolean; loading: string | null; error: string | null };
 const normalizedAddress = (url: string) => url.replace("localhost", "127.0.0.1").replace(/\/+$/, "");
 
-export default function ModelPicker({ endpoints, localServer, choice, disabled, onChange, onRefresh, onManage }: {
-  endpoints: EndpointModels[] | null; choice: ModelReference | null; disabled: boolean;
+/**
+ * running: this chat's task is working, so its model stays until it ends; the Reasoning control still works and, like
+ * any change while a task runs (runActive), applies from the next message: a run keeps the choice it started with.
+ */
+export default function ModelPicker({ endpoints, localServer, choice, disabled, running = false, runActive = false, onChange, onRefresh, onManage }: {
+  endpoints: EndpointModels[] | null; choice: ModelReference | null; disabled: boolean; running?: boolean; runActive?: boolean;
   localServer?: LocalStatus | null;
   onChange: (choice: ModelReference) => void; onRefresh: () => void; onManage: () => void;
 }) {
@@ -32,6 +38,18 @@ export default function ModelPicker({ endpoints, localServer, choice, disabled, 
     models: item.models.filter(model => matches({ endpoint: item.id, model })) }))
     .filter(item => item.models.length || (!filter && !item.total))
     .sort((a, b) => Number(!a.total) - Number(!b.total));
+  // The selected model's own Reasoning choice, saved like pins; without one its connection's setting applies.
+  const reasoning = choice && endpoint ? reasoningMenu(endpoint, modelReasoningFor(preferences.modelReasoning, choice)) : null;
+  // Saved as soon as no other preference is saving (the provider takes one save at a time); shown meanwhile, and the
+  // latest wins: on Windows each arrow key on the closed select is a change.
+  const [pendingReasoning, setPendingReasoning] = useState<{ model: ModelReference; value: string } | null>(null);
+  useEffect(() => {
+    if (saving || !pendingReasoning) return;
+    const { model, value } = pendingReasoning, others = preferences.modelReasoning.filter(item => !sameModel(item, model));
+    setPendingReasoning(null);
+    void update({ modelReasoning: value ? [...others, { ...model, reasoning: value as ModelReasoningChoice }].slice(-MODEL_REASONING_LIMIT) : others });
+  }, [saving, pendingReasoning, preferences.modelReasoning, update]);
+  const shownReasoning = pendingReasoning && choice && sameModel(pendingReasoning.model, choice) ? pendingReasoning.value : reasoning?.value ?? "";
   const close = (focus = false) => { setOpen(false); if (focus) trigger.current?.focus(); };
   useEffect(() => {
     if (!open) return;
@@ -54,7 +72,7 @@ export default function ModelPicker({ endpoints, localServer, choice, disabled, 
     const connection = shownEndpoints?.find(item => item.id === model.endpoint), online = Boolean(connection?.models.includes(model.model));
     const selected = Boolean(choice && sameModel(choice, model)), isPinned = preferences.pinnedModels.some(item => sameModel(item, model));
     return <div className="sp-model-row" key={JSON.stringify(model)}>
-      <button type="button" role="option" aria-label={model.model} aria-selected={selected} disabled={!online} title={`${model.model}\n${connection?.label || model.endpoint}${online ? "" : unavailableLabel(connection)}`} className="sp-model-option" onClick={() => { onChange(model); close(true); }}>
+      <button type="button" role="option" aria-label={model.model} aria-selected={selected} disabled={!online || running} title={`${model.model}\n${connection?.label || model.endpoint}${online ? "" : unavailableLabel(connection)}${running && online ? "\nThe model can change once the running task ends." : ""}`} className="sp-model-option" onClick={() => { onChange(model); close(true); }}>
         <span><strong>{modelDisplayName(model.model)}</strong>{isPinnedGroup && <small>{connection?.label || model.endpoint}{online ? "" : unavailableLabel(connection)}</small>}</span>
         <span className="sp-model-check" aria-hidden="true">{selected ? "✓" : ""}</span>
       </button>
@@ -63,14 +81,27 @@ export default function ModelPicker({ endpoints, localServer, choice, disabled, 
       </button>
     </div>;
   };
+  const reasoningNote = reasoning?.note || (runActive ? "A task is running: this applies from the next message." : "");
   return <div className="sp-model-control" ref={root} onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) close(); }}>
-    <button type="button" ref={trigger} className="sp-model-trigger" aria-label="Model" aria-haspopup="dialog" aria-expanded={open} aria-controls={id} disabled={disabled}
-      title={choice ? `${choice.model} · ${endpoint?.label || choice.endpoint}` : "Choose a model"} onClick={() => { setQuery(""); setExpanded({}); setOpen(value => !value); }}>
+    <button type="button" ref={trigger} className="sp-model-trigger" aria-label="Model" aria-haspopup="dialog" aria-expanded={open} aria-controls={id} aria-describedby={choice ? `${id}-current` : undefined} disabled={disabled}
+      title={choice ? `${choice.model} · ${endpoint?.label || choice.endpoint}${reasoning?.marker ? ` · ${reasoning.marker}` : ""}` : "Choose a model"} onClick={() => { setQuery(""); setExpanded({}); setOpen(value => !value); }}>
       <span className="sp-model-mark" aria-hidden="true">◈</span><span className="sp-model-current"><strong>{choice ? modelDisplayName(choice.model) : endpoints ? "Choose a model" : "Finding models…"}</strong>
-        <small>{choice ? `${endpoint?.label || choice.endpoint}${available ? "" : unavailableLabel(endpoint)}` : "Local and cloud models"}</small></span><span aria-hidden="true">⌄</span>
+        <small id={`${id}-current`}><span className="sp-model-endpoint">{choice ? `${endpoint?.label || choice.endpoint}${available ? "" : unavailableLabel(endpoint)}` : "Local and cloud models"}</span>
+          {reasoning?.marker && <span className="sp-model-reasoning-mark"> · {reasoning.marker}</span>}</small></span><span aria-hidden="true">⌄</span>
     </button>
-    {open && <div id={id} className="sp-model-menu" role="dialog" aria-label="Choose model">
+    {open && <div id={id} className="sp-model-menu" role="dialog" aria-label="Choose model" onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); close(true); } }}>
       <div className="sp-model-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6" /><path d="m15 15 5 5" /></svg><input ref={search} aria-label="Search models" placeholder="Search models or connections…" value={query} onChange={event => { setQuery(event.target.value); setExpanded({}); }} onKeyDown={event => move(event, true)} /></div>
+      {reasoning && choice && <div className="sp-model-reasoning">
+        <div className="sp-model-reasoning-row">
+          <label htmlFor={`${id}-reasoning`}>Reasoning</label>
+          <span className="sp-model-reasoning-target" title={choice.model}>{modelDisplayName(choice.model)}</span>
+          {/* Not disabled while saving: a focused control that turns disabled loses keyboard focus. */}
+          <select id={`${id}-reasoning`} value={shownReasoning} disabled={reasoning.disabled} aria-describedby={reasoningNote ? `${id}-reasoning-note` : undefined} onChange={event => setPendingReasoning({ model: choice, value: event.target.value })}>
+            {reasoning.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </div>
+        {reasoningNote && <p id={`${id}-reasoning-note`} className="sp-model-reasoning-note">{reasoningNote}</p>}
+      </div>}
       {error && <p className="sp-preference-error" role="alert">{error}</p>}
       <div className="sp-model-options" onKeyDown={event => move(event)}>
         {pinned.length > 0 && <section className="sp-pinned-models" aria-label="Pinned models"><h3>Pinned</h3><div role="listbox" aria-label="Pinned models">{pinned.map(model => row(model, true))}</div></section>}

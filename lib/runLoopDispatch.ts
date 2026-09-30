@@ -72,7 +72,7 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
     const toolSignal = name === "x_search" && ctx.remainingMs
       ? AbortSignal.any([...(ctx.signal ? [ctx.signal] : []), AbortSignal.timeout(Math.max(1, Math.floor(ctx.remainingMs() - ctx.summaryReserveMs)))])
       : ctx.signal;
-    const result = await executeTool(name, args, { conversationId: ctx.conversationId, workspace: ctx.root, signal: toolSignal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model, handoff: deps.handoff });
+    const result = await executeTool(name, args, { conversationId: ctx.conversationId, workspace: ctx.root, signal: toolSignal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model, handoff: deps.handoff, modelReasoning: ctx.modelReasoning });
     payload = JSON.stringify(result.result);
     detail = result.detail;
     // A tool attempt (including planning or a failed read) does not make

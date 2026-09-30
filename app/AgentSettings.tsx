@@ -15,6 +15,7 @@ import DiagnosticsSettings from "./DiagnosticsSettings";
 import { LocalWindowNote } from "./LocalWindowLimits";
 import type { BotProfile } from "@/lib/botTypes";
 import type { ReasoningChoice } from "@/lib/reasoning";
+import { ANTHROPIC_REASONING_NOTE } from "@/lib/reasoningMenu";
 
 type Connection = ConnectionSettings["endpoints"][number];
 const reasoningOptions: [ReasoningChoice, string][] = [["auto", "Auto (recommended)"], ["off", "Off (fastest)"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["max", "Max (slowest)"]];
@@ -206,7 +207,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
                 {endpoint.localServer && <LocalWindowNote connection={endpoint} agent={settings.contextTokens} />}
                 <label className="sp-agent-field"><span>Reasoning</span><select aria-label="Reasoning" value={endpoint.type === "anthropic" ? "off" : endpoint.reasoning || "auto"} disabled={endpoint.type === "anthropic"} onChange={event => updateConnection(endpoint.id, { reasoning: event.target.value as ReasoningChoice })}>
                   {reasoningOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-                <p className="sp-modal-note">{endpoint.type === "anthropic" ? "Extended thinking for Claude is not supported in this app yet." : "Auto keeps each model's own depth, but Ollama models that default to Max run at High. A level a model lacks uses its nearest one; some models cannot turn thinking off. Recovery after an output limit and closing summaries use low reasoning."}</p>
+                <p className="sp-modal-note">{endpoint.type === "anthropic" ? ANTHROPIC_REASONING_NOTE : "Auto keeps each model's own depth, but Ollama models that default to Max run at High. A level a model lacks uses its nearest one; some models cannot turn thinking off. Recovery after an output limit and closing summaries use low reasoning. The model menu can override this setting for each model."}</p>
                 <details className="sp-advanced" open={!endpoint.baseUrl || undefined}><summary>Advanced options</summary>
                   <label className="sp-agent-field"><span>Base URL</span><input type="url" placeholder="https://server.example/v1" value={endpoint.baseUrl} onChange={event => updateConnection(endpoint.id, { baseUrl: event.target.value })} /></label>
                   <label className="sp-agent-field"><span>Model ID (optional)</span><input value={endpoint.model} placeholder="Auto-discover available models" onChange={event => updateConnection(endpoint.id, { model: event.target.value })} /></label>

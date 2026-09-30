@@ -10,6 +10,7 @@ import { recordTaskHandoff } from "./taskCoordinator";
 import { isWorker } from "./workerPolicy";
 import { botIdentity, type BotHandoff } from "./botTypes";
 import { adoptHandoffCapacity } from "./runBudget";
+import { modelReasoningSnapshot, runReasoning } from "./modelReasoning";
 import { logCapacity } from "./runTelemetry";
 import type { HandoffGuard, OutputBudget, RunContext, RunLedger, Speaker } from "./runLoopState";
 
@@ -65,7 +66,9 @@ export function createHandoffCallback(deps: HandoffDeps, round: HandoffRound): (
     recordTaskHandoff(ctx.runId, { fromBotId: speaker.bot.id, toBotId: target.id, endpoint: nextEndpoint.id, model: nextModel });
     setGoogleActiveBot(target.id);
     speaker.bot = target; speaker.handoffs++; speaker.endpoint = nextEndpoint; speaker.model = nextModel; ledger.servedModel = nextModel;
-    adoptHandoffCapacity(cfg, budget, ctx.settings.maxTokens, { endpoint: speaker.endpoint, model: speaker.model, capacity: nextCapacity });
+    // The recipient's model uses its own Reasoning choice as it stood when the run started, else its connection's.
+    adoptHandoffCapacity(cfg, budget, ctx.settings.maxTokens, { endpoint: speaker.endpoint, model: speaker.model, capacity: nextCapacity,
+      reasoning: runReasoning(speaker.endpoint, speaker.model, ctx.modelReasoning ?? modelReasoningSnapshot()) });
     logCapacity(ledger.speed, ctx.runId, cfg, { discoveryMs, outputSetting: ctx.settings.maxTokens, outputCeiling: budget.outputCeiling, outputReserve: outputReserveFor(cfg, speaker.bot), modelMaxOutput: nextCapacity.maxOutputTokens });
     guard.approved = handoff; guard.pendingReply = true; guard.repair = false;
     ledger.modelsUsed.add(`${speaker.endpoint.label}: ${speaker.model}`); deps.identity();

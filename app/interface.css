@@ -278,6 +278,18 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-model-menu footer button { color: var(--sp-accent); white-space: nowrap; }
 .sp-preference-error { color: var(--sp-danger); background: var(--sp-danger-bg); padding: 10px; font-size: 12px; line-height: 1.6; border-radius: 7px; }
 .sp-model-menu .sp-preference-error { margin: 8px 12px; font-size: 11px; }
+/* The selected model's Reasoning: one compact row under the search; the collapsed trigger names a non-default choice. */
+.sp-model-current small { display: flex; min-width: 0; }
+.sp-model-endpoint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-model-reasoning-mark { flex-shrink: 0; white-space: pre; color: var(--sp-accent); }
+.sp-model-reasoning { margin: 4px 12px 2px; padding: 7px 8px 7px 12px; border: 1px solid var(--sp-line); border-radius: 10px; background: var(--sp-inset); }
+.sp-model-reasoning-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.sp-model-reasoning label { flex-shrink: 0; font-size: 11px; font-weight: 500; color: var(--sp-ink); }
+.sp-model-reasoning-target { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--sp-muted); }
+.sp-model-reasoning select { flex-shrink: 0; max-width: 58%; padding: 5px 8px; border: 1px solid var(--sp-line-strong); border-radius: 7px; background: var(--sp-surface); color: var(--sp-ink); font: inherit; font-size: 11px; cursor: pointer; }
+.sp-model-reasoning select:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 1px; }
+.sp-model-reasoning select:disabled { opacity: .6; cursor: default; }
+.sp-model-reasoning-note { margin: 6px 0 0; font-size: 10px; line-height: 1.5; color: var(--sp-muted); }
 
 /* Settings lives next to the chat rail, with one connection editor at a time. */
 .sp-settings-view { flex: 1; min-height: 0; overflow: hidden; display: flex; }
