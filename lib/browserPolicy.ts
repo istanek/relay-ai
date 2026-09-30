@@ -1,0 +1,228 @@
+import { statSync } from "node:fs";
+import { relative, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { displayUrl, hostKind, inside, matchesBlockedOrigin, PathPolicyError, urlScope } from "../electron/browser-policy.js";
+import type { BrowserAction, BrowserScope, ElementFacts } from "./browserTypes";
+
+/**
+ * The built-in browser's server-side policy (docs/BROWSER.md): which targets
+ * may be opened, what an action on a page amounts to, and whether it runs, asks
+ * the user or is refused. Pure over its inputs except for the file checks of
+ * normalizeTarget. Host classification and file containment are the same code
+ * main enforces (electron/browser-policy.js), so the two cannot disagree.
+ *
+ * The action classes are a heuristic over the element: they cannot see the
+ * page's JavaScript handlers. The safety anchor is the empty, account-less
+ * session; a Jev judgment may only escalate, never authorize (spec B11).
+ */
+
+export type ActionClass = "read" | "input" | "interact" | "submit" | "credential" | "blocked";
+export type Classification = { class: ActionClass; reason: string };
+export type BrowserTarget = { url: string; scope: BrowserScope; display: string; path?: string };
+export type ApprovalMode = "auto" | "ask";
+export type Decision = { verdict: "allow" } | { verdict: "ask"; perOrigin: boolean; reason: string } | { verdict: "refuse"; reason: string };
+
+const MAX_FILE = 64 * 1024 * 1024;
+const DRIVE_OR_UNC = /^[a-zA-Z]:[\\/]|^[\\/]{2}/;
+// localhost:5173 and 127.0.0.1:8080 without a scheme mean a local server, not a file or a scheme.
+const LOCAL_SERVER = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d{1,5})?(?:[/?#]|$)/i;
+const SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
+const UNSUPPORTED = "Only workspace files (a path such as index.html, or a file:// URL inside the workspace) and http(s) URLs can be opened.";
+
+function fileTarget(candidate: string, root: string, shown: string, suffix = ""): BrowserTarget {
+  let real: string;
+  try { real = inside(candidate, root); }
+  catch (error) {
+    const code = error instanceof PathPolicyError ? error.code : "";
+    if (code === "outside") throw new Error(`${shown} is outside the workspace; copy it into the workspace or change the workspace.`);
+    if (code === "missing") throw new Error(`${shown} does not exist in the workspace.${/^[\w-]+(\.[\w-]+)+(\/|$)/.test(shown) && !/\.html?$/i.test(shown) ? ` For a website use a full URL such as https://${shown}.` : ""}`);
+    if (code === "not-file") throw new Error(`${shown} is not a regular file; open an HTML file such as index.html.`);
+    if (code === "invalid") throw new Error(`${shown}: ${(error as Error).message}`);
+    throw error;
+  }
+  if (statSync(real).size > MAX_FILE) throw new Error(`${shown} is larger than 64 MiB.`);
+  const base = relative(inside(".", root, { directory: true }), real).split(sep).join("/");
+  return { url: pathToFileURL(real).href + suffix, scope: "workspace", display: base, path: real };
+}
+
+/** A relative path may carry ?query or #hash for the page: split them off when the whole string is not a file. */
+function pathTarget(raw: string, root: string): BrowserTarget {
+  const cut = raw.search(/[?#]/);
+  if (cut > 0) {
+    try { return fileTarget(raw, root, raw); }
+    catch { return fileTarget(raw.slice(0, cut), root, raw.slice(0, cut), raw.slice(cut)); }
+  }
+  return fileTarget(raw, root, raw);
+}
+
+/**
+ * Resolve the url argument of browser open. A path or file:// URL must be a
+ * regular file of at most 64 MiB inside the workspace, after junctions and
+ * symlinks; http(s) passes, except URLs with credentials and the blocked
+ * origins (the app, model servers). Throws a model-facing Error otherwise.
+ */
+export function normalizeTarget(input: string, { root, blockedOrigins = [] }: { root: string; blockedOrigins?: readonly string[] }): BrowserTarget {
+  let raw = String(input ?? "").trim();
+  if (!raw) throw new Error("browser open needs url: a workspace path such as index.html, a file:// URL or an http(s) URL.");
+  if (LOCAL_SERVER.test(raw)) raw = `http://${raw}`;
+  const scheme = DRIVE_OR_UNC.test(raw) ? undefined : SCHEME.exec(raw)?.[1]?.toLowerCase();
+  if (!scheme) return pathTarget(raw, root);
+  if (scheme === "file") {
+    let url: URL;
+    try { url = new URL(raw); } catch { throw new Error(`${raw.slice(0, 200)} is not a valid file URL.`); }
+    if (url.host) throw new Error("UNC paths (file://server/share) cannot be opened; copy the file into the workspace.");
+    let path: string;
+    try { path = fileURLToPath(url); } catch { throw new Error(`${raw.slice(0, 200)} is not a valid file URL.`); }
+    return fileTarget(path, root, path, url.search + url.hash);
+  }
+  if (scheme !== "http" && scheme !== "https") throw new Error(UNSUPPORTED);
+  let url: URL;
+  try { url = new URL(raw); } catch { throw new Error(`${raw.slice(0, 200)} is not a valid URL.`); }
+  if (!url.hostname) throw new Error(`${raw.slice(0, 200)} has no host.`);
+  if (url.username || url.password) throw new Error("URLs with a user name or password are refused; this browser has no accounts.");
+  if (matchesBlockedOrigin(url, [...blockedOrigins])) throw new Error(`${displayUrl(url.href)} is this app's own server or a model server; the browser does not open it.`);
+  return { url: url.href, scope: hostKind(url) === "loopback" ? "loopback" : "external", display: displayUrl(url.href) };
+}
+
+/**
+ * Origins the browser never loads: the app itself and model servers on this
+ * machine or the LAN (their APIs have no authentication). Cloud endpoints need
+ * keys the browser does not have, so they are not listed.
+ */
+export function blockedOriginsFor(endpoints: readonly { baseUrl: string }[], appOrigin?: string | null): string[] {
+  const origins = new Set<string>();
+  for (const value of [appOrigin, ...endpoints.map(endpoint => endpoint.baseUrl)]) {
+    if (!value) continue;
+    try { const url = new URL(value); if (value === appOrigin || hostKind(url) !== "public") origins.add(url.origin); } catch { /* Not a URL: nothing to block. */ }
+  }
+  return [...origins];
+}
+
+/** The rules a page falls under, from its main-frame URL; "blocked" is a file outside the workspace. */
+export function scopeOf(url: string, root: string): BrowserScope | "blocked" {
+  return urlScope(url, root);
+}
+
+const RANK: Record<ActionClass, number> = { read: 0, input: 1, interact: 2, submit: 3, credential: 4, blocked: 5 };
+const stronger = (a: Classification, b: Classification) => RANK[b.class] > RANK[a.class] ? b : a;
+const plain = (text?: string) => (text ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+/** camelCase and separators become words, so cardNumber, card_number and cc-number read as "card number". */
+const words = (text?: string) => plain((text ?? "").replace(/([a-z])([A-Z])/g, "$1 $2")).replace(/[^a-z0-9]+/g, " ").trim();
+
+// A purchase, message, publication, deletion, booking or account change. Czech after diacritics are removed.
+const CONSEQUENTIAL = new RegExp(String.raw`\b(?:buy|purchase|order|pay|checkout|check out|send|post|publish|submit|delete|remove|confirm|transfer|subscribe|unsubscribe|book|reserve|donate|apply|upload|share|invite|sign up|signup|register|accept|agree|save changes|` +
+  String.raw`koupit|kup|kupte|objedn\w*|zaplat\w*|odesl\w*|odesli\w*|publik\w*|smaz\w*|vymaz\w*|odstran\w*|potvrd\w*|preve(?:st|d)\w*|prihlas\w*|registr\w*|rezerv\w*|sdil\w*|uloz|ulozit|ulozte)\b`);
+// Checkout, cart, payment, billing and account-deletion pages: any click there may complete something.
+const SENSITIVE_PAGE = /(?:^|[/_.-])(?:checkout|carts?|baskets?|payments?|billing|delete|close-account)(?:$|[/_.-])/;
+const SECRET_AUTOCOMPLETE = /(?:^|\s)(?:current-password|new-password|one-time-code|cc-[a-z-]+)(?:\s|$)/;
+// Not a bare "cc": that is also the carbon-copy field of a mail form.
+const SECRET_WORDS = /\b(?:password|passwd|passcode|pwd|pin|cvv|cvc|csc|iban|otp|card|cardnumber|creditcard|debitcard|ccnumber|cc (?:number|num|exp\w*|csc|cvc|cvv|name)|heslo|karta|karty|kartu|karte|rodne cislo)\b/;
+const ENTER = new Set(["enter", "return", "numpadenter"]), SPACE = new Set(["space", "spacebar"]);
+const COPY_MODIFIERS = new Set(["control", "ctrl", "meta", "cmd", "command", "super"]);
+
+/** "Control+Shift+A" → modifiers and key name, lower case; a lone " " is Space. */
+function keyParts(key?: string): { modifiers: string[]; name: string } {
+  const raw = key ?? "";
+  if (raw === " ") return { modifiers: [], name: "space" };
+  const parts = raw.split("+").map(part => part.trim().toLowerCase());
+  const last = parts.pop() ?? "";
+  return { modifiers: parts.filter(Boolean), name: last || (raw.endsWith(" ") ? "space" : raw.endsWith("+") ? "+" : "") };
+}
+
+function consequentialName(element: ElementFacts): string | undefined {
+  return [element.name, element.value, element.title].find(text => text && CONSEQUENTIAL.test(words(text)));
+}
+
+function secretField(element: ElementFacts): boolean {
+  if (element.type === "password") return true;
+  if (element.autocomplete && SECRET_AUTOCOMPLETE.test(element.autocomplete.toLowerCase())) return true;
+  return [element.fieldName, element.label, element.name, element.placeholder].some(text => text && SECRET_WORDS.test(words(text)));
+}
+
+function onSensitivePage(pageUrl?: string): boolean {
+  try { return Boolean(pageUrl) && SENSITIVE_PAGE.test(new URL(pageUrl!).pathname.toLowerCase()); } catch { return false; }
+}
+
+/** A link that navigates: not href="#" or javascript:, which are buttons in disguise. */
+function followsLink(element: ElementFacts): boolean {
+  if (element.tag !== "a" || !element.href) return false;
+  try { const url = new URL(element.href); return url.protocol !== "javascript:" && !(url.hash === "" && element.href.endsWith("#")); } catch { return false; }
+}
+
+function clickClass(element: ElementFacts, pageUrl?: string): Classification {
+  if (element.tag === "input" && element.type === "file") return { class: "blocked", reason: "it opens a file chooser; uploads are out of scope" };
+  if (element.download) return { class: "blocked", reason: "it downloads a file; downloads are out of scope" };
+  if (element.submits && element.form?.hasPassword) return { class: "credential", reason: "it submits a form with a password field (a login or sign-up)" };
+  if (element.submits && element.form?.method === "post") return { class: "submit", reason: "it submits a form (POST)" };
+  const named = followsLink(element) ? undefined : consequentialName(element);
+  if (named) return { class: "submit", reason: `'${named.slice(0, 60)}' suggests a purchase, message, deletion or another lasting effect` };
+  if (onSensitivePage(pageUrl)) return { class: "submit", reason: "this is a checkout, cart, payment, billing or account-deletion page" };
+  if (followsLink(element)) return { class: "read", reason: "it follows a link" };
+  if (element.submits) return { class: "read", reason: element.form?.method === "dialog" ? "it closes a dialog form" : "it submits a GET form, like a search" };
+  if (element.editable) return { class: "input", reason: "it focuses a text field" };
+  return { class: "interact", reason: "it clicks a control whose effect the page decides" };
+}
+
+function keyClass(key: string | undefined, element: ElementFacts | undefined, pageUrl?: string): Classification {
+  const { modifiers, name } = keyParts(key);
+  if ((modifiers.some(item => COPY_MODIFIERS.has(item)) && ["c", "x", "v", "insert"].includes(name)) || (modifiers.includes("shift") && ["insert", "delete"].includes(name))) {
+    return { class: "blocked", reason: "clipboard shortcuts would use this computer's clipboard" };
+  }
+  const enter = ENTER.has(name), space = SPACE.has(name);
+  if (!enter && !space) return { class: "read", reason: "it moves focus, scrolls or edits text" };
+  if (!element || element.tag === "body" || element.tag === "html") return { class: "interact", reason: "Enter or Space on the page may trigger its handlers" };
+  // Enter in a field submits its form; Enter or Space on a control activates it like a click.
+  if (element.editable) {
+    if (space) return { class: "input", reason: "it types a space" };
+    if (element.tag === "textarea" || !element.form || !element.submits) return { class: "interact", reason: "Enter outside a form may trigger the page's handlers, for example send a chat message" };
+    if (element.form.hasPassword) return { class: "credential", reason: "Enter submits a form with a password field (a login or sign-up)" };
+    if (element.form.method === "post") return { class: "submit", reason: "Enter submits a form (POST)" };
+    return { class: "read", reason: "Enter submits a GET form, like a search" };
+  }
+  if (space && followsLink(element)) return { class: "read", reason: "Space scrolls; it does not follow a link" };
+  return clickClass(element, pageUrl);
+}
+
+/**
+ * read: open, snapshot, scroll, wait, screenshot, back, close; following a link;
+ * Enter in a GET form. input: typing into an ordinary field, choosing an option.
+ * interact: clicking a control; Enter or Space outside a POST form. submit: a
+ * POST form, a consequential name (English and Czech verbs), any click on a
+ * checkout, cart, payment, billing or account-deletion page. credential: typing
+ * a password, card number, one-time code or similar, or submitting a form with
+ * a password field. blocked: file inputs, downloads, clipboard shortcuts.
+ */
+export function classifyAction({ action, element, key, pageUrl }: { action: BrowserAction; element?: ElementFacts; key?: string; pageUrl?: string }): Classification {
+  switch (action) {
+    case "click":
+      return element ? clickClass(element, pageUrl) : { class: "interact", reason: "it clicks an element the page describes" };
+    case "type": {
+      if (element?.tag === "input" && element.type === "file") return { class: "blocked", reason: "it is a file input; uploads are out of scope" };
+      if (element && secretField(element)) return { class: "credential", reason: "it types into a password, card, PIN or other secret field" };
+      const typed: Classification = { class: "input", reason: element?.tag === "select" ? "it chooses an option" : "it types into a field" };
+      return key ? stronger(typed, keyClass(key, element, pageUrl)) : typed;
+    }
+    case "press":
+      return keyClass(key, element, pageUrl);
+    default:
+      return { class: "read", reason: "it reads or navigates without acting on the page" };
+  }
+}
+
+/**
+ * The approval matrix. Workspace files and loopback servers are the user's own
+ * pages: everything except blocked runs, dummy logins included. External sites:
+ * read and input run; interact runs in Auto mode and asks once per origin per
+ * run in Ask mode; submit asks every time in both modes; credential is refused.
+ * Without a run nobody can be asked, so asking becomes a refusal.
+ */
+export function decide(mode: ApprovalMode, scope: BrowserScope, action: ActionClass, state: { origin?: string; approvedOrigins?: ReadonlySet<string>; canAsk?: boolean } = {}): Decision {
+  if (action === "blocked") return { verdict: "refuse", reason: "this action is out of scope for the built-in browser" };
+  if (scope !== "external" || action === "read" || action === "input") return { verdict: "allow" };
+  if (action === "credential") return { verdict: "refuse", reason: "login and payment on external sites are out of scope; this browser has no accounts" };
+  if (action === "interact" && (mode === "auto" || (state.origin !== undefined && state.approvedOrigins?.has(state.origin)))) return { verdict: "allow" };
+  if (state.canAsk === false) return { verdict: "refuse", reason: "it needs the user's approval, which is only possible during an agent run" };
+  return action === "interact"
+    ? { verdict: "ask", perOrigin: true, reason: "clicking controls on an external site asks once per site in Ask mode" }
+    : { verdict: "ask", perOrigin: false, reason: "it may complete a purchase, post, deletion or another lasting effect on an external site" };
+}
