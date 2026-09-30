@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { addObservation, getObservation, getAgentState, listAttachments, listMessages, listRuns, markObservationsPacked, restoreCompaction, runContextBlocks, saveCompaction, saveObservationSummary, type CompactionRecord } from "./db";
+import { addObservation, getObservation, getAgentState, listAttachments, listMessages, listRuns, markObservationsPacked, newestMessageId, restoreCompaction, runContextBlocks, saveCompaction, saveObservationSummary, saveReasoningFrom, type CompactionRecord } from "./db";
 import { excerpt } from "./limits";
 import { project, splitHandle } from "./observations";
 import { completeText, contextLimit, resolveEndpoint, type Message, type ToolCall, type TurnConfig } from "./provider";
@@ -13,7 +13,7 @@ import { assertGoogleConversationAccess, hasGoogleSources } from "./googleWorksp
 import { historicalArgumentReference } from "./historicalArguments";
 import { COMPACTED_LABEL, LIMIT_NOTE_PREFIX, NOTE_LABEL, RUN_CONTEXT_LABEL, isAppEnvelope, type RunContextRef } from "./runContext";
 import { COMPACT_HIGH, COMPACT_LOW, compactionBudget, plannedOutputReserve } from "./contextPolicy";
-import { echoedTurns, reasoningEcho, type ReasoningEcho } from "./reasoningEcho";
+import { echoedTurns, reasoningEcho, stepHorizon, type ReasoningEcho } from "./reasoningEcho";
 import { log } from "./log";
 
 /** Explicitly an estimate: tokenizers and vision encoders differ by provider. */
@@ -70,9 +70,10 @@ type Packing = { messages: Message[]; packed: number; handles: string[]; archive
 /** key: what agent_state.omitted_ids records for the unit (its rows, or `block:<run>` for a run block of its own).
  * packed: observations in this unit sent as an excerpt instead of in full. pack: the unit packed, when something in it
  * is not packed yet. block: the unit carries a run context block; the current run's is a unit of its own and
- * indispensable, like the latest user request. overhead: what the unit's app envelopes add beyond their facts. */
+ * indispensable, like the latest user request. overhead: what the unit's app envelopes add beyond their facts.
+ * reasoning: its turn carries the reasoning of the current run or of an earlier one (lib/reasoningEcho.ts). */
 type Unit = { ids: string[]; key: string; messages: Message[]; user: boolean; packed: number; block?: "current" | "earlier"; overhead: number;
-  pack?: () => Packing | undefined; packing?: Packing };
+  pack?: () => Packing | undefined; packing?: Packing; reasoning?: "current" | "earlier" };
 /** How a request's history was fitted into the window; counts only, for the speed telemetry. compacted: this request
  * ran a compaction step (lib/contextPolicy.ts); forced: the step packed the newest tool group too. */
 export type PrepareShape = { units: number; omittedUnits: number; omittedMessages: number; packed: number; forced: boolean; compacted: boolean; memory: "none" | "reused" | "reducer" | "extractive" };
@@ -116,7 +117,7 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
   const rows = listMessages(conversationId);
   const attachments = listAttachments(rows.filter(row => row.role === "user" || row.role === "tool").map(row => row.id));
   const results = new Map(rows.filter(row => row.role === "tool").map(row => [row.tool_call_id, row]));
-  const echoed = echo ? echoedTurns(rows, echo, echo.scope === "all" ? listRuns(conversationId) : []) : new Set<string>();
+  const echoed = echo ? echoedTurns(rows, echo, echo.scope === "all" ? listRuns(conversationId) : []) : new Map<string, "current" | "earlier">();
   const units: Unit[] = [];
   const unitOf = (fields: Omit<Unit, "overhead">): Unit => ({ ...fields, overhead: fields.messages.reduce((sum, message) => sum + envelopeOverhead(message), 0) });
   // Each run's block goes just before the run's first row, and every later request and run renders it in the same place
@@ -163,6 +164,7 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
       const recorded: ToolCall[] = row.tool_calls ? JSON.parse(row.tool_calls) : [];
       if (!row.content && !recorded.length) continue;
       if (recorded.some(call => !results.has(call.id))) throw new Error("An earlier tool call has no result. Stop the other run before continuing.");
+      const reasoning = echoed.get(row.id);
       const render = (pack: boolean): Packing => {
         const handles: string[] = [], archives: ArgumentArchive[] = [], tally = { packed: 0 };
         const calls = recorded.map(call => {
@@ -175,7 +177,7 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
           if (!packed) archives.push({ handle: archive.handle, content: archive.content });
           return archive.call;
         });
-        const messages: Message[] = [{ role: "assistant", content: row.content || null, ...(calls.length ? { tool_calls: calls } : {}), ...(echoed.has(row.id) ? { reasoning_content: row.reasoning } : {}) }];
+        const messages: Message[] = [{ role: "assistant", content: row.content || null, ...(calls.length ? { tool_calls: calls } : {}), ...(reasoning ? { reasoning_content: row.reasoning } : {}) }];
         for (const call of calls) {
           const result = results.get(call.id)!;
           const { handle, content } = splitHandle(result.content);
@@ -202,6 +204,7 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
       const shown = render(false);
       let packing: Packing | undefined | null = null;
       units.push(unitOf({ ids: [row.id, ...recorded.map(call => results.get(call.id)!.id)], key: row.id, user: false, packed: shown.packed, messages: shown.messages,
+        ...(reasoning ? { reasoning } : {}),
         pack: () => {
           if (packing !== null) return packing;
           const next = mode === "full" ? undefined : render(true);
@@ -251,8 +254,9 @@ function indispensable(units: Unit[]): (unit: Unit) => boolean {
   return unit => keys.has(unit.key) || unit.block === "current";
 }
 
+/** echo: the reasoning policy the request renders with; dropped: its step changed which turns carry reasoning. */
 type Plan = { units: Unit[]; kept: (unit: Unit) => boolean; selected: Unit[]; omitted: Unit[]; fresh: Unit[]; packs: Unit[];
-  forced: boolean; restore: boolean; compacted: boolean; overflow: boolean; wire: ReturnType<typeof contextWire>; echo?: ReasoningEcho;
+  forced: boolean; restore: boolean; compacted: boolean; overflow: boolean; wire: ReturnType<typeof contextWire>; echo?: ReasoningEcho; dropped: boolean;
   /** The stored memory and task the request shows, unless it rebuilds the memory. */
   memory: string; task: string; rebuild: boolean; refit: boolean;
   /** Token estimates: the budget, the step's target, the stored state as rendered, the plan without the memory message, that message. */
@@ -269,32 +273,44 @@ function planContext(conversationId: string, cfg: TurnConfig, workspace: string,
   const budget = compactionBudget(limit, toolTokens, cfg.outputReserve ?? cfg.maxTokens, pressure);
   const ceiling = hard ?? Math.floor((limit - toolTokens - 1024 - 128) * pressure);
   const wire = contextWire(cfg, workspace);
-  // Sized at pressure 1: a retry after a context rejection sends back the same reasoning as the request before it.
-  const echo = reasoningEcho(cfg, { limit, historyBudget: compactionBudget(limit, toolTokens, cfg.outputReserve ?? cfg.maxTokens) }, bot?.id);
+  // Sized at pressure 1: a retry after a context rejection sends back the same reasoning as the request before it. The
+  // horizon and the rows left out are stored state, so every request until the next step makes the same choices.
+  const sized = { limit, historyBudget: compactionBudget(limit, toolTokens, cfg.outputReserve ?? cfg.maxTokens) };
+  const echoAt = (from: string, omitted: Iterable<string>) => reasoningEcho(cfg, sized, bot?.id, from, omitted);
+  let echo = echoAt(state.reasoningFrom, state.omittedIds);
   let units = messageUnits(conversationId, cfg.runContext, "stored", echo);
   let omittedKeys = new Set(state.omittedIds), memory = state.memory, task = state.compaction?.task ?? "", restore = false;
   // History compacted for a smaller window (or before this version, which kept no record) comes back whole at a run's
-  // first request when it fits well below the threshold: a larger model, or a raised window, gets the whole history.
+  // first request when it fits well below the threshold: a larger model, or a raised window, gets the whole history. It is
+  // processed again from its start, so no earlier run's turn keeps its reasoning (lib/reasoningEcho.ts).
   if (cfg.restoreHistory && (state.compaction ? state.compaction.limit < limit : omittedKeys.size > 0)) {
-    const full = messageUnits(conversationId, cfg.runContext, "full", echo);
-    if (estimateTokens(wire(full)) <= COMPACT_LOW * budget) { units = full; omittedKeys = new Set(); memory = ""; task = ""; restore = true; }
+    const whole = echo && echoAt(newestMessageId(conversationId), []), full = messageUnits(conversationId, cfg.runContext, "full", whole);
+    if (estimateTokens(wire(full)) <= COMPACT_LOW * budget) { units = full; omittedKeys = new Set(); memory = ""; task = ""; restore = true; echo = whole; }
   }
-  const kept = indispensable(units);
-  const isOmitted = (unit: Unit) => !kept(unit) && keysOf(unit).some(key => omittedKeys.has(key));
-  const omitted = units.filter(isOmitted), margin = overheadOf(units.filter(kept)) + (cfg.limitOverhead ?? 0);
+  const layout = (all: Unit[]) => {
+    const kept = indispensable(all), isOmitted = (unit: Unit) => !kept(unit) && keysOf(unit).some(key => omittedKeys.has(key));
+    const selected = all.filter(unit => !isOmitted(unit));
+    return { kept, selected, omitted: all.filter(isOmitted), margin: overheadOf(all.filter(kept)) + (cfg.limitOverhead ?? 0), base: estimateTokens(wire(selected)) };
+  };
+  let { kept, selected, omitted, margin, base } = layout(units);
   const stored = omitted.length ? compactedMessage(memory, task) : undefined;
   const storedTokens = stored ? estimateTokens([stored]) : 0;
-  let base = estimateTokens(wire(units.filter(unit => !isOmitted(unit))));
   const before = base + storedTokens;
-  const plan: Plan = { units, kept, selected: units.filter(unit => !isOmitted(unit)), omitted, fresh: [], packs: [], forced: false, restore, compacted: restore,
-    overflow: false, wire, echo, memory: stored ? memory : "", task: stored ? task : "", rebuild: false, refit: false, budget, goal: budget, before, base, memoryTokens: storedTokens };
+  const plan: Plan = { units, kept, selected, omitted, fresh: [], packs: [], forced: false, restore, compacted: restore, overflow: false, wire, echo, dropped: false,
+    memory: stored ? memory : "", task: stored ? task : "", rebuild: false, refit: false, budget, goal: budget, before, base, memoryTokens: storedTokens };
   if (before <= COMPACT_HIGH * budget && before - margin <= ceiling) return plan;
 
-  // One compaction step, down to COMPACT_LOW of the budget: pack the oldest observations, then omit the oldest units,
+  // One compaction step, down to COMPACT_LOW of the budget: it packs the oldest observations and omits the oldest units,
   // never an indispensable one. A rebuilt memory gets up to MEMORY_RESERVE_TOKENS. The same target in the plan for the
-  // reserve and in the request, so the step the request takes is the one its response limit was planned for.
+  // reserve and in the request, so the step the request takes is the one its response limit was planned for. The prompt
+  // is processed again from its first change, so the step plans with the reasoning it keeps: none of an earlier run's,
+  // the current run's newest (lib/reasoningEcho.ts).
+  const shown = new Map(units.map(unit => [unit.key, unit.reasoning]));
+  const horizon = (sent: Unit[]) => stepHorizon(conversationId, echo!, new Set(sent.flatMap(unit => unit.ids)));
+  if (!restore && echo) ({ kept, selected, omitted, margin, base } = layout(units = messageUnits(conversationId, cfg.runContext, "stored", echoAt(horizon(selected), omittedKeys))));
   const goal = Math.floor(COMPACT_LOW * budget);
-  const work = [...plan.selected], packs: Unit[] = [], fresh: Unit[] = [];
+  let work = [...selected];
+  const packs: Unit[] = [], fresh: Unit[] = [];
   const sizes = new Map<Unit, number>();
   const tokens = (unit: Unit) => { let size = sizes.get(unit); if (size === undefined) sizes.set(unit, size = estimateTokens(unit.messages)); return size; };
   const packAt = (index: number) => {
@@ -320,12 +336,25 @@ function planContext(conversationId: string, cfg: TurnConfig, workspace: string,
   // The newest tool group stays in full unless it alone leaves the response less than the reserve in the budget.
   let forced = false;
   if (base > budget || base - margin > ceiling) for (let index = 0; index < work.length; index++) if (kept(work[index])) forced = packAt(index) || forced;
+  // The request renders its history as the requests after it will: from the horizon for what the step sends (a turn it
+  // omits is no longer kept, so the reasoning can only shrink) and without the rows it omits.
+  let dropped = false;
+  if (!restore && echo) {
+    echo = echoAt(horizon(work), [...omittedKeys, ...fresh.flatMap(keysOf)])!;
+    const next = new Map(messageUnits(conversationId, cfg.runContext, "stored", echo).map(unit => [unit.key, unit]));
+    const packed = new Set(packs.map(unit => unit.key));
+    work = work.map(unit => {
+      const again = next.get(unit.key) ?? unit, packing = packed.has(unit.key) ? again.pack?.() : undefined;
+      return packing ? { ...again, messages: packing.messages, packed: packing.packed, pack: undefined, packing } : again;
+    });
+    dropped = work.some(unit => unit.reasoning !== shown.get(unit.key));
+  }
   base = estimateTokens(wire(work));
   const rebuild = fresh.length > 0;
   // Stored memory is only shortened, when this request's limit leaves it less room than it takes.
   const refit = !rebuild && storedTokens > 0 && base + storedTokens > ceiling;
-  return { ...plan, selected: work, omitted: [...omitted, ...fresh], fresh, packs, forced, rebuild, goal, overflow: base - margin > ceiling,
-    refit, compacted: restore || packs.length > 0 || rebuild || refit, base, memoryTokens: rebuild ? 0 : storedTokens };
+  return { ...plan, units, kept, echo, dropped, selected: work, omitted: [...omitted, ...fresh], fresh, packs, forced, rebuild, goal, overflow: base - margin > ceiling,
+    refit, compacted: restore || dropped || packs.length > 0 || rebuild || refit, base, memoryTokens: rebuild ? 0 : storedTokens };
 }
 
 /** Reserve the actual input before assigning output space: the history as stored, or as this request's compaction step
@@ -444,9 +473,11 @@ async function compact(conversationId: string, requestIndex: number, cfg: TurnCo
   const record: CompactionRecord = { atRequest: requestIndex, limit, budget: plan.budget, beforeTokens: plan.before, afterTokens, packed: packedCount, omitted: omittedKeys.size, task,
     memory: source, ...(plan.forced ? { forced: true } : {}) };
   saveCompaction(conversationId, memory, [...omittedKeys], record);
+  // No earlier run's turn carries its reasoning from this step on (lib/reasoningEcho.ts).
+  if (plan.echo && plan.echo.from !== state.reasoningFrom) saveReasoningFrom(conversationId, plan.echo.from);
   log("info", "context.compacted", { runId: cfg.runContext?.runId, request: requestIndex, limit, budget: plan.budget, beforeTokens: plan.before, afterTokens,
-    packed: packedCount, forced: plan.forced ? 1 : undefined, omittedUnits: fresh.length, omittedMessages: fresh.reduce((n, unit) => n + unit.ids.length, 0),
-    memoryChars: memory.length, reduced, ms: Math.round(performance.now() - started) });
+    packed: packedCount, forced: plan.forced ? 1 : undefined, reasoning: plan.dropped ? 1 : undefined, omittedUnits: fresh.length,
+    omittedMessages: fresh.reduce((n, unit) => n + unit.ids.length, 0), memoryChars: memory.length, reduced, ms: Math.round(performance.now() - started) });
   return { selected, message, omitted: units.filter(unit => !selected.includes(unit)), units };
 }
 
@@ -460,6 +491,8 @@ export async function prepareMessages(conversationId: string, requestIndex: numb
   let plan = planContext(conversationId, cfg, workspace, pressure, bot, hard);
   if (plan.restore) {
     restoreCompaction(conversationId, { atRequest: requestIndex, limit, budget: plan.budget, beforeTokens: plan.before, afterTokens: plan.base, packed: 0, omitted: 0, task: "", memory: "none" });
+    // The whole history is sent again: no earlier run's turn carries its reasoning from now on (lib/reasoningEcho.ts).
+    if (plan.echo) saveReasoningFrom(conversationId, plan.echo.from);
     log("info", "context.restored", { runId: cfg.runContext?.runId, request: requestIndex, limit, beforeTokens: plan.before, afterTokens: plan.base });
     plan = planContext(conversationId, { ...cfg, restoreHistory: false }, workspace, pressure, bot, hard);
   }

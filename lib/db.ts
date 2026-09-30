@@ -271,6 +271,10 @@ export function db(): DatabaseSync {
   // and render exactly as before, so an existing conversation's prompt does not change.
   addColumn(handle, "attachments", "workspace_path", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "attachments", "save_error", "TEXT NOT NULL DEFAULT ''");
+  // Reasoning sent back to a local thinking template (lib/reasoningEcho.ts): only turns written after this message row
+  // carry theirs. A compaction step moves it past every earlier run's turn, a restore or a cold local server to the newest
+  // row; '' is every turn.
+  addColumn(handle, "agent_state", "reasoning_from", "TEXT NOT NULL DEFAULT ''");
 
   // Preserve existing notes and run IDs while adding independent bot ownership.
   // Unattributed legacy notes belong to Spark; they must not leak to other bots.
@@ -709,13 +713,24 @@ export function finishRun(id: string, status: RunStatus, error = "", stats?: Run
   });
 }
 
-export function getAgentState(conversationId: string): { plan: PlanStep[]; memory: string; omittedIds: string[]; contract: TaskContract | null; verification: Verification | null; compaction: CompactionRecord | null } {
+export function getAgentState(conversationId: string): { plan: PlanStep[]; memory: string; omittedIds: string[]; contract: TaskContract | null; verification: Verification | null; compaction: CompactionRecord | null; reasoningFrom: string } {
   const row = db().prepare("SELECT * FROM agent_state WHERE conversation_id = ?").get(conversationId) as
-    { plan: string; memory: string; omitted_ids: string; contract: string; verification: string; compaction: string } | undefined;
+    { plan: string; memory: string; omitted_ids: string; contract: string; verification: string; compaction: string; reasoning_from: string } | undefined;
   return row ? { plan: JSON.parse(row.plan), memory: row.memory, omittedIds: JSON.parse(row.omitted_ids),
     contract: row.contract ? JSON.parse(row.contract) : null, verification: row.verification ? JSON.parse(row.verification) : null,
-    compaction: row.compaction ? JSON.parse(row.compaction) : null }
-    : { plan: [], memory: "", omittedIds: [], contract: null, verification: null, compaction: null };
+    compaction: row.compaction ? JSON.parse(row.compaction) : null, reasoningFrom: row.reasoning_from ?? "" }
+    : { plan: [], memory: "", omittedIds: [], contract: null, verification: null, compaction: null, reasoningFrom: "" };
+}
+
+/** Only turns written after this row send their reasoning back to a local thinking template (lib/reasoningEcho.ts). */
+export function saveReasoningFrom(conversationId: string, messageId: string) {
+  db().prepare(`INSERT INTO agent_state (conversation_id, reasoning_from) VALUES (?, ?)
+    ON CONFLICT(conversation_id) DO UPDATE SET reasoning_from = excluded.reasoning_from`).run(conversationId, messageId);
+}
+
+/** The conversation's newest message row, '' when it has none. */
+export function newestMessageId(conversationId: string): string {
+  return (db().prepare("SELECT id FROM messages WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1").get(conversationId) as { id: string } | undefined)?.id ?? "";
 }
 
 export function savePlan(conversationId: string, steps: PlanStep[]) {

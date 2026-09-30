@@ -284,12 +284,15 @@ export function generatedText(reply, style, enable) {
  * saves a checkpoint where a prompt ends once `minStep` tokens were processed since the previous one
  * (--checkpoint-min-step), at most `maxCheckpoints`. Tokens are estimated at 3 bytes, as in the app. A request the
  * server rejected is skipped. Bytes, not tokens: a model that sampled a non-canonical token sequence would diverge from
- * its re-tokenized reasoning earlier than this shows.
+ * its re-tokenized reasoning earlier than this shows. `cold`: every run starts on an empty slot (an app restart, a model
+ * reload, an evicted slot), so its first request is processed whole.
  */
-export function slotReplay(captured, style, { echo = true, minStep = 1024, maxCheckpoints = 32 } = {}) {
-  const rows = []; let cached = null, checkpoints = [];
+export function slotReplay(captured, style, { echo = true, minStep = 1024, maxCheckpoints = 32, cold = false } = {}) {
+  const rows = []; let cached = null, checkpoints = [], run;
   for (const entry of captured) {
     if (!entry.reply) continue;
+    if (cold && entry.run !== run) { cached = null; checkpoints = []; }
+    run = entry.run;
     const prompt = Buffer.from(renderThinking(entry.body, style, { echo }));
     const prefix = cached ? commonPrefix(prompt, cached) : 0, exact = Boolean(cached) && prefix === cached.length;
     const kept = exact ? prefix : Math.max(0, ...checkpoints.filter(point => point <= prefix));

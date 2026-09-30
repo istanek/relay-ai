@@ -44,7 +44,8 @@ export function addTime(speed: SpeedLedger | undefined, field: "toolsMs" | "revi
   if (speed) speed[field] += performance.now() - started;
 }
 
-export type CapacityFacts = { outputSetting: number; outputCeiling: number; outputReserve?: number; modelMaxOutput?: number; discoveryMs?: number; reported?: boolean };
+/** coldStart: the run found the app's own local server started since the conversation's last run on it (lib/reasoningEcho.ts). */
+export type CapacityFacts = { outputSetting: number; outputCeiling: number; outputReserve?: number; modelMaxOutput?: number; discoveryMs?: number; reported?: boolean; coldStart?: boolean };
 /** ctxSource names the bound that won: the Agent setting, a connection cap, the server's report, or a context rejection. */
 export function logCapacity(speed: SpeedLedger | undefined, runId: string | undefined, cfg: TurnConfig, facts: CapacityFacts): void {
   if (!speed) return;
@@ -58,7 +59,7 @@ export function logCapacity(speed: SpeedLedger | undefined, runId: string | unde
       numCtx: cfg.ollamaContext, discoveryMs: whole(facts.discoveryMs), build: builds.get(cfg.endpoint.baseUrl), worker: isWorker() || null,
       // Whether the local template renders past reasoning ("run", "all"), and which turns the run sends back with theirs
       // (lib/reasoningEcho.ts), so the run.round cache figures can be compared with it on and off.
-      pastReasoning: cfg.pastReasoning, echo: cfg.pastReasoning ? echoScope(cfg, ctx) ?? "none" : undefined }));
+      pastReasoning: cfg.pastReasoning, echo: cfg.pastReasoning ? echoScope(cfg, ctx) ?? "none" : undefined, coldStart: facts.coldStart ? 1 : undefined }));
   } catch { /* Telemetry never affects the run. */ }
 }
 
