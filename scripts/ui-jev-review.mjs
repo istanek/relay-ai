@@ -118,8 +118,24 @@ try {
   const recentRows = await diagnostics.getByRole("table", { name: "Recent runs", exact: true }).locator("tbody tr").allInnerTexts();
   for (const expected of [/completed · Jev: not verified/, /needs_review · Jev: possible concern/, /needs_review · Jev: concern found/, /completed · Jev: unavailable/]) assert.ok(recentRows.some(row => expected.test(row)), `${expected} in ${JSON.stringify(recentRows)}`);
   await shot("diagnostics-dark.png");
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  // Tasks: a scheduled run Jev could not verify is delivered (no failure counted) and its history line carries the badge.
+  const tasksApi = body => sessionFetch(env, url + "/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(response => response.json());
+  const taskId = (await tasksApi({ action: "create", name: "Unverified digest", prompt: "not-verified", endpoint: "test", model: "test-model", next_run: Date.now() + 3_600_000, interval_minutes: 0, bot_id: "spark" })).tasks.find(item => item.name === "Unverified digest").id;
+  await tasksApi({ action: "run", id: taskId });
+  let scheduled;
+  for (let i = 0; i < 300 && !scheduled; i++) {
+    const current = (await (await sessionFetch(env, url + "/api/tasks")).json()).tasks.find(item => item.id === taskId);
+    if (current.history[0]?.status === "completed" && !current.active_run) scheduled = current; else await page.waitForTimeout(200);
+  }
+  assert.ok(scheduled, "the scheduled run finished completed"); assert.deepEqual([scheduled.consecutive_failures, scheduled.last_error], [0, ""]);
+  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  const tasks = page.getByRole("region", { name: "Autonomous tasks", exact: true });
+  await tasks.getByText("Recent runs (1)", { exact: true }).click();
+  await tasks.getByRole("button", { name: /· completed · Jev: not verified$/ }).waitFor();
+  await shot("tasks-dark.png");
   assert.deepEqual(errors, []);
-  console.log("PASS: not verified (completed, badge with its reason, no banner or Continue), leaning (needs review with a banner), supported, unavailable and concern are distinct; the run record and Diagnostics say the same; historical reload and both themes checked; a reasoning-only cutoff recovers and writes the file with a visible recovery record.");
+  console.log("PASS: not verified (completed, badge with its reason, no banner or Continue), leaning (needs review with a banner), supported, unavailable and concern are distinct; the run record, Diagnostics and the Tasks history say the same and a not verified scheduled run counts as delivered; historical reload and both themes checked; a reasoning-only cutoff recovers and writes the file with a visible recovery record.");
 } catch (error) { if (app) await shot("failure.png").catch(() => {}); throw error; }
 finally {
   if (app) await app.close(); if (server?.exitCode === null) { const stopped = once(server, "exit"); server.kill(); await stopped; } await provider.close(); temp.cleanup();
