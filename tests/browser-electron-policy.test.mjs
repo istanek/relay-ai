@@ -4,6 +4,7 @@ import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { inside, hostKind, matchesBlockedOrigin, isExternalUrl, displayUrl, subresourceAllowed, browserRequestAllowed, urlScope } from "../electron/browser-policy.js";
+import { parseKey, clipboardShortcut, keyEvents, canvasStats, browserUserAgent, fingerprint, pageScript, NO_NATIVE_DIALOGS } from "../electron/browser-page.js";
 import { tempWorkspace } from "./helpers.mjs";
 
 const temp = tempWorkspace();
@@ -155,6 +156,58 @@ test("verify_task states every reason a page failed and the CDN origins a passin
     const [counted] = await independentArtifactChecks(["page.html"], root);
     assert.match(counted.detail, /; browser check failed: 2 blocked request\(s\)$/);
   } finally { delete globalThis.__sparkChatVerifyHtml; }
+});
+
+test("keys become the events Chromium gets from a real key press, and clipboard shortcuts are recognised", () => {
+  assert.deepEqual(parseKey("Enter"), { name: "Enter", keyCode: "Enter", char: "\r", modifiers: [] });
+  assert.deepEqual(parseKey(" "), { name: "Space", keyCode: "Space", char: " ", modifiers: [] });
+  assert.deepEqual(parseKey("ArrowDown"), { name: "Down", keyCode: "Down", modifiers: [] });
+  assert.deepEqual(parseKey("Control+A"), { name: "A", keyCode: "A", modifiers: ["control"] }, "Control combinations type nothing");
+  assert.deepEqual(parseKey("shift+a"), { name: "a", keyCode: "a", char: "A", modifiers: ["shift"] });
+  assert.deepEqual(parseKey("Ctrl+Shift+Tab").modifiers, ["control", "shift"]);
+  assert.deepEqual(parseKey("Control++"), { name: "+", keyCode: "+", modifiers: ["control"] });
+  assert.equal(parseKey("F5").keyCode, "F5");
+  assert.equal(parseKey("Control+Enter").char, undefined);
+  for (const bad of ["", "Hyper+A", "Foo", "x".repeat(41), 7]) assert.throws(() => parseKey(bad), /key|modifier/i, String(bad));
+  for (const key of ["Control+C", "control+v", "Ctrl+X", "Meta+V", "Cmd+c", "Control+Insert", "Shift+Insert", "Shift+Delete"]) assert.equal(clipboardShortcut(parseKey(key)), true, key);
+  for (const key of ["Control+A", "Shift+A", "Enter", "Delete", "v"]) assert.equal(clipboardShortcut(parseKey(key)), false, key);
+  assert.deepEqual(keyEvents(parseKey("Enter")).map(event => [event.type, event.keyCode]), [["keyDown", "Enter"], ["char", "\r"], ["keyUp", "Enter"]]);
+  assert.deepEqual(keyEvents(parseKey("Control+A")).map(event => [event.type, event.keyCode, event.modifiers.join()]), [["keyDown", "A", "control"], ["keyUp", "A", "control"]]);
+});
+
+test("canvas statistics tell a flat canvas from a drawn one and a still one from an animating one", () => {
+  const size = { width: 64, height: 40 }, viewport = { width: 64, height: 40 }, rect = { x: 0, y: 0, width: 64, height: 40 };
+  const bitmap = (paint, stride = size.width * 4) => {
+    const buffer = Buffer.alloc(stride * size.height);
+    for (let y = 0; y < size.height; y++) for (let x = 0; x < size.width; x++) { const [b, g, r] = paint(x, y); buffer.set([b, g, r, 255], y * stride + x * 4); }
+    return buffer;
+  };
+  const flat = bitmap(() => [40, 20, 10]), split = bitmap(x => (x < 32 ? [0, 0, 0] : [255, 255, 255])), moved = bitmap(x => (x < 16 ? [0, 0, 0] : [255, 255, 255]));
+  assert.deepEqual(canvasStats(flat, flat, size, viewport, rect), { visible: true, stdev: 0, blank: true, diff: 0, changed: false });
+  const drawn = canvasStats(split, moved, size, viewport, rect);
+  assert.equal(drawn.blank, false); assert.ok(drawn.stdev > 100); assert.equal(drawn.changed, true);
+  assert.equal(canvasStats(split, split, size, viewport, rect).changed, false);
+  assert.deepEqual(canvasStats(split, undefined, size, viewport, { x: 100, y: 0, width: 10, height: 10 }), { visible: false });
+  assert.equal(canvasStats(split, undefined, size, viewport, { x: 0, y: 0, width: 30, height: 40 }).blank, true, "only the rectangle counts");
+  // Device pixels at twice the CSS size, and padded rows.
+  assert.equal(canvasStats(split, undefined, size, { width: 32, height: 20 }, { x: 16, y: 0, width: 16, height: 20 }).blank, true);
+  const padded = bitmap(x => (x < 32 ? [0, 0, 0] : [255, 255, 255]), size.width * 4 + 16);
+  assert.equal(canvasStats(padded, undefined, size, viewport, { x: 0, y: 0, width: 30, height: 40 }).blank, true);
+  assert.equal(canvasStats(padded, undefined, size, viewport, rect).blank, false);
+});
+
+test("the agent browser looks like plain Chrome, fingerprints ignore position, and page scripts are self-contained", () => {
+  assert.equal(browserUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) spark-chat/1.0.6 Chrome/152.0.7977.78 Electron/44.4.1 Safari/537.36", "152.0.7977.78"),
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36");
+  const button = { ref: "e3", tag: "button", role: "button", name: "Place order", type: "submit", value: "go", submits: true, form: { method: "post", action: "https://shop.example.com/order", hasPassword: false } };
+  assert.equal(fingerprint(button), fingerprint({ ...button }));
+  assert.match(fingerprint(button), /^[0-9a-f]{32}$/);
+  for (const changed of [{ name: "Delete account" }, { value: "all" }, { form: { ...button.form, action: "https://evil.example/order" } }, { ref: "e4" }, { disabled: true }]) assert.notEqual(fingerprint({ ...button, ...changed }), fingerprint(button), JSON.stringify(changed));
+  const field = { ref: "e5", tag: "input", role: "textbox", name: "Name", type: "text", value: "a" };
+  assert.equal(fingerprint({ ...field, value: "typed meanwhile" }), fingerprint(field), "a field's own value is not its identity");
+  const code = pageScript("snapshot", { filter: "buy", next: 12 });
+  assert.doesNotThrow(() => new Function(code)); assert.ok(code.endsWith('("snapshot", {"filter":"buy","next":12})'));
+  assert.doesNotThrow(() => new Function(NO_NATIVE_DIALOGS));
 });
 
 test("urlScope names the rules a page falls under", () => {

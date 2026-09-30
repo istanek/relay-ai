@@ -1,0 +1,174 @@
+/**
+ * The built-in browser's bridge contract: the Electron main process
+ * (electron/browser-sessions.js) owns Chromium and returns raw, bounded data;
+ * the server owns validation, policy (lib/browserPolicy.ts), approvals,
+ * formatting and caps. Same process, no IPC: main parks the bridge on
+ * globalThis.__sparkChatBrowser before the server starts, and it is absent
+ * under `npm run dev`, `app:dev` and in node tests.
+ */
+export const BROWSER_ACTIONS = ["open", "snapshot", "click", "type", "press", "scroll", "wait", "screenshot", "back", "close"] as const;
+export type BrowserAction = typeof BROWSER_ACTIONS[number];
+
+/** Which approval rules a page falls under: a file inside the workspace, a loopback server, or anything else. */
+export type BrowserScope = "workspace" | "loopback" | "external";
+
+export type BrowserRequest = {
+  /** Session key: the run id, or conv:<conversationId> without a run. One page per session. */
+  session: string;
+  action: BrowserAction;
+  /** open: a file:// URL the server resolved inside the workspace, or an http(s) URL it checked. */
+  url?: string;
+  /** open: the run's workspace root; main confines file requests to it for the session. */
+  root?: string;
+  /** open: the app origin and loopback model servers, refused for the session (main adds the app origin itself). */
+  blockedOrigins?: string[];
+  /** click, type, scroll: a ref such as e3 from the latest snapshot. */
+  ref?: string;
+  /** type: the new value (replaces the field's); wait: the text to wait for. */
+  text?: string;
+  /** press, or after type: Enter, Tab, Escape, ArrowDown, Control+A. */
+  key?: string;
+  /** scroll: pixels, negative scrolls up; default one screen down. */
+  amount?: number;
+  /** wait: milliseconds. */
+  ms?: number;
+  /** open, snapshot: keep only elements and text lines containing this, before the caps apply. */
+  filter?: string;
+  /** click, type, press: resolve and describe the target without acting (approval flow). */
+  phase?: "inspect";
+  /** click, type, press: act only when the target's fingerprint still matches the inspected one. */
+  expect?: string;
+  /** A shorter limit than the action's own (open 20 s, wait ms + 1 s, others 10 s), 1,000–30,000 ms, e.g. a run's remaining time. */
+  timeoutMs?: number;
+};
+
+/** What the approval rules look at, for the element an action targets (the focused element for press). */
+export type ElementFacts = {
+  ref: string;
+  tag: string;
+  role: string;
+  /** Accessible name: aria-label, labelledby, label, alt, title, placeholder or text; at most 80 characters. */
+  name: string;
+  /** input or button type attribute, lower case. */
+  type?: string;
+  /** A button's value, or a field's value with passwords masked. */
+  value?: string;
+  title?: string;
+  /** A link's resolved target. */
+  href?: string;
+  /** The link has a download attribute. */
+  download?: boolean;
+  autocomplete?: string;
+  /** The field's name or id attribute. */
+  fieldName?: string;
+  /** Text of the field's label. */
+  label?: string;
+  placeholder?: string;
+  /** Accepts typed text: a text-like input, a textarea or contenteditable. */
+  editable?: boolean;
+  checked?: boolean;
+  disabled?: boolean;
+  /** Activating it submits its form: a submit button, an image input, or Enter in a field of that form. */
+  submits?: boolean;
+  /** The element's form: method in lower case, action as an absolute URL, and whether it has a password field. */
+  form?: { method: string; action: string; hasPassword: boolean };
+};
+
+export type SnapshotElement = {
+  ref: string;
+  role: string;
+  name: string;
+  tag: string;
+  type?: string;
+  /** Field value, passwords masked; the selected option of a select. */
+  value?: string;
+  checked?: boolean;
+  disabled?: boolean;
+  expanded?: boolean;
+  selected?: boolean;
+  href?: string;
+  /** canvas: the drawing buffer size. */
+  canvasWidth?: number;
+  canvasHeight?: number;
+  inViewport: boolean;
+  rect: { x: number; y: number; width: number; height: number };
+};
+
+export type PageSnapshot = {
+  viewport: { width: number; height: number };
+  /** Scroll offsets and the document's scrollable size. */
+  scroll: { x: number; y: number; width: number; height: number };
+  /** Visible interactive elements, viewport first then document order; at most 200. */
+  elements: SnapshotElement[];
+  /** Visible interactive elements found, before the cap. */
+  total: number;
+  /** Visible text (innerText); at most 20,000 characters. */
+  text: string;
+  textTruncated: boolean;
+  /** Module scripts on the page: relative ones fail in Chrome and Edge when the file is double-clicked. */
+  moduleScripts: number;
+};
+
+/** A visible canvas, sampled every 4th pixel of one or two captures of the viewport. */
+export type CanvasFigure = {
+  ref: string;
+  width: number;
+  height: number;
+  /** Part of the canvas inside the viewport, so the capture covered it. */
+  visible: boolean;
+  /** Standard deviation of luminance; under 3 is blank (one flat colour). */
+  stdev?: number;
+  blank?: boolean;
+  /** Mean absolute luminance change between captures 300 ms apart; over 1 is animating. */
+  diff?: number;
+  changed?: boolean;
+};
+
+export type ConsoleEntry = { seq: number; level: "error" | "warning" | "info" | "debug"; text: string; source?: string; line?: number };
+/** A failed or refused request, popup, download, file chooser or permission; url is origin+path or workspace-relative. */
+export type RequestEntry = { seq: number; url: string; reason: string };
+
+export type BrowserReply = {
+  /** The page's current URL, in full: the server shortens it for the model. */
+  url: string;
+  title: string;
+  ms: number;
+  /** The main frame loaded another document or changed its URL during the action. */
+  navigated: boolean;
+  /** HTTP status of the page's last main-frame response. */
+  status?: number;
+  /** Model-facing reason the action failed or did not happen. */
+  error?: string;
+  /** After open, snapshot and every action that ran on a live page. */
+  page?: PageSnapshot;
+  /** open and snapshot (two captures), screenshot (one capture). */
+  canvases?: CanvasFigure[];
+  /** The target of click, type and press, also in the inspect phase. */
+  element?: ElementFacts;
+  fingerprint?: string;
+  /** Ring buffers of the session, oldest first, with sequence numbers the server remembers. */
+  console: ConsoleEntry[];
+  failed: RequestEntry[];
+  blocked: RequestEntry[];
+  /** Highest sequence number in the session's buffers. */
+  seq: number;
+  /** One-off facts: a crash, a cancelled login, a native popup that cannot render here. */
+  notes: string[];
+  /** A workspace page loaded a module script or fetched a file: that Chrome and Edge refuse from file://. */
+  fidelity?: { moduleFromFile: boolean; fetchFromFile: boolean };
+  /** screenshot: PNG of the viewport. */
+  png?: Buffer;
+  width?: number;
+  height?: number;
+  /** screenshot: the whole viewport is one flat colour. */
+  blank?: boolean;
+  /** wait: the text appeared. */
+  found?: boolean;
+};
+
+export type BrowserBridge = Readonly<{
+  version: 1;
+  act(request: BrowserRequest, signal?: AbortSignal): Promise<BrowserReply>;
+  close(session: string): Promise<void>;
+  closeAll(): Promise<void>;
+}>;

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
 import { createDesktopHttpSession, trustedAppSession, protectAppNavigation, SESSION_HEADER } from "./http-session.js";
 import { installHtmlVerifier } from "./html-verifier.js";
+import { installAgentBrowser } from "./browser-sessions.js";
 
 /**
  * The window, and the server under it.
@@ -197,12 +198,14 @@ function installPageRenderer() {
 function installFolderPicker() {
   globalThis.__sparkChatOpenFile = (path) => shell.openPath(path);
   globalThis.__sparkChatPickFolder = async (current) => {
-    const parent = BrowserWindow.getAllWindows()[0];
-    const result = await dialog.showOpenDialog(parent, {
+    // The app window, never a hidden reader or an offscreen agent browser window.
+    const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+    const options = {
       title: "Choose the agent's workspace",
       defaultPath: current,
       properties: ["openDirectory", "createDirectory"],
-    });
+    };
+    const result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
     return result.canceled ? null : (result.filePaths[0] ?? null);
   };
 }
@@ -256,7 +259,11 @@ function createWindow(url) {
     },
   });
   mainWindow = window;
-  window.once("closed", () => { if (mainWindow === window) mainWindow = null; });
+  window.once("closed", () => {
+    if (mainWindow === window) mainWindow = null;
+    // Offscreen agent browser windows count as windows: without this, window-all-closed never fires.
+    void globalThis.__sparkChatStopBrowser?.();
+  });
 
   // No menu bar: this is an app window, not a browser.
   Menu.setApplicationMenu(null);
@@ -299,6 +306,7 @@ app.whenReady().then(async () => {
   // Installed before the server starts, so the very first tool call can use them.
   installPageRenderer();
   installHtmlVerifier();
+  installAgentBrowser();
   installFolderPicker();
   installGoogleWorkspaceBridge();
 
@@ -312,7 +320,8 @@ app.whenReady().then(async () => {
   }
 
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) void startServer().then(createWindow);
+    // Hidden readers and offscreen agent browsers are windows too; only the app window counts here.
+    if (!mainWindow || mainWindow.isDestroyed()) void startServer().then(createWindow);
   });
 });
 
@@ -324,12 +333,12 @@ app.whenReady().then(async () => {
 let readyToQuit = false;
 let shutdownStarted = false;
 app.on("before-quit", (event) => {
-  if (!readyToQuit && (globalThis.__sparkChatShutdown || globalThis.__sparkChatStopDownloads || globalThis.__sparkChatStopRuntime || globalThis.__sparkChatStopMcp || globalThis.__sparkChatStopDevelopment || globalThis.__sparkChatStopLocalModel || globalThis.__sparkChatStopGoogle)) {
+  if (!readyToQuit && (globalThis.__sparkChatShutdown || globalThis.__sparkChatStopDownloads || globalThis.__sparkChatStopRuntime || globalThis.__sparkChatStopMcp || globalThis.__sparkChatStopDevelopment || globalThis.__sparkChatStopLocalModel || globalThis.__sparkChatStopGoogle || globalThis.__sparkChatStopBrowser)) {
     event.preventDefault();
     if (!shutdownStarted) {
       shutdownStarted = true;
       desktopLog("info", "app.quit", {});
-      Promise.all([globalThis.__sparkChatShutdown?.(), globalThis.__sparkChatStopDownloads?.(), globalThis.__sparkChatStopRuntime?.(), globalThis.__sparkChatStopMcp?.(), globalThis.__sparkChatStopDevelopment?.(), globalThis.__sparkChatStopLocalModel?.(), globalThis.__sparkChatStopGoogle?.()]).catch(() => {}).finally(() => { readyToQuit = true; app.quit(); });
+      Promise.all([globalThis.__sparkChatShutdown?.(), globalThis.__sparkChatStopDownloads?.(), globalThis.__sparkChatStopRuntime?.(), globalThis.__sparkChatStopMcp?.(), globalThis.__sparkChatStopDevelopment?.(), globalThis.__sparkChatStopLocalModel?.(), globalThis.__sparkChatStopGoogle?.(), globalThis.__sparkChatStopBrowser?.()]).catch(() => {}).finally(() => { readyToQuit = true; app.quit(); });
     }
     return;
   }
