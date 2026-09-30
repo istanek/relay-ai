@@ -33,7 +33,9 @@ const probability = (value: unknown): value is number => typeof value === "numbe
  * a blocking gap with favorable decisions (partial review); supported. Advisory
  * criteria never appear in any branch. Thresholds default to the routing
  * settings in force; `scripts/jev-eval.mjs` passes others to re-score a
- * labelled set (phase C).
+ * labelled set (phase C). What a status does to the run is reviewRoute's
+ * (lib/reviewPresentation.ts): an uncertain verdict ends needs_review only for a
+ * blocker or a lean toward a problem, otherwise the run completes not verified.
  */
 export function reviewVerdict(answers: Record<string, ReviewAnswer>, gaps: CoverageGap[], labels: Record<string, string> = {}, thresholds: ReviewThresholds = REVIEW_THRESHOLDS): Pick<SemanticReview, "status" | "detail"> {
   const label = (id: string) => labels[id] || reviewCriterionLabel(id);

@@ -140,7 +140,7 @@ Kontrakt je strukturovaná interpretace modelu: objective/scope/constraints/acce
 
 Ověření provádí kód: příkaz musí skončit 0 bez timeoutu/cancel, `file_exists` musí být soubor, `file_contains` vyžaduje neprázdný očekávaný text a `source_url` dohledává úspěšný fetch přesného URL. Výsledky a evidence se ukládají s timestampem. Zápis a další potenciálně mutující akce včetně MCP invalidují staré verification. Metadata o existenci/hash nejsou funkční/browser test.
 
-Když model vrátí finální text a kontrakt má checks bez platného passed verification, harness automaticky spustí verify_task. Selhání stáhne předčasný text a vrátí smyčku k opravě. Volitelný Jev/type-safe review může požádat o jednu sémantickou opravu; nesupportovaný konec označuje `needs_review`. Google-derived běhy tuto pomocnou revizi vynechávají.
+Když model vrátí finální text a kontrakt má checks bez platného passed verification, harness automaticky spustí verify_task. Selhání stáhne předčasný text a vrátí smyčku k opravě. Volitelný Jev/type-safe review může požádat o jednu sémantickou opravu; výhrada, vysvětlená překážka a zdržení, které se kloní k problému, končí `needs_review`, jiné zdržení dokončí běh s odznakem „Jev: not verified“ a výpadek služby s „Jev: unavailable“ (`reviewRoute`, rozhodnutí vlastníka 2026-09-25). Google-derived běhy tuto pomocnou revizi vynechávají.
 
 Legitimní textový úkol může skončit bez tool calls. Není vynuceno, že každý run musí založit kontrakt. Bez smysluplného kontraktu a zapnuté/schopné sémantické revize tedy může modelová odpověď skončit `completed`, aniž by byla prokázána všechna uživatelova kritéria. Úzká handoff oprava tuto obecnou mezeru neřeší.
 

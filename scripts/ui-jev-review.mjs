@@ -18,7 +18,8 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
   if (request.url.endsWith("/systemone")) {
     const scenario = body.state.user_request;
     if (scenario === "unavailable") { response.writeHead(401); return response.end("Fixture unavailable"); }
-    const values = scenario === "inconclusive" ? { unsupported_completion: .39 } : scenario === "concern" ? { unsupported_completion: .96 } : { unsupported_completion: .02 };
+    // An abstention (.39) completes as not verified; one leaning toward an unsupported claim (.62) needs review.
+    const values = { unsupported_completion: { "not-verified": .39, leaning: .62, concern: .96 }[scenario] ?? .02 };
     return response.end(JSON.stringify(jevAnswers(body, values, "jev-fixture")));
   }
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Review fixture" }, finish_reason: "stop" }] }));
@@ -55,24 +56,39 @@ try {
   await page.waitForFunction(() => document.querySelector('[aria-label="Model"]')?.textContent?.includes("test-model"));
   await sessionFetch(env, url + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "light" }) });
   await page.reload(); await page.waitForFunction(() => document.querySelector('[aria-label="Model"]')?.textContent?.includes("test-model"));
-  for (const [scenario, label] of [["inconclusive", "Jev: inconclusive"], ["supported", "Jev: checks supported"], ["unavailable", "Jev: unavailable"], ["concern", "Jev: concern found"]]) {
+  for (const [scenario, label] of [["not-verified", "Jev: not verified"], ["leaning", "Jev: possible concern"], ["supported", "Jev: checks supported"], ["unavailable", "Jev: unavailable"], ["concern", "Jev: concern found"]]) {
     await page.getByRole("button", { name: "New chat", exact: true }).click();
     await page.getByRole("textbox", { name: "Message", exact: true }).fill(scenario);
     await page.getByRole("button", { name: "Send message" }).click();
     const badge = page.locator(".sp-review-note").filter({ hasText: label }); await badge.waitFor();
-    assert.equal(await page.locator(".sp-run-outcome").count(), scenario === "concern" ? 1 : 0);
-    if (scenario === "inconclusive") {
-      await shot("inconclusive-light.png");
+    assert.equal(await page.locator(".sp-run-outcome").count(), ["concern", "leaning"].includes(scenario) ? 1 : 0);
+    if (scenario === "not-verified") {
+      // A completed run: the badge, with its reason as the tooltip, is the only marker; no banner and no Continue.
+      assert.equal(await badge.getAttribute("data-tone"), "unverified");
+      assert.equal(await badge.getAttribute("title"), "No clear judgment on: Possible unsupported completion claim. This is not a confirmed error or a verification pass.");
+      assert.equal(await badge.evaluate(node => getComputedStyle(node).borderTopStyle), "solid", "a badge, not muted text");
+      await shot("not-verified-light.png");
       await page.locator(".sp-receipt > summary").click();
       await page.locator(".sp-jev-criteria").getByText(/Possible unsupported completion claim/).waitFor();
       await page.locator(".sp-jev-criteria").getByText(/39 % yes/).waitFor();
       await page.locator(".sp-jev-criteria").getByText(/Provides the outcome/).waitFor();
+      await page.locator(".sp-jev-review strong").filter({ hasText: "Jev: not verified" }).waitFor();
       await page.locator(".sp-jev-review").getByText(/not a confirmed error or a verification pass/).waitFor();
-      await page.getByRole("button", { name: "Continue task", exact: true }).waitFor();
+      assert.equal(await page.getByRole("button", { name: "Continue task", exact: true }).count(), 0, "a completed run offers no Continue");
+      await shot("not-verified-receipt-light.png");
+      // The downloaded run record says the same as the badge.
+      const record = await (await sessionFetch(env, url + await page.getByRole("link", { name: "Download full run record", exact: true }).getAttribute("href"))).json();
+      assert.deepEqual([record.run.status, record.run.review.label], ["completed", "Jev: not verified"]);
       await sessionFetch(env, url + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "dark" }) });
       await page.reload(); await page.locator('.sp-rail-row').filter({ hasText: 'Review fixture' }).first().click(); await badge.waitFor();
-      assert.equal(await page.locator(".sp-run-outcome").count(), 0, "Stored inconclusive run stays inconclusive after reopen");
-      await shot("inconclusive-dark.png");
+      assert.equal(await page.locator(".sp-run-outcome").count(), 0, "The stored completed run stays without a banner after reopen");
+      await shot("not-verified-dark.png");
+    }
+    if (scenario === "leaning") {
+      await page.locator(".sp-run-outcome").getByText("Jev could not decide, but leans toward a problem: Possible unsupported completion claim.", { exact: false }).waitFor();
+      await shot("leaning-dark.png");
+      await page.locator(".sp-run-outcome").getByRole("button", { name: "View details", exact: true }).click();
+      await page.getByRole("button", { name: "Continue task", exact: true }).waitFor();
     }
     if (scenario === "concern") {
       await page.getByText("Jev flagged a completion claim without supporting evidence.", { exact: false }).first().waitFor();
@@ -93,8 +109,17 @@ try {
   assert.equal(readFileSync(join(temp.path, "recovered.html"), "utf8"), "<!doctype html><title>Recovered code</title>");
   assert.equal(codingTurns, 3);
   await shot("coding-recovered.png");
+  // Diagnostics says the same: the not verified run is completed with its badge, the leaning one needs review.
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("region", { name: "Settings", exact: true }).getByRole("button", { name: "Diagnostics", exact: true }).click();
+  const diagnostics = page.getByRole("region", { name: "Diagnostics", exact: true });
+  await diagnostics.getByText(/1 completed not verified by Jev/).waitFor();
+  await diagnostics.getByText("Recent runs", { exact: true }).click();
+  const recentRows = await diagnostics.getByRole("table", { name: "Recent runs", exact: true }).locator("tbody tr").allInnerTexts();
+  for (const expected of [/completed · Jev: not verified/, /needs_review · Jev: possible concern/, /needs_review · Jev: concern found/, /completed · Jev: unavailable/]) assert.ok(recentRows.some(row => expected.test(row)), `${expected} in ${JSON.stringify(recentRows)}`);
+  await shot("diagnostics-dark.png");
   assert.deepEqual(errors, []);
-  console.log("PASS: supported, inconclusive, unavailable and concern are distinct; only concern has a banner; uncertain probabilities/details and Continue remain accessible; historical reload and both themes checked; a reasoning-only cutoff recovers and writes the file with a visible recovery record.");
+  console.log("PASS: not verified (completed, badge with its reason, no banner or Continue), leaning (needs review with a banner), supported, unavailable and concern are distinct; the run record and Diagnostics say the same; historical reload and both themes checked; a reasoning-only cutoff recovers and writes the file with a visible recovery record.");
 } catch (error) { if (app) await shot("failure.png").catch(() => {}); throw error; }
 finally {
   if (app) await app.close(); if (server?.exitCode === null) { const stopped = once(server, "exit"); server.kill(); await stopped; } await provider.close(); temp.cleanup();

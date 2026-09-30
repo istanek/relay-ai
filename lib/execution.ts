@@ -1,4 +1,5 @@
-import { addMessage, finishRun, getRun, listMessages, saveReceipt, touchConversation } from "./db";
+import { addMessage, finishRun, getJudgment, getRun, listMessages, saveReceipt, touchConversation } from "./db";
+import { reviewRoute, type ReviewRoute } from "./reviewPresentation";
 import { runChat, resolveEndpoint } from "./llm";
 import { beginRun } from "./runs";
 import { buildReceipt } from "./receipts";
@@ -14,6 +15,11 @@ import { bindRunToTask, isTaskBudgetError } from "./taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
 import { describeError, log } from "./log";
 import { runFinishedFields } from "./runTelemetry";
+
+/** How the run's last Jev review routed it (reviewRoute); null when no review ran. */
+function lastReviewRoute(runId: string): ReviewRoute | null {
+  try { const judgment = getJudgment(runId); return judgment ? reviewRoute(JSON.parse(judgment.response)) : null; } catch { return null; }
+}
 
 /** Shared lifecycle for interactive chats, scheduled tasks and delegated work. */
 export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit = () => {}, options: {
@@ -36,8 +42,9 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
     if (["completed", "needs_review"].includes(outcome.status)) await options.beforeFinish?.();
     controller.signal.throwIfAborted();
     finishRun(run.id, outcome.status, outcome.reason, outcome.stats);
-    // A recurring digest would fill a bot's memory with research trivia; one-time and interactive runs still learn.
-    if (outcome.status === "completed" && !isWorker() && !options.scheduled?.recurring) {
+    // A recurring digest would fill a bot's memory with research trivia; one-time and interactive runs still learn. An
+    // answer Jev could not verify completes, but lessons never come from unverified claims (as when it ended needs_review).
+    if (outcome.status === "completed" && !isWorker() && !options.scheduled?.recurring && lastReviewRoute(run.id) !== "not_verified") {
       // This optional post-task request cannot rewrite the already recorded outcome.
       // It holds the run open until it ends, so its time is logged with the run.
       const learnStarted = performance.now();
@@ -75,7 +82,9 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
       if (finished) {
         let usage: Partial<RunStats> = {};
         try { usage = JSON.parse(finished.stats || "{}"); } catch { /* Stats are optional in the log line. */ }
-        log(finished.status === "failed" ? "error" : "info", "run.finished", { runId: run.id, conversationId: run.conversation_id, status: finished.status, ms: (finished.ended ?? Date.now()) - finished.started,
+        // review: "completed" alone does not say whether Jev verified the answer.
+        const review = lastReviewRoute(run.id);
+        log(finished.status === "failed" ? "error" : "info", "run.finished", { runId: run.id, conversationId: run.conversation_id, status: finished.status, ...(review ? { review } : {}), ms: (finished.ended ?? Date.now()) - finished.started,
           rounds: usage.rounds ?? null, toolCalls: usage.toolCalls ?? null, promptTokens: usage.promptTokens ?? null, completionTokens: usage.completionTokens ?? null,
           ...runFinishedFields(usage), ...(learnMs === undefined ? {} : { learnMs }), error: finished.error.slice(0, 300) });
         emit({ type: "run", run: finished });

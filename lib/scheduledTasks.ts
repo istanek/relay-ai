@@ -119,10 +119,10 @@ function claimTask(id: string, now: number) {
 /** Failed runs in a row before a recurring schedule pauses itself. */
 export const SCHEDULE_FAILURE_LIMIT = 3;
 /**
- * A finished run either delivered an answer (completed, or needs_review: the
- * answer reached the user with a reviewer's flag) or it did not. A one-time task
- * pauses on its first failure; a recurring one after three in a row, so one
- * sleeping laptop or one inconclusive review does not silence an hourly digest.
+ * A finished run either delivered an answer (completed, including an answer Jev
+ * could not verify, or needs_review: the answer reached the user with a flag) or
+ * it did not. A one-time task pauses on its first failure; a recurring one after
+ * three in a row, so one sleeping laptop does not silence an hourly digest.
  */
 function reconcileTasks() {
   for (const task of scheduledTasks()) {

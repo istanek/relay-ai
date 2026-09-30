@@ -286,7 +286,8 @@ model that nobody will answer questions or approve actions, to decide and state
 assumptions itself, and to cover the period since the previous run unless the task
 says otherwise. A recurring schedule pauses only after three runs in a row that
 did not deliver an answer (a `needs_review` verdict from Jev is a delivered answer
-with a flag, not a failure); the task card shows how many failures remain before
+with a flag, and so is a completed answer Jev could not verify; neither is a
+failure); the task card shows how many failures remain before
 the pause. One-time tasks still pause on their first failure. Recurring runs skip
 the automatic lesson extraction, so hourly digests do not fill a bot's memory.
 

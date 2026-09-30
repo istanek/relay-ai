@@ -39,7 +39,7 @@ test("appearance API accepts same-origin changes and rejects cross-origin writes
 test("answer notices separate execution failures, inconclusive review and stopped work", () => {
   const run = { status: "needs_review", error: "Jev uncertain", receipt: JSON.stringify({ semanticReview: { status: "uncertain", coverage: "complete" } }) };
   assert.equal(runNotice(run), null);
-  assert.equal(reviewSummary(JSON.parse(run.receipt).semanticReview).label, "Jev: inconclusive");
+  assert.equal(reviewSummary(JSON.parse(run.receipt).semanticReview).label, "Jev: not verified");
   assert.equal(runNotice({ ...run, status: "failed" }).tone, "error");
   assert.equal(runNotice({ ...run, receipt: JSON.stringify({ verification: { passed: false } }) }).title, "Checks failed");
   assert.equal(runNotice({ ...run, status: "stopped" }).tone, "neutral");
@@ -53,10 +53,16 @@ test("answer notices separate execution failures, inconclusive review and stoppe
 test("Jev abstentions remain visible without yellow alarms; concrete concerns and failed checks stay prominent", () => {
   const review = { status: "uncertain", coverage: "complete", detail: "Inconclusive", probabilities: { addresses_request: .86, unsupported_completion: .39 } };
   const run = { status: "needs_review", error: review.detail, receipt: JSON.stringify({ semanticReview: review }) };
-  assert.equal(runNotice(run, review.detail), null);
-  assert.equal(reviewSummary(review).label, "Jev: inconclusive");
+  assert.equal(runNotice(run, review.detail), null, "A run stored as needs_review before the abstention rule keeps no banner.");
+  assert.equal(runNotice({ ...run, status: "completed", error: "" }), null, "An abstention completes the run: the badge says so, no banner.");
+  assert.deepEqual([reviewSummary(review).label, reviewSummary(review).tone], ["Jev: not verified", "unverified"]);
   assert.match(reviewSummary(review).detail, /Possible unsupported completion claim/);
   assert.match(reviewSummary(review).detail, /not a confirmed error or a verification pass/);
+  // Leaning toward a problem is why a run needs review, so the banner names the judgment.
+  const leaning = { ...review, probabilities: { addresses_request: .86, unsupported_completion: .62 } };
+  assert.deepEqual([reviewSummary(leaning).label, reviewSummary(leaning).tone], ["Jev: possible concern", "warning"]);
+  assert.match(reviewSummary(leaning).detail, /Leaning toward a problem: Possible unsupported completion claim\. Check the answer/);
+  assert.deepEqual(runNotice({ ...run, receipt: JSON.stringify({ semanticReview: leaning }) }), { tone: "warning", title: "Review needed", message: "Jev could not decide, but leans toward a problem: Possible unsupported completion claim." });
   assert.equal(reviewSummary({ ...review, status: "supported" }).label, "Jev: checks supported");
   const unavailable = { ...review, status: "unavailable", detail: "HTTP 401", probabilities: {} };
   assert.equal(reviewSummary(unavailable).label, "Jev: unavailable");

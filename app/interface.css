@@ -186,6 +186,8 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-receipt p, .sp-receipt li { overflow-wrap: anywhere; }
 .sp-review-note { color: var(--sp-muted); font-size: 11px; }
 .sp-review-note[data-tone="warning"] { color: var(--sp-warning); }
+/* A run Jev could not verify completes, so its note is a badge that stays noticeable without reading as a concern. */
+.sp-review-note[data-tone="unverified"] { padding: 0 7px; border: 1px solid var(--sp-line-strong); border-radius: 999px; color: var(--sp-ink); line-height: 1.6; cursor: help; }
 .sp-stats { color: var(--sp-muted); font-size: 11px; }
 .sp-continue { border: 1px solid var(--sp-line-strong); background: var(--sp-surface); border-radius: 7px; padding: 7px 10px; cursor: pointer; margin-top: 8px; }
 .sp-tool-activity { background: var(--sp-surface); border-bottom: 1px solid var(--sp-line); }

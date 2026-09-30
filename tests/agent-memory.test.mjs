@@ -36,6 +36,7 @@ test("partial-review presentation never hides genuine concerns, uncertainty or f
   for (const change of [{ status: "concern" }, { status: "unavailable" }, { coverage: "complete" }, { probabilities: { addresses_request: .5, unsupported_completion: .1 } }, { probabilities: {} }]) assert.equal(onlyPartialReview({ ...review, ...change }), false);
   assert.equal(runHasOnlyPartialReview({ ...run, receipt: JSON.stringify({ semanticReview: review, verification: { passed: false } }) }), false);
   assert.equal(runHasOnlyPartialReview({ ...run, status: "failed" }), false);
+  assert.equal(runHasOnlyPartialReview({ ...run, status: "completed" }), true, "A partial review now completes the run; runs stored as needs_review before read the same.");
 });
 
 test("automatic chat titles also work after partial Jev review and cannot overwrite a manual rename", async () => {
@@ -54,7 +55,7 @@ test("automatic chat titles also work after partial Jev review and cannot overwr
   const send = async id => (await chat(request({ conversationId: id, endpoint: "test", model: "test-model", message: { content: "Read the source file." } }))).text();
   const first = createConversation("New chat"); await send(first.id);
   assert.equal(getConversation(first.id).title, "Reading source evidence");
-  const run = listRuns(first.id)[0]; assert.equal(run.status, "needs_review"); assert.equal(runHasOnlyPartialReview(run), true);
+  const run = listRuns(first.id)[0]; assert.equal(run.status, "completed", "Favorable judgments on excerpts complete the run as not verified"); assert.equal(runHasOnlyPartialReview(run), true);
   const second = createConversation("New chat"); manuallyRename = second.id; await send(second.id);
   assert.equal(getConversation(second.id).title, "My own title");
 });

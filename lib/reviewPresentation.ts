@@ -55,8 +55,9 @@ export function judgmentsSupport(review: Pick<SemanticReview, "answers" | "proba
 export function onlyPartialReview(review?: SemanticReview | null): boolean {
   return Boolean(review && review.status === "uncertain" && review.coverage === "excerpted" && judgmentsSupport(review));
 }
+/** A partial review completes the run (reviewRoute); runs recorded before that ended needs_review and read the same. */
 export function runHasOnlyPartialReview(run: AgentRun): boolean {
-  if (run.status !== "needs_review" || !run.receipt) return false;
+  if ((run.status !== "completed" && run.status !== "needs_review") || !run.receipt) return false;
   try {
     const receipt = JSON.parse(run.receipt);
     return receipt.verification?.passed !== false && onlyPartialReview(receipt.semanticReview);
@@ -96,20 +97,73 @@ export function openQuestions(review: Pick<SemanticReview, "answers" | "probabil
   };
 }
 
+/**
+ * Even odds. An undecided noul leans to the side holding more than half its probability (noul.md: "a value near 0.5
+ * means the model gives yes and no similar probability"); an undecided Choice leans to `choice`, its most probable
+ * option, which the receipt shows as "Unclear, leaning …". This defines leaning; it is not a tuned threshold.
+ */
+export const EVEN_ODDS = 0.5;
+/**
+ * Whether an answer points toward an unsupported claim or an unmet outcome: a noul on the problem side of even odds, a
+ * Choice whose decision (undecided: its most probable option) is "does not address it", an explained blocker or
+ * "unmet". "Not shown by evidence" is the abstention itself and leans nowhere; advisory questions never count. Reads
+ * phase-B answers and older probability-only receipts alike (reviewAnswers).
+ */
+export function leansNegative(id: string, answer: ReviewAnswer): boolean {
+  if (isAdvisory(id) || favorable(id, answer)) return false;
+  if (answer.kind === "noul") {
+    // unsupported_completion asks whether there is a problem; every other noul asks whether something holds.
+    const problem = id === "unsupported_completion";
+    if (answer.decision !== "unclear") return answer.decision === (problem ? "yes" : "no");
+    return problem ? answer.value > EVEN_ODDS : answer.value < EVEN_ODDS;
+  }
+  const option = answer.decision === "unclear" ? answer.value : answer.decision;
+  if (id === "addresses_request") return option === "other" || option === "explains_blocker";
+  return id.startsWith("criterion_") && option === "unmet";
+}
+/** The question ids whose answers lean toward a problem, in the order Jev answered them. */
+export function negativeLeans(review: Pick<SemanticReview, "answers" | "probabilities">): string[] {
+  return Object.entries(reviewAnswers(review)).filter(([id, answer]) => leansNegative(id, answer)).map(([id]) => id);
+}
+
+/**
+ * What an independent review does to the run's final status (owner decision 2026-09-25, reversing "every uncertain
+ * review needs review"). Jev is evidence, never authorization, and an abstention is not a concern. Loops, failed checks
+ * and unfinished handoffs end needs_review in the loop itself, whatever a review said.
+ * - supported: the run completes.
+ * - not_verified: Jev abstained without leaning toward a problem, or judged favorably on excerpts only (partial review);
+ *   the run completes with a visible "Jev: not verified".
+ * - unavailable: the review did not run; the run completes with "Jev: unavailable".
+ * - needs_review: a concern (after its one repair), an explained blocker, or an abstention that leans negative.
+ */
+export type ReviewRoute = "supported" | "not_verified" | "unavailable" | "needs_review";
+export function reviewRoute(review: Pick<SemanticReview, "status" | "answers" | "probabilities">): ReviewRoute {
+  if (review.status === "supported" || review.status === "unavailable") return review.status;
+  return review.status === "concern" || negativeLeans(review).length ? "needs_review" : "not_verified";
+}
+
+/** The badge of an answer Jev could not verify; its run completed. */
+export const NOT_VERIFIED = "Jev: not verified";
 /** A completed review is not a guarantee. Keep every outcome visible without
  * turning an abstention or a service outage into an accusation about the answer. */
-export function reviewSummary(review?: SemanticReview | null): { label: string; detail: string; tone: "neutral" | "warning" } | null {
+export function reviewSummary(review?: SemanticReview | null): { label: string; detail: string; tone: "neutral" | "warning" | "unverified" } | null {
   if (!review) return null;
   if (review.status === "unavailable") return { label: "Jev: unavailable", detail: "The review did not run successfully. The answer has not been checked by Jev.", tone: "neutral" };
   if (review.status === "concern") return { label: "Jev: concern found", detail: review.detail, tone: "warning" };
   if (review.status === "supported") return { label: "Jev: checks supported", detail: "The supplied evidence supports the checked criteria. This does not independently verify the answer's truth.", tone: "neutral" };
-  if (onlyPartialReview(review)) return { label: "Jev: partial review", detail: "Favorable judgments on excerpts; the complete evidence was not checked.", tone: "neutral" };
-  if (review.status === "uncertain" && reviewAnswers(review).addresses_request?.decision === "explains_blocker") return { label: "Jev: blocker explained", detail: review.detail, tone: "neutral" };
-  const { unclear, notShown } = openQuestions(review);
+  if (onlyPartialReview(review)) return { label: NOT_VERIFIED, detail: "Favorable judgments on excerpts; the complete evidence was not checked.", tone: "unverified" };
+  if (reviewAnswers(review).addresses_request?.decision === "explains_blocker") return { label: "Jev: blocker explained", detail: review.detail, tone: "neutral" };
+  const { unclear, notShown } = openQuestions(review), leaning = negativeLeans(review);
   const parts = [unclear.length ? `No clear judgment on: ${unclear.join("; ")}.` : "", notShown.length ? `Not shown by the supplied evidence: ${notShown.join("; ")}.` : ""].filter(Boolean);
   // Only gaps that could change a decision earn the caveat; receipts written before phase B only know the boolean.
   const limited = review.gaps ? blockingGaps(review.gaps, Object.keys(reviewAnswers(review))).length > 0 : review.coverage === "excerpted";
-  return { label: "Jev: inconclusive", detail: `${parts.length ? parts.join(" ") : "Jev did not reach a clear judgment."}${limited ? " Some inputs were shortened or omitted." : ""} This is not a confirmed error or a verification pass.`, tone: "neutral" };
+  const why = `${parts.length ? parts.join(" ") : "Jev did not reach a clear judgment."}${limited ? " Some inputs were shortened or omitted." : ""}`;
+  if (leaning.length) return { label: "Jev: possible concern", detail: `${why} Leaning toward a problem: ${leaning.map(id => reviewCriterionLabel(id, review)).join("; ")}. Check the answer before relying on it.`, tone: "warning" };
+  return { label: NOT_VERIFIED, detail: `${why} This is not a confirmed error or a verification pass.`, tone: "unverified" };
+}
+/** The review stored in a finished run's receipt, for lists and exports; null without one or when the receipt is damaged. */
+export function runReview(run?: Pick<AgentRun, "receipt"> | null): SemanticReview | null {
+  try { return (JSON.parse(run?.receipt || "null") as RunReceipt | null)?.semanticReview ?? null; } catch { return null; }
 }
 
 /** Decision first, figure second: what the application concluded per criterion, then the number it concluded it from. */
@@ -162,8 +216,13 @@ export function runNotice(run?: AgentRun, error?: string | null): { tone: "error
   if (error && error !== receipt?.semanticReview?.detail) return { tone: "error", title: "Task failed", message: "The agent could not finish this task." };
   if (receipt?.verification?.passed === false) return { tone: "error", title: "Checks failed", message: "One or more acceptance checks did not pass." };
   if (run?.status === "needs_review") {
-    if (receipt?.semanticReview?.status === "uncertain" || receipt?.semanticReview?.status === "unavailable") return null;
-    return { tone: "warning", title: "Review needed", message: receipt?.semanticReview?.status === "concern" ? receipt.semanticReview.detail : "This result could not be fully verified." };
+    const review = receipt?.semanticReview;
+    if (review?.status === "concern") return { tone: "warning", title: "Review needed", message: review.detail };
+    // An explained blocker speaks for itself in the answer; a lean toward a problem is why the run waits for the user.
+    const leaning = review?.status === "uncertain" && reviewAnswers(review).addresses_request?.decision !== "explains_blocker" ? negativeLeans(review) : [];
+    if (leaning.length) return { tone: "warning", title: "Review needed", message: `Jev could not decide, but leans toward a problem: ${leaning.map(id => reviewCriterionLabel(id, review)).join("; ")}.` };
+    if (review?.status === "uncertain" || review?.status === "unavailable") return null;
+    return { tone: "warning", title: "Review needed", message: "This result could not be fully verified." };
   }
   if (run?.status === "stopped") return { tone: "neutral", title: "Stopped", message: "You can continue from the saved progress." };
   if (run?.status === "interrupted") return { tone: "neutral", title: "Interrupted", message: "The last run ended before it finished." };

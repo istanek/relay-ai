@@ -279,6 +279,46 @@ Oprava po nezávislé kontrole (tentýž den):
   navazujícího běhu vyčerpají rozpočet argumentů, lint dřívějšího běhu selhal a testy prošly,
   odpověď tvrdí, že prošel i lint. Stará verze ho označila jako nahrazený, nová ne.
 
+## Stav: výsledek běhu, když se Jev zdrží (2026-09-30)
+
+Rozhodnutí vlastníka z 25. 9. obrací dřívější pravidlo „každý posudek `uncertain` končí
+`needs_review`“ (bod 7 výše, HANDOFF). Zdržení Jeva (neumí rozhodnout) není výhrada: běh skončí
+`completed` s viditelným odznakem „Jev: not verified“. `needs_review` zůstává pro výhradu Jeva
+(po jedné opravě), vysvětlenou překážku, zdržení, které se kloní k problému, smyčky, neprošlé
+checky a nedokončený handoff. V rozboru běhů z 25. 9. bylo zdržení příčinou 6 z 9 needs_review
+aktuálního buildu, takže stav přestával cokoli znamenat.
+
+- **Jedno místo.** `reviewRoute` (`lib/reviewPresentation.ts`) mapuje uložený posudek na
+  `supported` / `not_verified` / `unavailable` / `needs_review` a `runLoopCompletion` jen podle
+  něj nastaví needs_review. Jev zůstává důkazem: `reviewVerdict`, otázky, prahy, stav `uncertain`
+  ani jedno opravné kolo po výhradě se neměnily. Smyčky, checky a handoff o stavu rozhodují
+  dřív, než se Jev vůbec zeptá.
+- **Náklon k problému** (`leansNegative`): noul na straně problému od sudé šance 0,5
+  (`unsupported_completion` nad 0,5, ostatní nouly pod 0,5; noul.md: hodnota u 0,5 znamená
+  podobnou pravděpodobnost ano i ne) a Choice, jejíž rozhodnutí, nebo když nerozhodla, její
+  nejpravděpodobnější volba (`choice`, v účtence „Unclear, leaning …“) je „neřeší požadavek“,
+  „vysvětluje překážku“ nebo „nesplněno“. Slabé záporné volby pod 0,75 se tak počítají také.
+  „Neukázáno důkazy“ je samo zdržení a nikam se nekloní; poradní otázky se nepočítají. 0,5 je
+  definice náklonu, ne laděný práh; `review.finished` nese hodnoty, takže jde přepočítat.
+- **Částečný posudek** (příznivá rozhodnutí jen nad výňatky) teď také dokončí běh s odznakem
+  „Jev: not verified“ (dřív needs_review s poznámkou „partial review“).
+- **UI.** Na tahu ve shrnutí Run details odznak „Jev: not verified“ jako rámeček (světlý i tmavý
+  motiv) s důvodem v tooltipu, bez banneru a bez Continue; zdržení s náklonem má odznak
+  „Jev: possible concern“, banner „Review needed · Jev could not decide, but leans toward a
+  problem: …“ a Continue. Totéž říká účtenka, stažený záznam běhu (`run.review`), Diagnostika
+  (Recent runs „completed · Jev: not verified“, v Runs počet dokončených neověřených), Obsidian
+  report, historie běhu (journal „Status: completed · Jev: not verified“), historie úloh v Tasks
+  a delegovaní workeři (rodičovský model dostane pole `review`). Řádek `run.finished` v logu má
+  `review` (route posledního posudku).
+- **Učení** se běhu „not verified“ nekoná, stejně jako dřív u needs_review: lekce nemají vznikat
+  z neověřených tvrzení. U `supported` a `unavailable` beze změny.
+- **Scheduler:** completed je doručení, takže neověřený běh se počítá jako doručený, jako dřív
+  needs_review.
+- **Staré běhy** se nepřepisují. Uložený needs_review se zdržením ukáže nový odznak a dál nabízí
+  Continue, bez banneru.
+- Testy: `tests/run-outcome.test.mjs` (jeden test na každou kategorii needs_review a na zdržení,
+  plus scheduler, exporty a worker) a Electron `scripts/ui-jev-review.mjs`.
+
 ## Mimochodem: databáze profilu (opraveno 2026-09-23 dopoledne)
 
 Původní verze tohoto oddílu tvrdila, že hlavní soubor profilové databáze obsahuje jen

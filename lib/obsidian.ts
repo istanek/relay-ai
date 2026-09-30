@@ -5,6 +5,7 @@ import { db, getConversation, getRun, getSetting, setSetting, listMessages, list
 import { agentJournalMetadata, listAgentMemories, memoryBotId, memorySafeText } from "./agentMemory";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { resolveInside, workspaceRoot } from "./workspace";
+import { reviewSummary } from "./reviewPresentation";
 import type { RunReceipt } from "./types";
 
 export const OBSIDIAN_FOLDERS = ["Reports", "Markdowns", "Code reviews", "Chats", "Assets", "Agents"];
@@ -88,10 +89,12 @@ export function exportObsidian(input: { kind: "chat" | "report" | "file"; conver
     if (!run || !conversation) throw new Error("A run is required for a report.");
     let receipt: RunReceipt | null; try { receipt = JSON.parse(run.receipt || "null"); } catch { receipt = null; }
     mainPath = note("Reports", receipt?.objective || conversation.title);
-    const parts = [header("report", receipt?.objective || conversation.title), link(mainPath, chatPath, "Source chat"), `\nStatus: **${run.status}**\n\nModel: ${safeText(run.model)}\n\nWorkspace: ${safeText(run.workspace)}`];
+    // The same badge and reason as Run details, so a completed run Jev could not verify reads "Jev: not verified" here too.
+    const review = reviewSummary(receipt?.semanticReview);
+    const parts = [header("report", receipt?.objective || conversation.title), link(mainPath, chatPath, "Source chat"), `\nStatus: **${run.status}**${review ? ` · ${review.label}` : ""}\n\nModel: ${safeText(run.model)}\n\nWorkspace: ${safeText(run.workspace)}`];
     if (receipt?.contract) parts.push("## Acceptance criteria\n\n" + receipt.contract.acceptance.map(value => `- ${safeText(value)}`).join("\n"));
     if (receipt?.verification) parts.push("## Checks\n\n" + receipt.verification.results.map(result => `- ${result.passed ? "Passed" : "Failed"}: ${safeText(result.check.description)} — ${safeText(result.detail)}`).join("\n"));
-    if (receipt?.semanticReview) parts.push(`## Semantic review\n\nJev: ${receipt.semanticReview.status}\n\n${receipt.semanticReview.detail}`);
+    if (receipt?.semanticReview && review) parts.push(`## Semantic review\n\n${review.label}\n\n${review.detail}${receipt.semanticReview.status === "unavailable" ? `\n\n${receipt.semanticReview.detail}` : ""}`);
     if (receipt?.changes.length) parts.push("## Changed files\n\n" + receipt.changes.map(change => `- ${safeText(change.path)} · SHA-256 ${change.sha256}`).join("\n"));
     if (receipt?.sources.length) parts.push("## Sources\n\n" + receipt.sources.filter(source => /^https?:\/\//i.test(source.url)).map(source => `- ${source.url}`).join("\n"));
     parts.push("## Result\n\n" + listMessages(conversation.id).filter(message => message.run_id === run.id && message.role === "assistant" && message.content && message.state !== "rejected").map(message => message.content).join("\n\n"));

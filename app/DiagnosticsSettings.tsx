@@ -31,7 +31,7 @@ function SpeedSection({ speed }: { speed: DiagnosticsReport["speed"] }) {
       <table aria-label="Recent runs"><thead><tr><th>Ended</th><th>Kind</th><th>Status</th><th>Model</th><th>Rounds</th><th>Total</th><th>First token</th><th>Generation</th><th>Cache reuse</th><th>Tools</th><th>Jev</th></tr></thead><tbody>
         {speed.recent.map(run => <tr key={run.runId}>
           <td title={run.runId}>{run.ended === null ? "—" : new Date(run.ended).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</td>
-          <td>{run.kind}</td><td>{run.status}</td><td>{run.model}</td><td>{figure(run.rounds, String)}</td><td>{figure(run.ms, elapsed)}</td>
+          <td>{run.kind}</td><td>{run.status}{run.review && <small> · {run.review}</small>}</td><td>{run.model}</td><td>{figure(run.rounds, String)}</td><td>{figure(run.ms, elapsed)}</td>
           <td>{figure(run.ttftMs, elapsed)}</td><td>{figure(run.decodeTps, rate)}</td><td>{figure(run.cacheHitPct, percent)}</td>
           <td>{figure(run.toolsMs, elapsed)}</td><td>{figure(run.reviewMs, elapsed)}</td>
         </tr>)}
@@ -85,7 +85,7 @@ export default function DiagnosticsSettings() {
       <h3>Contents</h3>
       <dl>
         <dt>Conversations</dt><dd>{report.counts.conversations} <small>· {report.counts.messages} messages</small></dd>
-        <dt>Runs</dt><dd>{Object.entries(report.counts.runs).map(([status, count]) => `${count} ${status}`).join(", ") || "none"}</dd>
+        <dt>Runs</dt><dd>{Object.entries(report.counts.runs).map(([status, count]) => `${count} ${status}`).join(", ") || "none"}{report.counts.notVerified > 0 && <small> · {report.counts.notVerified} completed not verified by Jev</small>}</dd>
         <dt>Bots</dt><dd>{report.counts.bots}</dd>
         <dt>Tasks</dt><dd>{report.counts.tasks.enabled} enabled, {report.counts.tasks.paused} paused <small>· scheduler {report.scheduler.running ? "running" : "not running"}</small></dd>
         <dt>Jev judgments</dt><dd>{report.counts.judgments}</dd>

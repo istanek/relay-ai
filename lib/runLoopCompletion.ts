@@ -5,7 +5,7 @@ import { hasVerifiableArtifacts, verificationIsCurrent } from "./artifactVerific
 import { isPendingHandoffReply } from "./handoffContinuation";
 import { harnessSettings } from "./harnessSettings";
 import { reviewAnswer } from "./typesafe";
-import { onlyPartialReview, reviewAnswers } from "./reviewPresentation";
+import { reviewAnswers, reviewRoute } from "./reviewPresentation";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { classifyFailure } from "./failures";
 import { observeProgress } from "./runLoopDispatch";
@@ -18,8 +18,9 @@ import type { HandoffGuard, LoopVerdict, RecoveryCounters, RunContext, RunLedger
  * verification prologue. The three completion gates run in a fixed order with
  * the same writes as before: a stale handoff acknowledgement, the automatic
  * verify_task when a contract or verifiable artifact exists without a current
- * verification, then the optional Jev review. The function tells the loop
- * whether to keep going or to end the run.
+ * verification, then the optional Jev review, whose route (reviewRoute in
+ * lib/reviewPresentation.ts) is the only way a review changes the final status.
+ * The function tells the loop whether to keep going or to end the run.
  *
  * The two verify_task variants are intentionally different and stay so: the
  * resume variant emits its own stage events, archives with a fresh request
@@ -82,7 +83,8 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
       const reviewStarted = performance.now();
       const review = await reviewAnswer(ctx.conversationId, ctx.runId, content, ctx.signal);
       addTime(ledger.speed, "reviewMs", reviewStarted);
-      const reviewState = review.status === "supported" || onlyPartialReview(review) ? "done" : "warning";
+      // The step warns when the review found a problem or did not run; an abstention is shown by the run's "Jev: not verified" badge.
+      const route = reviewRoute(review), reviewState = route === "supported" || route === "not_verified" ? "done" : "warning";
       // The model sees the outcome and the decisions, not the full receipt; the complete review stays in the judgments table for the receipt.
       addMessage(ctx.conversationId, "tool", JSON.stringify({ status: review.status, detail: review.detail, coverage: review.coverage, decisions: Object.fromEntries(Object.entries(reviewAnswers(review)).map(([key, answer]) => [key, answer.decision])) }), { runId: ctx.runId, toolCallId: id, name: "review_answer", detail: review.detail, state: reviewState });
       ctx.emit({ type: "stage", id, label: "Reviewing the answer with Jev", detail: review.detail, icon: "chart", state: reviewState });
@@ -93,8 +95,10 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
         verdict.repairNote = `Your previous answer was withdrawn before the user saw it because the independent reviewer flagged: ${review.detail} Correct the flagged claims against the recorded tool results, or state plainly what could not be verified.`;
         round.retractCandidate(); return "continue";
       }
-      // Concern and uncertainty route the answer to the user; a reviewer outage leaves a completed run completed, visible as "Jev: unavailable".
-      if (review.status === "concern" || review.status === "uncertain") { verdict.status = "needs_review"; verdict.finalReason = review.detail; }
+      // Jev is evidence, never authorization (reviewRoute, owner decision 2026-09-25): a concern, an explained blocker or an
+      // abstention that leans toward a problem routes the answer to the user as needs_review. Any other abstention, and
+      // favorable judgments on excerpts, complete the run as "Jev: not verified"; an outage completes it as "Jev: unavailable".
+      if (route === "needs_review") { verdict.status = "needs_review"; verdict.finalReason = review.detail; }
     } catch (error) {
       addMessage(ctx.conversationId, "tool", JSON.stringify({ error: String(error), cancelled: true }), { runId: ctx.runId, toolCallId: id, name: "review_answer", detail: String(error), state: "stopped" });
       throw error;
