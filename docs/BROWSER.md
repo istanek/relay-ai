@@ -260,7 +260,7 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
 
   | Action | Time |
   |---|---|
-  | open of a file fixture, including window creation | 298–310 ms |
-  | snapshot | 2–3 ms |
+  | open of a file fixture, including window creation | 256–310 ms |
+  | snapshot | 1–3 ms |
   | screenshot | 16–35 ms |
-  | open of the WebGL page, including the 300 ms canvas check | 542–548 ms |
+  | open of the WebGL page, including the 300 ms canvas check | 531–548 ms |

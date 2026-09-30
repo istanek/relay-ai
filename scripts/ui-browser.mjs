@@ -50,7 +50,7 @@ export function start(canvas) {
   };
   requestAnimationFrame(frame);
 }`);
-  if (path === "/ext/page.html") return send("text/html", `<!doctype html><title>External</title><p>External page</p><script>
+  if (path === "/ext/page.html") return send("text/html", `<!doctype html><title>External</title><p>External page</p><a href="http://127.0.0.1:${receiver.address().port}/nav">Go local</a><script>
 fetch("http://127.0.0.1:${receiver.address().port}/probe").catch(() => {});
 fetch("http://localhost:${receiver.address().port}/probe2").catch(() => {});
 new Image().src = "http://192.168.77.1/x.png";
@@ -272,6 +272,10 @@ try {
   reply = ok(await act({ session: "s-ext", action: "open", url: "http://ext.spark-test.example/ext/page.html", ...base }), "open external page");
   const privateNetwork = reply.blocked.filter(item => item.reason === "private-network").map(item => item.url);
   for (const expected of [`http://127.0.0.1:${receiverPort}/probe`, `http://localhost:${receiverPort}/probe2`, "http://192.168.77.1/x.png"]) assert.ok(privateNetwork.includes(expected), `${expected} in ${JSON.stringify(reply.blocked)}`);
+  // A link on the external page that leads to loopback: the page's own navigation is refused.
+  reply = ok(await act({ session: "s-ext", action: "click", ref: refOf(reply, "Go local") }), "click a loopback link on an external page");
+  assert.equal(reply.navigated, false); assert.match(reply.url, /ext\.spark-test\.example\/ext\/page\.html$/);
+  assert.ok(reply.blocked.some(item => item.url === `http://127.0.0.1:${receiverPort}/nav` && item.reason === "private-network"), JSON.stringify(reply.blocked));
   reply = ok(await act({ session: "s-ext", action: "back" }), "back to the loopback page");
   assert.match(reply.url, /\/loop\/a\.html$/, "the server's own back is not a private-network request");
   reply = await act({ session: "s-ext", action: "open", url: "http://ext.spark-test.example/ext/redirect", ...base });

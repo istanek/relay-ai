@@ -217,8 +217,11 @@ class BrowserSession {
     wc.setWindowOpenHandler(({ url }) => { this.record("blocked", url, "popup"); return { action: "deny" }; });
     wc.on("will-attach-webview", event => event.preventDefault());
     wc.on("will-prevent-unload", event => event.preventDefault());
-    wc.on("will-navigate", (event, url) => this.pageNavigation(event, event.url ?? url, "mainFrame", this.pageUrl));
-    wc.on("will-frame-navigate", event => { if (!event.isMainFrame) this.pageNavigation(event, event.url, "subFrame", this.frameOrigin(event.frame?.parent) ?? this.pageUrl); });
+    // Judged from the frame that started it: an external iframe cannot send the page to loopback either.
+    wc.on("will-navigate", (event, url) => this.pageNavigation(event, event.url ?? url, "mainFrame", this.frameOrigin(event.initiator) ?? this.pageUrl));
+    wc.on("will-frame-navigate", event => {
+      if (!event.isMainFrame) this.pageNavigation(event, event.url, "subFrame", this.frameOrigin(event.initiator) ?? this.frameOrigin(event.frame?.parent) ?? this.pageUrl);
+    });
     wc.on("will-redirect", (event, url) => {
       if (event.isMainFrame === false) return;
       const target = event.url ?? url;
