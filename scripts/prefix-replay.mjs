@@ -31,21 +31,24 @@
 // last user message, like Qwen3). Each is run with reasoning_content not sent back (SPARK_REASONING_ECHO=off), sent back
 // for the current run only ("run"), for every run the template keeps ("all") and as the app decides by default
 // (lib/reasoningEcho.ts), for a full-attention model and for a hybrid model that resumes only from context checkpoints
-// (--checkpoint-min-step 1024, which the app sets for hybrid and sliding-window models, and the default 8192).
-// Warm: one slot keeps the conversation from request to request; every request after the first. Cold: the same requests,
-// but each follow-up run starts on an empty slot the app does not see (an evicted slot without llama-server's RAM prompt
-// cache, a server it did not start restarting), so its first request is processed from scratch. Seen: the same, but the
+// (--checkpoint-min-step 1024, which the app sets for hybrid and sliding-window models, and the default 8192). llama-server
+// b10360 also saves a checkpoint a few tokens before the end of every prompt, so for a turn left out once the attention
+// figure is the closer one. Warm: one slot keeps the conversation from request to request; every request after the first.
+// Cold: the same requests, but each follow-up run starts on an empty slot the app does not see (another task cleared it
+// and the RAM prompt cache did not keep its state, over --cache-ram; a server it did not start restarting), so its first
+// request is processed from scratch. Seen: the same, but the
 // app sees it (its own local server restarted with the app or reloaded before every follow-up) and sends no earlier run's
 // reasoning then (lib/reasoningEcho.ts); only a variant that sends earlier reasoning changes. Prompts: the size of every
 // request's prompt together, what a server without a prompt cache would process.
 // --followups=N plays N follow-up runs instead of one (the later ones each read the script, run it and write a report),
 // --reasoning-scale=X multiplies every reply's reasoning (0.4-1.8 KB at 1), --styles= picks the templates.
-// --bounds=prev,32 adds what-if variants of the default that bound earlier runs' reasoning where a follow-up starts, which
-// the app does not do: only the previous run's turns keep theirs (prev), or the newest N KB of it.
+// --bounds=16,none,prev adds variants of the default with another bound on earlier runs' reasoning: N KB, none (every
+// earlier turn until the horizon moves, the default before the bound), or the what-if that only the previous run's turns
+// keep theirs where a follow-up starts (prev; the horizon moves then, which the app does not do).
 //
 //   node --experimental-strip-types --no-warnings --import ./tests/register.mjs scripts/prefix-replay.mjs
 //     [--endpoint=llama,cloud] [--ctx=32768,262144] [--clock=fixed,tick61] [--thinking] [--followups=1] [--reasoning-scale=1]
-//     [--styles=preserve,all,turn] [--bounds=prev,16,32] [--no-cutoff] [--no-steer] [--no-followup] [--switch-reasoning] [--quiet]
+//     [--styles=preserve,all,turn] [--bounds=16,none,prev] [--no-cutoff] [--no-steer] [--no-followup] [--switch-reasoning] [--quiet]
 //     [--snippets] [--json=<file under tests/.tmp/speed-design>]
 //
 // Nothing here touches a real profile: SPARK_CHAT_DB is :memory:, logging is
@@ -82,7 +85,7 @@ const QUIET = Boolean(option("quiet", false)), SNIPPETS = Boolean(option("snippe
 const FOLLOWUPS = WITH_FOLLOWUP ? Math.max(1, Math.floor(Number(option("followups", 1))) || 1) : 0;
 const REASONING_SCALE = Math.max(0.1, Number(option("reasoning-scale", 1)) || 1);
 const STYLES = list(option("styles", "preserve,all,turn")).filter(style => ["preserve", "all", "turn"].includes(style));
-const BOUNDS = option("bounds", false) ? list(option("bounds", "")).filter(bound => bound === "prev" || Number(bound) > 0) : [];
+const BOUNDS = option("bounds", false) ? list(option("bounds", "")).filter(bound => bound === "prev" || bound === "none" || Number(bound) >= 0) : [];
 const JSON_OUT = option("json", "");
 
 const repo = resolve(fileURLToPath(new URL("../", import.meta.url)));
@@ -255,21 +258,15 @@ function freezePerRun(body, entry, memo) {
 }
 
 // ---------------------------------------------------------------- one scenario
-/** The what-if of --bounds, before a follow-up starts: the horizon (lib/reasoningEcho.ts) moves so that only the previous
- *  run's turns keep their reasoning ("prev"), or the newest N KB of what the conversation sends; never back. */
-function boundEarlier(conversationId, bound) {
+/** The what-if --bounds=prev, before a follow-up starts: the horizon (lib/reasoningEcho.ts) moves so that only the previous
+ *  run's turns keep their reasoning; never back. */
+function previousRunOnly(conversationId) {
   const rows = listMessages(conversationId), from = getAgentState(conversationId).reasoningFrom;
-  const stored = from ? rows.findIndex(row => row.id === from) : -1;
-  let at = rows.length - 1;
-  if (bound === "prev") at = rows.findIndex(row => row.run_id === rows.at(-1)?.run_id) - 1;
-  else for (let index = rows.length - 1, kept = 0; index > stored; index--) {
-    const row = rows[index], bytes = row.role === "assistant" ? Buffer.byteLength(row.reasoning ?? "") : 0;
-    if (!bytes) continue;
-    if (kept + bytes > Number(bound) * 1024) break;
-    kept += bytes; at = index - 1;
-  }
+  const stored = from ? rows.findIndex(row => row.id === from) : -1, at = rows.findIndex(row => row.run_id === rows.at(-1)?.run_id) - 1;
   if (at > stored) saveReasoningFrom(conversationId, rows[at].id);
 }
+/** SPARK_REASONING_ECHO_EARLIER_KB for a --bounds variant: N KB, none or prev without a bound, '' the app's own. */
+const earlierKb = (bound) => bound === "none" || bound === "prev" ? "1000000" : bound ? String(Number(bound)) : "";
 
 /** restart: the fake server is the app's own local server, and the app restarts with it before every follow-up.
  *  bound: a --bounds what-if. */
@@ -292,7 +289,7 @@ async function scenario(endpoint, ctx, clockMode, thinking, echo = "auto", { res
     // its pid. A new app process remembers no conversation on it (lib/reasoningEcho.ts).
     delete process.env.LLAMA_PORT;
     useProvider(provider.url, { LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200", AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: agentHome, SPARK_LOG_DIR: join(temp, "logs"),
-      SPARK_REASONING_ECHO: echo, ...(restart ? { LLAMA_PORT: new URL(provider.url).port } : {}) });
+      SPARK_REASONING_ECHO: echo, SPARK_REASONING_ECHO_EARLIER_KB: earlierKb(bound), ...(restart ? { LLAMA_PORT: new URL(provider.url).port } : {}) });
     if (restart) globalThis.sparkChatLlama = { pid: process.pid, file: "replay.gguf", loading: null, error: null };
     const restartApp = () => { if (restart) delete globalThis.sparkReasoningServed; };
     const conversation = createConversation("Prefix replay");
@@ -302,7 +299,7 @@ async function scenario(endpoint, ctx, clockMode, thinking, echo = "auto", { res
       if (!response.body) throw new Error(`chat route answered ${response.status}: ${await response.text()}`);
       for await (const _ of sseData(response.body)) { /* drain */ }
     };
-    const followUp = () => { provider.nextRun(); restartApp(); if (bound) boundEarlier(conversation.id, bound); };
+    const followUp = () => { provider.nextRun(); restartApp(); if (bound === "prev") previousRunOnly(conversation.id); };
     restartApp(); await send(FIRST_REQUEST);
     const runs = [listRuns(conversation.id).at(-1)];
     // The model menu's Reasoning for this model, changed between the runs: the follow-up resolves it when it starts.
@@ -462,11 +459,12 @@ if (THINKING) {
   const warm = (rows, key) => rows.slice(1).reduce((n, row) => n + row[key], 0);
   const sum = (rows, key) => rows.reduce((n, row) => n + row[key], 0);
   const LABELS = { off: "not sent", run: "this run", all: "all runs", auto: "app" };
-  const label = (echo, bound) => `${LABELS[echo]}${bound ? `+${bound === "prev" ? "prev" : `${bound}KB`}` : ""}`;
+  const label = (echo, bound) => `${LABELS[echo]}${bound === "prev" ? "+prev" : bound === "none" ? " no bound" : bound ? ` ${bound}KB` : ""}`;
   console.log(`\n=== Thinking model on llama.cpp: slot replay, the cache holds the previous prompt and the generated text (reasoning ${(0.4 * REASONING_SCALE).toFixed(1)}-${(1.8 * REASONING_SCALE).toFixed(1)} KB per reply; ${FOLLOWUPS + 1} runs)`);
   console.log("    templates: all = every turn while thinking (Laguna), preserve = every turn always (Qwen3.8), turn = after the last user message (Qwen3).");
   console.log("    reasoning_content (SPARK_REASONING_ECHO): not sent (off), this run only (run), every run the template keeps (all; for turn the same as run),");
-  console.log("    app = the default (lib/reasoningEcho.ts); app+prev / app+N KB: what-if, earlier reasoning bounded where a follow-up starts (--bounds).");
+  console.log("    app = the default (lib/reasoningEcho.ts); app N KB / app no bound: another bound on earlier runs' reasoning; app+prev: what-if,");
+  console.log("    only the previous run's turns keep theirs where a follow-up starts (--bounds).");
   console.log("    turns: assistant turns sent with reasoning / all sent. exact: warm requests extending the whole cache. KB processed; hybrid resumes only");
   console.log("    from context checkpoints (--checkpoint-min-step 1024 as the app starts hybrid models, 8192 the server default). warm: one slot keeps");
   console.log("    the conversation, requests after the first. cold: the same requests, each follow-up's first processed from scratch (a cold start the app");
