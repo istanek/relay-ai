@@ -1,0 +1,282 @@
+import { lstatSync, realpathSync, statSync } from "node:fs";
+import { dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/**
+ * Request policy shared by the HTML verifier (html-verifier.js) and the agent
+ * browser (browser-sessions.js), and host classification the server reuses
+ * (lib/browserPolicy.ts). Plain JS without an electron import, so node tests
+ * load it directly (tests/browser-electron-policy.test.mjs).
+ *
+ * This is a policy over URLs and paths, not a network sandbox: a public host
+ * name that resolves to 127.0.0.1 (DNS rebinding) passes as public, and pages
+ * on the user's own machine may reach other loopback services. docs/BROWSER.md
+ * and docs/HTTP-PERIMETER.md say so.
+ */
+
+const WINDOWS = process.platform === "win32";
+const MIB = 1024 * 1024;
+// Reserved Windows device names, with or without an extension (nul.txt is still NUL).
+const DEVICE = /^(?:con|prn|aux|nul|conin\$|conout\$|clock\$|com[0-9¹²³]|lpt[0-9¹²³])$/i;
+
+/** A path policy failure; code is outside, missing, invalid or not-file. */
+export class PathPolicyError extends Error {
+  constructor(message, code) { super(message); this.code = code; }
+}
+
+function pathProblem(path) {
+  // \\server\share, \\?\C:\ and \\.\device: never a workspace file.
+  if (/^[\\/]{2}/.test(path)) return "UNC and device paths are not allowed.";
+  const body = WINDOWS ? path.replace(/^[a-zA-Z]:/, "") : path;
+  // a.html:stream names an NTFS alternate data stream, not the file.
+  if (body.includes(":")) return "Alternate data streams are not allowed.";
+  if (WINDOWS && body.split(/[\\/]/).some(part => DEVICE.test(part.replace(/[. ]+$/, "").split(".")[0]))) return "Windows device names are not allowed.";
+  return null;
+}
+
+const within = (path, base) => {
+  const rel = relative(base, path);
+  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+};
+
+/** Lexical and real-path containment. Returns { path, size, directory } for an existing entry. */
+function locate(file, root, directory) {
+  const problem = pathProblem(String(file));
+  if (problem) throw new PathPolicyError(problem, "invalid");
+  const base = realpathSync(root), target = resolve(base, String(file));
+  if (!within(target, base)) throw new PathPolicyError("The file is outside its workspace.", "outside");
+  let actual;
+  try { actual = realpathSync(target); }
+  catch (error) {
+    if (!["ENOENT", "ENOTDIR"].includes(error?.code)) throw error;
+    // Missing: report "not found" only when the nearest existing folder is really inside too.
+    let parent = dirname(target);
+    while (parent !== dirname(parent)) { try { lstatSync(parent); break; } catch { parent = dirname(parent); } }
+    const existing = realpathSync(parent);
+    throw within(existing, base) ? new PathPolicyError("The file does not exist.", "missing") : new PathPolicyError("The file is outside its workspace.", "outside");
+  }
+  // A junction or symlink inside the root that points out of it.
+  if (!within(actual, base)) throw new PathPolicyError("The file is outside its workspace.", "outside");
+  const info = statSync(actual);
+  if (!info.isFile() && !(directory && info.isDirectory())) throw new PathPolicyError(directory ? "Expected a file or folder." : "Expected a regular file.", "not-file");
+  return { path: actual, size: info.size, directory: info.isDirectory() };
+}
+
+/**
+ * The real path of `file` (relative to `root`, or absolute) when it is a
+ * regular file inside the root, or a folder with { directory: true }. Rejects
+ * `..`, junction and symlink escapes, UNC and device paths, NTFS streams.
+ * @param {string} file @param {string} root @param {{directory?: boolean}=} options
+ * @returns {string}
+ */
+export function inside(file, root, { directory = false } = {}) {
+  return locate(file, root, directory).path;
+}
+
+function ipv4Kind([a, b]) {
+  if (a === 127 || a === 0) return "loopback";
+  if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127)) return "private";
+  return "public";
+}
+
+function ipv6Kind(host) {
+  const [head, tail] = host.split("::");
+  const front = head ? head.split(":") : [], back = tail === undefined ? null : tail ? tail.split(":") : [];
+  const words = back === null ? front : [...front, ...Array(Math.max(0, 8 - front.length - back.length)).fill("0"), ...back];
+  const parts = words.map(word => parseInt(word, 16));
+  if (parts.length !== 8 || parts.some(part => !Number.isInteger(part) || part < 0 || part > 0xffff)) return "public";
+  const zeros = count => parts.slice(0, count).every(part => part === 0);
+  if (zeros(7) && parts[7] <= 1) return "loopback"; // :: and ::1
+  const embedded = () => [parts[6] >> 8, parts[6] & 255, parts[7] >> 8, parts[7] & 255];
+  // IPv4-mapped (::ffff:a.b.c.d), IPv4-compatible (::a.b.c.d) and NAT64 (64:ff9b::a.b.c.d) carry an IPv4 target.
+  if ((zeros(5) && parts[5] === 0xffff) || zeros(6) || (parts[0] === 0x64 && parts[1] === 0xff9b && parts.slice(2, 6).every(part => part === 0))) return ipv4Kind(embedded());
+  if ((parts[0] & 0xfe00) === 0xfc00 || (parts[0] & 0xffc0) === 0xfe80 || (parts[0] & 0xffc0) === 0xfec0) return "private";
+  return "public";
+}
+
+/**
+ * loopback: 127/8, 0/8, ::1, ::, localhost and *.localhost. private: 10/8,
+ * 172.16/12, 192.168/16, 169.254/16, 100.64/10, fc00::/7, fe80::/10 (and IPv4
+ * inside IPv6). Everything else, including every other host name, is public.
+ * @param {string | URL} value a URL
+ * @returns {"loopback" | "private" | "public"}
+ */
+export function hostKind(value) {
+  let host;
+  try { host = (value instanceof URL ? value : new URL(String(value))).hostname.toLowerCase(); } catch { return "public"; }
+  host = host.replace(/\.$/, "");
+  if (host === "localhost" || host.endsWith(".localhost")) return "loopback";
+  if (host.startsWith("[") && host.endsWith("]")) return ipv6Kind(host.slice(1, -1));
+  // The URL parser already turned 2130706433, 0x7f.1 and 127.1 into dotted quads.
+  const quad = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (quad) return ipv4Kind(quad.slice(1).map(Number));
+  return "public";
+}
+
+const DEFAULT_PORTS = { "http:": "80", "https:": "443", "ws:": "80", "wss:": "443" };
+const portOf = url => url.port || DEFAULT_PORTS[url.protocol] || "";
+
+/**
+ * The app's own origin and loopback model servers are off limits. A loopback
+ * entry covers every loopback name for its port (127.0.0.1, localhost, [::1])
+ * and every scheme, so ws:// to the app server is refused too.
+ * @param {string | URL} value @param {string[]=} blockedOrigins
+ */
+export function matchesBlockedOrigin(value, blockedOrigins = []) {
+  let target;
+  try { target = value instanceof URL ? value : new URL(String(value)); } catch { return false; }
+  const loopback = hostKind(target) === "loopback";
+  for (const origin of blockedOrigins) {
+    let blocked;
+    try { blocked = new URL(origin); } catch { continue; }
+    if (blocked.origin === target.origin) return true;
+    if (loopback && hostKind(blocked) === "loopback" && portOf(blocked) === portOf(target)) return true;
+  }
+  return false;
+}
+
+/** True for http(s)/ws(s) URLs and origins on a host other than loopback: the "external" scope. */
+export function isExternalUrl(value) {
+  let url;
+  try { url = value instanceof URL ? value : new URL(String(value)); } catch { return false; }
+  if (url.protocol === "blob:") { try { url = new URL(url.pathname); } catch { return false; } }
+  return Object.hasOwn(DEFAULT_PORTS, url.protocol) && hostKind(url) !== "loopback";
+}
+
+/**
+ * A URL as it may appear in replies and errors: origin and path for the web
+ * (never a query string, which can carry tokens), a workspace-relative path
+ * for files inside `root`.
+ * @param {string} value @param {string=} root
+ */
+export function displayUrl(value, root) {
+  let url;
+  try { url = new URL(String(value)); } catch { return String(value).replace(/[?#].*$/s, "").slice(0, 200); }
+  if (url.protocol === "file:") {
+    let path;
+    try { path = fileURLToPath(url); } catch { return `file://${url.host}${url.pathname}`.slice(0, 200); }
+    if (root) {
+      const rel = relative(root, path);
+      if (rel && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`)) return rel.split(sep).join("/").slice(0, 200);
+    }
+    return path.slice(0, 200);
+  }
+  if (Object.hasOwn(DEFAULT_PORTS, url.protocol)) return `${url.origin}${url.pathname}`.slice(0, 200);
+  if (url.protocol === "data:") return `data:${url.pathname.split(/[;,]/)[0]}`.slice(0, 80);
+  if (url.protocol === "blob:") { try { return `blob:${new URL(url.pathname).origin}`; } catch { return "blob:"; } }
+  return `${url.protocol}${url.host ? `//${url.host}` : ""}${url.pathname}`.slice(0, 80);
+}
+
+const ALLOW = Object.freeze({ allowed: true });
+const deny = reason => ({ allowed: false, reason });
+
+function fileDecision(url, root, { directory, limit, types }) {
+  // file://server/share/x is a UNC path; Chromium already folds file://localhost/ to file:///.
+  if (url.host) return deny("UNC path");
+  let path;
+  try { path = fileURLToPath(url); } catch { return deny("invalid file URL"); }
+  let found;
+  try { found = locate(path, root, directory); }
+  catch (error) {
+    if (error?.code === "missing") return { allowed: false, reason: "not found", missing: true };
+    return deny(error?.code === "invalid" ? "invalid path" : error?.code === "not-file" ? "not a regular file" : "outside workspace");
+  }
+  if (found.directory) return ALLOW;
+  if (types && !types.has(extname(found.path).toLowerCase())) return deny(`file type ${extname(found.path).toLowerCase() || "without extension"}`);
+  if (found.size > limit) return deny(`larger than ${limit / MIB} MiB`);
+  return ALLOW;
+}
+
+// Static assets a generated page loads from its own folder: code, styles, data,
+// images, fonts, media, 3D models and textures, WebAssembly.
+const VERIFIER_FILE_TYPES = new Set([".js", ".mjs", ".cjs", ".css", ".json", ".map", ".txt", ".csv", ".xml",
+  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".ico", ".bmp",
+  ".woff", ".woff2", ".ttf", ".otf",
+  ".mp3", ".wav", ".ogg", ".m4a", ".mp4", ".webm",
+  ".wasm", ".glb", ".gltf", ".bin", ".obj", ".mtl", ".hdr", ".ktx2"]);
+const VERIFIER_FILE_LIMIT = 8 * MIB;
+const NOT_A_FETCH = { webSocket: "websocket", object: "plugin object", ping: "ping", cspReport: "CSP report" };
+
+/**
+ * The HTML verifier's rule for everything except its own main frame: files
+ * inside the root, data: and blob:, and GET subresources (scripts, styles,
+ * fonts, images, media, fetch) from public hosts, e.g. a CDN. Blocked: frames,
+ * navigation, other methods, WebSockets, loopback and private hosts, the app.
+ * `external` marks an allowed public request; `missing` a file that is not there.
+ * @param {{url: string, resourceType: string, method?: string}} details
+ * @param {{root: string, blockedOrigins?: string[]}} context
+ * @returns {{allowed: boolean, reason?: string, external?: boolean, missing?: boolean}}
+ */
+export function subresourceAllowed(details, { root, blockedOrigins = [] }) {
+  if (details.resourceType === "mainFrame") return deny("navigation");
+  if (details.resourceType === "subFrame") return deny("frame");
+  let url;
+  try { url = new URL(details.url); } catch { return deny("invalid URL"); }
+  switch (url.protocol) {
+    case "data:": case "blob:": return ALLOW;
+    case "file:": return fileDecision(url, root, { directory: false, limit: VERIFIER_FILE_LIMIT, types: VERIFIER_FILE_TYPES });
+    case "ws:": case "wss:": return deny("websocket");
+    case "http:": case "https:": {
+      if (url.username || url.password) return deny("credentials in URL");
+      if (matchesBlockedOrigin(url, blockedOrigins)) return deny("app or model server");
+      if (hostKind(url) !== "public") return deny("private network");
+      const method = String(details.method || "GET").toUpperCase();
+      if (method !== "GET") return deny(`${method} request`);
+      if (Object.hasOwn(NOT_A_FETCH, details.resourceType)) return deny(NOT_A_FETCH[details.resourceType]);
+      return { allowed: true, external: true };
+    }
+    default: return deny(`${url.protocol.slice(0, -1) || "unknown"} URL`);
+  }
+}
+
+const BROWSER_FILE_LIMIT = 64 * MIB;
+
+/**
+ * The agent browser's rule (docs/BROWSER.md): files only inside the root (a
+ * folder only as the page itself), http(s) and ws(s) anywhere except the app and
+ * model servers, and nothing on loopback or private addresses when the request
+ * comes from an external page or redirect hop ("private-network"; a LAN page may
+ * still load from its own host). data: only below the page, blob: and
+ * about:blank anywhere. The server's own open and back are `expected`.
+ * @param {{url: string, resourceType: string, requester?: string, expected?: boolean}} details
+ * @param {{root: string, blockedOrigins?: string[]}} context
+ * @returns {{allowed: boolean, reason?: string, missing?: boolean}}
+ */
+export function browserRequestAllowed(details, { root, blockedOrigins = [] }) {
+  const main = details.resourceType === "mainFrame";
+  let url;
+  try { url = new URL(details.url); } catch { return deny("invalid URL"); }
+  switch (url.protocol) {
+    case "about:": return ["blank", "srcdoc"].includes(url.pathname) ? ALLOW : deny("about: page");
+    case "data:": return main ? deny("data: page") : ALLOW;
+    case "blob:": return ALLOW;
+    case "file:": return fileDecision(url, root, { directory: main, limit: BROWSER_FILE_LIMIT });
+    case "http:": case "https:": case "ws:": case "wss:": {
+      if (url.username || url.password) return deny("credentials in URL");
+      if (matchesBlockedOrigin(url, blockedOrigins)) return deny("app or model server");
+      if (!details.expected && details.requester && isExternalUrl(details.requester) && hostKind(url) !== "public") {
+        let sameHost = false;
+        try { sameHost = new URL(details.requester).hostname === url.hostname; } catch { /* Not a URL: not the same host. */ }
+        if (!sameHost) return deny("private-network");
+      }
+      return ALLOW;
+    }
+    default: return deny(`${url.protocol.slice(0, -1) || "unknown"} URL`);
+  }
+}
+
+/**
+ * Which rules apply to a page: workspace (a file inside the root), loopback,
+ * external (everything else, private LAN addresses included), or blocked (a
+ * file outside the root).
+ * @param {string} value @param {string} root
+ * @returns {"workspace" | "loopback" | "external" | "blocked"}
+ */
+export function urlScope(value, root) {
+  let url;
+  try { url = new URL(String(value)); } catch { return "external"; }
+  if (url.protocol === "file:") return fileDecision(url, root, { directory: true, limit: Infinity }).allowed ? "workspace" : "blocked";
+  if (url.protocol === "blob:") { try { return urlScope(new URL(url.pathname).origin, root); } catch { return "external"; } }
+  if (Object.hasOwn(DEFAULT_PORTS, url.protocol)) return hostKind(url) === "loopback" ? "loopback" : "external";
+  return "external";
+}

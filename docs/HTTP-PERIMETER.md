@@ -78,17 +78,45 @@ __sparkChatVerifyHtml(
   errors: string[];
   selectors: { selector: string; found: boolean; error?: string }[];
   blockedRequests: number;
+  externalRequests: string[];
 }>
 ```
 
 It resolves a regular HTML file under a canonical allowed root (maximum 2 MiB),
 creates a fresh sandboxed, hidden BrowserWindow and session, and grants neither
-app authentication nor native/permission/storage access. HTTP(S), WebSocket,
-subframe and outside-root file requests are blocked; bounded supported local
-assets under the same root are allowed. Popups, downloads and navigation are
-rejected. Runtime/load errors, blocked requests or missing requested selectors
-fail the check. Timeout is bounded to 250–15000 ms, default 5000 ms. Cancellation
-rejects; cleanup destroys the window, closes connections and clears storage.
+app authentication nor native/permission/storage access. The request rule lives
+in `electron/browser-policy.js` (`subresourceAllowed`), shared with the agent
+browser and unit-tested in `tests/browser-electron-policy.test.mjs`:
+
+- Local assets: files under the same root with a web-asset extension (scripts,
+  styles, data, images, fonts, media, WebAssembly, 3D models and textures), at
+  most 8 MiB each. `..`, junction/symlink escapes, UNC and device paths and NTFS
+  alternate streams are refused.
+- Public GET subresources are allowed: scripts, module imports, stylesheets,
+  fonts, images, media and fetch/XHR to a host that is not loopback or private,
+  for example `three` from `cdn.jsdelivr.net` through an import map. Each is
+  listed (origin and path, at most 20) in `externalRequests`, and a passing
+  `verify_task` detail names their origins.
+- Still blocked: subframes, navigation, redirects, popups, downloads, methods
+  other than GET, WebSockets, plugin objects and pings, loopback and private
+  addresses (127/8, 10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, IPv6
+  loopback, unique-local and link-local, IPv4 inside IPv6) and the app origin.
+
+Every reason a page fails is a line in `errors`, so the `verify_task` detail is
+never empty: console errors with their source and line, `blocked: <origin+path>
+(<reason>)` (at most 10), `failed to load <origin+path> (net::ERR_… | HTTP 4xx |
+file not found)` (at most 10) and `selector not found: <selector>`. URLs in
+errors and lists never carry a query string. Timeout is bounded to 250–15000 ms,
+default 5000 ms. Cancellation rejects; cleanup destroys the window, closes
+connections and clears storage.
+
+Changed property (2026-09-30): the verifier used to block every HTTP(S) request,
+so a page that loads a library from a CDN always failed, with an empty reason,
+and pushed the model toward outside browsers. Such a page now passes, which makes
+the check depend on the network: offline, the CDN load fails with a named
+`net::ERR_…` reason. The CDN sees an ordinary GET. The address rule looks at the
+host in the URL, so a public name that resolves to a loopback address (DNS
+rebinding) is not caught by it.
 
 This checks browser execution and selector presence. It does not prove an
 animation works, controls behave as specified or the entire task is correct.
@@ -100,5 +128,9 @@ the intended snapshot/workspace and still owns artifact evidence.
 profile and workspace, no provider configuration and no mocked API responses. It
 checks unauthorized/authorized HTTP, cross-origin/Host rejection, header stripping,
 multipart upload, separate-session denial and actual HTML execution/failure/
-timeout/cancellation. Its only network targets are isolated loopback servers.
+timeout/cancellation. Its only network targets are isolated loopback servers:
+Chromium's `--host-resolver-rules` maps the fixture CDN names
+`cdn.spark-test.example` and `down.spark-test.example` to a loopback fixture and
+a closed loopback port, so the CDN page passes with `externalRequests`, and the
+404 and unreachable variants fail with the URL in `errors`.
 Proof and app-only screenshot stay under ignored `tests/.tmp/native-http-perimeter-*`.

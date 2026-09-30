@@ -1,19 +1,17 @@
 import { BrowserWindow, session } from "electron";
 import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
-import { resolve, relative, isAbsolute, extname } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
+import { displayUrl, inside, subresourceAllowed } from "./browser-policy.js";
 
-function inside(file, root) {
-  const actual = realpathSync(resolve(root, file));
-  const rel = relative(root, actual);
-  if (isAbsolute(rel) || rel === ".." || rel.startsWith("../") || rel.startsWith("..\\")) throw new Error("Verifier file is outside its workspace.");
-  if (!statSync(actual).isFile()) throw new Error("Verifier requires a regular file.");
-  return actual;
-}
+const MAX_LISTED = 10, MAX_EXTERNAL = 20;
 
 /** This checks runtime/load errors and explicit selectors, not task semantics.
  * Never shares the trusted app session, token, storage, permissions or preload.
+ * Public GET subresources (a CDN script, a web font) load and are listed in
+ * externalRequests, so the check needs the network for such pages. Every reason
+ * a page fails is a line in errors: console errors, blocked and failed requests,
+ * missing selectors.
  * @param {{file:string, root:string, selectors?:string[], timeoutMs?:number}} input
  * @param {AbortSignal=} signal
  */
@@ -28,30 +26,41 @@ export async function verifyHtml(input, signal) {
   isolated.setPermissionCheckHandler(() => false);
   isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   isolated.on("will-download", event => event.preventDefault());
-  const errors = [], selectorResults = [];
-  let blockedRequests = 0;
+  const errors = [], failed = [], blocked = [], selectorResults = [], external = new Set(), denied = new Set();
+  const blockedOrigins = globalThis.__sparkChatHttpSession?.origin ? [globalThis.__sparkChatHttpSession.origin] : [];
+  let blockedRequests = 0, finished = false;
   const target = pathToFileURL(file).href;
+  const block = (url, reason) => { blockedRequests++; if (blocked.length < MAX_LISTED) blocked.push(`blocked: ${displayUrl(url, root)} (${reason})`); };
+  const fail = (url, reason) => { if (!finished && failed.length < MAX_LISTED) failed.push(`failed to load ${displayUrl(url, root)} (${reason})`); };
   isolated.webRequest.onBeforeRequest((details, callback) => {
     let allowed = false;
     try {
-      const url = new URL(details.url);
-      if (details.resourceType === "mainFrame") allowed = details.url === target;
-      else if (details.resourceType !== "subFrame" && url.protocol === "file:") {
-        const asset = inside(fileURLToPath(url), root);
-        allowed = [".js", ".mjs", ".css", ".json", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".woff", ".woff2", ".ttf"].includes(extname(asset).toLowerCase()) && statSync(asset).size <= 8 * 1024 * 1024;
-      } else if (details.resourceType !== "subFrame" && ["data:", "blob:"].includes(url.protocol)) allowed = true;
-    } catch { /* Path traversal, symlink escape or malformed URL: deny. */ }
-    if (!allowed) blockedRequests++;
+      if (details.resourceType === "mainFrame") { allowed = details.url === target; if (!allowed) block(details.url, "navigation"); }
+      else {
+        const verdict = subresourceAllowed(details, { root, blockedOrigins });
+        allowed = verdict.allowed;
+        if (verdict.external && external.size < MAX_EXTERNAL) external.add(displayUrl(details.url));
+        if (!allowed) { if (verdict.missing) fail(details.url, "file not found"); else block(details.url, verdict.reason); }
+      }
+    } catch { block(details.url, "invalid request"); /* Path traversal, symlink escape or malformed URL: deny. */ }
+    if (!allowed) denied.add(details.id);
     callback({ cancel: !allowed });
   });
+  // A CDN that is down or unreachable, or answers 404: the page may show no error of its own.
+  isolated.webRequest.onErrorOccurred(details => { if (!denied.has(details.id) && details.error !== "net::ERR_ABORTED") fail(details.url, details.error); });
+  isolated.webRequest.onCompleted(details => { if (details.resourceType !== "mainFrame" && details.statusCode >= 400) fail(details.url, `HTTP ${details.statusCode}`); });
   const view = new BrowserWindow({ show: false, width: 1024, height: 768,
     webPreferences: { session: isolated, sandbox: true, nodeIntegration: false, contextIsolation: true, webSecurity: true, allowRunningInsecureContent: false, backgroundThrottling: false } });
-  const error = value => { if (errors.length < 20) errors.push(String(value).slice(0, 1000)); };
-  view.webContents.setWindowOpenHandler(() => { blockedRequests++; return { action: "deny" }; });
-  view.webContents.on("will-navigate", (event, url) => { if (url !== target) { event.preventDefault(); blockedRequests++; } });
-  view.webContents.on("will-redirect", event => { event.preventDefault(); blockedRequests++; });
+  const error = value => { if (!finished && errors.length < 20) errors.push(String(value).slice(0, 1000)); };
+  view.webContents.setWindowOpenHandler(({ url }) => { block(url, "popup"); return { action: "deny" }; });
+  view.webContents.on("will-navigate", (event, url) => { const to = event.url ?? url; if (to !== target) { event.preventDefault(); block(to, "navigation"); } });
+  view.webContents.on("will-redirect", (event, url) => { event.preventDefault(); block(event.url ?? url, "redirect"); });
   view.webContents.on("will-attach-webview", event => event.preventDefault());
-  view.webContents.on("console-message", (details, level, message) => { if (details.level === "error" || details.level === 3 || level === 3) error(details.message || message); });
+  view.webContents.on("console-message", (details, level, message, line, sourceId) => {
+    if (details.level !== "error" && details.level !== 3 && level !== 3) return;
+    const source = details.sourceId ?? sourceId, at = details.lineNumber ?? line;
+    error(`${details.message ?? message}${source ? ` (${displayUrl(source, root)}${at ? `:${at}` : ""})` : ""}`);
+  });
   view.webContents.on("did-fail-load", (_event, code, description, _url, mainFrame) => { if (mainFrame) error(`HTML load failed (${code}): ${description}`); });
   view.webContents.on("render-process-gone", (_event, details) => error(`HTML renderer stopped: ${details.reason}`));
   let timer, abort;
@@ -72,13 +81,19 @@ export async function verifyHtml(input, signal) {
     signal?.throwIfAborted();
     error(caught instanceof Error ? caught.message : caught);
   } finally {
+    // Requests the teardown aborts are not the page's failures.
+    finished = true;
     clearTimeout(timer); signal?.removeEventListener("abort", abort);
     if (!view.isDestroyed()) view.destroy();
     isolated.webRequest.onBeforeRequest(null);
+    isolated.webRequest.onErrorOccurred(null);
+    isolated.webRequest.onCompleted(null);
     await isolated.closeAllConnections();
     await isolated.clearStorageData();
   }
-  return { passed: !errors.length && !blockedRequests && selectorResults.every(item => item.found), errors, selectors: selectorResults, blockedRequests };
+  const missing = selectorResults.filter(item => !item.found).map(item => `${item.error ? "invalid selector" : "selector not found"}: ${item.selector}`);
+  const reasons = [...errors, ...failed, ...blocked, ...missing];
+  return { passed: !reasons.length, errors: reasons, selectors: selectorResults, blockedRequests, externalRequests: [...external] };
 }
 
 export function installHtmlVerifier() { globalThis.__sparkChatVerifyHtml = verifyHtml; }

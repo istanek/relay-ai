@@ -15,10 +15,23 @@ for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|SPA
 Object.assign(env, { NODE_ENV: "production", SPARK_CHAT_PROFILE: profile, SPARK_CHAT_DB: join(profile, "spark-chat.db"), SPARK_CHAT_CONFIG_FILE: join(profile, "config.env"), SPARK_AGENT_HOME: join(profile, "agent"), AGENT_WORKSPACE: workspace,
   SPARK_BUILD_DIR: process.env.SPARK_BUILD_DIR || ".next-perimeter", AGENT_AUTO_LEARN: "false", OLLAMA_LAN_DISCOVERY: "false", LLAMA_MODEL_DIRS: join(output, "no-models"), LLM_ENDPOINTS: "unconfigured", LLM_UNCONFIGURED_URL: "http://127.0.0.1:9/v1", LLM_UNCONFIGURED_TYPE: "openai", IMAGE_GENERATOR_ENDPOINT: "" });
 delete env.ELECTRON_RUN_AS_NODE;
+// A stand-in CDN: the verifier may load public GET subresources. Chromium maps the
+// fixture's public host names to loopback ports, so no request leaves this machine.
+const cdnHits = [];
+const cdn = createServer((request, response) => {
+  cdnHits.push(request.url);
+  const headers = { "access-control-allow-origin": "*", "content-type": "text/javascript" };
+  if (request.url === "/three.module.js") return response.writeHead(200, headers).end('export const REVISION = "fixture"; export function draw(canvas) { const gl = canvas.getContext("webgl"); gl.clearColor(0.1, 0.5, 0.9, 1); gl.clear(gl.COLOR_BUFFER_BIT); }');
+  response.writeHead(404, headers).end("missing");
+});
+await new Promise(resolve => cdn.listen(0, "127.0.0.1", resolve));
+const closed = createServer(); await new Promise(resolve => closed.listen(0, "127.0.0.1", resolve));
+const closedPort = closed.address().port; await new Promise(resolve => closed.close(resolve));
+const hostRules = `MAP cdn.spark-test.example 127.0.0.1:${cdn.address().port}, MAP down.spark-test.example 127.0.0.1:${closedPort}`;
 const launcher = join(output, "launch.cjs");
-writeFileSync(launcher, `const { app } = require('electron'); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
+writeFileSync(launcher, `const { app } = require('electron'); app.commandLine.appendSwitch('host-resolver-rules', ${JSON.stringify(hostRules)}); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
-const proof = { application: "electron/main.js", sourceVersion: JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version, buildDirectory: env.SPARK_BUILD_DIR, mockedResponses: false, installedProfileUsed: false, clipboardTouched: false, providerRequests: false, checks: {}, passed: false };
+const proof = { application: "electron/main.js", sourceVersion: JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version, buildDirectory: env.SPARK_BUILD_DIR, mockedResponses: false, installedProfileUsed: false, clipboardTouched: false, providerRequests: false, internetRequests: false, hostRules, checks: {}, passed: false };
 let app, receiver;
 try {
   app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env, timeout: 45000 });
@@ -96,11 +109,35 @@ try {
   writeFileSync(join(workspace, "network.html"), `<!doctype html><script>fetch(${JSON.stringify(blockedUrl)}).catch(()=>{});fetch(${JSON.stringify(origin + "/api/conversations")}).catch(()=>{});</script>`);
   writeFileSync(join(workspace, "timeout.html"), '<!doctype html><script>while(true){}</script>');
   writeFileSync(join(output, "outside.html"), '<!doctype html><p>Outside permitted root</p>');
+  // The owner's shader page shape: an import map that loads "three" from a CDN.
+  const threePage = url => `<!doctype html><html><body><canvas id="scene" width="64" height="64"></canvas><script type="importmap">{"imports":{"three":${JSON.stringify(url)}}}</script><script type="module">import { draw, REVISION } from "three"; draw(document.getElementById("scene")); document.body.dataset.three = REVISION;</script></body></html>`;
+  writeFileSync(join(workspace, "cdn.html"), threePage("http://cdn.spark-test.example/three.module.js"));
+  writeFileSync(join(workspace, "cdn-missing.html"), threePage("http://cdn.spark-test.example/missing/three.module.js"));
+  writeFileSync(join(workspace, "cdn-down.html"), '<!doctype html><script src="http://down.spark-test.example/lib.js?key=never-shown"></script><p>CDN down</p>');
+  writeFileSync(join(workspace, "missing-asset.html"), '<!doctype html><img src="images/absent.png"><p>Missing asset</p>');
   const verify = (file, extra = {}) => app.evaluate(async (_electron, input) => globalThis.__sparkChatVerifyHtml(input), { file, root: workspace, ...extra });
   const safe = await verify("safe.html", { selectors: ["#visual", "canvas"] });
-  assert.equal(safe.passed, true, JSON.stringify(safe));
-  const bad = await verify("bad.html"); assert.equal(bad.passed, false); assert.ok(bad.errors.some(item => item.includes("deliberate verifier")));
+  assert.equal(safe.passed, true, JSON.stringify(safe)); assert.deepEqual(safe.externalRequests, []);
+  const bad = await verify("bad.html"); assert.equal(bad.passed, false); assert.ok(bad.errors.some(item => item.includes("deliberate verifier") && item.includes("bad.html:1")), JSON.stringify(bad.errors));
   const network = await verify("network.html"); assert.equal(network.passed, false); assert.ok(network.blockedRequests >= 2); assert.equal(received, 0);
+  // Blocked requests are reasons, not only a count: the old verifier failed such pages with an empty detail.
+  assert.ok(network.errors.includes(`blocked: ${new URL(blockedUrl).origin}/must-not-receive (private network)`), JSON.stringify(network.errors));
+  assert.ok(network.errors.includes(`blocked: ${origin}/api/conversations (app or model server)`), JSON.stringify(network.errors));
+  const cdnPage = await verify("cdn.html", { selectors: ["body[data-three=fixture]"] });
+  assert.equal(cdnPage.passed, true, JSON.stringify(cdnPage));
+  assert.deepEqual(cdnPage.externalRequests, ["http://cdn.spark-test.example/three.module.js"]);
+  assert.ok(cdnHits.includes("/three.module.js"), "the mapped CDN host reached the fixture server");
+  const cdnMissing = await verify("cdn-missing.html", { selectors: ["body[data-three=fixture]"] });
+  assert.equal(cdnMissing.passed, false);
+  assert.ok(cdnMissing.errors.includes("failed to load http://cdn.spark-test.example/missing/three.module.js (HTTP 404)"), JSON.stringify(cdnMissing.errors));
+  assert.ok(cdnMissing.errors.includes("selector not found: body[data-three=fixture]"), JSON.stringify(cdnMissing.errors));
+  const cdnDown = await verify("cdn-down.html");
+  assert.equal(cdnDown.passed, false);
+  assert.ok(cdnDown.errors.some(item => item.startsWith("failed to load http://down.spark-test.example/lib.js (net::ERR_")), JSON.stringify(cdnDown.errors));
+  assert.ok(!JSON.stringify(cdnDown).includes("never-shown"), "query strings never appear in verifier output");
+  const missingAsset = await verify("missing-asset.html");
+  assert.equal(missingAsset.passed, false); assert.deepEqual(missingAsset.errors, ["failed to load images/absent.png (file not found)"]);
+  proof.checks.cdnVerifier = { cdnPage, cdnMissing, cdnDown, missingAsset, cdnHits: [...cdnHits] };
   const timeout = await verify("timeout.html", { timeoutMs: 500 }); assert.equal(timeout.passed, false); assert.ok(timeout.errors.some(item => /timed out/i.test(item)));
   const cancelled = await app.evaluate(async (_electron, root) => {
     const controller = new AbortController();
@@ -121,6 +158,7 @@ try {
 } catch (error) { proof.error = String(error); throw error; }
 finally {
   if (receiver) await new Promise(resolve => receiver.close(resolve));
+  await new Promise(resolve => cdn.close(resolve));
   if (app) await app.close();
   writeFileSync(join(output, "proof.json"), JSON.stringify(proof, null, 2));
 }

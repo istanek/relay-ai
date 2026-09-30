@@ -57,7 +57,13 @@ export function verificationIsCurrent(conversationId: string, root: string): boo
   catch { return false; }
 }
 
-type HtmlVerifier = (options: { file: string; root: string; selectors?: string[] }, signal?: AbortSignal) => Promise<{ passed: boolean; errors: string[]; blockedRequests?: number }>;
+type HtmlVerifier = (options: { file: string; root: string; selectors?: string[] }, signal?: AbortSignal) => Promise<{ passed: boolean; errors: string[]; blockedRequests?: number; externalRequests?: string[] }>;
+/** Where a passing page loaded public subresources from (CDN scripts, fonts), so the detail says it needed the network. */
+function externalDetail(requests: string[] | undefined): string {
+  if (!requests?.length) return "";
+  const origins = [...new Set(requests.map(item => { try { return new URL(item).origin; } catch { return item; } }))];
+  return `; loaded ${requests.length} external resource${requests.length === 1 ? "" : "s"} from ${origins.slice(0, 3).join(", ")}${origins.length > 3 ? ` and ${origins.length - 3} more` : ""}`;
+}
 
 /** Parse data and compile scripts without executing generated code in Node. */
 export async function independentArtifactChecks(paths: string[], root: string, signal?: AbortSignal): Promise<CheckResult[]> {
@@ -91,7 +97,9 @@ export async function independentArtifactChecks(paths: string[], root: string, s
         const verifier = (globalThis as typeof globalThis & { __sparkChatVerifyHtml?: HtmlVerifier }).__sparkChatVerifyHtml;
         if (verifier) {
           const runtime = await verifier({ file, root }, signal); evidence.runtime = runtime;
-          passed = runtime.passed; detail += passed ? "; isolated browser loaded without JavaScript errors" : `; browser check failed: ${runtime.errors.join("; ").slice(0, 1200)}`;
+          // Every failure names its reason: a blocked or failed request is listed in errors, never only counted.
+          const reasons = runtime.errors.join("; ") || `${runtime.blockedRequests ?? 0} blocked request(s)`;
+          passed = runtime.passed; detail += passed ? `; isolated browser loaded without JavaScript errors${externalDetail(runtime.externalRequests)}` : `; browser check failed: ${reasons.slice(0, 1200)}`;
         } else { evidence.runtime = "unavailable"; detail += "; browser behavior not checked in this process"; }
         evidence.limit = "Syntax and page-load checks do not prove requested functional behavior; acceptance checks must exercise it.";
       } else {
