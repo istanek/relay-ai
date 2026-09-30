@@ -79,6 +79,54 @@ test("earlier runs' results fill only what a follow-up's few results leave, mark
     ["earlier runs' tool results omitted or shortened (informational)"]);
 });
 
+test("a spent argument budget never makes one action supersede another, and earlier runs' newest actions get what is left", () => {
+  const big = "x".repeat(5000), lint = { command: "npm run lint", exitCode: 1, stdout: "3 problems (3 errors)", stderr: "" }, tests = { command: "npm test", exitCode: 0, stdout: "12 passed", stderr: "" };
+  const writes = (prefix) => ["a", "b", "c"].flatMap(name => call("write_file", { path: `${prefix}${name}.js`, content: big }, { path: `${prefix}${name}.js`, bytes: 5000, verified: true }));
+  // This run's three large writes take the whole argument budget: the earlier lint and test both get "".
+  const crowded = reviewEvidence(writes(""), 18000, text => text, [...call("run_command", { command: "npm run lint" }, lint), ...call("run_command", { command: "npm test" }, tests)]);
+  const [failedLint, passedTests] = crowded.evidence;
+  assert.deepEqual([failedLint.requested_action, passedTests.requested_action], ["", ""]);
+  assert.equal(failedLint.superseded_by, undefined, "the failed lint is not replaced by the passing test");
+  assert.ok(crowded.evidence.every(item => item.superseded_by === undefined));
+  assert.deepEqual(crowded.gaps, ["actions_truncated", "earlier_runs_omitted"], "this run's shortened actions, and the earlier run's emptied ones");
+  // A follow-up without results of its own: the earlier run's last actions keep theirs whole, its oldest are shortened.
+  const followUp = reviewEvidence([], 18000, text => text, [...call("run_command", { command: "npm run lint" }, lint), ...call("run_command", { command: "npm test" }, tests), ...writes("docs/")]);
+  assert.deepEqual(followUp.evidence.map(item => [item.tool, item.action_excerpted]), [["run_command", true], ["run_command", true], ["write_file", true], ["write_file", true], ["write_file", true]]);
+  assert.deepEqual(followUp.evidence.slice(0, 2).map(item => item.requested_action), ["", ""], "the three newest writes took the budget");
+  assert.ok(followUp.evidence.every(item => item.superseded_by === undefined)); assert.deepEqual(followUp.gaps, ["earlier_runs_omitted"]);
+  const newest = reviewEvidence([], 18000, text => text, [...writes("docs/"), ...call("run_command", { command: "npm run lint" }, lint), ...call("run_command", { command: "npm test" }, tests)]);
+  assert.deepEqual(newest.evidence.slice(-2).map(item => JSON.parse(item.requested_action).command), ["npm run lint", "npm test"], "the newest actions are whole");
+  assert.ok(Buffer.byteLength(newest.evidence[0].requested_action) < Buffer.byteLength(newest.evidence[2].requested_action), "the oldest write gets what is left");
+  assert.deepEqual(newest.gaps, ["earlier_runs_omitted"]);
+  // The same action run again supersedes its failed attempts even where their excerpts differ, and spacing does not count.
+  const failed = () => call("write_file", { path: "big.js", content: big }, { error: "EBUSY" }, "error");
+  const passed = call("write_file", { path: "big.js", content: big }, { path: "big.js", bytes: 5000, verified: true });
+  passed[0].tool_calls = passed[0].tool_calls.replace('{\\"path\\":\\"big.js\\"', '{ \\"path\\": \\"big.js\\"');
+  const retried = reviewEvidence([...failed(), ...failed(), ...passed], 18000);
+  assert.notEqual(retried.evidence[1].requested_action, retried.evidence[2].requested_action, "the last attempt got less of the argument budget");
+  assert.deepEqual(retried.evidence.map(item => item.superseded_by), ["evidence_3", "evidence_3", undefined]);
+  // Two different actions whose excerpts are equal (same start and end, another middle) stay apart.
+  const variant = (middle, result, state) => call("write_file", { path: "same.js", content: `${big}${middle}${big}` }, result, state);
+  const distinct = reviewEvidence([...variant("A", { error: "EBUSY" }, "error"), ...variant("B", { path: "same.js", bytes: 10001, verified: true })], 18000);
+  assert.equal(distinct.evidence[0].requested_action, distinct.evidence[1].requested_action);
+  assert.equal(distinct.evidence[0].superseded_by, undefined);
+});
+
+test("the harness's own rows of an earlier run (lessons, output and stream recovery) are not earlier-run evidence", () => {
+  const harness = (name, result) => {
+    const id = `${name}_${++rowId}`;
+    return [{ id: `a${rowId}`, role: "assistant", name: "", content: "", created: rowId, state: "done", tool_calls: JSON.stringify([{ id, type: "function", function: { name, arguments: "{}" } }]) },
+      { id: `t${rowId}`, role: "tool", name, content: JSON.stringify(result), created: rowId, state: "done", tool_call_id: id }];
+  };
+  const earlier = [...harness("recover_output", { detail: "cut off", noActionExecuted: true }), ...call("edit_file", { path: "config.json" }, { path: "config.json", replaced: true }),
+    ...harness("recover_stream", { interrupted: true, incompleteCallsExecuted: false }), ...harness("learn_run", { saved: 1, retired: 0, status: "saved" })];
+  const prepared = reviewEvidence([], 18000, text => text, earlier);
+  assert.deepEqual(prepared.evidence.map(item => item.tool), ["edit_file"]);
+  assert.equal(prepared.earlierRuns, 1); assert.equal(prepared.earlierOmitted, 0); assert.deepEqual(prepared.gaps, []);
+  // This run's own recovery rows stay: they tell the reviewer that a cut-off response executed nothing.
+  assert.deepEqual(reviewEvidence(harness("recover_output", { detail: "cut off", noActionExecuted: true })).evidence.map(item => item.tool), ["recover_output"]);
+});
+
 test("review.finished: one line per review with ids and numbers only, under 650 bytes and unchanged by scrub()", async () => {
   useProvider("http://127.0.0.1:1/v1");
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());

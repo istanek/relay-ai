@@ -29,12 +29,14 @@
 // previous prompt and the generated text in the server's cache, rendered by three kinds of thinking template (every turn
 // shows its reasoning while the request thinks, like Laguna; every turn always, like Qwen3.8; only the turns after the
 // last user message, like Qwen3). Each is run with reasoning_content not sent back (SPARK_REASONING_ECHO=off), sent back
-// for the current run only ("run") and as the app decides (lib/reasoningEcho.ts), for a full-attention model and for a
-// hybrid model that resumes only from context checkpoints (--checkpoint-min-step 1024, which the app sets for hybrid and
-// sliding-window models, and the default 8192).
+// for the current run only ("run"), for every run the template keeps ("all") and as the app decides by default
+// (lib/reasoningEcho.ts), for a full-attention model and for a hybrid model that resumes only from context checkpoints
+// (--checkpoint-min-step 1024, which the app sets for hybrid and sliding-window models, and the default 8192).
+// --followups=N plays N follow-up runs instead of one (the later ones each read the script, run it and write a report),
+// --reasoning-scale=X multiplies every reply's reasoning (0.4-1.8 KB at 1).
 //
 //   node --experimental-strip-types --no-warnings --import ./tests/register.mjs scripts/prefix-replay.mjs
-//     [--endpoint=llama,cloud] [--ctx=32768,262144] [--clock=fixed,tick61] [--thinking]
+//     [--endpoint=llama,cloud] [--ctx=32768,262144] [--clock=fixed,tick61] [--thinking] [--followups=1] [--reasoning-scale=1]
 //     [--no-cutoff] [--no-steer] [--no-followup] [--switch-reasoning] [--quiet] [--snippets] [--json=<file under tests/.tmp/speed-design>]
 //
 // Nothing here touches a real profile: SPARK_CHAT_DB is :memory:, logging is
@@ -46,7 +48,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FIRST_REQUEST, FOLLOWUP_REQUEST, FOLLOWUP_STEPS, NOTES, STEER_MESSAGE, commonPrefix, firstRunSteps, installReplayClock, isCompactedMemory, render, scriptedProvider, slotReplay, text, withReasoning } from "../tests/prefixReplayKit.mjs";
+import { FIRST_REQUEST, FOLLOWUP_REQUEST, FOLLOWUP_STEPS, NOTES, STEER_MESSAGE, commonPrefix, firstRunSteps, installReplayClock, isCompactedMemory, laterFollowUp, render, scriptedProvider, slotReplay, text, withReasoning } from "../tests/prefixReplayKit.mjs";
 
 // ---------------------------------------------------------------- fake clock
 // Installed before any app module is imported. "fixed" runs at real speed from
@@ -68,6 +70,8 @@ const CLOCKS = list(option("clock", "fixed,tick61"));
 const WITH_CUTOFF = !option("no-cutoff", false), WITH_STEER = !option("no-steer", false), WITH_FOLLOWUP = !option("no-followup", false);
 const SWITCH_REASONING = Boolean(option("switch-reasoning", false));
 const QUIET = Boolean(option("quiet", false)), SNIPPETS = Boolean(option("snippets", false)), THINKING = Boolean(option("thinking", false));
+const FOLLOWUPS = WITH_FOLLOWUP ? Math.max(1, Math.floor(Number(option("followups", 1))) || 1) : 0;
+const REASONING_SCALE = Math.max(0.1, Number(option("reasoning-scale", 1)) || 1);
 const JSON_OUT = option("json", "");
 
 const repo = resolve(fileURLToPath(new URL("../", import.meta.url)));
@@ -249,7 +253,8 @@ async function scenario(endpoint, ctx, clockMode, thinking, echo = "auto") {
   const steer = WITH_STEER ? () => queueMessage(convId, activeRun(convId).id, STEER_MESSAGE) : undefined;
   clock.reset();
   // A thinking model streams reasoning before every reply; /props and /apply-template show its template (tests/prefixReplayKit.mjs).
-  const steps = [firstRunSteps({ cutoff: WITH_CUTOFF, steer }), FOLLOWUP_STEPS].map(run => thinking ? withReasoning(run) : run);
+  const later = Array.from({ length: Math.max(0, FOLLOWUPS - 1) }, (_, index) => laterFollowUp(index + 3));
+  const steps = [firstRunSteps({ cutoff: WITH_CUTOFF, steer }), FOLLOWUP_STEPS, ...later.map(run => run.steps)].map(run => thinking ? withReasoning(run, { scale: REASONING_SCALE }) : run);
   const provider = await scriptedProvider({ runs: steps, llama: endpoint === "llama", ctx, style: thinking || undefined,
     afterReply: clockMode === "tick61" ? () => clock.advance(61000) : undefined });
   try {
@@ -268,6 +273,7 @@ async function scenario(endpoint, ctx, clockMode, thinking, echo = "auto") {
     // The model menu's Reasoning for this model, changed between the runs: the follow-up resolves it when it starts.
     if (WITH_FOLLOWUP && SWITCH_REASONING) saveUiPreferences({ modelReasoning: [{ endpoint: "test", model: "test-model", reasoning: "off" }] });
     if (WITH_FOLLOWUP) { provider.nextRun(); await send(FOLLOWUP_REQUEST); runs.push(listRuns(conversation.id).at(-1)); }
+    for (const run of later) { provider.nextRun(); await send(run.request); runs.push(listRuns(conversation.id).at(-1)); }
     const logFile = join(temp, "logs", "spark-chat.log");
     const compactions = (existsSync(logFile) ? readFileSync(logFile, "utf8").split("\n") : []).filter(Boolean).map(line => JSON.parse(line))
       .filter(line => line.event === "context.compacted").map(({ request, beforeTokens, afterTokens, budget, packed, omittedUnits, reduced }) => ({ request, beforeTokens, afterTokens, budget, packed, omittedUnits, reduced }));
@@ -419,23 +425,25 @@ for (const result of results) {
 const thinking = [];
 if (THINKING) {
   const warm = (rows, key) => rows.slice(1).reduce((n, row) => n + row[key], 0);
-  const LABELS = { off: "not sent", run: "this run", auto: "app" };
-  console.log("\n=== Thinking model on llama.cpp: slot replay, the cache holds the previous prompt and the generated text (reasoning 0.4-1.8 KB per reply)");
+  const LABELS = { off: "not sent", run: "this run", all: "all runs", auto: "app" };
+  console.log(`\n=== Thinking model on llama.cpp: slot replay, the cache holds the previous prompt and the generated text (reasoning ${(0.4 * REASONING_SCALE).toFixed(1)}-${(1.8 * REASONING_SCALE).toFixed(1)} KB per reply; ${FOLLOWUPS + 1} runs)`);
   console.log("    templates: all = every turn while thinking (Laguna), preserve = every turn always (Qwen3.8), turn = after the last user message (Qwen3).");
-  console.log("    reasoning_content: not sent (SPARK_REASONING_ECHO=off), this run only (=run), app = what lib/reasoningEcho.ts sends (earlier runs too where the template keeps them).");
-  console.log("    turns: assistant turns sent with reasoning / all sent. exact: warm requests extending the whole cache. KB re-processed over warm requests;");
-  console.log("    hybrid resumes only from context checkpoints (--checkpoint-min-step 1024 as the app starts hybrid models, 8192 the server default).");
-  console.log("  template ctx     reasoning    turns  exact | full attn KB | hybrid 1024 KB | hybrid 8192 KB | follow-up r0 KB: attn / hybrid | steps");
-  for (const style of ["preserve", "all", "turn"]) for (const ctx of CONTEXTS) for (const echo of style === "turn" ? ["off", "auto"] : ["off", "run", "auto"]) {
+  console.log("    reasoning_content (SPARK_REASONING_ECHO): not sent (off), this run only (run), every run the template keeps (all; for turn the same as run),");
+  console.log("    app = the default (lib/reasoningEcho.ts). turns: assistant turns sent with reasoning / all sent. exact: warm requests extending the whole cache.");
+  console.log("    KB re-processed over warm requests; hybrid resumes only from context checkpoints (--checkpoint-min-step 1024 as the app starts hybrid models,");
+  console.log("    8192 the server default). follow-ups r0: the first requests of runs 2 and on, together. steps: compaction steps.");
+  console.log("  template ctx     reasoning    turns  exact | full attn KB | hybrid 1024 KB | hybrid 8192 KB | follow-ups r0 KB: attn / hybrid | steps");
+  for (const style of ["preserve", "all", "turn"]) for (const ctx of CONTEXTS) for (const echo of style === "turn" ? ["off", "run", "auto"] : ["off", "run", "all", "auto"]) {
     const { captured, runs, compactions } = await scenario("llama", ctx, CLOCKS[0], style, echo);
     const turns = captured.reduce((n, entry) => n + entry.body.messages.filter(message => message.role === "assistant" && message.reasoning_content).length, 0);
     const all = captured.reduce((n, entry) => n + entry.body.messages.filter(message => message.role === "assistant").length, 0);
     const rows = slotReplay(captured, style, { minStep: 1024 }), coarse = slotReplay(captured, style, { minStep: 8192 });
-    const follow = rows.find(row => row.run === 2) ?? { attention: 0, hybrid: 0 };
+    const firsts = rows.filter((row, index) => row.run > 1 && rows[index - 1]?.run !== row.run);
+    const follow = { attention: firsts.reduce((n, row) => n + row.attention, 0), hybrid: firsts.reduce((n, row) => n + row.hybrid, 0) };
     const item = { style, ctx, echo, runs, turns, assistantTurns: all, exact: rows.slice(1).filter(row => row.exact).length, warm: rows.length - 1,
       attention: warm(rows, "attention"), hybrid: warm(rows, "hybrid"), hybrid8192: warm(coarse, "hybrid"), followAttention: follow.attention, followHybrid: follow.hybrid, compactions: compactions.length, rows };
     thinking.push(item);
-    console.log(`  ${style.padEnd(8)} ${String(ctx).padEnd(6)} ${LABELS[echo].padEnd(9)} ${`${turns}/${all}`.padStart(8)} ${`${item.exact}/${item.warm}`.padStart(6)} | ${kb(item.attention)}       | ${kb(item.hybrid)}         | ${kb(item.hybrid8192)}         | ${kb(item.followAttention)} / ${kb(item.followHybrid)}          | ${String(item.compactions).padStart(3)}`);
+    console.log(`  ${style.padEnd(8)} ${String(ctx).padEnd(6)} ${LABELS[echo].padEnd(9)} ${`${turns}/${all}`.padStart(8)} ${`${item.exact}/${item.warm}`.padStart(6)} | ${kb(item.attention)}       | ${kb(item.hybrid)}         | ${kb(item.hybrid8192)}         | ${kb(item.followAttention)} / ${kb(item.followHybrid)}           | ${String(item.compactions).padStart(3)}`);
     if (!QUIET && echo !== "off") {
       console.log(`      req run.rnd  step                              KB  exact  attn KB  hybrid KB`);
       rows.forEach((row, index) => console.log(`      ${String(index + 1).padStart(3)} ${`${row.run}.${row.round}`.padEnd(7)} ${row.step.slice(0, 32).padEnd(33)} ${kb(row.bytes)}  ${row.exact ? "yes" : " - "}  ${kb(row.attention)}   ${kb(row.hybrid)}`));

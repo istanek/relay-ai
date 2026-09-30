@@ -5,6 +5,7 @@ import { systemMessagesFirst } from "./messageOrder";
 import { isWorker } from "./workerPolicy";
 import { turnLogFields, type TurnTelemetry } from "./turnTelemetry";
 import { reasoningFor, reasoningLabel } from "./reasoning";
+import { echoScope } from "./reasoningEcho";
 import type { PrepareShape } from "./context";
 import type { RunSpeed, RunStats } from "./types";
 
@@ -55,8 +56,9 @@ export function logCapacity(speed: SpeedLedger | undefined, runId: string | unde
       outputSetting: facts.outputSetting, outputCeiling: facts.outputCeiling, outputReserve: facts.outputReserve, modelMaxOutput: facts.modelMaxOutput, thinking: cfg.enableThinking,
       effort: cfg.ollamaContext && !cfg.supportsThinking ? "default" : reasoningLabel(reasoningFor(cfg).wire), reasoningSource: cfg.reasoningSource,
       numCtx: cfg.ollamaContext, discoveryMs: whole(facts.discoveryMs), build: builds.get(cfg.endpoint.baseUrl), worker: isWorker() || null,
-      // Whether the local template renders past reasoning ("run", "all"): with thinking on and ctx from 64k the run sends it back (lib/reasoningEcho.ts).
-      pastReasoning: cfg.pastReasoning }));
+      // Whether the local template renders past reasoning ("run", "all"), and which turns the run sends back with theirs
+      // (lib/reasoningEcho.ts), so the run.round cache figures can be compared with it on and off.
+      pastReasoning: cfg.pastReasoning, echo: cfg.pastReasoning ? echoScope(cfg, ctx) ?? "none" : undefined }));
   } catch { /* Telemetry never affects the run. */ }
 }
 

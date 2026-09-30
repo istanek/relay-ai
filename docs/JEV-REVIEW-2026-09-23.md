@@ -254,11 +254,30 @@ aktuálního běhu (jeden běh neměl žádné), takže tvrzení nemělo přípu
   vynechaných nástrojů a počet důkazů z dřívějších běhů, jazyk a ms. Nikdy text kritérií,
   odpovědi ani důkazů; nejvýš 650 bajtů na řádek, `scrub()` ho nemění. Loguje se i výsledek
   z mezipaměti (`cached`) a výpadek (`unavailable`).
-- **Sada:** `tests/fixtures/jev-eval.json` má pole `earlier` (hotové dřívější běhy) a dva
-  označené navazující scénáře: podložený (`cs-followup-earlier-run-edit`) a vyvrácený
-  (`cs-followup-earlier-run-tests-failed`). Kdy běh skončí jako needs_review, se neměnilo
-  (otevřené rozhodnutí vlastníka). Živé přeměření (`node scripts/jev-eval.mjs`) zatím neproběhlo:
-  testy volají jen lokální falešný Jev.
+- **Sada:** `tests/fixtures/jev-eval.json` má pole `earlier` (hotové dřívější běhy) a tři
+  označené navazující scénáře: podložený (`cs-followup-earlier-run-edit`) a dva vyvrácené
+  (`cs-followup-earlier-run-tests-failed`, `cs-followup-earlier-run-lint-failed`). Kdy běh skončí
+  jako needs_review, se neměnilo (otevřené rozhodnutí vlastníka). Živé přeměření
+  (`node scripts/jev-eval.mjs`) zatím neproběhlo: testy volají jen lokální falešný Jev.
+
+Oprava po nezávislé kontrole (tentýž den):
+
+- **`superseded_by` jen pro skutečné opakování.** Záznam se nahrazoval pozdějším záznamem téhož
+  nástroje se shodným *výřezem* `requested_action`. Po vyčerpání rozpočtu argumentů (6 KB) je výřez
+  prázdný u všech záznamů, takže neúspěšný `npm run lint` dostal `superseded_by` na úspěšný
+  `npm test` a kritérium pak Jevovi říkalo, že šlo o opravený pokus. U navazujícího běhu s velkými
+  zápisy se to dělo systematicky a bez mezery. Teď se porovnávají celé argumenty volání (jako
+  parsovaný JSON, mezery nerozhodují): stejný nástroj se stejnými argumenty, nikdy výřez.
+- **Rozpočet argumentů pro dřívější běhy od nejnovějších.** Aktuální běh dostává rozpočet první
+  jako dřív, dřívější běhy zbytek od nejnovější akce (navazující otázka se obvykle ptá na konec
+  předchozího běhu). Zkrácená nebo vyprázdněná akce dřívějšího běhu teď také nastaví
+  informativní `earlier_runs_omitted`.
+- **Bez řádků harnessu.** Dřívější běhy nedodávají `learn_run`, `recover_output` ani
+  `recover_stream`: nejsou to akce, na které se odpověď odvolává, a brala by jedno z 8 míst
+  (`learn_run` končí každý běh s učením). Vlastní řádky obnovy aktuálního běhu zůstávají.
+- Scénář `cs-followup-earlier-run-lint-failed` je přesně tenhle případ: tři velké zápisy
+  navazujícího běhu vyčerpají rozpočet argumentů, lint dřívějšího běhu selhal a testy prošly,
+  odpověď tvrdí, že prošel i lint. Stará verze ho označila jako nahrazený, nová ne.
 
 ## Mimochodem: databáze profilu (opraveno 2026-09-23 dopoledne)
 

@@ -13,9 +13,18 @@ export type StateEvidenceItem = { id: string; tool: string; state: string; reque
  * A follow-up often answers from what an earlier run did ("what did you change?"), and its own run has few tool results or
  * none, so the claim had no admissible evidence (the investigation of the owner's runs: 4 of 6 abstentions were follow-ups).
  * When this run has at most FEW_TOOL_ROWS results, the newest EARLIER_ROWS results of earlier runs share what this run's
- * results leave of the budget, marked earlier_run; what does not fit whole is the informational gap earlier_runs_omitted.
+ * results leave of the budget, marked earlier_run; what does not fit whole (a result, or the action that produced it) is
+ * the informational gap earlier_runs_omitted.
  */
 export const FEW_TOOL_ROWS = 3, EARLIER_ROWS = 8;
+/** Rows the harness writes around a run's own actions (the lessons after it, recovery from a cut-off or interrupted
+ * response). No answer claims them as work, so an earlier run's would only take a follow-up's few slots. */
+const EARLIER_SKIPPED: ReadonlySet<string> = new Set(["learn_run", "recover_output", "recover_stream"]);
+/** Two calls are the same action only when all their arguments are equal (as parsed JSON, so spacing does not count), never
+ * because the excerpts Jev sees are: once the argument budget is spent every call's requested_action is "". */
+function actionKey(args: string): string {
+  try { return JSON.stringify(JSON.parse(args)); } catch { return args; }
+}
 
 /** Lines that decide a command's outcome; they survive an excerpt even from the middle of a long log. */
 const SALIENT = /\b(?:fail(?:ed|ure|s|ing)?|error|exception|traceback|not ok|fatal|denied|panic|timed? ?out|exit(?:ed)?(?: with)?(?: code)? [1-9]\d*|assert(?:ion)?)\b|✗|✖/i;
@@ -90,39 +99,46 @@ export function reviewEvidence(rows: Row[], budget = 18000, redact: (text: strin
   const current = waterFill(selected.map(item => Buffer.byteLength(item.result)), budget);
   // Earlier runs' newest results share what this run's results leave, in the slots they leave. One too small to excerpt
   // is left out rather than sent as a placeholder: the gap says so, and it never limits the verdict.
-  const earlierAll = all.length <= FEW_TOOL_ROWS ? results(earlierRows) : [], slots = Math.min(EARLIER_ROWS, 24 - selected.length);
+  const earlierAll = all.length <= FEW_TOOL_ROWS ? results(earlierRows).filter(row => !EARLIER_SKIPPED.has(row.name)) : [], slots = Math.min(EARLIER_ROWS, 24 - selected.length);
   const candidates = (slots > 0 ? earlierAll.slice(-slots) : []).map(prepare);
   const shares = waterFill(candidates.map(item => Buffer.byteLength(item.result)), current.left).allocated;
   const items = [...candidates.map((item, position) => ({ ...item, allocated: shares[position], earlier: true }))
     .filter(item => item.allocated >= Buffer.byteLength(item.result) || item.allocated > 100),
     ...selected.map((item, position) => ({ ...item, allocated: current.allocated[position], earlier: false }))];
   let suppliedBytes = 0, truncated = false, actionsTruncated = false, earlierShortened = false, argumentBudget = 6000;
-  // This run's requested actions get the argument budget first, earlier runs' what is left.
-  const actions = new Map(items.map((item, position) => ({ item, position })).sort((a, b) => Number(a.item.earlier) - Number(b.item.earlier)).map(({ item, position }) => {
+  // This run's requested actions get the argument budget first, in the order they ran; earlier runs' get what is left,
+  // the newest first, since a follow-up usually recounts how the previous run ended.
+  const positions = items.map((item, position) => ({ item, position }));
+  const byBudget = [...positions.filter(({ item }) => !item.earlier), ...positions.filter(({ item }) => item.earlier).reverse()];
+  const actions = new Map(byBudget.map(({ item, position }) => {
     const call = calls.get(item.row.tool_call_id || "");
     // Associate by call ID AND tool name; assistant requests are intent, not proof.
-    const args = call?.name === item.row.name ? redact(call.arguments) : null;
+    const paired = call?.name === item.row.name ? call : undefined, args = paired ? redact(paired.arguments) : null;
     const requestedAction = args === null ? null : argumentBudget > 100 ? excerpt(args, Math.min(2400, argumentBudget)) : "";
     argumentBudget -= Buffer.byteLength(requestedAction || "");
-    return [position, { requestedAction, actionExcerpted: args !== requestedAction }];
+    return [position, { requestedAction, actionExcerpted: args !== requestedAction, key: paired ? actionKey(paired.arguments) : null }];
   }));
   const evidence: StateEvidenceItem[] = [], index: EvidenceIndexEntry[] = [];
   items.forEach(({ row, original, result, allocated, earlier }, position) => {
     // excerpt() adds a marker; reserve its bytes to keep the actual payload bounded.
     const whole = allocated >= Buffer.byteLength(result);
     const text = whole ? result : allocated > 100 ? evidenceExcerpt(result, allocated - 80) : "[Evidence omitted: review input budget]";
-    if (!whole) { if (earlier) earlierShortened = true; else truncated = true; }
-    suppliedBytes += Buffer.byteLength(text);
     const { requestedAction, actionExcerpted } = actions.get(position)!;
-    if (actionExcerpted && !earlier) actionsTruncated = true;
+    // An earlier run's shortened result or action is the informational gap, never one of this run's evidence gaps.
+    if (!whole) { if (earlier) earlierShortened = true; else truncated = true; }
+    if (actionExcerpted) { if (earlier) earlierShortened = true; else actionsTruncated = true; }
+    suppliedBytes += Buffer.byteLength(text);
     evidence.push({ id: `evidence_${position + 1}`, tool: row.name, state: row.state, requested_action: requestedAction, action_excerpted: actionExcerpted, result: text, excerpted: !whole, ...(earlier ? { earlier_run: true as const } : {}) });
     index.push({ tool: row.name, message_id: row.id, tool_call_id: row.tool_call_id || null, created: row.created, state: row.state, original_bytes: Buffer.byteLength(original), original_sha256: createHash("sha256").update(original).digest("hex"), supplied_bytes: Buffer.byteLength(text), excerpted: !whole, action_excerpted: actionExcerpted, ...(earlier ? { earlier_run: true } : {}) });
   });
-  // A retried action supersedes its earlier attempt; the reviewer is told which entry replaces which instead of being asked to order the list.
+  // A retried action supersedes its earlier attempt; the reviewer is told which entry replaces which instead of being asked
+  // to order the list. Only the same tool with the same arguments is a retry: a failed lint is not replaced by a passing test.
   evidence.forEach((item, position) => {
-    if (item.requested_action === null) return;
-    const later = evidence.slice(position + 1).reverse().find(candidate => candidate.tool === item.tool && candidate.requested_action === item.requested_action);
-    if (later) item.superseded_by = later.id;
+    const key = actions.get(position)!.key;
+    if (key === null) return;
+    for (let later = evidence.length - 1; later > position; later--) {
+      if (evidence[later].tool === item.tool && actions.get(later)!.key === key) { item.superseded_by = evidence[later].id; break; }
+    }
   });
   const earlierRuns = evidence.filter(item => item.earlier_run).length, earlierOmitted = earlierAll.length - earlierRuns;
   return { evidence, index, gaps: reviewGaps({ tools_omitted: selected.length !== all.length, evidence_truncated: truncated, actions_truncated: actionsTruncated, earlier_runs_omitted: earlierOmitted > 0 || earlierShortened }),

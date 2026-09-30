@@ -1,6 +1,7 @@
 // Shared by scripts/prefix-replay.mjs and prompt-prefix tests: a scripted
-// two-run coding conversation, a fake provider that plays it, a controllable
-// clock, and a rendering of each request the way a chat template lays it out.
+// two-run coding conversation (longer with laterFollowUp), a fake provider that
+// plays it, a controllable clock, and a rendering of each request the way a chat
+// template lays it out.
 // Not a *.test.mjs file (scripts/test.mjs would run it). It imports no app
 // module, so a caller can install the clock before the app is loaded.
 import { fakeProvider, reply } from "./helpers.mjs";
@@ -77,17 +78,31 @@ export const FOLLOWUP_STEPS = [
   { label: "read_file (follow-up)", reply: call("read_file", { path: "script.mjs", max_lines: 3 }) },
   { label: "final answer", reply: { content: "První řádek je komentář `// script.mjs - counts the lines in notes.txt`." } },
 ];
+/** A later follow-up of a longer conversation (run 3 and on): it reads the whole script, runs it, writes a report of about
+ *  2 KB and answers, so every run adds about 10 KB of history. */
+export function laterFollowUp(run) {
+  const report = [`# Report ${run}`, "", ...Array.from({ length: 14 }, (_, i) => `- Item ${i + 1}: node script.mjs printed the line and word counts of notes.txt; this report of run ${run} records them.`), ""].join("\n");
+  return {
+    request: `Díky. Spusť skript znovu a zapiš výsledek do report-${run}.md.`,
+    steps: [
+      { label: `read_file script.mjs (run ${run})`, reply: call("read_file", { path: "script.mjs" }) },
+      { label: "run_command", reply: call("run_command", { command: "node script.mjs" }) },
+      { label: `write_file report-${run}.md`, reply: call("write_file", { path: `report-${run}.md`, content: report, expected_hash: "" }) },
+      { label: "final answer", reply: { content: `Skript vypsal lines: 250 a words: 4500; výsledek je v report-${run}.md.` } },
+    ],
+  };
+}
 
-/** What a thinking model writes before a step: deterministic text of a few hundred bytes to about 2 KB, longer before
- *  a write or an answer, like the reasoning local thinking models stream in reasoning_content. */
-export function reasoningFor(label, index) {
-  const size = /write_file|final answer/.test(label) ? 1800 : /read_file|set_task_contract|edit_file/.test(label) ? 900 : 420;
+/** What a thinking model writes before a step: deterministic text of a few hundred bytes to about 2 KB (times `scale`),
+ *  longer before a write or an answer, like the reasoning local thinking models stream in reasoning_content. */
+export function reasoningFor(label, index, scale = 1) {
+  const size = scale * (/write_file|final answer/.test(label) ? 1800 : /read_file|set_task_contract|edit_file/.test(label) ? 900 : 420);
   let text = `Step ${index + 1} (${label}): the user wants notes.txt counted with a small Node script, so I check what the last result showed and decide the next action.`;
   for (let line = 1; Buffer.byteLength(text) < size; line++) text += ` Consideration ${line}: keep the change minimal, verify it with the command output, and report only what the tools showed.`;
   return text;
 }
-/** The same steps with reasoning before each reply. */
-export const withReasoning = (steps) => steps.map((step, index) => ({ ...step, reply: { ...step.reply, thinking: reasoningFor(step.label, index) } }));
+/** The same steps with reasoning before each reply (an options object, so `runs.map(withReasoning)` keeps the default). */
+export const withReasoning = (steps, { scale = 1 } = {}) => steps.map((step, index) => ({ ...step, reply: { ...step.reply, thinking: reasoningFor(step.label, index, scale) } }));
 
 // ---------------------------------------------------------------- fake provider
 /** Plays `runs[run]` one step per streamed chat request and records every body.

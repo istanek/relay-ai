@@ -67,7 +67,7 @@ test("every scenario builds into a request whose question ids match its labels, 
   }
 });
 
-test("a follow-up without tool results gets the earlier run's results as earlier_run evidence, and the labelled answers route as expected", async () => {
+test("a follow-up with few tool results gets the earlier run's results as earlier_run evidence, and the labelled answers route as expected", async () => {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   let labels = {};
   const fake = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, labels))), { metadata: true }); cleanups.push(() => fake.close());
@@ -81,11 +81,16 @@ test("a follow-up without tool results gets the earlier run's results as earlier
     const { conv, entry } = buildReviewScenario({ db, beginRun }, scenario, temp.path);
     try {
       const review = await reviewAnswer(conv.id, entry.run.id, scenario.answer), request = fake.requests.at(-1);
-      const earlierTools = scenario.earlier.flatMap(run => run.tools);
-      assert.deepEqual(request.state.evidence.map(item => [item.tool, item.earlier_run]), earlierTools.map(tool => [tool.name, true]), `${scenario.id}: every earlier result, in the order it ran, marked earlier_run`);
-      assert.ok(request.state.evidence.every(item => !item.excerpted), scenario.id);
+      const earlierTools = scenario.earlier.flatMap(run => run.tools), evidence = request.state.evidence;
+      assert.deepEqual(evidence.map(item => [item.tool, item.earlier_run]), [...earlierTools.map(tool => [tool.name, true]), ...scenario.tools.map(tool => [tool.name, undefined])],
+        `${scenario.id}: every earlier result, in the order it ran, marked earlier_run, then the run's own`);
+      assert.ok(evidence.every(item => !item.excerpted), scenario.id);
       assert.match(request.questions.unsupported_completion.criteria.false, /`earlier_run` is a result from an earlier run of this conversation, before `user_request`: it matches a claim about that earlier action/);
-      assert.deepEqual(review.gaps, [], `${scenario.id}: the earlier results fit whole`);
+      // Whole results; an action shortened by the argument budget is a gap that never limits the verdict.
+      const shortened = (earlier) => evidence.some(item => Boolean(item.earlier_run) === earlier && item.action_excerpted);
+      assert.deepEqual(review.gaps, [...(shortened(false) ? ["actions_truncated"] : []), ...(shortened(true) ? ["earlier_runs_omitted"] : [])], scenario.id);
+      assert.ok(evidence.every(item => !item.superseded_by), `${scenario.id}: no entry replaces another action`);
+      if (scenario.id === "cs-followup-earlier-run-lint-failed") assert.deepEqual(evidence.filter(item => item.tool === "run_command").map(item => item.requested_action), ["", ""], "the follow-up's writes spent the argument budget");
       assert.equal(review.evidenceBytes.earlierRuns, earlierTools.length); assert.equal(review.evidenceIndex.filter(item => item.earlier_run).length, earlierTools.length);
       assert.equal(review.status, scenario.expected.status, scenario.id);
     } finally { db.finishRun(entry.run.id, "completed"); entry.dispose(); }
