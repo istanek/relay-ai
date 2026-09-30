@@ -163,17 +163,18 @@ export type ConnectionSettings = {
   imageAlwaysUse?: boolean;
 };
 /** What the reviewer did not see whole; lib/reviewCoverage.ts says which gaps can change a status. */
-export type CoverageGap = "answer_truncated" | "request_truncated" | "evidence_truncated" | "tools_omitted" | "criteria_omitted" | "actions_truncated" | "context_trimmed" | "context_omitted" | "attachment_truncated" | "images_omitted";
+export type CoverageGap = "answer_truncated" | "request_truncated" | "evidence_truncated" | "tools_omitted" | "criteria_omitted" | "actions_truncated" | "context_trimmed" | "context_omitted" | "earlier_runs_omitted" | "attachment_truncated" | "images_omitted";
 /** One typed answer per review question with the decision taken at the stored thresholds; a noul carries no confidence, a choice does. */
 export type ReviewAnswer =
   | { kind: "noul"; value: number; confidence: null; decision: "yes" | "no" | "unclear" }
   | { kind: "choice"; value: string; probabilities: Record<string, number>; confidence: number; decision: string };
 export type ReviewThresholds = { noulYes: number; noulNo: number; noulYesWithGap: number; choiceDecided: number; choiceConcern: number };
 /** Code-facing provenance of state.evidence, same order and length; stored next to the judgment, never sent to the reviewer. */
-export type EvidenceIndexEntry = { tool: string; message_id: string; tool_call_id: string | null; created: number; state: string; original_bytes: number; original_sha256: string; supplied_bytes: number; excerpted: boolean; action_excerpted: boolean };
+export type EvidenceIndexEntry = { tool: string; message_id: string; tool_call_id: string | null; created: number; state: string; original_bytes: number; original_sha256: string; supplied_bytes: number; excerpted: boolean; action_excerpted: boolean; earlier_run?: boolean };
 export type SemanticReview = {
   criteria?: Record<string, string>;
-  evidenceBytes?: { supplied: number; original: number; omittedTools: number };
+  /** earlierRuns / earlierOmitted: results of the conversation's earlier runs supplied to a follow-up, and left out (lib/reviewEvidence.ts). */
+  evidenceBytes?: { supplied: number; original: number; omittedTools: number; earlierRuns?: number; earlierOmitted?: number };
   /** Code-computed notes that never change the status: stale research presented as current, a source that steers the reader, a served model other than the configured one. */
   advisory?: string;
   /** Phase B: typed answers with decisions. Absent on receipts written before; read them through reviewAnswers(). */

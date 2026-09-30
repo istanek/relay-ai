@@ -25,8 +25,16 @@
 // each run's enable_thinking and whether the follow-up's head is byte-identical; the rendering here does not model
 // what a chat template itself does with enable_thinking (its generation prompt).
 //
+// --thinking adds a thinking model on llama.cpp: every scripted reply streams reasoning, and a slot replay puts the
+// previous prompt and the generated text in the server's cache, rendered by three kinds of thinking template (every turn
+// shows its reasoning while the request thinks, like Laguna; every turn always, like Qwen3.8; only the turns after the
+// last user message, like Qwen3). Each is run with reasoning_content not sent back (SPARK_REASONING_ECHO=off), sent back
+// for the current run only ("run") and as the app decides (lib/reasoningEcho.ts), for a full-attention model and for a
+// hybrid model that resumes only from context checkpoints (--checkpoint-min-step 1024, which the app sets for hybrid and
+// sliding-window models, and the default 8192).
+//
 //   node --experimental-strip-types --no-warnings --import ./tests/register.mjs scripts/prefix-replay.mjs
-//     [--endpoint=llama,cloud] [--ctx=32768,262144] [--clock=fixed,tick61]
+//     [--endpoint=llama,cloud] [--ctx=32768,262144] [--clock=fixed,tick61] [--thinking]
 //     [--no-cutoff] [--no-steer] [--no-followup] [--switch-reasoning] [--quiet] [--snippets] [--json=<file under tests/.tmp/speed-design>]
 //
 // Nothing here touches a real profile: SPARK_CHAT_DB is :memory:, logging is
@@ -38,7 +46,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FIRST_REQUEST, FOLLOWUP_REQUEST, FOLLOWUP_STEPS, NOTES, STEER_MESSAGE, commonPrefix, firstRunSteps, installReplayClock, isCompactedMemory, render, scriptedProvider, text } from "../tests/prefixReplayKit.mjs";
+import { FIRST_REQUEST, FOLLOWUP_REQUEST, FOLLOWUP_STEPS, NOTES, STEER_MESSAGE, commonPrefix, firstRunSteps, installReplayClock, isCompactedMemory, render, scriptedProvider, slotReplay, text, withReasoning } from "../tests/prefixReplayKit.mjs";
 
 // ---------------------------------------------------------------- fake clock
 // Installed before any app module is imported. "fixed" runs at real speed from
@@ -59,7 +67,7 @@ const CONTEXTS = list(option("ctx", "32768,262144")).map(Number);
 const CLOCKS = list(option("clock", "fixed,tick61"));
 const WITH_CUTOFF = !option("no-cutoff", false), WITH_STEER = !option("no-steer", false), WITH_FOLLOWUP = !option("no-followup", false);
 const SWITCH_REASONING = Boolean(option("switch-reasoning", false));
-const QUIET = Boolean(option("quiet", false)), SNIPPETS = Boolean(option("snippets", false));
+const QUIET = Boolean(option("quiet", false)), SNIPPETS = Boolean(option("snippets", false)), THINKING = Boolean(option("thinking", false));
 const JSON_OUT = option("json", "");
 
 const repo = resolve(fileURLToPath(new URL("../", import.meta.url)));
@@ -232,7 +240,7 @@ function freezePerRun(body, entry, memo) {
 }
 
 // ---------------------------------------------------------------- one scenario
-async function scenario(endpoint, ctx, clockMode) {
+async function scenario(endpoint, ctx, clockMode, thinking, echo = "auto") {
   const temp = mkdtempSync(join(scratch, "replay-"));
   const workspace = join(temp, "workspace"), agentHome = join(temp, "agent");
   mkdirSync(workspace, { recursive: true }); mkdirSync(agentHome, { recursive: true });
@@ -240,11 +248,14 @@ async function scenario(endpoint, ctx, clockMode) {
   let convId = "";
   const steer = WITH_STEER ? () => queueMessage(convId, activeRun(convId).id, STEER_MESSAGE) : undefined;
   clock.reset();
-  const provider = await scriptedProvider({ runs: [firstRunSteps({ cutoff: WITH_CUTOFF, steer }), FOLLOWUP_STEPS], llama: endpoint === "llama", ctx,
+  // A thinking model streams reasoning before every reply; /props and /apply-template show its template (tests/prefixReplayKit.mjs).
+  const steps = [firstRunSteps({ cutoff: WITH_CUTOFF, steer }), FOLLOWUP_STEPS].map(run => thinking ? withReasoning(run) : run);
+  const provider = await scriptedProvider({ runs: steps, llama: endpoint === "llama", ctx, style: thinking || undefined,
     afterReply: clockMode === "tick61" ? () => clock.advance(61000) : undefined });
   try {
     // The scenario's own log (numbers and ids only), read for its context.compacted lines and removed with the folder.
-    useProvider(provider.url, { LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200", AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: agentHome, SPARK_LOG_DIR: join(temp, "logs") });
+    useProvider(provider.url, { LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200", AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: agentHome, SPARK_LOG_DIR: join(temp, "logs"),
+      SPARK_REASONING_ECHO: echo });
     const conversation = createConversation("Prefix replay");
     convId = conversation.id;
     const send = async (content) => {
@@ -401,4 +412,36 @@ for (const result of results) {
   console.log(`\n=== Every divergence source, ${result.name}: requests where it changed, and what it alone would re-process (KB, share of all warm bytes)`);
   for (const [key, item] of [...ranked].sort((a, b) => b[1].invalidates - a[1].invalidates)) console.log(`  ${String(item.count).padStart(3)}x ${kb(item.invalidates)} ${pct(item.invalidates, warm)}  ${key}`);
 }
-if (JSON_OUT) { writeFileSync(JSON_OUT, JSON.stringify(results, null, 1)); console.log(`\nDetails: ${JSON_OUT}`); }
+// ---------------------------------------------------------------- thinking models on llama.cpp
+// The slot replay (tests/prefixReplayKit.mjs) keeps the generated text in the cache, so an assistant turn rendered without
+// the reasoning the model wrote differs from the cache where the previous prompt ended. Each echo setting is a run of the
+// app of its own, so its compaction steps count the reasoning it sends.
+const thinking = [];
+if (THINKING) {
+  const warm = (rows, key) => rows.slice(1).reduce((n, row) => n + row[key], 0);
+  const LABELS = { off: "not sent", run: "this run", auto: "app" };
+  console.log("\n=== Thinking model on llama.cpp: slot replay, the cache holds the previous prompt and the generated text (reasoning 0.4-1.8 KB per reply)");
+  console.log("    templates: all = every turn while thinking (Laguna), preserve = every turn always (Qwen3.8), turn = after the last user message (Qwen3).");
+  console.log("    reasoning_content: not sent (SPARK_REASONING_ECHO=off), this run only (=run), app = what lib/reasoningEcho.ts sends (earlier runs too where the template keeps them).");
+  console.log("    turns: assistant turns sent with reasoning / all sent. exact: warm requests extending the whole cache. KB re-processed over warm requests;");
+  console.log("    hybrid resumes only from context checkpoints (--checkpoint-min-step 1024 as the app starts hybrid models, 8192 the server default).");
+  console.log("  template ctx     reasoning    turns  exact | full attn KB | hybrid 1024 KB | hybrid 8192 KB | follow-up r0 KB: attn / hybrid | steps");
+  for (const style of ["preserve", "all", "turn"]) for (const ctx of CONTEXTS) for (const echo of style === "turn" ? ["off", "auto"] : ["off", "run", "auto"]) {
+    const { captured, runs, compactions } = await scenario("llama", ctx, CLOCKS[0], style, echo);
+    const turns = captured.reduce((n, entry) => n + entry.body.messages.filter(message => message.role === "assistant" && message.reasoning_content).length, 0);
+    const all = captured.reduce((n, entry) => n + entry.body.messages.filter(message => message.role === "assistant").length, 0);
+    const rows = slotReplay(captured, style, { minStep: 1024 }), coarse = slotReplay(captured, style, { minStep: 8192 });
+    const follow = rows.find(row => row.run === 2) ?? { attention: 0, hybrid: 0 };
+    const item = { style, ctx, echo, runs, turns, assistantTurns: all, exact: rows.slice(1).filter(row => row.exact).length, warm: rows.length - 1,
+      attention: warm(rows, "attention"), hybrid: warm(rows, "hybrid"), hybrid8192: warm(coarse, "hybrid"), followAttention: follow.attention, followHybrid: follow.hybrid, compactions: compactions.length, rows };
+    thinking.push(item);
+    console.log(`  ${style.padEnd(8)} ${String(ctx).padEnd(6)} ${LABELS[echo].padEnd(9)} ${`${turns}/${all}`.padStart(8)} ${`${item.exact}/${item.warm}`.padStart(6)} | ${kb(item.attention)}       | ${kb(item.hybrid)}         | ${kb(item.hybrid8192)}         | ${kb(item.followAttention)} / ${kb(item.followHybrid)}          | ${String(item.compactions).padStart(3)}`);
+    if (!QUIET && echo !== "off") {
+      console.log(`      req run.rnd  step                              KB  exact  attn KB  hybrid KB`);
+      rows.forEach((row, index) => console.log(`      ${String(index + 1).padStart(3)} ${`${row.run}.${row.round}`.padEnd(7)} ${row.step.slice(0, 32).padEnd(33)} ${kb(row.bytes)}  ${row.exact ? "yes" : " - "}  ${kb(row.attention)}   ${kb(row.hybrid)}`));
+    }
+    if (runs.some(run => run.status !== "completed")) console.log(`      runs: ${runs.map(run => `${run.status}${run.error ? ` (${run.error})` : ""}`).join(", ")}`);
+  }
+}
+
+if (JSON_OUT) { writeFileSync(JSON_OUT, JSON.stringify(THINKING ? { results, thinking } : results, null, 1)); console.log(`\nDetails: ${JSON_OUT}`); }

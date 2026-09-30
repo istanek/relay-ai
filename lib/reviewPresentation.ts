@@ -142,7 +142,7 @@ export function reviewRows(review: SemanticReview): ReviewRow[] {
 export const GAP_LABELS: Record<CoverageGap, string> = {
   answer_truncated: "answer shortened", request_truncated: "request shortened", evidence_truncated: "tool results shortened", tools_omitted: "earlier tool results omitted",
   criteria_omitted: "acceptance criteria beyond the first 8 not reviewed", actions_truncated: "requested actions shortened", context_trimmed: "earlier messages shortened",
-  context_omitted: "earlier conversation omitted", attachment_truncated: "attachment text shortened", images_omitted: "images not sent (text-only reviewer)",
+  context_omitted: "earlier conversation omitted", earlier_runs_omitted: "earlier runs' tool results omitted or shortened", attachment_truncated: "attachment text shortened", images_omitted: "images not sent (text-only reviewer)",
 };
 /** One line per gap, saying whether it limited the verdict. Receipts written before phase B only know the boolean, so they get one generic line. */
 export function reviewGapNotes(review: SemanticReview): string[] {

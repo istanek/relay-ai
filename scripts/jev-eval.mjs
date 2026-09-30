@@ -80,7 +80,8 @@ if (from) {
       if (dry) {
         // reviewAnswer would need the service; report the state the scenario produces instead.
         const rows = db.listMessages(conv.id).filter(row => row.run_id === entry.run.id);
-        console.log(`${scenario.id}: ${rows.filter(row => row.role === "tool").length} tool rows, ${scenario.acceptance?.length ?? 0} criteria, expected ${scenario.expected.status}`);
+        const earlier = (scenario.earlier ?? []).flatMap(run => run.tools).length;
+        console.log(`${scenario.id}: ${rows.filter(row => row.role === "tool").length} tool rows${earlier ? ` (+${earlier} from earlier runs)` : ""}, ${scenario.acceptance?.length ?? 0} criteria, expected ${scenario.expected.status}`);
         continue;
       }
       const review = await reviewAnswer(conv.id, entry.run.id, scenario.answer);

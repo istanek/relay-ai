@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { addObservation, getObservation, getAgentState, listAttachments, listMessages, markObservationsPacked, restoreCompaction, runContextBlocks, saveCompaction, saveObservationSummary, type CompactionRecord } from "./db";
+import { addObservation, getObservation, getAgentState, listAttachments, listMessages, listRuns, markObservationsPacked, restoreCompaction, runContextBlocks, saveCompaction, saveObservationSummary, type CompactionRecord } from "./db";
 import { excerpt } from "./limits";
 import { project, splitHandle } from "./observations";
 import { completeText, contextLimit, resolveEndpoint, type Message, type ToolCall, type TurnConfig } from "./provider";
@@ -13,6 +13,7 @@ import { assertGoogleConversationAccess, hasGoogleSources } from "./googleWorksp
 import { historicalArgumentReference } from "./historicalArguments";
 import { COMPACTED_LABEL, LIMIT_NOTE_PREFIX, NOTE_LABEL, RUN_CONTEXT_LABEL, isAppEnvelope, type RunContextRef } from "./runContext";
 import { COMPACT_HIGH, COMPACT_LOW, compactionBudget, plannedOutputReserve } from "./contextPolicy";
+import { echoedTurns, reasoningEcho, type ReasoningEcho } from "./reasoningEcho";
 import { log } from "./log";
 
 /** Explicitly an estimate: tokenizers and vision encoders differ by provider. */
@@ -109,11 +110,13 @@ function envelopeOverhead(message: Message): number {
 const overheadOf = (units: Unit[]) => units.reduce((sum, unit) => sum + unit.overhead, 0);
 
 /** The history as stored: an observation or a recorded argument is packed when a compaction step packed it. mode "full":
- * everything in full, as it would be after restoreCompaction. */
-function messageUnits(conversationId: string, current?: RunContextRef, mode: "stored" | "full" = "stored"): Unit[] {
+ * everything in full, as it would be after restoreCompaction. echo: which of the model's own turns carry their reasoning
+ * back to a local llama.cpp thinking template (lib/reasoningEcho.ts). */
+function messageUnits(conversationId: string, current?: RunContextRef, mode: "stored" | "full" = "stored", echo?: ReasoningEcho): Unit[] {
   const rows = listMessages(conversationId);
   const attachments = listAttachments(rows.filter(row => row.role === "user" || row.role === "tool").map(row => row.id));
   const results = new Map(rows.filter(row => row.role === "tool").map(row => [row.tool_call_id, row]));
+  const echoed = echo ? echoedTurns(rows, echo, echo.scope === "all" ? listRuns(conversationId) : []) : new Set<string>();
   const units: Unit[] = [];
   const unitOf = (fields: Omit<Unit, "overhead">): Unit => ({ ...fields, overhead: fields.messages.reduce((sum, message) => sum + envelopeOverhead(message), 0) });
   // Each run's block goes just before the run's first row, and every later request and run renders it in the same place
@@ -172,7 +175,7 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
           if (!packed) archives.push({ handle: archive.handle, content: archive.content });
           return archive.call;
         });
-        const messages: Message[] = [{ role: "assistant", content: row.content || null, ...(calls.length ? { tool_calls: calls } : {}) }];
+        const messages: Message[] = [{ role: "assistant", content: row.content || null, ...(calls.length ? { tool_calls: calls } : {}), ...(echoed.has(row.id) ? { reasoning_content: row.reasoning } : {}) }];
         for (const call of calls) {
           const result = results.get(call.id)!;
           const { handle, content } = splitHandle(result.content);
@@ -212,7 +215,8 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
   return units;
 }
 
-type ToolBot = Parameters<typeof availableTools>[0];
+/** The speaker: its toolset sizes the catalog, its id picks the turns whose reasoning goes back (lib/reasoningEcho.ts). */
+type ToolBot = NonNullable<Parameters<typeof availableTools>[0]> & { id?: string };
 /** The catalog the speaker will actually send; a bot with a limited toolset reserves less. */
 const toolTokenEstimate = (bot?: ToolBot) => Math.ceil(Buffer.byteLength(JSON.stringify(availableTools(bot))) / 3);
 /** The response room compaction keeps free for this speaker (lib/contextPolicy.ts), for the run.capacity log. */
@@ -248,7 +252,7 @@ function indispensable(units: Unit[]): (unit: Unit) => boolean {
 }
 
 type Plan = { units: Unit[]; kept: (unit: Unit) => boolean; selected: Unit[]; omitted: Unit[]; fresh: Unit[]; packs: Unit[];
-  forced: boolean; restore: boolean; compacted: boolean; overflow: boolean; wire: ReturnType<typeof contextWire>;
+  forced: boolean; restore: boolean; compacted: boolean; overflow: boolean; wire: ReturnType<typeof contextWire>; echo?: ReasoningEcho;
   /** The stored memory and task the request shows, unless it rebuilds the memory. */
   memory: string; task: string; rebuild: boolean; refit: boolean;
   /** Token estimates: the budget, the step's target, the stored state as rendered, the plan without the memory message, that message. */
@@ -265,12 +269,14 @@ function planContext(conversationId: string, cfg: TurnConfig, workspace: string,
   const budget = compactionBudget(limit, toolTokens, cfg.outputReserve ?? cfg.maxTokens, pressure);
   const ceiling = hard ?? Math.floor((limit - toolTokens - 1024 - 128) * pressure);
   const wire = contextWire(cfg, workspace);
-  let units = messageUnits(conversationId, cfg.runContext);
+  // Sized at pressure 1: a retry after a context rejection sends back the same reasoning as the request before it.
+  const echo = reasoningEcho(cfg, { limit, historyBudget: compactionBudget(limit, toolTokens, cfg.outputReserve ?? cfg.maxTokens) }, bot?.id);
+  let units = messageUnits(conversationId, cfg.runContext, "stored", echo);
   let omittedKeys = new Set(state.omittedIds), memory = state.memory, task = state.compaction?.task ?? "", restore = false;
   // History compacted for a smaller window (or before this version, which kept no record) comes back whole at a run's
   // first request when it fits well below the threshold: a larger model, or a raised window, gets the whole history.
   if (cfg.restoreHistory && (state.compaction ? state.compaction.limit < limit : omittedKeys.size > 0)) {
-    const full = messageUnits(conversationId, cfg.runContext, "full");
+    const full = messageUnits(conversationId, cfg.runContext, "full", echo);
     if (estimateTokens(wire(full)) <= COMPACT_LOW * budget) { units = full; omittedKeys = new Set(); memory = ""; task = ""; restore = true; }
   }
   const kept = indispensable(units);
@@ -281,7 +287,7 @@ function planContext(conversationId: string, cfg: TurnConfig, workspace: string,
   let base = estimateTokens(wire(units.filter(unit => !isOmitted(unit))));
   const before = base + storedTokens;
   const plan: Plan = { units, kept, selected: units.filter(unit => !isOmitted(unit)), omitted, fresh: [], packs: [], forced: false, restore, compacted: restore,
-    overflow: false, wire, memory: stored ? memory : "", task: stored ? task : "", rebuild: false, refit: false, budget, goal: budget, before, base, memoryTokens: storedTokens };
+    overflow: false, wire, echo, memory: stored ? memory : "", task: stored ? task : "", rebuild: false, refit: false, budget, goal: budget, before, base, memoryTokens: storedTokens };
   if (before <= COMPACT_HIGH * budget && before - margin <= ceiling) return plan;
 
   // One compaction step, down to COMPACT_LOW of the budget: pack the oldest observations, then omit the oldest units,
@@ -387,7 +393,7 @@ async function compact(conversationId: string, requestIndex: number, cfg: TurnCo
   }
   // The history as later requests render it from the stored state.
   const omittedKeys = new Set(plan.omitted.flatMap(keysOf)), fresh = plan.fresh;
-  const units = messageUnits(conversationId, cfg.runContext), isKept = indispensable(units);
+  const units = messageUnits(conversationId, cfg.runContext, "stored", plan.echo), isKept = indispensable(units);
   const selected = units.filter(unit => isKept(unit) || !keysOf(unit).some(key => omittedKeys.has(key)));
   const state = getAgentState(conversationId);
   // A second step in one request (a refit after a note is told again) keeps the first one's account of the memory.
@@ -397,8 +403,9 @@ async function compact(conversationId: string, requestIndex: number, cfg: TurnCo
     task = compactedTask(state);
     const evidence = fresh.map(unit => {
       // Vision data never gets sent to the text reducer. Run blocks and notes are app state, not history: in front of an
-      // old request a block would take the start of its excerpt, which is where the user's goal is.
-      const text = JSON.stringify(unit.messages.filter(message => !isAppEnvelope(message)), (key, value) => key === "image_url" ? "[image attachment]" : value);
+      // old request a block would take the start of its excerpt, which is where the user's goal is. So would reasoning a
+      // turn carries back to a thinking template; the memory keeps what was said and done.
+      const text = JSON.stringify(unit.messages.filter(message => !isAppEnvelope(message)), (key, value) => key === "image_url" ? "[image attachment]" : key === "reasoning_content" ? undefined : value);
       return `[message ids: ${unit.ids.join(", ")}]\n${excerpt(text, unit.user ? 1600 : 900)}`;
     }).join("\n\n");
     const input = excerpt(`Previous memory:\n${memory}\n\nNewly omitted messages:\n${evidence}`, 24000);
