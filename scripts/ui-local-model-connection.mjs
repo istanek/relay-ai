@@ -74,8 +74,14 @@ try {
   assert.equal(await page.getByLabel("Name",{exact:true}).inputValue(),"Kept draft");
   // The model menu's Local · llama.cpp group opens Settings > Local models, here switching Settings that is already open.
   const manageLocal = () => page.getByRole("group",{name:"Local · llama.cpp",exact:true}).getByRole("button",{name:"Manage local models",exact:true});
+  // The menu that held focus closes: focus moves into Settings, as when Settings opens, never to the page.
+  const focusInSettings = async what => {
+    await page.waitForFunction(()=>document.activeElement?.closest(".sp-settings-view"),null,{timeout:5000}).catch(()=>{});
+    assert.equal(await page.evaluate(()=>document.activeElement===document.body?"body":document.activeElement?.closest(".sp-settings-view")?"settings":document.activeElement?.tagName),"settings",what);
+  };
   await page.getByRole("button",{name:"Model",exact:true}).click(); await manageLocal().click();
   await page.getByRole("heading",{name:"Local models",level:2}).waitFor();
+  await focusInSettings("Settings already open takes focus from the closed menu");
   assert.equal(await page.getByRole("tab",{name:/^Installed/}).getAttribute("aria-selected"),"true");
   await page.getByRole("button",{name:"Connections",exact:true}).click();
   assert.equal(await page.getByLabel("Name",{exact:true}).inputValue(),"Kept draft","Settings already open keeps its draft");
@@ -113,6 +119,7 @@ try {
   // With Settings closed the same link opens it on Local models.
   await page.getByRole("button",{name:"Model",exact:true}).click(); await manageLocal().click();
   await page.getByRole("heading",{name:"Local models",level:2}).waitFor();
+  await focusInSettings("Settings opened from the menu takes focus");
   await page.locator(".sp-local-status").filter({hasText:"Serving local-fixture"}).filter({hasText:"65,536-token window"}).waitFor();
   // Reload applies the saved window.
   await page.getByRole("button",{name:"Reload",exact:true}).click();
@@ -176,7 +183,7 @@ try {
   assert.ok(catalogRequests<=3,"runtime polling must not scan all providers on every tick");
   assert.deepEqual(errors,[]);
   const architecture = await app.evaluate(() => process.arch);
-  console.log(`PASS: ${architecture} Electron; isolated GGUF load and picker selection, the model menu opening Settings > Local models (open or closed), saved connection/draft, immediate window save kept by a quick Save settings, late runtime exit detected by polling, durable error after reopening, loading state/buttons, startup restoration preserves cloud choice, bounded catalog refresh. No live inference or model downloads.`);
+  console.log(`PASS: ${architecture} Electron; isolated GGUF load and picker selection, the model menu opening Settings > Local models (open or closed, focus moving into it), saved connection/draft, immediate window save kept by a quick Save settings, late runtime exit detected by polling, durable error after reopening, loading state/buttons, startup restoration preserves cloud choice, bounded catalog refresh. No live inference or model downloads.`);
 } catch(error) { console.error(log.slice(-2000)); if(page) console.error((await page.locator("body").innerText()).slice(-3500)); throw error; }
 finally {
   if(base) await sessionFetch(env, base+"/api/local-models",{method:"DELETE",signal:AbortSignal.timeout(5000)}).catch(()=>{});

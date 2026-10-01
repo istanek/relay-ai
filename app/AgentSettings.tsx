@@ -55,7 +55,14 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
   const [settings, setSettings] = useState<HarnessSettings | null>(null);
   const [connections, setConnections] = useState<ConnectionSettings | null>(null);
   const [tab, setTab] = useState(section?.id ?? "connections");
-  useEffect(() => { if (section) setTab(section.id); }, [section]);
+  const card = useRef<HTMLDivElement>(null), openedWith = useRef(section);
+  // A section asked for while Settings is open comes from the model menu, which closes with focus in it: focus moves
+  // into Settings, as when it opens (that focus, and where it returns on close, belong to the effect below).
+  useEffect(() => {
+    if (!section) return;
+    setTab(section.id);
+    if (section !== openedWith.current) card.current?.focus();
+  }, [section]);
   const [expandedConnection, setExpandedConnection] = useState<string | null>(null);
   const ui = useUiPreferences();
   const sections = [["connections", "Connections"], ["local", "Local models"], ["images", "Image generator"], ["services", "Jev, X & search"], ["agent", "Agent"], ["transfer", "Bots & tasks transfer"], ["identity", "Identity & memory"], ["mcp", "Accounts and MCP"], ["skills", "Skills"], ["obsidian", "Obsidian"], ["appearance", "Appearance"], ["diagnostics", "Diagnostics"], ["about", "About"]];
@@ -69,7 +76,6 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
   /** The draft as loaded, plus what was saved outside it since: Save settings shows on Local models only when they differ. */
   const [savedDraft, setSavedDraft] = useState<{ settings: HarnessSettings; connections: ConnectionSettings } | null>(null);
   const [windowRevision, setWindowRevision] = useState(0);
-  const card = useRef<HTMLDivElement>(null);
   const testController = useRef<AbortController | null>(null);
   useEffect(() => {
     const controller = new AbortController();
