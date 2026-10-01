@@ -13,7 +13,7 @@ import BotTransfer from "./BotTransfer";
 import AboutSettings from "./AboutSettings";
 import DiagnosticsSettings from "./DiagnosticsSettings";
 import { LocalWindowNote } from "./LocalWindowLimits";
-import ServerContextWindow, { type WindowSaved } from "./ServerContextWindow";
+import ServerContextWindow, { windowSavesSettled, type WindowSaved } from "./ServerContextWindow";
 import type { BotProfile } from "@/lib/botTypes";
 import type { ReasoningChoice } from "@/lib/reasoning";
 import { ANTHROPIC_REASONING_NOTE } from "@/lib/reasoningMenu";
@@ -97,8 +97,17 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
   const save = async () => {
     setSaving(true); setError("");
     try {
+      // The local server window saves on its own: send the saved window, never an older copy this draft may hold.
+      await windowSavesSettled();
+      let draft = connections;
+      const local = draft?.endpoints.find(endpoint => endpoint.localServer);
+      if (draft && local) {
+        const current = await fetch("/api/agent-settings", { cache: "no-store" }).then(response => response.ok ? response.json() : null).catch(() => null);
+        const saved = (current?.connections as ConnectionSettings | undefined)?.endpoints.find(endpoint => endpoint.id === local.id);
+        if (saved) draft = { ...draft, endpoints: draft.endpoints.map(endpoint => endpoint.id === local.id ? { ...endpoint, contextTokens: saved.contextTokens } : endpoint) };
+      }
       const response = await fetch("/api/agent-settings", { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...settings, connections, removeTypeSafeKey, ...(typeSafeKey ? { typeSafeApiKey: typeSafeKey } : {}) }) });
+        body: JSON.stringify({ ...settings, connections: draft, removeTypeSafeKey, ...(typeSafeKey ? { typeSafeApiKey: typeSafeKey } : {}) }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
       setTypeSafeKey(""); onSaved(); onClose();

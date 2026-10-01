@@ -109,6 +109,23 @@ try {
   await page.locator(".sp-local-status").filter({hasText:"131,072-token window"}).waitFor();
   const reloaded = await (await sessionFetch(env, base+"/api/local-models")).json();
   assert.deepEqual([reloaded.server.launchedContext,reloaded.server.contextTokens],[131072,131072]);
+  // The window saves at once; Save settings right after a change waits for that save and sends the saved window, not the draft's older copy.
+  await page.getByRole("button",{name:"Connections",exact:true}).click();
+  const savedCard = page.getByRole("region",{name:"Local · llama.cpp",exact:true});
+  await savedCard.getByRole("button",{name:/Local · llama.cpp/}).click();
+  let releaseWindow; const windowHeld = new Promise(resolve=>{releaseWindow=resolve;});
+  await page.route("**/api/local-models/window",async route=>{await windowHeld; await route.continue();});
+  await savedCard.getByRole("combobox",{name:"Server context window",exact:true}).selectOption("65536");
+  const racing = page.waitForResponse(response=>response.url().endsWith("/api/agent-settings") && response.request().method()==="POST");
+  await page.getByRole("button",{name:"Save settings",exact:true}).click();
+  await page.waitForTimeout(300); releaseWindow();
+  const raced = await racing; assert.equal(raced.status(),200);
+  assert.equal(raced.request().postDataJSON().connections.endpoints.find(endpoint=>endpoint.id==="local_llama").contextTokens,65536,"the saved window, not the draft's 131,072");
+  assert.match(readFileSync(env.SPARK_CHAT_CONFIG_FILE,"utf8"),/^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=65536$/m);
+  await page.unroute("**/api/local-models/window");
+  await page.getByRole("button",{name:"Settings",exact:true}).click();
+  await page.getByRole("button",{name:"Local models",exact:true}).click();
+  await page.locator(".sp-local-status").filter({hasText:"Serving local-fixture"}).waitFor();
   process.kill(reloaded.server.pid);
   await page.waitForFunction(()=>document.querySelector(".sp-model-current small")?.textContent.includes("unavailable"));
   await page.locator(".sp-modal-warn[role=alert]").filter({hasText:/local-fixture|llama-server/}).waitFor();
@@ -149,7 +166,7 @@ try {
   assert.ok(catalogRequests<=3,"runtime polling must not scan all providers on every tick");
   assert.deepEqual(errors,[]);
   const architecture = await app.evaluate(() => process.arch);
-  console.log(`PASS: ${architecture} Electron; isolated GGUF load and picker selection, saved connection/draft, late runtime exit detected by polling, durable error after reopening, loading state/buttons, startup restoration preserves cloud choice, bounded catalog refresh. No live inference or model downloads.`);
+  console.log(`PASS: ${architecture} Electron; isolated GGUF load and picker selection, saved connection/draft, immediate window save kept by a quick Save settings, late runtime exit detected by polling, durable error after reopening, loading state/buttons, startup restoration preserves cloud choice, bounded catalog refresh. No live inference or model downloads.`);
 } catch(error) { console.error(log.slice(-2000)); if(page) console.error((await page.locator("body").innerText()).slice(-3500)); throw error; }
 finally {
   if(base) await sessionFetch(env, base+"/api/local-models",{method:"DELETE",signal:AbortSignal.timeout(5000)}).catch(()=>{});

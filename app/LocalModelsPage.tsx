@@ -46,14 +46,22 @@ export default function LocalModelsPage({ view, onView, models, scanned, server,
     }).catch(caught => { if (!controller.signal.aborted) setFactsError((caught as Error).message); });
     return () => controller.abort();
   }, [serverKey]);
-  const show = (next: LocalView, focusTab = false) => { onView(next); if (focusTab) tabs.current[next]?.focus(); };
+  const root = useRef<HTMLDivElement>(null);
+  const show = (next: LocalView, focusTab = false) => {
+    if (next !== current) {
+      // Another view starts at its top, under the row of views, not at the scroll offset of the last one.
+      const body = root.current?.closest(".sp-settings-body");
+      if (body && body.scrollTop > 0) body.scrollTop = 0;
+    }
+    onView(next); if (focusTab) tabs.current[next]?.focus();
+  };
   const onKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const next = event.key === "ArrowRight" ? index + 1 : event.key === "ArrowLeft" ? index - 1 : event.key === "Home" ? 0 : event.key === "End" ? VIEWS.length - 1 : null;
     if (next === null) return;
     event.preventDefault(); show(VIEWS[(next + VIEWS.length) % VIEWS.length][0], true);
   };
   const openFound = () => { show("get"); requestAnimationFrame(() => document.getElementById("sp-lm-found-title")?.focus()); };
-  return <div className="sp-lm">
+  return <div className="sp-lm" ref={root}>
     <div className="sp-lm-nav">
       <div className="sp-lm-tabs" role="tablist" aria-label="Local models views">{VIEWS.map(([id, label], index) =>
         <button type="button" role="tab" key={id} id={`sp-lm-tab-${id}`} ref={node => { tabs.current[id] = node; }} aria-selected={current === id} aria-controls={`sp-lm-panel-${id}`}

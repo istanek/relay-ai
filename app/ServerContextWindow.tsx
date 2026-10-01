@@ -15,6 +15,10 @@ async function saveWindow(contextTokens: number | null): Promise<WindowSaved> {
   if (!response.ok || !data.connection) throw new Error(data.error || "Could not save the server context window.");
   return data;
 }
+/** Every window save in this page, in order, whichever control started it. */
+let queue: Promise<void> = Promise.resolve();
+/** Save settings waits for this, so a window saved a moment earlier is not written back from an older draft. */
+export const windowSavesSettled = () => queue;
 
 /** One line: the window the server starts (or runs) with, what sets it, and the other bounds. The full table is LocalWindowLimits. */
 export function windowSummary(facts: LocalWindowFacts): { text: string; warn: boolean; reload: boolean } {
@@ -43,7 +47,7 @@ export default function ServerContextWindow({ value, agent, facts, disabledReaso
 }) {
   const [pending, setPending] = useState<number | null | undefined>(undefined);
   const [error, setError] = useState(""), [saved, setSaved] = useState(false), [open, setOpen] = useState(false);
-  const chain = useRef(Promise.resolve()), latest = useRef(0), callback = useRef(onSaved), mounted = useRef(true), tableId = useId();
+  const latest = useRef(0), callback = useRef(onSaved), mounted = useRef(true), tableId = useId();
   useEffect(() => { callback.current = onSaved; }, [onSaved]);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const shown = pending === undefined ? value : pending;
@@ -52,13 +56,13 @@ export default function ServerContextWindow({ value, agent, facts, disabledReaso
     // A changed window shows what limits it until the user hides the table again.
     setPending(next); setError(""); setSaved(false); if (layout === "inline") setOpen(true);
     // One save at a time, in order; a choice replaced before it was sent is skipped.
-    chain.current = chain.current.then(async () => {
+    queue = queue.then(async () => {
       if (sequence !== latest.current) return;
       try {
         const result = await saveWindow(next);
-        if (!mounted.current) return;
+        // Reported even after this control unmounted (another Settings section opened): the draft must still learn it.
         callback.current(result);
-        if (sequence === latest.current) setSaved(true);
+        if (mounted.current && sequence === latest.current) setSaved(true);
       } catch (caught) { if (mounted.current && sequence === latest.current) setError((caught as Error).message); }
       finally { if (mounted.current && sequence === latest.current) setPending(undefined); }
     });

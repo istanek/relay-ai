@@ -237,7 +237,11 @@ try {
     assert.ok(result.scrolled, `${width}: Get models is long enough to scroll`); assert.ok(Math.abs(result.navTop) <= 1, `${width}: the view row stays at the top (${result.navTop})`);
     assert.deepEqual(result.nested, [], `${width}: no inner scrollers`); assert.ok(result.sideways <= 0 && result.page <= 0, `${width}: no horizontal overflow ${JSON.stringify(result)}`);
   }
-  console.log("Layout: sticky views, no nested scrollers and no horizontal overflow at 1440 and 1024 passed.");
+  await page.evaluate(() => { const body = document.querySelector(".sp-settings-body"); body.scrollTop = body.scrollHeight; });
+  await tab("Advanced").click();
+  assert.equal(await page.evaluate(() => document.querySelector(".sp-settings-body").scrollTop), 0, "another view opens at its top");
+  await tab(/^Get models/).click();
+  console.log("Layout: sticky views, views open at their top, no nested scrollers and no horizontal overflow at 1440 and 1024 passed.");
 
   // Captures of every view, light and dark, 1440 and 1024 wide (app window only).
   for (const theme of ["light", "dark"]) for (const [width, height] of [[1440, 960], [1024, 800]]) {
