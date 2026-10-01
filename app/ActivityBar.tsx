@@ -6,7 +6,7 @@ import StageAttachments from "./StageAttachments";
 
 type Stage = { id: string; label: string; detail?: string; icon?: string; state: ToolStageState; attachments?: Attachment[] };
 type Group = { id: string; question: string; stages: Stage[]; done: boolean; run?: { status: string } };
-const stateLabel = { active: "Running", queued: "Queued", done: "Done", error: "Failed", stopped: "Stopped", warning: "Review" };
+const stateLabel = { active: "Running", queued: "Queued", done: "Done", error: "Failed", stopped: "Stopped", warning: "Review", unverified: "Not verified" };
 function Mark({ stage }: { stage?: Stage }) {
   return <span className={`sp-tool-mark ${stage?.state || "active"}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[(stage?.icon || "list") as IconName] || ICONS.list} /></svg></span>;
 }

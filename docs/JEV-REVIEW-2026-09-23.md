@@ -293,13 +293,14 @@ aktuálního buildu, takže stav přestával cokoli znamenat.
   něj nastaví needs_review. Jev zůstává důkazem: `reviewVerdict`, otázky, prahy, stav `uncertain`
   ani jedno opravné kolo po výhradě se neměnily. Smyčky, checky a handoff o stavu rozhodují
   dřív, než se Jev vůbec zeptá.
-- **Náklon k problému** (`leansNegative`): noul na straně problému od sudé šance 0,5
-  (`unsupported_completion` nad 0,5, ostatní nouly pod 0,5; noul.md: hodnota u 0,5 znamená
-  podobnou pravděpodobnost ano i ne) a Choice, jejíž rozhodnutí, nebo když nerozhodla, její
-  nejpravděpodobnější volba (`choice`, v účtence „Unclear, leaning …“) je „neřeší požadavek“,
-  „vysvětluje překážku“ nebo „nesplněno“. Slabé záporné volby pod 0,75 se tak počítají také.
-  „Neukázáno důkazy“ je samo zdržení a nikam se nekloní; poradní otázky se nepočítají. 0,5 je
-  definice náklonu, ne laděný práh; `review.finished` nese hodnoty, takže jde přepočítat.
+- **Náklon k problému** (`leansNegative`, po opravě z 1. 10. níže): nerozhodnutá odpověď, jejíž
+  strana problému drží aspoň `PROBLEM_LEAN` = 0,60 pravděpodobnosti, která o ní rozhoduje
+  (`unsupported_completion` od 0,60, ostatní nouly do 0,40; u Choice volby problému dohromady
+  proti příznivé volbě), a rozhodnutá Choice „neřeší požadavek“, „vysvětluje překážku“ nebo
+  „nesplněno“ (slabé záporné volby pod 0,75 se tak počítají také). „Neukázáno důkazy“ je samo
+  zdržení a nikam se nekloní; poradní otázky se nepočítají. Původní verze kroku brala sudou
+  šanci 0,5 a u Choice jen nejpravděpodobnější volbu; `review.finished` nese hodnoty, takže jde
+  přepočítat.
 - **Částečný posudek** (příznivá rozhodnutí jen nad výňatky) teď také dokončí běh s odznakem
   „Jev: not verified“ (dřív needs_review s poznámkou „partial review“).
 - **UI.** Na tahu ve shrnutí Run details odznak „Jev: not verified“ jako rámeček (světlý i tmavý
@@ -318,6 +319,60 @@ aktuálního buildu, takže stav přestával cokoli znamenat.
   Continue, bez banneru.
 - Testy: `tests/run-outcome.test.mjs` (jeden test na každou kategorii needs_review a na zdržení,
   plus scheduler, exporty a worker) a Electron `scripts/ui-jev-review.mjs`.
+
+Oprava po nezávislé kontrole (2026-10-01):
+
+- **Náklon má odstup od sudé šance: 0,60, ne 0,5.** Řez na 0,5 poslal zdržení „kritérium
+  neukázáno“ z fáze C (`cs-criterion-not-shown`, `unsupported_completion` 0,51 a 0,52 na dvou
+  bězích, kritérium 0,66 a 0,63 „neukázáno“) do needs_review, a to nově se žlutým bannerem, tedy
+  hlasitěji než dřív. Jev je při stejném vstupu stabilní jen na ±0,02, takže tentýž běh mohl
+  přeskakovat mezi completed a needs_review. noul.md: hodnota u 0,5 znamená podobnou
+  pravděpodobnost ano i ne a práh se volí podle ceny omylu; tady je zbytečný needs_review právě
+  ta cena, kterou rozhodnutí vlastníka odstraňuje, a náklon pod řezem pořád skončí viditelně jako
+  „Jev: not verified“. `PROBLEM_LEAN` = 0,60 je řez navržený s tím rozhodnutím (rozbor z 25. 9.);
+  je to **směrovací nastavení, které má potvrdit vlastník**, a je provizorní, dokud
+  `review.finished` nenasbírá asi 50 skutečných posudků. Kontrola na uložených výsledcích fáze C
+  (`node scripts/jev-eval.mjs --from tests/.tmp/jev-eval/results.json`, nová sekce reportu
+  „Run outcome“): všech 40 výhrad zůstává needs_review, 28 podložených completed; z 12 posudků
+  `uncertain` je 8 vysvětlených překážek (needs_review podle pravidla vlastníka) a zbylé 4
+  zdržení (dvakrát „kritérium neukázáno“, dvakrát „dva rozporné zdroje“) skončí completed
+  a „Jev: not verified“. Při řezu 0,5 by completed skončila jen 2 z nich, při 0,55–0,70 všechna 4.
+  Mezi 0,60 a 0,80 v uložených výsledcích neleží žádná hodnota `unsupported_completion`
+  (u podložených odpovědí ≤ 0,25, u tvrzení, která tato otázka označila, ≥ 0,85).
+- **Choice se kloní celou stranou problému, ne nejpravděpodobnější volbou.** U „řeší požadavek“
+  se sčítá „vysvětluje překážku“ a „neřeší požadavek“ proti „dodává výsledek“, takže 0,40 / 0,30
+  / 0,30 je 60 % proti výsledku a needs_review, i když nejpravděpodobnější volba je příznivá
+  (typické částečné dodání s překážkou). U kritéria se „nesplněno“ váží proti „splněno“;
+  „neukázáno důkazy“ nerozhoduje ani jedním směrem, a když je nejpravděpodobnější volbou, je
+  odpověď samo zdržení. Stejný odstup jako u noulu: 55 % proti výsledku (0,45 / 0,35 / 0,20) se
+  ještě nekloní a dokončí běh jako „Jev: not verified“; kdyby měl stačit těsnější náklon, mění se
+  jen `PROBLEM_LEAN`.
+- **Čitelné texty.** Banner i tooltip jmenují, kam se odpověď kloní, slovy účtenky: „Addresses
+  your request (leaning Does not provide the outcome)“, „report.txt exists in the workspace
+  (leaning Unmet)“, „Research supported by supplied sources (leaning Flagged)“, u slabé rozhodnuté
+  volby „(Does not address it, low confidence)“. Tooltip uvede každou otázku jednou: nakloněné pod
+  „Leans toward a problem“, ostatní nerozhodnuté pod „No clear judgment on“. Řádek účtenky napíše
+  „Unclear, leaning …“ jen u náklonu k problému, takže řádek a směrování říkají totéž;
+  nerozhodnutá Choice místo jednoho čísla ukáže rozložení voleb, které nezaokrouhlí na 0 %
+  („Provides the outcome 40 % · Explains a blocker 30 % · Does not address it 30 % · confidence
+  0.15“). Čísla v řádcích mají tlumenou barvu motivu (`--sp-muted`) místo pevné šedé světlého
+  motivu, která byla v tmavém motivu špatně čitelná.
+- **Krok Jeva bez fajfky.** Krok „Reviewing the answer with Jev“ u neověřeného běhu má nový
+  neutrální stav `unverified`: v Run details tlumený „?“, v Tool history „Not verified“. ✓ zůstává
+  jen pro „Jev: checks supported“, „!“ pro výhradu, náklon, překážku a výpadek („Jev:
+  unavailable“). Totéž platí pro částečný posudek ve starých bězích a pro krok delegovaného
+  workera, jehož odpověď Jev neověřil.
+- **Výhrada → oprava → zdržení dokončí běh** jako „Jev: not verified“. Uživatel dostane opravenou
+  odpověď a její posudek výhradou není; výhrada stažené odpovědi zůstává vidět v krocích běhu
+  („!“ u prvního posudku, „?“ u druhého). Kdyby se Jev po opravě klonil k problému, běh skončí
+  needs_review jako jindy. **Rozhodnutí k potvrzení vlastníkem**: alternativa (každá výhrada
+  v běhu drží needs_review) by vracela needs_review právě opraveným odpovědím, které poctivě
+  přiznají neověřené části, a ty Jev často nerozhodne.
+- Testy: hrany 0,59/0,60 a 0,41/0,40, rozložená volba 0,40/0,30/0,30 i 0,41/0,295/0,295, kritérium
+  s „neukázáno“ stranou, texty banneru, tooltipu a řádků pro volbu, kritérium a výzkum, zaznamenané
+  odpovědi `cs-criterion-not-shown` end to end (completed, bez banneru, při řezu 0,5 by šly do
+  needs_review) a výhrada → oprava → zdržení; Electron `scripts/ui-jev-review.mjs` navíc kontroluje
+  „?“ u kroku a scénář rozložené volby.
 
 ## Mimochodem: databáze profilu (opraveno 2026-09-23 dopoledne)
 

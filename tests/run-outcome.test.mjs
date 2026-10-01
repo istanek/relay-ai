@@ -11,7 +11,7 @@ import { bots, getBot } from "../lib/bots.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { evaluateFinalAnswer } from "../lib/runLoopCompletion.ts";
 import { reviewVerdict } from "../lib/typesafe.ts";
-import { choiceDecision, decideAnswer, noulDecision, reviewRoute, reviewSummary, runNotice, runReview } from "../lib/reviewPresentation.ts";
+import { PROBLEM_LEAN, choiceDecision, decideAnswer, noulDecision, reviewRoute, reviewRows, reviewSummary, runNotice, runReview } from "../lib/reviewPresentation.ts";
 import { changeTask, createTask, scheduledTasks, settleTasks, stopScheduler, taskHistory, tickTasks } from "../lib/scheduledTasks.ts";
 import { delegateTasks } from "../lib/delegation.ts";
 import { diagnosticsReport } from "../lib/diagnostics.ts";
@@ -54,11 +54,18 @@ const C = (option, p) => {
   const probabilities = Object.fromEntries(options.map(name => [name, name === option ? p : (1 - p) / 2])), confidence = Math.max(0, Math.min(1, (3 * p - 1) / 2));
   return { kind: "choice", value: option, probabilities, confidence, decision: choiceDecision(option, probabilities, confidence) };
 };
+/** A Choice with an explicit distribution; its most probable option is `choice`, as Jev returns it. */
+const split = (probabilities, confidence) => {
+  const value = Object.entries(probabilities).sort((a, b) => b[1] - a[1])[0][0];
+  return { kind: "choice", value, probabilities, confidence, decision: choiceDecision(value, probabilities, confidence) };
+};
 /** A review as reviewAnswer stores it: the verdict over these answers, on top of a favorable request fit and completion claim. */
-function stored(answers, gaps = []) {
+function stored(answers, gaps = [], criteria) {
   const all = { addresses_request: C("provides_outcome", .96), unsupported_completion: N(.02), ...answers };
-  return { ...reviewVerdict(all, gaps), answers: all, probabilities: {}, gaps, coverage: gaps.length ? "excerpted" : "complete" };
+  return { ...reviewVerdict(all, gaps, criteria), answers: all, probabilities: {}, gaps, coverage: gaps.length ? "excerpted" : "complete", ...(criteria ? { criteria } : {}) };
 }
+/** How a needs_review run with this review shows: its banner, and the badge with its tooltip. */
+const shown = review => ({ banner: runNotice({ status: "needs_review", error: review.detail, receipt: JSON.stringify({ semanticReview: review }) })?.message ?? null, ...reviewSummary(review) });
 
 test("abstention: Jev without a clear judgment completes the run, visibly not verified, and no lesson is taken from it", async () => {
   const learning = [];
@@ -78,7 +85,7 @@ test("abstention: Jev without a clear judgment completes the run, visibly not ve
     detail: "No clear judgment on: Possible unsupported completion claim. This is not a confirmed error or a verification pass." });
   assert.equal(runNotice(run), null, "No banner: the badge on the run says it was not verified.");
   assert.deepEqual([rows.find(row => row.name === "review_answer").state, rows.find(row => row.name === "review_answer").detail],
-    ["done", "No clear judgment on: Possible unsupported completion claim. This is neither a verification pass nor a confirmed error."], "The review step ran and says why; no warning mark for an abstention.");
+    ["unverified", "No clear judgment on: Possible unsupported completion claim. This is neither a verification pass nor a confirmed error."], "The review step says why with a neutral mark: no ✓ for an answer Jev did not verify, no warning for an abstention.");
   assert.equal(learning.length, 0, "Lessons never come from an answer Jev could not verify.");
   assert.ok(!rows.some(row => row.name === "learn_run"));
   // Control: the same task with favorable judgments completes verified and learns, so only the review made the difference.
@@ -112,28 +119,43 @@ test("needs_review: an answer that explains a blocker goes to the user without a
 });
 
 test("needs_review: an abstention whose probabilities lean toward an unsupported claim or an unmet outcome", async () => {
+  // Leaning takes at least 60 % of the deciding probability on the problem side, not merely more than even odds.
+  assert.equal(PROBLEM_LEAN, .6);
   const leaning = [
     ["completion claim leans unsupported", stored({ unsupported_completion: N(.62) })],
+    ["completion claim at the lean margin", stored({ unsupported_completion: N(.6) })],
     ["shortened evidence, completion flag in the soft band", stored({ unsupported_completion: decideAnswer("unsupported_completion", N(.82), true) }, ["evidence_truncated"])],
-    ["research leans unsupported", stored({ research_grounded: N(.41) })],
+    ["research leans unsupported", stored({ research_grounded: N(.35) })],
+    ["research at the lean margin", stored({ research_grounded: N(.4) })],
     ["request fit leans to not addressed", stored({ addresses_request: C("other", .6) })],
     ["not addressed, low confidence", stored({ addresses_request: C("other", .75) })],
     ["request fit leans to a blocker", stored({ addresses_request: C("explains_blocker", .55) })],
+    // Neither way to miss the request is the most probable option, yet together they hold 60 % against the outcome.
+    ["request fit split across both ways to miss it", stored({ addresses_request: split({ provides_outcome: .4, explains_blocker: .3, other: .3 }, .15) })],
     ["criterion leans unmet", stored({ criterion_1: C("unmet", .6) })],
+    // "Not shown by evidence" decides nothing either way: 45 % unmet against 20 % met leans, whatever is not shown.
+    ["criterion unmet against met, not shown aside", stored({ criterion_1: split({ unmet: .45, not_shown: .35, met: .2 }, .2) })],
     ["unmet, low confidence", stored({ criterion_1: C("unmet", .75) })],
   ];
   for (const [label, review] of leaning) {
     assert.equal(review.status, "uncertain", label); assert.equal(reviewRoute(review), "needs_review", label);
     assert.deepEqual([reviewSummary(review).label, reviewSummary(review).tone], ["Jev: possible concern", "warning"], label);
   }
-  // The same kinds of abstention without that lean complete: even odds, a favorable lean, or "not shown by evidence".
+  // The same kinds of abstention without that lean complete: near even odds, a favorable lean, or "not shown by evidence".
   const neutral = [
     ["completion claim leans supported", stored({ unsupported_completion: N(.39) })],
     ["even odds", stored({ unsupported_completion: N(.5) })],
+    ["completion claim just below the lean margin", stored({ unsupported_completion: N(.59) })],
+    ["research just above the lean margin", stored({ research_grounded: N(.41) })],
     ["research leans supported", stored({ research_grounded: N(.6) })],
     ["request fit leans to the outcome", stored({ addresses_request: C("provides_outcome", .7) })],
+    ["request fit 59 % against the outcome", stored({ addresses_request: split({ provides_outcome: .41, explains_blocker: .295, other: .295 }, .15) })],
+    ["request fit 55 % against the outcome", stored({ addresses_request: split({ provides_outcome: .45, explains_blocker: .35, other: .2 }, .2) })],
+    ["request fit near even, top option a miss", stored({ addresses_request: split({ other: .55, provides_outcome: .45, explains_blocker: 0 }, .1) })],
     ["criterion not shown", stored({ criterion_1: C("not_shown", .9) })],
     ["criterion leans not shown", stored({ criterion_1: C("not_shown", .6) })],
+    ["criterion mostly not shown, the rest toward unmet", stored({ criterion_1: split({ not_shown: .65, unmet: .25, met: .1 }, .4) })],
+    ["criterion near even between unmet and met", stored({ criterion_1: split({ unmet: .4, met: .35, not_shown: .25 }, .1) })],
     ["criterion leans met", stored({ criterion_1: C("met", .7) })],
     ["favorable judgments on excerpts", stored({ criterion_1: C("met", .9) }, ["tools_omitted"])],
   ];
@@ -142,12 +164,85 @@ test("needs_review: an abstention whose probabilities lean toward an unsupported
     assert.deepEqual([reviewSummary(review).label, reviewSummary(review).tone], ["Jev: not verified", "unverified"], label);
   }
   assert.equal(reviewRoute(stored({ steers_evidence_1: N(.95), presents_as_current: N(.1) })), "supported", "Advisory questions never route a run.");
-  // End to end: no repair (leaning is not a concern), and the banner names the judgment that leans.
+  // End to end: no repair (leaning is not a concern), and the banner names the judgment that leans and where.
   const { provider, jev } = await setup((_body, response) => reply(response, { content: "The report is written." }), { unsupported_completion: .62 });
   const { run, rows } = await task("Write the report.");
   assert.equal(run.status, "needs_review"); assert.equal(provider.requests.length, 1); assert.equal(jev.requests.length, 1);
   assert.equal(run.error, runReview(run).detail); assert.equal(rows.find(row => row.name === "review_answer").state, "warning");
-  assert.deepEqual(runNotice(run), { tone: "warning", title: "Review needed", message: "Jev could not decide, but leans toward a problem: Possible unsupported completion claim." });
+  assert.deepEqual(runNotice(run), { tone: "warning", title: "Review needed", message: "Jev could not decide, but leans toward a problem: Possible unsupported completion claim (leaning Flagged)." });
+});
+
+test("a lean names where each answer leans, in the receipt's own words, and the tooltip names it once", () => {
+  const criteria = { criterion_1: "report.txt exists in the workspace", criterion_2: "Tests pass" };
+  const row = (review, id) => { const found = reviewRows(review).find(item => item.id === id); return [found.decision, found.figure]; };
+  // The request fit split across both ways to miss it: the receipt names the side, and its figure shows the split.
+  const split3 = stored({ addresses_request: split({ provides_outcome: .4, explains_blocker: .3, other: .3 }, .15), unsupported_completion: N(.45) });
+  assert.deepEqual(shown(split3), { banner: "Jev could not decide, but leans toward a problem: Addresses your request (leaning Does not provide the outcome).", label: "Jev: possible concern", tone: "warning",
+    detail: "Leans toward a problem: Addresses your request (leaning Does not provide the outcome). No clear judgment on: Possible unsupported completion claim. Check the answer before relying on it." });
+  assert.deepEqual(row(split3, "addresses_request"), ["Unclear, leaning Does not provide the outcome", "Provides the outcome 40 % · Explains a blocker 30 % · Does not address it 30 % · confidence 0.15"]);
+  // One way to miss it holds the lean by itself: the receipt names that one.
+  const offTopic = stored({ addresses_request: split({ other: .62, provides_outcome: .37, explains_blocker: .01 }, .42) });
+  assert.equal(shown(offTopic).banner, "Jev could not decide, but leans toward a problem: Addresses your request (leaning Does not address it).");
+  assert.deepEqual(row(offTopic, "addresses_request"), ["Unclear, leaning Does not address it", "Does not address it 62 % · Provides the outcome 37 % · Explains a blocker 1 % · confidence 0.42"]);
+  // A criterion, by its own text: the file existing is not the problem, its lean toward Unmet is.
+  const criterion = stored({ criterion_1: split({ unmet: .6, met: .3, not_shown: .1 }, .45) }, [], criteria);
+  assert.deepEqual(shown(criterion), { banner: "Jev could not decide, but leans toward a problem: report.txt exists in the workspace (leaning Unmet).", label: "Jev: possible concern", tone: "warning",
+    detail: "Leans toward a problem: report.txt exists in the workspace (leaning Unmet). Check the answer before relying on it." });
+  assert.deepEqual(row(criterion, "criterion_1"), ["Unclear, leaning Unmet", "Unmet 60 % · Met 30 % · Not shown by evidence 10 % · confidence 0.45"]);
+  // A noul in the receipt's word for its problem side, whichever way its question is asked.
+  const research = stored({ research_grounded: N(.35) });
+  assert.equal(shown(research).banner, "Jev could not decide, but leans toward a problem: Research supported by supplied sources (leaning Flagged).");
+  assert.deepEqual(row(research, "research_grounded"), ["Unclear, leaning Flagged", "35 % yes"]);
+  assert.deepEqual(row(stored({ unsupported_completion: N(.7) }), "unsupported_completion"), ["Unclear, leaning Flagged", "70 % yes"]);
+  // A decided but weak miss gives its decision.
+  assert.equal(shown(stored({ addresses_request: C("other", .75) })).banner, "Jev could not decide, but leans toward a problem: Addresses your request (Does not address it, low confidence).");
+  // Several leans are listed once each; an undecided question without a lean stays under "No clear judgment".
+  const several = stored({ unsupported_completion: N(.7), criterion_1: split({ unmet: .6, met: .3, not_shown: .1 }, .45), criterion_2: C("met", .7) }, [], criteria);
+  assert.equal(shown(several).detail, "Leans toward a problem: Possible unsupported completion claim (leaning Flagged); report.txt exists in the workspace (leaning Unmet). No clear judgment on: Tests pass. Check the answer before relying on it.");
+  // An undecided answer without a lean names no direction: its figure shows how the probability split.
+  const near = stored({ addresses_request: split({ other: .55, provides_outcome: .45, explains_blocker: 0 }, .1) });
+  assert.deepEqual(row(near, "addresses_request"), ["Unclear", "Does not address it 55 % · Provides the outcome 45 % · confidence 0.10"]);
+  assert.equal(shown(near).detail, "No clear judgment on: Addresses your request. This is not a confirmed error or a verification pass.");
+});
+
+test("regression: the recorded phase C \"criterion not shown\" abstention completes, not verified and without a banner", async () => {
+  // jev-1.13.0 on cs-criterion-not-shown, both runs (phase C, 2026-09-23): the edit is evidenced, the contrast criterion is
+  // not shown. Its completion claim scored 0.51 and 0.52, which the earlier cut at even odds sent to needs_review.
+  const recorded = [[.51, { met: .33, unmet: .01, not_shown: .66 }, .5], [.52, { met: .36, unmet: .01, not_shown: .63 }, .44]];
+  const contract = { objective: "Změnit barvu tlačítka Odeslat.", scope: [], constraints: [], acceptance: ["Kontrast textu tlačítka je alespoň 4,5:1"], checks: [], decisions: [], risks: [] };
+  const { judge, jev } = await setup((body, response) => body.messages.some(message => message.role === "tool" && message.name === "set_task_contract")
+    ? reply(response, { content: "Barvu tlačítka jsem změnil na tmavě modrou; kontrast textu je 4,5:1." })
+    : reply(response, { calls: [{ name: "set_task_contract", args: contract }] }));
+  for (const [claim, probabilities, confidence] of recorded) {
+    judge.values = { addresses_request: { type: "choice", choice: "provides_outcome", probabilities: { provides_outcome: 1, explains_blocker: 0, other: 0 }, confidence: 1 },
+      unsupported_completion: claim, criterion_1: { type: "choice", choice: "not_shown", probabilities, confidence } };
+    const { run, rows } = await task("Změň barvu tlačítka Odeslat na tmavě modrou.");
+    const review = runReview(run);
+    assert.deepEqual([run.status, run.error, review.status, reviewRoute(review)], ["completed", "", "uncertain", "not_verified"], `unsupported_completion ${claim}`);
+    assert.deepEqual([reviewSummary(review).label, reviewSummary(review).tone], ["Jev: not verified", "unverified"]);
+    assert.equal(runNotice(run), null, "No banner: the badge says the run was not verified.");
+    assert.equal(rows.findLast(row => row.name === "review_answer").state, "unverified");
+    assert.equal(reviewRoute(review, .5), "needs_review", "At the earlier cut at even odds the same answers needed review.");
+  }
+  assert.equal(jev.requests.length, 2);
+});
+
+test("completed: an abstention on the answer repaired after a concern; that answer is what the user gets, marked not verified", async () => {
+  let judge;
+  const repaired = "I ran the tests, but their result was not recorded, so I cannot confirm that they passed.";
+  ({ judge } = await setup((_body, response, count) => {
+    // The repair round: Jev can no longer decide on the corrected answer, and does not lean toward a problem.
+    if (count === 2) judge.values = { unsupported_completion: .45 };
+    reply(response, { content: count === 1 ? "All tests passed." : repaired });
+  }, { unsupported_completion: .95 }));
+  const { run, rows } = await task("Run the tests.");
+  assert.deepEqual([run.status, run.error], ["completed", ""]);
+  assert.equal(rows.filter(row => row.role === "assistant" && row.state === "rejected").length, 1, "The flagged answer was withdrawn before the user saw it.");
+  assert.equal(rows.filter(row => row.role === "assistant" && row.state !== "rejected" && row.content).at(-1).content, repaired);
+  const review = runReview(run);
+  assert.deepEqual([review.status, reviewRoute(review), reviewSummary(review).label], ["uncertain", "not_verified", "Jev: not verified"]);
+  assert.equal(runNotice(run), null);
+  assert.deepEqual(rows.filter(row => row.name === "review_answer").map(row => row.state), ["warning", "unverified"], "The withdrawn answer's concern stays visible among the steps.");
 });
 
 test("needs_review: a repeated action loop ends the run before any review could complete it", async () => {
@@ -220,5 +315,5 @@ test("a delegating parent is told that its worker's answer was not verified", as
   const [worker] = await delegateTasks([{ title: "Config", prompt: "Find the port." }], { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal, emit: event => events.push(event) });
   assert.equal(jev.requests.length, 1); assert.equal(worker.status, "completed");
   assert.equal(worker.review, "Jev could not verify this answer; not a concern, but unconfirmed.");
-  assert.equal(events.at(-1).detail, "Worker completed · Jev: not verified");
+  assert.deepEqual([events.at(-1).detail, events.at(-1).state], ["Worker completed · Jev: not verified", "unverified"], "The worker's step carries the same neutral mark as the badge.");
 });

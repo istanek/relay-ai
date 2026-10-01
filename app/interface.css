@@ -198,6 +198,10 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-tool-mark.error { color: var(--sp-danger); background: var(--sp-danger-bg); }
 .is-running .sp-tool-mark.queued { color: var(--sp-muted); background: var(--sp-inset); }
 .sp-run-steps [data-state=queued] > span, .sp-run-steps [data-state=queued] small { color: var(--sp-muted); }
+/* A step that confirmed nothing (Jev: not verified) gets a neutral "?": neither the accent check nor the amber warning. */
+.sp-run-steps [data-state=unverified] > span { color: var(--sp-muted); }
+/* A Jev figure can show how an undecided answer split, so it follows the theme's muted ink instead of a fixed light-theme gray. */
+.sp-jev-criteria small { color: var(--sp-muted); }
 .sp-delegated-session { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--sp-line); background: var(--sp-inset); }
 .sp-delegated-session strong, .sp-delegated-session small { display: block; }
 .sp-delegated-session strong { font-size: 12px; font-weight: 600; }

@@ -83,8 +83,9 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
       const reviewStarted = performance.now();
       const review = await reviewAnswer(ctx.conversationId, ctx.runId, content, ctx.signal);
       addTime(ledger.speed, "reviewMs", reviewStarted);
-      // The step warns when the review found a problem or did not run; an abstention is shown by the run's "Jev: not verified" badge.
-      const route = reviewRoute(review), reviewState = route === "supported" || route === "not_verified" ? "done" : "warning";
+      // The step says what the run's badge says: ✓ only when Jev supported the answer, a neutral "?" when it could not verify
+      // it (not a warning: an abstention is no concern), "!" when it found a problem or did not run.
+      const route = reviewRoute(review), reviewState = route === "supported" ? "done" : route === "not_verified" ? "unverified" : "warning";
       // The model sees the outcome and the decisions, not the full receipt; the complete review stays in the judgments table for the receipt.
       addMessage(ctx.conversationId, "tool", JSON.stringify({ status: review.status, detail: review.detail, coverage: review.coverage, decisions: Object.fromEntries(Object.entries(reviewAnswers(review)).map(([key, answer]) => [key, answer.decision])) }), { runId: ctx.runId, toolCallId: id, name: "review_answer", detail: review.detail, state: reviewState });
       ctx.emit({ type: "stage", id, label: "Reviewing the answer with Jev", detail: review.detail, icon: "chart", state: reviewState });
@@ -96,8 +97,9 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
         round.retractCandidate(); return "continue";
       }
       // Jev is evidence, never authorization (reviewRoute, owner decision 2026-09-25): a concern, an explained blocker or an
-      // abstention that leans toward a problem routes the answer to the user as needs_review. Any other abstention, and
-      // favorable judgments on excerpts, complete the run as "Jev: not verified"; an outage completes it as "Jev: unavailable".
+      // abstention that leans toward a problem routes the answer to the user as needs_review. Any other abstention, also on
+      // the answer repaired after a concern, and favorable judgments on excerpts complete the run as "Jev: not verified";
+      // an outage completes it as "Jev: unavailable".
       if (route === "needs_review") { verdict.status = "needs_review"; verdict.finalReason = review.detail; }
     } catch (error) {
       addMessage(ctx.conversationId, "tool", JSON.stringify({ error: String(error), cancelled: true }), { runId: ctx.runId, toolCallId: id, name: "review_answer", detail: String(error), state: "stopped" });

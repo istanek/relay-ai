@@ -102,7 +102,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       inheritGoogleSources(result.run.conversation_id, context.conversationId, sender.id);
       // A worker answer Jev could not verify completes like any other; the parent is told so, as evidence to weigh.
       const review = runReview(result.run), notVerified = result.run.status === "completed" && review !== null && reviewRoute(review) === "not_verified";
-      context.emit?.({ type: "stage", id: entry.run.id, label: task.title, detail: `Worker ${result.run.status}${notVerified ? ` · ${NOT_VERIFIED}` : ""}`, state: result.run.status === "completed" ? "done" : "warning", icon: "list" });
+      context.emit?.({ type: "stage", id: entry.run.id, label: task.title, detail: `Worker ${result.run.status}${notVerified ? ` · ${NOT_VERIFIED}` : ""}`, state: result.run.status === "completed" ? notVerified ? "unverified" : "done" : "warning", icon: "list" });
       return { title: task.title, bot: botIdentity(worker, false), runId: result.run.id, conversationId: result.run.conversation_id,
         status: result.run.status, ...(notVerified ? { review: "Jev could not verify this answer; not a concern, but unconfirmed." } : {}), error: result.run.error, answer: result.answer.slice(0, 18000), truncated: result.answer.length > 18000,
         usage: result.run.stats ? workerUsage(result.run.stats) : null };

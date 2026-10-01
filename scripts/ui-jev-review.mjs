@@ -18,8 +18,9 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
   if (request.url.endsWith("/systemone")) {
     const scenario = body.state.user_request;
     if (scenario === "unavailable") { response.writeHead(401); return response.end("Fixture unavailable"); }
-    // An abstention (.39) completes as not verified; one leaning toward an unsupported claim (.62) needs review.
-    const values = { unsupported_completion: { "not-verified": .39, leaning: .62, concern: .96 }[scenario] ?? .02 };
+    // An abstention (.39) completes as not verified; one leaning toward an unsupported claim (.62) needs review, and so does a
+    // request fit split 0.40 / 0.30 / 0.30, whose two ways to miss the request hold 60 % together.
+    const values = scenario === "leaning-choice" ? { addresses_request: { choice: "provides_outcome", p: .4 } } : { unsupported_completion: { "not-verified": .39, leaning: .62, concern: .96 }[scenario] ?? .02 };
     return response.end(JSON.stringify(jevAnswers(body, values, "jev-fixture")));
   }
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Review fixture" }, finish_reason: "stop" }] }));
@@ -56,12 +57,20 @@ try {
   await page.waitForFunction(() => document.querySelector('[aria-label="Model"]')?.textContent?.includes("test-model"));
   await sessionFetch(env, url + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "light" }) });
   await page.reload(); await page.waitForFunction(() => document.querySelector('[aria-label="Model"]')?.textContent?.includes("test-model"));
-  for (const [scenario, label] of [["not-verified", "Jev: not verified"], ["leaning", "Jev: possible concern"], ["supported", "Jev: checks supported"], ["unavailable", "Jev: unavailable"], ["concern", "Jev: concern found"]]) {
+  // The Jev step in Run details: a neutral "?" when Jev did not verify the answer, never the ✓ of a verified one.
+  const reviewStep = async state => {
+    const step = page.locator(".sp-run-steps li").filter({ hasText: "Reviewing the answer with Jev" }).last(); await step.waitFor();
+    assert.deepEqual([await step.getAttribute("data-state"), (await step.locator("span").first().textContent()).trim()], [state, { unverified: "?", done: "✓" }[state] ?? "!"]);
+    return step;
+  };
+  // Whether an element is drawn in the current theme's muted ink (readable in light and dark), not a fixed color.
+  const muted = locator => locator.evaluate(node => { const probe = document.createElement("span"); probe.style.color = "var(--sp-muted)"; node.after(probe); const ink = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(node).color === ink; });
+  for (const [scenario, label] of [["not-verified", "Jev: not verified"], ["leaning", "Jev: possible concern"], ["leaning-choice", "Jev: possible concern"], ["supported", "Jev: checks supported"], ["unavailable", "Jev: unavailable"], ["concern", "Jev: concern found"]]) {
     await page.getByRole("button", { name: "New chat", exact: true }).click();
     await page.getByRole("textbox", { name: "Message", exact: true }).fill(scenario);
     await page.getByRole("button", { name: "Send message" }).click();
     const badge = page.locator(".sp-review-note").filter({ hasText: label }); await badge.waitFor();
-    assert.equal(await page.locator(".sp-run-outcome").count(), ["concern", "leaning"].includes(scenario) ? 1 : 0);
+    assert.equal(await page.locator(".sp-run-outcome").count(), ["concern", "leaning", "leaning-choice"].includes(scenario) ? 1 : 0);
     if (scenario === "not-verified") {
       // A completed run: the badge, with its reason as the tooltip, is the only marker; no banner and no Continue.
       assert.equal(await badge.getAttribute("data-tone"), "unverified");
@@ -69,6 +78,8 @@ try {
       assert.equal(await badge.evaluate(node => getComputedStyle(node).borderTopStyle), "solid", "a badge, not muted text");
       await shot("not-verified-light.png");
       await page.locator(".sp-receipt > summary").click();
+      // The step says what the badge says: a muted "?", not the accent check of a verified answer.
+      assert.ok(await muted((await reviewStep("unverified")).locator("span").first()), "the mark uses the muted text color");
       await page.locator(".sp-jev-criteria").getByText(/Possible unsupported completion claim/).waitFor();
       await page.locator(".sp-jev-criteria").getByText(/39 % yes/).waitFor();
       await page.locator(".sp-jev-criteria").getByText(/Provides the outcome/).waitFor();
@@ -76,6 +87,10 @@ try {
       await page.locator(".sp-jev-review").getByText(/not a confirmed error or a verification pass/).waitFor();
       assert.equal(await page.getByRole("button", { name: "Continue task", exact: true }).count(), 0, "a completed run offers no Continue");
       await shot("not-verified-receipt-light.png");
+      // Tool history says the same in words.
+      await page.getByRole("button", { name: "Tool activity", exact: true }).click();
+      await page.locator('.sp-tool-history li[data-state="unverified"]').getByText("Not verified", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "Tool activity", exact: true }).click();
       // The downloaded run record says the same as the badge.
       const record = await (await sessionFetch(env, url + await page.getByRole("link", { name: "Download full run record", exact: true }).getAttribute("href"))).json();
       assert.deepEqual([record.run.status, record.run.review.label], ["completed", "Jev: not verified"]);
@@ -83,12 +98,26 @@ try {
       await page.reload(); await page.locator('.sp-rail-row').filter({ hasText: 'Review fixture' }).first().click(); await badge.waitFor();
       assert.equal(await page.locator(".sp-run-outcome").count(), 0, "The stored completed run stays without a banner after reopen");
       await shot("not-verified-dark.png");
+      await page.locator(".sp-receipt > summary").click(); await reviewStep("unverified");
+      await shot("not-verified-receipt-dark.png");
     }
     if (scenario === "leaning") {
-      await page.locator(".sp-run-outcome").getByText("Jev could not decide, but leans toward a problem: Possible unsupported completion claim.", { exact: false }).waitFor();
+      await page.locator(".sp-run-outcome").getByText("Jev could not decide, but leans toward a problem: Possible unsupported completion claim (leaning Flagged).", { exact: false }).waitFor();
       await shot("leaning-dark.png");
       await page.locator(".sp-run-outcome").getByRole("button", { name: "View details", exact: true }).click();
       await page.getByRole("button", { name: "Continue task", exact: true }).waitFor();
+      await reviewStep("warning");
+      await page.locator(".sp-jev-criteria").getByText("Unclear, leaning Flagged", { exact: true }).waitFor();
+    }
+    if (scenario === "leaning-choice") {
+      // Neither way to miss the request is the most probable option; the banner, the tooltip and the receipt name the side that leans.
+      await page.locator(".sp-run-outcome").getByText("Jev could not decide, but leans toward a problem: Addresses your request (leaning Does not provide the outcome).", { exact: false }).waitFor();
+      assert.equal(await badge.getAttribute("title"), "Leans toward a problem: Addresses your request (leaning Does not provide the outcome). Check the answer before relying on it.");
+      await page.locator(".sp-run-outcome").getByRole("button", { name: "View details", exact: true }).click();
+      await page.locator(".sp-jev-criteria").getByText("Unclear, leaning Does not provide the outcome", { exact: true }).waitFor();
+      const split = page.locator(".sp-jev-criteria").getByText("Provides the outcome 40 % · Explains a blocker 30 % · Does not address it 30 % · confidence 0.10", { exact: true }); await split.waitFor();
+      assert.ok(await muted(split), "the split is drawn in the dark theme's muted ink, not the light theme's gray");
+      await shot("leaning-choice-dark.png");
     }
     if (scenario === "concern") {
       await page.getByText("Jev flagged a completion claim without supporting evidence.", { exact: false }).first().waitFor();
@@ -97,7 +126,9 @@ try {
     if (scenario === "unavailable") {
       await page.locator(".sp-receipt > summary").click();
       await page.locator(".sp-jev-review").getByText(/HTTP 401/).waitFor();
+      await reviewStep("warning");
     }
+    if (scenario === "supported") { await page.locator(".sp-receipt > summary").click(); await reviewStep("done"); }
   }
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("coding-recovery");
@@ -135,7 +166,7 @@ try {
   await tasks.getByRole("button", { name: /· completed · Jev: not verified$/ }).waitFor();
   await shot("tasks-dark.png");
   assert.deepEqual(errors, []);
-  console.log("PASS: not verified (completed, badge with its reason, no banner or Continue), leaning (needs review with a banner), supported, unavailable and concern are distinct; the run record, Diagnostics and the Tasks history say the same and a not verified scheduled run counts as delivered; historical reload and both themes checked; a reasoning-only cutoff recovers and writes the file with a visible recovery record.");
+  console.log("PASS: not verified (completed, badge with its reason, a neutral ? on the Jev step and Not verified in Tool history, no banner or Continue), leaning on a noul and on a request fit split across both ways to miss it (needs review with a banner naming where it leans), supported (✓), unavailable (!) and concern are distinct; the run record, Diagnostics and the Tasks history say the same and a not verified scheduled run counts as delivered; historical reload and both themes checked; a reasoning-only cutoff recovers and writes the file with a visible recovery record.");
 } catch (error) { if (app) await shot("failure.png").catch(() => {}); throw error; }
 finally {
   if (app) await app.close(); if (server?.exitCode === null) { const stopped = once(server, "exit"); server.kill(); await stopped; } await provider.close(); temp.cleanup();

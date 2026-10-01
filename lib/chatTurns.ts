@@ -129,7 +129,8 @@ export function toTurns(messages: StoredMessage[], runs: AgentRun[] = []): Turn[
         detail: call.name === "review_answer" && last.run && runHasOnlyPartialReview(last.run) ? "Partial review: favorable judgments on excerpts; full evidence was not verified." : call.detail || undefined,
         icon: STAGE_ICONS[call.name] ?? "search",
         attachments: call.attachments,
-        state: call.name === "review_answer" && last.run && runHasOnlyPartialReview(last.run) ? "done" : call.name === "review_answer" && call.state === "error" ? "warning" : call.state ?? "done",
+        // A partial review did not verify the answer, so even rows stored before "unverified" existed show its neutral mark.
+        state: call.name === "review_answer" && last.run && runHasOnlyPartialReview(last.run) ? "unverified" : call.name === "review_answer" && call.state === "error" ? "warning" : call.state ?? "done",
       });
     }
 

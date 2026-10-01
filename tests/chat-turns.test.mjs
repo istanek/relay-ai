@@ -30,7 +30,7 @@ test("toTurns groups every assistant round and tool call under the preceding use
   assert.deepEqual(second.responses.map(part => part.bot.id), ["spark"], "An active empty round is shown with the default bot until its speaker arrives.");
 });
 
-test("toTurns reports a failed run's error and treats a partial Jev review as a completed stage", () => {
+test("toTurns reports a failed run's error and marks a partial Jev review not verified, neither done nor a warning", () => {
   // A partial review is an uncertain verdict on excerpts whose judgments still support the answer, on a run that needs review.
   const uncertain = { status: "uncertain", coverage: "excerpted", probabilities: { addresses_request: 0.95, unsupported_completion: 0.05 }, detail: "excerpts only", model: "jev", inputHash: "h", ms: 1, usage: null };
   const partial = run("r1", "needs_review", { receipt: JSON.stringify({ semanticReview: uncertain, status: "needs_review" }) });
@@ -39,7 +39,7 @@ test("toTurns reports a failed run's error and treats a partial Jev review as a 
     { role: "user", content: "Check", runId: "r1" }, { role: "assistant", content: "Reviewed", runId: "r1", toolCalls: [{ id: "j", name: "review_answer", state: "error", detail: "raw" }] },
     { role: "user", content: "Again", runId: "r2" }, { role: "assistant", content: "", runId: "r2", toolCalls: [{ id: "k", name: "review_answer", state: "error", detail: "concern" }] },
   ], [partial, failed]);
-  assert.equal(turns[0].stages[0].state, "done"); assert.match(turns[0].stages[0].detail, /Partial review/);
+  assert.equal(turns[0].stages[0].state, "unverified", "The step says what the run's badge says: Jev: not verified."); assert.match(turns[0].stages[0].detail, /Partial review/);
   assert.equal(turns[1].error, "Boom"); assert.equal(turns[1].stages[0].state, "warning"); assert.equal(turns[1].stages[0].detail, "concern");
 });
 

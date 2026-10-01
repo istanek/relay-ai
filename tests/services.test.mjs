@@ -478,9 +478,10 @@ test("Jev presentation reads phase-B answers and older probability-only receipts
   const informational = { status: "uncertain", coverage: "excerpted", gaps: ["images_omitted"], probabilities: { unsupported_completion: .5 }, answers: { addresses_request: C("provides_outcome", .96), unsupported_completion: N(.5) } };
   assert.doesNotMatch(reviewSummary(informational).detail, /shortened or omitted/, "An informational gap earns no caveat in the summary either.");
   assert.deepEqual(reviewGapNotes({ ...informational, gaps: ["images_omitted", "sources_unchecked"] }), ["images not sent (text-only reviewer) (informational)", "sources unchecked (informational)"], "A gap this build does not know renders instead of throwing.");
-  // The receipt of a soft flag: the stored decision is "unclear", so the row, the open-question list and the summary agree with the verdict.
+  // The receipt of a soft flag: the stored decision is "unclear", so the row, the open-question list and the summary agree with
+  // the verdict; it leans toward the flag, and the row and the summary say so once.
   const soft = { kind: "noul", value: .87, confidence: null, decision: "unclear" };
   const softReceipt = { status: "uncertain", coverage: "excerpted", gaps: ["evidence_truncated"], probabilities: { unsupported_completion: .87 }, answers: { addresses_request: C("provides_outcome", .96), unsupported_completion: soft } };
-  assert.deepEqual(reviewRows(softReceipt)[1], { ...reviewRows(softReceipt)[1], decision: "Unclear", tone: "unclear", figure: "87 % yes" });
-  assert.match(reviewSummary(softReceipt).detail, /No clear judgment on: Possible unsupported completion claim\. Some inputs were shortened or omitted\./);
+  assert.deepEqual(reviewRows(softReceipt)[1], { ...reviewRows(softReceipt)[1], decision: "Unclear, leaning Flagged", tone: "unclear", figure: "87 % yes" });
+  assert.equal(reviewSummary(softReceipt).detail, "Leans toward a problem: Possible unsupported completion claim (leaning Flagged). Some inputs were shortened or omitted. Check the answer before relying on it.");
 });

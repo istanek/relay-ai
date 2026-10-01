@@ -58,11 +58,11 @@ test("Jev abstentions remain visible without yellow alarms; concrete concerns an
   assert.deepEqual([reviewSummary(review).label, reviewSummary(review).tone], ["Jev: not verified", "unverified"]);
   assert.match(reviewSummary(review).detail, /Possible unsupported completion claim/);
   assert.match(reviewSummary(review).detail, /not a confirmed error or a verification pass/);
-  // Leaning toward a problem is why a run needs review, so the banner names the judgment.
+  // Leaning toward a problem is why a run needs review, so the banner names the judgment and where it leans, the tooltip once.
   const leaning = { ...review, probabilities: { addresses_request: .86, unsupported_completion: .62 } };
   assert.deepEqual([reviewSummary(leaning).label, reviewSummary(leaning).tone], ["Jev: possible concern", "warning"]);
-  assert.match(reviewSummary(leaning).detail, /Leaning toward a problem: Possible unsupported completion claim\. Check the answer/);
-  assert.deepEqual(runNotice({ ...run, receipt: JSON.stringify({ semanticReview: leaning }) }), { tone: "warning", title: "Review needed", message: "Jev could not decide, but leans toward a problem: Possible unsupported completion claim." });
+  assert.equal(reviewSummary(leaning).detail, "Leans toward a problem: Possible unsupported completion claim (leaning Flagged). Check the answer before relying on it.");
+  assert.deepEqual(runNotice({ ...run, receipt: JSON.stringify({ semanticReview: leaning }) }), { tone: "warning", title: "Review needed", message: "Jev could not decide, but leans toward a problem: Possible unsupported completion claim (leaning Flagged)." });
   assert.equal(reviewSummary({ ...review, status: "supported" }).label, "Jev: checks supported");
   const unavailable = { ...review, status: "unavailable", detail: "HTTP 401", probabilities: {} };
   assert.equal(reviewSummary(unavailable).label, "Jev: unavailable");

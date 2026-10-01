@@ -35,7 +35,8 @@ export type ChatMessage = {
 };
 
 export type ConversationDelegation = { parentConversationId: string; parentRunId: string; parentTitle: string };
-export type ToolStageState = "active" | "queued" | "done" | "error" | "stopped" | "warning";
+/** "unverified": the step ran but confirmed nothing, such as a Jev review that abstained; neither done (✓) nor a warning. */
+export type ToolStageState = "active" | "queued" | "done" | "error" | "stopped" | "warning" | "unverified";
 
 export type Conversation = {
   bot_id: string;
