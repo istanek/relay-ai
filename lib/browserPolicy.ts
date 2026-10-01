@@ -84,16 +84,28 @@ export function normalizeTarget(input: string, { root, blockedOrigins = [] }: { 
   return { url: url.href, scope: hostKind(url) === "loopback" ? "loopback" : "external", display: displayUrl(url.href) };
 }
 
+// Host names that only mean something on a LAN: a single label (dgx-spark), mDNS (.local) and private suffixes.
+const LAN_NAME = /^[^.:[\]]+\.?$|\.(?:local|lan|home|home\.arpa|internal|intranet|corp|localdomain)\.?$/i;
+const hasKey = (key?: string) => Boolean(key && key !== "not-needed");
+
 /**
- * Origins the browser never loads: the app itself and model servers on this
- * machine or the LAN (their APIs have no authentication). Cloud endpoints need
- * keys the browser does not have, so they are not listed.
+ * Origins the browser never loads: the app itself and every model connection
+ * except a cloud API. A cloud API is https on a public host name with an API
+ * key: the browser has no key, and the origin may also be a website
+ * (openrouter.ai). Anything else is taken for a server on this machine or the
+ * LAN whose API answers without a key (Ollama, llama-server, vLLM), whether
+ * named by address (192.168.1.5), by name (dgx-spark, gpu.local) or reached over
+ * plain http.
  */
-export function blockedOriginsFor(endpoints: readonly { baseUrl: string }[], appOrigin?: string | null): string[] {
+export function blockedOriginsFor(endpoints: readonly { baseUrl: string; apiKey?: string }[], appOrigin?: string | null): string[] {
   const origins = new Set<string>();
-  for (const value of [appOrigin, ...endpoints.map(endpoint => endpoint.baseUrl)]) {
-    if (!value) continue;
-    try { const url = new URL(value); if (value === appOrigin || hostKind(url) !== "public") origins.add(url.origin); } catch { /* Not a URL: nothing to block. */ }
+  if (appOrigin) { try { origins.add(new URL(appOrigin).origin); } catch { /* Not a URL: nothing to block. */ } }
+  for (const endpoint of endpoints) {
+    let url: URL;
+    try { url = new URL(endpoint.baseUrl); } catch { continue; }
+    if (url.protocol !== "http:" && url.protocol !== "https:") continue;
+    const cloud = url.protocol === "https:" && hostKind(url) === "public" && !LAN_NAME.test(url.hostname) && hasKey(endpoint.apiKey);
+    if (!cloud) origins.add(url.origin);
   }
   return [...origins];
 }
@@ -117,7 +129,7 @@ const SENSITIVE_PAGE = /(?:^|[/_.-])(?:checkout|carts?|baskets?|payments?|billin
 const SECRET_AUTOCOMPLETE = /(?:^|\s)(?:current-password|new-password|one-time-code|cc-[a-z-]+)(?:\s|$)/;
 // Not a bare "cc": that is also the carbon-copy field of a mail form.
 const SECRET_WORDS = /\b(?:password|passwd|passcode|pwd|pin|cvv|cvc|csc|iban|otp|card|cardnumber|creditcard|debitcard|ccnumber|cc (?:number|num|exp\w*|csc|cvc|cvv|name)|heslo|karta|karty|kartu|karte|rodne cislo)\b/;
-const ENTER = new Set(["enter", "return", "numpadenter"]), SPACE = new Set(["space", "spacebar"]);
+const ENTER = new Set(["enter", "return", "numpadenter"]), SPACE = new Set(["space", "spacebar"]), ERASE = new Set(["backspace", "delete", "del"]);
 const COPY_MODIFIERS = new Set(["control", "ctrl", "meta", "cmd", "command", "super"]);
 
 /** "Control+Shift+A" → modifiers and key name, lower case; a lone " " is Space. */
@@ -143,21 +155,32 @@ function onSensitivePage(pageUrl?: string): boolean {
   try { return Boolean(pageUrl) && SENSITIVE_PAGE.test(new URL(pageUrl!).pathname.toLowerCase()); } catch { return false; }
 }
 
-/** A link that navigates: not href="#" or javascript:, which are buttons in disguise. */
-function followsLink(element: ElementFacts): boolean {
-  if (element.tag !== "a" || !element.href) return false;
-  try { const url = new URL(element.href); return url.protocol !== "javascript:" && !(url.hash === "" && element.href.endsWith("#")); } catch { return false; }
+/**
+ * A link that leads to another document. Not one the page calls a button, not
+ * href="#" or javascript:, and not a link to a spot on this same page: the
+ * page's scripts handle those, so they count as controls.
+ */
+function followsLink(element: ElementFacts, pageUrl?: string): boolean {
+  if (element.tag !== "a" || !element.href || element.role === "button") return false;
+  try {
+    const url = new URL(element.href);
+    if (url.protocol === "javascript:" || (url.hash === "" && element.href.endsWith("#"))) return false;
+    if (url.hash && pageUrl) { const page = new URL(pageUrl); page.hash = ""; url.hash = ""; if (page.href === url.href) return false; }
+    return true;
+  } catch { return false; }
 }
 
 function clickClass(element: ElementFacts, pageUrl?: string): Classification {
   if (element.tag === "input" && element.type === "file") return { class: "blocked", reason: "it opens a file chooser; uploads are out of scope" };
+  if (element.tag === "input" && element.type === "color") return { class: "blocked", reason: "it opens a colour picker, which the built-in browser does not show; use type with a value such as #3366ff" };
   if (element.download) return { class: "blocked", reason: "it downloads a file; downloads are out of scope" };
   if (element.submits && element.form?.hasPassword) return { class: "credential", reason: "it submits a form with a password field (a login or sign-up)" };
   if (element.submits && element.form?.method === "post") return { class: "submit", reason: "it submits a form (POST)" };
-  const named = followsLink(element) ? undefined : consequentialName(element);
+  // Links too: a GET link may delete, unsubscribe or place an order, and its script may post.
+  const named = consequentialName(element);
   if (named) return { class: "submit", reason: `'${named.slice(0, 60)}' suggests a purchase, message, deletion or another lasting effect` };
   if (onSensitivePage(pageUrl)) return { class: "submit", reason: "this is a checkout, cart, payment, billing or account-deletion page" };
-  if (followsLink(element)) return { class: "read", reason: "it follows a link" };
+  if (followsLink(element, pageUrl)) return { class: "read", reason: "it follows a link" };
   if (element.submits) return { class: "read", reason: element.form?.method === "dialog" ? "it closes a dialog form" : "it submits a GET form, like a search" };
   if (element.editable) return { class: "input", reason: "it focuses a text field" };
   return { class: "interact", reason: "it clicks a control whose effect the page decides" };
@@ -169,28 +192,36 @@ function keyClass(key: string | undefined, element: ElementFacts | undefined, pa
     return { class: "blocked", reason: "clipboard shortcuts would use this computer's clipboard" };
   }
   const enter = ENTER.has(name), space = SPACE.has(name);
-  if (!enter && !space) return { class: "read", reason: "it moves focus, scrolls or edits text" };
-  if (!element || element.tag === "body" || element.tag === "html") return { class: "interact", reason: "Enter or Space on the page may trigger its handlers" };
+  const onPage = !element || element.tag === "body" || element.tag === "html";
+  // A character, Space, Backspace or Delete (Shift alone still types) writes into the focused field, one key at a
+  // time what type writes at once, so it is classed the same way: a secret field is refused, any field is input.
+  const writes = !modifiers.some(item => item !== "shift") && (space || ERASE.has(name) || [...name].length === 1);
+  if (writes && !onPage && secretField(element!)) return { class: "credential", reason: "it types into a password, card, PIN or other secret field" };
+  if (writes && !onPage && (element!.editable || element!.tag === "select")) return { class: "input", reason: space ? "it types a space" : "it types into a field" };
+  if (!enter && !space) return writes ? { class: "interact", reason: "a key typed outside a field may trigger the page's keyboard shortcuts" } : { class: "read", reason: "it moves focus, scrolls or edits text" };
+  if (onPage) return { class: "interact", reason: "Enter or Space on the page may trigger its handlers" };
   // Enter in a field submits its form; Enter or Space on a control activates it like a click.
-  if (element.editable) {
-    if (space) return { class: "input", reason: "it types a space" };
-    if (element.tag === "textarea" || !element.form || !element.submits) return { class: "interact", reason: "Enter outside a form may trigger the page's handlers, for example send a chat message" };
-    if (element.form.hasPassword) return { class: "credential", reason: "Enter submits a form with a password field (a login or sign-up)" };
-    if (element.form.method === "post") return { class: "submit", reason: "Enter submits a form (POST)" };
+  if (element!.editable) {
+    if (element!.tag === "textarea" || !element!.form || !element!.submits) return { class: "interact", reason: "Enter outside a form may trigger the page's handlers, for example send a chat message" };
+    if (element!.form.hasPassword) return { class: "credential", reason: "Enter submits a form with a password field (a login or sign-up)" };
+    if (element!.form.method === "post") return { class: "submit", reason: "Enter submits a form (POST)" };
     return { class: "read", reason: "Enter submits a GET form, like a search" };
   }
-  if (space && followsLink(element)) return { class: "read", reason: "Space scrolls; it does not follow a link" };
-  return clickClass(element, pageUrl);
+  if (space && followsLink(element!, pageUrl)) return { class: "read", reason: "Space scrolls; it does not follow a link" };
+  return clickClass(element!, pageUrl);
 }
 
 /**
- * read: open, snapshot, scroll, wait, screenshot, back, close; following a link;
- * Enter in a GET form. input: typing into an ordinary field, choosing an option.
- * interact: clicking a control; Enter or Space outside a POST form. submit: a
- * POST form, a consequential name (English and Czech verbs), any click on a
- * checkout, cart, payment, billing or account-deletion page. credential: typing
- * a password, card number, one-time code or similar, or submitting a form with
- * a password field. blocked: file inputs, downloads, clipboard shortcuts.
+ * read: open, snapshot, scroll, wait, screenshot, back, close; following a link
+ * to another document; Enter in a GET form. input: typing into an ordinary
+ * field (with type, or key by key with press), choosing an option. interact:
+ * clicking a control (including a link to a spot on the same page or one the
+ * page calls a button); Enter or Space outside a POST form; a key typed outside a
+ * field. submit: a POST form, a consequential name on a control or a link
+ * (English and Czech verbs), any click on a checkout, cart, payment, billing or
+ * account-deletion page. credential: typing a password, card number, one-time
+ * code or similar, by type or key by key, or submitting a form with a password
+ * field. blocked: file and colour inputs, downloads, clipboard shortcuts.
  */
 export function classifyAction({ action, element, key, pageUrl }: { action: BrowserAction; element?: ElementFacts; key?: string; pageUrl?: string }): Classification {
   switch (action) {
@@ -214,11 +245,17 @@ export function classifyAction({ action, element, key, pageUrl }: { action: Brow
  * pages: everything except blocked runs, dummy logins included. External sites:
  * read and input run; interact runs in Auto mode and asks once per origin per
  * run in Ask mode; submit asks every time in both modes; credential is refused.
- * Without a run nobody can be asked, so asking becomes a refusal.
+ * Without a run nobody can be asked, so asking becomes a refusal. It fails
+ * closed: any other scope (scopeOf's "blocked" for a file outside the
+ * workspace, or a missing one) and any unknown class are refused, and an
+ * unknown mode is treated as Ask.
  */
-export function decide(mode: ApprovalMode, scope: BrowserScope, action: ActionClass, state: { origin?: string; approvedOrigins?: ReadonlySet<string>; canAsk?: boolean } = {}): Decision {
+export function decide(mode: ApprovalMode, scope: BrowserScope | "blocked", action: ActionClass, state: { origin?: string; approvedOrigins?: ReadonlySet<string>; canAsk?: boolean } = {}): Decision {
   if (action === "blocked") return { verdict: "refuse", reason: "this action is out of scope for the built-in browser" };
-  if (scope !== "external" || action === "read" || action === "input") return { verdict: "allow" };
+  if (!Object.hasOwn(RANK, action)) return { verdict: "refuse", reason: "the action could not be classified" };
+  if (scope === "workspace" || scope === "loopback") return { verdict: "allow" };
+  if (scope !== "external") return { verdict: "refuse", reason: "the page is not a workspace file, a local server or a website; open it again" };
+  if (action === "read" || action === "input") return { verdict: "allow" };
   if (action === "credential") return { verdict: "refuse", reason: "login and payment on external sites are out of scope; this browser has no accounts" };
   if (action === "interact" && (mode === "auto" || (state.origin !== undefined && state.approvedOrigins?.has(state.origin)))) return { verdict: "allow" };
   if (state.canAsk === false) return { verdict: "refuse", reason: "it needs the user's approval, which is only possible during an agent run" };

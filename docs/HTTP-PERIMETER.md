@@ -114,9 +114,11 @@ Changed property (2026-09-30): the verifier used to block every HTTP(S) request,
 so a page that loads a library from a CDN always failed, with an empty reason,
 and pushed the model toward outside browsers. Such a page now passes, which makes
 the check depend on the network: offline, the CDN load fails with a named
-`net::ERR_…` reason. The CDN sees an ordinary GET. The address rule looks at the
-host in the URL, so a public name that resolves to a loopback address (DNS
-rebinding) is not caught by it.
+`net::ERR_…` reason. The CDN sees an ordinary GET without the user's identity:
+`electron/main.js` gives no page the app loads a TLS client certificate or
+integrated Windows sign-in (see [BROWSER.md](BROWSER.md)). The address rule
+looks at the host in the URL, so a public name that resolves to a loopback
+address (DNS rebinding) is not caught by it.
 
 This checks browser execution and selector presence. It does not prove an
 animation works, controls behave as specified or the entire task is correct.

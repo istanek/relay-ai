@@ -16,7 +16,7 @@ writeFileSync(join(root, "huge.html"), ""); truncateSync(join(root, "huge.html")
 symlinkSync(outside, join(root, "link"), "junction");
 const real = realpathSync(root);
 const APP = "http://127.0.0.1:4321";
-const blockedOrigins = blockedOriginsFor([{ baseUrl: "http://127.0.0.1:8080/v1" }, { baseUrl: "https://inference-api.nvidia.com/v1" }, { baseUrl: "http://192.168.1.235:11434/v1" }, { baseUrl: "not a url" }], APP);
+const blockedOrigins = blockedOriginsFor([{ baseUrl: "http://127.0.0.1:8080/v1", apiKey: "not-needed" }, { baseUrl: "https://inference-api.nvidia.com/v1", apiKey: "nvapi-test-key" }, { baseUrl: "http://192.168.1.235:11434/v1" }, { baseUrl: "not a url" }], APP);
 const open = input => normalizeTarget(input, { root, blockedOrigins });
 
 test("normalizeTarget accepts workspace files and web URLs and says which rules apply", () => {
@@ -63,9 +63,19 @@ test("normalizeTarget refuses escapes, other schemes, credentials, the app and m
   assert.equal(open("https://inference-api.nvidia.com/").scope, "external", "cloud model APIs need keys the browser does not have");
 });
 
-test("blocked origins are the app and model servers on this machine or the LAN", () => {
+test("blocked origins are the app and every model connection except a cloud API", () => {
   assert.deepEqual(blockedOrigins, [APP, "http://127.0.0.1:8080", "http://192.168.1.235:11434"]);
   assert.deepEqual(blockedOriginsFor([], null), []);
+  // LAN servers named by host name, a keyless https server and plain http are not cloud APIs, whatever the address.
+  const named = blockedOriginsFor([
+    { baseUrl: "http://dgx-spark:11434/v1", apiKey: "not-needed" }, { baseUrl: "http://gpu.local:8080/v1" }, { baseUrl: "https://gpu.local:8443/v1", apiKey: "secret-key-123" },
+    { baseUrl: "https://llm.lab.internal/v1", apiKey: "secret-key-123" }, { baseUrl: "https://models.example.com/v1" }, { baseUrl: "http://models.example.com:8000/v1", apiKey: "secret-key-123" },
+    { baseUrl: "https://openrouter.ai/api/v1", apiKey: "secret-key-123" }, { baseUrl: "ftp://files.example.com/" },
+  ]);
+  assert.deepEqual(named, ["http://dgx-spark:11434", "http://gpu.local:8080", "https://gpu.local:8443", "https://llm.lab.internal", "https://models.example.com", "http://models.example.com:8000"]);
+  const lan = { root, blockedOrigins: named };
+  for (const url of ["http://dgx-spark:11434/api/tags", "http://DGX-Spark.:11434/api/generate", "http://gpu.local:8080/props"]) assert.throws(() => normalizeTarget(url, lan), /model server/, url);
+  assert.equal(normalizeTarget("https://openrouter.ai/models", lan).scope, "external", "a cloud API's website stays reachable");
   assert.equal(scopeOf(pathToFileURL(join(root, "index.html")).href, root), "workspace");
   assert.equal(scopeOf(pathToFileURL(join(outside, "secret.html")).href, root), "blocked");
   assert.equal(scopeOf("http://localhost:5173/", root), "loopback");
@@ -82,7 +92,10 @@ test("classifyAction: reads, input, interaction, submission, credentials and blo
   for (const action of ["open", "snapshot", "scroll", "wait", "screenshot", "back", "close"]) assert.equal(kind({ action }), "read", action);
   const cases = [
     [{ action: "click", element: { ref: "e3", tag: "a", role: "link", name: "Pricing", href: "https://shop.example.com/pricing" } }, "read"],
-    [{ action: "click", element: { ref: "e3", tag: "a", role: "link", name: "Section", href: "https://shop.example.com/products/42#specs" } }, "read"],
+    [{ action: "click", element: { ref: "e3", tag: "a", role: "link", name: "Plans", href: "https://shop.example.com/pricing#plans" } }, "read"],
+    // A link to a spot on this same page, or one the page calls a button, is a script's handle: a control.
+    [{ action: "click", element: { ref: "e3", tag: "a", role: "link", name: "Section", href: "https://shop.example.com/products/42#specs" } }, "interact"],
+    [{ action: "click", element: { ref: "e3", tag: "a", role: "button", name: "More", href: "https://shop.example.com/products/43" } }, "interact"],
     [{ action: "click", element: { ref: "e3", tag: "a", role: "link", name: "Buy now", href: "https://shop.example.com/products/42#" } }, "submit"],
     [{ action: "click", element: { ref: "e3", tag: "a", role: "link", name: "Delete", href: "javascript:void(0)" } }, "submit"],
     [{ action: "click", element: { ref: "e3", tag: "a", role: "link", name: "Invoice", href: "https://shop.example.com/invoice.pdf", download: true } }, "blocked"],
@@ -101,6 +114,33 @@ test("classifyAction: reads, input, interaction, submission, credentials and blo
     [{ action: "click", element: { ref: "e4", tag: "input", role: "button", name: "", type: "submit", value: "Odeslat" } }, "submit"],
   ];
   for (const [input, expected] of cases) assert.equal(kind(input), expected, JSON.stringify(input));
+});
+
+test("classifyAction weighs a link's name like a button's: a GET link may delete, unsubscribe or place an order", () => {
+  const link = (name, href, extra = {}) => ({ action: "click", pageUrl: "https://shop.example.com/orders", element: { ref: "e9", tag: "a", role: "link", name, href, ...extra } });
+  const cases = [
+    [link("Delete order", "https://shop.example.com/orders/7", { fieldName: "delete" }), "submit"],
+    [link("Place order", "https://shop.example.com/place-order"), "submit"],
+    [link("Unsubscribe", "https://news.example.com/unsubscribe"), "submit"],
+    [link("Odhlásit odběr a smazat účet", "https://news.example.com/account"), "submit"],
+    [link("Confirm purchase", "https://shop.example.com/orders#confirm", { role: "button" }), "submit"],
+    [link("Order details", "https://shop.example.com/orders/7"), "submit"],
+    [link("Orders", "https://shop.example.com/orders/archive"), "read"],
+    [link("Top", "https://shop.example.com/orders#top"), "interact"],
+    [link("Help", "https://shop.example.com/help"), "read"],
+  ];
+  for (const [input, expected] of cases) assert.equal(kind(input), expected, JSON.stringify(input));
+  assert.match(classifyAction(link("Unsubscribe", "https://news.example.com/unsubscribe")).reason, /'Unsubscribe' suggests/);
+  // Enter on a consequential link follows it like a click; Space only scrolls.
+  assert.equal(kind({ action: "press", key: "Enter", pageUrl: "https://shop.example.com/orders", element: link("Delete order", "https://shop.example.com/orders/7").element }), "submit");
+  assert.equal(kind({ action: "press", key: "Space", pageUrl: "https://shop.example.com/orders", element: link("Delete order", "https://shop.example.com/orders/7").element }), "read");
+  // A colour input's picker is never shown, however it is activated; type sets its value instead.
+  const colour = { ref: "e10", tag: "input", role: "color input", name: "Accent", type: "color", value: "#3366ff" };
+  for (const input of [{ action: "click", element: colour }, { action: "press", key: "Enter", element: colour }, { action: "press", key: " ", element: colour }, { action: "type", key: "Enter", element: colour }]) {
+    assert.equal(kind(input), "blocked", JSON.stringify(input));
+  }
+  assert.equal(kind({ action: "type", element: colour }), "input");
+  assert.match(classifyAction({ action: "click", element: colour }).reason, /opens a colour picker, which the built-in browser does not show; use type/);
 });
 
 test("classifyAction knows consequential verbs in English and Czech, and leaves ordinary controls alone", () => {
@@ -154,6 +194,29 @@ test("classifyAction treats typed secrets, form keys and clipboard shortcuts by 
   assert.match(classifyAction({ action: "click", element: button("Place order") }).reason, /'Place order' suggests a purchase/);
 });
 
+test("classifyAction treats keys typed one by one like type: a secret field is refused key by key", () => {
+  const password = field({ name: "Password", type: "password", form: form("post", true), submits: true });
+  const card = field({ name: "Card number", autocomplete: "cc-number" });
+  const select = { ref: "e5", tag: "select", role: "combobox", name: "Size" };
+  const cases = [
+    [{ action: "press", key: "h", element: password }, "credential"], [{ action: "press", key: "Shift+H", element: password }, "credential"],
+    [{ action: "press", key: "4", element: card }, "credential"], [{ action: "press", key: "Space", element: password }, "credential"],
+    [{ action: "press", key: "Backspace", element: password }, "credential"], [{ action: "press", key: "Delete", element: card }, "credential"],
+    [{ action: "press", key: "ž", element: field({ label: "PIN", name: "PIN" }) }, "credential"],
+    [{ action: "press", key: "a", element: field() }, "input"], [{ action: "press", key: "Shift+A", element: field() }, "input"], [{ action: "press", key: "Backspace", element: field() }, "input"],
+    [{ action: "press", key: "l", element: select }, "input"],
+    // Keys that type nothing stay what they were; a typed key outside a field reaches the page's shortcuts.
+    [{ action: "press", key: "Control+A", element: password }, "read"], [{ action: "press", key: "Tab", element: password }, "read"], [{ action: "press", key: "ArrowLeft", element: card }, "read"],
+    [{ action: "press", key: "Control+Backspace", element: password }, "read"],
+    [{ action: "press", key: "j" }, "interact"], [{ action: "press", key: "#", element: { ref: "", tag: "body", role: "document", name: "" } }, "interact"],
+    [{ action: "press", key: "k", element: button("Play") }, "interact"], [{ action: "press", key: "Delete", element: button("Item") }, "interact"],
+  ];
+  for (const [input, expected] of cases) assert.equal(kind(input), expected, JSON.stringify(input));
+  assert.match(classifyAction({ action: "press", key: "h", element: password }).reason, /password, card, PIN or other secret field/);
+  // Refused in both modes on an external site, before anything reaches the page.
+  for (const mode of ["auto", "ask"]) assert.equal(decide(mode, "external", kind({ action: "press", key: "h", element: password })).verdict, "refuse", mode);
+});
+
 test("decide pins the approval matrix of mode, scope and action class", () => {
   const classes = ["read", "input", "interact", "submit", "credential", "blocked"];
   const expected = {
@@ -179,4 +242,16 @@ test("decide pins the approval matrix of mode, scope and action class", () => {
   assert.equal(decide("ask", "external", "interact", { canAsk: false }).verdict, "refuse");
   assert.equal(decide("auto", "external", "interact", { canAsk: false }).verdict, "allow");
   assert.equal(decide("ask", "workspace", "submit", { canAsk: false }).verdict, "allow");
+});
+
+test("decide fails closed: only the user's own pages run everything, and nothing unknown runs", () => {
+  // scopeOf names a file outside the workspace, or one that is gone, "blocked".
+  for (const scope of ["blocked", undefined, null, "", "file", "External"]) for (const cls of ["read", "input", "interact", "submit", "credential"]) for (const mode of ["auto", "ask"]) {
+    assert.equal(decide(mode, scope, cls).verdict, "refuse", `${mode} ${scope} ${cls}`);
+  }
+  assert.match(decide("auto", "blocked", "submit").reason, /not a workspace file, a local server or a website/);
+  for (const scope of ["workspace", "loopback", "external"]) for (const cls of ["bogus", undefined, "toString", "__proto__"]) assert.equal(decide("auto", scope, cls).verdict, "refuse", `${scope} ${cls}`);
+  // An unknown mode is Ask, the stricter one.
+  assert.equal(decide("yolo", "external", "interact").verdict, "ask");
+  assert.equal(decide(undefined, "external", "submit").verdict, "ask");
 });

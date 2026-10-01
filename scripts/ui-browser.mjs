@@ -8,9 +8,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
  * The built-in browser's main-process sessions (electron/browser-sessions.js),
  * driven at the bridge level through the actual electron/main.js and the built
  * standalone server: refs, typing, clicks, WebGL with a CDN module, console
- * errors, the request policy, native-dialog guards, timeouts, stale refs, back,
- * scroll, wait, screenshots, session limits, and the lifecycle (closing the main
- * window or quitting with a live session, the folder picker's parent).
+ * errors, the request policy (opaque frames inside an external frame included),
+ * native-dialog guards in frames of other processes, colour pickers and
+ * passkeys, no ambient identity (integrated sign-in, client certificates),
+ * timeouts, stale refs, back, scroll, wait, screenshots, session limits and
+ * concurrent opens, and the lifecycle (closing the main window or quitting with
+ * a live session, the folder picker's parent). Nothing here calls print() or
+ * activates a picker with a user gesture.
  *
  * Isolated profile, workspace and loopback fixtures only; "external" hosts are
  * Chromium --host-resolver-rules names mapped to a loopback fixture, so nothing
@@ -31,14 +35,45 @@ Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: process.env.SPARK_
 delete env.ELECTRON_RUN_AS_NODE;
 const profileEnv = name => ({ ...env, SPARK_CHAT_PROFILE: join(output, name), SPARK_CHAT_DB: join(output, name, "spark-chat.db"), SPARK_CHAT_CONFIG_FILE: join(output, name, "config.env"), SPARK_AGENT_HOME: join(output, name, "agent") });
 
-// Fixture servers: a site that plays the CDN, an external site and a loopback dev server, and a receiver that must never be reached.
-let received = 0;
-const receiver = createServer((_request, response) => { received++; response.end("receiver"); });
+// Fixture servers: a site that plays the CDN, external sites, an intranet host and a loopback dev server, and a receiver that must never be reached.
+let received = 0, intranetAuthorizations = 0;
+const receiver = createServer((_request, response) => { received++; response.writeHead(200, { "access-control-allow-origin": "*" }).end("receiver"); });
 const siteHits = [];
+// Whether a frame's print() is still the native one, and whether the page could replace the guard (ro: it cannot); never calls it.
+const PRINT_STATE = `const state = w => { try { const d = Object.getOwnPropertyDescriptor(w, "print"); return (Function.prototype.toString.call(w.print).includes("[native code]") ? "native" : "patched") + (d ? (d.writable || d.configurable ? "/w" : "/ro") : "/none"); } catch (error) { return "error:" + error.name; } };`;
 const site = createServer((request, response) => {
-  siteHits.push(`${request.headers.host?.split(":")[0]}${request.url}`);
+  const host = request.headers.host?.split(":")[0];
+  siteHits.push(`${host}${request.url}`);
   const send = (type, body, status = 200) => response.writeHead(status, { "content-type": type, "access-control-allow-origin": "*" }).end(body);
   const path = request.url.split("?")[0];
+  // An intranet host asks for integrated Windows sign-in. Anything that answers is refused before the second, identifying
+  // message of the handshake, and only the fact that it came is counted, never its value.
+  if (host === "spark-intranet") {
+    if (request.headers.authorization) { intranetAuthorizations++; return send("text/plain", "refused", 403); }
+    return response.writeHead(401, { "www-authenticate": "NTLM", "content-type": "text/html" }).end("<p>Sign in</p>");
+  }
+  // A cross-site iframe (a frame in its own process), a frame inside it, a sandboxed srcdoc frame and a data: frame report whether print() is guarded.
+  if (path === "/frames/outer.html") return send("text/html", `<!doctype html><title>Frames</title><p id="r">pending</p><iframe src="http://frame.spark-other.example/frames/inner.html"></iframe><script>${PRINT_STATE}
+const seen = ["outer:" + state(window)];
+addEventListener("message", event => { seen.push(event.data); document.getElementById("r").textContent = seen.join(" "); });
+document.getElementById("r").textContent = seen.join(" ");
+</script>`);
+  if (path === "/frames/inner.html") return send("text/html", `<!doctype html><title>Inner</title><body><iframe src="http://frame.spark-third.example/frames/leaf.html"></iframe><script>${PRINT_STATE}
+parent.postMessage("cross:" + state(window), "*");
+addEventListener("message", event => parent.postMessage(event.data, "*"));
+const sandboxed = document.createElement("iframe"); sandboxed.sandbox = "allow-scripts allow-modals";
+sandboxed.srcdoc = "<script>" + ${JSON.stringify(PRINT_STATE)} + " confirm('modal'); setTimeout(() => parent.postMessage('sandboxed:' + state(window), '*'), 300)<\\/script>"; document.body.append(sandboxed);
+const data = document.createElement("iframe"); data.src = "data:text/html," + encodeURIComponent("<script>" + ${JSON.stringify(PRINT_STATE)} + " parent.postMessage('data:' + state(window), '*')<\\/script>"); document.body.append(data);
+</script></body>`);
+  if (path === "/frames/leaf.html") return send("text/html", `<!doctype html><title>Leaf</title><script>${PRINT_STATE} parent.postMessage("nested:" + state(window), "*");</script>`);
+  // An external frame whose opaque children (sandboxed srcdoc, a worker it starts, data:) ask for loopback.
+  if (path === "/frames/opaque.html") return send("text/html", `<!doctype html><title>Opaque</title><p>inner</p><script>
+const R = "http://127.0.0.1:${receiver.address().port}";
+fetch(R + "/frame-direct").catch(() => {});
+const s = document.createElement("iframe"); s.sandbox = "allow-scripts";
+s.srcdoc = "<script>fetch('" + R + "/frame-opaque').catch(() => {}); new Worker(URL.createObjectURL(new Blob([\\"fetch('" + R + "/frame-worker').catch(() => {})\\"], { type: 'text/javascript' })));<\\/script>"; document.body.append(s);
+const d = document.createElement("iframe"); d.src = "data:text/html," + encodeURIComponent("<script>fetch('" + R + "/frame-data').catch(() => {})<\\/script>"); document.body.append(d);
+</script>`);
   if (path === "/three.module.js") return send("text/javascript", `export const REVISION = "fixture";
 export function start(canvas) {
   const gl = canvas.getContext("webgl");
@@ -58,12 +93,21 @@ new Image().src = "http://192.168.77.1/x.png";
   if (path === "/ext/redirect") return response.writeHead(302, { location: `http://127.0.0.1:${receiver.address().port}/redirected?token=never-shown` }).end();
   if (path === "/loop/a.html") return send("text/html", '<!doctype html><title>Loop A</title><a href="/loop/b.html">To B</a>');
   if (path === "/loop/b.html") return send("text/html", "<!doctype html><title>Loop B</title><p>Page B</p>");
+  // localhost is a secure context, so WebAuthn is available here.
+  if (path === "/loop/passkey.html") return send("text/html", `<!doctype html><title>Passkey</title><button id="b">Create passkey</button><p id="r"></p><script>
+document.getElementById("b").onclick = async () => {
+  try {
+    const credential = await navigator.credentials.create({ publicKey: { challenge: new Uint8Array(32), rp: { name: "Spark test" }, user: { id: new Uint8Array(16), name: "test", displayName: "Test" },
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }], timeout: 4000, authenticatorSelection: { userVerification: "discouraged" } } });
+    document.getElementById("r").textContent = "passkey: created " + credential.type;
+  } catch (error) { document.getElementById("r").textContent = "passkey: " + error.name; }
+};</script>`);
   send("text/plain", "missing", 404);
 });
 await new Promise(resolve => receiver.listen(0, "127.0.0.1", resolve));
 await new Promise(resolve => site.listen(0, "127.0.0.1", resolve));
 const sitePort = site.address().port, receiverPort = receiver.address().port;
-const hostRules = `MAP cdn.spark-test.example 127.0.0.1:${sitePort}, MAP ext.spark-test.example 127.0.0.1:${sitePort}`;
+const hostRules = ["cdn.spark-test.example", "ext.spark-test.example", "frame.spark-other.example", "frame.spark-third.example", "spark-intranet"].map(host => `MAP ${host} 127.0.0.1:${sitePort}`).join(", ");
 const launcher = join(output, "launch.cjs");
 writeFileSync(launcher, `const { app } = require('electron'); app.commandLine.appendSwitch('host-resolver-rules', ${JSON.stringify(hostRules)}); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
 
@@ -126,6 +170,21 @@ symlinkSync(outside, join(workspace, "link"), "junction");
 write("busy.html", "<!doctype html><title>Busy</title><script>while (true) {}</script>");
 write("long.html", '<!doctype html><title>Long</title><p>Top of long page</p><div style="height:3000px"></div><button id="far">Far button</button><div style="height:2000px"></div>');
 write("late.html", '<!doctype html><title>Late</title><p id="s">Loading</p><script>setTimeout(() => { document.getElementById("s").textContent = "Ready now"; }, 500);</script>');
+// A workspace page that frames an external page: neither it nor its opaque children may reach loopback.
+write("nested.html", '<!doctype html><title>Nested</title><p>Workspace page with an external frame</p><iframe src="http://ext.spark-test.example/frames/opaque.html"></iframe>');
+write("guard-start.html", "<!doctype html><title>Guard start</title><p>A session whose DevTools traffic is recorded</p>");
+// A colour input: without a user gesture nothing could open, so the page itself shows where the guard stands.
+write("colour.html", `<!doctype html><title>Colour</title><label for="c">Accent</label> <input id="c" type="color" value="#3366ff"><p id="r"></p><p id="e">events:</p><script>
+const c = document.getElementById("c"), log = [];
+c.addEventListener("click", () => log.push("click")); c.addEventListener("input", () => log.push("input"));
+const dispatched = c.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+let picker; try { c.showPicker(); picker = "returned"; } catch (error) { picker = error.name; }
+const detached = document.createElement("input"); detached.type = "color"; let detachedClicked = false; detached.addEventListener("click", () => { detachedClicked = true; }); detached.click();
+let date; try { const d = document.createElement("input"); d.type = "date"; document.body.append(d); d.showPicker(); date = "returned"; } catch (error) { date = error.name; }
+document.getElementById("r").textContent = "colour: dispatch=" + dispatched + " picker=" + picker + " detachedClick=" + detachedClicked + " datePicker=" + date;
+c.focus();
+setInterval(() => { document.getElementById("e").textContent = "events:" + log.join(","); }, 50);
+</script>`);
 const fileUrl = name => pathToFileURL(join(workspace, name)).href;
 
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
@@ -290,6 +349,95 @@ try {
   reply = ok(await act({ session: "s-loop", action: "back" }), "back to a");
   assert.match(reply.url, /\/loop\/a\.html$/);
 
+  // Frames in other processes get the page's guards: a cross-site iframe, a frame inside it, a sandboxed srcdoc frame (its
+  // own process, started before any guard can attach) and a data: frame. print() is never called: its source text tells.
+  // The session's own DevTools traffic is recorded meanwhile, so each frame target's acknowledgements are evidence too.
+  ok(await act({ session: "s-frames", action: "open", url: fileUrl("guard-start.html"), ...base }), "open the guard start page");
+  await app.evaluate(({ BrowserWindow }) => {
+    const tools = BrowserWindow.getAllWindows().find(window => window.webContents.isOffscreen() && window.webContents.getURL().endsWith("/guard-start.html")).webContents.debugger;
+    const send = tools.sendCommand.bind(tools), log = globalThis.__uiBrowserGuardLog = [];
+    tools.on("message", (_event, method, params) => { if (method === "Target.attachedToTarget") log.push({ attached: params.sessionId, type: params.targetInfo.type, waiting: params.waitingForDebugger }); });
+    tools.sendCommand = (method, params, sessionId) => (sessionId ? send(method, params, sessionId) : send(method, params))
+      .then(result => { if (sessionId) log.push({ sessionId, method, ok: true }); return result; }, error => { if (sessionId) log.push({ sessionId, method, ok: false }); throw error; });
+  });
+  const opened = ok(await act({ session: "s-frames", action: "open", url: "http://ext.spark-test.example/frames/outer.html", ...base }), "open cross-site frames");
+  proof.timings.openFramesMs = opened.ms;
+  for (const name of ["cross", "nested", "data", "sandboxed"]) reply = ok(await act({ session: "s-frames", action: "wait", text: `${name}:`, ms: 5000 }), `${name} frame reports`);
+  const printStates = Object.fromEntries(/outer:[^\n]*/.exec(reply.page.text)[0].split(" ").map(part => part.split(":")));
+  assert.deepEqual(printStates, { outer: "patched/ro", cross: "patched/ro", nested: "patched/ro", data: "patched/ro", sandboxed: "patched/ro" });
+  const guardLog = await app.evaluate(({ BrowserWindow }) => {
+    const tools = BrowserWindow.getAllWindows().find(window => window.webContents.isOffscreen() && window.webContents.getURL().includes("/frames/outer.html")).webContents.debugger;
+    delete tools.sendCommand;
+    return globalThis.__uiBrowserGuardLog;
+  });
+  const frameTargets = guardLog.filter(item => item.attached && item.type === "iframe");
+  assert.ok(frameTargets.length >= 3, `cross-site, nested and sandboxed frames are targets of their own: ${JSON.stringify(guardLog)}`);
+  for (const target of frameTargets) {
+    const acknowledged = method => guardLog.some(item => item.sessionId === target.attached && item.method === method && item.ok);
+    for (const method of ["Page.setInterceptFileChooserDialog", "Page.addScriptToEvaluateOnNewDocument", "WebAuthn.enable", "Target.setAutoAttach"]) assert.ok(acknowledged(method), `${method} for ${JSON.stringify(target)}`);
+    if (target.waiting) assert.ok(acknowledged("Runtime.runIfWaitingForDebugger"), `held until guarded, then let go: ${JSON.stringify(target)}`);
+  }
+  proof.checks.frameTargets = frameTargets;
+  // Chromium refuses the sandboxed frame's confirm() itself (the document sandbox), and the reply says so instead of an error.
+  assert.ok([...opened.notes, ...reply.notes].includes("the page called confirm(); dialogs do not open here"), JSON.stringify([...opened.notes, ...reply.notes]));
+  assert.deepEqual(reply.console.filter(item => item.level === "error"), []);
+  const processes = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => window.webContents.isOffscreen() && window.webContents.getURL().includes("/frames/outer.html"))
+    .webContents.mainFrame.framesInSubtree.map(frame => ({ origin: frame.origin, processId: frame.processId })));
+  const processOf = origin => processes.find(item => item.origin === origin)?.processId;
+  assert.ok(processOf("http://frame.spark-other.example") !== processOf("http://ext.spark-test.example") && processOf("http://frame.spark-third.example") !== processOf("http://frame.spark-other.example"), JSON.stringify(processes));
+  proof.checks.framesInOtherProcesses = { printStates, processes };
+
+  // A workspace page framing an external page: the frame's opaque children and their worker count as external too.
+  ok(await act({ session: "s-ext", action: "open", url: fileUrl("nested.html"), ...base }), "open a workspace page with an external frame");
+  let opaque = [];
+  for (let tries = 0; tries < 20 && opaque.length < 4; tries++) {
+    reply = ok(await act({ session: "s-ext", action: "wait", ms: 250 }), "opaque frames");
+    opaque = reply.blocked.filter(item => /\/frame-(direct|opaque|worker|data)$/.test(item.url));
+  }
+  assert.deepEqual(opaque.map(item => `${item.url.replace(/^.*\//, "")} (${item.reason})`).sort(), ["frame-data (private-network)", "frame-direct (private-network)", "frame-opaque (private-network)", "frame-worker (private-network)"]);
+  assert.equal(received, 0, "the loopback receiver was never reached");
+  proof.checks.opaqueFrames = opaque.map(item => item.url);
+
+  // A colour input never opens its picker: the agent's click, Space and Enter are refused, the page's own activation is
+  // cancelled in the page, and type sets the value. Only the refused paths could open anything; none does.
+  reply = ok(await act({ session: "s1", action: "open", url: fileUrl("colour.html"), ...base }), "open colour");
+  assert.match(reply.page.text, /colour: dispatch=false picker=NotSupportedError detachedClick=false datePicker=NotAllowedError/);
+  const colourRef = reply.page.elements.find(item => item.role === "color input")?.ref;
+  for (const request of [{ action: "click", ref: colourRef }, { action: "press", key: "Enter" }, { action: "press", key: "Space" }, { action: "type", ref: colourRef, text: "#00ff00", key: "Enter" }]) {
+    assert.match((await act({ session: "s1", ...request })).error ?? "", /is a colour picker, which cannot open here; use type with a value such as #3366ff/, JSON.stringify(request));
+  }
+  reply = ok(await act({ session: "s1", action: "type", ref: colourRef, text: "#ff0000" }), "type a colour");
+  assert.equal(reply.page.elements.find(item => item.ref === colourRef).value, "#ff0000");
+  assert.match(ok(await act({ session: "s1", action: "wait", ms: 200 }), "colour events").page.text, /events:input$/m, "the input changed and nothing clicked it");
+
+  // Passkeys and security keys go to the session's virtual authenticator, never to Windows Hello or a key. Adding one
+  // answers only when the guard enabled the virtual environment, so the page asks only once that is proven.
+  reply = ok(await act({ session: "s-loop", action: "open", url: `http://localhost:${sitePort}/loop/passkey.html`, ...base }), "open passkey page");
+  const authenticator = await app.evaluate(async ({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows().find(window => window.webContents.isOffscreen() && window.webContents.getURL().includes("/loop/passkey.html")).webContents;
+    return (await contents.debugger.sendCommand("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "usb", hasResidentKey: true, hasUserVerification: true, isUserVerified: true } })).authenticatorId;
+  });
+  ok(await act({ session: "s-loop", action: "click", ref: refOf(reply, "Create passkey") }), "create a passkey");
+  reply = ok(await act({ session: "s-loop", action: "wait", text: "passkey:", ms: 5000 }), "passkey result");
+  assert.match(reply.page.text, /passkey: created public-key/);
+  await app.evaluate(async ({ BrowserWindow }, id) => {
+    await BrowserWindow.getAllWindows().find(window => window.webContents.isOffscreen() && window.webContents.getURL().includes("/loop/passkey.html")).webContents.debugger.sendCommand("WebAuthn.removeVirtualAuthenticator", { authenticatorId: id });
+  }, authenticator);
+
+  // No ambient identity: an intranet host gets no integrated Windows sign-in (the login is asked for and cancelled), and a
+  // TLS client-certificate request gets no certificate from the user's store.
+  reply = ok(await act({ session: "s-loop", action: "open", url: "http://spark-intranet/private.html", ...base }), "open an intranet page");
+  assert.equal(reply.status, 401);
+  assert.ok(reply.notes.includes("the site asked for a login; cancelled, this browser has no accounts"), JSON.stringify(reply.notes));
+  assert.equal(intranetAuthorizations, 0, "no Authorization header reached the intranet host");
+  const identity = await app.evaluate(({ app: electronApp }) => {
+    let prevented = false, answered = "not answered";
+    electronApp.emit("select-client-certificate", { preventDefault() { prevented = true; } }, { emit() {} }, "intranet.example:443", [{ subjectName: "Test user" }], certificate => { answered = certificate; });
+    return { prevented, answered, allowlist: electronApp.commandLine.getSwitchValue("auth-server-whitelist") };
+  });
+  assert.deepEqual(identity, { prevented: true, answered: null, allowlist: "no-integrated-sign-in.invalid" });
+  proof.checks.ambientIdentity = { intranetStatus: reply.status, intranetAuthorizations, clientCertificate: identity };
+
   // Scroll by wheel and to a ref; wait for text that comes and text that never does.
   reply = ok(await act({ session: "s1", action: "open", url: fileUrl("long.html"), ...base }), "open long");
   reply = ok(await act({ session: "s1", action: "scroll", amount: 1200 }), "wheel");
@@ -336,6 +484,14 @@ try {
   assert.equal((await act({ session: "a1", action: "snapshot" })).error, "The browser session was closed (closed to make room for another browser session); open the page again.");
   assert.equal((await act({ session: "a2", action: "close" })).notes[0], "The browser session is closed.");
   assert.equal((await windows()).filter(item => item.offscreen).length, 2);
+  // Two opens on one new key at once, as two tool calls could: one session, and no window the bridge cannot close.
+  step("two opens on one key at once");
+  const pair = await bounded(app.evaluate(async (_electron, request) => (await Promise.all([globalThis.__sparkChatBrowser.act(request), globalThis.__sparkChatBrowser.act(request)])).map(item => item.error ?? "ok"),
+    { session: "b1", action: "open", url: fileUrl("second.html"), ...base }), 60000, "two opens");
+  assert.deepEqual(pair, ["ok", "ok"]);
+  assert.equal((await windows()).filter(item => item.offscreen).length, 3, "a3, a4 and one b1");
+  ok(await act({ session: "b2", action: "open", url: fileUrl("second.html"), ...base }), "open b2");
+  assert.equal((await windows()).filter(item => item.offscreen).length, 3, "still three: the oldest made room");
 
   // (c) The folder picker's parent is the app window even while agent browser windows exist.
   const picker = await app.evaluate(async ({ dialog, BrowserWindow }) => {
@@ -355,12 +511,23 @@ try {
   assert.deepEqual(pageErrors, []);
 
   step("close the main window with a live session");
-  // (c) Closing the main window with a live session quits the app.
-  const liveWindows = (await windows()).length;
-  assert.ok(liveWindows >= 2, "a live session is open");
+  // (c) Closing the main window with a live session closes every session at once and refuses new ones, even while a hidden
+  // window of another kind (the HTML verifier or the page renderer at work) keeps the app alive; the app quits when it goes.
+  assert.ok((await windows()).filter(item => item.offscreen).length >= 1, "a live session is open");
+  await app.evaluate(({ BrowserWindow }) => { globalThis.__uiBrowserHelper = new BrowserWindow({ show: false, width: 200, height: 200 }); });
   const gone = exited(app);
-  await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows().find(window => !window.webContents.isOffscreen()).close(); }).catch(() => { /* The app is going away. */ });
+  await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows().find(window => !window.webContents.isOffscreen() && window !== globalThis.__uiBrowserHelper).close(); });
+  const late = await bounded(app.evaluate(async ({ BrowserWindow }, request) => {
+    const others = () => BrowserWindow.getAllWindows().filter(window => window !== globalThis.__uiBrowserHelper);
+    for (let tries = 0; tries < 200 && others().some(window => !window.webContents.isOffscreen()); tries++) await new Promise(resolve => setTimeout(resolve, 50));
+    const reply = await globalThis.__sparkChatBrowser.act(request);
+    return { error: reply.error, windows: BrowserWindow.getAllWindows().map(window => (window === globalThis.__uiBrowserHelper ? "helper" : window.webContents.isOffscreen() ? "browser" : "app")) };
+  }, { session: "late", action: "open", url: fileUrl("second.html"), root: workspace, blockedOrigins: [origin] }), 30000, "an open after the main window closed");
+  assert.deepEqual(late, { error: "The app is closing; the built-in browser does not open pages any more.", windows: ["helper"] });
+  proof.checks.afterMainWindowClosed = late;
+  await app.evaluate(() => { globalThis.__uiBrowserHelper.destroy(); }).catch(() => { /* The app is going away. */ });
   proof.checks.closeMainWindowExitCode = await gone;
+  assert.equal(proof.checks.closeMainWindowExitCode, 0);
   app = null;
 
   step("quit with a live session");
@@ -371,10 +538,11 @@ try {
   const quit = exited(app);
   await app.evaluate(({ app: electronApp }) => { electronApp.quit(); }).catch(() => { /* The app is going away. */ });
   proof.checks.quitExitCode = await quit;
+  assert.equal(proof.checks.quitExitCode, 0);
   app = null;
 
   proof.passed = true;
-  console.log(`PASS built-in browser sessions: form, WebGL/CDN, console, request policy, native-dialog guards, timeouts, limits and lifecycle. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
+  console.log(`PASS built-in browser sessions: form, WebGL/CDN, console, request policy and opaque frames, native-dialog guards in every frame, colour pickers, passkeys, no ambient identity, timeouts, limits, concurrent opens and lifecycle. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
 } catch (error) { proof.error = String(error?.stack ?? error); throw error; }
 finally {
   proof.receiverRequests = received;

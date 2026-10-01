@@ -279,11 +279,15 @@ const PAGE_AGENT = `(${pageAgent.toString()})`;
 export const pageScript = (command, args = {}) => `${PAGE_AGENT}(${JSON.stringify(command)}, ${JSON.stringify(args)})`;
 
 /**
- * Main-world guard injected before any page script (CDP addScriptToEvaluateOnNewDocument):
- * print() and the File System Access pickers open native dialogs on the user's
- * desktop even from an offscreen window, so the page never gets them. The Blink
- * features are also switched off in webPreferences; this covers iframes created
- * later and a feature name that changed.
+ * Main-world guard injected before any page script (CDP addScriptToEvaluateOnNewDocument),
+ * in the page and in every frame that runs in another process (browser-sessions.js
+ * attaches each): print() and the File System Access pickers open native dialogs
+ * on the user's desktop even from an offscreen window, so the page never gets
+ * them. The Blink features are also switched off in webPreferences; this covers
+ * iframes created later and a feature name that changed. A colour input's picker
+ * is cancelled however the page activates it (a click, its label, Space or
+ * Enter, click(), dispatchEvent or showPicker()): the agent sets colours with
+ * type. Everything it relies on is taken before any page script can change it.
  */
 export const NO_NATIVE_DIALOGS = `(() => {
   const noPrint = function print() {};
@@ -295,6 +299,27 @@ export const NO_NATIVE_DIALOGS = `(() => {
   lock(window);
   const frame = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "contentWindow");
   if (frame?.get) Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", { ...frame, get() { const win = frame.get.call(this); if (win) lock(win); return win; } });
+  const apply = Reflect.apply, uncurry = fn => Function.prototype.call.bind(fn);
+  const inputType = uncurry(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "type").get);
+  const labelControl = uncurry(Object.getOwnPropertyDescriptor(HTMLLabelElement.prototype, "control").get);
+  const eventType = uncurry(Object.getOwnPropertyDescriptor(Event.prototype, "type").get);
+  const composedPath = uncurry(Event.prototype.composedPath), preventDefault = uncurry(Event.prototype.preventDefault);
+  // Brand checks through the original getters: a page cannot disguise a colour input or its label.
+  const colour = node => {
+    try { return inputType(node) === "color"; } catch {}
+    try { const control = labelControl(node); return Boolean(control) && inputType(control) === "color"; } catch {}
+    return false;
+  };
+  addEventListener("click", event => { try { if (colour(composedPath(event)[0])) preventDefault(event); } catch {} }, true);
+  const wrap = (proto, name, guard, refused) => {
+    const original = proto[name];
+    if (typeof original === "function") Object.defineProperty(proto, name, { value: { [name](...args) { return guard(this, args) ? refused : apply(original, this, args); } }[name], writable: true, enumerable: true, configurable: true });
+  };
+  // A detached input or one inside a shadow root never reaches the window listener.
+  wrap(HTMLElement.prototype, "click", target => colour(target), undefined);
+  wrap(EventTarget.prototype, "dispatchEvent", (target, [event]) => { try { return eventType(event) === "click" && colour(target); } catch { return false; } }, false);
+  const picker = HTMLInputElement.prototype.showPicker;
+  if (typeof picker === "function") Object.defineProperty(HTMLInputElement.prototype, "showPicker", { value: function showPicker() { if (colour(this)) throw new DOMException("Colour pickers do not open in this browser.", "NotSupportedError"); return apply(picker, this, arguments); }, writable: true, enumerable: true, configurable: true });
 })();`;
 
 const NAMED_KEYS = {

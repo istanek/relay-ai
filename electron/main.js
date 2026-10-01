@@ -29,6 +29,21 @@ const standalone = join(projectRoot, process.env.SPARK_BUILD_DIR || ".next", "st
 if (process.env.SPARK_CHAT_PROFILE) app.setPath("userData", process.env.SPARK_CHAT_PROFILE);
 
 /**
+ * No page this app loads (the agent browser, the HTML verifier, the page
+ * renderer) speaks with the user's identity. Without an allowlist, Chromium on
+ * Windows answers NTLM and Negotiate silently for intranet hosts; this one
+ * matches no host, so it asks instead (the login event, which the agent browser
+ * cancels). Proxies still get integrated sign-in. A launch that sets its own
+ * list keeps it. Must be set before the app is ready.
+ */
+if (!app.commandLine.hasSwitch("auth-server-whitelist")) app.commandLine.appendSwitch("auth-server-whitelist", "no-integrated-sign-in.invalid");
+// Without a handler Electron answers a TLS client-certificate request with the first certificate in the user's store.
+app.on("select-client-certificate", (event, _contents, _url, _list, callback) => {
+  event.preventDefault();
+  try { callback(null); } catch { /* The request then fails instead of carrying a certificate. */ }
+});
+
+/**
  * The same JSON-lines file the server writes through lib/log.ts, for the few
  * events that happen before or after the server exists: startup, a failed
  * start, quitting. Electron on Windows has no stdout, so this is the trace.

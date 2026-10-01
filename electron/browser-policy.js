@@ -115,24 +115,51 @@ export function hostKind(value) {
 
 const DEFAULT_PORTS = { "http:": "80", "https:": "443", "ws:": "80", "wss:": "443" };
 const portOf = url => url.port || DEFAULT_PORTS[url.protocol] || "";
+const bareHost = url => url.hostname.toLowerCase().replace(/\.$/, "");
 
 /**
- * The app's own origin and loopback model servers are off limits. A loopback
- * entry covers every loopback name for its port (127.0.0.1, localhost, [::1])
- * and every scheme, so ws:// to the app server is refused too.
+ * The app's own origin and the model servers are off limits. An entry covers its
+ * host and port in every web scheme (ws:// to the same server too) and with or
+ * without a trailing dot; a loopback entry covers every loopback name for its
+ * port (127.0.0.1, localhost, [::1]). Host names are not resolved, so a LAN
+ * server's IP address does not match an entry that names it.
  * @param {string | URL} value @param {string[]=} blockedOrigins
  */
 export function matchesBlockedOrigin(value, blockedOrigins = []) {
   let target;
   try { target = value instanceof URL ? value : new URL(String(value)); } catch { return false; }
+  if (!Object.hasOwn(DEFAULT_PORTS, target.protocol)) return false;
   const loopback = hostKind(target) === "loopback";
   for (const origin of blockedOrigins) {
     let blocked;
     try { blocked = new URL(origin); } catch { continue; }
-    if (blocked.origin === target.origin) return true;
-    if (loopback && hostKind(blocked) === "loopback" && portOf(blocked) === portOf(target)) return true;
+    if (portOf(blocked) !== portOf(target)) continue;
+    if (bareHost(blocked) === bareHost(target) || (loopback && hostKind(blocked) === "loopback")) return true;
   }
   return false;
+}
+
+/**
+ * The CSP the agent browser adds to every web document (docs/BROWSER.md): a
+ * sandbox with every allowance except allow-modals. Policies only add up, so
+ * this takes nothing else from the page; Chromium then refuses print(),
+ * alert(), confirm() and prompt() in the document and in every frame below it,
+ * whatever process the frame runs in and however early its scripts start.
+ */
+export const DOCUMENT_SANDBOX = "sandbox allow-downloads allow-forms allow-orientation-lock allow-pointer-lock allow-popups allow-popups-to-escape-sandbox allow-presentation allow-same-origin allow-scripts allow-storage-access-by-user-activation allow-top-navigation allow-top-navigation-by-user-activation allow-top-navigation-to-custom-protocols";
+
+/**
+ * Response headers (webRequest.onHeadersReceived) with DOCUMENT_SANDBOX added to
+ * the page's own Content-Security-Policy, whatever case its name has.
+ * @param {Record<string, string[] | string>=} headers
+ * @returns {Record<string, string[]>}
+ */
+export function withDocumentSandbox(headers = {}) {
+  const result = {};
+  for (const [name, value] of Object.entries(headers)) result[name] = Array.isArray(value) ? [...value] : [String(value)];
+  const name = Object.keys(result).find(key => key.toLowerCase() === "content-security-policy") ?? "Content-Security-Policy";
+  result[name] = [...(result[name] ?? []), DOCUMENT_SANDBOX];
+  return result;
 }
 
 /** True for http(s)/ws(s) URLs and origins on a host other than loopback: the "external" scope. */

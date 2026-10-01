@@ -1,10 +1,11 @@
 # Built-in browser
 
-Status 2026-09-30, branch `feature/agent-browser`: steps B1–B3 of the browser
-plan are in. That is the shared request policy (`electron/browser-policy.js`),
-the HTML verifier built on it, the main-process sessions
-(`electron/browser-sessions.js`, bridge `globalThis.__sparkChatBrowser`) and the
-server policy (`lib/browserPolicy.ts`). The model-facing `browser` tool, its
+Status 2026-10-01, branch `feature/agent-browser`: steps B1–B3 of the browser
+plan are in, with the fixes from their independent verification. That is the
+shared request policy (`electron/browser-policy.js`), the HTML verifier built on
+it, the main-process sessions (`electron/browser-sessions.js`, bridge
+`globalThis.__sparkChatBrowser`) and the server policy
+(`lib/browserPolicy.ts`). The model-facing `browser` tool, its
 approval card, the bot toolsets and the live view are later steps. Until they
 land, nothing in the app calls the bridge, so no model sees the browser yet.
 
@@ -33,7 +34,7 @@ globalThis.__sparkChatBrowser = Object.freeze({
   close(session: string): Promise<void>,
   closeAll(): Promise<void>,
 });
-globalThis.__sparkChatStopBrowser = closeAll; // before-quit, main window closed
+globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: closeAll, then no new session
 ```
 
 ## Sessions
@@ -49,12 +50,32 @@ globalThis.__sparkChatStopBrowser = closeAll; // before-quit, main window closed
   (`spark-browser-<uuid>`, no cache). It holds no cookies, sign-ins or app
   session token, and it is cleared when the session closes. The user agent is
   plain Chrome of the same version, without the Electron or app tokens.
+- **No ambient identity.** `electron/main.js` sets this for every page the app
+  loads (the agent browser, the HTML verifier, the page renderer):
+  - A site that asks for a TLS client certificate gets none. Without the
+    `select-client-certificate` handler, Electron answers with the first
+    certificate in the user's store.
+  - Integrated Windows sign-in (NTLM, Negotiate) answers no server. Without an
+    allowlist, Chromium signs in silently to hosts in the Local intranet zone,
+    such as a dotless intranet name, and no `login` event fires. The allowlist
+    `auth-server-whitelist=no-integrated-sign-in.invalid` matches no host, so
+    Chromium asks instead, and the session cancels the login. Proxies still get
+    integrated sign-in. A launch that passes its own `--auth-server-whitelist`
+    keeps it.
 - **Closing.** A session closes on the `close` action, on the bridge's `close`
   and `closeAll`, and after 10 minutes idle. It also closes on a renderer crash
   (the next action says `page crashed (<reason>)`), on a timeout of a page that
   no longer answers, on Stop (abort), when the main window closes, and on quit.
   Cleanup destroys the window first, synchronously, so `window-all-closed` still
   fires. Then it closes the partition's connections and clears its storage.
+- **One session per key.** Creating a session never waits, so two `open`s on
+  one new key share a session, and every window stays reachable for `close` and
+  `closeAll`. A session's idle timer and its window's `closed` event close that
+  session only, never a newer one under the same key.
+- **After the main window closes or quit starts** (`__sparkChatStopBrowser`),
+  no new session opens. Without this, a run still working while the HTML
+  verifier's hidden window delays `window-all-closed` would create offscreen
+  windows that keep the app alive.
 - **Timeouts.** `open` 20 s, `wait` its `ms` plus 1 s, every other action 10 s.
   The ceiling is 30 s, and a request may ask for less (`timeoutMs`). Waiting
   behind an earlier action is bounded too.
@@ -98,7 +119,9 @@ globalThis.__sparkChatStopBrowser = closeAll; // before-quit, main window closed
   - a disabled element;
   - an element covered by another (the reply names what covers it);
   - file inputs and download links;
-  - `<select>` (use `type`) and colour pickers.
+  - `<select>` (use `type`) and colour inputs. `press` Space or Enter on a
+    focused colour input and `type` into one with Enter or Space are refused
+    too.
 - **Typing.** `type` focuses the field, selects its value and inserts the text
   with `insertText`, which replaces the value without the clipboard. Selects,
   date and colour inputs get their value set directly with `input` and `change`
@@ -114,13 +137,41 @@ globalThis.__sparkChatStopBrowser = closeAll; // before-quit, main window closed
 
 ### Nothing native reaches the desktop
 
-- **File chooser.** Intercepted through the session's own DevTools client
-  (`Page.setInterceptFileChooserDialog`). A page's `input.click()` is recorded as
-  `file chooser` and nothing opens.
+The guards below go through the session's own DevTools client. A frame that
+runs in another process (a cross-site iframe, a sandboxed iframe or a frame
+inside either) is a DevTools target of its own, which the page's guards do not
+reach. Each one is therefore attached automatically (`Target.setAutoAttach`),
+held, given the same guards and only then let go. A frame that cannot get them
+stays held, so none of its scripts run.
+
+- **File chooser.** Intercepted (`Page.setInterceptFileChooserDialog`) in the
+  page and in every frame target. A page's `input.click()` is recorded as `file
+  chooser` and nothing opens.
 - **Print and pickers.** `print()` and the File System Access pickers are
-  replaced in every document before page scripts run (including `about:blank`
-  iframes). The Blink features `FileSystemAccessLocal`, `EyeDropperAPI` and
-  `WebShare` are switched off.
+  replaced before page scripts run in every document of the page and of every
+  frame target. That includes `about:blank`, `srcdoc` and `data:` frames.
+  The Blink features `FileSystemAccessLocal`, `EyeDropperAPI` and `WebShare` are
+  switched off.
+- **Frames Chromium cannot hold.** A sandboxed `srcdoc` frame, which Chromium
+  puts in its own process, starts before its target can be attached (measured:
+  `waitingForDebugger` false, its first script still saw the native `print`).
+  Its guard runs as soon as it attaches (`runImmediately`).
+- **Document sandbox.** Every web document (http and https, page and frames)
+  gets a CSP `sandbox` on top of its own policy, with every allowance except
+  `allow-modals` (`DOCUMENT_SANDBOX` in `electron/browser-policy.js`). Chromium
+  then refuses `print()`, `alert()`, `confirm()` and `prompt()` in that document
+  and in every frame below it, whatever process it runs in and however early.
+  That closes the gap above for frames inside web pages.
+  - The reply notes `the page called confirm(); dialogs do not open here`
+    instead of a console error.
+  - Measured side effects: `document.domain` cannot be set, and cross-origin
+    isolation (`crossOriginIsolated`, `SharedArrayBuffer`) still works.
+- **Colour inputs.** The picker is cancelled however the page activates it: a
+  click, its label, Space or Enter, `click()`, `dispatchEvent` or `showPicker()`.
+  The agent sets colours with `type`.
+- **Passkeys and security keys.** WebAuthn requests go to an empty virtual
+  authenticator (`WebAuthn.enable` in the page and every frame target), so the
+  Windows Security dialog never opens. They fail when they time out.
 - **Permissions.** Every permission check and request is denied; requests are
   recorded. That includes `openExternal`, so `mailto:` and `ms-settings:` links
   never reach the OS. Device choosers (HID, serial, USB, Bluetooth) get no
@@ -155,7 +206,7 @@ The same code decides in main (`browserRequestAllowed`) and on the server
 | `file://` inside the workspace, after junctions and symlinks | Allowed: the page, frames, subresources (up to 64 MiB; a folder only as the page) |
 | `file://` outside the workspace, UNC, device names, NTFS streams | Blocked (`outside workspace`, `UNC path`, `invalid path`) |
 | http(s) and ws(s) to public hosts | Allowed |
-| The app origin, and loopback or LAN model servers | Blocked on every loopback name and scheme for their port (`app or model server`) |
+| The app origin, and every model connection except a cloud API (https on a public host name with an API key), named by address or by host name (`dgx-spark`, `gpu.local`) | Blocked for its host and port in every scheme, and on every loopback name for a loopback port (`app or model server`) |
 | Loopback (127/8, 0/8, ::1, localhost, *.localhost) or private (10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, fc00::/7, fe80::/10) from an external page or redirect hop | Blocked (`private-network`); a LAN page may still load from its own host |
 | URLs with a user name or password | Blocked |
 | Page-level `data:`, `javascript:`, `chrome:`, `devtools:`, `view-source:`, `about:` other than blank | Blocked; `data:` and `blob:` below the page are allowed |
@@ -166,6 +217,16 @@ The same code decides in main (`browserRequestAllowed`) and on the server
 - **Who asked.** A request is judged from its initiator. For a redirect, that is
   the previous hop, so an external site that redirects to `127.0.0.1` is refused
   even when the server itself opened it.
+- **Frames speak for the frames above them.** A frame counts as external when it
+  or any frame above it is external. An opaque initiator (a sandboxed or `data:`
+  frame, `null`) says nothing, so its frame chain decides. A request nothing
+  traces, such as a worker an opaque frame started or a navigation whose
+  starting frame is gone, counts as external while the page holds any external
+  frame. So an external iframe on a workspace page cannot reach loopback through
+  its sandboxed or `data:` children either.
+- **Model servers by name.** Host names are not resolved: a LAN model server
+  reached under its IP address, or under another name than the configured one,
+  is not matched. External pages still cannot reach its private address.
 - **The server's own `open` and `back`** are exempt from the private-network
   rule. They are not exempt from the blocked origins or file containment, which
   main checks again before loading anything.
@@ -180,20 +241,35 @@ the element the main process inspected (`phase: "inspect"`) and the page URL.
 `decide` applies the matrix. `tests/browser-policy.test.mjs` pins both.
 
 - **read:** open, snapshot, scroll, wait, screenshot, back, close; following a
-  link; Enter in a GET form.
-- **input:** typing into an ordinary field; choosing an option.
-- **interact:** clicking a control; Enter outside a form (a chat box); Space on a
-  control.
+  link to another document; Enter in a GET form.
+- **input:** typing into an ordinary field, with `type` or key by key with
+  `press`; choosing an option.
+- **interact:** any of these:
+  - clicking a control, including a link to a spot on the same page and a link
+    the page calls a button (`role=button`): the page's scripts handle those;
+  - Enter outside a form (a chat box); Space on a control;
+  - a character typed outside a field, which reaches the page's keyboard
+    shortcuts.
 - **submit:** any of these:
   - a POST form;
-  - a control named with a consequential verb, English or Czech: buy, order, pay,
-    send, post, delete, confirm, subscribe, book, sign up, accept, save changes,
-    koupit, objednat, zaplatit, odeslat, smazat, potvrdit, přihlásit,
-    registrovat, rezervovat, sdílet, uložit and the rest in the code;
+  - a control or a link named with a consequential verb, English or Czech: buy,
+    order, pay, send, post, delete, confirm, subscribe, unsubscribe, book, sign
+    up, accept, save changes, koupit, objednat, zaplatit, odeslat, smazat,
+    potvrdit, přihlásit, registrovat, rezervovat, sdílet, uložit and the rest in
+    the code. Links count too, because a GET link can delete, unsubscribe or
+    place an order, and a script can turn it into a POST (Rails
+    `data-method`). The price is a pause for a link such as "Order details";
   - any click on a checkout, cart, payment, billing or account-deletion page.
 - **credential:** typing into a password, card, CVV, IBAN, PIN, one-time-code,
-  `cc-*` or rodné číslo field; submitting a form with a password field.
-- **blocked:** file inputs, downloads, clipboard shortcuts.
+  `cc-*` or rodné číslo field. That includes `press` key by key: a character,
+  Space, Backspace or Delete into such a field is refused like `type`. Submitting
+  a form with a password field is credential too.
+- **blocked:** file and colour inputs, downloads, clipboard shortcuts.
+
+`decide` fails closed. Only `workspace` and `loopback` run everything. Any
+other scope is refused: `scopeOf` returns `blocked` for a file outside the
+workspace or one that is gone, and a missing or unknown scope counts the same.
+An unknown class is refused, and an unknown mode counts as Ask.
 
 | Scope | Auto mode | Ask mode |
 |---|---|---|
@@ -219,7 +295,20 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   127.0.0.1 or a LAN address (DNS rebinding) passes the address rule.
 - **The classifier cannot see JavaScript handlers.** A button named "Next" on
   an external site may still complete something. The real anchor is the empty,
-  account-less session.
+  account-less session that presents no identity (no cookies, no client
+  certificate, no integrated sign-in).
+- **Intranet pages are external.** An intranet name such as `wiki` is
+  `external`, so clicking there runs in Auto mode. The page gets no sign-in from
+  this browser, but a page that needs none is read and clicked like any website.
+- **Workspace files' own sandboxed frames.** The document sandbox needs an HTTP
+  header, so it does not reach `file://` pages. A sandboxed `srcdoc` frame with
+  `allow-modals` that a workspace file creates itself starts in its own process
+  before its guard. A `print()` in its very first script would then not be
+  stopped. Frames from the web inside such a page are sandboxed.
+- **Colour pickers inside closed shadow roots.** The page-level guard sees a
+  label or input in a closed shadow root only through `click()`,
+  `dispatchEvent` and `showPicker()`, not through a trusted click on its label.
+  The agent's own clicks on colour inputs are refused in main regardless.
 - **Page clipboard writes.** A page can still write the clipboard from a click
   handler with `execCommand("copy")`; the agent's own copy and paste shortcuts
   are refused.
@@ -233,10 +322,13 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
 
 - **Unit tests.**
   - `tests/browser-electron-policy.test.mjs`: containment (junction, UNC, streams,
-    devices), host kinds, blocked origins, both request rules, the `verify_task`
-    detail, key events, canvas statistics, fingerprints.
-  - `tests/browser-policy.test.mjs`: target normalization, classes including the
-    Czech verbs, the full mode × scope × class matrix.
+    devices), host kinds, blocked origins (LAN names in every scheme), both
+    request rules, the document sandbox header, the `verify_task` detail, key
+    events, canvas statistics, fingerprints.
+  - `tests/browser-policy.test.mjs`: target normalization, blocked model
+    connections, classes including the Czech verbs, consequential links, keys
+    typed into secret fields, colour inputs, the full mode × scope × class
+    matrix and its fail-closed edges.
 - **`scripts/ui-browser.mjs`** runs against the actual `electron/main.js` and the
   built standalone server. It uses an isolated profile and workspace, loopback
   fixtures only, and fixture CDN and external host names mapped to loopback with
@@ -248,19 +340,50 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   - a stale ref, back, a WebGL page importing `three` from the mapped CDN (drawn
     and animating), a screenshot, console source and line;
   - outside files and a junction, the app origin, private-network requests and
-    redirects (the loopback receiver stays at 0);
+    redirects, and an external frame's sandboxed, `data:` and worker requests
+    on a workspace page (the loopback receiver stays at 0);
+  - guards in frames of other processes: a cross-site iframe, a frame inside it,
+    a sandboxed `srcdoc` frame and a `data:` frame all have the replaced
+    `print`, read-only (from its source text and descriptor, never called).
+    Recorded from the session's own DevTools traffic, each frame target
+    acknowledged the file-chooser interception, the guard script, WebAuthn and
+    auto-attach before it was let go. The sandboxed frame's `confirm()` is
+    refused by the document sandbox;
+  - colour inputs: the agent's click, Space, Enter and type with a key are
+    refused, the page's own activation is cancelled (without a user gesture,
+    so nothing could open), and type sets the value;
+  - a passkey request on a localhost page served by a virtual authenticator,
+    added through the session's own DevTools client, which answers only when
+    the guard enabled the virtual environment;
+  - an intranet name mapped to a fixture that asks for NTLM: status 401, the
+    login cancelled, no `Authorization` header; and the client-certificate
+    handler answering a synthetic request with no certificate;
   - scroll, wait, the fidelity flag, Stop during wait, a hung page, the session
-    limit, and the folder picker's parent;
-  - closing the main window and quitting with live sessions (both exit 0).
+    limit, two opens on one key at once, and the folder picker's parent;
+  - closing the main window with a live session while a hidden helper window
+    keeps the app alive (sessions gone, a later `open` refused, exit 0 once the
+    helper goes), and quitting with a live session (exit 0).
+- **Integrated sign-in, measured** with a standalone Electron probe and an
+  NTLM fixture that refuses any `Authorization` header, recording only its
+  scheme. Without an allowlist, the dotless intranet name received `NTLM` with no
+  `login` event. With the app's allowlist, it received nothing and `login`
+  fired.
 - **Window selection in UI scripts.** Select the app window by
   `!webContents.isOffscreen()`, never `getAllWindows()[0]`. With a live session,
   the first window was the offscreen one.
-- **Local measurements** on this shared, loaded machine on 2026-09-30. These
-  are not claims about other hardware:
+- **Local measurements** on this shared, loaded machine on 2026-09-30 and
+  2026-10-01. These are not claims about other hardware:
 
   | Action | Time |
   |---|---|
-  | open of a file fixture, including window creation | 256–310 ms |
+  | open of a file fixture, including window creation | 256–387 ms |
   | snapshot | 1–3 ms |
   | screenshot | 16–35 ms |
-  | open of the WebGL page, including the 300 ms canvas check | 531–548 ms |
+  | open of the WebGL page, including the 300 ms canvas check | 531–552 ms |
+  | open of an external page with three frames in other processes, each held until guarded | 344–1,389 ms |
+
+  The last row has two modes, about 0.35–0.4 s and about 1.1–1.4 s. The slow
+  one came up just as often with frame attachment switched off (a bare DevTools
+  probe: 1,115–1,125 ms against 137–145 ms either way), so it is process
+  start-up on this machine, not the guard. Sending a frame's guard commands
+  together or one by one made no measurable difference.

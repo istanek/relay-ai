@@ -2,7 +2,7 @@ import { BrowserWindow, session as electronSession } from "electron";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { browserRequestAllowed, displayUrl, urlScope } from "./browser-policy.js";
+import { browserRequestAllowed, displayUrl, isExternalUrl, urlScope, withDocumentSandbox } from "./browser-policy.js";
 import { NO_NATIVE_DIALOGS, browserUserAgent, canvasStats, clipboardShortcut, fingerprint, keyEvents, pageScript, parseKey } from "./browser-page.js";
 
 /**
@@ -26,6 +26,8 @@ const VIEWPORT = Object.freeze({ width: 1280, height: 800 });
 const CLIPBOARD = "clipboard shortcuts are not available: they would read or overwrite this computer's clipboard";
 
 const sessions = new Map(), closedReasons = new Map();
+// False once the app quits or its main window closes: a new offscreen window would keep the app alive.
+let accepting = true;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const seconds = ms => Math.round(ms / 100) / 10;
 const appOrigin = () => globalThis.__sparkChatHttpSession?.origin;
@@ -84,10 +86,16 @@ function clickRefusal(facts, target) {
   if (facts.download) return `${what} downloads a file; downloads are out of scope`;
   if (facts.disabled) return `${what} is disabled`;
   if (facts.tag === "select") return `${what} is a select; use type with the option's label or value`;
-  if (facts.tag === "input" && facts.type === "color") return `${what} is a colour picker, which cannot open here; use type with a value such as #3366ff`;
+  if (colourInput(facts)) return colourRefusal(facts);
   if (target.covered) return `${what} is covered by ${target.covered}; scroll it into view or close what covers it`;
   return undefined;
 }
+
+const colourInput = facts => facts.tag === "input" && facts.type === "color";
+const colourRefusal = facts => `${describe(facts)} is a colour picker, which cannot open here; use type with a value such as #3366ff`;
+// What the document sandbox (DOCUMENT_SANDBOX) makes Chromium log: a refused dialog, and its remark on the policy itself.
+const REFUSED_MODAL = /^Ignored call to '(alert|confirm|prompt|print)\(\)'\. The document is sandboxed, and the 'allow-modals' keyword is not set\.$/;
+const SANDBOX_REMARK = /^An iframe which has both allow-scripts and allow-same-origin for its sandbox attribute can escape its sandboxing\.$/;
 
 class BrowserSession {
   constructor(key) {
@@ -105,6 +113,8 @@ class BrowserSession {
     this.status = undefined; this.loadError = undefined;
     this.fileScripts = 0; this.fileFetches = 0; this.moduleScripts = 0;
     this.crashed = null; this.guardLost = null; this.closed = false; this.closing = null;
+    // DevTools sessions of frames that went away: a guard command that fails for one of them is no alarm.
+    this.goneFrames = new Set();
     this.busy = false; this.lastUsed = Date.now(); this.frameTimer = null; this.idleTimer = null;
     this.ses = electronSession.fromPartition(`spark-browser-${randomUUID()}`, { cache: false });
     this.policy();
@@ -135,6 +145,15 @@ class BrowserSession {
     ses.on("select-usb-device", (event, _details, callback) => { event.preventDefault(); callback(); });
     ses.on("will-download", (event, item) => { event.preventDefault(); this.record("blocked", item.getURL(), "download"); });
     ses.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !this.allow(details) }));
+    // Every web document gets the sandbox without allow-modals: Chromium refuses print() and other dialogs in it and in
+    // every frame below it, including a frame that starts in its own process before its guard can attach.
+    ses.webRequest.onHeadersReceived((details, callback) => {
+      if ((details.resourceType !== "mainFrame" && details.resourceType !== "subFrame") || !/^https?:/i.test(details.url)) return callback({});
+      let responseHeaders;
+      try { responseHeaders = withDocumentSandbox(details.responseHeaders); }
+      catch { this.record("blocked", details.url, "invalid response headers"); return callback({ cancel: true }); }
+      callback({ responseHeaders });
+    });
     ses.webRequest.onErrorOccurred(details => {
       this.hops.delete(details.id);
       // Our own refusals are already recorded; ERR_ABORTED is a navigation or teardown, not the page's failure.
@@ -147,21 +166,47 @@ class BrowserSession {
     });
   }
 
-  frameOrigin(frame) {
+  /**
+   * The origin a frame speaks for: an external one if the frame or any frame above it is external, else the
+   * nearest real origin up the chain. about:blank and srcdoc frames carry their creator's origin; an opaque one
+   * (a sandboxed or data: frame, "null") says nothing and counts as the frames above it. Undefined when no frame
+   * in the chain has an origin or the chain went away.
+   */
+  frameRequester(frame) {
+    let nearest;
     try {
-      if (!frame || frame.isDestroyed()) return undefined;
-      // about:blank and srcdoc frames carry their creator's origin; an opaque one ("null") falls back to the page.
-      return frame.origin && frame.origin !== "null" ? frame.origin : undefined;
+      for (let current = frame; current; current = current.parent) {
+        if (current.isDestroyed()) return undefined;
+        const origin = current.origin;
+        if (!origin || origin === "null") continue;
+        if (isExternalUrl(origin)) return origin;
+        nearest ??= origin;
+      }
     } catch { return undefined; }
+    return nearest;
+  }
+
+  /** A requester nothing traces (an opaque document's worker, a frame already gone): external while the page holds any external frame. */
+  untraced() {
+    try { for (const frame of this.contents.mainFrame.framesInSubtree) if (frame.origin && isExternalUrl(frame.origin)) return frame.origin; }
+    catch { /* The page is going away. */ }
+    return this.pageUrl;
+  }
+
+  /** Who asked, for the private-network rule: a real initiator origin speaks for itself; an opaque or missing one, the frame chain that made the request. */
+  requesterOf(initiatorOrigin, frame) {
+    if (initiatorOrigin && initiatorOrigin !== "null") return initiatorOrigin;
+    if (frame) return this.frameRequester(frame) ?? this.untraced();
+    return initiatorOrigin === "null" ? this.untraced() : this.pageUrl;
   }
 
   allow(details) {
     try {
       const main = details.resourceType === "mainFrame", previous = this.hops.get(details.id);
       const expected = main && previous === undefined && this.expected !== null && sameUrl(details.url, this.expected);
-      // Who asked: the previous hop of a redirect, else the initiating document, else the frame or the page.
-      const initiator = details.initiatorOrigin && details.initiatorOrigin !== "null" ? details.initiatorOrigin : undefined;
-      const requester = previous ?? initiator ?? (main ? this.pageUrl : this.frameOrigin(details.frame) ?? this.pageUrl);
+      // Who asked: the previous hop of a redirect, else the initiating document, else the frames that made it. For a
+      // page navigation the frame is the page itself, not whoever started it: will-navigate judges that one.
+      const requester = previous ?? this.requesterOf(details.initiatorOrigin, main ? undefined : details.frame);
       const verdict = browserRequestAllowed({ url: details.url, resourceType: details.resourceType, requester, expected }, { root: this.root ?? "", blockedOrigins: this.blockedOrigins });
       if (!verdict.allowed) {
         this.denied.add(details.id); this.hops.delete(details.id);
@@ -201,6 +246,10 @@ class BrowserSession {
     const source = String(details?.sourceId ?? legacySource ?? ""), text = String(details?.message ?? legacyMessage ?? "");
     // Electron's own warnings about its renderer are not the page's messages.
     if (source.startsWith("node:electron/") || source.startsWith("electron/") || /^%?c?Electron Security Warning/.test(text)) return;
+    // Nor are the document sandbox's traces: a dialog the page asked for is a fact about the page, not its error.
+    const modal = REFUSED_MODAL.exec(text);
+    if (modal) { this.note(modal[1] === "print" ? "the page called print(); printing does not open here" : `the page called ${modal[1]}(); dialogs do not open here`); return; }
+    if (SANDBOX_REMARK.test(text)) return;
     const level = typeof details?.level === "string" ? details.level : ["debug", "info", "warning", "error"][legacyLevel] ?? "info";
     const entry = { seq: ++this.seq, level, text: text.slice(0, 500) };
     if (source) entry.source = displayUrl(source, this.root ?? undefined);
@@ -217,10 +266,13 @@ class BrowserSession {
     wc.setWindowOpenHandler(({ url }) => { this.record("blocked", url, "popup"); return { action: "deny" }; });
     wc.on("will-attach-webview", event => event.preventDefault());
     wc.on("will-prevent-unload", event => event.preventDefault());
-    // Judged from the frame that started it: an external iframe cannot send the page to loopback either.
-    wc.on("will-navigate", (event, url) => this.pageNavigation(event, event.url ?? url, "mainFrame", this.frameOrigin(event.initiator) ?? this.pageUrl));
+    // Judged from the frame that started it and the frames above it: an external iframe, or an opaque frame inside
+    // one, cannot send the page to loopback either. A starter that is already gone counts as untraced.
+    wc.on("will-navigate", (event, url) => this.pageNavigation(event, event.url ?? url, "mainFrame", (event.initiator ? this.frameRequester(event.initiator) : undefined) ?? this.untraced()));
     wc.on("will-frame-navigate", event => {
-      if (!event.isMainFrame) this.pageNavigation(event, event.url, "subFrame", this.frameOrigin(event.initiator) ?? this.frameOrigin(event.frame?.parent) ?? this.pageUrl);
+      if (event.isMainFrame) return;
+      const requester = (event.initiator ? this.frameRequester(event.initiator) : undefined) ?? (event.frame?.parent ? this.frameRequester(event.frame.parent) : undefined) ?? this.untraced();
+      this.pageNavigation(event, event.url, "subFrame", requester);
     });
     wc.on("will-redirect", (event, url) => {
       if (event.isMainFrame === false) return;
@@ -244,7 +296,7 @@ class BrowserSession {
     wc.on("select-bluetooth-device", (event, _devices, callback) => { event.preventDefault(); callback(""); });
     wc.on("console-message", (...args) => this.consoleMessage(...args));
     // window.close() from a page on its first entry closes the window; the next action says so.
-    this.window.on("closed", () => { if (!this.closed) void closeSession(this.key, "the page closed its window"); });
+    this.window.on("closed", () => { if (!this.closed) void closeEntry(this, "the page closed its window"); });
   }
 
   blockedReason(url) {
@@ -258,12 +310,50 @@ class BrowserSession {
       await this.contents.loadURL("about:blank");
       const tools = this.contents.debugger;
       tools.attach("1.3");
-      tools.on("message", (_event, method) => { if (method === "Page.fileChooserOpened") this.record("blocked", this.pageUrl, "file chooser"); });
+      tools.on("message", (_event, method, params) => {
+        // From the page or from any frame in another process.
+        if (method === "Page.fileChooserOpened") this.record("blocked", this.pageUrl, "file chooser");
+        else if (method === "Target.attachedToTarget") void this.guardFrame(params);
+        else if (method === "Target.detachedFromTarget") { this.goneFrames.add(params?.sessionId); if (this.goneFrames.size > 500) this.goneFrames.delete(this.goneFrames.values().next().value); }
+      });
       tools.on("detach", (_event, reason) => { if (!this.closed) this.guardLost = reason || "the page guard detached"; });
-      await tools.sendCommand("Page.enable");
-      await tools.sendCommand("Page.setInterceptFileChooserDialog", { enabled: true });
-      await tools.sendCommand("Page.addScriptToEvaluateOnNewDocument", { source: NO_NATIVE_DIALOGS });
+      await this.protect();
     })(), 10_000, "the page guard did not start within 10 s");
+  }
+
+  devtools(method, params = {}, sessionId) {
+    const tools = this.contents.debugger;
+    return sessionId ? tools.sendCommand(method, params, sessionId) : tools.sendCommand(method, params);
+  }
+
+  /**
+   * The guards of one DevTools target: the page, or a frame that runs in another process (a cross-site or
+   * sandboxed iframe), which the page's own script never reaches. File choosers are intercepted, the main-world
+   * guard runs before any page script, passkey and security-key requests go to an empty virtual authenticator
+   * (the Windows Security dialog never opens; they fail when they time out), and the frames below get the same.
+   */
+  async protect(sessionId) {
+    // Sent together: DevTools runs one session's commands in order, and a held frame waits for all of them.
+    await Promise.all([
+      this.devtools("Page.enable", {}, sessionId),
+      this.devtools("Page.setInterceptFileChooserDialog", { enabled: true }, sessionId),
+      // runImmediately: a frame Chromium could not hold (a sandboxed srcdoc frame in its own process) is already running.
+      this.devtools("Page.addScriptToEvaluateOnNewDocument", { source: NO_NATIVE_DIALOGS, ...(sessionId ? { runImmediately: true } : {}) }, sessionId),
+      this.devtools("WebAuthn.enable", { enableUI: false }, sessionId),
+      this.devtools("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "iframe" }] }, sessionId),
+    ]);
+  }
+
+  /** A frame target: held until its guards are in place, then let go. One that cannot get them stays held, so none of its scripts run. */
+  async guardFrame({ sessionId, targetInfo, waitingForDebugger } = {}) {
+    if (!sessionId || this.closed) return;
+    try {
+      if (targetInfo?.type === "iframe") await this.protect(sessionId);
+    } catch {
+      if (!this.closed && !this.goneFrames.has(sessionId)) this.note(waitingForDebugger ? "a frame of this page could not be guarded, so it was kept from loading" : "a frame of this page could not be guarded");
+      return;
+    }
+    if (waitingForDebugger) await this.devtools("Runtime.runIfWaitingForDebugger", {}, sessionId).catch(() => { /* The frame went away meanwhile. */ });
   }
 
   wake() {
@@ -274,7 +364,7 @@ class BrowserSession {
   idle() {
     // An animating page copies frames at its frame rate: 1 fps while nobody acts (setFrameRate throttles rAF, stopPainting does not).
     this.frameTimer = setTimeout(() => { try { if (!this.closed) this.contents.setFrameRate(1); } catch { /* Closed meanwhile. */ } }, IDLE_FRAME_MS);
-    this.idleTimer = setTimeout(() => void closeSession(this.key, "idle for 10 minutes"), IDLE_CLOSE_MS);
+    this.idleTimer = setTimeout(() => void closeEntry(this, "idle for 10 minutes"), IDLE_CLOSE_MS);
   }
 
   async run(request, signal, started) {
@@ -291,7 +381,7 @@ class BrowserSession {
       if (this.closed) return this.reply({ error: `The browser session was closed (${closedReasons.get(this.key) ?? "closed"}); open the page again.` }, started);
       if (this.guardLost) {
         const reason = this.guardLost;
-        await closeSession(this.key, `its file-chooser guard failed: ${reason}`);
+        await closeEntry(this, `its page guard failed: ${reason}`);
         return emptyReply(`The built-in browser could not start safely (${reason}); nothing was opened.`);
       }
       this.busy = true; this.lastUsed = Date.now(); this.wake();
@@ -303,11 +393,11 @@ class BrowserSession {
       } catch (error) {
         if (signal?.aborted) {
           // Stop: the window goes at once, even while the renderer is busy (measured in milliseconds).
-          void closeSession(this.key, "stopped");
+          void closeEntry(this, "stopped");
           throw signal.reason;
         }
         if (clock.signal.aborted) return await this.timedOut(request, budget, started);
-        if (this.crashed) { await closeSession(this.key, `page crashed (${this.crashed})`); return this.reply({ error: `page crashed (${this.crashed}); open it again` }, started); }
+        if (this.crashed) { await closeEntry(this, `page crashed (${this.crashed})`); return this.reply({ error: `page crashed (${this.crashed}); open it again` }, started); }
         if (this.closed) return this.reply({ error: `The browser session was closed (${closedReasons.get(this.key) ?? "closed"}); open the page again.` }, started);
         return this.reply({ error: `${request.action} failed: ${String(error?.message ?? error).slice(0, 300)}` }, started);
       } finally { clearTimeout(timer); }
@@ -324,7 +414,7 @@ class BrowserSession {
     if (!answers) {
       // A hung page is closed; the next open starts a fresh session.
       const reason = this.crashed ? `page crashed (${this.crashed})` : "the page stopped responding";
-      await closeSession(this.key, reason);
+      await closeEntry(this, reason);
       return this.reply({ error: `${request.action} timed out after ${seconds(budget)} s; ${reason}, so its window was closed. Open it again.` }, started);
     }
     try { this.contents.stop(); } catch { /* Closed meanwhile. */ }
@@ -468,6 +558,7 @@ class BrowserSession {
     if (request.key) {
       try { key = parseKey(request.key); } catch (error) { return { ...element, error: error.message }; }
       if (clipboardShortcut(key)) return { ...element, error: CLIPBOARD };
+      if (colourInput(facts) && (key.name === "Enter" || key.name === "Space")) return { ...element, error: `${colourRefusal(facts)}, without a key` };
     }
     const prepared = await this.isolated("prepareType", { ref: request.ref, text: request.text }, 3000);
     if (prepared?.error) return { ...element, error: prepared.error };
@@ -490,6 +581,8 @@ class BrowserSession {
     const element = { element: facts, fingerprint: fingerprint(facts) };
     if (request.phase === "inspect") return element;
     if (request.expect && request.expect !== element.fingerprint) return { ...element, error: "the focused element changed after approval; nothing was pressed" };
+    // Space or Enter on a colour input would open its picker, as a click would.
+    if (colourInput(facts) && (key.name === "Enter" || key.name === "Space")) return { ...element, error: colourRefusal(facts) };
     const before = this.navigations, watch = this.watchNavigation();
     this.input(keyEvents(key));
     return this.afterInput(before, watch, element);
@@ -577,18 +670,29 @@ function remember(key, reason) {
   if (closedReasons.size > 100) closedReasons.delete(closedReasons.keys().next().value);
 }
 
-function closeSession(key, reason) {
-  const entry = sessions.get(key);
-  if (entry) sessions.delete(key);
-  if (reason) remember(key, reason);
-  return entry ? entry.destroy() : Promise.resolve();
+/** Closes this session, and forgets its key only while the key still names it: a timer or event of an old session never closes a newer one. */
+function closeEntry(entry, reason) {
+  if (sessions.get(entry.key) === entry) sessions.delete(entry.key);
+  if (reason && !sessions.has(entry.key)) remember(entry.key, reason);
+  return entry.destroy();
 }
 
-async function createSession(key) {
+function closeSession(key, reason) {
+  const entry = sessions.get(key);
+  if (entry) return closeEntry(entry, reason);
+  if (reason) remember(key, reason);
+  return Promise.resolve();
+}
+
+/**
+ * Synchronous from the lookup in act() to the map entry, so two opens on one new key share one session and no
+ * window is ever left outside the map. An evicted session's window goes at once; its partition clears meanwhile.
+ */
+function createSession(key) {
   while (sessions.size >= MAX_SESSIONS) {
     const all = [...sessions.values()], idle = all.filter(entry => !entry.busy);
     const oldest = (idle.length ? idle : all).reduce((a, b) => (a.lastUsed <= b.lastUsed ? a : b));
-    await closeSession(oldest.key, "closed to make room for another browser session");
+    void closeEntry(oldest, "closed to make room for another browser session");
   }
   const entry = new BrowserSession(key);
   sessions.set(key, entry);
@@ -606,10 +710,11 @@ async function act(request, signal) {
     await closeSession(key, "closed by the agent");
     return emptyReply(undefined, [existed ? "The browser session is closed." : "No browser session was open."]);
   }
+  // No await from here to createSession: the lookup and the new entry happen in one turn.
   let entry = sessions.get(key);
   if (entry && (entry.crashed || entry.guardLost)) {
-    const reason = entry.crashed ? `page crashed (${entry.crashed})` : `its file-chooser guard failed (${entry.guardLost})`;
-    await closeSession(key, reason);
+    const reason = entry.crashed ? `page crashed (${entry.crashed})` : `its page guard failed (${entry.guardLost})`;
+    void closeEntry(entry, reason);
     if (request.action !== "open") return emptyReply(`${reason}; open the page again`);
     entry = undefined;
   }
@@ -618,12 +723,13 @@ async function act(request, signal) {
       const reason = closedReasons.get(key);
       return emptyReply(reason ? `The browser session was closed (${reason}); open the page again.` : "No page is open in this browser session; use open first.");
     }
-    entry = await createSession(key);
+    if (!accepting) return emptyReply("The app is closing; the built-in browser does not open pages any more.");
+    entry = createSession(key);
   }
   return entry.run(request, signal, started);
 }
 
-/** Every session goes; windows are destroyed before the first await (quit, main window closed). */
+/** Every session goes; windows are destroyed before the first await. */
 function closeAll() {
   const entries = [...sessions.values()];
   sessions.clear();
@@ -631,9 +737,15 @@ function closeAll() {
   return Promise.all(entries.map(entry => entry.destroy())).then(() => undefined);
 }
 
+/** Quit, or the main window closed: every session goes and no new one starts, so no offscreen window keeps the app alive. */
+function stop() {
+  accepting = false;
+  return closeAll();
+}
+
 export function installAgentBrowser() {
   const bridge = Object.freeze({ version: 1, act, close: key => closeSession(String(key), "closed"), closeAll });
   globalThis.__sparkChatBrowser = bridge;
-  globalThis.__sparkChatStopBrowser = closeAll;
+  globalThis.__sparkChatStopBrowser = stop;
   return bridge;
 }

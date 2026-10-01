@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { inside, hostKind, matchesBlockedOrigin, isExternalUrl, displayUrl, subresourceAllowed, browserRequestAllowed, urlScope } from "../electron/browser-policy.js";
+import { inside, hostKind, matchesBlockedOrigin, isExternalUrl, displayUrl, subresourceAllowed, browserRequestAllowed, urlScope, DOCUMENT_SANDBOX, withDocumentSandbox } from "../electron/browser-policy.js";
 import { parseKey, clipboardShortcut, keyEvents, canvasStats, browserUserAgent, fingerprint, pageScript, NO_NATIVE_DIALOGS } from "../electron/browser-page.js";
 import { tempWorkspace } from "./helpers.mjs";
 
@@ -59,6 +59,9 @@ test("blocked origins cover every loopback name and scheme on their port", () =>
   for (const url of ["http://127.0.0.1:4321/api/chat", "http://localhost:4321/", "ws://[::1]:4321/", "https://app.localhost:4321/", "http://127.0.0.1:8080/v1/models", "http://[::1]:8080/props"]) assert.equal(matchesBlockedOrigin(url, blocked), true, url);
   for (const url of ["http://127.0.0.1:4322/", "https://example.com:4321/", "http://192.168.1.2:8080/", "file:///C:/x.html", "nonsense"]) assert.equal(matchesBlockedOrigin(url, blocked), false, url);
   assert.equal(matchesBlockedOrigin("https://ollama.example.com/v1", ["https://ollama.example.com"]), true, "a remote origin matches exactly");
+  // A LAN model server named by host: its host and port in every web scheme, with or without a trailing dot.
+  for (const url of ["http://dgx-spark:11434/api/tags", "ws://dgx-spark:11434/", "http://DGX-SPARK.:11434/api/generate"]) assert.equal(matchesBlockedOrigin(url, ["http://dgx-spark:11434"]), true, url);
+  for (const url of ["http://dgx-spark:11435/", "http://dgx-spark/", "http://192.168.1.50:11434/", "file:///C:/dgx-spark"]) assert.equal(matchesBlockedOrigin(url, ["http://dgx-spark:11434"]), false, url);
   assert.equal(isExternalUrl("https://example.com/x"), true);
   assert.equal(isExternalUrl("http://10.0.0.1/"), true, "a LAN address is external");
   assert.equal(isExternalUrl("blob:https://example.com/9b1c"), true);
@@ -208,6 +211,22 @@ test("the agent browser looks like plain Chrome, fingerprints ignore position, a
   const code = pageScript("snapshot", { filter: "buy", next: 12 });
   assert.doesNotThrow(() => new Function(code)); assert.ok(code.endsWith('("snapshot", {"filter":"buy","next":12})'));
   assert.doesNotThrow(() => new Function(NO_NATIVE_DIALOGS));
+});
+
+test("every web document gets a sandbox that allows everything but modal dialogs, added to its own policy", () => {
+  const tokens = DOCUMENT_SANDBOX.split(" ");
+  assert.equal(tokens[0], "sandbox");
+  assert.ok(!tokens.includes("allow-modals"), "print(), alert(), confirm() and prompt() are refused");
+  for (const token of ["allow-scripts", "allow-same-origin", "allow-forms", "allow-popups", "allow-downloads", "allow-top-navigation", "allow-top-navigation-to-custom-protocols"]) assert.ok(tokens.includes(token), token);
+  // Popups, downloads and app links stay allowed by the sandbox so the session's own handlers see and record them.
+  assert.deepEqual(withDocumentSandbox({ "content-type": ["text/html"], "Content-Security-Policy": ["default-src 'self'"] }),
+    { "content-type": ["text/html"], "Content-Security-Policy": ["default-src 'self'", DOCUMENT_SANDBOX] });
+  assert.deepEqual(withDocumentSandbox({ "content-security-policy": "frame-ancestors 'none'" }), { "content-security-policy": ["frame-ancestors 'none'", DOCUMENT_SANDBOX] });
+  assert.deepEqual(withDocumentSandbox({ "x-frame-options": ["DENY"] }), { "x-frame-options": ["DENY"], "Content-Security-Policy": [DOCUMENT_SANDBOX] });
+  assert.deepEqual(withDocumentSandbox(undefined), { "Content-Security-Policy": [DOCUMENT_SANDBOX] });
+  const original = { "Content-Security-Policy": ["default-src *"] };
+  withDocumentSandbox(original);
+  assert.deepEqual(original, { "Content-Security-Policy": ["default-src *"] }, "the received headers are not changed in place");
 });
 
 test("urlScope names the rules a page falls under", () => {
