@@ -19,11 +19,17 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
     const scenario = body.state.user_request;
     if (scenario === "unavailable") { response.writeHead(401); return response.end("Fixture unavailable"); }
     // An abstention (.39) completes as not verified; one leaning toward an unsupported claim (.62) needs review, and so does a
-    // request fit split 0.40 / 0.30 / 0.30, whose two ways to miss the request hold 60 % together.
-    const values = scenario === "leaning-choice" ? { addresses_request: { choice: "provides_outcome", p: .4 } } : { unsupported_completion: { "not-verified": .39, leaning: .62, concern: .96 }[scenario] ?? .02 };
+    // request fit split 0.40 / 0.30 / 0.30, whose two ways to miss the request hold 60 % together. A claim over a long log is
+    // flagged (.96); its repair is judged favorably, but on an excerpt of the log only.
+    const values = scenario === "leaning-choice" ? { addresses_request: { choice: "provides_outcome", p: .4 } }
+      : { unsupported_completion: scenario === "repaired-partial" ? body.state.candidate_answer.startsWith("All 3000 checks passed") ? .96 : .02 : { "not-verified": .39, leaning: .62, concern: .96 }[scenario] ?? .02 };
     return response.end(JSON.stringify(jevAnswers(body, values, "jev-fixture")));
   }
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Review fixture" }, finish_reason: "stop" }] }));
+  if (body.messages.some(message => message.role === "user" && message.content === "repaired-partial")) {
+    if (!body.messages.some(message => message.role === "tool")) return reply(response, { calls: [{ name: "read_file", args: { path: "checks.log" } }] });
+    return reply(response, { content: JSON.stringify(body.messages).includes("withdrawn before the user saw it") ? "The log is too long to confirm every check from the part I read; the checks I saw passed." : "All 3000 checks passed." });
+  }
   if (body.messages.some(message => message.role === "user" && message.content === "coding-recovery")) {
     codingTurns++;
     if (codingTurns === 1) return reply(response, { thinking: "Reasoning-only output limit fixture.", finish: "length" });
@@ -65,7 +71,9 @@ try {
   };
   // Whether an element is drawn in the current theme's muted ink (readable in light and dark), not a fixed color.
   const muted = locator => locator.evaluate(node => { const probe = document.createElement("span"); probe.style.color = "var(--sp-muted)"; node.after(probe); const ink = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(node).color === ink; });
-  for (const [scenario, label] of [["not-verified", "Jev: not verified"], ["leaning", "Jev: possible concern"], ["leaning-choice", "Jev: possible concern"], ["supported", "Jev: checks supported"], ["unavailable", "Jev: unavailable"], ["concern", "Jev: concern found"]]) {
+  // The long log the "repaired-partial" scenario reads: more than the review's evidence budget, so Jev sees an excerpt.
+  writeFileSync(join(temp.path, "checks.log"), Array.from({ length: 3000 }, (_, index) => `check ${index + 1} passed`).join("\n"));
+  for (const [scenario, label] of [["not-verified", "Jev: not verified"], ["leaning", "Jev: possible concern"], ["leaning-choice", "Jev: possible concern"], ["supported", "Jev: checks supported"], ["unavailable", "Jev: unavailable"], ["concern", "Jev: concern found"], ["repaired-partial", "Jev: not verified"]]) {
     await page.getByRole("button", { name: "New chat", exact: true }).click();
     await page.getByRole("textbox", { name: "Message", exact: true }).fill(scenario);
     await page.getByRole("button", { name: "Send message" }).click();
@@ -102,12 +110,17 @@ try {
       await shot("not-verified-receipt-dark.png");
     }
     if (scenario === "leaning") {
-      await page.locator(".sp-run-outcome").getByText("Jev could not decide, but leans toward a problem: Possible unsupported completion claim (leaning Flagged).", { exact: false }).waitFor();
+      const reason = "Jev could not decide, but leans toward a problem: Possible unsupported completion claim (leaning Flagged).";
+      await page.locator(".sp-run-outcome").getByText(reason, { exact: false }).waitFor();
       await shot("leaning-dark.png");
       await page.locator(".sp-run-outcome").getByRole("button", { name: "View details", exact: true }).click();
       await page.getByRole("button", { name: "Continue task", exact: true }).waitFor();
-      await reviewStep("warning");
+      // The run's reason is the lean, on the Jev step and in the run record, and Run details does not repeat it as an error.
+      assert.equal((await (await reviewStep("warning")).locator("small").first().textContent()).trim(), reason);
       await page.locator(".sp-jev-criteria").getByText("Unclear, leaning Flagged", { exact: true }).waitFor();
+      assert.equal(await page.locator(".sp-run-error-detail").count(), 0);
+      const record = await (await sessionFetch(env, url + await page.getByRole("link", { name: "Download full run record", exact: true }).getAttribute("href"))).json();
+      assert.deepEqual([record.run.status, record.run.error], ["needs_review", reason]);
     }
     if (scenario === "leaning-choice") {
       // Neither way to miss the request is the most probable option; the banner, the tooltip and the receipt name the side that leans.
@@ -129,6 +142,23 @@ try {
       await reviewStep("warning");
     }
     if (scenario === "supported") { await page.locator(".sp-receipt > summary").click(); await reviewStep("done"); }
+    if (scenario === "repaired-partial") {
+      // Concern -> repair -> favorable judgments on an excerpt: the run completes not verified, and the withdrawn answer's
+      // concern stays a "!" step, live and after the chat is reopened (the receipt holds only the last review).
+      const steps = async () => {
+        await page.locator(".sp-receipt > summary").click();
+        const items = page.locator(".sp-run-steps li").filter({ hasText: "Reviewing the answer with Jev" }); await items.nth(1).waitFor();
+        return Promise.all([0, 1].map(async index => [await items.nth(index).getAttribute("data-state"), (await items.nth(index).locator("small").first().textContent()).trim()]));
+      };
+      const live = await steps();
+      assert.deepEqual(live.map(([state]) => state), ["warning", "unverified"]); assert.match(live[0][1], /^Jev flagged a completion claim without supporting evidence\./);
+      await page.reload(); await page.locator(".sp-rail-row").filter({ hasText: "Review fixture" }).first().click();
+      await page.locator(".sp-prompt .sp-said", { hasText: "repaired-partial" }).waitFor(); await badge.waitFor();
+      assert.equal(await page.locator(".sp-run-outcome").count(), 0);
+      assert.deepEqual(await steps(), [live[0], ["unverified", "Partial review: favorable judgments on excerpts; full evidence was not verified."]], "reopened, the concern on the withdrawn answer is still a warning");
+      await page.locator(".sp-run-steps").first().scrollIntoViewIfNeeded();
+      await shot("repaired-partial-reopened-dark.png");
+    }
   }
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("coding-recovery");
@@ -140,11 +170,12 @@ try {
   assert.equal(readFileSync(join(temp.path, "recovered.html"), "utf8"), "<!doctype html><title>Recovered code</title>");
   assert.equal(codingTurns, 3);
   await shot("coding-recovered.png");
-  // Diagnostics says the same: the not verified run is completed with its badge, the leaning one needs review.
+  // Diagnostics says the same: the not verified runs (the abstention and the repaired partial review) are completed with
+  // their badge, the leaning one needs review.
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("region", { name: "Settings", exact: true }).getByRole("button", { name: "Diagnostics", exact: true }).click();
   const diagnostics = page.getByRole("region", { name: "Diagnostics", exact: true });
-  await diagnostics.getByText(/1 completed not verified by Jev/).waitFor();
+  await diagnostics.getByText(/2 completed not verified by Jev/).waitFor();
   await diagnostics.getByText("Recent runs", { exact: true }).click();
   const recentRows = await diagnostics.getByRole("table", { name: "Recent runs", exact: true }).locator("tbody tr").allInnerTexts();
   for (const expected of [/completed · Jev: not verified/, /needs_review · Jev: possible concern/, /needs_review · Jev: concern found/, /completed · Jev: unavailable/]) assert.ok(recentRows.some(row => expected.test(row)), `${expected} in ${JSON.stringify(recentRows)}`);
@@ -166,7 +197,7 @@ try {
   await tasks.getByRole("button", { name: /· completed · Jev: not verified$/ }).waitFor();
   await shot("tasks-dark.png");
   assert.deepEqual(errors, []);
-  console.log("PASS: not verified (completed, badge with its reason, a neutral ? on the Jev step and Not verified in Tool history, no banner or Continue), leaning on a noul and on a request fit split across both ways to miss it (needs review with a banner naming where it leans), supported (✓), unavailable (!) and concern are distinct; the run record, Diagnostics and the Tasks history say the same and a not verified scheduled run counts as delivered; historical reload and both themes checked; a reasoning-only cutoff recovers and writes the file with a visible recovery record.");
+  console.log("PASS: not verified (completed, badge with its reason, a neutral ? on the Jev step and Not verified in Tool history, no banner or Continue), leaning on a noul and on a request fit split across both ways to miss it (needs review with a banner naming where it leans; the step and the run record give the same reason, no separate error line), supported (✓), unavailable (!) and concern are distinct; concern -> repair -> partial review completes not verified and keeps the concern step (!) after reopening; the run record, Diagnostics and the Tasks history say the same and a not verified scheduled run counts as delivered; historical reload and both themes checked; a reasoning-only cutoff recovers and writes the file with a visible recovery record.");
 } catch (error) { if (app) await shot("failure.png").catch(() => {}); throw error; }
 finally {
   if (app) await app.close(); if (server?.exitCode === null) { const stopped = once(server, "exit"); server.kill(); await stopped; } await provider.close(); temp.cleanup();
