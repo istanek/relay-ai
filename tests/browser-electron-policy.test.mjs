@@ -236,6 +236,9 @@ test("the agent browser looks like plain Chrome, fingerprints ignore position, a
   for (const changed of [{ name: "Delete account" }, { value: "all" }, { form: { ...button.form, action: "https://evil.example/order" } }, { ref: "e4" }, { disabled: true }]) assert.notEqual(fingerprint({ ...button, ...changed }), fingerprint(button), JSON.stringify(changed));
   const field = { ref: "e5", tag: "input", role: "textbox", name: "Name", type: "text", value: "a" };
   assert.equal(fingerprint({ ...field, value: "typed meanwhile" }), fingerprint(field), "a field's own value is not its identity");
+  // Whether a click is a click into a text field is part of what was approved: an editor the page moves into a button is another target.
+  const editor = { ref: "e6", tag: "div", role: "textbox", name: "Message", editable: true, editingHost: true };
+  for (const changed of [{ editable: false }, { editingHost: false }, { inControl: true }, { submits: true, form: button.form }]) assert.notEqual(fingerprint({ ...editor, ...changed }), fingerprint(editor), JSON.stringify(changed));
   const code = pageScript("snapshot", { filter: "buy", next: 12 });
   assert.doesNotThrow(() => new Function(code)); assert.ok(code.endsWith('("snapshot", {"filter":"buy","next":12})'));
   assert.doesNotThrow(() => new Function(NO_NATIVE_DIALOGS));

@@ -131,6 +131,12 @@ const SECRET_AUTOCOMPLETE = /(?:^|\s)(?:current-password|new-password|one-time-c
 const SECRET_WORDS = /\b(?:password|passwd|passcode|pwd|pin|cvv|cvc|csc|iban|otp|card|cardnumber|creditcard|debitcard|ccnumber|cc (?:number|num|exp\w*|csc|cvc|cvv|name)|heslo|karta|karty|kartu|karte|rodne cislo)\b/;
 const ENTER = new Set(["enter", "return", "numpadenter"]), SPACE = new Set(["space", "spacebar"]), ERASE = new Set(["backspace", "delete", "del"]);
 const COPY_MODIFIERS = new Set(["control", "ctrl", "meta", "cmd", "command", "super"]);
+// Input types that take typed text, as main's pageAgent reads them; an input without a type is text.
+const TEXT_TYPES = new Set(["text", "search", "email", "url", "tel", "password", "number"]);
+// Controls a click, Enter or Space activates even when the page makes them editable (contenteditable on them or around
+// them, designMode): measured in Electron 44. pageAgent's CONTROL selector names the same controls.
+const CONTROL_TAGS = new Set(["a", "area", "button", "summary", "label", "select", "option"]);
+const CONTROL_ROLES = new Set(["button", "link", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "option", "checkbox", "radio", "switch", "treeitem", "slider"]);
 
 /** "Control+Shift+A" → modifiers and key name, lower case; a lone " " is Space. */
 function keyParts(key?: string): { modifiers: string[]; name: string } {
@@ -149,6 +155,20 @@ function secretField(element: ElementFacts): boolean {
   if (element.type === "password") return true;
   if (element.autocomplete && SECRET_AUTOCOMPLETE.test(element.autocomplete.toLowerCase())) return true;
   return [element.fieldName, element.label, element.name, element.placeholder].some(text => text && SECRET_WORDS.test(words(text)));
+}
+
+/**
+ * A text field, where a click only places the caret and a character key types: a text input, a textarea, or an
+ * editing host (contenteditable on the element itself) that is no control and sits in none. Not a control the page
+ * made editable: a contenteditable button, input or role=button, a control in an editable region or a designMode
+ * page, or an editable span inside a submit button still activates on a click, Enter or Space (measured), so it goes
+ * through the submit, credential, name and page rules like any control.
+ */
+function textField(element: ElementFacts): boolean {
+  if (!element.editable) return false;
+  if (element.tag === "textarea") return true;
+  if (element.tag === "input") return TEXT_TYPES.has(element.type ?? "text");
+  return Boolean(element.editingHost) && !element.inControl && !element.submits && !element.href && !CONTROL_TAGS.has(element.tag) && !CONTROL_ROLES.has(element.role);
 }
 
 function onSensitivePage(pageUrl?: string): boolean {
@@ -175,7 +195,7 @@ function clickClass(element: ElementFacts, pageUrl?: string): Classification {
   if (element.tag === "input" && element.type === "color") return { class: "blocked", reason: "it opens a colour picker, which the built-in browser does not show; use type with a value such as #3366ff" };
   if (element.download) return { class: "blocked", reason: "it downloads a file; downloads are out of scope" };
   // A click into a text field only focuses it, whatever its name or form: typing is classed by type, Enter by the key.
-  if (element.editable) return { class: "input", reason: "it focuses a text field" };
+  if (textField(element)) return { class: "input", reason: "it focuses a text field" };
   if (element.submits && element.form?.hasPassword) return { class: "credential", reason: "it submits a form with a password field (a login or sign-up)" };
   if (element.submits && element.form?.method === "post") return { class: "submit", reason: "it submits a form (POST)" };
   // Links too: a GET link may delete, unsubscribe or place an order, and its script may post.
@@ -198,11 +218,11 @@ function keyClass(key: string | undefined, element: ElementFacts | undefined, pa
   // time what type writes at once, so it is classed the same way: a secret field is refused, any field is input.
   const writes = !modifiers.some(item => item !== "shift") && (space || ERASE.has(name) || [...name].length === 1);
   if (writes && !onPage && secretField(element!)) return { class: "credential", reason: "it types into a password, card, PIN or other secret field" };
-  if (writes && !onPage && (element!.editable || element!.tag === "select")) return { class: "input", reason: space ? "it types a space" : "it types into a field" };
+  if (writes && !onPage && (textField(element!) || element!.tag === "select")) return { class: "input", reason: space ? "it types a space" : "it types into a field" };
   if (!enter && !space) return writes ? { class: "interact", reason: "a key typed outside a field may trigger the page's keyboard shortcuts" } : { class: "read", reason: "it moves focus, scrolls or edits text" };
   if (onPage) return { class: "interact", reason: "Enter or Space on the page may trigger its handlers" };
-  // Enter in a field submits its form; Enter or Space on a control activates it like a click.
-  if (element!.editable) {
+  // Enter in a field submits its form; Enter or Space on a control activates it like a click, an editable one too.
+  if (textField(element!)) {
     if (element!.tag === "textarea" || !element!.form || !element!.submits) return { class: "interact", reason: "Enter outside a form may trigger the page's handlers, for example send a chat message" };
     if (element!.form.hasPassword) return { class: "credential", reason: "Enter submits a form with a password field (a login or sign-up)" };
     if (element!.form.method === "post") return { class: "submit", reason: "Enter submits a form (POST)" };
@@ -214,11 +234,13 @@ function keyClass(key: string | undefined, element: ElementFacts | undefined, pa
 
 /**
  * read: open, snapshot, scroll, wait, screenshot, back, close; following a link
- * to another document; Enter in a GET form. input: clicking into a text field,
- * typing into an ordinary field (with type, or key by key with press), choosing
- * an option. interact: clicking a control (including a link to a spot on the
- * same page or one the page calls a button); Enter or Space outside a POST form;
- * a key typed outside a field. submit: a POST form, a consequential name on a
+ * to another document; Enter in a GET form. input: clicking into a text field
+ * (textField: a control the page made editable is still a control), typing into
+ * an ordinary field (with type, or key by key with press), choosing an option.
+ * interact: clicking a control (including a link to a spot on the same page or
+ * one the page calls a button); Enter or Space outside a POST form; a key typed
+ * outside a field. submit: a POST form (clicked anywhere inside its submit
+ * button), a consequential name on a
  * control or a link (English and Czech verbs), any click on a checkout, cart,
  * payment, billing or account-deletion page. credential: typing a password, card
  * number, one-time code or similar, by type or key by key, or submitting a form
@@ -244,14 +266,15 @@ export function classifyAction({ action, element, key, pageUrl }: { action: Brow
 
 /**
  * The form an action sends, if it sends one: a click, Enter or Space on a submit
- * control, or Enter in a field that submits its form implicitly (as keyClass and
- * clickClass read it). A click into a field or a key typed into it sends nothing.
+ * control (pressed, or after typing into one the page made editable), or Enter
+ * in a field that submits its form implicitly (as keyClass and clickClass read
+ * it). A click into a text field or a key typed into it sends nothing.
  */
 export function submittedForm({ action, element, key }: { action: BrowserAction; element?: ElementFacts; key?: string }): ElementFacts["form"] | undefined {
   if (!element?.form || !element.submits) return undefined;
   const { name } = keyParts(key), enter = key !== undefined && ENTER.has(name), space = key !== undefined && SPACE.has(name);
-  if (element.editable) return (action === "type" || action === "press") && element.tag !== "textarea" && enter ? element.form : undefined;
-  return action === "click" || (action === "press" && (enter || space)) ? element.form : undefined;
+  if (textField(element)) return (action === "type" || action === "press") && element.tag !== "textarea" && enter ? element.form : undefined;
+  return action === "click" || ((action === "press" || action === "type") && (enter || space)) ? element.form : undefined;
 }
 
 /**

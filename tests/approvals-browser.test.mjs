@@ -42,15 +42,30 @@ function contact(own, from) {
     effects: { e1: session => { session.page.text = "Contact\nMessage sent"; }, e2: session => { session.page.text = "Contact\nSearched"; }, e4: session => { session.page.text = "Contact\nDraft saved"; },
       "e5+Enter": session => { session.page.text = "Contact\nSent with Enter"; } } };
 }
+/**
+ * Controls a page made editable, with the facts main reports for them: a contenteditable order button and login button,
+ * a contenteditable role=button, an editable span inside a submit button, and a real editor. Measured in Electron 44:
+ * each control still activates on a click (the buttons on Enter and Space too).
+ */
+const EDITABLE_SHOP = "http://shop.spark-test.example/shop/editable.html";
+function editable(action) {
+  const ce = { editable: true, editingHost: true }, post = (hasPassword = false) => ({ method: "post", action, hasPassword });
+  return { title: "Editable shop", text: "Editable shop\nNothing happened",
+    elements: [el("e1", "button", "Place order", { type: "submit" }), el("e2", "button", "Log in", { type: "submit" }), el("e3", "button", "Buy now", { tag: "div" }),
+      el("e4", "textbox", "Gift card", { tag: "span" }), el("e5", "textbox", "Message", { tag: "div", value: "" })],
+    facts: { e1: { submits: true, form: post(), ...ce }, e2: { submits: true, form: post(true), ...ce }, e3: ce, e4: { ...ce, inControl: true, submits: true, form: post() }, e5: { ...ce, submits: false, form: post() } },
+    effects: { e1: session => { session.page.text = "Editable shop\nOrder placed"; }, e3: session => { session.page.text = "Editable shop\nBought"; }, e4: session => { session.page.text = "Editable shop\nGift card ordered"; } } };
+}
 const pages = { [SHOP]: controls("http://shop.spark-test.example"), "http://shop.spark-test.example/shop/details.html": { title: "Details", text: "Details", elements: [] },
   "form.html": controls("http://127.0.0.1:5173"), "http://127.0.0.1:5173/shop/item.html": controls("http://127.0.0.1:5173"), "http://127.0.0.1:5173/shop/details.html": { title: "Local details", text: "Details", elements: [] },
-  "contact.html": contact("http://127.0.0.1:5173", "workspace"), "http://127.0.0.1:5173/contact.html": contact("http://127.0.0.1:5173", "loopback") };
+  "contact.html": contact("http://127.0.0.1:5173", "workspace"), "http://127.0.0.1:5173/contact.html": contact("http://127.0.0.1:5173", "loopback"),
+  [EDITABLE_SHOP]: editable("http://shop.spark-test.example/order"), "editable.html": editable("https://forms.spark-test.example/submit") };
 
 function setup(mode) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup()); useProvider("http://127.0.0.1:1/v1");
   Object.assign(process.env, { SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path, SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), IMAGE_GENERATOR_ENDPOINT: "" });
   saveHarnessSettings({ ...harnessSettings(), approvalMode: mode, maxRunSeconds: 60 });
-  writeFileSync(join(temp.path, "form.html"), "<p>form</p>"); writeFileSync(join(temp.path, "contact.html"), "<p>contact</p>");
+  for (const name of ["form.html", "contact.html", "editable.html"]) writeFileSync(join(temp.path, name), `<p>${name}</p>`);
   const browser = installFakeBrowser({ pages }); cleanups.push(() => browser.uninstall());
   const conv = createConversation(`Browser ${mode}`), entry = beginRun(conv.id, temp.path, "test", "test-model");
   cleanups.push(() => { try { stopRun(entry.run.id); } catch { /* Already ended. */ } finishRun(entry.run.id, "stopped"); entry.dispose(); });
@@ -236,6 +251,37 @@ test("a form the user's own page sends to an external site is decided as on that
   assert.equal(sent.length, 1); assert.match(sent[0].expect, /^[0-9a-f]{32}$/, "held to the fingerprint the user approved");
   assert.deepEqual(clicks(), ["e2", "e4", "e5"]);
 });
+
+for (const mode of ["auto", "ask"]) {
+  test(`${mode === "auto" ? "Auto" : "Ask"} mode: a control the page made editable is decided as a control, and a click into an editor runs`, async () => {
+    const { entry, conv, browse, browser, clicks } = setup(mode);
+    await browse({ action: "open", url: EDITABLE_SHOP });
+    const asks = async (args, kind, reason) => {
+      const action = browse(args), approval = await pending(conv.id);
+      assert.equal(approval.browser.kind, kind, JSON.stringify(args)); assert.equal(approval.browser.reason, reason);
+      decideApproval(approval.id, entry.run.id, false);
+      assert.equal((await action).result.declined, true);
+    };
+    // A POST submit asks, by Space on it while focused, by a click, and by a click on the span inside it; once declined, not again.
+    browser.sessions.get(entry.run.id).page.focused = "e1";
+    await asks({ action: "press", key: "Space" }, "submit", "It submits a form (POST).");
+    assert.match((await browse({ action: "click", ref: "e1" })).result.error, /^The user already declined clicking 'Place order' on shop\.spark-test\.example in this run/);
+    await asks({ action: "click", ref: "e4" }, "submit", "It submits a form (POST).");
+    await asks({ action: "click", ref: "e3" }, "submit", "'Buy now' suggests a purchase, message, deletion or another lasting effect.");
+    // A login is refused without asking.
+    assert.equal((await browse({ action: "click", ref: "e2" })).result.error, "Refused clicking 'Log in': login and payment on external sites are out of scope; this browser has no accounts (it submits a form with a password field (a login or sign-up)). Nothing was clicked.");
+    // Clicking into the editor and typing there are input: they run without asking, in Ask mode too.
+    assert.match((await browse({ action: "click", ref: "e5" })).result.summary, /^Clicked e5 \(textbox: Message\)/);
+    assert.match((await browse({ action: "type", ref: "e5", text: "Hello" })).result.summary, /^Typed 5 characters into e5/);
+    await settle(); assert.equal(pendingApprovals(conv.id).length, 0);
+    assert.deepEqual(clicks(), ["e5"], "only the editor was clicked");
+    assert.equal(browser.sessions.get(entry.run.id).page.text, "Editable shop\nNothing happened");
+    // The user's own page whose editable button posts to an external service asks too.
+    await browse({ action: "open", url: "editable.html" });
+    await asks({ action: "click", ref: "e1" }, "submit", "It submits a form (POST) from your own page to forms.spark-test.example, an external site.");
+    assert.deepEqual(clicks(), ["e5"]);
+  });
+}
 
 test("without a run nobody can be asked, so an external submit is refused; a run is needed for any approval", async () => {
   const { root, browser } = setup("auto");

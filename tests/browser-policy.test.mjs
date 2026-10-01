@@ -227,6 +227,60 @@ test("a click into a text field only focuses it, whatever its name, form or page
   assert.equal(kind({ action: "click", element: button("Continue", { submits: true, form: form("post") }) }), "submit");
 });
 
+test("a control the page makes editable is still a control: only a text field takes a click as input", () => {
+  // Facts as main reports them. Measured in Electron 44: each of these controls activates on a trusted click, the
+  // buttons on Enter and Space too, and a click on an editable span inside a submit button sends its form.
+  const ce = { editable: true, editingHost: true };
+  const order = button("Place order", { type: "submit", submits: true, form: form("post"), ...ce });
+  const login = button("Log in", { type: "submit", submits: true, form: form("post", true), ...ce });
+  const submitInput = { ref: "e4", tag: "input", role: "button", name: "Place order", type: "submit", submits: true, form: form("post"), ...ce };
+  const buy = { ref: "e5", tag: "div", role: "button", name: "Buy now", ...ce };
+  const inButton = { ref: "e6", tag: "span", role: "textbox", name: "Place order", ...ce, inControl: true, submits: true, form: form("post") };
+  // designMode makes every element editable and none of them an editing host.
+  const designed = { ref: "e7", tag: "button", role: "button", name: "Continue", type: "submit", editable: true, submits: true, form: form("post") };
+  const designedDiv = { ref: "e8", tag: "div", role: "textbox", name: "Place order", editable: true };
+  const editor = { ref: "e9", tag: "div", role: "textbox", name: "Send the invoice to Bob", ...ce, submits: false, form: form("post") };
+  const cases = [
+    [{ action: "click", element: order }, "submit"], [{ action: "press", key: "Enter", element: order }, "submit"], [{ action: "press", key: "Space", element: order }, "submit"],
+    [{ action: "type", key: "Enter", element: order }, "submit"], [{ action: "type", element: order }, "input"],
+    [{ action: "click", element: login }, "credential"], [{ action: "press", key: " ", element: login }, "credential"],
+    [{ action: "click", element: submitInput }, "submit"],
+    [{ action: "click", element: buy }, "submit"], [{ action: "press", key: "Space", element: buy }, "submit"], [{ action: "press", key: "Enter", element: buy }, "submit"],
+    [{ action: "click", element: { ...buy, name: "Show more" } }, "interact"],
+    [{ action: "click", element: inButton }, "submit"], [{ action: "press", key: "Space", element: inButton }, "submit"],
+    [{ action: "click", element: { ...inButton, form: form("post", true) } }, "credential"],
+    [{ action: "click", element: { ref: "e10", tag: "span", role: "textbox", name: "Go there", ...ce, inControl: true } }, "interact"],
+    [{ action: "click", element: designed }, "submit"], [{ action: "click", element: { ...designed, name: "Next", type: "button", submits: false, form: undefined } }, "interact"],
+    [{ action: "click", element: designedDiv }, "submit"], [{ action: "click", element: { ...designedDiv, name: "Show more" } }, "interact"],
+    [{ action: "click", element: { ref: "e11", tag: "a", role: "link", name: "Pricing", href: "https://shop.example.com/pricing", ...ce } }, "read"],
+    [{ action: "click", element: { ref: "e12", tag: "summary", role: "button", name: "More", ...ce } }, "interact"],
+    [{ action: "click", element: { ref: "e13", tag: "div", role: "tab", name: "Reviews", ...ce } }, "interact"],
+    [{ action: "click", element: { ...order, type: "button", submits: false, form: undefined, name: "Next" }, pageUrl: "https://shop.example.com/checkout" }, "submit"],
+    // A real editor: a click or a typed key is input whatever it says, on any page; Enter may send a chat message.
+    [{ action: "click", element: editor }, "input"], [{ action: "click", element: editor, pageUrl: "https://shop.example.com/checkout" }, "input"],
+    [{ action: "press", key: "a", element: editor }, "input"], [{ action: "press", key: "Space", element: editor }, "input"],
+    [{ action: "press", key: "Enter", element: editor }, "interact"], [{ action: "type", element: editor }, "input"],
+    [{ action: "click", element: { ...editor, role: "searchbox", name: "Search" } }, "input"],
+  ];
+  for (const [input, expected] of cases) assert.equal(kind(input), expected, JSON.stringify(input));
+  // On an external site, in both modes: a POST submit asks every time, a login is refused, the editor runs.
+  for (const mode of ["auto", "ask"]) {
+    for (const element of [order, submitInput, buy, inButton, designed, designedDiv]) assert.equal(decide(mode, "external", kind({ action: "click", element })).verdict, "ask", `${mode} ${element.name}`);
+    assert.equal(decide(mode, "external", kind({ action: "click", element: login })).verdict, "refuse", mode);
+    assert.equal(decide(mode, "external", kind({ action: "click", element: editor })).verdict, "allow", mode);
+  }
+  // The form they send: on a click, Enter or Space, and after typing with Enter; not a click into the editor or plain typing.
+  for (const input of [{ action: "click", element: order }, { action: "press", key: "Space", element: order }, { action: "type", key: "Enter", element: order }, { action: "click", element: inButton }]) {
+    assert.equal(submittedForm(input)?.method, "post", JSON.stringify(input));
+  }
+  for (const input of [{ action: "type", element: order }, { action: "click", element: editor }, { action: "press", key: "Enter", element: editor }]) assert.equal(submittedForm(input), undefined, JSON.stringify(input));
+  // The user's own page sending one to an external site is decided as on that site.
+  const page = pathToFileURL(join(root, "index.html")).href, external = { method: "post", action: "https://forms.example.com/submit", hasPassword: false };
+  assert.deepEqual(actionScope({ root, pageUrl: page, action: "click", element: { ...order, form: external } }), { scope: "external", origin: "https://forms.example.com", sentTo: "forms.example.com" });
+  assert.deepEqual(actionScope({ root, pageUrl: page, action: "click", element: { ...inButton, form: external } }), { scope: "external", origin: "https://forms.example.com", sentTo: "forms.example.com" });
+  assert.deepEqual(actionScope({ root, pageUrl: page, action: "click", element: { ...editor, form: external } }), { scope: "workspace", origin: "" });
+});
+
 test("submittedForm and actionScope: a form the user's own page sends to an external site is decided as on that site", () => {
   const page = pathToFileURL(join(root, "index.html")).href, external = "https://forms.example.com/submit?form=contact";
   const send = (action = external, extra = {}) => button("Send", { submits: true, form: { method: "post", action, hasPassword: false }, ...extra });

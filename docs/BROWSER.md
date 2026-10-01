@@ -403,7 +403,15 @@ the element the main process inspected (`phase: "inspect"`) and the page URL.
   link to another document; Enter in a GET form.
 - **input:** clicking into a text field (whatever its name, form or page: a
   click only focuses it); typing into an ordinary field, with `type` or key by
-  key with `press`; choosing an option.
+  key with `press`; choosing an option. A text field is a text input, a
+  textarea, or an editing host (`contenteditable` on the element itself) that
+  is no control and sits in none. A control stays a control when the page
+  makes it editable: a `contenteditable` button, submit input or
+  `role=button`, a control inside an editable region or a `designMode` page,
+  and an editable span inside a submit button all still activate on a click,
+  the buttons on Enter and Space too (measured in Electron 44). Main reports
+  `editingHost` and `inControl` with the element, and a submit button's form
+  for anything inside it, so those are classed like any control below.
 - **interact:** any of these:
   - clicking a control, including a link to a spot on the same page and a link
     the page calls a button (`role=button`): the page's scripts handle those;
@@ -411,7 +419,7 @@ the element the main process inspected (`phase: "inspect"`) and the page URL.
   - a character typed outside a field, which reaches the page's keyboard
     shortcuts.
 - **submit:** any of these:
-  - a POST form;
+  - a POST form, also by a click on anything inside its submit button;
   - a control or a link named with a consequential verb, English or Czech: buy,
     order, pay, send, post, delete, confirm, subscribe, unsubscribe, book, sign
     up, accept, save changes, koupit, objednat, zaplatit, odeslat, smazat,
@@ -457,7 +465,9 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
 - **Host names are not resolved.** A public host name that resolves to
   127.0.0.1 or a LAN address (DNS rebinding) passes the address rule.
 - **The classifier cannot see JavaScript handlers.** A button named "Next" on
-  an external site may still complete something. On the user's own pages, a
+  an external site may still complete something, and so may a click into an
+  editor whose own click handler does more than place the caret: only its tag,
+  role and the controls around it say it is a control. On the user's own pages, a
   script that sends a form's data elsewhere with `fetch` is not seen either;
   only a form's own target raises the decision to the external site's. The
   real anchor is the empty, account-less session that presents no identity (no
@@ -505,10 +515,10 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     fingerprints.
   - `tests/browser-policy.test.mjs`: target normalization, blocked model
     connections, classes including the Czech verbs, consequential links, keys
-    typed into secret fields, colour inputs, clicks into text fields, which
-    actions send a form and the scope a form from the user's own page is
-    decided under, the full mode × scope × class matrix and its fail-closed
-    edges.
+    typed into secret fields, colour inputs, clicks into text fields and into
+    controls a page made editable, which actions send a form and the scope a
+    form from the user's own page is decided under, the full mode × scope ×
+    class matrix and its fail-closed edges.
   - `tests/browser-tool.test.mjs`, against a fake bridge
     (`tests/fakeBrowser.mjs`) that keeps sessions, sequence numbers and
     fingerprints like main:
@@ -539,7 +549,11 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     - a covered or disabled target is refused when inspected, before anyone
       is asked;
     - an external page swapping a control for a submit between the check and
-      the click acts on nothing.
+      the click acts on nothing;
+    - controls a page made editable, in both modes: a contenteditable POST
+      submit asks (clicked, by Space, through a span inside it), so does a
+      contenteditable `role=button` "Buy now", a login is refused, and a click
+      into an editor runs.
 - **`scripts/ui-browser.mjs`** runs against the actual `electron/main.js` and the
   built standalone server. It uses an isolated profile and workspace, loopback
   fixtures only, and fixture CDN and external host names mapped to loopback with
@@ -547,6 +561,9 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   - refs, typing with Enter, options, a masked password, clicks, inspect and
     fingerprints, and inspect refusing a button under a cookie banner and a
     disabled one;
+  - controls a page made editable: main's facts (`editingHost`, `inControl`,
+    the form of the submit button around an editable span) through the
+    server's classes, and a click on that span sending the form;
   - the file chooser, `alert`, `mailto:`, `print` and clipboard shortcuts;
   - new windows: a page's own popup refused and recorded without its query; a
     `target=_blank` link, `window.open` in a click handler and a form sent to a

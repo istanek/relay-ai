@@ -3,11 +3,13 @@ import { createServer } from "node:http";
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { classifyAction } from "../lib/browserPolicy.ts";
 
 /**
  * The built-in browser's main-process sessions (electron/browser-sessions.js),
  * driven at the bridge level through the actual electron/main.js and the built
- * standalone server: refs, typing, clicks, inspect refusals, WebGL with a CDN
+ * standalone server: refs, typing, clicks, inspect refusals, controls a page made
+ * editable (main's facts through the server's classes), WebGL with a CDN
  * module, console errors, the request policy (opaque frames inside an external
  * frame included), new windows (followed after the agent's click, refused
  * otherwise), native-dialog guards in frames of other processes, colour pickers
@@ -197,6 +199,16 @@ setInterval(() => { document.getElementById("e").textContent = "events:" + log.j
 // A cookie banner over an order button, and a disabled button: inspecting either refuses as clicking would.
 write("overlay.html", `<!doctype html><title>Overlay</title><form method="post" action="order"><button id="order">Place order</button></form><button id="off" type="button" disabled>Disabled order</button>
 <div id="banner" style="position:fixed;inset:0;background:rgba(0,0,0,.4)"><button id="accept" type="button" onclick="document.getElementById('banner').remove()">Accept cookies</button></div>`);
+// Controls the page made editable, an editable span inside a submit button, a designMode-like region and a real editor.
+write("editable.html", `<!doctype html><title>Editable</title><style>[contenteditable]{display:inline-block;min-width:120px;min-height:24px;border:1px solid #888}</style>
+<form method="post" action="order"><button type="submit" contenteditable>Place order</button></form>
+<form method="post" action="login"><input type="password" name="pw" aria-label="Password"><button type="submit" contenteditable>Log in</button></form>
+<div role="button" contenteditable>Buy now</div>
+<form method="post" action="gift"><button type="submit"><span contenteditable>Gift card</span></button></form>
+<div contenteditable><form method="post" action="inside"><button type="submit">Send inside</button></form></div>
+<div role="textbox" aria-label="Message" contenteditable></div>
+<p id="status">Nothing sent</p>
+<script>addEventListener("submit", event => { event.preventDefault(); document.getElementById("status").textContent = "Sent: " + event.submitter?.textContent; }, true);</script>`);
 // New windows: a link with target=_blank, window.open in a click handler, a form sent to a new tab, and the page's own popup.
 write("popups.html", `<!doctype html><title>Popups</title>
 <a id="video" href="video.html?v=abc123&amp;list=xyz" target="_blank">Watch video</a>
@@ -438,6 +450,27 @@ try {
   assert.equal((await act({ session: "s1", action: "click", ref: off, phase: "inspect" })).error, `${off} (button: Disabled order) is disabled`);
   ok(await act({ session: "s1", action: "click", ref: refOf(reply, "Accept cookies") }), "accept cookies");
   assert.equal((await act({ session: "s1", action: "click", ref: order, phase: "inspect" })).error, undefined, "nothing covers it now");
+
+  // A control the page made editable is still a control: main's facts, as inspected, give the server's classes. Only the
+  // real editor is a text field; the editable span inside a submit button sends its form when clicked.
+  reply = ok(await act({ session: "s1", action: "open", url: fileUrl("editable.html"), ...base }), "open editable");
+  const editableRef = (name, tag) => { const found = reply.page.elements.find(item => item.name === name && (!tag || item.tag === tag)); assert.ok(found, `${name} ${tag ?? ""}`); return found.ref; };
+  // [name, tag, class, facts]: the button inside the editable region is editable without being an editing host; the region is an editor.
+  const editables = [["Place order", "button", "submit", { editable: true, editingHost: true, submits: true }], ["Log in", "button", "credential", { editable: true, editingHost: true, submits: true }],
+    ["Buy now", "div", "submit", { editable: true, editingHost: true, role: "button" }], ["Gift card", "span", "submit", { editable: true, editingHost: true, inControl: true, submits: true }],
+    ["Send inside", "button", "submit", { editable: true, editingHost: undefined, submits: true }], ["Send inside", "div", "input", { editable: true, editingHost: true, role: "textbox" }],
+    ["Message", "div", "input", { editable: true, editingHost: true, role: "textbox", inControl: undefined }]];
+  proof.checks.editableControls = {};
+  for (const [name, tag, expected, facts] of editables) {
+    const inspected = ok(await act({ session: "s1", action: "click", ref: editableRef(name, tag), phase: "inspect" }), `inspect ${name}`);
+    for (const [fact, value] of Object.entries(facts)) assert.equal(inspected.element[fact], value, `${name} ${tag}: ${fact} in ${JSON.stringify(inspected.element)}`);
+    const classified = classifyAction({ action: "click", element: inspected.element, pageUrl: inspected.url });
+    assert.equal(classified.class, expected, `${name} ${tag}: ${JSON.stringify(inspected.element)}`);
+    proof.checks.editableControls[`${name} (${tag})`] = classified.class;
+  }
+  assert.equal(classifyAction({ action: "press", key: "Space", element: (await act({ session: "s1", action: "click", ref: editableRef("Place order"), phase: "inspect" })).element }).class, "submit");
+  reply = ok(await act({ session: "s1", action: "click", ref: editableRef("Gift card", "span") }), "click the editable span inside a submit button");
+  assert.match(reply.page.text, /^Sent: Gift card$/m, "a click on it sends the button's form");
 
   // New windows: the page's own popup is refused and recorded without its query. One the agent's click opens (a target=_blank link,
   // window.open in its handler, a form sent to a new tab) loads in this page with its full URL, under the same request policy.

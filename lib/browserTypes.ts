@@ -64,13 +64,17 @@ export type ElementFacts = {
   /** Text of the field's label. */
   label?: string;
   placeholder?: string;
-  /** Accepts typed text: a text-like input, a textarea or contenteditable. */
+  /** Accepts typed text: a text-like input, a textarea or contenteditable (on it, around it or designMode). */
   editable?: boolean;
+  /** Editable because contenteditable is set on the element itself, not inherited from a region or designMode. */
+  editingHost?: boolean;
+  /** Editable and inside a link, button, summary, label or another control, which a click on it activates too. */
+  inControl?: boolean;
   checked?: boolean;
   disabled?: boolean;
-  /** Activating it submits its form: a submit button, an image input, or Enter in a field of that form. */
+  /** Activating it submits its form: a submit button, an image input, anything inside a submit button, or Enter in a field of that form. */
   submits?: boolean;
-  /** The element's form: method in lower case, action as an absolute URL, and whether it has a password field. */
+  /** The element's form, or that of the button it sits in: method in lower case, action as an absolute URL (a submit button's own formmethod and formaction count), and whether it has a password field. */
   form?: { method: string; action: string; hasPassword: boolean };
 };
 

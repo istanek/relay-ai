@@ -22,9 +22,17 @@ export function pageAgent(command, args) {
   const TEXT_INPUTS = new Set(["text", "search", "email", "url", "tel", "password", "number"]);
   const VALUE_INPUTS = new Set(["date", "datetime-local", "month", "week", "time", "color", "range"]);
   const STRONG = "a[href],area[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=switch],[role=combobox],[role=textbox],[role=searchbox],[role=slider],[role=spinbutton],[contenteditable]:not([contenteditable=false]),[onclick],canvas,video";
+  // What a click, Enter or Space activates even when the page makes it editable (contenteditable on it or around it,
+  // designMode): measured in Electron 44. lib/browserPolicy.ts keeps the same tags and roles.
+  const CONTROL = "a[href],area[href],button,summary,label,select,option,[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=tab],[role=option],[role=checkbox],[role=radio],[role=switch],[role=treeitem],[role=slider]";
   const clean = (value, max = 80) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
   const tagOf = el => el.localName;
   const editable = el => el.isContentEditable || tagOf(el) === "textarea" || (tagOf(el) === "input" && TEXT_INPUTS.has(el.type));
+  // contenteditable set on the element itself, not inherited from a region around it or from designMode.
+  const editingHost = el => el.isContentEditable && (el.contentEditable === "true" || el.contentEditable === "plaintext-only");
+  // The ancestors a click passes through: the slot an element is assigned to, its parent, a shadow root's host.
+  const flatParent = node => node.assignedSlot ?? node.parentElement ?? node.parentNode?.host ?? null;
+  const enclosing = (el, selector) => { for (let node = flatParent(el); node; node = flatParent(node)) if (node.matches?.(selector)) return node; return null; };
   const disabled = el => Boolean(el.matches?.(":disabled")) || el.getAttribute?.("aria-disabled") === "true";
   const roleOf = el => {
     const explicit = clean(el.getAttribute("role"), 40).split(" ")[0];
@@ -141,15 +149,23 @@ export function pageAgent(command, args) {
     if (label) facts.label = label;
     const placeholder = clean(el.getAttribute("placeholder"));
     if (placeholder) facts.placeholder = placeholder;
-    if (editable(el)) facts.editable = true;
+    if (editable(el)) {
+      facts.editable = true;
+      // The server takes a click into an editing host for a click into a text field, unless it is or sits in a control.
+      if (editingHost(el)) facts.editingHost = true;
+      if (enclosing(el, CONTROL)) facts.inControl = true;
+    }
     if (el.type === "checkbox" || el.type === "radio") facts.checked = el.checked;
     if (disabled(el)) facts.disabled = true;
-    const form = el.form ?? el.closest?.("form") ?? null;
+    // A click anywhere inside a submit button sends its form, on an editable span in it too (measured): the button speaks for it.
+    const submitter = tag === "button" || tag === "input" ? el : enclosing(el, "button") ?? el;
+    const form = submitter.form ?? el.closest?.("form") ?? null;
     if (form) {
-      const own = (tag === "button" || tag === "input") && facts.type && ["submit", "image"].includes(facts.type);
-      facts.form = { method: String(own && el.hasAttribute("formmethod") ? el.formMethod : form.method).toLowerCase(), action: String(own && el.hasAttribute("formaction") ? el.formAction : form.action).slice(0, 500),
+      const own = (tagOf(submitter) === "button" || tagOf(submitter) === "input") && ["submit", "image"].includes(String(submitter.type).toLowerCase());
+      facts.form = { method: String(own && submitter.hasAttribute("formmethod") ? submitter.formMethod : form.method).toLowerCase(),
+        action: String(own && submitter.hasAttribute("formaction") ? submitter.formAction : form.action).slice(0, 500),
         hasPassword: [...form.elements].some(control => tagOf(control) === "input" && control.type === "password") };
-      facts.submits = submitsForm(el, form);
+      facts.submits = submitsForm(submitter, form);
     }
     return facts;
   };
@@ -451,10 +467,10 @@ export function browserUserAgent(defaultAgent, chromeVersion) {
   return `Mozilla/5.0 (${platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
 }
 
-/** What must not change between an approval and the click: identity, target and form, not position or typed value. */
+/** What must not change between an approval and the click: identity, target, form and whether it is a text field, not position or typed value. */
 export function fingerprint(facts) {
   const button = facts.tag === "button" || ["submit", "button", "reset", "image"].includes(facts.type ?? "");
   const stable = [facts.ref, facts.tag, facts.role, facts.name, facts.type ?? "", facts.href ?? "", Boolean(facts.download), facts.form ? [facts.form.method, facts.form.action, facts.form.hasPassword] : null,
-    Boolean(facts.disabled), Boolean(facts.submits), button ? facts.value ?? "" : ""];
+    Boolean(facts.disabled), Boolean(facts.submits), button ? facts.value ?? "" : "", Boolean(facts.editable), Boolean(facts.editingHost), Boolean(facts.inControl)];
   return createHash("sha256").update(JSON.stringify(stable)).digest("hex").slice(0, 32);
 }
