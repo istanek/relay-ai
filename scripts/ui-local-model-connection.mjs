@@ -105,9 +105,10 @@ try {
   assert.match(rows,/Memory estimate\s+(about \d+\.\d GiB at 65,536 tokens, (within|above) the \d+\.\d GiB planning budget|not available for this model or runtime)/,rows);
   assert.match(rows,/Server reports\s+65,536 per slot · 4 slots share it/,rows);
   assert.doesNotMatch(rows,/up to about 0 tokens/);
-  // The note says what the field then does: a change saves the window on the connection at once, and LLAMA_MAX_CTX
-  // becomes its copy for older versions of the app, which start the model from it alone.
-  await localCard.getByText("Changing the window saves it on this connection at once (Save settings keeps this value there too); LLAMA_MAX_CTX then copies it for older versions of the app.",{exact:false}).waitFor();
+  // The note says what the field then does: a change is saved at once, on the connection, and LLAMA_MAX_CTX becomes
+  // its copy for older versions of the app, which start the model from it alone.
+  await localCard.getByText("A change is saved as soon as you make it and applies when the model loads again (Reload in Local models).",{exact:false}).waitFor();
+  await localCard.getByText("Changing the window, or Save settings, keeps it on this connection instead; LLAMA_MAX_CTX then copies it for older versions of the app.",{exact:false}).waitFor();
   await windowField.selectOption("131072");
   await localCard.getByText("Saved · used the next time a model loads",{exact:true}).waitFor();
   const windowConfig = readFileSync(env.SPARK_CHAT_CONFIG_FILE,"utf8");

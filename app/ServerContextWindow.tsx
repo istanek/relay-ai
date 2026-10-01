@@ -117,7 +117,8 @@ export default function ServerContextWindow({ value, agent, facts, idle = false,
     : creating ? <span className="sp-lm-window-state" id={noteId}>Changing it adds the Local · llama.cpp connection, which the first Load adds anyway.</span> : null;
   if (layout === "field") return <div className="sp-lm-window-field">
     <label className="sp-agent-field"><span>Server context window</span>{select}</label>
-    <small>{state ?? (disabledReason || "Saves as soon as you change it.")}</small>
+    {/* At rest, LocalWindowNote right below says that a change saves at once; this line shows a save or why the field waits. */}
+    {(state || disabledReason) && <small>{state ?? disabledReason}</small>}
     {error && <p className="sp-modal-warn" role="alert">{error}</p>}
   </div>;
   const summary = effective ? windowSummary(effective, idle) : null;
