@@ -23,6 +23,8 @@ const MAX_SESSIONS = 3, IDLE_CLOSE_MS = 10 * 60 * 1000, IDLE_FRAME_MS = 2000;
 const OPEN_MS = 20_000, ACTION_MS = 10_000, CEILING_MS = 30_000;
 const CONSOLE_RING = 100, REQUEST_RING = 30, WORLD = 1001;
 const VIEWPORT = Object.freeze({ width: 1280, height: 800 });
+// Enter on a drop-down select opens its list on Windows and Linux; on macOS it submits the form (Blink's LayoutTheme).
+const PAGE_PLATFORM = process.platform === "darwin" ? { selectEnterSubmits: true } : {};
 
 const sessions = new Map(), closedReasons = new Map();
 // False once the app quits or its main window closes: a new offscreen window would keep the app alive.
@@ -456,7 +458,7 @@ class BrowserSession {
 
   async isolated(command, args = {}, ms = 5000) {
     if (this.closed || this.crashed || this.contents.isDestroyed()) throw new Error("the page is gone");
-    const run = this.contents.executeJavaScriptInIsolatedWorld(WORLD, [{ code: pageScript(command, { ...args, next: this.refNext }) }]);
+    const run = this.contents.executeJavaScriptInIsolatedWorld(WORLD, [{ code: pageScript(command, { ...args, ...PAGE_PLATFORM, next: this.refNext }) }]);
     run.catch(() => { /* Abandoned after a timeout or a navigation. */ });
     const result = await withTimeout(run, ms, `the page did not answer within ${seconds(ms)} s`);
     if (result && Number.isInteger(result.next)) this.refNext = Math.max(this.refNext, result.next);
@@ -592,7 +594,7 @@ class BrowserSession {
     const facts = target.facts, element = { element: facts, fingerprint: fingerprint(facts) };
     let key;
     if (request.key) { try { key = parseKey(request.key); } catch (error) { return { ...element, error: error.message }; } }
-    const refusal = actionRefusal("type", facts, { key });
+    const refusal = actionRefusal("type", facts, { key, text: request.text });
     if (request.phase === "inspect") return refusal ? { ...element, error: refusal } : element;
     if (request.expect && request.expect !== element.fingerprint) return { ...element, error: "the field changed after approval; nothing was typed" };
     if (refusal) return { ...element, error: refusal };

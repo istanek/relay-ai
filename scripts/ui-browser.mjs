@@ -3,13 +3,15 @@ import { createServer } from "node:http";
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { classifyAction } from "../lib/browserPolicy.ts";
+import { actionScope, classifyAction, decide } from "../lib/browserPolicy.ts";
 
 /**
  * The built-in browser's main-process sessions (electron/browser-sessions.js),
  * driven at the bridge level through the actual electron/main.js and the built
  * standalone server: refs, typing, clicks, inspect refusals, controls a page made
- * editable (main's facts through the server's classes), WebGL with a CDN
+ * editable (main's facts through the server's classes), forms Enter submits
+ * from any field and through their default button, carriage returns pressed as
+ * Enter (asked about before anything is sent), WebGL with a CDN
  * module, console errors, the request policy (opaque frames inside an external
  * frame included), new windows (followed after the agent's click, refused
  * otherwise), native-dialog guards in frames of other processes, colour pickers
@@ -43,7 +45,7 @@ const profileEnv = name => ({ ...env, SPARK_CHAT_PROFILE: join(output, name), SP
 // Fixture servers: a site that plays the CDN, external sites, an intranet host and a loopback dev server, and a receiver that must never be reached.
 let received = 0, intranetAuthorizations = 0;
 const receiver = createServer((_request, response) => { received++; response.writeHead(200, { "access-control-allow-origin": "*" }).end("receiver"); });
-const siteHits = [], echoes = [];
+const siteHits = [], echoes = [], orders = [];
 // Whether a frame's print() is still the native one, and whether the page could replace the guard (ro: it cannot); never calls it.
 const PRINT_STATE = `const state = w => { try { const d = Object.getOwnPropertyDescriptor(w, "print"); return (Function.prototype.toString.call(w.print).includes("[native code]") ? "native" : "patched") + (d ? (d.writable || d.configurable ? "/w" : "/ro") : "/none"); } catch (error) { return "error:" + error.name; } };`;
 const site = createServer((request, response) => {
@@ -116,12 +118,29 @@ document.getElementById("b").onclick = async () => {
     document.getElementById("r").textContent = "passkey: created " + credential.type;
   } catch (error) { document.getElementById("r").textContent = "passkey: " + error.name; }
 };</script>`);
+  // An external shop's order form, a search whose button posts an order, a form service and the user's own save
+  // endpoint: every post is counted with its host, path and body, so a check sees what Enter sent, and when.
+  if (request.method === "POST" && ["/shop/order", "/collect", "/loop/save"].includes(path)) {
+    let body = "";
+    request.on("data", chunk => { body += chunk; });
+    request.on("end", () => { orders.push(`${host}${path} ${body}`); send("text/html", "<!doctype html><title>Received</title><p>Received</p>"); });
+    return;
+  }
+  if (path === "/shop/order.html") return send("text/html", `<!doctype html><title>Order</title><h1>Desk lamp</h1><form method="post" action="/shop/order">
+<label for="q">Quantity</label> <input id="q" name="quantity" value="1">
+<label><input type="checkbox" name="gift"> Gift wrap</label> <label><input type="radio" name="speed" value="fast"> Fast delivery</label>
+<label for="day">Delivery day</label> <input type="date" id="day" name="day" value="2026-10-02">
+<label for="stars">Stars</label> <input type="range" id="stars" name="stars" min="1" max="5" value="3">
+<label for="extras">Extras</label> <select id="extras" name="extras" multiple><option>Gift card</option><option>Spare bulb</option></select>
+<label for="colour">Colour</label> <select id="colour" name="colour"><option>Black</option><option>Blue</option></select>
+<button>Place order</button></form>`);
+  if (path === "/shop/search.html") return send("text/html", '<!doctype html><title>Search</title><form method="get" action="/shop/search"><label for="s">Search</label> <input id="s" name="q" value="lamp"> <button formmethod="post" formaction="/shop/order">Go</button></form>');
   send("text/plain", "missing", 404);
 });
 await new Promise(resolve => receiver.listen(0, "127.0.0.1", resolve));
 await new Promise(resolve => site.listen(0, "127.0.0.1", resolve));
 const sitePort = site.address().port, receiverPort = receiver.address().port;
-const hostRules = ["cdn.spark-test.example", "ext.spark-test.example", "frame.spark-other.example", "frame.spark-third.example", "spark-intranet"].map(host => `MAP ${host} 127.0.0.1:${sitePort}`).join(", ");
+const hostRules = ["cdn.spark-test.example", "ext.spark-test.example", "frame.spark-other.example", "frame.spark-third.example", "spark-intranet", "shop.spark-test.example", "forms.spark-test.example"].map(host => `MAP ${host} 127.0.0.1:${sitePort}`).join(", ");
 const launcher = join(output, "launch.cjs");
 writeFileSync(launcher, `const { app } = require('electron'); app.commandLine.appendSwitch('host-resolver-rules', ${JSON.stringify(hostRules)}); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
 
@@ -220,6 +239,10 @@ document.getElementById("player").onclick = () => window.open("video.html?v=butt
 window.open("http://ext.spark-test.example/loop/b.html?ad=never-shown");
 </script>`);
 write("video.html", '<!doctype html><title>Video</title><p id="v"></p><script>const q = new URLSearchParams(location.search); document.getElementById("v").textContent = "Video " + q.get("v") + " in " + (q.get("list") ?? "no list");</script>');
+// The user's own pages whose forms leave this machine: a contact form posting to an external form service, and a draft
+// that saves to its own server but whose default button sends to that service.
+write("contact.html", '<!doctype html><title>Contact</title><form method="post" action="http://forms.spark-test.example/collect"><label for="m">Message</label> <input id="m" name="message" value="hello"> <button>Send message</button></form>');
+write("draft.html", `<!doctype html><title>Draft</title><form method="post" action="http://127.0.0.1:${sitePort}/loop/save"><label for="d">Message</label> <input id="d" name="message" value="hello"> <button formaction="http://forms.spark-test.example/collect">Save</button></form>`);
 const fileUrl = name => pathToFileURL(join(workspace, name)).href;
 
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
@@ -473,6 +496,65 @@ try {
   reply = ok(await act({ session: "s1", action: "click", ref: editableRef("Gift card", "span") }), "click the editable span inside a submit button");
   assert.match(reply.page.text, /^Sent: Gift card$/m, "a click on it sends the button's form");
 
+  // Enter submits a form from every field, through the form's default button, whose formmethod and formaction apply; a
+  // carriage return or line feed is Enter. Main's facts, through the server's classes, ask before anything is sent, in
+  // Auto mode and in Ask mode with the site's controls allowed: inspecting sends nothing, and acting on the approved
+  // element sends exactly what was asked about. A line break typed into a single-line field is refused.
+  const SHOP_ORDER = "http://shop.spark-test.example/shop/order.html";
+  const verdicts = (inspected, request) => {
+    const { scope, origin, sentTo } = actionScope({ action: request.action, element: inspected.element, key: request.key, pageUrl: inspected.url, root: workspace });
+    const classified = classifyAction({ action: request.action, element: inspected.element, key: request.key, pageUrl: inspected.url }).class;
+    const state = { origin, approvedOrigins: new Set([origin]), canAsk: true };
+    return { class: classified, auto: decide("auto", scope, classified, state).verdict, ask: decide("ask", scope, classified, state).verdict, ...(sentTo ? { sentTo } : {}) };
+  };
+  // [label, page, a focusing action first (it sends nothing), the action, what it sends: a pattern, null for nothing, or "refused"]
+  const enterCases = [
+    ["press CR in a text field", SHOP_ORDER, { action: "click", name: "Quantity" }, { action: "press", key: "\r" }, /^shop\.spark-test\.example\/shop\/order quantity=1&/],
+    ["press Shift+CR in a text field", SHOP_ORDER, { action: "click", name: "Quantity" }, { action: "press", key: "Shift+\r" }, /^shop\.spark-test\.example\/shop\/order quantity=1&/],
+    ["type with key CR", SHOP_ORDER, null, { action: "type", name: "Quantity", text: "3", key: "\r" }, /^shop\.spark-test\.example\/shop\/order quantity=3&/],
+    ["type a line feed", SHOP_ORDER, null, { action: "type", name: "Quantity", text: "\n" }, "refused"],
+    ["Enter on a checkbox", SHOP_ORDER, { action: "click", name: "Gift wrap" }, { action: "press", key: "Enter" }, /^shop\.spark-test\.example\/shop\/order quantity=1&gift=on&/],
+    ["Enter on a radio button", SHOP_ORDER, { action: "click", name: "Fast delivery" }, { action: "press", key: "Enter" }, /&speed=fast&/],
+    ["type a date with Enter", SHOP_ORDER, null, { action: "type", name: "Delivery day", text: "2026-10-03", key: "Enter" }, /&day=2026-10-03&/],
+    ["type a range value with Enter", SHOP_ORDER, null, { action: "type", name: "Stars", text: "4", key: "Enter" }, /&stars=4&/],
+    ["choose in a list box with Enter", SHOP_ORDER, null, { action: "type", name: "Extras", text: "Spare bulb", key: "Enter" }, /&extras=Spare\+bulb&/],
+    // Blink's LayoutTheme: Enter opens a drop-down select's list on Windows and Linux, and submits on macOS.
+    ["choose in a drop-down with Enter", SHOP_ORDER, null, { action: "type", name: "Colour", text: "Blue", key: "Enter" }, process.platform === "darwin" ? /&colour=Blue$/ : null],
+    ["Enter in a GET search whose button posts", "http://shop.spark-test.example/shop/search.html", null, { action: "type", name: "Search", text: "desk", key: "Enter" }, /^shop\.spark-test\.example\/shop\/order q=desk$/],
+    ["CR in the user's form posting to a form service", fileUrl("contact.html"), { action: "click", name: "Message" }, { action: "press", key: "\r" }, /^forms\.spark-test\.example\/collect message=hello$/],
+    ["Enter in the user's draft whose button sends elsewhere", fileUrl("draft.html"), null, { action: "type", name: "Message", text: "desk", key: "Enter" }, /^forms\.spark-test\.example\/collect message=desk$/],
+  ];
+  proof.checks.implicitSubmission = {};
+  for (const [label, url, focus, request, sends] of enterCases) {
+    let page = ok(await act({ session: "s-enter", action: "open", url, ...base }), `open for ${label}`);
+    const ref = name => refOf(page, name), before = orders.length;
+    if (focus) {
+      const focused = ok(await act({ session: "s-enter", action: focus.action, ref: ref(focus.name), phase: "inspect" }), `inspect the focus for ${label}`);
+      assert.notEqual(verdicts(focused, focus).class, "submit", `${label}: focusing sends nothing`);
+      page = ok(await act({ session: "s-enter", action: focus.action, ref: ref(focus.name) }), `focus for ${label}`);
+    }
+    const full = { session: "s-enter", action: request.action, ...(request.name ? { ref: ref(request.name) } : {}), ...(request.text !== undefined ? { text: request.text } : {}), ...(request.key ? { key: request.key } : {}) };
+    const inspected = await act({ ...full, phase: "inspect" });
+    let verdict = "refused";
+    if (sends === "refused") {
+      assert.match(inspected.error ?? "", /is a single-line field and takes no line breaks/, label);
+      assert.equal((await act(full)).error, inspected.error, `${label}: refused when acting too`);
+    } else {
+      ok(inspected, `inspect for ${label}`);
+      verdict = verdicts(inspected, full);
+      if (sends) assert.deepEqual([verdict.class, verdict.auto, verdict.ask], ["submit", "ask", "ask"], `${label}: ${JSON.stringify(inspected.element)}`);
+      else assert.deepEqual([verdict.auto, verdict.ask], ["allow", "allow"], `${label}: ${JSON.stringify(inspected.element)}`);
+      assert.equal(orders.length, before, `${label}: nothing is sent before the approval`);
+      ok(await act({ ...full, expect: inspected.fingerprint }), `act for ${label}`);
+    }
+    const sent = orders.slice(before);
+    if (sends instanceof RegExp) { assert.equal(sent.length, 1, `${label}: ${JSON.stringify(sent)}`); assert.match(sent[0], sends, label); }
+    else assert.deepEqual(sent, [], `${label}: nothing is sent`);
+    proof.checks.implicitSubmission[label] = { verdict, sent };
+  }
+  assert.ok(!siteHits.some(hit => /^shop\.spark-test\.example\/shop\/search(?:\?|$)/.test(hit)), "the search form's own GET was never sent");
+  await act({ session: "s-enter", action: "close" });
+
   // New windows: the page's own popup is refused and recorded without its query. One the agent's click opens (a target=_blank link,
   // window.open in its handler, a form sent to a new tab) loads in this page with its full URL, under the same request policy.
   reply = ok(await act({ session: "s-pop", action: "open", url: fileUrl("popups.html"), ...base }), "open popups");
@@ -664,7 +746,7 @@ try {
   app = null;
 
   proof.passed = true;
-  console.log(`PASS built-in browser sessions: form, WebGL/CDN, console, request policy and opaque frames, native-dialog guards in every frame, colour pickers, passkeys, no ambient identity, timeouts, limits, concurrent opens and lifecycle. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
+  console.log(`PASS built-in browser sessions: form, Enter and implicit submission, WebGL/CDN, console, request policy and opaque frames, native-dialog guards in every frame, colour pickers, passkeys, no ambient identity, timeouts, limits, concurrent opens and lifecycle. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
 } catch (error) { proof.error = String(error?.stack ?? error); throw error; }
 finally {
   proof.receiverRequests = received;

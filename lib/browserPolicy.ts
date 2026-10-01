@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import { relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseKey } from "../electron/browser-page.js";
 import { displayUrl, hostKind, inside, isExternalUrl, matchesBlockedOrigin, PathPolicyError, urlScope } from "../electron/browser-policy.js";
 import type { BrowserAction, BrowserScope, ElementFacts } from "./browserTypes";
 
@@ -137,15 +138,30 @@ const TEXT_TYPES = new Set(["text", "search", "email", "url", "tel", "password",
 // them, designMode): measured in Electron 44. pageAgent's CONTROL selector names the same controls.
 const CONTROL_TAGS = new Set(["a", "area", "button", "summary", "label", "select", "option"]);
 const CONTROL_ROLES = new Set(["button", "link", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "option", "checkbox", "radio", "switch", "treeitem", "slider"]);
+// Inputs that Enter or Space activates like a button, as pageAgent's BUTTON_INPUTS.
+const BUTTON_INPUTS = new Set(["submit", "image", "button", "reset", "color", "file"]);
 
-/** "Control+Shift+A" → modifiers and key name, lower case; a lone " " is Space. */
-function keyParts(key?: string): { modifiers: string[]; name: string } {
-  const raw = key ?? "";
-  if (raw === " ") return { modifiers: [], name: "space" };
-  const parts = raw.split("+").map(part => part.trim().toLowerCase());
-  const last = parts.pop() ?? "";
-  return { modifiers: parts.filter(Boolean), name: last || (raw.endsWith(" ") ? "space" : raw.endsWith("+") ? "+" : "") };
+/**
+ * The key as main presses it: parsed by main's own parseKey, so a carriage return or line feed is Enter here too.
+ * Modifiers and name in lower case ("control", "enter", "a"); undefined for a key main refuses to press.
+ */
+function keyParts(key?: string): { modifiers: string[]; name: string } | undefined {
+  if (key === undefined) return undefined;
+  try { const { name, modifiers } = parseKey(key); return { modifiers, name: name.toLowerCase() }; }
+  catch { return undefined; }
 }
+
+/**
+ * A form field that Enter submits its form from, implicitly, rather than activating it: any input that is not a
+ * button (text, checkbox, radio, date, range...) and a select. Main reports whether it does (submits) and what it
+ * then sends (form: the method and action of the button Chromium clicks for it). A click or Space on one sends nothing.
+ */
+function enterField(element: ElementFacts): boolean {
+  return element.tag === "select" || (element.tag === "input" && !BUTTON_INPUTS.has(element.type ?? "text"));
+}
+
+/** A click on it, or Enter or Space as a click, sends its form: a submit button or anything inside one, not a field. */
+const clickSubmits = (element: ElementFacts) => Boolean(element.submits) && !enterField(element);
 
 function consequentialName(element: ElementFacts): string | undefined {
   return [element.name, element.value, element.title].find(text => text && CONSEQUENTIAL.test(words(text)));
@@ -196,19 +212,24 @@ function clickClass(element: ElementFacts, pageUrl?: string): Classification {
   if (element.download) return { class: "blocked", reason: "it downloads a file; downloads are out of scope" };
   // A click into a text field only focuses it, whatever its name or form: typing is classed by type, Enter by the key.
   if (textField(element)) return { class: "input", reason: "it focuses a text field" };
-  if (element.submits && element.form?.hasPassword) return { class: "credential", reason: "it submits a form with a password field (a login or sign-up)" };
-  if (element.submits && element.form?.method === "post") return { class: "submit", reason: "it submits a form (POST)" };
+  // A field's form goes only with Enter (keyClass): a click on a checkbox, a date or a range sends nothing.
+  const submits = clickSubmits(element);
+  if (submits && element.form?.hasPassword) return { class: "credential", reason: "it submits a form with a password field (a login or sign-up)" };
+  if (submits && element.form?.method === "post") return { class: "submit", reason: "it submits a form (POST)" };
   // Links too: a GET link may delete, unsubscribe or place an order, and its script may post.
   const named = consequentialName(element);
   if (named) return { class: "submit", reason: `'${named.slice(0, 60)}' suggests a purchase, message, deletion or another lasting effect` };
   if (onSensitivePage(pageUrl)) return { class: "submit", reason: "this is a checkout, cart, payment, billing or account-deletion page" };
   if (followsLink(element, pageUrl)) return { class: "read", reason: "it follows a link" };
-  if (element.submits) return { class: "read", reason: element.form?.method === "dialog" ? "it closes a dialog form" : "it submits a GET form, like a search" };
+  if (submits) return { class: "read", reason: element.form?.method === "dialog" ? "it closes a dialog form" : "it submits a GET form, like a search" };
   return { class: "interact", reason: "it clicks a control whose effect the page decides" };
 }
 
 function keyClass(key: string | undefined, element: ElementFacts | undefined, pageUrl?: string): Classification {
-  const { modifiers, name } = keyParts(key);
+  const parts = keyParts(key);
+  // Main refuses such a key too: nothing is pressed.
+  if (!parts) return { class: "blocked", reason: "it is not a key this browser presses" };
+  const { modifiers, name } = parts;
   if ((modifiers.some(item => COPY_MODIFIERS.has(item)) && ["c", "x", "v", "insert"].includes(name)) || (modifiers.includes("shift") && ["insert", "delete"].includes(name))) {
     return { class: "blocked", reason: "clipboard shortcuts would use this computer's clipboard" };
   }
@@ -221,8 +242,10 @@ function keyClass(key: string | undefined, element: ElementFacts | undefined, pa
   if (writes && !onPage && (textField(element!) || element!.tag === "select")) return { class: "input", reason: space ? "it types a space" : "it types into a field" };
   if (!enter && !space) return writes ? { class: "interact", reason: "a key typed outside a field may trigger the page's keyboard shortcuts" } : { class: "read", reason: "it moves focus, scrolls or edits text" };
   if (onPage) return { class: "interact", reason: "Enter or Space on the page may trigger its handlers" };
-  // Enter in a field submits its form; Enter or Space on a control activates it like a click, an editable one too.
-  if (textField(element!)) {
+  // Enter in a field submits its form implicitly when main says so, sending what main reports: from a text input, a
+  // checkbox, a radio button, a date, a range or a list box alike. Enter or Space on a control activates it like a
+  // click, an editable one too.
+  if (textField(element!) || (enter && enterField(element!) && element!.submits)) {
     if (element!.tag === "textarea" || !element!.form || !element!.submits) return { class: "interact", reason: "Enter outside a form may trigger the page's handlers, for example send a chat message" };
     if (element!.form.hasPassword) return { class: "credential", reason: "Enter submits a form with a password field (a login or sign-up)" };
     if (element!.form.method === "post") return { class: "submit", reason: "Enter submits a form (POST)" };
@@ -240,12 +263,14 @@ function keyClass(key: string | undefined, element: ElementFacts | undefined, pa
  * interact: clicking a control (including a link to a spot on the same page or
  * one the page calls a button); Enter or Space outside a POST form; a key typed
  * outside a field. submit: a POST form (clicked anywhere inside its submit
- * button), a consequential name on a
+ * button, or Enter in any field it submits from: a text input, a checkbox, a
+ * date, a list box...), a consequential name on a
  * control or a link (English and Czech verbs), any click on a checkout, cart,
  * payment, billing or account-deletion page. credential: typing a password, card
  * number, one-time code or similar, by type or key by key, or submitting a form
  * with a password field. blocked: file and colour inputs, downloads, clipboard
- * shortcuts.
+ * shortcuts, a key main does not press. Keys are read as main reads them
+ * (parseKey): a carriage return or line feed is Enter.
  */
 export function classifyAction({ action, element, key, pageUrl }: { action: BrowserAction; element?: ElementFacts; key?: string; pageUrl?: string }): Classification {
   switch (action) {
@@ -268,12 +293,13 @@ export function classifyAction({ action, element, key, pageUrl }: { action: Brow
  * The form an action sends, if it sends one: a click, Enter or Space on a submit
  * control (pressed, or after typing into one the page made editable), or Enter
  * in a field that submits its form implicitly (as keyClass and clickClass read
- * it). A click into a text field or a key typed into it sends nothing.
+ * it), through the button main names in its form. A click into a field, Space on
+ * a checkbox or a key typed into a field sends nothing.
  */
 export function submittedForm({ action, element, key }: { action: BrowserAction; element?: ElementFacts; key?: string }): ElementFacts["form"] | undefined {
   if (!element?.form || !element.submits) return undefined;
-  const { name } = keyParts(key), enter = key !== undefined && ENTER.has(name), space = key !== undefined && SPACE.has(name);
-  if (textField(element)) return (action === "type" || action === "press") && element.tag !== "textarea" && enter ? element.form : undefined;
+  const parts = keyParts(key), enter = Boolean(parts && ENTER.has(parts.name)), space = Boolean(parts && SPACE.has(parts.name));
+  if (textField(element) || enterField(element)) return (action === "type" || action === "press") && element.tag !== "textarea" && enter ? element.form : undefined;
   return action === "click" || ((action === "press" || action === "type") && (enter || space)) ? element.form : undefined;
 }
 

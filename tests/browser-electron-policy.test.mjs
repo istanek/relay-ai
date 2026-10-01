@@ -4,7 +4,7 @@ import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { inside, hostKind, matchesBlockedOrigin, isExternalUrl, displayUrl, subresourceAllowed, browserRequestAllowed, urlScope, DOCUMENT_SANDBOX, withDocumentSandbox } from "../electron/browser-policy.js";
-import { parseKey, clipboardShortcut, keyEvents, canvasStats, browserUserAgent, fingerprint, idleClock, pageScript, NO_NATIVE_DIALOGS, actionRefusal, CLIPBOARD_REFUSAL } from "../electron/browser-page.js";
+import { parseKey, keyLabel, clipboardShortcut, keyEvents, canvasStats, browserUserAgent, fingerprint, idleClock, pageScript, NO_NATIVE_DIALOGS, actionRefusal, CLIPBOARD_REFUSAL } from "../electron/browser-page.js";
 import { tempWorkspace } from "./helpers.mjs";
 
 const temp = tempWorkspace();
@@ -176,6 +176,46 @@ test("keys become the events Chromium gets from a real key press, and clipboard 
   for (const key of ["Control+A", "Shift+A", "Enter", "Delete", "v"]) assert.equal(clipboardShortcut(parseKey(key)), false, key);
   assert.deepEqual(keyEvents(parseKey("Enter")).map(event => [event.type, event.keyCode]), [["keyDown", "Enter"], ["char", "\r"], ["keyUp", "Enter"]]);
   assert.deepEqual(keyEvents(parseKey("Control+A")).map(event => [event.type, event.keyCode, event.modifiers.join()]), [["keyDown", "A", "control"], ["keyUp", "A", "control"]]);
+});
+
+test("a carriage return or line feed is pressed as Enter, and other invisible characters are no key", () => {
+  // Sent as a raw character, Chromium took "\r" for Return and submitted forms (measured), while the server read no key.
+  const enter = keyEvents(parseKey("Enter"));
+  for (const key of ["\r", "\n", "\r\n"]) {
+    assert.deepEqual(parseKey(key), { name: "Enter", keyCode: "Enter", char: "\r", modifiers: [] }, JSON.stringify(key));
+    assert.deepEqual(keyEvents(parseKey(key)), enter, JSON.stringify(key));
+  }
+  assert.deepEqual(parseKey("Shift+\r"), { name: "Enter", keyCode: "Enter", char: "\r", modifiers: ["shift"] });
+  assert.deepEqual(parseKey("Control+\n"), { name: "Enter", keyCode: "Enter", modifiers: ["control"] });
+  assert.deepEqual(parseKey("\t"), { name: "Tab", keyCode: "Tab", modifiers: [] });
+  assert.deepEqual(parseKey("Control+ a"), { name: "a", keyCode: "a", modifiers: ["control"] }, "blanks around a name are not part of it");
+  assert.equal(clipboardShortcut(parseKey("control + v")), true);
+  // Escape, backspace and delete characters reach Chromium as named keys; separators and format characters type nothing meant.
+  for (const key of ["\u001b", "\b", "\u007f", "\u000b", "\u00a0", "\u2028", "\u3000", "\u200b", "\ufeff", "  ", " \r", "Shift+\u001b"]) {
+    assert.throws(() => parseKey(key), /^Error: Unknown key '/, JSON.stringify(key));
+  }
+  assert.throws(() => parseKey("\u001b"), { message: /^Unknown key '\\u001b'; use Enter, Tab, Escape/ });
+  assert.throws(() => parseKey("\u00a0"), { message: /^Unknown key '\\u00a0';/ });
+  assert.throws(() => parseKey("\r+a"), { message: /^Unknown modifier '' in '\\u000d\+a'/ });
+  // Summaries and the approval card name such keys as they are pressed; any other key stays as written.
+  assert.equal(keyLabel("\r"), "Enter"); assert.equal(keyLabel("Shift+\n"), "Shift+Enter"); assert.equal(keyLabel("Control+\r"), "Control+Enter");
+  assert.equal(keyLabel("ArrowDown"), "ArrowDown"); assert.equal(keyLabel("control+a"), "control+a"); assert.equal(keyLabel(" "), " ");
+  assert.equal(keyLabel("\u001b"), "'\\u001b'");
+});
+
+test("typing never sends a form: a line break into a single-line field is refused, when inspected as when acting", () => {
+  const field = { ref: "e2", tag: "input", role: "textbox", name: "Quantity", type: "text", editable: true };
+  const refusal = "e2 (textbox: Quantity) is a single-line field and takes no line breaks; type the text without them, and add key Enter to press Enter";
+  // Measured: inserting "\n" into a text input submits its form as Enter does; other line breaks are dropped from the value.
+  for (const text of ["\n", "2\n", "\r", "a\r\nb"]) assert.equal(actionRefusal("type", field, { text }), refusal, JSON.stringify(text));
+  for (const type of ["search", "email", "url", "tel", "password", "number"]) assert.match(actionRefusal("type", { ...field, type }, { text: "x\n" }) ?? "", /is a single-line field and takes no line breaks/, type);
+  assert.equal(actionRefusal("type", field, { text: "2", key: parseKey("\r") }), undefined, "Enter as the key is classified and asked about by the server");
+  assert.equal(actionRefusal("type", field, { text: "" }), undefined);
+  // Fields that hold line breaks, or take no typed text at all, are not concerned.
+  for (const facts of [{ ...field, tag: "textarea", role: "textbox", type: undefined }, { ref: "e3", tag: "div", role: "textbox", name: "Message", editable: true, editingHost: true },
+    { ref: "e4", tag: "select", role: "combobox", name: "Size" }, { ...field, type: "date", role: "date input", editable: false }]) {
+    assert.equal(actionRefusal("type", facts, { text: "a\nb" }), undefined, JSON.stringify(facts));
+  }
 });
 
 test("main's refusals of click, type and press come from the target's facts alone, so inspecting gives the same answer as acting", () => {

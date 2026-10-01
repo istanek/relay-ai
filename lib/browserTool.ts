@@ -1,8 +1,8 @@
 import { resolve } from "node:path";
 import { displayUrl, urlScope } from "../electron/browser-policy.js";
-import { parseKey } from "../electron/browser-page.js";
+import { keyLabel, parseKey } from "../electron/browser-page.js";
 import { saveBrowserScreenshot } from "./artifacts";
-import { actionScope, blockedOriginsFor, classifyAction, decide, normalizeTarget, type Classification, type Decision } from "./browserPolicy";
+import { actionScope, blockedOriginsFor, classifyAction, decide, normalizeTarget, submittedForm, type Classification, type Decision } from "./browserPolicy";
 import { BROWSER_ACTIONS, type BrowserAction, type BrowserApprovalPreview, type BrowserBridge, type BrowserReply, type BrowserRequest, type BrowserScope, type CanvasFigure, type ConsoleEntry, type PageSnapshot, type RequestEntry, type SnapshotElement } from "./browserTypes";
 import { botIdentity } from "./botTypes";
 import { publishCodeProgress } from "./codeProgress";
@@ -469,22 +469,23 @@ async function interact(bridge: BrowserBridge, { action, args }: Interaction, co
   const classification = sentTo ? { ...classified, reason: `${classified.reason} from your own page to ${sentTo}, an external site` } : classified;
   const mode = harnessSettings().approvalMode === "ask" ? "ask" : "auto";
   const decision = decide(mode, scope, classification.class, { origin, approvedOrigins: state.approvedOrigins, canAsk: Boolean(context.runId) });
-  const target: Target = { ref: element.ref, role: element.role, name: element.name };
+  const target: Target = { ref: element.ref, role: element.role, name: element.name }, keyName = args.key === undefined ? undefined : keyLabel(args.key);
   const nothing = action === "click" ? "Nothing was clicked." : action === "type" ? "Nothing was typed." : "No key was pressed.";
   if (decision.verdict === "refuse") {
     const why = classification.class === "blocked" ? classification.reason : `${decision.reason} (${classification.reason})`;
-    return { built: errorReply(inspected, state, root, `Refused ${actionPhrase(action, target, args.key)}: ${why}. ${nothing}`), outcome: "refused" };
+    return { built: errorReply(inspected, state, root, `Refused ${actionPhrase(action, target, keyName)}: ${why}. ${nothing}`), outcome: "refused" };
   }
   const asked = decision.verdict === "ask";
   if (asked) {
-    const host = sentTo ?? hostOf(inspected.url), declinedKey = `${origin}|${inspected.fingerprint}`, phrase = `${actionPhrase(action, target, args.key)} on ${host}`;
+    const host = sentTo ?? hostOf(inspected.url), declinedKey = `${origin}|${inspected.fingerprint}`, phrase = `${actionPhrase(action, target, keyName)} on ${host}`;
     if (state.declined.has(declinedKey)) {
       return { built: errorReply(inspected, state, root, `The user already declined ${phrase} in this run. Do not retry it; continue without it or ask the user.`, { extra: { declined: true }, head: `Not asked again: the user declined ${phrase} earlier in this run` }), outcome: "declined" };
     }
-    const form = element.form && (element.submits || action !== "click") ? { method: element.form.method, target: displayUrl(element.form.action) } : undefined;
+    // The form a click sends, or the one a field typed into or pressed in belongs to (what Enter there would send).
+    const form = element.form && (action !== "click" || submittedForm({ action, element })) ? { method: element.form.method, target: displayUrl(element.form.action) } : undefined;
     const preview: BrowserApprovalPreview = { site: origin, page: displayUrl(inspected.url, root), action, kind: classification.class === "submit" ? "submit" : "interact", perOrigin: decision.perOrigin,
       reason: pauseReason(classification, decision), element: { role: element.role, name: cut(element.name, 80) },
-      ...(action === "type" ? { text: cut(args.text ?? "", 200) } : {}), ...(args.key ? { key: args.key } : {}), ...(form ? { form } : {}),
+      ...(action === "type" ? { text: cut(args.text ?? "", 200) } : {}), ...(keyName ? { key: keyName } : {}), ...(form ? { form } : {}),
       mode, bot: context.bot ? botIdentity(context.bot, false) : { id: "agent", name: "The agent", avatar: "✦", color: "#a78bfa" } };
     // Main closes a session after 10 minutes idle: held while the user decides, the page is still the one they saw.
     const release = bridge.hold(state.key);
@@ -614,9 +615,10 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
       adopt(state, reply); count(reply);
       if (reply.error || !reply.page) return failed(reply, "the page returned no snapshot");
       const element = reply.element, target: Target = element ? { ref: element.ref, role: element.role, name: element.name } : { ref: args.ref, role: "element", name: "" };
+      const keyName = args.key === undefined ? undefined : keyLabel(args.key);
       const head = args.action === "click" ? `Clicked ${described(target)}`
-        : args.action === "type" ? (element?.tag === "select" ? `Chose '${cut(args.text ?? "", 60)}' in ${described(target)}` : `Typed ${plural([...(args.text ?? "")].length, "character")} into ${described(target)}${args.key ? ` and pressed ${args.key}` : ""}`)
-        : `Pressed ${args.key}${element?.ref ? ` on ${described(target)}` : ""}`;
+        : args.action === "type" ? (element?.tag === "select" ? `Chose '${cut(args.text ?? "", 60)}' in ${described(target)}` : `Typed ${plural([...(args.text ?? "")].length, "character")} into ${described(target)}${keyName ? ` and pressed ${keyName}` : ""}`)
+        : `Pressed ${keyName}${element?.ref ? ` on ${described(target)}` : ""}`;
       if (moved(reply)) return fullReply(reply, state, root, `${head} · opened ${displayUrl(reply.url, root)}`, { navigated: true });
       return deltaReply(reply, state, root, head);
     }

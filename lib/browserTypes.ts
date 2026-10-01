@@ -72,9 +72,16 @@ export type ElementFacts = {
   inControl?: boolean;
   checked?: boolean;
   disabled?: boolean;
-  /** Activating it submits its form: a submit button, an image input, anything inside a submit button, or Enter in a field of that form. */
+  /**
+   * It sends its form: a submit button, an image input or anything inside a submit button when activated; a field
+   * (any input that is not a button, or a select) when Enter is pressed in it, as Chromium submits implicitly.
+   */
   submits?: boolean;
-  /** The element's form, or that of the button it sits in: method in lower case, action as an absolute URL (a submit button's own formmethod and formaction count), and whether it has a password field. */
+  /**
+   * The element's form, or that of the button it sits in: method in lower case, action as an absolute URL, and whether
+   * it has a password field. Method and action are what the element sends: a submit button's own formmethod and
+   * formaction count, and for a field that Enter submits, those of the button Chromium clicks for it (the form's default).
+   */
   form?: { method: string; action: string; hasPassword: boolean };
 };
 

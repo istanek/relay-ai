@@ -307,6 +307,89 @@ test("submittedForm and actionScope: a form the user's own page sends to an exte
   assert.deepEqual(actionScope({ root, pageUrl: pathToFileURL(join(outside, "secret.html")).href, action: "click", element: send() }), { scope: "blocked", origin: "" }, "a page outside the workspace stays refused");
 });
 
+test("keys are classified as main presses them: a carriage return or line feed is Enter", () => {
+  // Facts as main reported them for a shop's quantity field (measured: "\r", "Shift+\r" and "3" with key "\r" posted the order).
+  const post = field({ name: "Quantity", fieldName: "quantity", value: "1", submits: true, form: form("post") });
+  for (const key of ["\r", "Shift+\r", "\n", "\r\n", "Return", "NumpadEnter"]) {
+    assert.equal(kind({ action: "press", key, element: post }), "submit", JSON.stringify(key));
+    assert.equal(kind({ action: "type", key, element: post }), "submit", `type with ${JSON.stringify(key)}`);
+    assert.equal(kind({ action: "press", key, element: field({ submits: true, form: form("get") }) }), "read", `GET ${JSON.stringify(key)}`);
+    assert.equal(kind({ action: "press", key, element: button("Place order", { type: "submit", submits: true, form: form("post") }) }), "submit", `button ${JSON.stringify(key)}`);
+    assert.equal(kind({ action: "press", key, element: field({ tag: "textarea", type: undefined, submits: false, form: form("post") }) }), "interact", `textarea ${JSON.stringify(key)}`);
+    assert.equal(kind({ action: "press", key, element: field({ name: "Email", submits: true, form: form("post", true) }) }), "credential", `login ${JSON.stringify(key)}`);
+    assert.equal(submittedForm({ action: "press", key, element: post })?.method, "post", JSON.stringify(key));
+  }
+  // A tab character is Tab; a key main does not press is refused, never read as nothing.
+  assert.equal(kind({ action: "press", key: "\t", element: post }), "read");
+  for (const key of ["\u001b", " ", "​", "Hyper+Enter", "Foo"]) {
+    assert.equal(kind({ action: "press", key, element: post }), "blocked", JSON.stringify(key));
+    assert.equal(kind({ action: "type", key, element: post }), "blocked", `type with ${JSON.stringify(key)}`);
+  }
+  // A no-break space is no key, so it does not type into a password field either.
+  assert.equal(kind({ action: "press", key: " ", element: field({ type: "password", name: "Password" }) }), "blocked");
+  for (const mode of ["auto", "ask"]) {
+    for (const key of ["\r", "Shift+\r", "\n"]) assert.equal(decide(mode, "external", kind({ action: "press", key, element: post })).verdict, "ask", `${mode} ${JSON.stringify(key)}`);
+  }
+  // The user's own page sending its form to an external site with "\r" is decided as on that site.
+  const page = pathToFileURL(join(root, "index.html")).href, external = { method: "post", action: "https://forms.example.com/submit", hasPassword: false };
+  for (const key of ["\r", "Shift+\r", "\n"]) {
+    assert.deepEqual(actionScope({ root, pageUrl: page, action: "press", key, element: { ...post, form: external } }), { scope: "external", origin: "https://forms.example.com", sentTo: "forms.example.com" }, JSON.stringify(key));
+  }
+  assert.deepEqual(actionScope({ root, pageUrl: page, action: "type", key: "\r", element: { ...post, form: external } }).scope, "external");
+});
+
+test("Enter in any field submits its form implicitly, through the button main names; a click or Space on it sends nothing", () => {
+  // Facts as main reports them now: Chromium submits on Enter from every input that is not a button and from a list box,
+  // through the form's first enabled submit button (measured for each type), whose formmethod and formaction apply.
+  const sends = (extra, method = "post", hasPassword = false) => ({ ref: "e7", name: "Field", submits: true, form: form(method, hasPassword), ...extra });
+  const fields = {
+    checkbox: sends({ tag: "input", role: "checkbox", type: "checkbox", name: "Gift wrap", checked: false }),
+    radio: sends({ tag: "input", role: "radio", type: "radio", name: "Fast delivery" }),
+    date: sends({ tag: "input", role: "date input", type: "date", name: "Delivery day", value: "2026-10-02" }),
+    time: sends({ tag: "input", role: "date input", type: "time", name: "Time" }),
+    range: sends({ tag: "input", role: "slider", type: "range", name: "Quantity", value: "1" }),
+    listbox: sends({ tag: "select", role: "listbox", name: "Extras" }),
+    number: sends({ tag: "input", role: "spinbutton", type: "number", name: "Count", editable: true }),
+  };
+  for (const [name, element] of Object.entries(fields)) {
+    assert.equal(kind({ action: "press", key: "Enter", element }), "submit", `${name} Enter`);
+    assert.equal(kind({ action: "press", key: "Enter", element: { ...element, form: form("get") } }), "read", `${name} GET`);
+    assert.equal(kind({ action: "press", key: "Enter", element: { ...element, form: form("post", true) } }), "credential", `${name} login`);
+    assert.equal(submittedForm({ action: "press", key: "Enter", element })?.method, "post", `${name} sends`);
+    for (const input of [{ action: "click", element }, { action: "press", key: "Space", element }, { action: "press", key: "Tab", element }]) assert.equal(submittedForm(input), undefined, `${name} ${JSON.stringify(input)}`);
+    for (const mode of ["auto", "ask"]) assert.equal(decide(mode, "external", kind({ action: "press", key: "Enter", element })).verdict, "ask", `${mode} ${name}`);
+  }
+  for (const name of ["date", "time", "range", "listbox"]) assert.equal(kind({ action: "type", key: "Enter", element: fields[name] }), "submit", `type into ${name} with Enter`);
+  // A click toggles, sets or focuses: the form is not sent, so it is a control (input for a text field), not a submit.
+  for (const name of ["checkbox", "radio", "date", "range"]) {
+    assert.equal(kind({ action: "click", element: fields[name] }), "interact", `click ${name}`);
+    assert.equal(kind({ action: "press", key: "Space", element: fields[name] }), "interact", `Space ${name}`);
+  }
+  assert.equal(kind({ action: "click", element: fields.number }), "input");
+  // Enter that sends nothing (no enabled submit button, or a drop-down select on Windows) is what it was: a control's key.
+  assert.equal(kind({ action: "press", key: "Enter", element: { ...fields.checkbox, submits: false } }), "interact");
+  assert.equal(kind({ action: "press", key: "Enter", element: { ref: "e8", tag: "select", role: "combobox", name: "Size", submits: false, form: form("post") } }), "interact");
+  // The user's own page whose field Enter sends to an external site is decided as on that site.
+  const page = pathToFileURL(join(root, "index.html")).href, external = { method: "post", action: "https://forms.example.com/submit", hasPassword: false };
+  assert.deepEqual(actionScope({ root, pageUrl: page, action: "press", key: "Enter", element: { ...fields.checkbox, form: external } }), { scope: "external", origin: "https://forms.example.com", sentTo: "forms.example.com" });
+  assert.deepEqual(actionScope({ root, pageUrl: page, action: "type", key: "Enter", element: { ...fields.date, form: external } }).scope, "external");
+  assert.deepEqual(actionScope({ root, pageUrl: page, action: "click", element: { ...fields.checkbox, form: external } }), { scope: "workspace", origin: "" });
+});
+
+test("Enter in a text field is decided by what its form's default button sends, not by the form's own method and target", () => {
+  // Measured: an external GET search form whose button has formmethod=post formaction=/order posted the order on Enter;
+  // main now reports that submission for the field.
+  const search = field({ name: "Search", fieldName: "q", submits: true, form: { method: "post", action: "https://shop.example.com/order", hasPassword: false } });
+  assert.equal(kind({ action: "type", key: "Enter", element: search }), "submit");
+  assert.equal(kind({ action: "press", key: "Enter", element: search }), "submit");
+  for (const mode of ["auto", "ask"]) assert.equal(decide(mode, "external", kind({ action: "type", key: "Enter", element: search })).verdict, "ask", mode);
+  // A workspace draft that saves to its own server, whose default button's formaction is an external site.
+  const page = pathToFileURL(join(root, "index.html")).href;
+  const draft = field({ name: "Message", submits: true, form: { method: "post", action: "http://forms.example.com:8080/collect", hasPassword: false } });
+  assert.deepEqual(actionScope({ root, pageUrl: page, action: "type", key: "Enter", element: draft }), { scope: "external", origin: "http://forms.example.com:8080", sentTo: "forms.example.com:8080" });
+  assert.deepEqual(actionScope({ root, pageUrl: page, action: "type", key: "Enter", element: { ...draft, form: { ...draft.form, action: "http://127.0.0.1:5173/save" } } }), { scope: "workspace", origin: "" });
+});
+
 test("decide pins the approval matrix of mode, scope and action class", () => {
   const classes = ["read", "input", "interact", "submit", "credential", "blocked"];
   const expected = {

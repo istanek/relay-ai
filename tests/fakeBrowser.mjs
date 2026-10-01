@@ -105,7 +105,7 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
         const target = request.action === "press" ? (session.page.focused ? facts(session, session.page.focused) : { ref: "", tag: "body", role: "document", name: session.page.title }) : facts(session, request.ref);
         if (!target) return reply(session, { error: `ref ${request.ref} is not on the current page; take a snapshot` });
         const element = { element: target, fingerprint: fingerprint(target) };
-        const refusal = actionRefusal(request.action, target, { covered: session.page.covered?.[target.ref], key: request.key ? parseKey(request.key) : undefined });
+        const refusal = actionRefusal(request.action, target, { covered: session.page.covered?.[target.ref], key: request.key ? parseKey(request.key) : undefined, text: request.text });
         if (request.phase === "inspect") return reply(session, refusal ? { ...element, error: refusal } : element);
         if (request.expect && request.expect !== element.fingerprint) return reply(session, { ...element, error: "the element changed after approval; nothing was clicked" });
         if (refusal) return reply(session, { ...element, error: refusal });

@@ -139,19 +139,51 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
   with `insertText`, which replaces the value without the clipboard. Selects,
   date and colour inputs get their value set directly with `input` and `change`
   events, because offscreen pages cannot open native popups.
+  - Typing never sends a form; only a key does. A line break typed into a
+    single-line input (text, search, email, URL, phone, password, number) is
+    refused: a line feed inserted there submits the form as Enter does
+    (measured), and any other line break is dropped from the value. Text with
+    line breaks goes into a textarea or an editor; Enter is the `key`.
 - **Keys.** `press` sends keyDown, the character and keyUp, as Chromium receives
   a real key press; Enter submits forms through its character.
+  - A carriage return or a line feed is pressed as Enter, alone or with
+    modifiers, and a tab character as Tab. Sent raw, Chromium took a carriage
+    return for Return and submitted forms (measured).
+  - Other control, format and separator characters (escape, backspace, a
+    no-break space, a zero-width space) are refused; the error escapes them.
+  - The server classifies keys through the same parse (`parseKey`), so main
+    and the approval rules never read a key differently. The card and the
+    summaries name such keys as pressed: "Enter", "Shift+Enter".
 - **Refused keys.** Copy, cut and paste shortcuts, because they would read or
   overwrite this computer's clipboard.
 - **Approval support.** `phase: "inspect"` describes the target without acting.
   It also returns main's refusals as `error`, the same ones acting would give
   (`actionRefusal` in `electron/browser-page.js`): covered, disabled, a select, a
-  file or colour input, a download, a field that does not take text, a
-  clipboard shortcut. So the server never asks the user about an action that
-  cannot happen, such as a click under a cookie banner. `expect` acts only when
+  file or colour input, a download, a field that does not take text, a line
+  break typed into a single-line field, a clipboard shortcut. So the server
+  never asks the user about an action that cannot happen, such as a click under
+  a cookie banner. `expect` acts only when
   the target's fingerprint still matches (identity, name, link target and form,
   not position or a field's value). Otherwise the reply says `the element
   changed after approval; nothing was clicked`.
+- **What Enter sends.** Chromium submits a form implicitly on Enter from any
+  input that is not a button and from a list box
+  (`HTMLFormElement::SubmitImplicitly`). It clicks a submit button of the form,
+  so that button's `formmethod` and `formaction` apply. Main reports this for
+  the field in `submits` and `form`, and the fingerprint covers it. Measured in
+  Electron 44 for every input type, a list box and a drop-down select, in nine
+  form layouts (171 cases), all of them matching:
+  - From a text input (text, search, email, URL, phone, password, number), the
+    form's first submit button in tree order is clicked, including an image
+    button or one tied to the form with `form=`. If that button is disabled,
+    nothing is sent. Without a submit button, the form's only text input sends
+    the form itself.
+  - From a checkbox, a radio button, a date or time input, a range or a list
+    box, the first enabled submit button is clicked. Without one, nothing is
+    sent.
+  - On a drop-down select, Enter opens the list on Windows and Linux and
+    sends nothing; on macOS it submits like a list box (Blink's
+    `LayoutTheme`).
 - **New windows.** A window that the agent's own click, key or typing opens (a
   link with `target=_blank`, `window.open` in a click handler, a form sent to a
   new tab) loads in the session's page instead, with its full URL, like
@@ -406,7 +438,8 @@ the element the main process inspected (`phase: "inspect"`) and the page URL.
 `decide` applies the matrix. `tests/browser-policy.test.mjs` pins both.
 
 - **read:** open, snapshot, scroll, wait, screenshot, back, close; following a
-  link to another document; Enter in a GET form.
+  link to another document; Enter in a GET form (as the button Enter clicks
+  sends it: a GET search whose button posts is a POST form).
 - **input:** clicking into a text field (whatever its name, form or page: a
   click only focuses it); typing into an ordinary field, with `type` or key by
   key with `press`; choosing an option. A text field is a text input, a
@@ -425,7 +458,11 @@ the element the main process inspected (`phase: "inspect"`) and the page URL.
   - a character typed outside a field, which reaches the page's keyboard
     shortcuts.
 - **submit:** any of these:
-  - a POST form, also by a click on anything inside its submit button;
+  - a POST form, also by a click on anything inside its submit button, and by
+    Enter in any field it submits from: a text input, a checkbox, a radio
+    button, a date, a range or a list box (see What Enter sends). A click or
+    Space on such a field sends nothing, so a click on a checkbox stays a
+    control;
   - a control or a link named with a consequential verb, English or Czech: buy,
     order, pay, send, post, delete, confirm, subscribe, unsubscribe, book, sign
     up, accept, save changes, koupit, objednat, zaplatit, odeslat, smazat,
@@ -438,7 +475,12 @@ the element the main process inspected (`phase: "inspect"`) and the page URL.
   `cc-*` or rodné číslo field. That includes `press` key by key: a character,
   Space, Backspace or Delete into such a field is refused like `type`. Submitting
   a form with a password field is credential too.
-- **blocked:** file and colour inputs, downloads, clipboard shortcuts.
+- **blocked:** file and colour inputs, downloads, clipboard shortcuts, a key
+  main does not press.
+
+Keys are classified as main presses them: a carriage return or a line feed is
+Enter. The method and target a field's Enter is decided by are those of the
+button Chromium clicks for it, as main reports them.
 
 `decide` fails closed. Only `workspace` and `loopback` run everything. Any
 other scope is refused: `scopeOf` returns `blocked` for a file outside the
@@ -475,9 +517,13 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   editor whose own click handler does more than place the caret: only its tag,
   role and the controls around it say it is a control. On the user's own pages, a
   script that sends a form's data elsewhere with `fetch` is not seen either;
-  only a form's own target raises the decision to the external site's. The
+  only a form's own target, or that of the button a click or Enter sends it
+  through, raises the decision to the external site's. The
   real anchor is the empty, account-less session that presents no identity (no
   cookies, no client certificate, no integrated sign-in).
+- **Implicit submission follows Chromium as measured.** What Enter sends is
+  modelled on Electron 44 on Windows (see What Enter sends). Custom elements
+  that act as submit buttons are not modelled.
 - **New windows follow the agent's input, not the element.** A window opened
   while the agent's click, key or typing is under way loads in the page. A
   page that opens one from a timer during that moment gets it followed too, as
@@ -517,14 +563,17 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   - `tests/browser-electron-policy.test.mjs`: containment (junction, UNC, streams,
     devices), host kinds, blocked origins (LAN names in every scheme), both
     request rules, the document sandbox header, the `verify_task` detail, key
-    events, main's refusals of click, type and press, canvas statistics,
-    fingerprints, and the idle close with its hold (fake timers).
+    events (a carriage return or line feed pressed as Enter, invisible
+    characters refused), main's refusals of click, type and press (a line break
+    into a single-line field), canvas statistics, fingerprints, and the idle
+    close with its hold (fake timers).
   - `tests/browser-policy.test.mjs`: target normalization, blocked model
     connections, classes including the Czech verbs, consequential links, keys
-    typed into secret fields, colour inputs, clicks into text fields and into
-    controls a page made editable, which actions send a form and the scope a
-    form from the user's own page is decided under, the full mode × scope ×
-    class matrix and its fail-closed edges.
+    typed into secret fields, keys classified as main presses them, colour
+    inputs, clicks into text fields and into controls a page made editable,
+    Enter in any field and through the form's default button, which actions
+    send a form and the scope a form from the user's own page is decided under,
+    the full mode × scope × class matrix and its fail-closed edges.
   - `tests/browser-tool.test.mjs`, against a fake bridge
     (`tests/fakeBrowser.mjs`) that keeps sessions, sequence numbers and
     fingerprints like main:
@@ -560,6 +609,15 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
       submit asks (clicked, by Space, through a span inside it), so does a
       contenteditable `role=button` "Buy now", a login is refused, and a click
       into an editor runs;
+    - in both modes, a carriage return or line feed in an order form's field
+      asks before anything is pressed (and "3" typed with one), a line break
+      typed into it is refused without asking, Enter on a checkbox or after a
+      date asks every time (in Ask mode too once the site's controls are
+      allowed), and a click on the checkbox is a control;
+    - the user's own page sending its form to an external site with a
+      carriage return, or with Enter on a checkbox, asks as on that site; an
+      external GET search whose button posts, and the user's draft whose button
+      sends elsewhere, ask by what the button sends;
     - the session held while the user decides, past main's idle close (the
       fake runs it on demand), and let go by the answer, a decline or a Stop.
 - **`scripts/ui-browser.mjs`** runs against the actual `electron/main.js` and the
@@ -572,6 +630,15 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   - controls a page made editable: main's facts (`editingHost`, `inControl`,
     the form of the submit button around an editable span) through the
     server's classes, and a click on that span sending the form;
+  - what Enter sends, on an external order form, a GET search whose button
+    posts and the user's own contact form and draft: a carriage return and
+    Shift with one in a text field, "3" typed with one, Enter on a checkbox and
+    a radio button, a date, a range and a list box typed with Enter, the
+    search, and both of the user's forms. Main's facts through the server's
+    classes ask in Auto mode and in Ask mode with the site's controls allowed;
+    inspecting sends nothing, and acting sends exactly the one post asked
+    about. A line feed typed into the field is refused when inspected and when
+    acting, and Enter on a drop-down select sends nothing on Windows;
   - the file chooser, `alert`, `mailto:`, `print` and clipboard shortcuts;
   - new windows: a page's own popup refused and recorded without its query; a
     `target=_blank` link, `window.open` in a click handler and a form sent to a

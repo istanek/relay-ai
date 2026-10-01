@@ -122,15 +122,31 @@ export function pageAgent(command, args) {
   };
   const deepActive = () => { let el = document.activeElement; while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; return el; };
   const describe = el => { const name = nameOf(el); return `${roleOf(el)}${name ? `: ${name}` : ""}`; };
-  const submitsForm = (el, form) => {
-    const tag = tagOf(el);
-    if (tag === "button") return el.type === "submit";
-    if (tag === "input" && (el.type === "submit" || el.type === "image")) return true;
-    if (tag !== "input" || !TEXT_INPUTS.has(el.type)) return false;
-    // Enter in a field submits implicitly when the form has a submit button or this is its only field.
-    const controls = [...form.elements];
-    return controls.some(control => (tagOf(control) === "button" && control.type === "submit") || (tagOf(control) === "input" && ["submit", "image"].includes(control.type)))
-      || controls.filter(control => tagOf(control) === "input" && TEXT_INPUTS.has(control.type)).length === 1;
+  // Inputs that Enter or Space activates like a button. Enter on any other input, or on a select, submits its form
+  // implicitly instead (Chromium's HTMLFormElement::SubmitImplicitly).
+  const BUTTON_INPUTS = new Set(["submit", "image", "button", "reset", "color", "file"]);
+  const submitButton = el => (tagOf(el) === "button" && el.type === "submit") || (tagOf(el) === "input" && (el.type === "submit" || el.type === "image"));
+  /**
+   * What Enter on a form field sends, as Chromium decides it (measured in Electron 44 for every input type and these
+   * layouts). It clicks a submit button among the form's controls in tree order, image buttons and controls tied to
+   * the form with form= included, so that button's formmethod and formaction apply. From a text input it is the first
+   * submit button, and a disabled one sends nothing; without any, the form's only text input sends the form itself.
+   * From any other input that is not a button, or from a list box, it is the first enabled one, and without one
+   * nothing is sent. A drop-down select opens its list instead, except on macOS (args.selectEnterSubmits).
+   * @returns {Element | HTMLFormElement | null} the button that is clicked, the form, or null when Enter sends nothing
+   */
+  const enterSubmitter = (el, form) => {
+    const text = tagOf(el) === "input" && TEXT_INPUTS.has(el.type);
+    if (tagOf(el) === "select" && !el.multiple && el.size <= 1 && !args.selectEnterSubmits) return null;
+    // form.elements leaves image buttons out; the form's own tree holds every control tied to it.
+    const controls = [...(form.getRootNode()?.querySelectorAll?.("button, input") ?? [])].filter(control => control.form === form);
+    for (const control of controls) {
+      if (!submitButton(control)) continue;
+      // Only a disabled control is passed over: aria-disabled does not stop a button.
+      if (!control.matches(":disabled")) return control;
+      if (text) return null;
+    }
+    return text && controls.filter(control => tagOf(control) === "input" && TEXT_INPUTS.has(control.type)).length === 1 ? form : null;
   };
   const factsOf = el => {
     const tag = tagOf(el), facts = { ref: refOf(el), tag, role: roleOf(el), name: nameOf(el) };
@@ -161,11 +177,14 @@ export function pageAgent(command, args) {
     const submitter = tag === "button" || tag === "input" ? el : enclosing(el, "button") ?? el;
     const form = submitter.form ?? el.closest?.("form") ?? null;
     if (form) {
-      const own = (tagOf(submitter) === "button" || tagOf(submitter) === "input") && ["submit", "image"].includes(String(submitter.type).toLowerCase());
-      facts.form = { method: String(own && submitter.hasAttribute("formmethod") ? submitter.formMethod : form.method).toLowerCase(),
-        action: String(own && submitter.hasAttribute("formaction") ? submitter.formAction : form.action).slice(0, 500),
+      // What it sends: a submit button its own submission; Enter in a field what the button Chromium clicks then sends.
+      const field = tagOf(submitter) === "select" || (tagOf(submitter) === "input" && !BUTTON_INPUTS.has(submitter.type));
+      const via = field ? enterSubmitter(submitter, form) : submitButton(submitter) ? submitter : null;
+      const button = via && via !== form ? via : null;
+      facts.form = { method: String(button?.hasAttribute("formmethod") ? button.formMethod : form.method).toLowerCase(),
+        action: String(button?.hasAttribute("formaction") ? button.formAction : form.action).slice(0, 500),
         hasPassword: [...form.elements].some(control => tagOf(control) === "input" && control.type === "password") };
-      facts.submits = submitsForm(submitter, form);
+      facts.submits = Boolean(via);
     }
     return facts;
   };
@@ -347,11 +366,18 @@ const NAMED_KEYS = {
   ...Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`f${index + 1}`, [`F${index + 1}`]])),
 };
 const MODIFIERS = { control: "control", ctrl: "control", shift: "shift", alt: "alt", option: "alt", meta: "meta", cmd: "meta", command: "meta", super: "meta", win: "meta" };
+// Sent alone, a carriage return is Return to Chromium (it submits forms) and a tab is Tab; a line feed is meant as
+// Enter. They are pressed as those keys, so main and the server's classes (lib/browserPolicy.ts) read them alike.
+const CONTROL_KEYS = { "\r": "enter", "\n": "enter", "\r\n": "enter", "\t": "tab" };
+// Other control, format and separator characters are no key anyone means, and some reach Chromium as named keys
+// (backspace, escape, delete): refused.
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Z}]/u;
 
 /**
  * "Control+Shift+ArrowDown" → { keyCode, char, modifiers } for sendInputEvent.
  * char is the text a keypress carries (Enter submits forms through it); keys
- * with Control, Alt or Meta type nothing.
+ * with Control, Alt or Meta type nothing. The server classifies keys through
+ * this same parse.
  * @param {string} key
  * @returns {{ name: string, keyCode: string, char?: string, modifiers: string[] }}
  */
@@ -363,14 +389,36 @@ export function parseKey(key) {
   const modifiers = [];
   for (const part of parts) {
     const modifier = MODIFIERS[part.trim().toLowerCase()];
-    if (!modifier) throw new Error(`Unknown modifier ${part.trim().slice(0, 20)} in ${key}; use Control, Shift, Alt or Meta.`);
+    if (!modifier) throw new Error(`Unknown modifier ${shownKey(part.trim())} in ${shownKey(key)}; use Control, Shift, Alt or Meta.`);
     if (!modifiers.includes(modifier)) modifiers.push(modifier);
   }
   const typing = !modifiers.some(modifier => modifier !== "shift");
-  const lower = name === " " ? "space" : name.trim().toLowerCase();
+  // A lone space is Space; blanks around a name are not part of it.
+  const lower = CONTROL_KEYS[name] ?? (name === " " ? "space" : name.trim().toLowerCase());
   if (NAMED_KEYS[lower]) { const [keyCode, char] = NAMED_KEYS[lower]; return { name: keyCode, keyCode, ...(char && typing ? { char } : {}), modifiers }; }
-  if ([...name].length === 1) return { name, keyCode: name, ...(typing ? { char: modifiers.includes("shift") ? name.toUpperCase() : name } : {}), modifiers };
-  throw new Error(`Unknown key ${name.slice(0, 20)}; use Enter, Tab, Escape, Space, Backspace, Delete, arrows, Home, End, PageUp, PageDown, F1-F12 or one character.`);
+  const bare = name.trim();
+  if ([...bare].length === 1 && !INVISIBLE.test(bare)) return { name: bare, keyCode: bare, ...(typing ? { char: modifiers.includes("shift") ? bare.toUpperCase() : bare } : {}), modifiers };
+  throw new Error(`Unknown key ${shownKey(name)}; use Enter, Tab, Escape, Space, Backspace, Delete, arrows, Home, End, PageUp, PageDown, F1-F12 or one character.`);
+}
+
+const invisible = text => INVISIBLE.test(text.replace(/ /g, ""));
+/** Part of a key for an error message: as written, or quoted with invisible characters as \u escapes (a tab, a no-break space). */
+const shownKey = text => {
+  const cut = text.slice(0, 20);
+  return invisible(cut) || !cut.trim() ? `'${cut.replace(/[\p{Cc}\p{Cf}\p{Z}]/gu, char => (char === " " ? char : `\\u${char.codePointAt(0).toString(16).padStart(4, "0")}`))}'` : cut;
+};
+
+/**
+ * A key for summaries and the approval card: as the model wrote it, or as parseKey reads it when it holds a control
+ * or another invisible character, so a carriage return reads "Enter" and "Shift+\r" reads "Shift+Enter".
+ */
+export function keyLabel(key) {
+  const text = String(key ?? "");
+  if (!invisible(text)) return text;
+  try {
+    const { name, modifiers } = parseKey(text);
+    return [...modifiers.map(modifier => modifier[0].toUpperCase() + modifier.slice(1)), name].join("+");
+  } catch { return shownKey(text); }
 }
 
 /** Copy, cut and paste would read or overwrite this computer's clipboard. */
@@ -384,17 +432,20 @@ export const CLIPBOARD_REFUSAL = "clipboard shortcuts are not available: they wo
 export const describeTarget = facts => `${facts.ref || "the page"} (${facts.role}${facts.name ? `: ${facts.name}` : ""})`;
 // Inputs whose value type sets directly, as pageAgent's prepareType does.
 const VALUE_TYPES = new Set(["date", "datetime-local", "month", "week", "time", "color", "range"]);
+// Single-line text inputs (pageAgent's TEXT_INPUTS). A line feed inserted into one submits its form, as Enter would
+// (measured: Chromium submits implicitly on a typed "\n"), and any other line break is dropped from the value.
+const SINGLE_LINE = new Set(["text", "search", "email", "url", "tel", "password", "number"]);
 
 /**
  * Why main does not act on a target, from its facts, the hit test (error,
- * covered) and the parsed key. Main gives the same answer when the server only
- * inspects the target as when it acts, so nobody is asked to approve a click
- * that cannot happen.
+ * covered), the parsed key and the text to type. Main gives the same answer when
+ * the server only inspects the target as when it acts, so nobody is asked to
+ * approve a click that cannot happen.
  * @param {"click" | "type" | "press"} action @param {Record<string, any>} facts
- * @param {{ error?: string, covered?: string, key?: { name: string, modifiers: string[] } }=} target
+ * @param {{ error?: string, covered?: string, key?: { name: string, modifiers: string[] }, text?: string }=} target
  * @returns {string | undefined}
  */
-export function actionRefusal(action, facts, { error, covered, key } = {}) {
+export function actionRefusal(action, facts, { error, covered, key, text } = {}) {
   const what = describeTarget(facts), colour = facts.tag === "input" && facts.type === "color";
   const picker = `${what} is a colour picker, which cannot open here; use type with a value such as #3366ff`;
   // Space or Enter on a colour input would open its picker, as a click would.
@@ -414,6 +465,8 @@ export function actionRefusal(action, facts, { error, covered, key } = {}) {
     if (facts.tag === "input" && facts.type === "file") return `${what} is a file input; uploads are out of scope`;
     if (facts.tag === "input" && (facts.type === "checkbox" || facts.type === "radio")) return `${facts.ref} is a ${facts.type}; use click to change it`;
     if (!facts.editable && facts.tag !== "select" && !(facts.tag === "input" && VALUE_TYPES.has(facts.type))) return `${what} does not take text; use click`;
+    // Typing never sends a form: only a key does, and the server classifies the key.
+    if (facts.tag === "input" && SINGLE_LINE.has(facts.type ?? "text") && /[\r\n]/.test(text ?? "")) return `${what} is a single-line field and takes no line breaks; type the text without them, and add key Enter to press Enter`;
     if (key && clipboardShortcut(key)) return CLIPBOARD_REFUSAL;
     if (colour && activates) return `${picker}, without a key`;
     return undefined;

@@ -56,16 +56,41 @@ function editable(action) {
     facts: { e1: { submits: true, form: post(), ...ce }, e2: { submits: true, form: post(true), ...ce }, e3: ce, e4: { ...ce, inControl: true, submits: true, form: post() }, e5: { ...ce, submits: false, form: post() } },
     effects: { e1: session => { session.page.text = "Editable shop\nOrder placed"; }, e3: session => { session.page.text = "Editable shop\nBought"; }, e4: session => { session.page.text = "Editable shop\nGift card ordered"; } } };
 }
+/**
+ * An order form with the facts main reports (measured in Electron 44): Enter in its quantity field, on its gift-wrap
+ * checkbox or in its delivery date posts the order, through the form's default button; so does a carriage return.
+ */
+const ORDER = "http://shop.spark-test.example/shop/order.html";
+function order(action) {
+  const sends = { submits: true, form: { method: "post", action, hasPassword: false } };
+  const placed = how => session => { session.page.text = `Order\nOrder placed ${how}`; };
+  return { title: "Order", text: "Order\nNothing ordered",
+    elements: [el("e1", "textbox", "Quantity", { tag: "input", type: "text", value: "1" }), el("e2", "checkbox", "Gift wrap", { tag: "input", type: "checkbox", checked: false }),
+      el("e3", "date input", "Delivery day", { tag: "input", type: "date", value: "2026-10-02" }), el("e4", "button", "Next step", { type: "button" })],
+    facts: { e1: { fieldName: "quantity", ...sends }, e2: sends, e3: sends, e4: { form: { method: "post", action, hasPassword: false } } },
+    effects: { "key:\r": placed("with CR"), "key:Shift+\r": placed("with Shift+CR"), "key:\n": placed("with LF"), "key:Enter": placed("with Enter"), "e1+\r": placed("after typing"), "e3+Enter": placed("for a day"),
+      e1: () => ({}), e2: session => { session.page.elements[1].checked = true; }, e4: session => { session.page.text = "Order\nStep 2"; } } };
+}
+/**
+ * Enter goes through the form's default button, whose formmethod and formaction count (measured): an external GET
+ * search whose button posts an order, and the user's own draft that saves locally but whose button sends elsewhere.
+ */
+const SEARCH = "http://shop.spark-test.example/shop/search.html";
+const overridden = action => ({ title: "Search", text: "Search\nNothing sent", elements: [el("e1", "searchbox", "Search", { tag: "input", type: "search", value: "lamp" })],
+  facts: { e1: { submits: true, form: { method: "post", action, hasPassword: false } } }, effects: { "e1+Enter": session => { session.page.text = "Search\nSent"; } } });
+
 const pages = { [SHOP]: controls("http://shop.spark-test.example"), "http://shop.spark-test.example/shop/details.html": { title: "Details", text: "Details", elements: [] },
   "form.html": controls("http://127.0.0.1:5173"), "http://127.0.0.1:5173/shop/item.html": controls("http://127.0.0.1:5173"), "http://127.0.0.1:5173/shop/details.html": { title: "Local details", text: "Details", elements: [] },
   "contact.html": contact("http://127.0.0.1:5173", "workspace"), "http://127.0.0.1:5173/contact.html": contact("http://127.0.0.1:5173", "loopback"),
-  [EDITABLE_SHOP]: editable("http://shop.spark-test.example/order"), "editable.html": editable("https://forms.spark-test.example/submit") };
+  [EDITABLE_SHOP]: editable("http://shop.spark-test.example/order"), "editable.html": editable("https://forms.spark-test.example/submit"),
+  [ORDER]: order("http://shop.spark-test.example/order"), "order.html": order("https://forms.spark-test.example/collect"),
+  [SEARCH]: overridden("http://shop.spark-test.example/order"), "draft.html": overridden("https://forms.spark-test.example/collect") };
 
 function setup(mode, fake = {}) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup()); useProvider("http://127.0.0.1:1/v1");
   Object.assign(process.env, { SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path, SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), IMAGE_GENERATOR_ENDPOINT: "" });
   saveHarnessSettings({ ...harnessSettings(), approvalMode: mode, maxRunSeconds: 60 });
-  for (const name of ["form.html", "contact.html", "editable.html"]) writeFileSync(join(temp.path, name), `<p>${name}</p>`);
+  for (const name of ["form.html", "contact.html", "editable.html", "order.html", "draft.html"]) writeFileSync(join(temp.path, name), `<p>${name}</p>`);
   const browser = installFakeBrowser({ pages, ...fake }); cleanups.push(() => browser.uninstall());
   const conv = createConversation(`Browser ${mode}`), entry = beginRun(conv.id, temp.path, "test", "test-model");
   cleanups.push(() => { try { stopRun(entry.run.id); } catch { /* Already ended. */ } finishRun(entry.run.id, "stopped"); entry.dispose(); });
@@ -282,6 +307,103 @@ for (const mode of ["auto", "ask"]) {
     assert.deepEqual(clicks(), ["e5"]);
   });
 }
+
+for (const mode of ["auto", "ask"]) {
+  test(`${mode === "auto" ? "Auto" : "Ask"} mode: a carriage return or line feed is Enter, so it asks before posting an order; a line break typed into the field is refused`, async () => {
+    const { entry, conv, browse, browser } = setup(mode), run = entry.run.id;
+    await browse({ action: "open", url: ORDER });
+    browser.sessions.get(run).page.focused = "e1";
+    const keys = () => browser.actions().filter(call => call.action === "press" || (call.action === "type" && call.key));
+    // Measured before this fix: "\r", "Shift+\r" and "3" with key "\r" posted the order in both modes without asking.
+    const asks = async (args, decision, label = "Enter") => {
+      const action = browse(args), approval = await pending(conv.id);
+      assert.equal(approval.browser.kind, "submit", JSON.stringify(args)); assert.equal(approval.browser.perOrigin, false);
+      assert.equal(approval.browser.reason, "Enter submits a form (POST)."); assert.equal(approval.browser.key, label, "the card names the key as it is pressed");
+      assert.deepEqual(approval.browser.form, { method: "post", target: "http://shop.spark-test.example/order" });
+      const before = keys().length;
+      decideApproval(approval.id, run, decision);
+      const result = (await action).result;
+      assert.equal(keys().length, before + (decision ? 1 : 0), "acted only once approved");
+      return result;
+    };
+    const pressed = await asks({ action: "press", key: "\r" }, true);
+    assert.equal(pressed.changed, "Order placed with CR"); assert.match(pressed.summary, /^Pressed Enter on e1 \(textbox: Quantity\)/);
+    assert.equal((await asks({ action: "press", key: "Shift+\r" }, true, "Shift+Enter")).changed, "Order placed with Shift+CR");
+    const typed = await asks({ action: "type", ref: "e1", text: "3", key: "\r" }, true);
+    assert.equal(typed.changed, "Order placed after typing"); assert.match(typed.summary, /^Typed 1 character into e1 \(textbox: Quantity\) and pressed Enter/);
+    const declined = await asks({ action: "press", key: "\n" }, false);
+    assert.equal(declined.error, "The user declined pressing Enter on 'Quantity' on shop.spark-test.example. Do not retry it; continue without it or ask the user.");
+    assert.ok(keys().every(call => /^[0-9a-f]{32}$/.test(call.expect)), "each carries the fingerprint the user approved");
+    // Inserting a line feed into the field would post the form as Enter does: main refuses it when inspecting, so nobody is asked.
+    for (const text of ["\n", "2\n", "\r"]) {
+      assert.equal((await browse({ action: "type", ref: "e1", text })).result.error, "e1 (textbox: Quantity) is a single-line field and takes no line breaks; type the text without them, and add key Enter to press Enter", JSON.stringify(text));
+    }
+    await settle(); assert.equal(pendingApprovals(conv.id).length, 0);
+    assert.equal(browser.actions().filter(call => call.action === "type" && !call.key).length, 0, "nothing was typed");
+  });
+
+  test(`${mode === "auto" ? "Auto" : "Ask"} mode: Enter on a checkbox or after typing a date posts the order and asks every time; a click on the checkbox is a control`, async () => {
+    const { entry, conv, browse, browser } = setup(mode), run = entry.run.id;
+    await browse({ action: "open", url: ORDER });
+    // In Ask mode a control asks once per site; allowed for the run, the site's controls run from then on.
+    if (mode === "ask") {
+      const action = browse({ action: "click", ref: "e4" }), approval = await pending(conv.id);
+      assert.equal(approval.browser.kind, "interact"); decideApproval(approval.id, run, true);
+      assert.equal((await action).result.changed, "Step 2");
+    } else assert.equal((await browse({ action: "click", ref: "e4" })).result.changed, "Step 2");
+    assert.match((await browse({ action: "click", ref: "e2" })).result.summary, /^Clicked e2 \(checkbox: Gift wrap\)/, "a click toggles it and sends nothing");
+    await settle(); assert.equal(pendingApprovals(conv.id).length, 0);
+    // Measured before this fix: main said the checkbox, radio, date and range sent nothing on Enter, and they posted the order.
+    browser.sessions.get(run).page.focused = "e2";
+    let action = browse({ action: "press", key: "Enter" }), approval = await pending(conv.id);
+    assert.deepEqual({ kind: approval.browser.kind, perOrigin: approval.browser.perOrigin, element: approval.browser.element, form: approval.browser.form },
+      { kind: "submit", perOrigin: false, element: { role: "checkbox", name: "Gift wrap" }, form: { method: "post", target: "http://shop.spark-test.example/order" } });
+    decideApproval(approval.id, run, false);
+    assert.equal((await action).result.declined, true);
+    action = browse({ action: "type", ref: "e3", text: "2026-10-03", key: "Enter" }); approval = await pending(conv.id);
+    assert.equal(approval.browser.kind, "submit"); assert.equal(approval.browser.text, "2026-10-03");
+    decideApproval(approval.id, run, true);
+    assert.equal((await action).result.changed, "Order placed for a day");
+    assert.deepEqual(browser.actions().filter(call => call.action === "press"), [], "Enter on the checkbox was not pressed");
+    assert.equal(browser.actions().filter(call => call.action === "type").length, 1);
+  });
+}
+
+test("the user's own page sending its form to an external site with a carriage return, or with Enter on a checkbox, asks as on that site", async () => {
+  const { entry, conv, browse, browser } = setup("auto"), run = entry.run.id;
+  await browse({ action: "open", url: "order.html" });
+  for (const [focused, key, role, name] of [["e1", "\r", "textbox", "Quantity"], ["e2", "Enter", "checkbox", "Gift wrap"]]) {
+    browser.sessions.get(run).page.focused = focused;
+    const action = browse({ action: "press", key }), approval = await pending(conv.id);
+    assert.deepEqual({ ...approval.browser, bot: undefined }, { site: "https://forms.spark-test.example", page: "order.html", action: "press", kind: "submit", perOrigin: false,
+      reason: "Enter submits a form (POST) from your own page to forms.spark-test.example, an external site.", element: { role, name }, key: "Enter",
+      form: { method: "post", target: "https://forms.spark-test.example/collect" }, mode: "auto", bot: undefined });
+    decideApproval(approval.id, run, false);
+    assert.equal((await action).result.error, `The user declined pressing Enter on '${name}' on forms.spark-test.example. Do not retry it; continue without it or ask the user.`);
+  }
+  // A click on the checkbox sends nothing: on the user's own page it runs.
+  assert.equal((await browse({ action: "click", ref: "e2" })).result.error, undefined);
+  await settle(); assert.equal(pendingApprovals(conv.id).length, 0);
+  assert.deepEqual(browser.actions().filter(call => call.action === "press"), []);
+});
+
+test("Enter in a field is decided by what the form's default button sends: an external search that posts an order, the user's draft that sends elsewhere", async () => {
+  const { entry, conv, browse, browser } = setup("auto"), run = entry.run.id;
+  // Measured before this fix: main reported the forms' own GET search and local save, and Enter posted elsewhere without asking.
+  await browse({ action: "open", url: SEARCH });
+  let action = browse({ action: "type", ref: "e1", text: "desk", key: "Enter" }), approval = await pending(conv.id);
+  assert.equal(approval.browser.kind, "submit"); assert.deepEqual(approval.browser.form, { method: "post", target: "http://shop.spark-test.example/order" });
+  decideApproval(approval.id, run, false);
+  assert.equal((await action).result.declined, true);
+  await browse({ action: "open", url: "draft.html" });
+  action = browse({ action: "type", ref: "e1", text: "desk", key: "Enter" }); approval = await pending(conv.id);
+  assert.equal(approval.browser.site, "https://forms.spark-test.example");
+  assert.equal(approval.browser.reason, "Enter submits a form (POST) from your own page to forms.spark-test.example, an external site.");
+  decideApproval(approval.id, run, true);
+  assert.equal((await action).result.changed, "Sent");
+  const typed = browser.actions().filter(call => call.action === "type");
+  assert.equal(typed.length, 1); assert.match(typed[0].expect, /^[0-9a-f]{32}$/, "held to the fingerprint the user approved");
+});
 
 test("the page waits for the user's decision past main's idle close, which applies again once the user has answered", async () => {
   const { entry, conv, browse, browser, clicks } = setup("auto"), run = entry.run.id;
