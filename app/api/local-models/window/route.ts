@@ -40,6 +40,8 @@ export async function POST(request: Request) {
     const legacy = values.LLAMA_MAX_CTX === "" ? legacyWindow() : null;
     saveConfigValues(values);
     if (legacy !== null) log("info", "config.llama_max_ctx_removed", { previous: legacy, window: value });
-    return Response.json({ connection: connectionSettings().endpoints.find(endpoint => endpoint.id === local.id), window: await localWindowFacts() }, { headers: { "cache-control": "no-store" } });
+    // The window is saved from here on: a failure to read its facts back must not report the save as failed.
+    const window = await localWindowFacts().catch(() => null);
+    return Response.json({ connection: connectionSettings().endpoints.find(endpoint => endpoint.id === local.id), window }, { headers: { "cache-control": "no-store" } });
   } catch (error) { return failed(400, error instanceof Error ? error.message : String(error)); }
 }

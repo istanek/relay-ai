@@ -6,7 +6,8 @@ import { contextLabel, presets } from "./ContextSelect";
 import { LocalWindowLimits } from "./LocalWindowLimits";
 
 export type LocalConnection = ConnectionSettings["endpoints"][number];
-export type WindowSaved = { connection: LocalConnection; window: LocalWindowFacts };
+/** window is null when the save succeeded but its facts could not be read back. */
+export type WindowSaved = { connection: LocalConnection; window: LocalWindowFacts | null };
 const tokens = (value: number) => value.toLocaleString("en-US");
 
 async function saveWindow(contextTokens: number | null): Promise<WindowSaved> {

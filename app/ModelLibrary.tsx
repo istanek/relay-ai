@@ -28,6 +28,8 @@ type Outcome = { id: string; repo: string; file: string; destination: string; st
 type Place = "get" | "review" | "advanced";
 const SETTING_UP = ["checking", "downloading", "extracting", "verifying"];
 const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
+/** Downloads name their Hugging Face repository; a copy from another app's folder names only its model. */
+const fromHub = (repo: string) => /^[\w-]+\/[\w.-]+$/.test(repo);
 const normal = (path: string) => path.replaceAll("\\", "/").toLowerCase();
 const statusLabel = (status: DownloadJob["status"]) => status === "completed" ? "Completed" : status === "failed" ? "Failed" : status === "interrupted" ? "Interrupted" : status === "cancelled" ? "Cancelled" : "Downloading";
 
@@ -37,20 +39,29 @@ const statusLabel = (status: DownloadJob["status"]) => status === "completed" ? 
  * place. Advanced: runtime, Hugging Face token, library folder and transfer history. Both views stay
  * mounted, so switching keeps the search, the review and the polling.
  */
-export default function ModelLibrary({ onDownloaded, disabled = false, view = "get", onView, installed = [], onLoad, loadBlocked = "", onSummary }: {
+export default function ModelLibrary({ onDownloaded, disabled = false, view = "get", onView, installed = [], onLoad, loadBlocked = "", onSummary, windowTokens = null }: {
   onDownloaded: () => void; disabled?: boolean;
   /** The Local models view shown; standalone the library shows Get models. */
   view?: View; onView?: (view: View) => void;
   installed?: OfflineModel[]; onLoad?: (model: OfflineModel) => void;
   /** Why a finished download cannot be loaded now, or "". */
   loadBlocked?: string; onSummary?: (summary: LibrarySummary) => void;
+  /** The window a load would ask for: checks made at another window are made again when it changes. */
+  windowTokens?: number | null;
 }) {
   const [settings, setSettings] = useState<Settings | null>(null), [jobs, setJobs] = useState<DownloadJob[]>([]), [external, setExternal] = useState<{ file: string; name: string; bytes: number; hidden?: boolean }[]>([]);
   const [query, setQuery] = useState(""), [runtime, setRuntime] = useState("llama"), [results, setResults] = useState<HubModel[]>([]), [file, setFile] = useState("");
   const [review, setReview] = useState<Review | null>(null), [filesOnly, setFilesOnly] = useState(false), [allHistory, setAllHistory] = useState(false);
   const [fit, setFit] = useState<{ key: string; assessment: ModelFit } | null>(null), [riskAccepted, setRiskAccepted] = useState("");
   const manifest = review?.manifest ?? null;
-  const fitKey = JSON.stringify([manifest?.repo, manifest?.revision, runtime, file, filesOnly]);
+  // Counts changes of a known window only, so the first read of the window does not repeat a check already made with it.
+  const [windowEpoch, setWindowEpoch] = useState(0), knownWindow = useRef<number | null>(null);
+  useEffect(() => {
+    if (windowTokens === null) return;
+    if (knownWindow.current !== null && knownWindow.current !== windowTokens) setWindowEpoch(value => value + 1);
+    knownWindow.current = windowTokens;
+  }, [windowTokens]);
+  const fitKey = JSON.stringify([manifest?.repo, manifest?.revision, runtime, file, filesOnly, windowEpoch]);
   const assessment = fit?.key === fitKey ? fit.assessment : null;
   const [hasSearched, setHasSearched] = useState(false), [searching, setSearching] = useState(false), [searchError, setSearchError] = useState("");
   const [outcomes, setOutcomes] = useState<Outcome[]>([]), [getOpened, setGetOpened] = useState(view === "get");
@@ -185,7 +196,8 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
   const installedRepo = (repo: string) => installed.some(model => model.repo === repo || normal(model.file).includes(`/${repo.toLowerCase()}/`));
   const readyModel = (outcome: Outcome) => outcome.destination ? installed.find(model => model.format !== "safetensors" && normal(model.file).startsWith(`${normal(outcome.destination)}/`)) : undefined;
   const dismiss = (id: string) => setOutcomes(current => current.filter(item => item.id !== id));
-  const installStatus = install && install.phase !== "idle" && <div className="sp-runtime-requirement" role="status" aria-label="Runtime installation"><strong>{install.message}</strong>{installing && <><progress {...(install.total && install.phase === "downloading" ? { max: install.total, value: install.downloaded } : {})} />{install.total > 0 && <small>{sizes(install.downloaded)} / {sizes(install.total)}</small>}<button type="button" onClick={() => void post({ action: "cancel-runtime" }, "advanced")}>Cancel setup</button></>}</div>;
+  // Shown in the Get models strip and in the Runtime card; a failed Cancel reports in the view it was clicked in.
+  const installStatus = (at: Place) => install && install.phase !== "idle" && <div className="sp-runtime-requirement" role="status" aria-label="Runtime installation"><strong>{install.message}</strong>{installing && <><progress {...(install.total && install.phase === "downloading" ? { max: install.total, value: install.downloaded } : {})} />{install.total > 0 && <small>{sizes(install.downloaded)} / {sizes(install.total)}</small>}<button type="button" onClick={() => void post({ action: "cancel-runtime" }, at)}>Cancel setup</button></>}</div>;
   // A failed action reports beside its controls; a library that cannot be read reports at the top of both views.
   const errorAt = (place: Place) => error && (error.at === place || (error.at === "all" && place !== "review")) && <p className="sp-modal-warn" role="alert">{error.text}</p>;
   const reason = !manifest ? "" : gguf && !file ? "Choose a GGUF file." : !assessment ? "Checking memory and disk space…" : assessment.diskEnough === false ? "Not enough disk space for this download."
@@ -196,7 +208,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
   const historyRows = allHistory ? history : history.slice(0, 6);
 
   const strip = (installing || install?.phase === "failed" || active || outcomes.length > 0) && <div className="sp-lm-strip">
-    {(installing || install?.phase === "failed") && installStatus}
+    {(installing || install?.phase === "failed") && installStatus("get")}
     {active && <section className="sp-downloads" aria-label="Active transfers">{activeJobs.map(job => {
       const share = job.total ? Math.round(100 * job.downloaded / job.total) : 0;
       return <div className="sp-download" key={job.id}>
@@ -214,7 +226,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
         {outcome.status === "completed" ? model && onLoad
           ? <button type="button" className="sp-lm-primary" disabled={Boolean(loadBlocked)} title={loadBlocked || undefined} onClick={() => { dismiss(outcome.id); onLoad(model); onView?.("installed"); }}>Load now</button>
           : onView && <button type="button" onClick={() => { dismiss(outcome.id); onView("installed"); }}>Show in Installed</button>
-          : <button type="button" disabled={mutating} onClick={() => { dismiss(outcome.id); retry(outcome); }}>Try again</button>}
+          : fromHub(outcome.repo) && <button type="button" disabled={mutating} onClick={() => { dismiss(outcome.id); retry(outcome); }}>Try again</button>}
         <button type="button" className="sp-lm-dismiss" aria-label="Dismiss" onClick={() => dismiss(outcome.id)}>×</button>
       </div>;
     })}
@@ -226,7 +238,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
       {errorAt("get")}
       <div className="sp-lm-browse" hidden={Boolean(review)}>
         {/* Reviewing reads only; the review's Download stays gated while another transfer or runtime setup runs. */}
-        {getOpened && <ModelRecommendations disabled={mutating} onChoose={chooseRecommendation} installedFiles={installedFiles} downloading={downloading} onShowInstalled={onView && (() => onView("installed"))} />}
+        {getOpened && <ModelRecommendations disabled={mutating} onChoose={chooseRecommendation} installedFiles={installedFiles} downloading={downloading} onShowInstalled={onView && (() => onView("installed"))} windowEpoch={windowEpoch} />}
         <section className="sp-lm-search">
           <div className="sp-lm-section-head"><h3>Search Hugging Face</h3><p>Any public model repository. Nothing downloads until you review it.</p></div>
           <div className="sp-lm-search-panel">
@@ -306,7 +318,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
           <h3 id="sp-lm-runtime-title">Runtime</h3>
           <p>{host} · {settings?.runtimeInstalled ? "llama.cpp executable found" : "Native llama.cpp installs when needed"}</p>
           {settings?.native?.automatic && !settings.runtimeInstalled && !installing && <button type="button" disabled={disabled || busy || active} onClick={() => void post({ action: "install-runtime" }, "advanced")}>Set up native runtime</button>}
-          {installStatus}
+          {installStatus("advanced")}
           <label className="sp-agent-field"><span>llama-server executable</span><input aria-label="llama-server executable" value={exe} onChange={event => setExe(event.target.value)} /></label>
           {settings && !settings.runtimeInstalled && <p className="sp-modal-note">Leave the default path for automatic native setup, or choose your own installed build.</p>}
           <button type="button" disabled={disabled || busy || !exe} onClick={() => void post({ action: "settings", llamaExecutable: exe }, "advanced")}>Save runtime path</button>
@@ -324,7 +336,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
         <div className="sp-lm-card"><table className="sp-lm-history"><thead><tr><th scope="col">Model</th><th scope="col">Status</th><th scope="col">Size</th><th scope="col">Date</th></tr></thead>
           <tbody>{historyRows.map(job => <tr key={job.id}>
             <td><span className="sp-transfer-name">{job.kind === "image-support" ? `Image support · ${job.repo}` : job.repo}</span><code>{job.status === "completed" ? job.destination : job.error}</code>
-              {job.kind !== "image-support" && (job.status === "failed" || job.status === "interrupted") && <button type="button" className="sp-lm-link" disabled={mutating} onClick={() => retry(job)}>Download again</button>}</td>
+              {job.kind !== "image-support" && fromHub(job.repo) && (job.status === "failed" || job.status === "interrupted") && <button type="button" className="sp-lm-link" disabled={mutating} onClick={() => retry(job)}>Download again</button>}</td>
             <td><span className="sp-transfer-status" data-status={job.status}>{statusLabel(job.status)}</span></td>
             <td>{sizes(job.status === "completed" ? job.total : job.downloaded)}</td>
             <td>{new Date(job.created).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</td></tr>)}</tbody></table>

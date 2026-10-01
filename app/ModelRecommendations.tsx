@@ -1,28 +1,33 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { modelCatalog } from "@/lib/modelCatalog";
 import type { ModelRecommendation, ModelRecommendations as RecommendationsResponse } from "@/lib/modelRecommendationTypes";
 const size = (n: number) => n >= 1024 ** 4 ? `${(n / 1024 ** 4).toFixed(1)} TiB` : `${(n / 1024 ** 3).toFixed(1)} GiB`;
 const context = (n: number) => `${Math.round(n / 1024)}K`;
 const UNVERIFIED = "Memory needed for the conversation context could not be estimated for this model. This does not mean loading failed; the model may need more memory than the estimate. Review download shows the full check.";
-export default function ModelRecommendations({ disabled, onChoose, installedFiles, downloading, onShowInstalled }: {
+export default function ModelRecommendations({ disabled, onChoose, installedFiles, downloading, onShowInstalled, windowEpoch = 0 }: {
   disabled: boolean; onChoose: (model: ModelRecommendation) => void;
   /** Lower-case file names of installed GGUF models, and of files downloading now with their progress. */
   installedFiles?: Set<string>; downloading?: Map<string, number | null>; onShowInstalled?: () => void;
+  /** Changes when the server context window changes: the memory checks are made again at the new window. */
+  windowEpoch?: number;
 }) {
   const [data, setData] = useState<RecommendationsResponse | null>(null), [error, setError] = useState(""), [loading, setLoading] = useState(true), [refresh, setRefresh] = useState(0);
+  const forced = useRef(0);
   useEffect(() => {
+    // Only the Refresh button re-reads hardware and Hugging Face; a new window only re-assesses.
+    const reread = refresh > forced.current; forced.current = refresh;
     const controller = new AbortController(); setData(null); setError(""); setLoading(true);
     void (async () => {
       try {
-        const response = await fetch(`/api/model-recommendations${refresh ? "?refresh=1" : ""}`, { signal: controller.signal, cache: "no-store" });
+        const response = await fetch(`/api/model-recommendations${reread ? "?refresh=1" : ""}`, { signal: controller.signal, cache: "no-store" });
         const result = await response.json(); if (!response.ok) throw new Error(result.error || "Could not check recommendations.");
         if (!controller.signal.aborted) setData(result);
       } catch (e) { if (!controller.signal.aborted) setError((e as Error).message); }
       finally { if (!controller.signal.aborted) setLoading(false); }
     })();
     return () => controller.abort();
-  }, [refresh]);
+  }, [refresh, windowEpoch]);
   const hardware = data?.hardware, unified = hardware?.gpus.some(g => g.unified);
   return <section className="sp-recommendations" aria-label="Recommended local models" aria-busy={loading}>
     <header className="sp-lm-section-head"><h3>Recommended for this computer</h3>

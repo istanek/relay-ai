@@ -1,6 +1,6 @@
 "use client";
 import { RECOMMENDED_OUTPUT_TOKENS } from "@/lib/outputBudget";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ConnectionSettings, EndpointModels, HarnessSettings } from "@/lib/types";
 import ContextSelect from "./ContextSelect";
 import AgentProfile from "./AgentProfile";
@@ -93,12 +93,14 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
   }, []);
   useEffect(() => { if (localConnection) mergeLocal(localConnection); }, [localConnection, mergeLocal]);
   const windowSaved = (saved: WindowSaved) => { mergeLocal(saved.connection); setWindowRevision(value => value + 1); };
-  const dirty = Boolean(settings && connections && savedDraft && (typeSafeKey || removeTypeSafeKey || JSON.stringify({ settings, connections }) !== JSON.stringify(savedDraft)));
+  const edited = useMemo(() => Boolean(settings && connections && savedDraft && JSON.stringify({ settings, connections }) !== JSON.stringify(savedDraft)), [settings, connections, savedDraft]);
+  const dirty = edited || Boolean(typeSafeKey || removeTypeSafeKey);
   const save = async () => {
     setSaving(true); setError("");
     try {
       // The local server window saves on its own: send the saved window, never an older copy this draft may hold.
-      await windowSavesSettled();
+      // A save that does not answer within 15 s must not keep Settings locked; the read below still gets what is saved.
+      await Promise.race([windowSavesSettled(), new Promise(resolve => setTimeout(resolve, 15000))]);
       let draft = connections;
       const local = draft?.endpoints.find(endpoint => endpoint.localServer);
       if (draft && local) {

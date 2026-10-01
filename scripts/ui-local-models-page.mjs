@@ -57,7 +57,7 @@ const libraryState = { settings: { directory: library, llamaExecutable: "C:\\Use
   externalModels: [{ file: "D:\\LM Studio\\models\\openai\\gpt-oss-20b-MXFP4.gguf", name: "gpt-oss-20b-MXFP4.gguf", bytes: 12.1 * GiB }, { file: "D:\\LM Studio\\models\\Qwen\\Qwen3-8B-Q4_K_M.gguf", name: "Qwen3-8B-Q4_K_M.gguf", bytes: 4.7 * GiB, hidden: true }] };
 const results = [["unsloth/Qwen3-Coder-Next-GGUF", 412380], ["unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF", 1208114], ["Qwen/Qwen3-Coder-Next-GGUF", 96522], ["bartowski/Qwen_Qwen3-Coder-30B-A3B-Instruct-GGUF", 88740], ["lmstudio-community/Qwen3-Coder-Next-GGUF", 41903, true]]
   .map(([id, count, gated]) => ({ id, downloads: count, gated: Boolean(gated) }));
-let app, serverProcess, page, log = "", windowSaves = 0, loads = 0;
+let app, serverProcess, page, log = "", windowSaves = 0, loads = 0, recommendationRequests = 0, fitChecks = 0;
 const errors = [];
 const provider = await fakeProvider((_body, response, _n, request) => { assert.equal(request.method, "GET", "This check must not run inference"); response.end(JSON.stringify({ data: [{ id: "test-model" }] })); }, { metadata: true });
 const evaluate = expression => page.evaluate(expression);
@@ -83,7 +83,7 @@ try {
   page = await app.firstWindow(); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000); page.on("pageerror", error => errors.push(error.message));
   await page.addInitScript(() => Object.defineProperty(document, "hidden", { get: () => false }));
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.route("**/api/model-recommendations*", route => route.fulfill({ json: { hardware, models: catalog, suggestedId: "qwen36-35b", checkedAt: Date.now() } }));
+  await page.route("**/api/model-recommendations*", route => { recommendationRequests++; return route.fulfill({ json: { hardware, models: catalog, suggestedId: "qwen36-35b", checkedAt: Date.now() } }); });
   await page.route(/\/api\/local-models(?:\?.*)?$/, route => {
     const url = new URL(route.request().url());
     if (route.request().method() === "POST") { loads++; return route.fulfill({ status: 409, json: { error: "Fixture: loading is not part of this check." } }); }
@@ -104,7 +104,7 @@ try {
   await page.route("**/api/model-library", route => {
     if (route.request().method() === "GET") return route.fulfill({ json: libraryState });
     const body = route.request().postDataJSON();
-    if (body.action === "check-fit") return route.fulfill({ json: { assessment: catalog.find(item => item.repo === body.repo)?.assessment ?? fit(18 * GiB) } });
+    if (body.action === "check-fit") { fitChecks++; return route.fulfill({ json: { assessment: catalog.find(item => item.repo === body.repo)?.assessment ?? fit(18 * GiB) } }); }
     throw new Error(`Unexpected library action ${body.action}`);
   });
   await page.reload();
@@ -208,6 +208,20 @@ try {
   await settings.getByRole("button", { name: "Get models", exact: true }).click();
   await recommendations.waitFor(); assert.equal(await search.inputValue(), "qwen3 coder"); assert.equal(await found.getByRole("listitem").count(), 5);
   console.log("Review: in-place step, fit tiles, what happens next, gating and back with kept search passed.");
+
+  // A new server window re-assesses an open review and the recommendations at that window, once per change.
+  await recommendations.getByRole("article", { name: "Qwen3.6 35B-A3B" }).getByRole("button", { name: /Review download/ }).click();
+  await report.getByText("May fit, with limitations", { exact: true }).waitFor();
+  const [requestsBefore, checksBefore] = [recommendationRequests, fitChecks];
+  await tab(/^Installed/).click(); await windowSelect.selectOption("65536");
+  await card.getByText("Saved · used the next time a model loads", { exact: true }).waitFor();
+  await tab(/^Get models/).click();
+  await page.waitForFunction(() => document.querySelector("[aria-label='Hardware compatibility'] strong")?.textContent === "May fit, with limitations");
+  await page.waitForTimeout(300);
+  assert.deepEqual([recommendationRequests - requestsBefore, fitChecks - checksBefore], [1, 1], "one new recommendations read and one new check");
+  await tab(/^Installed/).click(); await windowSelect.selectOption("32768"); await card.getByText(/Runs with 32,768 tokens/).waitFor();
+  await tab(/^Get models/).click(); await settings.getByRole("button", { name: "Get models", exact: true }).click(); await recommendations.waitFor();
+  console.log("Window change: the open review and the recommendations are checked again at the new window passed.");
 
   // Advanced: runtime, token, folder and a flat history; a view survives switching Settings sections.
   await tab("Advanced").click();

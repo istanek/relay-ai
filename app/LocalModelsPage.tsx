@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { OfflineModel } from "@/lib/offlineModels";
-import type { LocalWindowFacts } from "@/lib/localWindow";
+import { requestedWindow, type LocalWindowFacts } from "@/lib/localWindow";
 import ModelLibrary, { type LibrarySummary } from "./ModelLibrary";
 import RunningModelCard from "./RunningModelCard";
 import InstalledModels from "./InstalledModels";
@@ -29,7 +29,7 @@ export default function LocalModelsPage({ view, onView, models, scanned, server,
   onLoad: (model: OfflineModel) => void; onStop: () => void; onRefresh: () => void; onDelete: (model: OfflineModel) => void;
   onWindowSaved: (saved: WindowSaved) => void;
 }) {
-  const [facts, setFacts] = useState<LocalWindowFacts | null>(null), [factsError, setFactsError] = useState("");
+  const [facts, setFacts] = useState<LocalWindowFacts | null>(null), [factsError, setFactsError] = useState(""), [factsRevision, setFactsRevision] = useState(0);
   const [summary, setSummary] = useState<LibrarySummary>({ active: false, progress: null, external: 0 }), [help, setHelp] = useState(false);
   const tabs = useRef<Partial<Record<LocalView, HTMLButtonElement | null>>>({});
   const current: LocalView = view ?? (!scanned || models.length || server?.ours || server?.loading ? "installed" : "get");
@@ -45,7 +45,12 @@ export default function LocalModelsPage({ view, onView, models, scanned, server,
       setFacts(data.window); setFactsError("");
     }).catch(caught => { if (!controller.signal.aborted) setFactsError((caught as Error).message); });
     return () => controller.abort();
-  }, [serverKey]);
+  }, [serverKey, factsRevision]);
+  const windowSaved = (saved: WindowSaved) => {
+    // A save that could not read the facts back still saved: read them again rather than show the old window.
+    if (saved.window) setFacts(saved.window); else setFactsRevision(value => value + 1);
+    onWindowSaved(saved);
+  };
   const root = useRef<HTMLDivElement>(null);
   const show = (next: LocalView, focusTab = false) => {
     if (next !== current) {
@@ -80,7 +85,7 @@ export default function LocalModelsPage({ view, onView, models, scanned, server,
     </ul></div>
     <section className="sp-lm-panel" role="tabpanel" id="sp-lm-panel-installed" aria-labelledby="sp-lm-tab-installed" tabIndex={-1} hidden={current !== "installed"}>
       <RunningModelCard server={server} models={models} busy={busy} failure={failure} facts={facts} factsError={factsError} blocked={blocked} botName={botName} selected={selected}
-        onReload={onLoad} onStop={onStop} onWindowSaved={saved => { setFacts(saved.window); onWindowSaved(saved); }} />
+        onReload={onLoad} onStop={onStop} onWindowSaved={windowSaved} />
       <div className="sp-lm-section-head">
         <h3>Installed {scanned && <span className="sp-lm-count">{models.length}</span>}</h3>
         <p>One model runs at a time. Load switches to it.</p>
@@ -97,6 +102,6 @@ export default function LocalModelsPage({ view, onView, models, scanned, server,
             {summary.external > 0 && <button type="button" className="sp-lm-link" onClick={openFound}>or copy {summary.external === 1 ? "the GGUF file" : `${summary.external} GGUF files`} already on this computer</button>}</div></div>}
     </section>
     <ModelLibrary view={current} onView={show} disabled={changing || running} onDownloaded={onRefresh} installed={models} onLoad={onLoad}
-      loadBlocked={changing ? "Wait for the current model change to finish." : blocked} onSummary={setSummary} />
+      loadBlocked={changing ? "Wait for the current model change to finish." : blocked} onSummary={setSummary} windowTokens={facts ? requestedWindow(facts).tokens : null} />
   </div>;
 }
