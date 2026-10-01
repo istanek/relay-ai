@@ -1,13 +1,15 @@
 # Built-in browser
 
-Status 2026-10-01, branch `feature/agent-browser`: steps B1–B3 of the browser
-plan are in, with the fixes from their independent verification. That is the
-shared request policy (`electron/browser-policy.js`), the HTML verifier built on
-it, the main-process sessions (`electron/browser-sessions.js`, bridge
-`globalThis.__sparkChatBrowser`) and the server policy
-(`lib/browserPolicy.ts`). The model-facing `browser` tool, its
-approval card, the bot toolsets and the live view are later steps. Until they
-land, nothing in the app calls the bridge, so no model sees the browser yet.
+Status 2026-10-01, branch `feature/agent-browser`: steps B1–B6 of the browser
+plan are in. That is the shared request policy (`electron/browser-policy.js`),
+the HTML verifier built on it, the main-process sessions
+(`electron/browser-sessions.js`, bridge `globalThis.__sparkChatBrowser`), the
+server policy (`lib/browserPolicy.ts`), and now the model-facing `browser` tool
+(`lib/browserTool.ts`), its wiring and its approval card. Still to come: the
+agent guidance (the skills note and the `run_command` hint, B7), the bundled
+bots' toolsets and their migration (B8), the capabilities line (B9) and the live
+view (B10). Until B8, bots with an explicit tool list (Picaso, Einstein, Elon)
+do not see the tool; Spark and Mia, which have no list, do.
 
 Why it exists: agents drove Chrome through the agent-browser CLI skill, which
 starts PowerShell and an x64-emulated CLI for every step. One `| Out-String` on
@@ -196,6 +198,116 @@ stays held, so none of its scripts run.
   file carries `fidelity`. Electron allows that from `file://`; Chrome and Edge
   refuse it when the file is double-clicked.
 
+## The `browser` tool (server)
+
+`lib/browserTool.ts` turns the bridge into one model tool. It checks the
+arguments, resolves targets, applies the approval rules, asks the user where
+they say so and formats each reply. It never formats in main and never acts
+without main.
+
+- **Availability.** The tool is in the catalog right after `fetch_page`
+  (1,433 bytes of schema, about 478 estimated tokens, one tool with an `action`
+  enum). `availableTools` offers it only when the bridge is version 1, so it is
+  absent under `npm run dev`, `app:dev` and in node tests, and the catalog is
+  the same there as before. Main installs the bridge before the server starts,
+  so availability never changes within a process. A direct call without the
+  bridge fails with "The built-in browser runs only inside the RTX SPARK AI
+  desktop app…". Its own tool group, **Browser**, keeps the existing groups
+  unchanged. The stage label is "Using the browser" with a globe icon.
+- **Who may use it.** Delegated workers never (it is not in
+  `lib/workerPolicy.ts`); a bot's allow-list applies as for every tool.
+- **Sessions.** The key is the run id, so handoffs inside a run share one
+  session; without a run it is `conv:<conversationId>`. `lib/execution.ts`
+  closes the run's session when the run ends, however it ends (completed,
+  failed, stopped), before it releases the workspace.
+- **Arguments.** Each action names what it lacks: `click` needs `ref`, `type`
+  needs `ref` and `text` (an empty text clears the field), `press` needs `key`,
+  `wait` needs `text` or `ms`. Refs must look like `e3`; keys are parsed as main
+  parses them. Targets go through `normalizeTarget` before anything reaches main.
+  Thrown messages never carry a query string.
+- **Replies.** At most 6 KB of JSON, summary first, so a reply is never
+  archived (10 KB). Caps step down until the reply fits.
+  - `open`, `snapshot` and any action that navigated: `url` (workspace files
+    relative to the workspace, web pages as origin and path), `title`,
+    `status`, `ms`, `page` and the buffers. `page` is one string without double
+    quotes: a `viewport 1280x800 · scroll y/height` line, up to 40 element lines
+    of at most 120 characters (in view first, then `(outside the viewport:)`),
+    a `(+N more; scroll or use text to filter)` line, and `text:` with up to
+    2,000 characters of visible text.
+  - `click`, `type`, `press`, `scroll`, `wait` and `back` on the same page: a
+    delta against the last reply: the new visible lines (`changed`), how many
+    lines went (`removedLines`), and the new or changed elements, or for
+    `scroll` the elements that came into view. A URL change counts as a
+    navigation and returns the whole page.
+  - Buffers: console errors as `source:line message` (identical ones once, with
+    a count), failed and blocked requests, popups. Every reply shows what is new
+    since the previous reply; a `snapshot` shows the current page's last 10
+    errors and 5 failed and blocked requests. Main's notes (dialogs, a
+    cancelled login, a crash) and the `file://` fidelity note go into `note`.
+  - Passwords are shown as `(n characters hidden)` even if main sent a value.
+  - The summary carries no timing, so the run's progress guard (which ignores
+    `ms`) sees seven identical snapshots as no new evidence and stops the
+    loop. The stage detail is the summary with the time after its first part,
+    at most 120 characters.
+- **Screenshots.** The PNG of the viewport is saved as
+  `screenshots/browser-<first 10 hex of its SHA-256>.png`: the same picture is
+  the same file and the same result. A different file already under that name
+  is never overwritten; a longer name is used. The file opens in the side panel
+  like a generated image. Its pixels go to the model, as WebP of at most 1,536
+  pixels, only for `screenshot` and only when the speaking model takes images:
+  the run asks `modelContext` once per model, unknown counts as yes, as for
+  `view_image`, and an explicit no keeps them back with the reason in the
+  reply. `open` and `snapshot` never attach pixels: every tool image is sent
+  again in every later round.
+- **Timeouts and Stop.** Main bounds every action (open 20 s, wait its `ms`
+  plus 1 s, others 10 s). If main itself does not answer within that plus
+  15 s, the server closes the session and returns a plain error. Stop rejects
+  the call at once; main destroys the window.
+- **Log.** One `browser.action` line per call: run id, action, scope, ms,
+  navigated, counts of new errors, failed and blocked requests, and the
+  outcome (`ok`, `error`, `refused`, `declined`, `stopped`, `failed`). No URL,
+  no typed text, no page content.
+
+### Approvals in practice
+
+`click`, `type` and `press` go through these steps:
+
+1. Main describes the target without acting (`phase: "inspect"`): element facts,
+   the page URL and a fingerprint.
+2. `classifyAction` and `decide` (below) give run, ask or refuse, by the page's
+   scope.
+3. Asking pauses the run (its time budget too) and shows the approval card;
+   see below.
+4. Main acts. On an external page it acts only if the fingerprint is still the
+   one classified and approved, for every class. Otherwise nothing happens and
+   the reply says so. A page cannot rename a "Next" button to "Place order" or
+   point its form elsewhere between the check and the click. The user's own
+   pages run every class, so their changing controls are not held to it.
+
+- **Refusals** come back as the result's `error`: credentials on external
+  sites, blocked classes, and anything that would ask when there is no run.
+- **A decline is an answer, not a stop**
+  (`decideApproval` stops the run only for other tools). The result is
+  `{ declined: true, error: "The user declined clicking 'Place order' on
+  shop.example.com. Do not retry it; continue without it or ask the user." }`.
+  The same element on the same site is not asked about again in that run.
+- **Approvals are per run.** "Allow on {site} for this run" (Ask mode,
+  controls) covers the rest of that run only, handoffs included.
+- **The card** (`app/ToolApproval.tsx`, `ToolApprovalRequest.browser`):
+  - The title is "Allow this browser action?" in Ask mode and "Approval
+    required even in Auto mode" in Auto mode.
+  - "{Bot} wants to click 'Place order' on {site} (external site)." For a form
+    sent with Enter it says "submit a form".
+  - "Why this pauses: …", the page (origin and path) and where a form sends
+    to. Typed text is shown, at most 200 characters; it is never a secret,
+    because secret fields on external sites are refused before asking.
+  - The buttons are "Don't allow" and "Allow once", or "Allow on {site} for
+    this run" for a control in Ask mode.
+  - The site is shown as its host for https, and with its scheme otherwise.
+- **Binding.** The approval is bound like every other one (`lib/toolApprovals.ts`):
+  a changed bot, model or connection before the decision invalidates it, stops
+  the run, and nothing is clicked.
+
 ## Request policy
 
 The same code decides in main (`browserRequestAllowed`) and on the server
@@ -314,6 +426,14 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   are refused.
 - **Electron's `file://` is more permissive than Chrome's.** The fidelity flag
   covers only the cases it can detect.
+- **Frames take the page's scope.** The rules look at the page's own URL. An
+  external frame inside a workspace page is not listed element by element, but
+  a click on the frame itself, when it is listed (`tabindex`), lands inside it
+  under the workspace page's rules.
+- **Screenshots cost context.** Every attached screenshot is sent again in each
+  later round of the run (about 4,096 estimated tokens each, `lib/context.ts`).
+  Only `screenshot` attaches pixels; on a small window, `snapshot` and the
+  canvas figures are the cheaper evidence.
 - **Platforms.** Offscreen rendering, capture and trusted input were measured
   only on this Snapdragon arm64 machine (Electron 44.4.1). x64 and macOS are
   unverified.
@@ -329,6 +449,30 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     connections, classes including the Czech verbs, consequential links, keys
     typed into secret fields, colour inputs, the full mode × scope × class
     matrix and its fail-closed edges.
+  - `tests/browser-tool.test.mjs`, against a fake bridge
+    (`tests/fakeBrowser.mjs`) that keeps sessions, sequence numbers and
+    fingerprints like main:
+    - no bridge, no tool;
+    - refused targets never reach the bridge;
+    - per-action argument errors;
+    - replies, deltas and navigations, errors once and per page;
+    - the 6 KB cap with viewport-first elements, no double quotes and no
+      password;
+    - one session per run, closed on completed, failed and stopped runs;
+    - content-addressed screenshots in the side panel, and the vision gate;
+    - the progress and loop guards;
+    - Stop and a bridge that stops answering;
+    - log lines without URLs or typed text.
+  - `tests/approvals-browser.test.mjs`: the Auto and Ask matrix through
+    `executeTool` and the approvals API:
+    - the preview on the card;
+    - a decline that continues the run and is not asked again;
+    - one act with the approved fingerprint;
+    - a changed element or bot acts on nothing;
+    - once per site, credentials refused without asking;
+    - the user's own pages never ask;
+    - an external page swapping a control for a submit between the check and
+      the click acts on nothing.
 - **`scripts/ui-browser.mjs`** runs against the actual `electron/main.js` and the
   built standalone server. It uses an isolated profile and workspace, loopback
   fixtures only, and fixture CDN and external host names mapped to loopback with
@@ -363,6 +507,20 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   - closing the main window with a live session while a hidden helper window
     keeps the app alive (sessions gone, a later `open` refused, exit 0 once the
     helper goes), and quitting with a live session (exit 0).
+- **`scripts/ui-agent-browser.mjs`** runs the tool through the actual app with
+  a scripted mock model, loopback fixtures and an "external" shop mapped with
+  `--host-resolver-rules`. It covers:
+  - on a loopback app in Auto mode: open, type with Enter, click, a filtered
+    snapshot, a screenshot and a page with a console error and a missing image;
+  - the model receives the delta "Saved: Spark check" and the error with its
+    source and line;
+  - six "Using the browser" stages with their details;
+  - the screenshot as image evidence and in the side panel;
+  - no browser window after the run;
+  - in Ask mode on the shop: the card with Allow once and Don't allow (light
+    and dark, surviving a reload), a decline the run continues from, a control
+    asked once for the site, and the allowed order sent exactly once while the
+    declined one never reached the server.
 - **Integrated sign-in, measured** with a standalone Electron probe and an
   NTLM fixture that refuses any `Authorization` header, recording only its
   scheme. Without an allowlist, the dotless intranet name received `NTLM` with no
@@ -387,3 +545,14 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   probe: 1,115–1,125 ms against 137–145 ms either way), so it is process
   start-up on this machine, not the guard. Sending a frame's guard commands
   together or one by one made no measurable difference.
+
+  Through the tool, in `ui-agent-browser` on 2026-10-01 (two runs, the same
+  loaded machine), main's `ms` per action:
+
+  | Action | Time |
+  |---|---|
+  | open of the loopback app, the first in a run (session start, canvas check) | 596–610 ms |
+  | type with Enter, click | 164–172 ms |
+  | snapshot of a page with a canvas (two captures 300 ms apart) | 330–343 ms |
+  | screenshot | 34–44 ms |
+  | open of a second page in the same session | 185–189 ms |

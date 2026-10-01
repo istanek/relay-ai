@@ -1,0 +1,286 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { createServer as createNetServer } from "node:net";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { fakeProvider, reply } from "../tests/helpers.mjs";
+
+/**
+ * The model-facing `browser` tool in the actual app (electron/main.js with the
+ * built standalone server inside it). A scripted mock model drives it against a
+ * loopback test server: open, type with Enter, click, a filtered snapshot, a
+ * screenshot (saved in the workspace, shown in the side panel and as image
+ * evidence) and a page with a console error and a failed request. Then, in Ask
+ * mode, it clicks on an "external" shop: the approval card asks with Allow once
+ * and Don't allow; declining is an answer and the run goes on; a plain control
+ * asks once per site; the approved order is sent exactly once. No browser
+ * window is left after either run.
+ *
+ * Isolated profile, database, configuration, agent home and workspace under
+ * tests/.tmp; loopback fixtures and a fake OpenAI-compatible provider on
+ * ephemeral ports. The "external" shop is a --host-resolver-rules name mapped
+ * to the loopback fixture, so nothing leaves this machine. Captures are the app
+ * window's own webContents.capturePage() only, light and dark.
+ *
+ *   SPARK_PLAYWRIGHT_MODULE=<playwright/index.mjs> SPARK_BUILD_DIR=.next-check node scripts/ui-agent-browser.mjs
+ */
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+assert.equal(existsSync(join(root, ".env.local")), false, "Do not load developer provider config");
+const output = join(root, "tests/.tmp", `ui-agent-browser-${Date.now()}`), workspace = join(output, "workspace");
+mkdirSync(workspace, { recursive: true });
+
+// ---- Fixture pages: a loopback dev app and an "external" shop on the same loopback server --------------------
+const SHOP_HOST = "shop.spark-test.example", SHOP = `http://${SHOP_HOST}/shop/item.html`;
+const orders = [], siteHits = [];
+const APP = `<!doctype html><html><head><title>Spark local app</title><style>body{font:16px system-ui;margin:24px;background:#fafafa}canvas{display:block;margin-top:12px;border:1px solid #888}</style></head><body>
+<h1>Spark local app</h1>
+<form id="f"><label for="name">Name</label> <input id="name" name="name"> <button id="save">Save</button></form>
+<p id="status">Nothing saved</p>
+<button id="add" type="button">Add item</button>
+<ul id="items"></ul>
+<canvas id="scene" width="320" height="120"></canvas>
+<script>
+const status = document.getElementById("status"), items = document.getElementById("items");
+document.getElementById("f").addEventListener("submit", event => { event.preventDefault(); status.textContent = "Saved: " + document.getElementById("name").value; });
+document.getElementById("add").onclick = () => { const item = document.createElement("li"); item.textContent = "Item " + (items.children.length + 1); items.append(item); };
+const g = document.getElementById("scene").getContext("2d"); let x = 0;
+(function frame() { g.fillStyle = "#123456"; g.fillRect(0, 0, 320, 120); g.fillStyle = "#ff8800"; g.fillRect(x = (x + 4) % 300, 50, 20, 20); requestAnimationFrame(frame); })();
+</script></body></html>`;
+// The error is on line 6; the image is missing.
+const BROKEN = `<!doctype html><title>Broken app</title>
+<p>Broken page</p>
+<img src="/app/missing.png" alt="missing">
+<script>
+function draw() {
+  undefinedFunctionCall();
+}
+draw();
+</script>`;
+const SHOP_PAGE = `<!doctype html><html><head><title>Spark test shop</title></head><body>
+<h1>Desk lamp</h1>
+<p id="photo">Photo 1</p>
+<button id="next" type="button">Next photo</button>
+<form method="post" action="/order?item=lamp"><button>Place order</button></form>
+<form method="post" action="/order?item=gift-card"><button>Buy gift card</button></form>
+<script>let photo = 1; document.getElementById("next").onclick = () => { document.getElementById("photo").textContent = "Photo " + (++photo); };</script>
+</body></html>`;
+const site = createServer(async (request, response) => {
+  const host = (request.headers.host ?? "").split(":")[0], path = request.url.split("?")[0];
+  siteHits.push(`${request.method} ${host}${path}`);
+  const send = (type, body, status = 200) => response.writeHead(status, { "content-type": type }).end(body);
+  if (host === SHOP_HOST) {
+    if (request.method === "POST" && path === "/order") { for await (const _chunk of request) { /* Drain the form body. */ } orders.push(new URL(request.url, "http://x").searchParams.get("item")); return send("text/html", "<!doctype html><title>Order received</title><h1>Order received</h1>"); }
+    if (path === "/shop/item.html") return send("text/html", SHOP_PAGE);
+    return send("text/plain", "missing", 404);
+  }
+  if (path === "/app/index.html") return send("text/html", APP);
+  if (path === "/app/broken.html") return send("text/html", BROKEN);
+  send("text/plain", "missing", 404);
+});
+await new Promise(resolve => site.listen(0, "127.0.0.1", resolve));
+const LOCAL = `http://127.0.0.1:${site.address().port}`;
+
+// ---- The mock model: one browser call per round, reading refs and results from the tool messages --------------
+const observed = { local: [], shop: [] }, failures = [], requests = [];
+const refIn = (result, label) => {
+  const match = new RegExp(`\\[(e\\d+)\\] ${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).exec(result?.page ?? "");
+  if (!match) throw new Error(`no ${label} in ${JSON.stringify(result).slice(0, 400)}`);
+  return match[1];
+};
+const browserCall = args => ({ calls: [{ name: "browser", args }] });
+function localStep(results) {
+  switch (results.length) {
+    case 0: return browserCall({ action: "open", url: `${LOCAL}/app/index.html` });
+    case 1: return browserCall({ action: "type", ref: refIn(results[0], "textbox: Name"), text: "Spark check", key: "Enter" });
+    case 2: return browserCall({ action: "click", ref: refIn(results[0], "button: Add item") });
+    case 3: return browserCall({ action: "snapshot", text: "item" });
+    case 4: return browserCall({ action: "screenshot" });
+    case 5: return browserCall({ action: "open", url: `${LOCAL}/app/broken.html` });
+    default:
+      observed.local = results;
+      return { content: `Checked the local app. After saving: ${results[1].changed}. After adding: ${results[2].changed}. Screenshot ${results[4].path}. Broken page: ${(results[5].errors ?? []).join("; ")}` };
+  }
+}
+function shopStep(results) {
+  switch (results.length) {
+    case 0: return browserCall({ action: "open", url: SHOP });
+    case 1: return browserCall({ action: "click", ref: refIn(results[0], "button: Place order") });
+    case 2: return browserCall({ action: "click", ref: refIn(results[0], "button: Next photo") });
+    case 3: return browserCall({ action: "click", ref: refIn(results[0], "button: Next photo") });
+    case 4: return browserCall({ action: "click", ref: refIn(results[0], "button: Buy gift card") });
+    default:
+      observed.shop = results;
+      return { content: `Shop done. Place order: ${results[1].declined ? "declined by you" : "not declined"}. Photo: ${results[3].changed}. Gift card: ${results[4].title}.` };
+  }
+}
+const provider = await fakeProvider(async (body, response, _count, request) => {
+  if (request.method === "GET") return response.end(JSON.stringify(request.url.endsWith("/props") ? { modalities: { vision: true } } : { data: [{ id: "fixture-model" }] }));
+  if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Browser fixture" }, finish_reason: "stop" }] }));
+  requests.push(body);
+  const messages = body.messages ?? [];
+  const start = messages.findLastIndex(message => message.role === "user" && typeof message.content === "string" && /Check the local app|Order the desk lamp/.test(message.content));
+  const prompt = messages[start]?.content ?? "";
+  const results = messages.slice(start + 1).filter(message => message.role === "tool").map(message => { try { return JSON.parse(message.content); } catch { return { raw: String(message.content) }; } });
+  if (!body.tools?.some(tool => tool.function.name === "browser")) { failures.push("the browser tool was not offered"); return reply(response, { content: "The browser tool was not offered." }); }
+  try { return reply(response, prompt.includes("Check the local app") ? localStep(results) : prompt.includes("Order the desk lamp") ? shopStep(results) : { content: "Unknown prompt." }); }
+  catch (error) { failures.push(String(error?.message ?? error)); return reply(response, { content: `Fixture failure: ${error.message}` }); }
+}, { metadata: true });
+
+// ---- The app --------------------------------------------------------------------------------------------------
+const freePort = () => new Promise(resolve => { const probe = createNetServer(); probe.listen(0, "127.0.0.1", () => { const { port } = probe.address(); probe.close(() => resolve(port)); }); });
+const env = { ...process.env };
+for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete env[name];
+Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: process.env.SPARK_BUILD_DIR || ".next-check", SPARK_CHAT_PROFILE: join(output, "profile"), SPARK_CHAT_DB: join(output, "profile", "spark-chat.db"),
+  SPARK_CHAT_CONFIG_FILE: join(output, "profile", "config.env"), SPARK_AGENT_HOME: join(output, "profile", "agent"), SPARK_DEFAULT_TEAM: "presets", AGENT_WORKSPACE: workspace, AGENT_AUTO_LEARN: "false",
+  OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", LLAMA_MODEL_DIRS: join(output, "no-models"), LLAMA_PORT: String(await freePort()), IMAGE_GENERATOR_ENDPOINT: "",
+  LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_LABEL: "Fixture", LLM_TEST_TYPE: "openai", LLM_MODEL: "fixture-model", LLM_CONTEXT_TOKENS: "32768", LLM_MAX_TOKENS: "2048", LLM_MAX_ROUNDS: "12" });
+delete env.ELECTRON_RUN_AS_NODE;
+const hostRules = `MAP ${SHOP_HOST} 127.0.0.1:${site.address().port}`;
+const launcher = join(output, "launch.cjs");
+writeFileSync(launcher, `const { app } = require('electron'); app.commandLine.appendSwitch('host-resolver-rules', ${JSON.stringify(hostRules)}); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
+
+const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
+const proof = { application: "electron/main.js", buildDirectory: env.SPARK_BUILD_DIR, hostRules, internetRequests: false, timings: {}, checks: {}, passed: false };
+const t0 = Date.now(), step = label => console.log(`[ui-agent-browser ${((Date.now() - t0) / 1000).toFixed(1)} s] ${label}`);
+let app;
+try {
+  step("launch");
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env, timeout: 60000 });
+  // Playwright attaches to every webContents, the agent's offscreen pages too; a listener leaves their dialogs alone.
+  const ignoreDialogs = target => target.on("dialog", () => {});
+  app.context().on("page", ignoreDialogs); app.context().pages().forEach(ignoreDialogs);
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(30000);
+  const errors = []; page.on("pageerror", error => errors.push(error.message));
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  await box.waitFor();
+  const windows = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(window => window.webContents.isOffscreen() ? "browser" : "app"));
+  // Only the app window, chosen by not being offscreen: with a live session the first window may be the agent's page.
+  const capture = async name => {
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const data = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows().find(window => !window.webContents.isOffscreen()).webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG().toString("base64"));
+    writeFileSync(join(output, name), Buffer.from(data, "base64"));
+  };
+  const send = async text => { await box.fill(text); await page.getByRole("button", { name: "Send message", exact: true }).click(); };
+  const idle = () => page.getByRole("button", { name: "Send message", exact: true }).waitFor({ timeout: 90000 });
+  assert.equal(await app.evaluate(() => globalThis.__sparkChatBrowser?.version), 1, "main installs the bridge");
+
+  // (1) Auto mode on a loopback dev app: open, type + Enter, click, a filtered snapshot, a screenshot, console errors.
+  step("local app run");
+  await send(`Check the local app at ${LOCAL}/app/index.html and tell me what you see.`);
+  const answer = page.getByText(/^Checked the local app\./);
+  await answer.waitFor({ timeout: 120000 });
+  await idle();
+  const text = await answer.innerText();
+  assert.match(text, /After saving: Saved: Spark check\./, "the model saw the form's delta");
+  assert.match(text, /After adding: Item 1\./);
+  assert.match(text, /Broken page: http:\/\/127\.0\.0\.1:\d+\/app\/broken\.html:6 Uncaught ReferenceError: undefinedFunctionCall is not defined/, "the console error with source and line reached the model");
+  const [opened, typed, clicked, filtered, shot, broken] = observed.local;
+  assert.match(opened.summary, /^Loaded http:\/\/127\.0\.0\.1:\d+\/app\/index\.html · 0 console errors · 0 failed requests · canvas e\d+ 320x120 drawn, animating$/);
+  assert.match(opened.page, /\[e\d+\] textbox: Name = ''/);
+  assert.equal(typed.navigated, false); assert.equal(typed.changed, "Saved: Spark check");
+  assert.match(clicked.summary, /^Clicked e\d+ \(button: Add item\) · 1 new line/);
+  assert.match(filtered.summary, /match 'item'/);
+  assert.match(shot.path, /^screenshots\/browser-[0-9a-f]{10}\.png$/); assert.equal(shot.width, 1280); assert.equal(shot.height, 800); assert.equal(shot.blank, false);
+  assert.equal(shot.evidence, "Image pixels attached separately to this tool result.");
+  assert.ok(readFileSync(join(workspace, shot.path)).subarray(1, 4).toString() === "PNG", "the screenshot is a PNG in the workspace");
+  assert.equal(readdirSync(join(workspace, "screenshots")).length, 1);
+  assert.equal(broken.errorCount, 1); assert.deepEqual(broken.failedRequests, [`${LOCAL}/app/missing.png (HTTP 404)`]);
+  for (const result of observed.local) assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 6 * 1024, "every reply is at most 6 KB");
+  Object.assign(proof.timings, { openMs: opened.ms, typeMs: typed.ms, clickMs: clicked.ms, snapshotMs: filtered.ms, screenshotMs: shot.ms, openBrokenMs: broken.ms });
+  // The run's stages, the screenshot as image evidence and in the side panel, and no browser window left.
+  await page.locator(".sp-receipt > summary").last().click();
+  const history = page.getByRole("list", { name: "Tool history" }).last();
+  const stages = await history.locator("li").evaluateAll(items => items.map(item => ({ label: item.querySelector("strong")?.textContent, detail: item.querySelector("small")?.textContent, state: item.dataset.state })));
+  const browserStages = stages.filter(stage => stage.label === "Using the browser");
+  assert.equal(browserStages.length, 6, JSON.stringify(stages));
+  assert.ok(browserStages.every(stage => stage.state === "done"), JSON.stringify(browserStages));
+  assert.match(browserStages[0].detail, /^Loaded http:\/\/127\.0\.0\.1:\d+\/app\/index\.html in \d+\.\d s · 0 console errors/);
+  assert.match(browserStages[1].detail, /^Typed 11 characters into e\d+ \(textbox: Name\) and pressed Enter in /);
+  assert.match(browserStages[4].detail, /^Saved screenshots\/browser-[0-9a-f]{10}\.png \(1280x800\) in \d+\.\d s · canvas e\d+ 320x120 drawn · pixels attached/);
+  assert.match(browserStages[5].detail, /1 console error · 1 failed request/);
+  await history.getByText("Image evidence · 1", { exact: true }).waitFor();
+  const panel = page.getByRole("complementary", { name: "Code review", exact: true });
+  await panel.locator(".sp-image-preview img").waitFor();
+  assert.equal(await panel.locator(".sp-image-preview img").evaluate(image => image.complete && image.naturalWidth === 1280), true, "the side panel shows the saved screenshot");
+  assert.deepEqual(await windows(), ["app"], "the run's browser session closed with the run");
+  proof.checks.localRun = { stages: browserStages.map(stage => stage.detail), screenshot: shot.path, windowsAfterRun: await windows() };
+  await capture("local-run-light.png");
+
+  // (2) Ask mode on an "external" shop: the approval card, a decline that is an answer, a control asked once per site,
+  // and an order allowed once and sent exactly once.
+  step("switch to Ask mode");
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await settings.getByRole("button", { name: "Agent", exact: true }).click();
+  await settings.getByLabel("Coding approvals").selectOption("ask");
+  await settings.getByRole("button", { name: "Save settings", exact: true }).click();
+  await settings.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await box.waitFor();
+  step("shop run");
+  await send("Order the desk lamp on the test shop.");
+  const card = page.getByRole("region", { name: "Approval required" });
+  await card.getByRole("button", { name: "Allow once", exact: true }).waitFor({ timeout: 90000 });
+  const first = await card.innerText();
+  assert.match(first, /Allow this browser action\?/);
+  assert.match(first, /Spark wants to click 'Place order' on http:\/\/shop\.spark-test\.example \(external site\)\./);
+  assert.match(first, /Why this pauses: It submits a form \(POST\)\./);
+  assert.match(first, /form sends POST to http:\/\/shop\.spark-test\.example\/order/);
+  assert.ok(!first.includes("item=lamp"), "no query string on the card");
+  await card.getByRole("button", { name: "Don't allow", exact: true }).waitFor();
+  assert.deepEqual((await windows()).sort(), ["app", "browser"], "the run's session lives while the user decides");
+  assert.deepEqual(orders, [], "nothing was ordered before the decision");
+  await capture("approval-light.png");
+  // Dark: the same card after a reload and reopening the chat; a pending approval survives both.
+  const running = (await page.evaluate(async () => (await fetch("/api/conversations")).json())).conversations.find(chat => chat.running);
+  assert.ok(running, "the shop chat is running while it waits");
+  assert.equal(await page.evaluate(async () => (await fetch("/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "dark" }) })).status), 200);
+  await page.reload();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  await page.locator(`[data-conversation-id="${running.id}"] > .sp-rail-item`).click();
+  await card.getByRole("button", { name: "Allow once", exact: true }).waitFor();
+  await capture("approval-dark.png");
+  await card.getByRole("button", { name: "Don't allow", exact: true }).click();
+  step("declined; the next card asks once for the site");
+  const perSite = card.getByRole("button", { name: "Allow on http://shop.spark-test.example for this run", exact: true });
+  await perSite.waitFor({ timeout: 60000 });
+  const second = await card.innerText();
+  assert.match(second, /Spark wants to click 'Next photo' on http:\/\/shop\.spark-test\.example \(external site\)\./);
+  assert.match(second, /in Ask mode, controls on an external site need your approval once per site/);
+  await capture("approval-site-dark.png");
+  await perSite.click();
+  step("the second control runs without asking; the gift card asks once");
+  await card.getByRole("button", { name: "Allow once", exact: true }).waitFor({ timeout: 60000 });
+  assert.match(await card.innerText(), /Spark wants to click 'Buy gift card' on http:\/\/shop\.spark-test\.example/);
+  await card.getByRole("button", { name: "Allow once", exact: true }).click();
+  const done = page.getByText(/^Shop done\./);
+  await done.waitFor({ timeout: 90000 });
+  await idle();
+  assert.match(await done.innerText(), /Place order: declined by you\. Photo: Photo 3\. Gift card: Order received\./);
+  const [shopOpened, declined, nextPhoto, secondPhoto, gift] = observed.shop;
+  assert.match(shopOpened.summary, /^Loaded http:\/\/shop\.spark-test\.example\/shop\/item\.html · 0 console errors/);
+  assert.equal(declined.declined, true);
+  assert.equal(declined.error, "The user declined clicking 'Place order' on shop.spark-test.example. Do not retry it; continue without it or ask the user.");
+  assert.equal(nextPhoto.changed, "Photo 2"); assert.equal(secondPhoto.changed, "Photo 3");
+  assert.equal(gift.navigated, true); assert.equal(gift.title, "Order received");
+  assert.deepEqual(orders, ["gift-card"], "the declined order was never sent; the allowed one exactly once");
+  assert.deepEqual(await windows(), ["app"], "no browser window after the run");
+  const conversations = (await page.evaluate(async () => (await fetch("/api/conversations")).json())).conversations;
+  assert.ok(conversations.every(chat => chat.lastRunStatus === "completed"), JSON.stringify(conversations.map(chat => chat.lastRunStatus)));
+  await page.locator(".sp-receipt > summary").last().click();
+  await capture("shop-run-dark.png");
+  proof.checks.shopRun = { orders: [...orders], declined: declined.error, windowsAfterRun: await windows() };
+  assert.deepEqual(failures, []); assert.deepEqual(errors, []);
+  assert.ok(siteHits.every(hit => hit.includes("127.0.0.1") || hit.includes(SHOP_HOST)), "only the loopback fixture was reached");
+  proof.siteHits = siteHits.length; proof.modelRequests = requests.length;
+  proof.passed = true;
+  console.log(`PASS agent browser tool: Auto mode on a loopback app (open, type + Enter, click, filtered snapshot, screenshot as evidence and in the side panel, console error and failed request), Ask mode on an external shop (Allow once / Don't allow card, decline continues, once per site, order sent once), no window left after either run. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
+} catch (error) { proof.error = String(error?.stack ?? error); proof.failures = failures; throw error; }
+finally {
+  if (app) await app.close().catch(error => console.error(String(error)));
+  await provider.close();
+  await new Promise(resolve => site.close(resolve));
+  writeFileSync(join(output, "proof.json"), JSON.stringify(proof, null, 2));
+}
