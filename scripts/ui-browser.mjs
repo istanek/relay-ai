@@ -15,7 +15,8 @@ import { classifyAction } from "../lib/browserPolicy.ts";
  * otherwise), native-dialog guards in frames of other processes, colour pickers
  * and passkeys, no ambient identity (integrated sign-in, client certificates),
  * timeouts, an interrupt that keeps the page and a Stop that closes it, stale
- * refs, back, scroll, wait, screenshots, session limits and concurrent opens, and
+ * refs, back, scroll, wait, screenshots, session limits (a session held for the
+ * user's decision stays) and concurrent opens, and
  * the lifecycle (closing the main window or quitting with a live session, the
  * folder picker's parent). Nothing here calls print() or activates a picker with
  * a user gesture.
@@ -578,6 +579,18 @@ try {
   reply = await act({ session: "s-busy", action: "snapshot" });
   assert.equal(reply.error, "The browser session was closed (the page stopped responding); open the page again.");
   ok(await act({ session: "s-busy", action: "open", url: fileUrl("second.html"), ...base }), "reopen after a hang");
+
+  // A session the server holds while the user decides is kept from the idle close (lib/browserTool.ts) and is not the one that
+  // makes room for another, even when it is the least recently used.
+  await app.evaluate(() => globalThis.__sparkChatBrowser.closeAll());
+  for (const key of ["h1", "h2", "h3"]) ok(await act({ session: key, action: "open", url: fileUrl("second.html"), ...base }), `open ${key}`);
+  assert.equal(await app.evaluate(() => { globalThis.__uiHold = globalThis.__sparkChatBrowser.hold("h1"); return typeof globalThis.__uiHold; }), "function");
+  ok(await act({ session: "h4", action: "open", url: fileUrl("second.html"), ...base }), "open h4");
+  ok(await act({ session: "h1", action: "snapshot" }), "the held session stayed");
+  assert.equal((await act({ session: "h2", action: "snapshot" })).error, "The browser session was closed (closed to make room for another browser session); open the page again.");
+  await app.evaluate(() => { globalThis.__uiHold(); globalThis.__uiHold(); });
+  assert.equal(await app.evaluate(() => { const release = globalThis.__sparkChatBrowser.hold("nobody"); release(); return typeof release; }), "function", "nothing to hold is a no-op");
+  proof.checks.heldSessionKept = true;
 
   // At most three live sessions: the least recently used one closes.
   await app.evaluate(() => globalThis.__sparkChatBrowser.closeAll());

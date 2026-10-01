@@ -35,6 +35,7 @@ globalThis.__sparkChatBrowser = Object.freeze({
   act(request: BrowserRequest, signal?: AbortSignal): Promise<BrowserReply>,
   close(session: string): Promise<void>,
   closeAll(): Promise<void>,
+  hold(session: string): () => void, // no idle close while the user decides; the returned function lets go
 });
 globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: closeAll, then no new session
 ```
@@ -65,7 +66,10 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
     integrated sign-in. A launch that passes its own `--auth-server-whitelist`
     keeps it.
 - **Closing.** A session closes on the `close` action, on the bridge's `close`
-  and `closeAll`, and after 10 minutes idle. It also closes on a renderer crash
+  and `closeAll`, and after 10 minutes idle. The idle time does not run while
+  the server holds the session (`hold`) for the user's decision on an inspected
+  action, however long that takes; it starts again from the answer. A held
+  session is also the last to make room for a fourth. It also closes on a renderer crash
   (the next action says `page crashed (<reason>)`), on a timeout or an
   interrupt of a page that no longer answers, on Stop (abort), when the main
   window closes, and on quit. Cleanup destroys the window first, synchronously,
@@ -322,7 +326,9 @@ without main.
    service therefore asks in both modes, and a login form posting there is
    refused. The reason on the card says `from your own page to {site}`.
 3. Asking pauses the run (its time budget too) and shows the approval card;
-   see below.
+   see below. Main holds the session meanwhile, so an answer given after its
+   10 idle minutes still finds the page the user saw, with its typed fields;
+   the answer, a Stop or the run's end lets go.
 4. Main acts. On an external page, and for a form the user's own page sends
    to an external site, it acts only if the fingerprint is still the one
    classified and approved, for every class. Otherwise nothing happens and the
@@ -512,7 +518,7 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     devices), host kinds, blocked origins (LAN names in every scheme), both
     request rules, the document sandbox header, the `verify_task` detail, key
     events, main's refusals of click, type and press, canvas statistics,
-    fingerprints.
+    fingerprints, and the idle close with its hold (fake timers).
   - `tests/browser-policy.test.mjs`: target normalization, blocked model
     connections, classes including the Czech verbs, consequential links, keys
     typed into secret fields, colour inputs, clicks into text fields and into
@@ -553,7 +559,9 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     - controls a page made editable, in both modes: a contenteditable POST
       submit asks (clicked, by Space, through a span inside it), so does a
       contenteditable `role=button` "Buy now", a login is refused, and a click
-      into an editor runs.
+      into an editor runs;
+    - the session held while the user decides, past main's idle close (the
+      fake runs it on demand), and let go by the answer, a decline or a Stop.
 - **`scripts/ui-browser.mjs`** runs against the actual `electron/main.js` and the
   built standalone server. It uses an isolated profile and workspace, loopback
   fixtures only, and fixture CDN and external host names mapped to loopback with
@@ -591,8 +599,9 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     login cancelled, no `Authorization` header; and the client-certificate
     handler answering a synthetic request with no certificate;
   - scroll, wait, the fidelity flag, an interrupt during wait that keeps the
-    page and its typed value, Stop during wait, a hung page, the session limit,
-    two opens on one key at once, and the folder picker's parent;
+    page and its typed value, Stop during wait, a hung page, the session limit
+    (a held session stays while another makes room), two opens on one key at
+    once, and the folder picker's parent;
   - closing the main window with a live session while a hidden helper window
     keeps the app alive (sessions gone, a later `open` refused, exit 0 once the
     helper goes), and quitting with a live session (exit 0).

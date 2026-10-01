@@ -9,7 +9,8 @@ import { actionRefusal, fingerprint, parseKey } from "../electron/browser-page.j
  * the inspect phase as when acting; `expect` acts only on an unchanged element,
  * as main does. A hanging action ends on an abort: one whose reason has
  * keepSession keeps the session, any other closes it ("stopped"), as in main.
- * Pages and effects come from the test.
+ * hold keeps a session from main's idle close, which a test runs at once with
+ * expireIdle. Pages and effects come from the test.
  *
  * A page: { title, text, elements, total?, status?, canvases?, facts?: { ref: facts }, covered?: { ref: what covers it },
  *   console?: entries logged on load, effects?: { ref | "key:Enter": (session, request) => ({ navigate?: url }) } }
@@ -19,6 +20,21 @@ export const el = (ref, role, name, extra = {}) => ({ ref, role, name, tag: extr
 
 export function installFakeBrowser({ pages = {}, screenshot, hang = () => false, intercept } = {}) {
   const sessions = new Map(), calls = [], acted = [], closed = [], aborts = [], closedReasons = new Map();
+  // Holds count per session object, as in main: letting go of a closed session's hold never touches a newer one.
+  const hold = key => {
+    const session = sessions.get(key);
+    if (!session) return () => {};
+    session.holds += 1;
+    let released = false;
+    return () => { if (released) return; released = true; session.holds -= 1; };
+  };
+  /** Main's idle close as if its 10 minutes had passed now: the session goes unless it is held. True when it went. */
+  const expireIdle = key => {
+    const session = sessions.get(key);
+    if (!session || session.holds > 0) return false;
+    sessions.delete(key); closedReasons.set(key, "idle for 10 minutes");
+    return true;
+  };
   // The longest matching key: a full URL before a bare file name that ends it. File URLs are percent-encoded.
   const find = url => {
     let bare = url.replace(/[?#].*$/s, "").toLowerCase();
@@ -76,7 +92,7 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
       const reason = closedReasons.get(request.session);
       if (request.action !== "open") return reply(undefined, { error: reason ? `The browser session was closed (${reason}); open the page again.` : "No page is open in this browser session; use open first." });
       closedReasons.delete(request.session);
-      session = { instance: randomUUID(), seq: 0, console: [], failed: [], blocked: [], notes: [], url: "about:blank", page: null };
+      session = { instance: randomUUID(), seq: 0, console: [], failed: [], blocked: [], notes: [], url: "about:blank", page: null, holds: 0 };
       sessions.set(request.session, session);
     }
     switch (request.action) {
@@ -121,10 +137,12 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
       default: throw new TypeError(`Unknown browser action ${request.action}.`);
     }
   }
-  const bridge = Object.freeze({ version: 1, act, close: async key => { closed.push(key); sessions.delete(key); }, closeAll: async () => { sessions.clear(); } });
+  const bridge = Object.freeze({ version: 1, act, close: async key => { closed.push(key); sessions.delete(key); }, closeAll: async () => { sessions.clear(); }, hold });
   globalThis.__sparkChatBrowser = bridge;
-  return { bridge, sessions, calls, acted, closed, aborts, record,
+  return { bridge, sessions, calls, acted, closed, aborts, record, expireIdle,
     /** Calls that act on the page, not the inspections before them. */
     actions: () => calls.filter(call => call.phase !== "inspect"),
+    /** Holds on the session under this key that were not let go yet. */
+    held: key => sessions.get(key)?.holds ?? 0,
     uninstall() { if (globalThis.__sparkChatBrowser === bridge) delete globalThis.__sparkChatBrowser; } };
 }

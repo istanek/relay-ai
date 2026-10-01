@@ -4,7 +4,7 @@ import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { inside, hostKind, matchesBlockedOrigin, isExternalUrl, displayUrl, subresourceAllowed, browserRequestAllowed, urlScope, DOCUMENT_SANDBOX, withDocumentSandbox } from "../electron/browser-policy.js";
-import { parseKey, clipboardShortcut, keyEvents, canvasStats, browserUserAgent, fingerprint, pageScript, NO_NATIVE_DIALOGS, actionRefusal, CLIPBOARD_REFUSAL } from "../electron/browser-page.js";
+import { parseKey, clipboardShortcut, keyEvents, canvasStats, browserUserAgent, fingerprint, idleClock, pageScript, NO_NATIVE_DIALOGS, actionRefusal, CLIPBOARD_REFUSAL } from "../electron/browser-page.js";
 import { tempWorkspace } from "./helpers.mjs";
 
 const temp = tempWorkspace();
@@ -242,6 +242,32 @@ test("the agent browser looks like plain Chrome, fingerprints ignore position, a
   const code = pageScript("snapshot", { filter: "buy", next: 12 });
   assert.doesNotThrow(() => new Function(code)); assert.ok(code.endsWith('("snapshot", {"filter":"buy","next":12})'));
   assert.doesNotThrow(() => new Function(NO_NATIVE_DIALOGS));
+});
+
+test("a session's idle close waits while the server holds it for the user's decision, and counts again from the answer", () => {
+  // Fake timers: a timer fires when the clock passes its time.
+  let now = 0;
+  const pending = [], fired = [];
+  const timers = { setTimeout: (callback, ms) => { const timer = { at: now + ms, callback }; pending.push(timer); return timer; }, clearTimeout: timer => { const index = pending.indexOf(timer); if (index >= 0) pending.splice(index, 1); } };
+  const advance = ms => { now += ms; for (const timer of pending.filter(item => item.at <= now)) { pending.splice(pending.indexOf(timer), 1); timer.callback(); } };
+  const MINUTES = 60_000, clock = idleClock(10 * MINUTES, () => fired.push(now), timers);
+  clock.busy(); advance(15 * MINUTES); assert.deepEqual(fired, [], "not while an action runs");
+  clock.idle(); advance(10 * MINUTES - 1); assert.deepEqual(fired, []); advance(1); assert.deepEqual(fired, [25 * MINUTES], "10 minutes after the last action");
+  // Inspected, then held while the user takes an hour to decide.
+  clock.busy(); clock.idle();
+  const release = clock.hold();
+  assert.equal(clock.held, true); advance(60 * MINUTES); assert.equal(fired.length, 1, "no idle close while held");
+  release(); release();
+  assert.equal(clock.held, false, "a second call lets go of nothing more");
+  advance(10 * MINUTES - 1); assert.equal(fired.length, 1); advance(1); assert.equal(fired.length, 2, "10 minutes counted from the answer");
+  // Let go while the approved action runs: the clock starts when the action ends.
+  const during = clock.hold(); clock.busy(); during(); advance(15 * MINUTES); assert.equal(fired.length, 2);
+  clock.idle(); advance(10 * MINUTES); assert.equal(fired.length, 3);
+  // Two holds: the clock starts when the last one lets go. A stopped clock never fires.
+  const first = clock.hold(), second = clock.hold();
+  first(); advance(15 * MINUTES); assert.equal(fired.length, 3, "still held by the second");
+  second(); clock.stop(); advance(15 * MINUTES); assert.equal(fired.length, 3);
+  assert.equal(pending.length, 0, "no timer left behind");
 });
 
 test("every web document gets a sandbox that allows everything but modal dialogs, added to its own policy", () => {

@@ -182,6 +182,11 @@ export type BrowserBridge = Readonly<{
   act(request: BrowserRequest, signal?: AbortSignal): Promise<BrowserReply>;
   close(session: string): Promise<void>;
   closeAll(): Promise<void>;
+  /**
+   * Keeps a live session from its 10-minute idle close while the server waits for the user's decision on an inspected
+   * action, until the returned function is called (once counts); the idle time starts again then. Closing still works.
+   */
+  hold(session: string): () => void;
 }>;
 
 /**

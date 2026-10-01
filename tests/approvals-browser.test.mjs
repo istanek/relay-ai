@@ -61,12 +61,12 @@ const pages = { [SHOP]: controls("http://shop.spark-test.example"), "http://shop
   "contact.html": contact("http://127.0.0.1:5173", "workspace"), "http://127.0.0.1:5173/contact.html": contact("http://127.0.0.1:5173", "loopback"),
   [EDITABLE_SHOP]: editable("http://shop.spark-test.example/order"), "editable.html": editable("https://forms.spark-test.example/submit") };
 
-function setup(mode) {
+function setup(mode, fake = {}) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup()); useProvider("http://127.0.0.1:1/v1");
   Object.assign(process.env, { SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path, SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), IMAGE_GENERATOR_ENDPOINT: "" });
   saveHarnessSettings({ ...harnessSettings(), approvalMode: mode, maxRunSeconds: 60 });
   for (const name of ["form.html", "contact.html", "editable.html"]) writeFileSync(join(temp.path, name), `<p>${name}</p>`);
-  const browser = installFakeBrowser({ pages }); cleanups.push(() => browser.uninstall());
+  const browser = installFakeBrowser({ pages, ...fake }); cleanups.push(() => browser.uninstall());
   const conv = createConversation(`Browser ${mode}`), entry = beginRun(conv.id, temp.path, "test", "test-model");
   cleanups.push(() => { try { stopRun(entry.run.id); } catch { /* Already ended. */ } finishRun(entry.run.id, "stopped"); entry.dispose(); });
   const context = { conversationId: conv.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal, bot: getBot("spark"), endpoint: "test", model: "test-model" };
@@ -282,6 +282,33 @@ for (const mode of ["auto", "ask"]) {
     assert.deepEqual(clicks(), ["e5"]);
   });
 }
+
+test("the page waits for the user's decision past main's idle close, which applies again once the user has answered", async () => {
+  const { entry, conv, browse, browser, clicks } = setup("auto"), run = entry.run.id;
+  await browse({ action: "open", url: SHOP });
+  let action = browse({ action: "click", ref: "e1" }), approval = await pending(conv.id);
+  // The user takes longer than main's 10 idle minutes to answer: the session is held, so it stays.
+  assert.equal(browser.held(run), 1, "held while the user decides");
+  assert.equal(browser.expireIdle(run), false, "the idle close passes it by");
+  decideApproval(approval.id, run, true);
+  assert.equal((await action).result.changed, "Order placed", "the approved click finds the page the user saw");
+  assert.deepEqual(clicks(), ["e1"]);
+  assert.equal(browser.held(run), 0, "let go once the user answered");
+  assert.equal(browser.expireIdle(run), true, "after the decision the idle close applies again");
+  assert.equal((await browse({ action: "snapshot" })).result.error, "The browser session was closed (idle for 10 minutes); open the page again.");
+  // A decline lets go too, and so does a stopped run.
+  await browse({ action: "open", url: SHOP });
+  action = browse({ action: "click", ref: "e1" }); approval = await pending(conv.id);
+  decideApproval(approval.id, run, false);
+  assert.equal((await action).result.declined, true); assert.equal(browser.held(run), 0);
+  browser.sessions.get(run).page.facts.e2 = { submits: true, form: { method: "post", action: "http://shop.spark-test.example/next", hasPassword: false } };
+  action = browse({ action: "click", ref: "e2" }); approval = await pending(conv.id);
+  assert.equal(browser.held(run), 1);
+  stopRun(run);
+  await assert.rejects(action, { name: "AbortError" });
+  assert.equal(browser.held(run), 0, "a stopped run lets go");
+  assert.deepEqual(clicks(), ["e1"]);
+});
 
 test("without a run nobody can be asked, so an external submit is refused; a run is needed for any approval", async () => {
   const { root, browser } = setup("auto");

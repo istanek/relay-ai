@@ -460,6 +460,34 @@ export function canvasStats(first, second, size, viewport, rect) {
   return { visible: true, stdev: round(stdev, 1), blank: stdev < 3, ...(pair ? { diff: round(difference / count, 2), changed: difference / count > 1 } : {}) };
 }
 
+/**
+ * A session's idle close (browser-sessions.js): armed when an action ends, off while one runs, and held while the
+ * server waits for the user's decision on an inspected action, so an approval given after the idle time still finds
+ * the page the user saw, its typed fields and cart. The clock starts again when the last hold lets go. A stopped
+ * clock never fires.
+ * @param {number} ms @param {() => void} onIdle
+ * @param {{ setTimeout: (callback: () => void, ms: number) => unknown, clearTimeout: (timer: any) => void }=} timers
+ */
+export function idleClock(ms, onIdle, timers = globalThis) {
+  let timer, holds = 0, running = false, stopped = false;
+  const disarm = () => { if (timer !== undefined) timers.clearTimeout(timer); timer = undefined; };
+  const arm = () => { disarm(); if (!holds && !running && !stopped) timer = timers.setTimeout(() => { timer = undefined; onIdle(); }, ms); };
+  return {
+    /** An action starts. */
+    busy() { running = true; disarm(); },
+    /** An action ended: the clock starts, unless the session is held. */
+    idle() { running = false; arm(); },
+    /** No idle close until the returned function is called; calling it again does nothing. */
+    hold() {
+      holds++; disarm();
+      let released = false;
+      return () => { if (released) return; released = true; holds--; arm(); };
+    },
+    stop() { stopped = true; disarm(); },
+    get held() { return holds > 0; },
+  };
+}
+
 /** Electron's default user agent names Electron and the app; sites see a plain Chrome of the same version. */
 export function browserUserAgent(defaultAgent, chromeVersion) {
   const platform = /\(([^)]*)\)/.exec(String(defaultAgent ?? ""))?.[1] ?? "Windows NT 10.0; Win64; x64";

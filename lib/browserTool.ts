@@ -449,7 +449,8 @@ const CHANGED = / after approval; (nothing was \w+)$/;
 /**
  * click, type and press: main describes the target first (phase inspect), the
  * class and the matrix decide (lib/browserPolicy.ts), the user is asked where
- * the matrix says so, and then main acts. On an external page it acts only if
+ * the matrix says so (main holds the session meanwhile, however long the user
+ * takes), and then main acts. On an external page it acts only if
  * the target's fingerprint is still the one classified and approved: the page
  * cannot rename a "Next" button to "Place order", or point its form elsewhere,
  * between the check and the click. The user's own pages run every class, so
@@ -485,7 +486,11 @@ async function interact(bridge: BrowserBridge, { action, args }: Interaction, co
       reason: pauseReason(classification, decision), element: { role: element.role, name: cut(element.name, 80) },
       ...(action === "type" ? { text: cut(args.text ?? "", 200) } : {}), ...(args.key ? { key: args.key } : {}), ...(form ? { form } : {}),
       mode, bot: context.bot ? botIdentity(context.bot, false) : { id: "agent", name: "The agent", avatar: "✦", color: "#a78bfa" } };
-    const approved = await approveBrowserAction(preview, context, context.workspace ?? root);
+    // Main closes a session after 10 minutes idle: held while the user decides, the page is still the one they saw.
+    const release = bridge.hold(state.key);
+    let approved: boolean;
+    try { approved = await approveBrowserAction(preview, context, context.workspace ?? root); }
+    finally { release(); }
     if (!approved) {
       state.declined.add(declinedKey);
       return { built: errorReply(inspected, state, root, `The user declined ${phrase}. Do not retry it; continue without it or ask the user.`, { extra: { declined: true }, head: `Declined by the user: ${phrase}` }), outcome: "declined" };

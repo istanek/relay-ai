@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { browserRequestAllowed, displayUrl, isExternalUrl, urlScope, withDocumentSandbox } from "./browser-policy.js";
-import { CLIPBOARD_REFUSAL, NO_NATIVE_DIALOGS, actionRefusal, browserUserAgent, canvasStats, clipboardShortcut, describeTarget, fingerprint, keyEvents, pageScript, parseKey } from "./browser-page.js";
+import { CLIPBOARD_REFUSAL, NO_NATIVE_DIALOGS, actionRefusal, browserUserAgent, canvasStats, clipboardShortcut, describeTarget, fingerprint, idleClock, keyEvents, pageScript, parseKey } from "./browser-page.js";
 
 /**
  * The agent's built-in browser (docs/BROWSER.md): Chromium mechanics only.
@@ -104,7 +104,9 @@ class BrowserSession {
     this.crashed = null; this.guardLost = null; this.closed = false; this.closing = null;
     // DevTools sessions of frames that went away: a guard command that fails for one of them is no alarm.
     this.goneFrames = new Set();
-    this.busy = false; this.lastUsed = Date.now(); this.frameTimer = null; this.idleTimer = null;
+    this.busy = false; this.lastUsed = Date.now(); this.frameTimer = null;
+    // Closes the session 10 minutes after its last action, unless the server holds it while the user decides.
+    this.idleClose = idleClock(IDLE_CLOSE_MS, () => void closeEntry(this, "idle for 10 minutes"));
     this.ses = electronSession.fromPartition(`spark-browser-${randomUUID()}`, { cache: false });
     this.policy();
     this.window = new BrowserWindow({ show: false, width: VIEWPORT.width, height: VIEWPORT.height, useContentSize: true,
@@ -373,15 +375,18 @@ class BrowserSession {
   }
 
   wake() {
-    clearTimeout(this.frameTimer); clearTimeout(this.idleTimer);
+    clearTimeout(this.frameTimer); this.idleClose.busy();
     try { this.contents.setFrameRate(60); } catch { /* Closed meanwhile. */ }
   }
 
   idle() {
     // An animating page copies frames at its frame rate: 1 fps while nobody acts (setFrameRate throttles rAF, stopPainting does not).
     this.frameTimer = setTimeout(() => { try { if (!this.closed) this.contents.setFrameRate(1); } catch { /* Closed meanwhile. */ } }, IDLE_FRAME_MS);
-    this.idleTimer = setTimeout(() => void closeEntry(this, "idle for 10 minutes"), IDLE_CLOSE_MS);
+    this.idleClose.idle();
   }
+
+  /** The server waits for the user's decision on an inspected action: no idle close until the returned function lets go. */
+  hold() { return this.closed ? () => {} : this.idleClose.hold(); }
 
   async run(request, signal, started) {
     const previous = this.queue;
@@ -688,7 +693,7 @@ class BrowserSession {
   destroy() {
     if (this.closing) return this.closing;
     this.closed = true;
-    clearTimeout(this.frameTimer); clearTimeout(this.idleTimer);
+    clearTimeout(this.frameTimer); this.idleClose.stop();
     // Synchronous, so a closing main window leaves no window behind for window-all-closed.
     try { if (!this.window.isDestroyed()) this.window.destroy(); } catch { /* Already gone. */ }
     this.closing = (async () => {
@@ -725,7 +730,8 @@ function closeSession(key, reason) {
  */
 function createSession(key) {
   while (sessions.size >= MAX_SESSIONS) {
-    const all = [...sessions.values()], idle = all.filter(entry => !entry.busy);
+    // Not one that acts or waits for the user's decision, while another can go.
+    const all = [...sessions.values()], idle = all.filter(entry => !entry.busy && !entry.idleClose.held);
     const oldest = (idle.length ? idle : all).reduce((a, b) => (a.lastUsed <= b.lastUsed ? a : b));
     void closeEntry(oldest, "closed to make room for another browser session");
   }
@@ -778,8 +784,14 @@ function stop() {
   return closeAll();
 }
 
+/** Keeps the session under this key from its idle close until the returned function is called; nothing to hold gives a no-op. */
+function hold(key) {
+  const entry = sessions.get(key);
+  return entry ? entry.hold() : () => {};
+}
+
 export function installAgentBrowser() {
-  const bridge = Object.freeze({ version: 1, act, close: key => closeSession(String(key), "closed"), closeAll });
+  const bridge = Object.freeze({ version: 1, act, close: key => closeSession(String(key), "closed"), closeAll, hold: key => hold(String(key)) });
   globalThis.__sparkChatBrowser = bridge;
   globalThis.__sparkChatStopBrowser = stop;
   return bridge;
