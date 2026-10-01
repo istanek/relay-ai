@@ -221,7 +221,7 @@ async function streamCompatible(messages: Message[], cfg: TurnConfig, options: S
   const response = await request(cfg, messages, true, options.signal, offeredTools(options), telemetry);
   const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "", telemetry };
   const partials = new Map<number, ToolCall>();
-  for await (const payload of sseData(response.body!)) {
+  for await (const payload of sseData(response.body!, options.signal)) {
     options.signal?.throwIfAborted();
     if (payload.trim() === "[DONE]") break;
     let parsed;
