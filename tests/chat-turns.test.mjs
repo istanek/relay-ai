@@ -43,6 +43,25 @@ test("toTurns reports a failed run's error and marks a partial Jev review not ve
   assert.equal(turns[1].error, "Boom"); assert.equal(turns[1].stages[0].state, "warning"); assert.equal(turns[1].stages[0].detail, "concern");
 });
 
+test("toTurns reads only a run's last Jev step from its receipt: a concern on a withdrawn answer keeps its warning", () => {
+  // Concern -> repair -> favorable judgments on excerpts: the receipt holds the partial review, the first step the concern.
+  const partial = JSON.stringify({ semanticReview: { status: "uncertain", coverage: "excerpted", probabilities: { addresses_request: 0.95, unsupported_completion: 0.05 }, detail: "excerpts only", model: "jev", inputHash: "h", ms: 1, usage: null } });
+  const concern = "Jev flagged a completion claim without supporting evidence.", note = "Partial review: favorable judgments on excerpts; full evidence was not verified.";
+  const review = (id, state, detail) => ({ id: `m-${id}`, role: "assistant", content: "", toolCalls: [{ id, name: "review_answer", state, detail }] });
+  const turns = toTurns([
+    { role: "user", content: "Run the checks", runId: "r1" }, { ...review("j1", "warning", concern), runId: "r1" },
+    { role: "assistant", content: "All checks passed.", state: "rejected", runId: "r1" }, { ...review("j2", "unverified", "stored"), runId: "r1" }, { role: "assistant", content: "Repaired", runId: "r1" },
+    // Before step R the concern step was stored as an error and the partial one as done; a queued message split this run into two turns.
+    { role: "user", content: "Check the logs", runId: "r2" }, { ...review("j3", "error", concern), runId: "r2" }, { role: "assistant", content: "Logs are clean.", state: "rejected", runId: "r2" },
+    { role: "user", content: "Also the config", runId: "r2" }, { ...review("j4", "done", "stored"), runId: "r2" }, { role: "assistant", content: "Repaired", runId: "r2" },
+  ], [run("r1", "completed", { receipt: partial }), run("r2", "needs_review", { receipt: partial })]);
+  assert.deepEqual(turns.map(turn => turn.stages.map(stage => [stage.id, stage.state, stage.detail])), [
+    [["j1", "warning", concern], ["j2", "unverified", note]],
+    [["j3", "warning", concern]],
+    [["j4", "unverified", note]],
+  ]);
+});
+
 test("newTurn is the exact literal a new user message starts with", () => {
   assert.deepEqual(newTurn("turn-1", "Hello", []), { id: "turn-1", question: "Hello", attachments: [], stages: [], thinking: "", reply: "", stats: null, error: null, done: false });
   assert.equal("responses" in newTurn("t", "q", []), false, "Live turns build their responses from speaker events.");

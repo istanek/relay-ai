@@ -374,6 +374,17 @@ Oprava po nezávislé kontrole (2026-10-01):
   needs_review) a výhrada → oprava → zdržení; Electron `scripts/ui-jev-review.mjs` navíc kontroluje
   „?“ u kroku a scénář rozložené volby.
 
+Druhá nezávislá kontrola (2026-10-01):
+
+- **Výhrada stažené odpovědi zůstane vidět i po znovuotevření.** `toTurns` (`lib/chatTurns.ts`) přepisoval
+  stav a text každého kroku Jeva v tahu podle účtenky běhu, jenže ta drží jen poslední posudek. Po toku
+  výhrada → oprava → částečný posudek (příznivě nad výňatky) tak po znovuotevření oba kroky ukazovaly „?“
+  a „Partial review“: po výhradě nezbyla stopa, ani v Tool history, a běh skončil completed (před krokem R
+  aspoň needs_review). Z účtenky se teď čte jen poslední krok Jeva daného běhu; dřívější kroky ukazují stav
+  a důvod, se kterými byly uloženy. Testy: `toTurns` s výhradou a částečným posudkem, se starými stavy
+  (`error`, `done`) i s během rozděleným zprávou poslanou za běhu; end to end přes `GET /api/conversations/[id]`
+  pro výhradu → opravu → zdržení i výhradu → opravu → částečný posudek (`warning`, `unverified`).
+
 ## Mimochodem: databáze profilu (opraveno 2026-09-23 dopoledne)
 
 Původní verze tohoto oddílu tvrdila, že hlavní soubor profilové databáze obsahuje jen

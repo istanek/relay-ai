@@ -94,6 +94,10 @@ export function snapshotPreview(runs: AgentRun[] | undefined, codePreview: CodeP
  */
 export function toTurns(messages: StoredMessage[], runs: AgentRun[] = []): Turn[] {
   const turns: Turn[] = [];
+  // A run's receipt holds only its last review, so only that step may be read from it: a concern on an answer that was
+  // withdrawn and repaired keeps the warning it was stored with, whatever the review of the repaired answer said.
+  const lastReview = new Map<string, string>();
+  for (const message of messages) for (const call of message.toolCalls ?? []) if (call.name === "review_answer" && message.runId) lastReview.set(message.runId, call.id);
 
   for (const message of messages) {
     if (message.role === "user") {
@@ -122,15 +126,16 @@ export function toTurns(messages: StoredMessage[], runs: AgentRun[] = []): Turn[
     if (!last) continue;
 
     for (const call of message.toolCalls ?? []) {
+      const partialReview = call.name === "review_answer" && last.run !== undefined && lastReview.get(last.run.id) === call.id && runHasOnlyPartialReview(last.run);
       last.stages.push({
         id: call.id,
         botId: message.bot?.id ?? DEFAULT_BOT.id,
         label: STAGE_LABELS[call.name] ?? `Running ${call.name}`,
-        detail: call.name === "review_answer" && last.run && runHasOnlyPartialReview(last.run) ? "Partial review: favorable judgments on excerpts; full evidence was not verified." : call.detail || undefined,
+        detail: partialReview ? "Partial review: favorable judgments on excerpts; full evidence was not verified." : call.detail || undefined,
         icon: STAGE_ICONS[call.name] ?? "search",
         attachments: call.attachments,
         // A partial review did not verify the answer, so even rows stored before "unverified" existed show its neutral mark.
-        state: call.name === "review_answer" && last.run && runHasOnlyPartialReview(last.run) ? "unverified" : call.name === "review_answer" && call.state === "error" ? "warning" : call.state ?? "done",
+        state: partialReview ? "unverified" : call.name === "review_answer" && call.state === "error" ? "warning" : call.state ?? "done",
       });
     }
 

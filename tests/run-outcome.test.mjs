@@ -15,7 +15,9 @@ import { PROBLEM_LEAN, choiceDecision, decideAnswer, noulDecision, reviewRoute, 
 import { changeTask, createTask, scheduledTasks, settleTasks, stopScheduler, taskHistory, tickTasks } from "../lib/scheduledTasks.ts";
 import { delegateTasks } from "../lib/delegation.ts";
 import { diagnosticsReport } from "../lib/diagnostics.ts";
+import { toTurns } from "../lib/chatTurns.ts";
 import { GET as runRecord } from "../app/api/runs/[id]/receipt/route.ts";
+import { GET as conversationRoute } from "../app/api/conversations/[id]/route.ts";
 
 /**
  * How a run ends once an independent Jev review has spoken (owner decision 2026-09-25). An abstention is not a concern:
@@ -66,6 +68,11 @@ function stored(answers, gaps = [], criteria) {
 }
 /** How a needs_review run with this review shows: its banner, and the badge with its tooltip. */
 const shown = review => ({ banner: runNotice({ status: "needs_review", error: review.detail, receipt: JSON.stringify({ semanticReview: review }) })?.message ?? null, ...reviewSummary(review) });
+/** The Jev steps as Run details shows them once the chat is reopened: the conversation route, then toTurns. */
+async function reopenedReviewSteps(conversationId) {
+  const snapshot = await (await conversationRoute(new Request(`http://localhost/api/conversations/${conversationId}`), { params: Promise.resolve({ id: conversationId }) })).json();
+  return toTurns(snapshot.messages, snapshot.runs).flatMap(turn => turn.stages).filter(stage => stage.label === "Reviewing the answer with Jev").map(stage => [stage.state, stage.detail]);
+}
 
 test("abstention: Jev without a clear judgment completes the run, visibly not verified, and no lesson is taken from it", async () => {
   const learning = [];
@@ -243,6 +250,29 @@ test("completed: an abstention on the answer repaired after a concern; that answ
   assert.deepEqual([review.status, reviewRoute(review), reviewSummary(review).label], ["uncertain", "not_verified", "Jev: not verified"]);
   assert.equal(runNotice(run), null);
   assert.deepEqual(rows.filter(row => row.name === "review_answer").map(row => row.state), ["warning", "unverified"], "The withdrawn answer's concern stays visible among the steps.");
+  assert.deepEqual((await reopenedReviewSteps(run.conversation_id)).map(([state]) => state), ["warning", "unverified"], "Reopened, the steps still say so.");
+});
+
+test("completed: concern, repair, then favorable judgments on excerpts only; reopened, the withdrawn answer's concern is still a warning step", async () => {
+  // The run's receipt holds only its last review (a partial one here), so the earlier concern must keep the state it was stored with.
+  let judge, temp;
+  const repaired = "The log is too long to confirm every check from the part I read; the checks I saw passed.";
+  ({ judge, temp } = await setup((_body, response, count) => {
+    if (count === 1) return reply(response, { calls: [{ name: "read_file", args: { path: "checks.log" } }] });
+    // The repair round: Jev now judges favorably, but it saw an excerpt of the long log only.
+    if (count === 3) judge.values = {};
+    reply(response, { content: count === 2 ? "All 3000 checks passed." : repaired });
+  }, { unsupported_completion: .95 }));
+  writeFileSync(join(temp.path, "checks.log"), Array.from({ length: 3000 }, (_, index) => `check ${index + 1} passed`).join("\n"));
+  const { run, rows } = await task("Run the checks and report the result.");
+  assert.deepEqual([run.status, run.error], ["completed", ""]);
+  const review = runReview(run);
+  assert.deepEqual([review.status, review.gaps.includes("evidence_truncated"), reviewRoute(review), reviewSummary(review).label], ["uncertain", true, "not_verified", "Jev: not verified"]);
+  const stored = rows.filter(row => row.name === "review_answer");
+  assert.deepEqual(stored.map(row => row.state), ["warning", "unverified"]);
+  assert.match(stored[0].detail, /^Jev flagged a completion claim without supporting evidence\./);
+  assert.deepEqual(await reopenedReviewSteps(run.conversation_id), [["warning", stored[0].detail], ["unverified", "Partial review: favorable judgments on excerpts; full evidence was not verified."]],
+    "Only the run's last review is read from its receipt; the concern on the withdrawn answer keeps its warning and its reason.");
 });
 
 test("needs_review: a repeated action loop ends the run before any review could complete it", async () => {
