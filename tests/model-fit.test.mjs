@@ -2,8 +2,8 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { inspectHardware, parseNvidiaMemory, availableDisk } from "../lib/modelHardware.ts";
-import { assessModelFit, contextMemory, estimateKv, memoryPlan, RECURRENT_STATE_BYTES } from "../lib/modelFit.ts";
-import { ggufHeader, laguna, qwen35, qwen3next } from "./ggufFixture.mjs";
+import { assessModelFit, checkpointBytes, contextMemory, CTX_CHECKPOINTS, estimateKv, memoryPlan, RECURRENT_STATE_BYTES, recurrentStateBytes, SERVER_SLOTS } from "../lib/modelFit.ts";
+import { ggufHeader, laguna, llama, qwen35, qwen3next } from "./ggufFixture.mjs";
 import { ggufMemoryMetadata } from "../lib/modelMemoryMetadata.ts";
 import { checkModelDownload, startModelDownload, listDownloads, stopModelDownloads } from "../lib/modelLibrary.ts";
 import { POST } from "../app/api/model-library/route.ts";
@@ -107,16 +107,35 @@ const n1x = (extra = {}) => hardware({ arch: "arm64", ramTotal: 49606561792, ram
 test("hybrid and sliding-window layouts are read from GGUF metadata", () => {
   const next = ggufMemoryMetadata(ggufHeader(qwen3next()));
   assert.deepEqual([next.architecture, next.layers, next.kvHeads, next.keyLength, next.fullAttentionInterval, next.recurrent, next.slidingWindow], ["qwen3next", 48, 2, 256, 4, true, undefined]);
+  assert.deepEqual([next.ssmConvKernel, next.ssmStateSize, next.ssmGroupCount, next.ssmInnerSize], [4, 128, 16, 4096], "the recurrent state's sizes");
   const swa = ggufMemoryMetadata(ggufHeader(laguna()));
-  assert.deepEqual([swa.architecture, swa.slidingWindow, swa.heads, swa.recurrent], ["laguna", 512, undefined, undefined], "per-layer head counts stay unknown");
+  assert.deepEqual([swa.architecture, swa.slidingWindow, swa.heads, swa.recurrent, swa.ssmStateSize], ["laguna", 512, undefined, undefined, undefined], "per-layer head counts stay unknown");
 });
-test("a hybrid model's cache counts only its full-attention layers, plus the recurrent state", () => {
+// Qwen3-Coder-Next: 36 gated-delta-net layers, each a 3 x 8,192 convolution window and a 128 x 4,096 state, in F32.
+const CODER_STATE = 36 * (3 * (4096 + 2 * 16 * 128) + 128 * 4096) * 4;
+test("a hybrid model's cache counts only its full-attention layers, plus its recurrent state for every slot and one conversation's prompt checkpoints", () => {
   const next = ggufMemoryMetadata(ggufHeader(qwen3next()));
-  assert.deepEqual(contextMemory(next), { perToken: 24576, fixed: RECURRENT_STATE_BYTES, attentionLayers: 12 });
-  assert.equal(estimateKv(next, 131072), 3 * GiB + RECURRENT_STATE_BYTES);
+  assert.equal(CODER_STATE, 79036416, "75 MiB, what llama-server logs per checkpoint for this model");
+  assert.deepEqual(contextMemory(next), { perToken: 24576, fixed: CODER_STATE * (SERVER_SLOTS + CTX_CHECKPOINTS), attentionLayers: 12, recurrent: { bytes: CODER_STATE, slots: 4, checkpoints: 8 } });
+  assert.equal(estimateKv(next, 131072), 3 * GiB + CODER_STATE * 12);
+  assert.equal(contextMemory(next, { slots: 1, checkpoints: 0 }).fixed, CODER_STATE, "one slot, no checkpoints: the state alone");
+  assert.equal(contextMemory(next, { slots: 4, checkpoints: 32 }).fixed, CODER_STATE * 36, "llama-server's own default of 32 checkpoints");
   assert.equal(contextMemory(ggufMemoryMetadata(ggufHeader(qwen35()))).perToken, 65536, "16 of 65 blocks keep a cache");
   assert.equal(estimateKv(ggufMemoryMetadata(ggufHeader(laguna())), 32768), null, "sliding-window caches stay unknown");
   assert.equal(estimateKv({ ...next, fullAttentionInterval: undefined }, 32768), null, "without its interval a hybrid stays unknown");
+  const sizeless = { ...next, ssmStateSize: undefined };
+  assert.deepEqual(contextMemory(sizeless), { perToken: 24576, fixed: RECURRENT_STATE_BYTES, attentionLayers: 12 }, "without the ssm sizes, the allowance");
+});
+test("one prompt checkpoint copies what the model cannot roll back: a hybrid's recurrent state, a sliding-window model's window", () => {
+  assert.equal(recurrentStateBytes(ggufMemoryMetadata(ggufHeader(qwen3next()))), CODER_STATE);
+  assert.equal(checkpointBytes(ggufMemoryMetadata(ggufHeader(qwen3next()))), CODER_STATE);
+  // Qwen3.8-27B: 49 of 65 blocks counted as recurrent (one is its MTP block), 3 x 10,240 window and a 128 x 6,144 state each.
+  assert.equal(checkpointBytes(ggufMemoryMetadata(ggufHeader(qwen35()))), 49 * (3 * 10240 + 128 * 6144) * 4);
+  // Laguna-XS-2.1: the 512-token window plus a 512-token ubatch of 8 KV heads of 128, counted for all 40 layers (an upper bound).
+  assert.equal(checkpointBytes(ggufMemoryMetadata(ggufHeader(laguna()))), 40 * 1024 * 8 * 256 * 2);
+  assert.equal(checkpointBytes(ggufMemoryMetadata(ggufHeader(llama(32768)))), null, "a full-attention model rolls back without checkpoints");
+  assert.equal(recurrentStateBytes({ ...ggufMemoryMetadata(ggufHeader(qwen3next())), ssmInnerSize: undefined }), null);
+  assert.equal(recurrentStateBytes({ ...ggufMemoryMetadata(ggufHeader(qwen3next())), recurrent: undefined }), null);
 });
 test("RTX Spark N1X plans with RAM plus the GPU's dedicated memory, so Qwen3-Coder-Next is judged by its context", () => {
   const plan = memoryPlan(n1x());
@@ -124,8 +143,11 @@ test("RTX Spark N1X plans with RAM plus the GPU's dedicated memory, so Qwen3-Cod
   const coder = contextTokens => assessModelFit({ hardware: n1x(), weightBytes: 36282685440, downloadBytes: 0, metadata: ggufMemoryMetadata(ggufHeader(qwen3next())), contextTokens });
   // Before: weights plus 20% alone (40.6 GiB) exceeded 70% of the RAM Windows sees (32.3 GiB), at any context.
   const small = coder(32768);
-  assert.notEqual(small.status, "not-recommended"); assert.equal(small.kvBytes, 24576 * 32768 + RECURRENT_STATE_BYTES);
+  assert.notEqual(small.status, "not-recommended", "the owner's 32k window stays within the budget with its checkpoints counted");
+  assert.equal(small.kvBytes, 24576 * 32768 + CODER_STATE * 12);
   assert.ok(small.reasons.some(reason => reason.includes("dedicated 15.9 GiB")) && small.reasons.some(reason => reason.includes("12 full-attention layers")));
+  assert.ok(small.reasons.some(reason => reason.includes("0.3 GiB of recurrent state for the server's 4 slots and 0.6 GiB for up to 8 prompt checkpoints of a conversation (75 MiB each)")),
+    small.reasons.join("\n"));
   const full = coder(262144);
   assert.equal(full.status, "not-recommended"); assert.ok(full.reasons.some(reason => /context memory need 47\.\d GiB/.test(reason)));
   assert.ok(full.suggestions.some(suggestion => suggestion.includes("Server context window")));

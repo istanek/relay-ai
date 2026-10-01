@@ -203,7 +203,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
                 </div>
                 <KeyField label="API key" configured={endpoint.keyConfigured} value={endpoint.apiKey} removed={endpoint.removeKey} onChange={(apiKey, removeKey) => updateConnection(endpoint.id, { apiKey, removeKey })} />
                 {/* The local connection's field decides the window llama-server starts with; elsewhere it only lowers the Agent setting. */}
-                <ContextSelect label={endpoint.localServer ? "Server context window" : "Server context cap (optional)"} value={endpoint.contextTokens} optional onChange={contextTokens => updateConnection(endpoint.id, { contextTokens, contextFrom: undefined })} />
+                <ContextSelect label={endpoint.localServer ? "Server context window" : "Server context cap (optional)"} value={endpoint.contextTokens} optional onChange={contextTokens => updateConnection(endpoint.id, { contextTokens, contextFrom: undefined, contextRequested: undefined })} />
                 {endpoint.localServer && <LocalWindowNote connection={endpoint} agent={settings.contextTokens} />}
                 <label className="sp-agent-field"><span>Reasoning</span><select aria-label="Reasoning" value={endpoint.type === "anthropic" ? "off" : endpoint.reasoning || "auto"} disabled={endpoint.type === "anthropic"} onChange={event => updateConnection(endpoint.id, { reasoning: event.target.value as ReasoningChoice })}>
                   {reasoningOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>

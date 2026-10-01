@@ -139,7 +139,9 @@ export type ConnectionSettings = {
     /** The connection to the llama-server this app starts: its context field sets that server's window. */
     localServer?: boolean;
     /** contextTokens is LLAMA_MAX_CTX from config.env, shown until a window is saved on the connection. */
-    contextFrom?: "LLAMA_MAX_CTX" }[];
+    contextFrom?: "LLAMA_MAX_CTX";
+    /** LLAMA_MAX_CTX as written, when it was below the smallest window the agent works in and contextTokens raised it. */
+    contextRequested?: number }[];
   defaultModel: string;
   ollamaDiscovery?: boolean;
   searchProvider: "duckduckgo" | "brave" | "searxng" | "google" | "google-cse" | "ollama";

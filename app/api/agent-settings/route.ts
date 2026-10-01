@@ -1,6 +1,7 @@
 import { harnessSettings, saveHarnessSettings } from "@/lib/harnessSettings";
-import { envKey, resolveEndpoint, type Endpoint } from "@/lib/provider";
-import { legacyWindow, localServerConnection } from "@/lib/localModelConnection";
+import { resolveEndpoint, type Endpoint } from "@/lib/provider";
+import { legacyRequested, localServerConnection } from "@/lib/localModelConnection";
+import { minimumLocalWindow, reservedInputTokens } from "@/lib/localWindowMinimum";
 import { clearModelContextCache } from "@/lib/modelContext";
 import { log } from "@/lib/log";
 import type { HarnessSettings } from "@/lib/types";
@@ -8,8 +9,6 @@ import { typeSafeKeyConfigured, saveConfigValues, validateApiKey } from "@/lib/c
 import { connectionSettings, connectionConfigValues } from "@/lib/connections";
 import { db } from "@/lib/db";
 import { sameOriginJson } from "@/lib/http";
-import { tools } from "@/lib/tools";
-import { systemPrompt } from "@/lib/prompts";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET() { return Response.json({ settings: harnessSettings(), connections: connectionSettings(), typeSafeKeyConfigured: typeSafeKeyConfigured() }, { headers: { "cache-control": "no-store" } }); }
@@ -22,7 +21,7 @@ export async function POST(request: Request) {
     for (const [key, [min, max]] of Object.entries(ranges)) {
       if (!Number.isInteger(body[key]) || body[key] < min || body[key] > max) throw new Error(`${key} must be from ${min} to ${max}.`);
     }
-    const reservedInput = Math.ceil((Buffer.byteLength(JSON.stringify(tools)) + Buffer.byteLength(systemPrompt("[workspace]"))) / 3) + 2048;
+    const reservedInput = reservedInputTokens();
     const minimumContext = Math.ceil((body.maxOutputTokens + reservedInput) / 1000) * 1000;
     if (body.contextTokens < minimumContext) throw new Error(`Use at least ${minimumContext.toLocaleString("en-US")} context tokens for this output limit and the current tools, or lower the output limit.`);
     const reducerEndpoint = String(body.reducerEndpoint ?? "");
@@ -30,7 +29,7 @@ export async function POST(request: Request) {
     if (Boolean(reducerEndpoint) !== Boolean(reducerModel)) throw new Error("Select both a summarizer endpoint and model, or disable it.");
     const values = body.connections === undefined ? {} : connectionConfigValues(body.connections);
     // The local server window only needs the tools and a short reply: the response limit shrinks with the window.
-    const toolMinimum = Math.ceil((reservedInput + 1024) / 1000) * 1000, local = body.connections ? localServerConnection(body.connections.endpoints as Endpoint[]) : undefined;
+    const toolMinimum = minimumLocalWindow(), local = body.connections ? localServerConnection(body.connections.endpoints as Endpoint[]) : undefined;
     const small = body.connections?.endpoints.find((endpoint: { id: string; contextTokens?: number }) => endpoint.contextTokens && endpoint.contextTokens < (endpoint.id === local?.id ? toolMinimum : minimumContext));
     if (small) throw new Error(small.id === local?.id ? `The local server window needs at least ${toolMinimum.toLocaleString("en-US")} tokens for the agent's tools and a short reply.`
       : `Each connection needs at least ${minimumContext.toLocaleString("en-US")} context tokens with the current output limit, or an empty override.`);
@@ -53,10 +52,10 @@ export async function POST(request: Request) {
     const settings: HarnessSettings = { maxRounds: body.maxRounds, maxRunSeconds: body.maxRunSeconds, contextTokens: body.contextTokens,
       maxOutputTokens: body.maxOutputTokens, reducerEndpoint, reducerModel, typeSafeEnabled, typeSafeModel, approvalMode, saveAttachments };
     if (newKey || body.removeTypeSafeKey === true) values.TYPESAFE_API_KEY = newKey;
-    const legacy = values.LLAMA_MAX_CTX === "" ? legacyWindow() : null;
+    const previous = legacyRequested(), mirrored = values.LLAMA_MAX_CTX;
     if (Object.keys(values).length) saveConfigValues(values);
-    // The local connection's field showed LLAMA_MAX_CTX and now holds the window itself. Only this key's own value is logged.
-    if (legacy !== null) log("info", "config.llama_max_ctx_removed", { previous: legacy, window: local ? Number(values[envKey(local.id, "CONTEXT_TOKENS")]) || null : null });
+    // LLAMA_MAX_CTX now copies the local connection's window (lib/connections.ts). Only this key's own value is logged, when it changes.
+    if (mirrored !== undefined && mirrored !== String(previous ?? "")) log("info", "config.llama_max_ctx_mirrored", { previous, window: Number(mirrored) || null });
     // A connection's URL, key or type may have changed what its models report.
     if (body.connections !== undefined) clearModelContextCache();
     saveHarnessSettings(settings);

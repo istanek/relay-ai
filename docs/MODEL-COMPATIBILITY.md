@@ -176,13 +176,23 @@ sliding-window and unknown architectures retain an unknown context-cache estimat
 For recognized full-attention GGUF decoder layouts, the F16 cache estimate for
 one context is `layers * KV heads * (key width + value width) * 2 * context`.
 For hybrids that name their interval (qwen3next, qwen35, qwen35moe), layers is
-the block count divided by `full_attention_interval`, plus 512 MiB for the
-recurrent state: Qwen3-Coder-Next needs 24 KiB per token, Qwen3.8 27B 64 KiB.
-Context is the window a local load would start with: the local connection's
-Server context window, `LLAMA_MAX_CTX` while that is empty, else the Agent
-context window, limited by available training metadata. The estimate does not
-model MLA caches, sliding-window savings, per-slot recurrent checkpoints,
-parallel requests or custom runtime arguments. Unknown values stay unknown;
+the block count divided by `full_attention_interval`: Qwen3-Coder-Next needs
+24 KiB per token, Qwen3.8 27B 64 KiB. Their recurrent state comes from the
+`ssm.*` sizes, per sequence `recurrent layers * ((conv_kernel - 1) *
+(inner_size + 2 * group_count * state_size) + state_size * inner_size) * 4`
+bytes (F32): 75 MiB for Qwen3-Coder-Next, 150 MiB for Qwen3.8 27B. The fixed
+part counts it for llama-server's 4 automatic slots, which it allocates at load,
+plus the 8 prompt checkpoints per slot the app asks for (`--ctx-checkpoints`),
+each a copy of that state, for one busy slot: a conversation. Each delegated
+worker running at the same time can add as much again; idle slots move theirs
+into llama-server's prompt cache (`--cache-ram`, 8 GiB by default), which the
+estimate does not count. Without the `ssm.*` sizes a 512 MiB allowance stands
+for the state and checkpoints. Context is the window a local load would start
+with: the local connection's Server context window, `LLAMA_MAX_CTX` while that
+is empty, else the Agent context window, limited by available training
+metadata. The estimate does not model MLA caches, sliding-window savings (a
+sliding-window model's checkpoint size is shown as an upper bound counting
+every layer), parallel requests beyond that or custom runtime arguments. Unknown values stay unknown;
 they are not replaced by zero. The provisional runtime reserve is the larger of
 1 GiB and 20% of weight-file size. Discrete GPUs additionally retain the larger of
 512 MiB and 10% of VRAM for other use. CPU-only mode reserves the larger of 4 GiB

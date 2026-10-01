@@ -456,14 +456,21 @@ The child uses `spawn()` with `windowsHide`, no detached process, ignored
 stdin/stdout and captured stderr. Arguments include the absolute model file,
 alias equal to the inventory name, loopback host, `LLAMA_PORT` (default 8080),
 GPU layers (`LLAMA_NGL`, default 99), `--jinja`, and a context size: the local
-connection's Server context window, else `LLAMA_MAX_CTX` while that is empty,
-else the Agent context window, never above readable GGUF trained-context
-metadata (`launchContext()`). Hybrid, sliding-window and recurrent GGUFs
+connection's Server context window, else `LLAMA_MAX_CTX` while that is empty
+(raised to the smallest window the agent's tools and a short reply need,
+`minimumLocalWindow()`), else the Agent context window, never above readable
+GGUF trained-context metadata (`launchContext()`). Saving settings writes
+`LLAMA_MAX_CTX` as a copy of the connection's window (empty when the field is),
+because older versions of the app start the model from it alone; this version
+never lets the copy decide. Hybrid, sliding-window and recurrent GGUFs
 (`full_attention_interval`, `attention.sliding_window` or `ssm.*` keys) also get
-`--checkpoint-min-step 1024` when the binary's `--help`, read once per build,
-lists it and neither `LLAMA_EXTRA_ARGS` nor `LLAMA_ARG_CHECKPOINT_MIN_SPACING_NT`
-sets it. `local_model.spawned` logs the window, what limited it and the flag;
-`local_model.ready` logs the n_ctx and slots the server reports.
+`--checkpoint-min-step 1024` and `--ctx-checkpoints 8` (`--swa-checkpoints` on
+builds that know only that spelling) when the binary's `--help`, read once per
+build, lists them and neither `LLAMA_EXTRA_ARGS` nor llama-server's own
+variables set them: each checkpoint copies the state the model cannot roll back
+(75 MiB for Qwen3-Coder-Next, 150 MiB for Qwen3.8-27B), and b10360 keeps 32 per
+slot by default. `local_model.spawned` logs the window, what limited it and both
+flags' values; `local_model.ready` logs the n_ctx and slots the server reports.
 
 Readiness waits for the expected alias plus a live owned PID. The default load
 deadline is ten minutes; probes have a 2.5-second timeout and are separated by
