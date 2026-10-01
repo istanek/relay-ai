@@ -34,7 +34,7 @@ export type BrowserRequest = {
   ms?: number;
   /** open, snapshot: keep only elements and text lines containing this, before the caps apply. */
   filter?: string;
-  /** click, type, press: resolve and describe the target without acting (approval flow). */
+  /** click, type, press: resolve and describe the target without acting (approval flow); main's refusals come back as error, as when acting. */
   phase?: "inspect";
   /** click, type, press: act only when the target's fingerprint still matches the inspected one. */
   expect?: string;
@@ -170,21 +170,27 @@ export type BrowserReply = {
 
 export type BrowserBridge = Readonly<{
   version: 1;
+  /**
+   * An abort gives up the action at once and rejects with the signal's reason. Main closes the session then (Stop),
+   * unless the reason has `keepSession: true` ("Send now" ended the step, not the run): a page that still answers
+   * within 500 ms keeps its session, and only a hung one goes.
+   */
   act(request: BrowserRequest, signal?: AbortSignal): Promise<BrowserReply>;
   close(session: string): Promise<void>;
   closeAll(): Promise<void>;
 }>;
 
 /**
- * What the user confirms before the browser acts on an external site
- * (ToolApprovalRequest.browser, app/ToolApproval.tsx). URLs are origin and path,
- * never a query string; typed text is at most 200 characters and never a secret,
- * because typing into secret fields on external sites is refused before asking.
+ * What the user confirms before the browser acts on an external site, or sends
+ * a form from the user's own page to one (ToolApprovalRequest.browser,
+ * app/ToolApproval.tsx). URLs are origin and path, never a query string; typed
+ * text is at most 200 characters and never a secret, because typing into secret
+ * fields on external sites is refused before asking.
  */
 export type BrowserApprovalPreview = {
-  /** The page's origin. */
+  /** The external site's origin: the page's, or where the user's own page sends the form. */
   site: string;
-  /** Origin and path of the page. */
+  /** Origin and path of the page; workspace files relative to the workspace. */
   page: string;
   action: "click" | "type" | "press";
   kind: "interact" | "submit";

@@ -1,5 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -18,6 +19,8 @@ import { RunProgress } from "../lib/runProgress.ts";
 import { dispatchToolCall, isRepeatedActionLoop } from "../lib/runLoopDispatch.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
 import { bots, getBot } from "../lib/bots.ts";
+import { buildReceipt } from "../lib/receipts.ts";
+import { INTERRUPTED_BY_USER, beginStep, endStep, interruptStep, queueMessage, takeQueuedMessages } from "../lib/steering.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -29,6 +32,19 @@ afterEach(async () => {
 });
 const names = list => list.map(tool => tool.function.name);
 const json = value => JSON.stringify(value);
+const until = async (condition, label) => { for (let tries = 0; tries < 400; tries++) { if (condition()) return; await new Promise(resolve => setTimeout(resolve, 5)); } throw new Error(`waited for ${label}`); };
+
+/** The run loop's dispatcher for one run, as lib/llm.ts calls it: tool rows are stored, so receipts and logs see them. */
+function runLoop({ conversation, entry, root }, events = []) {
+  const ctx = { conversationId: conversation.id, runId: entry.run.id, root, emit: event => events.push(event), settings: readConfig(), roster: bots(), maxRounds: 30, summaryReserveMs: 1000,
+    summaryTimeReached: () => false, progress: new RunProgress() };
+  const speaker = { bot: getBot(), endpoint: resolveEndpoint("test"), model: "test-model", handoffs: 0 };
+  const verdict = { finalReason: "", closingStatus: "budget_exhausted", status: "completed", stagnating: false };
+  const ledger = { promptTokens: 0, completionTokens: 0, generatedChars: 0, rounds: 0, toolCount: 0, contextTokens: 0, contextWindow: 0, servedModel: "test-model", modelsUsed: new Set() };
+  const deps = { ctx, speaker, verdict, ledger, requestIndex: 1, looping: false, handoff: async () => { throw new Error("No handoff."); } };
+  let id = 0;
+  return { ctx, verdict, deps, dispatch: args => dispatchToolCall({ id: `call_${++id}`, type: "function", function: { name: "browser", arguments: json(args) } }, deps) };
+}
 
 function setup({ providerUrl = "http://127.0.0.1:1/v1", run = true, ...fake } = {}) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
@@ -175,6 +191,49 @@ test("replies stay within 6 KB with the viewport first, a more-line, no double q
   }
 });
 
+test("control characters and lone surrogates from the page are cleaned before the 6 KB cap", async () => {
+  // As captured from real Electron: names with 80 U+0001 (Chromium keeps them in names and console text), a dozen distinct errors.
+  const noise = "\u0001".repeat(80);
+  const elements = Array.from({ length: 30 }, (_, index) => el(`e${index + 1}`, "button", `${noise}Button ${index}${noise}`));
+  const console = Array.from({ length: 12 }, (_, index) => ({ level: "error", text: `${noise}Error number ${index}\u0002 with a lone \uD800 surrogate`, source: "noisy.html", line: index + 1 }));
+  const { root, browse } = setup({ pages: { "noisy.html": { title: `${noise}Noisy\u0007 page`, text: `Visible\u0001text\n\u001bSecond \uDC00line`, elements, console } } });
+  writeFileSync(join(root, "noisy.html"), "<p>noisy</p>");
+  const opened = (await browse({ action: "open", url: "noisy.html" })).result, snapshot = (await browse({ action: "snapshot" })).result;
+  const replacement = String.fromCharCode(0xfffd);
+  for (const result of [opened, snapshot]) {
+    const text = json(result);
+    assert.ok(Buffer.byteLength(text) <= 6 * 1024, `${Buffer.byteLength(text)} bytes`);
+    assert.ok(!/\\u00[01][0-9a-f]|\\u007f|\\ud[89a-f][0-9a-f]{2}/i.test(text), `no escaped control character or lone surrogate: ${text.slice(0, 200)}`);
+    assert.match(result.page, /^viewport 1280x800 · scroll 0\/2400\n\[e1\] button: Button 0\n\[e2\] button: Button 1\n/);
+    assert.equal(result.page.split("\n").filter(line => /^\[e\d+\]/.test(line)).length, 30, "every element fits once the noise is gone");
+    assert.ok(result.page.endsWith(`\ntext:\nVisible text\nSecond ${replacement}line`), result.page.slice(-60));
+  }
+  assert.equal(opened.title, "Noisy page");
+  assert.equal(opened.errors[0], `noisy.html:1 Error number 0 with a lone ${replacement} surrogate`);
+  assert.equal(snapshot.errors.length, 10, "a snapshot shows the page's last 10 errors");
+});
+
+test("no reply passes 6 KB, even when the smallest caps do not fit: the summary stays, the page and lists give way", async () => {
+  // Three bytes a character everywhere: a long title, names, errors and request paths, then an error main never sends this long.
+  const wide = (count, seed) => Array.from({ length: count }, (_, index) => "页面内容测试"[(index + seed) % 6]).join("");
+  const elements = Array.from({ length: 60 }, (_, index) => el(`e${index + 1}`, "button", wide(80, index)));
+  const console = Array.from({ length: 12 }, (_, index) => ({ level: "error", text: wide(400, index), source: `${wide(30, 1)}.js`, line: index + 1 }));
+  const requests = Array.from({ length: 8 }, (_, index) => ({ url: `${wide(200, index)}.png`, reason: "net::ERR_FILE_NOT_FOUND" }));
+  const blocked = [...requests.map(item => ({ ...item, reason: "outside workspace" })), { url: `${wide(200, 6)}.html`, reason: "popup" }];
+  const name = `${wide(60, 2)}.html`;
+  const { root, browse } = setup({ pages: { [name]: { title: wide(300, 3), text: wide(3000, 4), elements, console, failedRequests: requests, blockedRequests: blocked } },
+    intercept: (request, _session, answer) => request.action === "open" && request.url.includes("broken") ? answer({ error: `${wide(20000, 5)} failed` }) : undefined });
+  writeFileSync(join(root, name), "<p>wide</p>"); writeFileSync(join(root, "broken.html"), "<p>broken</p>");
+  const opened = (await browse({ action: "open", url: name })).result;
+  assert.ok(Buffer.byteLength(json(opened)) <= 6 * 1024, `${Buffer.byteLength(json(opened))} bytes`);
+  assert.equal(Object.keys(opened)[0], "summary"); assert.match(opened.summary, /^Loaded /);
+  assert.equal(opened.errorCount, 12, "the counts stay");
+  assert.match(opened.page, /^viewport 1280x800 · scroll 0\/2400\n\(the rest of the page did not fit in this reply; use snapshot with text to filter\)$/);
+  const broken = (await browse({ action: "open", url: "broken.html" })).result;
+  assert.ok(Buffer.byteLength(json(broken)) <= 6 * 1024, `${Buffer.byteLength(json(broken))} bytes`);
+  assert.ok(broken.error.endsWith("…") && broken.error.startsWith(wide(10, 5)), "a giant error is cut, not dropped");
+});
+
 test("a session per run, shared across a run's calls, closed when the run completes, fails or is stopped", async () => {
   const pages = { "page.html": { title: "Page", text: "Hello", elements: [] } };
   const { root, browser, browse, entry, conversation } = setup({ pages });
@@ -238,8 +297,10 @@ test("screenshots are workspace files named by content, shown in the side panel,
   const shot = await browse({ action: "screenshot" });
   assert.match(shot.result.path, /^screenshots\/browser-[0-9a-f]{10}\.png$/);
   assert.ok(readFileSync(join(root, shot.result.path)).equals(busy));
-  assert.deepEqual({ ...shot.result, ms: 0 }, { summary: `Saved ${shot.result.path} (64x40) · canvas e1 64x40 drawn · pixels attached`, path: shot.result.path, width: 64, height: 40, blank: false,
+  const sha256 = createHash("sha256").update(busy).digest("hex");
+  assert.deepEqual({ ...shot.result, ms: 0 }, { summary: `Saved ${shot.result.path} (64x40) · canvas e1 64x40 drawn · pixels attached`, path: shot.result.path, sha256, verified: true, width: 64, height: 40, blank: false,
     canvases: ["e1 64x40 drawn (stdev 41.2)"], ms: 0, evidence: "Image pixels attached separately to this tool result." });
+  assert.ok(shot.result.path.startsWith(`screenshots/browser-${sha256.slice(0, 10)}`));
   assert.equal(shot.images.length, 1); assert.match(shot.images[0].data, /^data:image\/webp;base64,/);
   const preview = events.find(event => event.type === "code_preview")?.preview;
   assert.deepEqual({ path: preview.path, phase: preview.phase, operation: preview.operation, content: preview.content, runId: preview.runId }, { path: shot.result.path, phase: "saved", operation: "write", content: "", runId: context.runId });
@@ -334,6 +395,43 @@ test("Stop during a browser action ends it as stopped, and a bridge that stops a
   assert.ok(context.runId);
 });
 
+test("Send now ends a browser action but keeps a page that answers; Stop closes the session at once", async () => {
+  const pages = { "page.html": { title: "Page", text: "Name", elements: [el("e1", "textbox", "Name", { tag: "input", type: "text", value: "" })] } };
+  const { root, browser, browse, conversation, entry, context } = setup({ pages, hang: request => request.action === "wait" && request.ms === 5000 });
+  writeFileSync(join(root, "page.html"), "<p>hi</p>");
+  await browse({ action: "open", url: "page.html" });
+  // "Send now" (lib/steering.ts) aborts the round's step with interrupted: true; main is told to keep the session.
+  const step = beginStep(entry.run.id, entry.controller.signal, true);
+  cleanups.push(() => { endStep(entry.run.id); takeQueuedMessages(entry.run.id); });
+  queueMessage(conversation.id, entry.run.id, "Use what is on the page now.");
+  const interrupted = browse({ action: "wait", ms: 5000 }, { signal: step.signal });
+  await until(() => browser.calls.some(call => call.action === "wait"), "the wait to start");
+  assert.equal(interruptStep(conversation.id, entry.run.id), true);
+  await assert.rejects(interrupted, { message: INTERRUPTED_BY_USER });
+  assert.deepEqual(browser.aborts, [{ action: "wait", keepSession: true }]);
+  assert.equal(entry.controller.signal.aborted, false, "the run goes on");
+  const kept = (await browse({ action: "snapshot" })).result;
+  assert.equal(kept.error, undefined); assert.equal(kept.url, "page.html"); assert.match(kept.page, /\[e1\] textbox: Name/);
+  // Stop aborts the run itself: main closes the session at once.
+  const stopping = browse({ action: "wait", ms: 5000 });
+  await until(() => browser.calls.filter(call => call.action === "wait").length === 2, "the second wait to start");
+  stopRun(entry.run.id);
+  await assert.rejects(stopping, { name: "AbortError" });
+  assert.deepEqual(browser.aborts.at(-1), { action: "wait", keepSession: false });
+  assert.equal((await executeTool("browser", { action: "snapshot" }, { ...context, signal: undefined })).result.error, "The browser session was closed (stopped); open the page again.");
+});
+
+test("the run receipt lists a browser screenshot among the file changes, once per picture", async () => {
+  const { busy } = await pngs();
+  const setupResult = setup({ pages: { "page.html": { title: "Page", text: "Canvas", elements: [] } }, screenshot: () => ({ png: busy, width: 64, height: 40, canvases: [] }) });
+  writeFileSync(join(setupResult.root, "page.html"), "<canvas></canvas>");
+  const { dispatch } = runLoop(setupResult);
+  await dispatch({ action: "open", url: "page.html" }); await dispatch({ action: "screenshot" }); await dispatch({ action: "screenshot" });
+  const rows = listMessages(setupResult.conversation.id).filter(row => row.role === "tool"), shot = JSON.parse(rows[1].content);
+  assert.equal(shot.verified, true); assert.equal(shot.sha256, createHash("sha256").update(busy).digest("hex"));
+  assert.deepEqual(buildReceipt(setupResult.entry.run.id).changes, [{ path: shot.path, sha256: shot.sha256, operation: "browser" }]);
+});
+
 test("browser.action log lines carry counts and outcomes, never a URL or typed text", async () => {
   const pages = { "http://ext.spark-test.example/page.html": { title: "External", text: "Search\nResults", elements: [el("e1", "textbox", "Search", { tag: "input", type: "search", value: "" })],
     console: [{ level: "error", text: "boom at http://ext.spark-test.example/app.js?token=abc", source: "http://ext.spark-test.example/app.js", line: 3 }] } };
@@ -351,6 +449,30 @@ test("browser.action log lines carry counts and outcomes, never a URL or typed t
     assert.ok(!/https?:|file:|spark-test|token|my-private-typed-words|secret/.test(JSON.stringify(line)), JSON.stringify(line));
   }
   assert.deepEqual(lines.map(line => [line.action, line.scope, line.outcome, line.errors]), [["open", "external", "ok", 1], ["type", "external", "ok", 0], ["snapshot", "external", "ok", 0], ["open", "external", "failed", 0]]);
+});
+
+test("a refused target dispatched by the run loop reaches the model's result, never the log's tool.failed line", async () => {
+  const setupResult = setup();
+  const directory = tempWorkspace(), outside = tempWorkspace(); cleanups.push(() => directory.cleanup(), () => outside.cleanup());
+  process.env.SPARK_LOG_DIR = join(directory.path, "logs");
+  globalThis.__sparkChatHttpSession = { origin: "http://127.0.0.1:3210", token: "a".repeat(64) };
+  const statement = join(outside.path, "bank-statement.html");
+  writeFileSync(statement, "<p>private</p>");
+  const { dispatch } = runLoop(setupResult);
+  await dispatch({ action: "open", url: "http://127.0.0.1:3210/api/private-path?token=never-logged" });
+  await dispatch({ action: "open", url: statement });
+  await dispatch({ action: "open", url: pathToFileURL(statement).href });
+  const rows = listMessages(setupResult.conversation.id).filter(row => row.role === "tool");
+  assert.deepEqual(rows.map(row => row.state), ["error", "error", "error"]);
+  assert.match(JSON.parse(rows[0].content).error, /^http:\/\/127\.0\.0\.1:3210\/api\/private-path is this app's own server or a model server/, "the model still reads why");
+  assert.match(JSON.parse(rows[1].content).error, /bank-statement\.html is outside the workspace; copy it into the workspace/);
+  const lines = readFileSync(join(directory.path, "logs", "spark-chat.log"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  const failed = lines.filter(line => line.event === "tool.failed");
+  assert.equal(failed.length, 3);
+  for (const line of failed) assert.deepEqual(Object.keys(line).filter(key => !["ts", "level", "event", "pid"].includes(key)), ["runId", "tool", "state", "class"]);
+  for (const line of lines.filter(line => line.event === "tool.failed" || line.event === "browser.action")) {
+    assert.ok(!/https?:|file:|127\.0\.0\.1|private-path|never-logged|bank-statement|outside/i.test(JSON.stringify(line).replace(/"(ts|runId)":"[^"]*"/g, "")), JSON.stringify(line));
+  }
 });
 
 test("scroll reports what came into view, and the snapshot's canvas figures say drawn and animating", async () => {

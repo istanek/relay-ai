@@ -66,10 +66,11 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
     keeps it.
 - **Closing.** A session closes on the `close` action, on the bridge's `close`
   and `closeAll`, and after 10 minutes idle. It also closes on a renderer crash
-  (the next action says `page crashed (<reason>)`), on a timeout of a page that
-  no longer answers, on Stop (abort), when the main window closes, and on quit.
-  Cleanup destroys the window first, synchronously, so `window-all-closed` still
-  fires. Then it closes the partition's connections and clears its storage.
+  (the next action says `page crashed (<reason>)`), on a timeout or an
+  interrupt of a page that no longer answers, on Stop (abort), when the main
+  window closes, and on quit. Cleanup destroys the window first, synchronously,
+  so `window-all-closed` still fires. Then it closes the partition's
+  connections and clears its storage.
 - **One session per key.** Creating a session never waits, so two `open`s on
   one new key share a session, and every window stays reachable for `close` and
   `closeAll`. A session's idle timer and its window's `closed` event close that
@@ -84,7 +85,13 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
   - On a timeout, a page that still answers keeps its session: loading stops
     and the reply says so.
   - A hung page loses its window, and the next `open` starts a fresh session.
-  - An abort destroys the window at once and rejects with the stop reason.
+  - An abort rejects at once with its reason. Stop destroys the window at
+    once. An abort whose reason has `keepSession: true` ("Send now" in the
+    chat, which ends the step and not the run) keeps the session when the page
+    answers a ping within 500 ms, with its typed fields and state; a page that
+    does not answer loses its window. The next action waits for that ping.
+  - Work an abort or a timeout leaves behind sends no further input to the
+    page: every action checks before it clicks, types, presses or scrolls.
 - **Settling.** After `open`: the load, then the DOM quiet for 150 ms (at most
   1.5 s). After click, type, press and scroll: the navigation they started, or
   150 ms of DOM and scroll quiet (at most 1 s).
@@ -133,9 +140,23 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
 - **Refused keys.** Copy, cut and paste shortcuts, because they would read or
   overwrite this computer's clipboard.
 - **Approval support.** `phase: "inspect"` describes the target without acting.
-  `expect` acts only when the target's fingerprint still matches (identity,
-  name, link target and form, not position or a field's value). Otherwise the
-  reply says `the element changed after approval; nothing was clicked`.
+  It also returns main's refusals as `error`, the same ones acting would give
+  (`actionRefusal` in `electron/browser-page.js`): covered, disabled, a select, a
+  file or colour input, a download, a field that does not take text, a
+  clipboard shortcut. So the server never asks the user about an action that
+  cannot happen, such as a click under a cookie banner. `expect` acts only when
+  the target's fingerprint still matches (identity, name, link target and form,
+  not position or a field's value). Otherwise the reply says `the element
+  changed after approval; nothing was clicked`.
+- **New windows.** A window that the agent's own click, key or typing opens (a
+  link with `target=_blank`, `window.open` in a click handler, a form sent to a
+  new tab) loads in the session's page instead, with its full URL, like
+  following a link. The request policy applies, judged from the page's frames:
+  an external page cannot open a loopback or private address this way. A plain
+  form post is sent once; one with files is not. The reply carries the note
+  `the page opened a new window; this browser keeps one page, so it opened
+  here`. Windows a page opens on its own, on load or from a timer, stay
+  refused and are recorded as `popup`, without their query string.
 
 ### Nothing native reaches the desktop
 
@@ -178,9 +199,10 @@ stays held, so none of its scripts run.
   recorded. That includes `openExternal`, so `mailto:` and `ms-settings:` links
   never reach the OS. Device choosers (HID, serial, USB, Bluetooth) get no
   device.
-- **Other refusals.** Popups, webviews and downloads are refused and recorded.
-  HTTP logins are cancelled, certificate errors keep Chromium's default reject,
-  and `beforeunload` cannot hold a page.
+- **Other refusals.** Popups a page opens on its own, webviews and downloads
+  are refused and recorded; a new window from the agent's own click loads in
+  the page (see New windows). HTTP logins are cancelled, certificate errors keep
+  Chromium's default reject, and `beforeunload` cannot hold a page.
 
 ### Buffers
 
@@ -226,7 +248,15 @@ without main.
   parses them. Targets go through `normalizeTarget` before anything reaches main.
   Thrown messages never carry a query string.
 - **Replies.** At most 6 KB of JSON, summary first, so a reply is never
-  archived (10 KB). Caps step down until the reply fits.
+  archived (10 KB). Caps step down until the reply fits. If even the smallest
+  caps do not fit (a page whose script takes three bytes a character, long
+  titles and request paths), the page keeps its header line and a note to
+  filter, every list keeps its first entry, and then the longest string is
+  halved until it fits; the summary and the error go last, a screenshot's path
+  and hash never. Before any of this, control characters other than tab and
+  line breaks become a space (none at either end of a string) and lone
+  surrogates U+FFFD: Chromium keeps them in names and console text, and JSON
+  would spend six bytes on each.
   - `open`, `snapshot` and any action that navigated: `url` (workspace files
     relative to the workspace, web pages as origin and path), `title`,
     `status`, `ms`, `page` and the buffers. `page` is one string without double
@@ -258,31 +288,48 @@ without main.
   the run asks `modelContext` once per model, unknown counts as yes, as for
   `view_image`, and an explicit no keeps them back with the reason in the
   reply. `open` and `snapshot` never attach pixels: every tool image is sent
-  again in every later round.
-- **Timeouts and Stop.** Main bounds every action (open 20 s, wait its `ms`
-  plus 1 s, others 10 s). If main itself does not answer within that plus
-  15 s, the server closes the session and returns a plain error. Stop rejects
-  the call at once; main destroys the window.
+  again in every later round. The result carries the file's `sha256` and
+  `verified` (read back after writing), so the run receipt lists the
+  screenshot among its file changes, once per picture, and its chip opens it.
+- **Timeouts, Stop and Send now.** Main bounds every action (open 20 s, wait
+  its `ms` plus 1 s, others 10 s). If main itself does not answer within that
+  plus 15 s, the server closes the session and returns a plain error. Stop
+  rejects the call at once; main destroys the window. "Send now" (a message
+  typed while the agent works, `lib/steering.ts`) ends the round's step with
+  `interrupted: true`: the call rejects at once and the row says it was
+  interrupted, but the server tells main `keepSession`, so the next round finds
+  the same page, with what was typed into it, unless the page stopped
+  answering.
 - **Log.** One `browser.action` line per call: run id, action, scope, ms,
   navigated, counts of new errors, failed and blocked requests, and the
   outcome (`ok`, `error`, `refused`, `declined`, `stopped`, `failed`). No URL,
-  no typed text, no page content.
+  no typed text, no page content. A call that throws (a refused target, bad
+  arguments) also gets the run loop's `tool.failed` line, which for the
+  browser, as for `run_command`, carries no `detail`: the message names the
+  URL or file that was refused. The tool row keeps it for the model.
 
 ### Approvals in practice
 
 `click`, `type` and `press` go through these steps:
 
 1. Main describes the target without acting (`phase: "inspect"`): element facts,
-   the page URL and a fingerprint.
+   the page URL and a fingerprint, or main's refusal (covered, disabled, ...),
+   which ends the action before anyone is asked.
 2. `classifyAction` and `decide` (below) give run, ask or refuse, by the page's
-   scope.
+   scope. A form that the user's own page (workspace or loopback) sends to an
+   external site is decided under that site's scope (`actionScope`): what it
+   carries leaves this machine. A contact form posting to an external form
+   service therefore asks in both modes, and a login form posting there is
+   refused. The reason on the card says `from your own page to {site}`.
 3. Asking pauses the run (its time budget too) and shows the approval card;
    see below.
-4. Main acts. On an external page it acts only if the fingerprint is still the
-   one classified and approved, for every class. Otherwise nothing happens and
-   the reply says so. A page cannot rename a "Next" button to "Place order" or
+4. Main acts. On an external page, and for a form the user's own page sends
+   to an external site, it acts only if the fingerprint is still the one
+   classified and approved, for every class. Otherwise nothing happens and the
+   reply says so. A page cannot rename a "Next" button to "Place order" or
    point its form elsewhere between the check and the click. The user's own
-   pages run every class, so their changing controls are not held to it.
+   pages otherwise run every class, so their changing controls are not held to
+   it.
 
 - **Refusals** come back as the result's `error`: credentials on external
   sites, blocked classes, and anything that would ask when there is no run.
@@ -354,8 +401,9 @@ the element the main process inspected (`phase: "inspect"`) and the page URL.
 
 - **read:** open, snapshot, scroll, wait, screenshot, back, close; following a
   link to another document; Enter in a GET form.
-- **input:** typing into an ordinary field, with `type` or key by key with
-  `press`; choosing an option.
+- **input:** clicking into a text field (whatever its name, form or page: a
+  click only focuses it); typing into an ordinary field, with `type` or key by
+  key with `press`; choosing an option.
 - **interact:** any of these:
   - clicking a control, including a link to a spot on the same page and a link
     the page calls a button (`role=button`): the page's scripts handle those;
@@ -383,6 +431,9 @@ other scope is refused: `scopeOf` returns `blocked` for a file outside the
 workspace or one that is gone, and a missing or unknown scope counts the same.
 An unknown class is refused, and an unknown mode counts as Ask.
 
+The scope is the page's, except for a form that the user's own page sends to
+an external site: that is decided as on the external site.
+
 | Scope | Auto mode | Ask mode |
 |---|---|---|
 | Workspace or loopback | Everything except blocked, no pause (the user's own pages, dummy logins included) | Same |
@@ -406,9 +457,15 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
 - **Host names are not resolved.** A public host name that resolves to
   127.0.0.1 or a LAN address (DNS rebinding) passes the address rule.
 - **The classifier cannot see JavaScript handlers.** A button named "Next" on
-  an external site may still complete something. The real anchor is the empty,
-  account-less session that presents no identity (no cookies, no client
-  certificate, no integrated sign-in).
+  an external site may still complete something. On the user's own pages, a
+  script that sends a form's data elsewhere with `fetch` is not seen either;
+  only a form's own target raises the decision to the external site's. The
+  real anchor is the empty, account-less session that presents no identity (no
+  cookies, no client certificate, no integrated sign-in).
+- **New windows follow the agent's input, not the element.** A window opened
+  while the agent's click, key or typing is under way loads in the page. A
+  page that opens one from a timer during that moment gets it followed too, as
+  if it had navigated itself; the request policy still applies.
 - **Intranet pages are external.** An intranet name such as `wiki` is
   `external`, so clicking there runs in Auto mode. The page gets no sign-in from
   this browser, but a page that needs none is read and clicked like any website.
@@ -444,11 +501,14 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   - `tests/browser-electron-policy.test.mjs`: containment (junction, UNC, streams,
     devices), host kinds, blocked origins (LAN names in every scheme), both
     request rules, the document sandbox header, the `verify_task` detail, key
-    events, canvas statistics, fingerprints.
+    events, main's refusals of click, type and press, canvas statistics,
+    fingerprints.
   - `tests/browser-policy.test.mjs`: target normalization, blocked model
     connections, classes including the Czech verbs, consequential links, keys
-    typed into secret fields, colour inputs, the full mode × scope × class
-    matrix and its fail-closed edges.
+    typed into secret fields, colour inputs, clicks into text fields, which
+    actions send a form and the scope a form from the user's own page is
+    decided under, the full mode × scope × class matrix and its fail-closed
+    edges.
   - `tests/browser-tool.test.mjs`, against a fake bridge
     (`tests/fakeBrowser.mjs`) that keeps sessions, sequence numbers and
     fingerprints like main:
@@ -457,12 +517,16 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     - per-action argument errors;
     - replies, deltas and navigations, errors once and per page;
     - the 6 KB cap with viewport-first elements, no double quotes and no
-      password;
+      password; control characters and lone surrogates cleaned; the last
+      resort when even the smallest caps do not fit;
     - one session per run, closed on completed, failed and stopped runs;
-    - content-addressed screenshots in the side panel, and the vision gate;
+    - content-addressed screenshots in the side panel, the vision gate, and
+      the screenshot in the run receipt once per picture;
     - the progress and loop guards;
-    - Stop and a bridge that stops answering;
-    - log lines without URLs or typed text.
+    - Stop and a bridge that stops answering; "Send now" through
+      `lib/steering.ts` keeps the session, Stop closes it;
+    - log lines without URLs or typed text, including `tool.failed` for a
+      refused target dispatched by the run loop.
   - `tests/approvals-browser.test.mjs`: the Auto and Ask matrix through
     `executeTool` and the approvals API:
     - the preview on the card;
@@ -470,7 +534,10 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     - one act with the approved fingerprint;
     - a changed element or bot acts on nothing;
     - once per site, credentials refused without asking;
-    - the user's own pages never ask;
+    - the user's own pages never ask, except for a form they send to an
+      external site, which asks (and a login there is refused);
+    - a covered or disabled target is refused when inspected, before anyone
+      is asked;
     - an external page swapping a control for a submit between the check and
       the click acts on nothing.
 - **`scripts/ui-browser.mjs`** runs against the actual `electron/main.js` and the
@@ -478,9 +545,13 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   fixtures only, and fixture CDN and external host names mapped to loopback with
   `--host-resolver-rules`. It covers:
   - refs, typing with Enter, options, a masked password, clicks, inspect and
-    fingerprints;
-  - the file chooser, popups, `alert`, `mailto:`, `print` and clipboard
-    shortcuts;
+    fingerprints, and inspect refusing a button under a cookie banner and a
+    disabled one;
+  - the file chooser, `alert`, `mailto:`, `print` and clipboard shortcuts;
+  - new windows: a page's own popup refused and recorded without its query; a
+    `target=_blank` link, `window.open` in a click handler and a form sent to a
+    new tab followed in the page with the full URL (the post arrives once); an
+    external page's new tab to loopback refused as private-network;
   - a stale ref, back, a WebGL page importing `three` from the mapped CDN (drawn
     and animating), a screenshot, console source and line;
   - outside files and a junction, the app origin, private-network requests and
@@ -502,8 +573,9 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   - an intranet name mapped to a fixture that asks for NTLM: status 401, the
     login cancelled, no `Authorization` header; and the client-certificate
     handler answering a synthetic request with no certificate;
-  - scroll, wait, the fidelity flag, Stop during wait, a hung page, the session
-    limit, two opens on one key at once, and the folder picker's parent;
+  - scroll, wait, the fidelity flag, an interrupt during wait that keeps the
+    page and its typed value, Stop during wait, a hung page, the session limit,
+    two opens on one key at once, and the folder picker's parent;
   - closing the main window with a live session while a hidden helper window
     keeps the app alive (sessions gone, a later `open` refused, exit 0 once the
     helper goes), and quitting with a live session (exit 0).
@@ -511,12 +583,17 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   a scripted mock model, loopback fixtures and an "external" shop mapped with
   `--host-resolver-rules`. It covers:
   - on a loopback app in Auto mode: open, type with Enter, click, a filtered
-    snapshot, a screenshot and a page with a console error and a missing image;
-  - the model receives the delta "Saved: Spark check" and the error with its
+    snapshot, a screenshot, a `target=_blank` link with a query and a page with
+    a console error and a missing image;
+  - the model receives the delta "Saved: Spark check", the new tab's page
+    (the site got the query once, the reply shows none) and the error with its
     source and line;
-  - six "Using the browser" stages with their details;
-  - the screenshot as image evidence and in the side panel;
+  - seven "Using the browser" stages with their details;
+  - the screenshot as image evidence, in the side panel and in the receipt
+    ("1 file changes" and its chip);
   - no browser window after the run;
+  - "Send now" during a browser `wait`: the row says it was interrupted, and
+    the next round's snapshot finds the same page with the typed value;
   - in Ask mode on the shop: the card with Allow once and Don't allow (light
     and dark, surviving a reload), a decline the run continues from, a control
     asked once for the site, and the allowed order sent exactly once while the

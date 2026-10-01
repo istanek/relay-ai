@@ -4,7 +4,7 @@ import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { inside, hostKind, matchesBlockedOrigin, isExternalUrl, displayUrl, subresourceAllowed, browserRequestAllowed, urlScope, DOCUMENT_SANDBOX, withDocumentSandbox } from "../electron/browser-policy.js";
-import { parseKey, clipboardShortcut, keyEvents, canvasStats, browserUserAgent, fingerprint, pageScript, NO_NATIVE_DIALOGS } from "../electron/browser-page.js";
+import { parseKey, clipboardShortcut, keyEvents, canvasStats, browserUserAgent, fingerprint, pageScript, NO_NATIVE_DIALOGS, actionRefusal, CLIPBOARD_REFUSAL } from "../electron/browser-page.js";
 import { tempWorkspace } from "./helpers.mjs";
 
 const temp = tempWorkspace();
@@ -176,6 +176,34 @@ test("keys become the events Chromium gets from a real key press, and clipboard 
   for (const key of ["Control+A", "Shift+A", "Enter", "Delete", "v"]) assert.equal(clipboardShortcut(parseKey(key)), false, key);
   assert.deepEqual(keyEvents(parseKey("Enter")).map(event => [event.type, event.keyCode]), [["keyDown", "Enter"], ["char", "\r"], ["keyUp", "Enter"]]);
   assert.deepEqual(keyEvents(parseKey("Control+A")).map(event => [event.type, event.keyCode, event.modifiers.join()]), [["keyDown", "A", "control"], ["keyUp", "A", "control"]]);
+});
+
+test("main's refusals of click, type and press come from the target's facts alone, so inspecting gives the same answer as acting", () => {
+  const button = { ref: "e1", tag: "button", role: "button", name: "Place order", type: "submit" }, field = { ref: "e2", tag: "input", role: "textbox", name: "Name", type: "text", editable: true };
+  const colour = { ref: "e3", tag: "input", role: "color input", name: "Accent", type: "color" }, key = name => parseKey(name);
+  const cases = [
+    ["click", button, {}, undefined],
+    ["click", button, { covered: "button: Accept cookies" }, "e1 (button: Place order) is covered by button: Accept cookies; scroll it into view or close what covers it"],
+    ["click", { ...button, disabled: true }, { covered: "button: Accept cookies" }, "e1 (button: Place order) is disabled"],
+    ["click", button, { error: "e1 (button: Place order) is not visible" }, "e1 (button: Place order) is not visible"],
+    ["click", { ...field, type: "file", role: "file input", editable: false }, {}, "e2 (file input: Name) is a file input; uploads are out of scope"],
+    ["click", { ref: "e4", tag: "a", role: "link", name: "Invoice", href: "https://example.com/i.pdf", download: true }, {}, "e4 (link: Invoice) downloads a file; downloads are out of scope"],
+    ["click", { ref: "e5", tag: "select", role: "combobox", name: "Size" }, {}, "e5 (combobox: Size) is a select; use type with the option's label or value"],
+    ["click", colour, {}, "e3 (color input: Accent) is a colour picker, which cannot open here; use type with a value such as #3366ff"],
+    ["type", field, { key: key("Enter") }, undefined],
+    ["type", { ref: "e5", tag: "select", role: "combobox", name: "Size" }, {}, undefined],
+    ["type", { ...field, type: "date", role: "date input", editable: false }, {}, undefined],
+    ["type", { ...field, disabled: true }, {}, "e2 (textbox: Name) is disabled"],
+    ["type", { ...field, type: "checkbox", role: "checkbox", editable: false }, {}, "e2 is a checkbox; use click to change it"],
+    ["type", button, {}, "e1 (button: Place order) does not take text; use click"],
+    ["type", field, { key: key("Control+V") }, CLIPBOARD_REFUSAL],
+    ["type", colour, { key: key("Enter") }, "e3 (color input: Accent) is a colour picker, which cannot open here; use type with a value such as #3366ff, without a key"],
+    ["type", colour, {}, undefined],
+    ["press", { ref: "", tag: "body", role: "document", name: "" }, { key: key("Enter") }, undefined],
+    ["press", colour, { key: key("Space") }, "e3 (color input: Accent) is a colour picker, which cannot open here; use type with a value such as #3366ff"],
+    ["press", field, { key: key("Shift+Insert") }, CLIPBOARD_REFUSAL],
+  ];
+  for (const [action, facts, target, expected] of cases) assert.equal(actionRefusal(action, facts, target), expected, `${action} ${JSON.stringify(facts)} ${JSON.stringify(target)}`);
 });
 
 test("canvas statistics tell a flat canvas from a drawn one and a still one from an animating one", () => {

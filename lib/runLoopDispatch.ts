@@ -89,7 +89,8 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
     detail = error instanceof Error ? error.message : String(error);
     state = ctx.signal?.aborted ? "stopped" : "error";
     const failure = classifyFailure(detail);
-    log("warn", "tool.failed", { runId: ctx.runId, tool: name, state, class: failure.class, ...(name === "run_command" ? {} : { detail: detail.slice(0, 300) }) });
+    // No detail for commands (credentials) or the browser (the URL or file it refused); the tool row keeps the text.
+    log("warn", "tool.failed", { runId: ctx.runId, tool: name, state, class: failure.class, ...(name === "run_command" || name === "browser" ? {} : { detail: detail.slice(0, 300) }) });
     payload = JSON.stringify({ error: detail, cancelled: state === "stopped", ...failure });
   }
   const packed = name === "handoff_to_bot" ? { handle: null } : archiveIfLarge(ctx.conversationId, name, payload, deps.requestIndex);

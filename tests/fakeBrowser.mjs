@@ -1,24 +1,30 @@
 import { randomUUID } from "node:crypto";
-import { fingerprint } from "../electron/browser-page.js";
+import { actionRefusal, fingerprint, parseKey } from "../electron/browser-page.js";
 
 /**
  * A stand-in for the main process's browser bridge (electron/browser-sessions.js,
  * lib/browserTypes.ts) for node tests: sessions by key, each with its own
  * instance and sequence numbers; pages by URL suffix; inspect returns element
- * facts and main's fingerprint; `expect` acts only on an unchanged element, as
- * main does. Pages and effects come from the test.
+ * facts and main's fingerprint, and main's refusals (actionRefusal) as error, in
+ * the inspect phase as when acting; `expect` acts only on an unchanged element,
+ * as main does. A hanging action ends on an abort: one whose reason has
+ * keepSession keeps the session, any other closes it ("stopped"), as in main.
+ * Pages and effects come from the test.
  *
- * A page: { title, text, elements, total?, status?, canvases?, facts?: { ref: facts },
+ * A page: { title, text, elements, total?, status?, canvases?, facts?: { ref: facts }, covered?: { ref: what covers it },
  *   console?: entries logged on load, effects?: { ref | "key:Enter": (session, request) => ({ navigate?: url }) } }
  */
 export const el = (ref, role, name, extra = {}) => ({ ref, role, name, tag: extra.tag ?? (role === "link" ? "a" : role === "textbox" ? "input" : role === "canvas" ? "canvas" : "button"),
   inViewport: true, rect: { x: 10, y: 10, width: 120, height: 24 }, ...extra });
 
 export function installFakeBrowser({ pages = {}, screenshot, hang = () => false, intercept } = {}) {
-  const sessions = new Map(), calls = [], acted = [], closed = [];
+  const sessions = new Map(), calls = [], acted = [], closed = [], aborts = [], closedReasons = new Map();
+  // The longest matching key: a full URL before a bare file name that ends it. File URLs are percent-encoded.
   const find = url => {
-    const bare = url.replace(/[?#].*$/s, "").toLowerCase();
-    return Object.entries(pages).find(([key]) => bare === key.toLowerCase() || bare.endsWith(`/${key.toLowerCase()}`))?.[1];
+    let bare = url.replace(/[?#].*$/s, "").toLowerCase();
+    try { bare = decodeURIComponent(bare); } catch { /* Not encoded. */ }
+    const matches = Object.entries(pages).filter(([key]) => bare === key.toLowerCase() || bare.endsWith(`/${key.toLowerCase()}`));
+    return matches.sort((a, b) => b[0].length - a[0].length)[0]?.[1];
   };
   const record = (session, kind, entry) => { session.seq += 1; session[kind].push({ seq: session.seq, ...entry }); };
   const load = (session, url) => {
@@ -42,21 +48,34 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
     return { viewport: { width: 1280, height: 800 }, scroll: page.scroll ?? { x: 0, y: 0, width: 1280, height: 2400 }, elements, total: needle ? elements.length : page.total ?? elements.length,
       text, textTruncated: Boolean(page.textTruncated), moduleScripts: 0 };
   };
+  // Text-like fields are editable, as main's factsOf says (an input without a type is text).
+  const TEXT_TYPES = new Set(["text", "search", "email", "url", "tel", "password", "number"]);
   const facts = (session, ref) => {
     const element = session.page.elements.find(item => item.ref === ref);
     if (!element) return undefined;
-    return { ref, tag: element.tag, role: element.role, name: element.name, ...(element.type ? { type: element.type } : {}), ...(session.page.facts?.[ref] ?? {}) };
+    const editable = element.tag === "textarea" || (element.tag === "input" && TEXT_TYPES.has(element.type ?? "text"));
+    return { ref, tag: element.tag, role: element.role, name: element.name, ...(element.type ? { type: element.type } : {}), ...(editable ? { editable: true } : {}),
+      ...(element.disabled ? { disabled: true } : {}), ...(session.page.facts?.[ref] ?? {}) };
   };
   async function act(request, signal) {
     calls.push(structuredClone(request));
-    if (hang(request)) return new Promise(() => {});
+    if (hang(request)) {
+      return new Promise((_, reject) => signal?.addEventListener("abort", () => {
+        const keep = signal.reason?.keepSession === true;
+        aborts.push({ action: request.action, keepSession: keep });
+        if (!keep && sessions.delete(request.session)) closedReasons.set(request.session, "stopped");
+        reject(signal.reason);
+      }, { once: true }));
+    }
     signal?.throwIfAborted();
     let session = sessions.get(request.session);
     const custom = intercept?.(request, session, (fields = {}) => reply(session, fields));
     if (custom) return custom;
     if (request.action === "close") { const existed = sessions.delete(request.session); closed.push(request.session); return reply(undefined, { notes: [existed ? "The browser session is closed." : "No browser session was open."] }); }
     if (!session) {
-      if (request.action !== "open") return reply(undefined, { error: "No page is open in this browser session; use open first." });
+      const reason = closedReasons.get(request.session);
+      if (request.action !== "open") return reply(undefined, { error: reason ? `The browser session was closed (${reason}); open the page again.` : "No page is open in this browser session; use open first." });
+      closedReasons.delete(request.session);
       session = { instance: randomUUID(), seq: 0, console: [], failed: [], blocked: [], notes: [], url: "about:blank", page: null };
       sessions.set(request.session, session);
     }
@@ -70,8 +89,10 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
         const target = request.action === "press" ? (session.page.focused ? facts(session, session.page.focused) : { ref: "", tag: "body", role: "document", name: session.page.title }) : facts(session, request.ref);
         if (!target) return reply(session, { error: `ref ${request.ref} is not on the current page; take a snapshot` });
         const element = { element: target, fingerprint: fingerprint(target) };
-        if (request.phase === "inspect") return reply(session, element);
+        const refusal = actionRefusal(request.action, target, { covered: session.page.covered?.[target.ref], key: request.key ? parseKey(request.key) : undefined });
+        if (request.phase === "inspect") return reply(session, refusal ? { ...element, error: refusal } : element);
         if (request.expect && request.expect !== element.fingerprint) return reply(session, { ...element, error: "the element changed after approval; nothing was clicked" });
+        if (refusal) return reply(session, { ...element, error: refusal });
         acted.push(structuredClone(request));
         const effect = session.effects[request.action === "press" ? `key:${request.key}` : request.action === "type" && request.key ? `${request.ref}+${request.key}` : request.ref];
         const outcome = effect?.(session, request) ?? {};
@@ -102,7 +123,7 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
   }
   const bridge = Object.freeze({ version: 1, act, close: async key => { closed.push(key); sessions.delete(key); }, closeAll: async () => { sessions.clear(); } });
   globalThis.__sparkChatBrowser = bridge;
-  return { bridge, sessions, calls, acted, closed, record,
+  return { bridge, sessions, calls, acted, closed, aborts, record,
     /** Calls that act on the page, not the inspections before them. */
     actions: () => calls.filter(call => call.phase !== "inspect"),
     uninstall() { if (globalThis.__sparkChatBrowser === bridge) delete globalThis.__sparkChatBrowser; } };

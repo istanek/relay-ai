@@ -125,8 +125,9 @@ export async function approveScheduledTask(schedule: ScheduledTaskPreview, conte
 }
 
 /**
- * The built-in browser acting on an external site where lib/browserPolicy.ts says the user decides: a submit in
- * either mode, a control in Ask mode. The browser asks only after deciding; a decline is an answer, not a stop.
+ * The built-in browser acting on an external site (or sending a form there from the user's own page) where
+ * lib/browserPolicy.ts says the user decides: a submit in either mode, a control in Ask mode. The browser asks only
+ * after deciding; a decline is an answer, not a stop.
  */
 export async function approveBrowserAction(preview: BrowserApprovalPreview, context: ToolContext, workspace: string): Promise<boolean> {
   if (!context.runId) throw new Error("A browser action on an external site needs the user's approval, which is only possible during an agent run.");

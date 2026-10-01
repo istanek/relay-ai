@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { browserRequestAllowed, displayUrl, isExternalUrl, urlScope, withDocumentSandbox } from "./browser-policy.js";
-import { NO_NATIVE_DIALOGS, browserUserAgent, canvasStats, clipboardShortcut, fingerprint, keyEvents, pageScript, parseKey } from "./browser-page.js";
+import { CLIPBOARD_REFUSAL, NO_NATIVE_DIALOGS, actionRefusal, browserUserAgent, canvasStats, clipboardShortcut, describeTarget, fingerprint, keyEvents, pageScript, parseKey } from "./browser-page.js";
 
 /**
  * The agent's built-in browser (docs/BROWSER.md): Chromium mechanics only.
@@ -23,7 +23,6 @@ const MAX_SESSIONS = 3, IDLE_CLOSE_MS = 10 * 60 * 1000, IDLE_FRAME_MS = 2000;
 const OPEN_MS = 20_000, ACTION_MS = 10_000, CEILING_MS = 30_000;
 const CONSOLE_RING = 100, REQUEST_RING = 30, WORLD = 1001;
 const VIEWPORT = Object.freeze({ width: 1280, height: 800 });
-const CLIPBOARD = "clipboard shortcuts are not available: they would read or overwrite this computer's clipboard";
 
 const sessions = new Map(), closedReasons = new Map();
 // False once the app quits or its main window closes: a new offscreen window would keep the app alive.
@@ -32,7 +31,6 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const seconds = ms => Math.round(ms / 100) / 10;
 const appOrigin = () => globalThis.__sparkChatHttpSession?.origin;
 const sameUrl = (a, b) => { try { const x = new URL(a), y = new URL(b); x.hash = ""; y.hash = ""; return x.href === y.href; } catch { return a === b; } };
-const describe = facts => `${facts.ref || "the page"} (${facts.role}${facts.name ? `: ${facts.name}` : ""})`;
 
 function withTimeout(promise, ms, message) {
   let timer;
@@ -79,20 +77,6 @@ function validate(request) {
   }
 }
 
-function clickRefusal(facts, target) {
-  if (target.error) return target.error;
-  const what = describe(facts);
-  if (facts.tag === "input" && facts.type === "file") return `${what} is a file input; uploads are out of scope`;
-  if (facts.download) return `${what} downloads a file; downloads are out of scope`;
-  if (facts.disabled) return `${what} is disabled`;
-  if (facts.tag === "select") return `${what} is a select; use type with the option's label or value`;
-  if (colourInput(facts)) return colourRefusal(facts);
-  if (target.covered) return `${what} is covered by ${target.covered}; scroll it into view or close what covers it`;
-  return undefined;
-}
-
-const colourInput = facts => facts.tag === "input" && facts.type === "color";
-const colourRefusal = facts => `${describe(facts)} is a colour picker, which cannot open here; use type with a value such as #3366ff`;
 // What the document sandbox (DOCUMENT_SANDBOX) makes Chromium log: a refused dialog, and its remark on the policy itself.
 const REFUSED_MODAL = /^Ignored call to '(alert|confirm|prompt|print)\(\)'\. The document is sandboxed, and the 'allow-modals' keyword is not set\.$/;
 const SANDBOX_REMARK = /^An iframe which has both allow-scripts and allow-same-origin for its sandbox attribute can escape its sandboxing\.$/;
@@ -106,8 +90,11 @@ class BrowserSession {
     this.blockedOrigins = [];
     this.console = []; this.failed = []; this.blocked = []; this.seq = 0; this.notes = [];
     this.refNext = 1;
-    // The URL our own open or back is loading: the page's private-network rule does not apply to it.
+    // { url } our own open or back is loading: the page's private-network rule does not apply to it. An object, so
+    // an open left behind by an abort never clears the one that came after it.
     this.expected = null;
+    // The agent's click, key or typing in progress: a new window it opens loads in this page (follow).
+    this.gesture = null;
     // Request id → URL of its previous hop, so a redirect is judged by where it came from.
     this.hops = new Map();
     this.denied = new Set();
@@ -205,7 +192,7 @@ class BrowserSession {
   allow(details) {
     try {
       const main = details.resourceType === "mainFrame", previous = this.hops.get(details.id);
-      const expected = main && previous === undefined && this.expected !== null && sameUrl(details.url, this.expected);
+      const expected = main && previous === undefined && this.expected !== null && sameUrl(details.url, this.expected.url);
       // Who asked: the previous hop of a redirect, else the initiating document, else the frames that made it. For a
       // page navigation the frame is the page itself, not whoever started it: will-navigate judges that one.
       const requester = previous ?? this.requesterOf(details.initiatorOrigin, main ? undefined : details.frame);
@@ -232,6 +219,29 @@ class BrowserSession {
     if (verdict.allowed) return;
     event.preventDefault();
     this.record(verdict.missing ? "failed" : "blocked", url, verdict.missing ? "net::ERR_FILE_NOT_FOUND" : verdict.reason);
+  }
+
+  /**
+   * A window the agent's own click, key or typing opened (a link with target=_blank, window.open in a click
+   * handler): one page per session, so it loads here, as following a link would, under the same request policy,
+   * judged from the page's frames. A plain form post is sent here; one with files is not. Windows a page opens on
+   * its own (on load, from a timer) stay refused and are recorded as popups. False when not followed.
+   */
+  follow({ url, postBody, referrer }) {
+    const gesture = this.gesture;
+    if (!gesture || gesture.loading || this.closed || !/^(?:https?|file):/i.test(String(url))) return false;
+    if (postBody && !postBody.data?.every(item => item.type === "rawData")) return false;
+    const verdict = browserRequestAllowed({ url, resourceType: "mainFrame", requester: this.untraced() }, { root: this.root ?? "", blockedOrigins: this.blockedOrigins });
+    if (!verdict.allowed) { this.record(verdict.missing ? "failed" : "blocked", url, verdict.missing ? "net::ERR_FILE_NOT_FOUND" : verdict.reason); return true; }
+    const options = { ...(referrer?.url ? { httpReferrer: referrer } : {}),
+      ...(postBody ? { postData: postBody.data, extraHeaders: `Content-Type: ${postBody.contentType}${postBody.boundary ? `; boundary=${postBody.boundary}` : ""}` } : {}) };
+    this.note("the page opened a new window; this browser keeps one page, so it opened here");
+    // Loaded after the handler returns its deny; afterInput waits for it like for any navigation.
+    gesture.loading = new Promise(resolve => setImmediate(() => {
+      if (!this.closed && !this.contents.isDestroyed()) this.contents.loadURL(url, options).catch(() => { /* did-fail-load and the buffers say why. */ });
+      resolve();
+    }));
+    return true;
   }
 
   record(kind, url, reason) {
@@ -265,7 +275,10 @@ class BrowserSession {
   events() {
     const wc = this.contents;
     wc.setAudioMuted(true);
-    wc.setWindowOpenHandler(({ url }) => { this.record("blocked", url, "popup"); return { action: "deny" }; });
+    wc.setWindowOpenHandler(details => {
+      if (!this.follow(details)) this.record("blocked", details.url, "popup");
+      return { action: "deny" };
+    });
     wc.on("will-attach-webview", event => event.preventDefault());
     wc.on("will-prevent-unload", event => event.preventDefault());
     // Judged from the frame that started it and the frames above it: an external iframe, or an opaque frame inside
@@ -284,7 +297,8 @@ class BrowserSession {
       event.preventDefault();
       this.record("blocked", target, verdict.reason ?? "redirect");
     });
-    wc.on("did-start-navigation", event => { if (event.isMainFrame && !event.isSameDocument) this.navUrl = event.url; });
+    // A new document ends the agent's gesture: windows it opens on load are its own popups.
+    wc.on("did-start-navigation", event => { if (event.isMainFrame && !event.isSameDocument) { this.navUrl = event.url; this.gesture = null; } });
     wc.on("did-navigate", (_event, url, status) => { this.pageUrl = url; this.status = status || undefined; this.navigations++; this.fileScripts = 0; this.fileFetches = 0; this.moduleScripts = 0; });
     wc.on("did-navigate-in-page", (_event, url, isMainFrame) => { if (isMainFrame) { this.pageUrl = url; this.navigations++; } });
     wc.on("did-fail-load", (_event, code, description, url, isMainFrame) => {
@@ -371,7 +385,7 @@ class BrowserSession {
 
   async run(request, signal, started) {
     const previous = this.queue;
-    let release;
+    let release, after;
     this.queue = new Promise(resolve => { release = resolve; });
     try {
       // Waiting for the previous action (or the guard) is bounded too: nothing here may hang a tool call.
@@ -388,14 +402,18 @@ class BrowserSession {
       }
       this.busy = true; this.lastUsed = Date.now(); this.wake();
       const budget = budgetFor(request), clock = new AbortController(), timer = setTimeout(() => clock.abort(), budget);
-      const work = this.perform(request, signal);
-      work.catch(() => { /* Settled by the race below or abandoned after a timeout. */ });
+      // Work left behind by an abort or a timeout runs on, but sends no further input to the page.
+      const stop = signal ? AbortSignal.any([signal, clock.signal]) : clock.signal;
+      const work = this.perform(request, stop);
+      work.catch(() => { /* Settled by the race below or abandoned after an abort or a timeout. */ });
       try {
-        return this.reply(await abortable(abortable(work, signal), clock.signal), started);
+        return this.reply(await abortable(work, stop), started);
       } catch (error) {
         if (signal?.aborted) {
-          // Stop: the window goes at once, even while the renderer is busy (measured in milliseconds).
-          void closeEntry(this, "stopped");
+          // "Send now" (keepSession) ends the step, not the run: a page that still answers keeps its session, its
+          // fields and state. Stop closes the window at once, even while the renderer is busy (measured in ms).
+          if (signal.reason?.keepSession === true) after = this.interrupted();
+          else void closeEntry(this, "stopped");
           throw signal.reason;
         }
         if (clock.signal.aborted) return await this.timedOut(request, budget, started);
@@ -404,10 +422,18 @@ class BrowserSession {
         return this.reply({ error: `${request.action} failed: ${String(error?.message ?? error).slice(0, 300)}` }, started);
       } finally { clearTimeout(timer); }
     } finally {
-      this.busy = false; this.lastUsed = Date.now();
-      if (!this.closed) this.idle();
-      release();
+      // The action is over, whatever work it left behind: a later window is the page's own popup.
+      this.gesture = null;
+      const done = () => { this.busy = false; this.lastUsed = Date.now(); if (!this.closed) this.idle(); release(); };
+      // The next action waits until an interrupted page has answered or gone.
+      if (after) void after.then(done, done); else done();
     }
+  }
+
+  /** "Send now": the action is given up; a page that still answers within 500 ms keeps its session, a hung one goes. */
+  async interrupted() {
+    const answers = !this.closed && !this.crashed && await this.isolated("ping", {}, 500).then(value => value === 1, () => false);
+    if (!answers && !this.closed) await closeEntry(this, this.crashed ? `page crashed (${this.crashed})` : "the page stopped responding");
   }
 
   async timedOut(request, budget, started) {
@@ -432,15 +458,16 @@ class BrowserSession {
     return result;
   }
 
-  perform(request, signal) {
+  /** `stop` ends with the action (an abort or its time limit): no input reaches the page after it. */
+  perform(request, stop) {
     switch (request.action) {
       case "open": return this.open(request);
       case "snapshot": return this.snapshot(request, { canvases: true });
-      case "click": return this.click(request);
-      case "type": return this.type(request);
-      case "press": return this.press(request);
-      case "scroll": return this.scroll(request);
-      case "wait": return this.wait(request, signal);
+      case "click": return this.click(request, stop);
+      case "type": return this.type(request, stop);
+      case "press": return this.press(request, stop);
+      case "scroll": return this.scroll(request, stop);
+      case "wait": return this.wait(request, stop);
       case "screenshot": return this.screenshot();
       case "back": return this.back();
       default: throw new TypeError(`Unknown browser action ${request.action}.`);
@@ -455,13 +482,13 @@ class BrowserSession {
     if (!verdict.allowed) return { error: verdict.missing ? `${displayUrl(request.url, this.root)} does not exist` : `blocked: ${displayUrl(request.url, this.root)} (${verdict.reason})` };
     this.loadError = undefined;
     const before = this.navigations, since = this.seq;
-    this.expected = request.url;
+    const expected = this.expected = { url: request.url };
     try { await this.contents.loadURL(request.url); }
     catch (error) {
       // ERR_ABORTED: a script or refresh replaced this navigation (follow it), or a redirect was refused.
       if (error?.code === "ERR_ABORTED" || error?.errno === -3) await this.waitLoad(OPEN_MS);
       else this.loadError ??= `failed to load ${displayUrl(request.url, this.root)} (${error?.code ? `net::${error.code}` : String(error?.message ?? error).slice(0, 120)})`;
-    } finally { this.expected = null; }
+    } finally { if (this.expected === expected) this.expected = null; }
     // Nothing committed: a refused redirect or page says why better than the net error it caused.
     const refusal = this.navigations === before ? this.blocked.find(entry => entry.seq > since) : undefined;
     if (refusal) return { error: `blocked: ${refusal.url} (${refusal.reason})` };
@@ -494,12 +521,16 @@ class BrowserSession {
     return { started, dispose: () => { try { this.contents.removeListener("did-start-navigation", onStart); } catch { /* Destroyed. */ } settle(false); } };
   }
 
-  /** After input: the navigation it started, or the DOM quiet for 150 ms (at most 1 s); then a fresh snapshot. */
-  async afterInput(before, watch, extra) {
+  /** The agent's input starts: a new window it opens from now until the action ends loads in this page. */
+  beginGesture() { return (this.gesture = { loading: null }); }
+
+  /** After input: the navigation it started (a followed new window too), or the DOM quiet for 150 ms (at most 1 s); then a fresh snapshot. */
+  async afterInput(before, watch, extra, gesture) {
     const quiet = this.isolated("quiet", { quietMs: 150, capMs: 1000 }, 1500).then(() => false, () => true);
     const navigating = await Promise.race([watch.started, quiet]);
     watch.dispose();
-    if (navigating || (!this.contents.isDestroyed() && this.contents.isLoadingMainFrame())) {
+    if (gesture?.loading) await gesture.loading;
+    if (navigating || gesture?.loading || (!this.contents.isDestroyed() && this.contents.isLoadingMainFrame())) {
       await this.waitLoad(8000);
       await this.settle(150, 1500);
     }
@@ -535,66 +566,68 @@ class BrowserSession {
 
   input(events) { for (const event of events) this.contents.sendInputEvent(event); }
 
-  async click(request) {
+  // click, type and press refuse in the inspect phase as they do when acting (actionRefusal), so the server never asks
+  // about an action that cannot happen. `stop` is checked after every wait: left-behind work sends no input.
+  async click(request, stop) {
     const target = await this.isolated("resolve", { ref: request.ref, scroll: true, hitTest: true }, 3000);
     if (!target?.facts) return { error: target?.error ?? `ref ${request.ref} is not on the current page; take a snapshot` };
-    const facts = target.facts, element = { element: facts, fingerprint: fingerprint(facts) };
-    if (request.phase === "inspect") return target.error ? { ...element, error: target.error } : element;
+    const facts = target.facts, element = { element: facts, fingerprint: fingerprint(facts) }, refusal = actionRefusal("click", facts, target);
+    if (request.phase === "inspect") return refusal ? { ...element, error: refusal } : element;
     if (request.expect && request.expect !== element.fingerprint) return { ...element, error: "the element changed after approval; nothing was clicked" };
-    const refusal = clickRefusal(facts, target);
     if (refusal) return { ...element, error: refusal };
-    const before = this.navigations, watch = this.watchNavigation(), { x, y } = target.point;
+    stop?.throwIfAborted();
+    const before = this.navigations, watch = this.watchNavigation(), gesture = this.beginGesture(), { x, y } = target.point;
     this.input([{ type: "mouseMove", x, y }, { type: "mouseDown", x, y, button: "left", clickCount: 1 }, { type: "mouseUp", x, y, button: "left", clickCount: 1 }]);
-    return this.afterInput(before, watch, element);
+    return this.afterInput(before, watch, element, gesture);
   }
 
-  async type(request) {
+  async type(request, stop) {
     const target = await this.isolated("resolve", { ref: request.ref, scroll: true, hitTest: false }, 3000);
     if (!target?.facts) return { error: target?.error ?? `ref ${request.ref} is not on the current page; take a snapshot` };
     const facts = target.facts, element = { element: facts, fingerprint: fingerprint(facts) };
-    if (request.phase === "inspect") return element;
-    if (request.expect && request.expect !== element.fingerprint) return { ...element, error: "the field changed after approval; nothing was typed" };
-    if (facts.disabled) return { ...element, error: `${describe(facts)} is disabled` };
-    if (facts.tag === "input" && facts.type === "file") return { ...element, error: `${describe(facts)} is a file input; uploads are out of scope` };
     let key;
-    if (request.key) {
-      try { key = parseKey(request.key); } catch (error) { return { ...element, error: error.message }; }
-      if (clipboardShortcut(key)) return { ...element, error: CLIPBOARD };
-      if (colourInput(facts) && (key.name === "Enter" || key.name === "Space")) return { ...element, error: `${colourRefusal(facts)}, without a key` };
-    }
+    if (request.key) { try { key = parseKey(request.key); } catch (error) { return { ...element, error: error.message }; } }
+    const refusal = actionRefusal("type", facts, { key });
+    if (request.phase === "inspect") return refusal ? { ...element, error: refusal } : element;
+    if (request.expect && request.expect !== element.fingerprint) return { ...element, error: "the field changed after approval; nothing was typed" };
+    if (refusal) return { ...element, error: refusal };
+    stop?.throwIfAborted();
     const prepared = await this.isolated("prepareType", { ref: request.ref, text: request.text }, 3000);
     if (prepared?.error) return { ...element, error: prepared.error };
-    if (!prepared?.done && !prepared?.focused) return { ...element, error: `${describe(facts)} did not take the focus; nothing was typed` };
-    const before = this.navigations, watch = this.watchNavigation();
+    if (!prepared?.done && !prepared?.focused) return { ...element, error: `${describeTarget(facts)} did not take the focus; nothing was typed` };
+    stop?.throwIfAborted();
+    const before = this.navigations, watch = this.watchNavigation(), gesture = this.beginGesture();
     if (!prepared.done) {
       // insertText replaces the selected value like a paste, without the clipboard; an empty text clears it.
       if (request.text) await this.contents.insertText(request.text);
       else this.input(keyEvents(parseKey("Delete")));
     }
-    if (key) this.input(keyEvents(key));
-    return this.afterInput(before, watch, element);
+    // An Enter after an abort would send a form nobody is waiting for.
+    if (key && !stop?.aborted) this.input(keyEvents(key));
+    return this.afterInput(before, watch, element, gesture);
   }
 
-  async press(request) {
+  async press(request, stop) {
     let key;
     try { key = parseKey(request.key); } catch (error) { return { error: error.message }; }
-    if (clipboardShortcut(key)) return { error: CLIPBOARD };
+    if (clipboardShortcut(key)) return { error: CLIPBOARD_REFUSAL };
     const active = await this.isolated("active", {}, 3000), facts = active?.facts ?? { ref: "", tag: "body", role: "document", name: "" };
-    const element = { element: facts, fingerprint: fingerprint(facts) };
-    if (request.phase === "inspect") return element;
+    const element = { element: facts, fingerprint: fingerprint(facts) }, refusal = actionRefusal("press", facts, { key });
+    if (request.phase === "inspect") return refusal ? { ...element, error: refusal } : element;
     if (request.expect && request.expect !== element.fingerprint) return { ...element, error: "the focused element changed after approval; nothing was pressed" };
-    // Space or Enter on a colour input would open its picker, as a click would.
-    if (colourInput(facts) && (key.name === "Enter" || key.name === "Space")) return { ...element, error: colourRefusal(facts) };
-    const before = this.navigations, watch = this.watchNavigation();
+    if (refusal) return { ...element, error: refusal };
+    stop?.throwIfAborted();
+    const before = this.navigations, watch = this.watchNavigation(), gesture = this.beginGesture();
     this.input(keyEvents(key));
-    return this.afterInput(before, watch, element);
+    return this.afterInput(before, watch, element, gesture);
   }
 
-  async scroll(request) {
+  async scroll(request, stop) {
     if (request.ref) {
       const moved = await this.isolated("scrollTo", { ref: request.ref }, 3000);
       if (moved?.error) return { error: moved.error };
     }
+    stop?.throwIfAborted();
     const before = this.navigations, watch = this.watchNavigation();
     // A trusted wheel at the centre, so canvas and map wheel handlers see it as the user's. Chromium moves at most
     // about one screen per wheel event (measured: 1200 px scrolled 800), so a longer scroll is several events.
@@ -632,12 +665,12 @@ class BrowserSession {
   async back() {
     const history = this.contents.navigationHistory;
     if (!history.canGoBack()) return { error: "there is no earlier page in this browser session" };
-    const before = this.navigations, watch = this.watchNavigation();
-    this.expected = history.getEntryAtIndex(history.getActiveIndex() - 1)?.url ?? null;
+    const before = this.navigations, watch = this.watchNavigation(), entry = history.getEntryAtIndex(history.getActiveIndex() - 1)?.url;
+    const expected = this.expected = entry ? { url: entry } : null;
     try {
       history.goBack();
       return await this.afterInput(before, watch, {});
-    } finally { this.expected = null; }
+    } finally { if (this.expected === expected) this.expected = null; }
   }
 
   reply(result, started) {

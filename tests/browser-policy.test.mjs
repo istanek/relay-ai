@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { normalizeTarget, blockedOriginsFor, scopeOf, classifyAction, decide } from "../lib/browserPolicy.ts";
+import { normalizeTarget, blockedOriginsFor, scopeOf, classifyAction, decide, submittedForm, actionScope } from "../lib/browserPolicy.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const temp = tempWorkspace();
@@ -215,6 +215,42 @@ test("classifyAction treats keys typed one by one like type: a secret field is r
   assert.match(classifyAction({ action: "press", key: "h", element: password }).reason, /password, card, PIN or other secret field/);
   // Refused in both modes on an external site, before anything reaches the page.
   for (const mode of ["auto", "ask"]) assert.equal(decide(mode, "external", kind({ action: "press", key: "h", element: password })).verdict, "refuse", mode);
+});
+
+test("a click into a text field only focuses it, whatever its name, form or page", () => {
+  for (const element of [field({ submits: true, form: form("post") }), field({ name: "Order number", submits: true, form: form("post") }), field({ type: "password", name: "Password", submits: true, form: form("post", true) }),
+    field({ tag: "textarea", type: undefined, name: "Send a message" })]) {
+    assert.equal(kind({ action: "click", element }), "input", JSON.stringify(element));
+  }
+  assert.equal(kind({ action: "click", element: field(), pageUrl: "https://shop.example.com/checkout" }), "input");
+  // Its submit button still sends the form.
+  assert.equal(kind({ action: "click", element: button("Continue", { submits: true, form: form("post") }) }), "submit");
+});
+
+test("submittedForm and actionScope: a form the user's own page sends to an external site is decided as on that site", () => {
+  const page = pathToFileURL(join(root, "index.html")).href, external = "https://forms.example.com/submit?form=contact";
+  const send = (action = external, extra = {}) => button("Send", { submits: true, form: { method: "post", action, hasPassword: false }, ...extra });
+  const text = (action = external) => field({ submits: true, form: { method: "post", action, hasPassword: false } });
+  const scope = input => actionScope({ root, pageUrl: page, ...input });
+  // Which actions send the form: a click, Enter or Space on its button; Enter in its field. Not a click into the field, a typed key or Enter in a textarea.
+  assert.equal(submittedForm({ action: "click", element: send() })?.action, external);
+  assert.equal(submittedForm({ action: "press", key: "Enter", element: send() })?.action, external);
+  assert.equal(submittedForm({ action: "press", key: "Space", element: send() })?.action, external);
+  assert.equal(submittedForm({ action: "type", key: "Enter", element: text() })?.action, external);
+  assert.equal(submittedForm({ action: "press", key: "Enter", element: text() })?.action, external);
+  for (const input of [{ action: "click", element: text() }, { action: "type", element: text() }, { action: "type", key: "Tab", element: text() }, { action: "press", key: "a", element: text() },
+    { action: "press", key: "Enter", element: field({ tag: "textarea", submits: true, form: form("post") }) }, { action: "click", element: button("Next") }, { action: "click", element: send(external, { submits: false }) }]) {
+    assert.equal(submittedForm(input), undefined, JSON.stringify(input));
+  }
+  assert.deepEqual(scope({ action: "click", element: send() }), { scope: "external", origin: "https://forms.example.com", sentTo: "forms.example.com" });
+  assert.deepEqual(scope({ action: "type", key: "Enter", element: text() }), { scope: "external", origin: "https://forms.example.com", sentTo: "forms.example.com" });
+  assert.deepEqual(actionScope({ root, pageUrl: "http://localhost:5173/contact", action: "click", element: send("http://192.168.1.20/submit") }), { scope: "external", origin: "http://192.168.1.20", sentTo: "192.168.1.20" }, "a LAN address is external");
+  // The user's own targets, a script action, an action that sends nothing, and an external page keep the page's scope.
+  assert.deepEqual(scope({ action: "click", element: send("http://127.0.0.1:5173/save") }), { scope: "workspace", origin: "" });
+  assert.deepEqual(scope({ action: "click", element: send("javascript:void(0)") }), { scope: "workspace", origin: "" });
+  assert.deepEqual(scope({ action: "click", element: text() }), { scope: "workspace", origin: "" });
+  assert.deepEqual(actionScope({ root, pageUrl: "https://shop.example.com/cart", action: "click", element: send("https://pay.example.net/") }), { scope: "external", origin: "https://shop.example.com" });
+  assert.deepEqual(actionScope({ root, pageUrl: pathToFileURL(join(outside, "secret.html")).href, action: "click", element: send() }), { scope: "blocked", origin: "" }, "a page outside the workspace stays refused");
 });
 
 test("decide pins the approval matrix of mode, scope and action class", () => {

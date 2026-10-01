@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import { relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { displayUrl, hostKind, inside, matchesBlockedOrigin, PathPolicyError, urlScope } from "../electron/browser-policy.js";
+import { displayUrl, hostKind, inside, isExternalUrl, matchesBlockedOrigin, PathPolicyError, urlScope } from "../electron/browser-policy.js";
 import type { BrowserAction, BrowserScope, ElementFacts } from "./browserTypes";
 
 /**
@@ -174,6 +174,8 @@ function clickClass(element: ElementFacts, pageUrl?: string): Classification {
   if (element.tag === "input" && element.type === "file") return { class: "blocked", reason: "it opens a file chooser; uploads are out of scope" };
   if (element.tag === "input" && element.type === "color") return { class: "blocked", reason: "it opens a colour picker, which the built-in browser does not show; use type with a value such as #3366ff" };
   if (element.download) return { class: "blocked", reason: "it downloads a file; downloads are out of scope" };
+  // A click into a text field only focuses it, whatever its name or form: typing is classed by type, Enter by the key.
+  if (element.editable) return { class: "input", reason: "it focuses a text field" };
   if (element.submits && element.form?.hasPassword) return { class: "credential", reason: "it submits a form with a password field (a login or sign-up)" };
   if (element.submits && element.form?.method === "post") return { class: "submit", reason: "it submits a form (POST)" };
   // Links too: a GET link may delete, unsubscribe or place an order, and its script may post.
@@ -182,7 +184,6 @@ function clickClass(element: ElementFacts, pageUrl?: string): Classification {
   if (onSensitivePage(pageUrl)) return { class: "submit", reason: "this is a checkout, cart, payment, billing or account-deletion page" };
   if (followsLink(element, pageUrl)) return { class: "read", reason: "it follows a link" };
   if (element.submits) return { class: "read", reason: element.form?.method === "dialog" ? "it closes a dialog form" : "it submits a GET form, like a search" };
-  if (element.editable) return { class: "input", reason: "it focuses a text field" };
   return { class: "interact", reason: "it clicks a control whose effect the page decides" };
 }
 
@@ -213,15 +214,16 @@ function keyClass(key: string | undefined, element: ElementFacts | undefined, pa
 
 /**
  * read: open, snapshot, scroll, wait, screenshot, back, close; following a link
- * to another document; Enter in a GET form. input: typing into an ordinary
- * field (with type, or key by key with press), choosing an option. interact:
- * clicking a control (including a link to a spot on the same page or one the
- * page calls a button); Enter or Space outside a POST form; a key typed outside a
- * field. submit: a POST form, a consequential name on a control or a link
- * (English and Czech verbs), any click on a checkout, cart, payment, billing or
- * account-deletion page. credential: typing a password, card number, one-time
- * code or similar, by type or key by key, or submitting a form with a password
- * field. blocked: file and colour inputs, downloads, clipboard shortcuts.
+ * to another document; Enter in a GET form. input: clicking into a text field,
+ * typing into an ordinary field (with type, or key by key with press), choosing
+ * an option. interact: clicking a control (including a link to a spot on the
+ * same page or one the page calls a button); Enter or Space outside a POST form;
+ * a key typed outside a field. submit: a POST form, a consequential name on a
+ * control or a link (English and Czech verbs), any click on a checkout, cart,
+ * payment, billing or account-deletion page. credential: typing a password, card
+ * number, one-time code or similar, by type or key by key, or submitting a form
+ * with a password field. blocked: file and colour inputs, downloads, clipboard
+ * shortcuts.
  */
 export function classifyAction({ action, element, key, pageUrl }: { action: BrowserAction; element?: ElementFacts; key?: string; pageUrl?: string }): Classification {
   switch (action) {
@@ -238,6 +240,33 @@ export function classifyAction({ action, element, key, pageUrl }: { action: Brow
     default:
       return { class: "read", reason: "it reads or navigates without acting on the page" };
   }
+}
+
+/**
+ * The form an action sends, if it sends one: a click, Enter or Space on a submit
+ * control, or Enter in a field that submits its form implicitly (as keyClass and
+ * clickClass read it). A click into a field or a key typed into it sends nothing.
+ */
+export function submittedForm({ action, element, key }: { action: BrowserAction; element?: ElementFacts; key?: string }): ElementFacts["form"] | undefined {
+  if (!element?.form || !element.submits) return undefined;
+  const { name } = keyParts(key), enter = key !== undefined && ENTER.has(name), space = key !== undefined && SPACE.has(name);
+  if (element.editable) return (action === "type" || action === "press") && element.tag !== "textarea" && enter ? element.form : undefined;
+  return action === "click" || (action === "press" && (enter || space)) ? element.form : undefined;
+}
+
+/**
+ * The scope and origin an action on a page is decided under: the page's, except
+ * that a form the user's own page (workspace or loopback) sends to an external
+ * site is decided as on that site, because what it carries leaves this machine.
+ * `sentTo` is then the site's host, for the reason the user reads.
+ */
+export function actionScope({ action, element, key, pageUrl, root }: { action: BrowserAction; element?: ElementFacts; key?: string; pageUrl: string; root: string }): { scope: BrowserScope | "blocked"; origin: string; sentTo?: string } {
+  const scope = urlScope(pageUrl, root), origin = (() => { try { const value = new URL(pageUrl).origin; return value === "null" ? "" : value; } catch { return ""; } })();
+  if (scope !== "workspace" && scope !== "loopback") return { scope, origin };
+  const form = submittedForm({ action, element, key });
+  if (!form || !isExternalUrl(form.action)) return { scope, origin };
+  const target = new URL(form.action);
+  return { scope: "external", origin: target.origin, sentTo: target.host };
 }
 
 /**

@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { displayUrl, urlScope } from "../electron/browser-policy.js";
 import { parseKey } from "../electron/browser-page.js";
 import { saveBrowserScreenshot } from "./artifacts";
-import { blockedOriginsFor, classifyAction, decide, normalizeTarget, type Classification, type Decision } from "./browserPolicy";
+import { actionScope, blockedOriginsFor, classifyAction, decide, normalizeTarget, type Classification, type Decision } from "./browserPolicy";
 import { BROWSER_ACTIONS, type BrowserAction, type BrowserApprovalPreview, type BrowserBridge, type BrowserReply, type BrowserRequest, type BrowserScope, type CanvasFigure, type ConsoleEntry, type PageSnapshot, type RequestEntry, type SnapshotElement } from "./browserTypes";
 import { botIdentity } from "./botTypes";
 import { publishCodeProgress } from "./codeProgress";
@@ -166,15 +166,44 @@ export const browserTimings = { graceMs: 15_000 };
 const budgetOf = (request: BrowserRequest) => Math.min(30_000, request.action === "open" ? 20_000 : request.action === "wait" ? (request.ms ?? 5000) + 1000 : 10_000);
 class BridgeTimeout extends Error {}
 
+// C0 controls other than tab and line breaks, DEL, and lone surrogates: page strings carry them (aria-label, console
+// text), JSON escapes each into six bytes, and none of them is readable text.
+const SUSPECT = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\uD800-\uDFFF]/;
+const CONTROLS = / *[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+ */g;
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+const REPLACEMENT_CHARACTER = String.fromCharCode(0xfffd);
+/** A run of controls becomes one space, or nothing at either end; a lone surrogate becomes U+FFFD. */
+const printableText = (text: string) => !SUSPECT.test(text) ? text
+  : text.replace(LONE_SURROGATE, REPLACEMENT_CHARACTER).replace(CONTROLS, (match: string, offset: number, whole: string) => (offset === 0 || offset + match.length === whole.length ? "" : " "));
+/** Every string of a reply from main, as the rest of this module and the model read it. */
+function printable<T>(value: T): T {
+  if (typeof value === "string") return printableText(value) as T;
+  if (Array.isArray(value)) return value.map(printable) as T;
+  const prototype = value && typeof value === "object" ? Object.getPrototypeOf(value) : undefined;
+  // Plain objects only: the screenshot's PNG Buffer stays as it is.
+  if (prototype === Object.prototype || prototype === null) return Object.fromEntries(Object.entries(value as object).map(([key, item]) => [key, printable(item)])) as T;
+  return value;
+}
+
+/**
+ * "Send now" (lib/steering.ts) aborts the step, not the run, with `interrupted: true`. Main then gives up the action
+ * but keeps a session whose page still answers (keepSession); Stop, the run's time limit and quitting close it.
+ */
+const interruptedStep = (reason: unknown) => typeof reason === "object" && reason !== null && (reason as { interrupted?: unknown }).interrupted === true;
+const keepSession = (reason: unknown) => Object.assign(new Error(reason instanceof Error ? reason.message : "Interrupted."), { name: "AbortError", keepSession: true });
+
 async function act(bridge: BrowserBridge, request: BrowserRequest, signal?: AbortSignal): Promise<BrowserReply> {
   signal?.throwIfAborted();
-  const limit = budgetOf(request) + browserTimings.graceMs;
+  const limit = budgetOf(request) + browserTimings.graceMs, forward = signal ? new AbortController() : undefined;
   let timer: ReturnType<typeof setTimeout> | undefined, onAbort: (() => void) | undefined;
   try {
-    return await Promise.race([bridge.act(request, signal), new Promise<never>((_, reject) => {
+    return printable(await Promise.race([bridge.act(request, forward?.signal), new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new BridgeTimeout(`The browser did not answer within ${Math.round(limit / 1000)} s; its session was closed. Open the page again.`)), limit);
-      if (signal) { onAbort = () => reject(signal.reason); signal.addEventListener("abort", onAbort, { once: true }); }
-    })]);
+      if (signal) {
+        onAbort = () => { forward!.abort(interruptedStep(signal.reason) ? keepSession(signal.reason) : signal.reason); reject(signal.reason); };
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+    })]));
   } catch (error) {
     // Main closes a stopped session itself; a session that stopped answering is closed here.
     if (error instanceof BridgeTimeout) void bridge.close(request.session).catch(() => { /* Already gone. */ });
@@ -201,7 +230,31 @@ const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 function fit(build: (caps: Caps) => Record<string, unknown>): Record<string, unknown> {
   let value: Record<string, unknown> = {};
   for (const caps of PRESETS) { value = build(caps); if (bytes(value) <= REPLY_LIMIT) return value; }
-  return value;
+  return shrink(value);
+}
+
+const LEFT_OUT = "(the rest of the page did not fit in this reply; use snapshot with text to filter)";
+// Never cut: a screenshot's file and hash. Cut last: the verdict and the reason.
+const WHOLE = new Set(["path", "sha256"]), LAST = new Set(["summary", "error"]);
+/**
+ * The last resort when even the smallest caps do not fit, e.g. a page whose script takes three bytes a character:
+ * the page keeps its first line, every list its first entry, and then the longest string is halved until the reply
+ * is at most 6 KB. The summary and the error are cut only when nothing else is left.
+ */
+function shrink(value: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = { ...value };
+  if (typeof result.page === "string") result.page = `${result.page.split("\n")[0]}\n${LEFT_OUT}`;
+  for (const [key, item] of Object.entries(result)) if (Array.isArray(item) && item.length > 1) result[key] = item.slice(0, 1);
+  for (let round = 0; round < 200 && bytes(result) > REPLY_LIMIT; round++) {
+    const strings = Object.entries(result).filter(([key]) => !WHOLE.has(key)).flatMap(([key, item]) => typeof item === "string" ? [{ key, index: -1, text: item }]
+      : Array.isArray(item) ? item.flatMap((entry, index) => (typeof entry === "string" ? [{ key, index, text: entry }] : [])) : []);
+    const others = strings.filter(item => !LAST.has(item.key) && item.text.length > 20);
+    const longest = (others.length ? others : strings).reduce<(typeof strings)[number] | undefined>((a, b) => (!a || Buffer.byteLength(b.text) > Buffer.byteLength(a.text) ? b : a), undefined);
+    if (!longest || longest.text.length <= 1) break;
+    const shorter = cut(longest.text, Math.floor(longest.text.length / 2));
+    if (longest.index < 0) result[longest.key] = shorter; else (result[longest.key] as unknown[])[longest.index] = shorter;
+  }
+  return result;
 }
 
 /** Cut on a code point, with an ellipsis. */
@@ -405,11 +458,14 @@ const CHANGED = / after approval; (nothing was \w+)$/;
  */
 async function interact(bridge: BrowserBridge, { action, args }: Interaction, context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void): Promise<{ reply?: BrowserReply; built?: Built; outcome?: "refused" | "declined" }> {
   const request: BrowserRequest = { session: state.key, action, ...(args.ref ? { ref: args.ref } : {}), ...(args.text !== undefined && action === "type" ? { text: args.text } : {}), ...(args.key ? { key: args.key } : {}) };
+  // Main refuses here what it would refuse when acting (covered, disabled, a file input...): nobody is asked about it.
   const inspected = await act(bridge, { ...request, phase: "inspect" }, context.signal);
   adopt(state, inspected); count(inspected);
   if (inspected.error || !inspected.element || !inspected.fingerprint) return { built: errorReply(inspected, state, root, inspected.error ?? "the page did not describe the element; take a snapshot") };
-  const element = inspected.element, scope = urlScope(inspected.url, root), origin = originOf(inspected.url);
-  const classification = classifyAction({ action, element, key: args.key, pageUrl: inspected.url });
+  const element = inspected.element, { scope, origin, sentTo } = actionScope({ action, element, key: args.key, pageUrl: inspected.url, root });
+  const classified = classifyAction({ action, element, key: args.key, pageUrl: inspected.url });
+  // A form the user's own page sends to an external site is decided as on that site; the reason says where it goes.
+  const classification = sentTo ? { ...classified, reason: `${classified.reason} from your own page to ${sentTo}, an external site` } : classified;
   const mode = harnessSettings().approvalMode === "ask" ? "ask" : "auto";
   const decision = decide(mode, scope, classification.class, { origin, approvedOrigins: state.approvedOrigins, canAsk: Boolean(context.runId) });
   const target: Target = { ref: element.ref, role: element.role, name: element.name };
@@ -420,12 +476,12 @@ async function interact(bridge: BrowserBridge, { action, args }: Interaction, co
   }
   const asked = decision.verdict === "ask";
   if (asked) {
-    const host = hostOf(inspected.url), declinedKey = `${origin}|${inspected.fingerprint}`, phrase = `${actionPhrase(action, target, args.key)} on ${host}`;
+    const host = sentTo ?? hostOf(inspected.url), declinedKey = `${origin}|${inspected.fingerprint}`, phrase = `${actionPhrase(action, target, args.key)} on ${host}`;
     if (state.declined.has(declinedKey)) {
       return { built: errorReply(inspected, state, root, `The user already declined ${phrase} in this run. Do not retry it; continue without it or ask the user.`, { extra: { declined: true }, head: `Not asked again: the user declined ${phrase} earlier in this run` }), outcome: "declined" };
     }
     const form = element.form && (element.submits || action !== "click") ? { method: element.form.method, target: displayUrl(element.form.action) } : undefined;
-    const preview: BrowserApprovalPreview = { site: origin, page: displayUrl(inspected.url), action, kind: classification.class === "submit" ? "submit" : "interact", perOrigin: decision.perOrigin,
+    const preview: BrowserApprovalPreview = { site: origin, page: displayUrl(inspected.url, root), action, kind: classification.class === "submit" ? "submit" : "interact", perOrigin: decision.perOrigin,
       reason: pauseReason(classification, decision), element: { role: element.role, name: cut(element.name, 80) },
       ...(action === "type" ? { text: cut(args.text ?? "", 200) } : {}), ...(args.key ? { key: args.key } : {}), ...(form ? { form } : {}),
       mode, bot: context.bot ? botIdentity(context.bot, false) : { id: "agent", name: "The agent", avatar: "✦", color: "#a78bfa" } };
@@ -475,7 +531,8 @@ async function screenshot(bridge: BrowserBridge, context: ToolContext, state: Ru
   const { summary, detail } = summarize([`Saved ${file.path} (${reply.width}x${reply.height})`, reply.blank ? "the whole viewport is one flat colour" : "",
     ...canvases.slice(0, 2).map(text => `canvas ${text.replace(/ \(stdev [\d.]+\)/, "")}`), pixels ? "pixels attached" : "pixels not attached (no image input)",
     ...(found.errors.length ? [plural(found.errors.length, "new console error")] : [])], reply.ms);
-  const result = fit(caps => ({ summary, path: file.path, width: reply.width, height: reply.height, blank: Boolean(reply.blank), canvases, ms: reply.ms,
+  // sha256 and verified (read back after writing) put the file among the run receipt's changes (lib/receipts.ts).
+  const result = fit(caps => ({ summary, path: file.path, sha256: file.sha256, verified: file.verified, width: reply.width, height: reply.height, blank: Boolean(reply.blank), canvases, ms: reply.ms,
     ...(pixels ? { evidence: "Image pixels attached separately to this tool result." } : { pixels: "not attached: this model has no image input; use snapshot and the canvas figures" }),
     ...(anything(found) ? bufferFields(found, caps) : {}) }));
   remember(state, reply, root);

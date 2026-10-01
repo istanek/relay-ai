@@ -7,14 +7,16 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 /**
  * The built-in browser's main-process sessions (electron/browser-sessions.js),
  * driven at the bridge level through the actual electron/main.js and the built
- * standalone server: refs, typing, clicks, WebGL with a CDN module, console
- * errors, the request policy (opaque frames inside an external frame included),
- * native-dialog guards in frames of other processes, colour pickers and
- * passkeys, no ambient identity (integrated sign-in, client certificates),
- * timeouts, stale refs, back, scroll, wait, screenshots, session limits and
- * concurrent opens, and the lifecycle (closing the main window or quitting with
- * a live session, the folder picker's parent). Nothing here calls print() or
- * activates a picker with a user gesture.
+ * standalone server: refs, typing, clicks, inspect refusals, WebGL with a CDN
+ * module, console errors, the request policy (opaque frames inside an external
+ * frame included), new windows (followed after the agent's click, refused
+ * otherwise), native-dialog guards in frames of other processes, colour pickers
+ * and passkeys, no ambient identity (integrated sign-in, client certificates),
+ * timeouts, an interrupt that keeps the page and a Stop that closes it, stale
+ * refs, back, scroll, wait, screenshots, session limits and concurrent opens, and
+ * the lifecycle (closing the main window or quitting with a live session, the
+ * folder picker's parent). Nothing here calls print() or activates a picker with
+ * a user gesture.
  *
  * Isolated profile, workspace and loopback fixtures only; "external" hosts are
  * Chromium --host-resolver-rules names mapped to a loopback fixture, so nothing
@@ -38,7 +40,7 @@ const profileEnv = name => ({ ...env, SPARK_CHAT_PROFILE: join(output, name), SP
 // Fixture servers: a site that plays the CDN, external sites, an intranet host and a loopback dev server, and a receiver that must never be reached.
 let received = 0, intranetAuthorizations = 0;
 const receiver = createServer((_request, response) => { received++; response.writeHead(200, { "access-control-allow-origin": "*" }).end("receiver"); });
-const siteHits = [];
+const siteHits = [], echoes = [];
 // Whether a frame's print() is still the native one, and whether the page could replace the guard (ro: it cannot); never calls it.
 const PRINT_STATE = `const state = w => { try { const d = Object.getOwnPropertyDescriptor(w, "print"); return (Function.prototype.toString.call(w.print).includes("[native code]") ? "native" : "patched") + (d ? (d.writable || d.configurable ? "/w" : "/ro") : "/none"); } catch (error) { return "error:" + error.name; } };`;
 const site = createServer((request, response) => {
@@ -91,6 +93,15 @@ fetch("http://localhost:${receiver.address().port}/probe2").catch(() => {});
 new Image().src = "http://192.168.77.1/x.png";
 </script>`);
   if (path === "/ext/redirect") return response.writeHead(302, { location: `http://127.0.0.1:${receiver.address().port}/redirected?token=never-shown` }).end();
+  // An external page whose new-tab link leads to loopback: following it would be a private-network request.
+  if (path === "/ext/newtab.html") return send("text/html", `<!doctype html><title>New tab</title><a href="http://127.0.0.1:${receiver.address().port}/newtab" target="_blank">Local tab</a>`);
+  // A form sent to a new tab: the post arrives once, in the agent's own page.
+  if (path === "/loop/echo" && request.method === "POST") {
+    let body = "";
+    request.on("data", chunk => { body += chunk; });
+    request.on("end", () => { echoes.push(body); send("text/html", `<!doctype html><title>Echo</title><p>Echo ${body.replace(/[^\w=&]/g, "")}</p>`); });
+    return;
+  }
   if (path === "/loop/a.html") return send("text/html", '<!doctype html><title>Loop A</title><a href="/loop/b.html">To B</a>');
   if (path === "/loop/b.html") return send("text/html", "<!doctype html><title>Loop B</title><p>Page B</p>");
   // localhost is a secure context, so WebAuthn is available here.
@@ -127,7 +138,6 @@ write("form.html", `<!doctype html><html><head><title>Form fixture</title></head
 <a id="second" href="second.html">Second page</a>
 <label for="upload">Attachment</label> <input id="upload" type="file">
 <button id="pick" type="button">Choose file via script</button>
-<button id="popup" type="button">Open popup</button>
 <button id="alert" type="button">Alert</button>
 <a id="mail" href="mailto:someone@example.com?subject=hi">Mail us</a>
 <button id="print" type="button">Print</button>
@@ -138,7 +148,6 @@ write("form.html", `<!doctype html><html><head><title>Form fixture</title></head
   form.addEventListener("submit", event => { event.preventDefault(); status.textContent = "Saved: " + document.getElementById("name").value; });
   document.getElementById("next").onclick = () => { const step = document.createElement("p"); step.textContent = "Step 2"; document.body.append(step); };
   document.getElementById("pick").onclick = () => document.getElementById("upload").click();
-  document.getElementById("popup").onclick = () => window.open("https://example.com/popup");
   document.getElementById("alert").onclick = () => { alert("hello"); document.title = "after alert"; };
   document.getElementById("print").onclick = () => { print(); status.textContent = "printed"; };
   const native = fn => typeof fn === "function" && /\\[native code\\]/.test(Function.prototype.toString.call(fn));
@@ -185,6 +194,19 @@ document.getElementById("r").textContent = "colour: dispatch=" + dispatched + " 
 c.focus();
 setInterval(() => { document.getElementById("e").textContent = "events:" + log.join(","); }, 50);
 </script>`);
+// A cookie banner over an order button, and a disabled button: inspecting either refuses as clicking would.
+write("overlay.html", `<!doctype html><title>Overlay</title><form method="post" action="order"><button id="order">Place order</button></form><button id="off" type="button" disabled>Disabled order</button>
+<div id="banner" style="position:fixed;inset:0;background:rgba(0,0,0,.4)"><button id="accept" type="button" onclick="document.getElementById('banner').remove()">Accept cookies</button></div>`);
+// New windows: a link with target=_blank, window.open in a click handler, a form sent to a new tab, and the page's own popup.
+write("popups.html", `<!doctype html><title>Popups</title>
+<a id="video" href="video.html?v=abc123&amp;list=xyz" target="_blank">Watch video</a>
+<button id="player" type="button">Open player</button>
+<form method="post" action="http://127.0.0.1:${sitePort}/loop/echo" target="_blank"><input name="item" value="lamp"><button>Order in a new tab</button></form>
+<script>
+document.getElementById("player").onclick = () => window.open("video.html?v=button");
+window.open("http://ext.spark-test.example/loop/b.html?ad=never-shown");
+</script>`);
+write("video.html", '<!doctype html><title>Video</title><p id="v"></p><script>const q = new URLSearchParams(location.search); document.getElementById("v").textContent = "Video " + q.get("v") + " in " + (q.get("list") ?? "no list");</script>');
 const fileUrl = name => pathToFileURL(join(workspace, name)).href;
 
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
@@ -234,7 +256,7 @@ try {
   proof.timings.openFileMs = reply.ms;
   assert.equal(reply.navigated, true); assert.equal(reply.page.viewport.width, 1280); assert.equal(reply.page.viewport.height, 800);
   assert.ok(reply.page.elements.every(item => /^e\d+$/.test(item.ref)), "refs look like e12");
-  const refs = Object.fromEntries(["Name", "Password", "Size", "Notify me", "Next", "Second page", "Attachment", "Choose file via script", "Open popup", "Alert", "Mail us", "Print"].map(name => [name, refOf(reply, name)]));
+  const refs = Object.fromEntries(["Name", "Password", "Size", "Notify me", "Next", "Second page", "Attachment", "Choose file via script", "Alert", "Mail us", "Print"].map(name => [name, refOf(reply, name)]));
   const guards = /print:(\w+) framePrint:(\w+) picker:(\w+) framePicker:(\w+) eyedropper:(\w+) share:(\w+) agent:(\w+)/.exec(reply.page.text);
   assert.ok(guards, reply.page.text);
   proof.checks.nativeDialogGuards = guards[0];
@@ -268,15 +290,14 @@ try {
   assert.equal(reply.error, "the element changed after approval; nothing was clicked");
   reply = ok(await act({ session: "s1", action: "click", ref: refs.Next, expect: inspected.fingerprint }), "click with fingerprint");
   assert.equal(count(reply.page.text, "Step 2"), 2);
-  // Nothing native: file inputs, a script-opened file chooser, popups, alert, mailto, print, clipboard.
+  // Nothing native: file inputs, a script-opened file chooser, alert, mailto, print, clipboard. Popups have their own fixtures below.
   const windowsBefore = (await windows()).length;
   reply = await act({ session: "s1", action: "click", ref: refs.Attachment });
   assert.match(reply.error, /is a file input; uploads are out of scope/);
+  assert.match((await act({ session: "s1", action: "click", ref: refs.Attachment, phase: "inspect" })).error ?? "", /is a file input; uploads are out of scope/, "inspect refuses it too");
   reply = ok(await act({ session: "s1", action: "click", ref: refs["Choose file via script"] }), "script file chooser");
   assert.ok(reply.blocked.some(item => item.reason === "file chooser" && item.url === "form.html"), JSON.stringify(reply.blocked));
   assert.equal((await windows()).length, windowsBefore, "no dialog window");
-  reply = ok(await act({ session: "s1", action: "click", ref: refs["Open popup"] }), "popup");
-  assert.ok(reply.blocked.some(item => item.url === "https://example.com/popup" && item.reason === "popup"), JSON.stringify(reply.blocked));
   reply = ok(await act({ session: "s1", action: "click", ref: refs.Alert }), "alert");
   assert.equal(reply.title, "after alert", "alert() returned at once");
   reply = ok(await act({ session: "s1", action: "click", ref: refs["Mail us"] }), "mailto");
@@ -410,6 +431,37 @@ try {
   assert.equal(reply.page.elements.find(item => item.ref === colourRef).value, "#ff0000");
   assert.match(ok(await act({ session: "s1", action: "wait", ms: 200 }), "colour events").page.text, /events:input$/m, "the input changed and nothing clicked it");
 
+  // Inspecting refuses what clicking would (a button under a cookie banner, a disabled one), so the server never asks about it.
+  reply = ok(await act({ session: "s1", action: "open", url: fileUrl("overlay.html"), ...base }), "open overlay");
+  const order = refOf(reply, "Place order"), off = refOf(reply, "Disabled order");
+  assert.equal((await act({ session: "s1", action: "click", ref: order, phase: "inspect" })).error, `${order} (button: Place order) is covered by button: Accept cookies; scroll it into view or close what covers it`);
+  assert.equal((await act({ session: "s1", action: "click", ref: off, phase: "inspect" })).error, `${off} (button: Disabled order) is disabled`);
+  ok(await act({ session: "s1", action: "click", ref: refOf(reply, "Accept cookies") }), "accept cookies");
+  assert.equal((await act({ session: "s1", action: "click", ref: order, phase: "inspect" })).error, undefined, "nothing covers it now");
+
+  // New windows: the page's own popup is refused and recorded without its query. One the agent's click opens (a target=_blank link,
+  // window.open in its handler, a form sent to a new tab) loads in this page with its full URL, under the same request policy.
+  reply = ok(await act({ session: "s-pop", action: "open", url: fileUrl("popups.html"), ...base }), "open popups");
+  assert.ok(reply.blocked.some(item => item.url === "http://ext.spark-test.example/loop/b.html" && item.reason === "popup"), JSON.stringify(reply.blocked));
+  assert.ok(!JSON.stringify(reply.blocked).includes("never-shown") && !siteHits.some(hit => hit.includes("never-shown")), "neither recorded with its query nor loaded");
+  reply = ok(await act({ session: "s-pop", action: "click", ref: refOf(reply, "Watch video") }), "a new-tab link");
+  assert.equal(reply.navigated, true); assert.ok(reply.url.endsWith("/video.html?v=abc123&list=xyz"), reply.url); assert.match(reply.page.text, /Video abc123 in xyz/);
+  assert.ok(reply.notes.includes("the page opened a new window; this browser keeps one page, so it opened here"), JSON.stringify(reply.notes));
+  reply = ok(await act({ session: "s-pop", action: "back" }), "back to the popups page");
+  reply = ok(await act({ session: "s-pop", action: "click", ref: refOf(reply, "Open player") }), "window.open in a click handler");
+  assert.equal(reply.navigated, true); assert.match(reply.page.text, /Video button in no list/);
+  reply = ok(await act({ session: "s-pop", action: "back" }), "back again");
+  reply = ok(await act({ session: "s-pop", action: "click", ref: refOf(reply, "Order in a new tab") }), "a form sent to a new tab");
+  assert.equal(reply.navigated, true); assert.match(reply.page.text, /Echo item=lamp/); assert.deepEqual(echoes, ["item=lamp"], "the post arrived once");
+  // On an external page a new tab that leads to loopback is a private-network request: refused, the receiver stays at 0.
+  reply = ok(await act({ session: "s-pop", action: "open", url: "http://ext.spark-test.example/ext/newtab.html", ...base }), "open the external new-tab page");
+  reply = ok(await act({ session: "s-pop", action: "click", ref: refOf(reply, "Local tab") }), "an external new tab to loopback");
+  assert.equal(reply.navigated, false);
+  assert.ok(reply.blocked.some(item => item.url === `http://127.0.0.1:${receiverPort}/newtab` && item.reason === "private-network"), JSON.stringify(reply.blocked));
+  assert.equal(received, 0, "the loopback receiver was never reached");
+  await act({ session: "s-pop", action: "close" });
+  proof.checks.newWindows = { echoes: [...echoes], received };
+
   // Passkeys and security keys go to the session's virtual authenticator, never to Windows Hello or a key. Adding one
   // answers only when the guard enabled the virtual environment, so the page asks only once that is proven.
   reply = ok(await act({ session: "s-loop", action: "open", url: `http://localhost:${sitePort}/loop/passkey.html`, ...base }), "open passkey page");
@@ -454,6 +506,24 @@ try {
   reply = ok(await act({ session: "s1", action: "open", url: fileUrl("module.html"), ...base }), "open module page");
   assert.match(reply.page.text, /module ran/); assert.deepEqual(reply.fidelity, { moduleFromFile: true, fetchFromFile: false });
   assert.equal((await act({ session: "s1", action: "open", url: fileUrl("second.html"), ...base })).fidelity, undefined);
+
+  // "Send now": an abort marked keepSession ends the action at once and keeps a page that still answers, with what was typed.
+  reply = ok(await act({ session: "s1", action: "open", url: fileUrl("form.html"), ...base }), "open the form again");
+  const keptRef = refOf(reply, "Name");
+  ok(await act({ session: "s1", action: "type", ref: keptRef, text: "Kept" }), "type before the interrupt");
+  const offscreenKept = (await windows()).filter(item => item.offscreen).length;
+  step("s1 wait, interrupted after 300 ms");
+  const interrupted = await bounded(app.evaluate(async () => {
+    const controller = new AbortController(), started = Date.now();
+    setTimeout(() => controller.abort(Object.assign(new Error("interrupted by a message"), { name: "AbortError", keepSession: true })), 300);
+    try { await globalThis.__sparkChatBrowser.act({ session: "s1", action: "wait", ms: 8000 }, controller.signal); return { message: "not interrupted" }; }
+    catch (error) { return { message: error.message, ms: Date.now() - started }; }
+  }), 30000, "interrupt during wait");
+  assert.equal(interrupted.message, "interrupted by a message"); assert.ok(interrupted.ms < 2000, `interrupted after ${interrupted.ms} ms`);
+  assert.equal((await windows()).filter(item => item.offscreen).length, offscreenKept, "the interrupted session keeps its window");
+  reply = ok(await act({ session: "s1", action: "snapshot" }), "snapshot after the interrupt");
+  assert.equal(reply.page.elements.find(item => item.ref === keptRef)?.value, "Kept", "with the value typed before");
+  proof.checks.interruptDuringWait = interrupted;
 
   // Stop during wait: the call rejects with the stop reason at once and the window is destroyed.
   const offscreenBefore = (await windows()).filter(item => item.offscreen).length;

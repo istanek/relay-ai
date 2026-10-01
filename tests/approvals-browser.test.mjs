@@ -29,14 +29,28 @@ function controls(origin) {
       e4: { editable: true, autocomplete: "current-password" } },
     effects: { e1: session => { session.page.text = "Item\nOrder placed"; }, e2: session => { session.page.text = "Item\nStep 2"; }, e6: session => { session.page.text += "\nMore shown"; }, e5: () => ({ navigate: `${origin}/shop/details.html` }) } };
 }
+/** The user's own contact page, whose forms send to an external service, an external search, an external login and its own server. */
+function contact(own, from) {
+  const post = (action, hasPassword = false) => ({ method: "post", action, hasPassword });
+  return { title: "Contact", text: "Contact\nNothing sent",
+    elements: [el("e1", "button", "Send message", { type: "submit" }), el("e2", "button", "Search docs", { type: "submit" }), el("e3", "button", "Log in", { type: "submit" }),
+      el("e4", "button", "Save draft", { type: "submit" }), el("e5", "textbox", "Message", { tag: "input", type: "text", value: "" })],
+    // Main never reuses a ref in a session; the form's own target keeps the two pages' buttons apart here.
+    facts: { e1: { submits: true, form: post(`https://forms.spark-test.example/submit?form=never-shown&from=${from}`) }, e2: { submits: true, form: { method: "get", action: "https://search.spark-test.example/", hasPassword: false } },
+      e3: { submits: true, form: post("https://accounts.spark-test.example/login", true) }, e4: { submits: true, form: post(`${own}/save`) },
+      e5: { submits: true, form: post("https://forms.spark-test.example/submit?form=never-shown") } },
+    effects: { e1: session => { session.page.text = "Contact\nMessage sent"; }, e2: session => { session.page.text = "Contact\nSearched"; }, e4: session => { session.page.text = "Contact\nDraft saved"; },
+      "e5+Enter": session => { session.page.text = "Contact\nSent with Enter"; } } };
+}
 const pages = { [SHOP]: controls("http://shop.spark-test.example"), "http://shop.spark-test.example/shop/details.html": { title: "Details", text: "Details", elements: [] },
-  "form.html": controls("http://127.0.0.1:5173"), "http://127.0.0.1:5173/shop/item.html": controls("http://127.0.0.1:5173"), "http://127.0.0.1:5173/shop/details.html": { title: "Local details", text: "Details", elements: [] } };
+  "form.html": controls("http://127.0.0.1:5173"), "http://127.0.0.1:5173/shop/item.html": controls("http://127.0.0.1:5173"), "http://127.0.0.1:5173/shop/details.html": { title: "Local details", text: "Details", elements: [] },
+  "contact.html": contact("http://127.0.0.1:5173", "workspace"), "http://127.0.0.1:5173/contact.html": contact("http://127.0.0.1:5173", "loopback") };
 
 function setup(mode) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup()); useProvider("http://127.0.0.1:1/v1");
   Object.assign(process.env, { SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path, SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), IMAGE_GENERATOR_ENDPOINT: "" });
   saveHarnessSettings({ ...harnessSettings(), approvalMode: mode, maxRunSeconds: 60 });
-  writeFileSync(join(temp.path, "form.html"), "<p>form</p>");
+  writeFileSync(join(temp.path, "form.html"), "<p>form</p>"); writeFileSync(join(temp.path, "contact.html"), "<p>contact</p>");
   const browser = installFakeBrowser({ pages }); cleanups.push(() => browser.uninstall());
   const conv = createConversation(`Browser ${mode}`), entry = beginRun(conv.id, temp.path, "test", "test-model");
   cleanups.push(() => { try { stopRun(entry.run.id); } catch { /* Already ended. */ } finishRun(entry.run.id, "stopped"); entry.dispose(); });
@@ -175,6 +189,52 @@ test("an external page cannot swap an allowed control for a submit between the c
   await browse({ action: "click", ref: "e6" });
   assert.equal(browser.calls.at(-1).expect, undefined);
   assert.deepEqual(clicks(), ["e6"]);
+});
+
+test("a covered or disabled target is refused when it is inspected, before anyone is asked", async () => {
+  const { conv, entry, browse, browser, clicks } = setup("ask");
+  await browse({ action: "open", url: SHOP });
+  const page = browser.sessions.get(entry.run.id).page;
+  // A cookie banner over the order button and the control: main would refuse the click after the approval anyway.
+  page.covered = { e1: "button: Accept cookies", e2: "button: Accept cookies" };
+  assert.equal((await browse({ action: "click", ref: "e1" })).result.error, "e1 (button: Place order) is covered by button: Accept cookies; scroll it into view or close what covers it");
+  assert.equal((await browse({ action: "click", ref: "e2" })).result.error, "e2 (button: Next) is covered by button: Accept cookies; scroll it into view or close what covers it");
+  page.covered = {}; page.elements[0].disabled = true;
+  assert.equal((await browse({ action: "click", ref: "e1" })).result.error, "e1 (button: Place order) is disabled");
+  // Enter in a POST form would ask; a disabled field is refused first.
+  page.elements[2].disabled = true; page.facts.e3 = { ...page.facts.e3, form: { method: "post", action: "http://shop.spark-test.example/search", hasPassword: false } };
+  assert.equal((await browse({ action: "type", ref: "e3", text: "lamp", key: "Enter" })).result.error, "e3 (searchbox: Search) is disabled");
+  await settle(); assert.equal(pendingApprovals(conv.id).length, 0, "nobody was asked");
+  assert.deepEqual(clicks(), []); assert.equal(browser.acted.length, 0, "only inspected");
+  assert.equal(browser.calls.filter(call => call.phase === "inspect").length, 4);
+});
+
+test("a form the user's own page sends to an external site is decided as on that site", async () => {
+  const { entry, conv, browse, browser, clicks } = setup("auto");
+  for (const [url, page] of [["contact.html", "contact.html"], ["http://127.0.0.1:5173/contact.html", "http://127.0.0.1:5173/contact.html"]]) {
+    await browse({ action: "open", url });
+    const action = browse({ action: "click", ref: "e1" }), approval = await pending(conv.id);
+    assert.deepEqual({ ...approval.browser, bot: undefined }, { site: "https://forms.spark-test.example", page, action: "click", kind: "submit", perOrigin: false,
+      reason: "It submits a form (POST) from your own page to forms.spark-test.example, an external site.", element: { role: "button", name: "Send message" },
+      form: { method: "post", target: "https://forms.spark-test.example/submit" }, mode: "auto", bot: undefined });
+    decideApproval(approval.id, entry.run.id, false);
+    assert.equal((await action).result.error, "The user declined clicking 'Send message' on forms.spark-test.example. Do not retry it; continue without it or ask the user.");
+  }
+  // A search that leaves for an external site reads; the page's own server is the user's; a login elsewhere is refused.
+  assert.equal((await browse({ action: "click", ref: "e2" })).result.changed, "Searched");
+  assert.equal((await browse({ action: "click", ref: "e4" })).result.changed, "Draft saved");
+  assert.equal((await browse({ action: "click", ref: "e3" })).result.error, "Refused clicking 'Log in': login and payment on external sites are out of scope; this browser has no accounts (it submits a form with a password field (a login or sign-up) from your own page to accounts.spark-test.example, an external site). Nothing was clicked.");
+  // Typing into the form's field and clicking into it send nothing; Enter sends the form, so it asks, and the approved Enter acts once.
+  assert.equal((await browse({ action: "type", ref: "e5", text: "Hello" })).result.error, undefined);
+  assert.equal((await browse({ action: "click", ref: "e5" })).result.error, undefined);
+  await settle(); assert.equal(pendingApprovals(conv.id).length, 0);
+  const enter = browse({ action: "type", ref: "e5", text: "Hello", key: "Enter" }), approval = await pending(conv.id);
+  assert.equal(approval.browser.kind, "submit"); assert.equal(approval.browser.action, "type"); assert.equal(approval.browser.text, "Hello");
+  decideApproval(approval.id, entry.run.id, true);
+  assert.equal((await enter).result.changed, "Sent with Enter");
+  const sent = browser.actions().filter(call => call.action === "type" && call.key === "Enter");
+  assert.equal(sent.length, 1); assert.match(sent[0].expect, /^[0-9a-f]{32}$/, "held to the fingerprint the user approved");
+  assert.deepEqual(clicks(), ["e2", "e4", "e5"]);
 });
 
 test("without a run nobody can be asked, so an external submit is refused; a run is needed for any approval", async () => {

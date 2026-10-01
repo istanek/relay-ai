@@ -2,9 +2,10 @@ import { createHash } from "node:crypto";
 
 /**
  * Pure helpers of the agent browser (browser-sessions.js): the page script that
- * runs in isolated world 1001, key parsing for sendInputEvent, canvas statistics
- * over captured bitmaps, the user agent and element fingerprints. No electron
- * import, so node tests load it (tests/browser-electron-policy.test.mjs).
+ * runs in isolated world 1001, key parsing for sendInputEvent, the refusals of
+ * click, type and press, canvas statistics over captured bitmaps, the user agent
+ * and element fingerprints. No electron import, so node tests load it
+ * (tests/browser-electron-policy.test.mjs, tests/fakeBrowser.mjs).
  */
 
 /**
@@ -360,6 +361,49 @@ export function parseKey(key) {
 export function clipboardShortcut({ name, modifiers }) {
   const key = name.toLowerCase();
   return (modifiers.some(modifier => modifier === "control" || modifier === "meta") && ["c", "x", "v", "insert"].includes(key)) || (modifiers.includes("shift") && ["insert", "delete"].includes(key));
+}
+
+export const CLIPBOARD_REFUSAL = "clipboard shortcuts are not available: they would read or overwrite this computer's clipboard";
+/** e3 (button: Save), or the page for a key pressed with nothing focused. */
+export const describeTarget = facts => `${facts.ref || "the page"} (${facts.role}${facts.name ? `: ${facts.name}` : ""})`;
+// Inputs whose value type sets directly, as pageAgent's prepareType does.
+const VALUE_TYPES = new Set(["date", "datetime-local", "month", "week", "time", "color", "range"]);
+
+/**
+ * Why main does not act on a target, from its facts, the hit test (error,
+ * covered) and the parsed key. Main gives the same answer when the server only
+ * inspects the target as when it acts, so nobody is asked to approve a click
+ * that cannot happen.
+ * @param {"click" | "type" | "press"} action @param {Record<string, any>} facts
+ * @param {{ error?: string, covered?: string, key?: { name: string, modifiers: string[] } }=} target
+ * @returns {string | undefined}
+ */
+export function actionRefusal(action, facts, { error, covered, key } = {}) {
+  const what = describeTarget(facts), colour = facts.tag === "input" && facts.type === "color";
+  const picker = `${what} is a colour picker, which cannot open here; use type with a value such as #3366ff`;
+  // Space or Enter on a colour input would open its picker, as a click would.
+  const activates = Boolean(key) && (key.name === "Enter" || key.name === "Space");
+  if (action === "click") {
+    if (error) return error;
+    if (facts.tag === "input" && facts.type === "file") return `${what} is a file input; uploads are out of scope`;
+    if (facts.download) return `${what} downloads a file; downloads are out of scope`;
+    if (facts.disabled) return `${what} is disabled`;
+    if (facts.tag === "select") return `${what} is a select; use type with the option's label or value`;
+    if (colour) return picker;
+    if (covered) return `${what} is covered by ${covered}; scroll it into view or close what covers it`;
+    return undefined;
+  }
+  if (action === "type") {
+    if (facts.disabled) return `${what} is disabled`;
+    if (facts.tag === "input" && facts.type === "file") return `${what} is a file input; uploads are out of scope`;
+    if (facts.tag === "input" && (facts.type === "checkbox" || facts.type === "radio")) return `${facts.ref} is a ${facts.type}; use click to change it`;
+    if (!facts.editable && facts.tag !== "select" && !(facts.tag === "input" && VALUE_TYPES.has(facts.type))) return `${what} does not take text; use click`;
+    if (key && clipboardShortcut(key)) return CLIPBOARD_REFUSAL;
+    if (colour && activates) return `${picker}, without a key`;
+    return undefined;
+  }
+  if (key && clipboardShortcut(key)) return CLIPBOARD_REFUSAL;
+  return colour && activates ? picker : undefined;
 }
 
 /** rawKeyDown, the character (if any) and keyUp, as Chromium receives a real key press. */
