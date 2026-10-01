@@ -65,6 +65,18 @@ intentionally unauthenticated. `session.fetch()` without a registered renderer
 is likewise not an app-frame request; privileged tests can explicitly use the
 in-memory main secret for direct negative boundary checks, without logging it.
 
+## Environment of model-run processes
+
+Every process a model controls (run_command and background commands, the
+development runtimes, and stdio MCP servers, which add only their own configured
+env) starts from `commandEnvironment()` in `lib/commandEnvironment.ts`: the
+environment the app was launched with, without any name defined in config.env or
+.env.local, the app's internal and session variables (`SPARK_HTTP_TOKEN`,
+`ELECTRON_RUN_AS_NODE`, `NODE_ENV`, Next.js internals), a key from the app's own
+settings, or anything the app set while running. PATH, proxies and the user's
+own variables stay because the shell is the user's shell, not a sandbox: a
+command still runs as the user and can read config.env from disk.
+
 ## Native HTML verifier
 
 The main process installs:

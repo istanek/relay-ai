@@ -1,5 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
+import { commandEnvironment } from "./commandEnvironment";
 import { getSetting } from "./db";
 
 export type DevelopmentRuntime = "python" | "node";
@@ -18,8 +19,16 @@ export function findDevelopmentExecutable(runtime: DevelopmentRuntime): string |
   }
   return null;
 }
+/** Directories first on PATH. Windows treats PATH case-insensitively, so no competing Path/PATH keys are left. */
+export function prependPath(env: NodeJS.ProcessEnv, directories: string[]): NodeJS.ProcessEnv {
+  const oldPath = Object.entries(env).find(([key]) => key.toUpperCase() === "PATH")?.[1] || "";
+  for (const key of Object.keys(env)) if (key.toUpperCase() === "PATH") delete env[key];
+  env.PATH = [...directories, oldPath].filter(Boolean).join(delimiter);
+  return env;
+}
+/** A model's command: the user's environment without the app's secrets (lib/commandEnvironment.ts), managed runtimes and the project's venv first. */
 export function developmentEnvironment(root: string): NodeJS.ProcessEnv {
-  const env = { ...process.env }, paths: string[] = [];
+  const env = commandEnvironment(), paths: string[] = [];
   for (const runtime of ["node", "python"] as const) {
     const exe = managedExecutable(runtime);
     if (exe) paths.push(dirname(exe), ...(runtime === "python" ? [join(dirname(exe), "Scripts")] : []));
@@ -28,9 +37,5 @@ export function developmentEnvironment(root: string): NodeJS.ProcessEnv {
   if (existsSync(join(venv, "pyvenv.cfg")) && existsSync(join(scripts, process.platform === "win32" ? "python.exe" : "python"))) {
     paths.unshift(scripts); env.VIRTUAL_ENV = venv; delete env.PYTHONHOME;
   }
-  // Windows treats PATH case-insensitively; don't leave competing Path/PATH keys.
-  const oldPath = Object.entries(env).find(([key]) => key.toUpperCase() === "PATH")?.[1] || "";
-  for (const key of Object.keys(env)) if (key.toUpperCase() === "PATH") delete env[key];
-  env.PATH = [...paths, oldPath].filter(Boolean).join(delimiter);
-  return env;
+  return prependPath(env, paths);
 }

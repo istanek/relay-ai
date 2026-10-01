@@ -19,6 +19,10 @@ import { installHtmlVerifier } from "./html-verifier.js";
  * start, and it is what keeps the shell replaceable.
  */
 
+// Before config.env is loaded and the server sets its own variables: a model's commands start from this, not from
+// process.env (lib/commandEnvironment.ts).
+globalThis.__sparkChatLaunchEnvironment = Object.freeze({ ...process.env });
+
 const here = dirname(fileURLToPath(import.meta.url));
 const projectRoot = join(here, "..");
 const standalone = join(projectRoot, process.env.SPARK_BUILD_DIR || ".next", "standalone");
@@ -107,6 +111,8 @@ function loadConfig() {
     join(app.getPath("userData"), "config.env"),
     ...(!app.isPackaged ? [join(projectRoot, ".env.local")] : []),
   ];
+  // Paths only: every name these files define stays out of a model's commands (lib/commandEnvironment.ts).
+  globalThis.__sparkChatConfigFiles = Object.freeze(candidates);
 
   for (const path of candidates) {
     if (!existsSync(path)) continue;
