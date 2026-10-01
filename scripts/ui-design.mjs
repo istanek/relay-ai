@@ -76,29 +76,44 @@ try {
   await page.waitForFunction(() => !document.querySelector("textarea.sp-input").disabled);
   await checkSidebarResize({ page, app, preferences, saveAction, shot });
   const chat = (await (await sessionFetch(env, url + "/api/conversations")).json()).conversations[0];
-  let failure = false;
+  // Outcome hierarchy (step R): a Jev abstention completes the run with only its badge, a lean toward a problem needs review
+  // under one warning banner, a failure gets one error banner. The request fit unclear at 0.50 is an abstention; at 0.35
+  // (65 % against it) it leans. Each run and its Jev step are stored as the server stores them.
+  const leanReason = "Jev could not decide, but leans toward a problem: Addresses your request (leaning Flagged).";
+  let fixture = "not-verified";
   await page.route("**/api/conversations/" + chat.id, async route => {
     const response = await route.fetch({ headers: { ...route.request().headers(), [SESSION_HEADER]: env.SPARK_HTTP_TOKEN } }), data = await response.json(), run = data.runs[0], receipt = JSON.parse(run.receipt);
-    run.status = failure ? "failed" : "needs_review"; run.error = failure ? "Test provider disconnected." : "The review was inconclusive.";
-    receipt.semanticReview = { status: "uncertain", coverage: "complete", probabilities: { addresses_request: .5, unsupported_completion: .15 }, detail: "Jev could not verify this result.", model: "fixture", ms: 1, inputHash: "fixture", usage: null };
+    const [status, error, step, reason] = { "not-verified": ["completed", "", "unverified", "Jev could not verify this result."], leaning: ["needs_review", leanReason, "warning", leanReason], failed: ["failed", "Test provider disconnected.", "warning", leanReason] }[fixture];
+    run.status = status; run.error = error;
+    receipt.semanticReview = { status: "uncertain", coverage: "complete", probabilities: { addresses_request: fixture === "not-verified" ? .5 : .35, unsupported_completion: .15 }, detail: "Jev could not verify this result.", model: "fixture", ms: 1, inputHash: "fixture", usage: null };
     run.receipt = JSON.stringify(receipt);
-    data.messages.find(message => message.role === "assistant").toolCalls = [{ id: "review-fixture", name: "review_answer", state: "error", detail: "Review unavailable" }];
+    data.messages.find(message => message.role === "assistant").toolCalls = [{ id: "review-fixture", name: "review_answer", state: step, detail: reason }];
     await route.fulfill({ json: data });
   });
-  const row = page.locator('[data-conversation-id="' + chat.id + '"] .sp-rail-item');
-  await row.click(); await page.locator('.sp-run-outcome[data-tone="warning"]').waitFor();
+  const row = page.locator('[data-conversation-id="' + chat.id + '"] .sp-rail-item'), badge = page.locator(".sp-receipt > summary .sp-review-note");
+  await row.click(); await badge.filter({ hasText: "Jev: not verified" }).waitFor();
+  // An abstention is no warning: the badge, with Jev's reason as its tooltip, is the only marker, and a completed run has no Continue.
+  assert.deepEqual([await badge.getAttribute("data-tone"), await badge.getAttribute("title")], ["unverified", "No clear judgment on: Addresses your request. This is not a confirmed error or a verification pass."]);
+  assert.deepEqual([await page.locator(".sp-run-outcome").count(), await page.locator(".sp-run-result .sp-continue").count()], [0, 0]);
+  fixture = "leaning"; await row.click(); await page.locator('.sp-run-outcome[data-tone="warning"]').waitFor();
   assert.equal(await page.locator(".sp-run-outcome").count(), 1);
+  await page.locator(".sp-run-outcome").getByText(leanReason, { exact: false }).waitFor();
+  assert.deepEqual([await badge.innerText(), await badge.getAttribute("data-tone"), await badge.getAttribute("title")], ["Jev: possible concern", "warning", "Leans toward a problem: Addresses your request (leaning Flagged). Check the answer before relying on it."]);
   assert.equal(await page.getByText("Failed", { exact: true }).count(), 0);
   assert.equal(await page.locator(".sp-receipt[open]").count(), 0);
   assert.equal(await page.locator(".sp-page-title").evaluate(node => getComputedStyle(node).fontSize), "13px");
   await shot("design-light.png");
   await page.getByRole("button", { name: "View details" }).click();
-  await page.getByText("The review was inconclusive.", { exact: true }).waitFor();
+  // The Jev step gives the run's reason; Run details does not repeat it as an error line.
+  const reviewStep = page.locator(".sp-run-steps li").filter({ hasText: "Reviewing the answer with Jev" });
+  assert.deepEqual([await reviewStep.getAttribute("data-state"), (await reviewStep.locator("small").first().textContent()).trim()], ["warning", leanReason]);
+  assert.equal(await page.locator(".sp-run-error-detail").count(), 0);
+  await page.getByRole("button", { name: "Continue task", exact: true }).waitFor();
   await page.getByRole("button", { name: "Hide details" }).click();
-  failure = true; await row.click(); await page.locator('.sp-run-outcome[data-tone="error"]').waitFor();
+  fixture = "failed"; await row.click(); await page.locator('.sp-run-outcome[data-tone="error"]').waitFor();
   assert.equal(await page.locator(".sp-run-outcome").count(), 1);
   assert.equal(await page.locator(".sp-error").count(), 0);
-  failure = false; await row.click(); await page.locator('.sp-run-outcome[data-tone="warning"]').waitFor();
+  fixture = "leaning"; await row.click(); await page.locator('.sp-run-outcome[data-tone="warning"]').waitFor();
 
   assert.equal(await page.locator(".sp-connected, .sp-tools").count(), 0);
   await input.fill("Draft stays here while I edit Settings.");
@@ -120,7 +135,8 @@ try {
   const picker = page.getByRole("dialog", { name: "Choose model" });
   const groupNames = await picker.getByRole("group").evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label")));
   assert.equal(groupNames.at(-1), "Local (llama.cpp)");
-  assert.equal(await picker.getByRole("option").count(), 0);
+  // Collapsed groups list no models; the Reasoning select's own options are not model options.
+  assert.equal(await picker.locator(".sp-model-options").getByRole("option").count(), 0);
   await picker.getByLabel("Search models").fill("grok");
   await saveAction(() => picker.getByRole("button", { name: "Pin xai/xai/grok-4.6 on NVIDIA Inference", exact: true }).click());
   await saveAction(() => picker.getByRole("button", { name: "Pin xai/xai/grok-4.6 on Ollama · Local network", exact: true }).click());
@@ -157,7 +173,7 @@ try {
   assert.ok(await settings.locator(".sp-settings-card").evaluate(node => node.scrollWidth <= node.clientWidth));
   await shot("design-narrow.png");
   assert.deepEqual(errors, []);
-  console.log("Design: light/dark/system appearance, persisted pins per connection, collapsed settings with retained edits, hidden capability strip, isolated warning/error states, draft preservation and narrow layout passed. App-only screenshots saved.");
+  console.log("Design: light/dark/system appearance, persisted pins per connection, collapsed settings with retained edits, hidden capability strip, outcome hierarchy (a Jev abstention only a badge with its tooltip, a lean one warning banner, a failure one error banner), draft preservation and narrow layout passed. App-only screenshots saved.");
 } catch (error) {
   console.error({ error: String(error), errors }); throw error;
 } finally {
