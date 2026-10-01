@@ -506,6 +506,10 @@ Třetí nezávislá kontrola (2026-10-01):
   Electron `scripts/ui-jev-review.mjs`: náklon 0,72, volba 0,28 / 0,38 / 0,34 a nový scénář 0,62
   (completed, odznak s důvodem, bez banneru a Continue, „62 % yes“); `ui-design` a `ui-smoke` mají
   posudky jen s pravděpodobnostmi (bez okraje), které se kloní při 0,60 jako dřív.
+- Ověřeno na větvi `merge/command-env` (81dbc1d nad sloučením a537ceb): 837/837 testů, typecheck, replay
+  default/16k/32k shodný s b1df687 (oba stromy ve stejně dlouhé cestě, 16k jen ±1 token z textu času); Electron
+  na čerstvém `.next-check`: `ui-jev-review`, `ui-design`, `ui-smoke`, `ui-steering`, `ui-diagnostics-tools`,
+  `ui-command-environment` a dalších devět skriptů úlohy.
 
 ## Mimochodem: databáze profilu (opraveno 2026-09-23 dopoledne)
 
