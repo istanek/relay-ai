@@ -189,7 +189,7 @@ try {
   await card.getByText(/Memory ≈ 41\.\d GiB of the 89\.6 GiB budget at 32,768 tokens/).waitFor();
   await card.getByText("38.2 tok/s · first token 870 ms · median of 12 runs", { exact: true }).waitFor();
   assert.equal(await card.getByText(/Changing it adds the Local · llama\.cpp connection/).count(), 0, "the connection exists");
-  const footer = page.locator(".sp-settings-content > footer");
+  const footer = page.locator(".sp-settings-card > footer");
   assert.match(await footer.innerText(), /Model changes apply immediately\.\s*Done/); assert.equal(await footer.getByRole("button", { name: "Save settings" }).count(), 0);
   const list = settings.getByRole("list", { name: "Downloaded models", exact: true }), row = name => list.locator(":scope > li").filter({ hasText: name });
   assert.equal(await list.locator(":scope > li").count(), 4);

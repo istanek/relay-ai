@@ -314,13 +314,14 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
           <p className="sp-modal-note">Agents keep working when you switch chats or reload the page. Keep the application server running. Stop cancels the selected chat's run.</p>
         </div>}
       </fieldset> : <p>Loading settings…</p>}
+      </div>
+      {/* The card's second row: however short the window, the section list and the content scroll above it. */}
       <footer>{tab === "local" ? <>
         {/* Every Local models action saves itself; Save settings appears only for unsaved edits made in other sections. */}
         <span>{dirty ? "Other sections have unsaved changes." : "Model changes apply immediately."}</span>
         <div className="sp-footer-actions">{dirty && <button type="button" className="is-primary" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button>}
           <button type="button" className={dirty ? undefined : "is-primary"} onClick={onClose}>Done</button></div>
       </> : ["identity", "appearance", "mcp", "skills", "obsidian", "transfer", "diagnostics", "about"].includes(tab) ? <><span>{tab === "about" ? "" : tab === "diagnostics" ? "Read-only. Copy the report when asking for help." : tab === "appearance" ? "Appearance is saved automatically." : tab === "transfer" ? "Review compatibility before importing." : "Each section has its own Save control."}</span><button type="button" onClick={onClose}>Done</button></> : <><span>Keys are stored in the app's local configuration.</span><button type="button" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button></>}</footer>
-      </div>
     </div>
   </section>;
 }

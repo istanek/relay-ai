@@ -753,7 +753,11 @@ GPU exhaustion or an architecture mismatch from a generic failure label.
 
 Useful isolated scripts include `ui-local-models-page.mjs` (every Local models
 view, light/dark at 1440 and 1024 wide, the running card in each server state,
-focus rings and focus after view switches, 720×520 and 380 wide), `ui-model-images.mjs`, `ui-run-activity.mjs`,
+focus rings and focus after view switches, 720×520 and 380 wide), `ui-settings-footer.mjs`
+(every Settings section at 1024×600, 1280×680 and 1440×900 in light and dark, plus
+1024×800, 800×600 and 720×520: the footer stays in view and takes the click, the
+section list scrolls inside the card; `SPARK_SETTINGS_BASELINE` pointing at an
+earlier build's `geometry.json` also checks that nothing else moved), `ui-model-images.mjs`, `ui-run-activity.mjs`,
 `ui-local-launcher.mjs`, `ui-http-perimeter.mjs` and `ui-packaged.mjs`. Read their
 inputs before running. Live model/mail scripts are opt-in and require configured
 services; do not copy private credentials or proof data into test fixtures.
