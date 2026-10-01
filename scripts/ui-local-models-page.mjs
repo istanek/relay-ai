@@ -491,7 +491,11 @@ try {
   assert.doesNotMatch(await summaryLine.innerText(), /model maximum|memory fits/);
   assert.equal(await card.getByText(/^Memory ≈/).count(), 0);
   assert.deepEqual(await windowSelect.locator("option").allTextContents(), ["Agent setting (32k)", "32k", "64k", "128k", "256k", "512k", "1M"]);
-  await card.getByText("Changing it adds the Local · llama.cpp connection, which the first Load adds anyway.", { exact: true }).waitFor();
+  const creatingNote = card.getByText("Changing it adds the Local · llama.cpp connection, which the first Load adds anyway.", { exact: true });
+  await creatingNote.waitFor();
+  // The note is read with the window control while it applies.
+  const creatingId = await creatingNote.getAttribute("id");
+  assert.ok(creatingId, "the note has an id"); assert.equal(await windowSelect.getAttribute("aria-describedby"), creatingId);
   await capture("idle-light-1440.png");
   // A save that never answers gives up after 15 s: it says so, the window shows what is saved, and the next change saves.
   let release; holdWindow = new Promise(resolve => { release = resolve; });
@@ -507,8 +511,9 @@ try {
   await windowSelect.selectOption("65536");
   await card.getByText("Saved · used the next time a model loads", { exact: true }).waitFor();
   assert.equal(await card.getByText(/Changing it adds the Local · llama\.cpp connection/).count(), 0, "the first save added the connection");
+  assert.equal(await windowSelect.getAttribute("aria-describedby"), null, "no note to read once the connection exists");
   await windowSelect.selectOption("32768"); await summaryLine.filter({ hasText: /^The next Load starts with 32,768 tokens/ }).waitFor();
-  console.log("Idle: the next Load's window without the last model's facts, the connection note, a save that never answers gives up after 15 s passed.");
+  console.log("Idle: the next Load's window without the last model's facts, the connection note in the control's description, a save that never answers gives up after 15 s passed.");
 
   // Loading another model before its server starts: the facts still describe the previous one, and the card leaves them out.
   Object.assign(server, runningServer, { running: false, model: null, loading: models[1].name });
@@ -545,9 +550,16 @@ try {
     assert.equal(await control.isDisabled(), true); assert.equal(await control.getAttribute("aria-describedby"), reasonId);
   }
   await capture("blocked-light-1440.png");
+  // Without the connection as well, the window control is described by the reason and then the note, both shown.
+  connectionExists = false;
+  await settings.getByRole("button", { name: "Connections", exact: true }).click(); await settings.getByRole("button", { name: "Local models", exact: true }).click();
+  await creatingNote.waitFor(); await reason.waitFor();
+  assert.equal(await windowSelect.getAttribute("aria-describedby"), `${await reason.getAttribute("id")} ${await creatingNote.getAttribute("id")}`);
+  assert.equal(await card.getByRole("button", { name: "Reload", exact: true }).getAttribute("aria-describedby"), await reason.getAttribute("id"));
+  connectionExists = true;
   chatRunning = false;
   assert.deepEqual(errors, []);
-  console.log("Blocked: one reason for Reload, Stop and the window, referenced by each passed.");
+  console.log("Blocked: one reason for Reload, Stop and the window, referenced by each, and by the window with the connection note passed.");
   console.log(`PASS: Local models views, Installed card in every state and rows, Get models with review and outcomes, Advanced, sticky and short/narrow layouts, keyboard and screen-reader access; ${captures} app-only captures in tests/.tmp/ui-local-models-page. No real model, runtime, download or inference.`);
 } catch (error) { console.error(log.slice(-2000)); if (page) { await capture("failure.png").catch(() => {}); console.error((await page.locator("body").innerText()).slice(-4000)); } throw error; }
 finally { if (app) await app.close(); if (serverProcess && serverProcess.exitCode === null) { const exited = once(serverProcess, "exit"); serverProcess.kill(); await exited; } await provider.close(); temp.cleanup(); }

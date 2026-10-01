@@ -68,7 +68,7 @@ export default function ServerContextWindow({ value, agent, facts, idle = false,
 }) {
   const [pending, setPending] = useState<number | null | undefined>(undefined);
   const [error, setError] = useState(""), [saved, setSaved] = useState(false), [open, setOpen] = useState(false);
-  const latest = useRef(0), callback = useRef(onSaved), failed = useRef(onFailed), mounted = useRef(true), tableId = useId();
+  const latest = useRef(0), callback = useRef(onSaved), failed = useRef(onFailed), mounted = useRef(true), tableId = useId(), noteId = useId();
   useEffect(() => { callback.current = onSaved; failed.current = onFailed; }, [onSaved, onFailed]);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const shown = pending === undefined ? value : pending;
@@ -99,7 +99,10 @@ export default function ServerContextWindow({ value, agent, facts, idle = false,
     if (memoryFit !== null && starts > memoryFit) notes.push("may not fit in memory");
     return [contextLabel(tokensValue), ...notes].join(" · ");
   };
-  const select = <select aria-label="Server context window" value={shown ?? ""} disabled={Boolean(disabledReason)} title={disabledReason || undefined} aria-describedby={describedBy}
+  // While it shows, the note that a change adds the connection is read with the control, after any blocking reason.
+  const creating = creates && pending === undefined && !saved;
+  const select = <select aria-label="Server context window" value={shown ?? ""} disabled={Boolean(disabledReason)} title={disabledReason || undefined}
+    aria-describedby={[describedBy, creating && noteId].filter(Boolean).join(" ") || undefined}
     aria-busy={pending !== undefined} onChange={event => change(event.target.value ? Number(event.target.value) : null)}>
     <option value="">{agent ? `Agent setting (${contextLabel(agent)})` : "Use Agent setting"}</option>
     {shown && !presets.includes(shown) && <option value={shown}>{contextLabel(shown)} (saved)</option>}
@@ -107,7 +110,7 @@ export default function ServerContextWindow({ value, agent, facts, idle = false,
   </select>;
   const state = pending !== undefined ? <span className="sp-lm-window-state" role="status">Saving…</span>
     : saved ? <span className="sp-lm-window-state" role="status">Saved · used the next time a model loads</span>
-    : creates ? <span className="sp-lm-window-state">Changing it adds the Local · llama.cpp connection, which the first Load adds anyway.</span> : null;
+    : creating ? <span className="sp-lm-window-state" id={noteId}>Changing it adds the Local · llama.cpp connection, which the first Load adds anyway.</span> : null;
   if (layout === "field") return <div className="sp-lm-window-field">
     <label className="sp-agent-field"><span>Server context window</span>{select}</label>
     <small>{state ?? (disabledReason || "Saves as soon as you change it.")}</small>
