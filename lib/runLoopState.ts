@@ -9,7 +9,7 @@ import { speedStats, type SpeedLedger } from "./runTelemetry";
  * The state of one agent run, split into small records that the loop in
  * lib/llm.ts and the modules it delegates to share by reference. Each record
  * has one owner: nothing here is copied, and a handoff or a recovery mutates
- * the same object every closure reads. Types only, plus two pure helpers.
+ * the same object every closure reads. Types only, plus small helpers.
  */
 
 /** Immutable per-run values, built once in runChatWithAccounts. modelReasoning: the model menu's per-model Reasoning
@@ -48,3 +48,7 @@ export function runStats(ledger: RunLedger, started: number, endpointLabel: stri
 
 /** Repeated inspections need measured ranges/content rather than exact argument equality; only repeated actions trip the identical-call guard. */
 export const INSPECTION_TOOLS: ReadonlySet<string> = new Set(["read_file", "search_files", "list_files", "view_image", "obs_recall", "history_recall", "session_search", "web_search", "fetch_page", "gmail_search", "gmail_read_thread", "gmail_read_messages", "drive_search", "drive_read_document", "calendar_list_calendars", "calendar_list_events"]);
+
+/** When a tool's wait for another chat's workspace gives up (lib/toolOperations.ts): the run keeps its closing reserve. */
+export const waitDeadline = (ctx: Pick<RunContext, "remainingMs" | "summaryReserveMs">): number | undefined =>
+  ctx.remainingMs ? Date.now() + Math.max(0, ctx.remainingMs() - ctx.summaryReserveMs) : undefined;

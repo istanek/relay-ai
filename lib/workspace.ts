@@ -176,16 +176,27 @@ export type CommandResult = {
 
 /** Commands are autonomous, bounded and cancellable, but NOT an OS sandbox. */
 export function runWorkspaceCommand(command: string, timeoutMs = commandTimeoutMs(), root = workspaceRoot(), signal?: AbortSignal): Promise<CommandResult> {
+  return startWorkspaceCommand(command, boundedNumber(timeoutMs, 120000, 100, 600000), root, signal);
+}
+
+/** What a caller watching a running command (lib/backgroundCommands.ts) gets besides the final result: the
+ * command's pid, its output as it arrives, a synchronous kill for process exit, and extra environment. */
+export type CommandWatch = {
+  env?: Record<string, string>; onStart?: (pid: number) => void; onOutput?: (stream: "stdout" | "stderr", text: string) => void; onSpawn?: (killNow: () => void) => void;
+};
+
+/** The same containment and && rewrite as runWorkspaceCommand, with the caller's own time bound. */
+export function startWorkspaceCommand(command: string, timeoutMs: number, root: string, signal?: AbortSignal, watch: CommandWatch = {}): Promise<CommandResult> {
   signal?.throwIfAborted();
   ensureWorkspace(root);
-  const started = Date.now();
+  const started = Date.now(), env = { ...developmentEnvironment(root), ...watch.env };
   if (process.platform === "win32") {
     // Windows PowerShell 5.1 has no && or ||; the result still reports the command as the model wrote it.
-    return runWindowsCommand(rewriteChains(command), boundedNumber(timeoutMs, 120000, 100, 600000), root, developmentEnvironment(root), signal)
+    return runWindowsCommand(rewriteChains(command), timeoutMs, root, env, signal, watch)
       .then(result => ({ command, ...result, ms: Date.now() - started }));
   }
   return new Promise((resolveResult) => {
-    const child = spawn("/bin/sh", ["-c", command], { cwd: root, env: developmentEnvironment(root), detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("/bin/sh", ["-c", command], { cwd: root, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     const limit = 2 * 1024 * 1024;
     const outputs = { stdout: "", stderr: "" };
     const decoders = { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8") };
@@ -195,12 +206,19 @@ export function runWorkspaceCommand(command: string, timeoutMs = commandTimeoutM
     let terminationError = "";
     let killing: Promise<void> | undefined;
     const append = (key: "stdout" | "stderr", text: string) => {
+      if (text) watch.onOutput?.(key, text);
       outputs[key] += text;
       if (outputs[key].length > limit) {
         outputs[key] = outputs[key].slice(0, limit / 2) + outputs[key].slice(-limit / 2);
         outputTruncated = true;
       }
     };
+    // Its own process group (detached), so one signal ends the command and everything it started.
+    if (child.pid) {
+      const pid = child.pid;
+      watch.onSpawn?.(() => { try { process.kill(-pid, "SIGKILL"); } catch { /* Already gone. */ } });
+      watch.onStart?.(pid);
+    }
     child.stdout.on("data", (chunk: Buffer) => append("stdout", decoders.stdout.write(chunk)));
     child.stderr.on("data", (chunk: Buffer) => append("stderr", decoders.stderr.write(chunk)));
     const kill = () => {
@@ -212,7 +230,7 @@ export function runWorkspaceCommand(command: string, timeoutMs = commandTimeoutM
       });
     };
     const abort = () => { cancelled = true; kill(); };
-    const timer = setTimeout(() => { timedOut = true; kill(); }, boundedNumber(timeoutMs, 120000, 100, 600000));
+    const timer = setTimeout(() => { timedOut = true; kill(); }, timeoutMs);
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) abort();
     child.on("error", error => append("stderr", `\n${error.message}`));

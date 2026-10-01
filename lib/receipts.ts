@@ -20,7 +20,8 @@ export function buildReceipt(runId: string): RunReceipt {
     try { result = JSON.parse(splitHandle(message.content).content); } catch { continue; }
     if (message.state === "error" || message.state === "stopped") receipt.failures.push({ tool: message.name, class: classifyFailure(message.detail).class, detail: message.detail });
     if (["write_file", "edit_file", "generate_image"].includes(message.name) && result.verified) receipt.changes.push({ path: result.path, sha256: result.sha256, operation: message.name });
-    if (message.name === "run_command") receipt.commands.push({ command: result.command, exitCode: result.exitCode, timedOut: result.timedOut, cancelled: result.cancelled });
+    // A repeated background call only reported the copy already listed.
+    if (message.name === "run_command" && !result.alreadyRunning) receipt.commands.push({ command: result.command, exitCode: result.exitCode, timedOut: result.timedOut, cancelled: result.cancelled, ...(result.running ? { background: true } : {}) });
     if (["write_file", "edit_file"].includes(message.name) && result.verification) receipt.commands.push({ command: result.verification.command, exitCode: result.verification.exitCode, timedOut: Boolean(result.verification.timedOut), cancelled: Boolean(result.verification.cancelled) });
     if (message.name === "fetch_page" && result.url && result.text) receipt.sources.push({ url: result.url, title: result.title });
     if (message.name === "x_search" && Array.isArray(result.sources)) receipt.sources.push(...result.sources);

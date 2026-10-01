@@ -203,7 +203,8 @@ export type RunReceipt = {
   status: RunStatus; objective: string; userRequest: string; workspace: string;
   error?: string;
   changes: { path: string; sha256: string; operation: string }[];
-  commands: { command: string; exitCode: number | null; timedOut: boolean; cancelled: boolean }[];
+  /** background: left running by run_command (its run stops it), so the tool result has no exit code. */
+  commands: { command: string; exitCode: number | null; timedOut: boolean; cancelled: boolean; background?: boolean }[];
   sources: { url: string; title: string }[];
   failures: { tool: string; class: string; detail: string }[];
   contract: TaskContract | null; verification: Verification | null; semanticReview: SemanticReview | null; stats: RunStats | null;

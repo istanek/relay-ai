@@ -51,7 +51,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
       {!!receipt.contract.risks.length && <p>Open risks: {receipt.contract.risks.join("; ")}</p>}
     </div>}
     {receipt.changes.length > 0 && <ul>{receipt.changes.map((change, index) => <li key={index}><code>{change.path}</code> · SHA-256 {change.sha256.slice(0, 12)}</li>)}</ul>}
-    {receipt.commands.length > 0 && <ul>{receipt.commands.map((command, index) => <li key={index}><code>{command.command.slice(0, 300)}</code> · exit {command.exitCode ?? "unknown"}{command.timedOut ? " · timed out" : ""}{command.cancelled ? " · cancelled" : ""}</li>)}</ul>}
+    {receipt.commands.length > 0 && <ul>{receipt.commands.map((command, index) => <li key={index}><code>{command.command.slice(0, 300)}</code> · {command.background ? "ran in the background" : `exit ${command.exitCode ?? "unknown"}`}{command.timedOut ? " · timed out" : ""}{command.cancelled ? " · cancelled" : ""}</li>)}</ul>}
     {verification && <ul>{verification.results.map((result, index) => <li key={index}>{result.passed ? "✓" : "✗"} {result.check.description}: {result.detail}</li>)}</ul>}
     {receipt.semanticReview && <div className="sp-jev-review">
       <strong>{review?.label}</strong><p>{review?.detail}</p>

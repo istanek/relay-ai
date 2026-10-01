@@ -4,8 +4,10 @@
 `lib/windowsJob.ts`. A command has a bounded lifetime: ordinary descendants are
 terminated when the primary shell finishes, is cancelled, or reaches its timeout.
 Starting a background server from a command does not keep that server alive after
-the command returns. Unix retains its existing process-group cancellation path;
-the Windows evidence below does not establish Unix descendant containment.
+the command returns; only `run_command` with `background` does, until its run
+ends (see "Background commands" below). Unix retains its existing process-group
+cancellation path; the Windows evidence below does not establish Unix descendant
+containment.
 
 The Windows launcher creates an unnamed Job Object with
 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. It creates PowerShell suspended, assigns it
@@ -54,3 +56,33 @@ check passed. The first compile plus command took about 0.72 seconds; subsequent
 short command launches took about 0.5 seconds. Machine load affects these timings.
 The latest actual result is retained under
 `tests/.tmp/windows-job-proof/proof.json` (ignored test output).
+
+## Background commands
+
+`run_command` with `background: true` (`lib/backgroundCommands.ts`) is for a dev
+server or a watcher the agent tests against. It takes the same path as a
+foreground command: Ask and Auto approvals with `lib/commandSafety.ts` first,
+the `&&`/`||` rewrite, the same job (or Unix process group) and the workspace
+writer. The call returns with the command's pid (the launcher reports it on its
+stderr channel right after resuming the process) and its first output: at once
+when the process exits, half a second after a line that looks like readiness
+(`listening`, `ready`, a localhost URL, `port 4321`), two seconds after output
+stops, and after ten seconds at the latest. The process then belongs to its run:
+`lib/execution.ts` stops it when the run's loop ends, before the receipt is
+written and the writer is released; the run waits at most 20 s for that, and a
+process whose end is not confirmed by then keeps the workspace reserved. Asking again for the same command in the
+same run reports the running copy and its latest output instead of starting a
+second one. At most four run at once per run; `timeout_seconds` does not apply.
+
+Its tool operation stays `executing` while it runs, so the run keeps the writer
+and an identical action is not replayed. Stopping it with an empty-job proof
+settles the operation as completed; without proof it becomes `outcome_unknown`
+and the writer is retained, as for a foreground command. It does not outlive the
+app: the app's shutdown stops it, an exit hook kills the launcher (Windows) or
+the process group (Unix), and on Windows a killed app closes the launcher's
+stdin pipe, which ends the job. On Unix a hard-killed app leaves the process
+group running, as it would a foreground command. A crash still leaves the operation `executing`
+in the database, so that workspace stays reserved until the operation is
+reviewed, exactly like a crash during a foreground command.
+`tests/tool-robustness.test.mjs` covers the run end, a hard-killed owner
+process, approvals and the rewrite with real processes.

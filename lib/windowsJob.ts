@@ -59,7 +59,7 @@ public static class SparkCommandJob {
     } while(timer.ElapsedMilliseconds<5000);
     return false;
   }
-  public static Result Run(string executable,string arguments,string cwd,int timeoutMs) {
+  public static Result Run(string executable,string arguments,string cwd,int timeoutMs,string startedMarker) {
     Result result=new Result(); IntPtr job=IntPtr.Zero,input=IntPtr.Zero,output=IntPtr.Zero,error=IntPtr.Zero,attributes=IntPtr.Zero,handles=IntPtr.Zero;
     PROCESS_INFO process=new PROCESS_INFO(); bool attributesReady=false;
     int cancelled=0;
@@ -88,6 +88,8 @@ public static class SparkCommandJob {
       result.Pid=process.pid;
       if(!AssignProcessToJobObject(job,process.process)) throw Failure("Assign suspended command to job"); result.Assigned=true;
       if(ResumeThread(process.thread)==0xffffffff) throw Failure("Resume contained command"); result.Started=true;
+      // The pid, while the command runs: a background command reports it before it ends.
+      Console.Error.WriteLine(startedMarker+process.pid); Console.Error.Flush();
       Stopwatch timer=Stopwatch.StartNew();
       while(true) {
         uint wait=WaitForSingleObject(process.process,25);
@@ -151,8 +153,14 @@ export type WindowsCommandResult = {
   terminationProof?: { kind: "windows-job"; empty: true; primaryPid: number; started: boolean };
 };
 
-/** Lifetime containment, not a security sandbox: brokered/system-service work is outside this job. */
-export async function runWindowsCommand(command: string, timeoutMs: number, root: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<WindowsCommandResult> {
+type CommandWatch = { onStart?: (pid: number) => void; onOutput?: (stream: "stdout" | "stderr", text: string) => void; onSpawn?: (killNow: () => void) => void };
+
+/**
+ * Lifetime containment, not a security sandbox: brokered/system-service work is outside this job.
+ * The command never outlives this process: the launcher ends the job when its stdin closes, and the job is
+ * killed with the launcher's last handle (kill-on-close), so even a killed app leaves nothing running.
+ */
+export async function runWindowsCommand(command: string, timeoutMs: number, root: string, env: NodeJS.ProcessEnv, signal?: AbortSignal, watch: CommandWatch = {}): Promise<WindowsCommandResult> {
   const empty: WindowsCommandResult = { exitCode: null, timedOut: false, cancelled: false, stdout: "", stderr: "", outputTruncated: false, terminationError: "" };
   let assembly: string;
   try { assembly = await commandHost(); }
@@ -164,7 +172,7 @@ $ErrorActionPreference='Stop'
 $assembly=$env:SPARK_JOB_ASSEMBLY; $nonce=$env:SPARK_JOB_NONCE; $arguments=$env:SPARK_JOB_ARGUMENTS; $deadline=[int]$env:SPARK_JOB_TIMEOUT
 Get-ChildItem Env:SPARK_JOB_* | Remove-Item
 Add-Type -Path $assembly
-$result=[SparkCommandJob]::Run((Join-Path $PSHOME 'powershell.exe'),$arguments,(Get-Location).Path,$deadline)
+$result=[SparkCommandJob]::Run((Join-Path $PSHOME 'powershell.exe'),$arguments,(Get-Location).Path,$deadline,('__SPARK_JOB_'+$nonce+':pid:'))
 $json=ConvertTo-Json -InputObject $result -Compress
 [Console]::Error.WriteLine('__SPARK_JOB_'+$nonce+':'+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json)))
 `;
@@ -178,6 +186,7 @@ $json=ConvertTo-Json -InputObject $result -Compress
     const result = { ...empty }, decoders = { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8") };
     let stderrTail = "", proof: JobProof | undefined, abortTimer: ReturnType<typeof setTimeout> | undefined;
     const append = (kind: "stdout" | "stderr", text: string) => {
+      if (text) watch.onOutput?.(kind, text);
       result[kind] += text;
       if (result[kind].length > 2 * 1024 * 1024) { result[kind] = result[kind].slice(0, 1024 * 1024) + result[kind].slice(-1024 * 1024); result.outputTruncated = true; }
     };
@@ -190,7 +199,9 @@ $json=ConvertTo-Json -InputObject $result -Compress
         const marker = line.indexOf(prefix);
         if (marker >= 0) {
           append("stderr", line.slice(0, marker));
-          try { proof = JSON.parse(Buffer.from(line.slice(marker + prefix.length).trim(), "base64").toString("utf8")); } catch { append("stderr", "Invalid Windows job completion proof.\n"); }
+          const rest = line.slice(marker + prefix.length), started = /^pid:(\d+)\r?\n?/.exec(rest);
+          if (started) { watch.onStart?.(Number(started[1])); append("stderr", rest.slice(started[0].length)); }
+          else try { proof = JSON.parse(Buffer.from(rest.trim(), "base64").toString("utf8")); } catch { append("stderr", "Invalid Windows job completion proof.\n"); }
         } else append("stderr", line);
       }
       if (stderrTail.length > 65536) { append("stderr", stderrTail.slice(0, -4096)); stderrTail = stderrTail.slice(-4096); }
@@ -198,6 +209,8 @@ $json=ConvertTo-Json -InputObject $result -Compress
     child.stdout.on("data", (chunk: Buffer) => append("stdout", decoders.stdout.write(chunk)));
     child.stderr.on("data", (chunk: Buffer) => stderr(decoders.stderr.write(chunk)));
     child.stdin.on("error", () => { /* Process may have exited during cancellation. */ });
+    // Ending the launcher closes the job's only handle; kill-on-close then ends every process in it.
+    watch.onSpawn?.(() => { try { child.kill(); } catch { /* Already gone. */ } });
     const forceClose = () => { child.kill(); child.stdout.destroy(); child.stderr.destroy(); child.stdin.destroy(); };
     const cancel = () => {
       result.cancelled = true;

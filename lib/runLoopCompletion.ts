@@ -11,7 +11,7 @@ import { classifyFailure } from "./failures";
 import { observeProgress } from "./runLoopDispatch";
 import { log } from "./log";
 import { addTime } from "./runTelemetry";
-import type { HandoffGuard, LoopVerdict, RecoveryCounters, RunContext, RunLedger, Speaker } from "./runLoopState";
+import { waitDeadline, type HandoffGuard, type LoopVerdict, type RecoveryCounters, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
 
 /**
  * What happens when the model answers without tool calls, and the Continue-time
@@ -58,7 +58,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
     try {
       ledger.toolCount += 1;
       const verifyStarted = performance.now();
-      const check = await executeTool("verify_task", {}, { conversationId: ctx.conversationId, workspace: ctx.root, signal: ctx.signal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model });
+      const check = await executeTool("verify_task", {}, { conversationId: ctx.conversationId, workspace: ctx.root, signal: ctx.signal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model, waitUntil: waitDeadline(ctx) });
       addTime(ledger.speed, "toolsMs", verifyStarted);
       passed = Boolean((check.result as { passed: boolean }).passed) && verificationIsCurrent(ctx.conversationId, ctx.root);
       addMessage(ctx.conversationId, "tool", JSON.stringify(check.result), { toolCallId: id, name: "verify_task", detail: check.detail, runId: ctx.runId, state: passed ? "done" : "error" });
@@ -113,7 +113,7 @@ export async function runResumeVerification(deps: { ctx: RunContext; speaker: Sp
   try {
     ledger.toolCount++;
     const verifyStarted = performance.now();
-    const check = await executeTool("verify_task", {}, { conversationId: ctx.conversationId, workspace: ctx.root, signal: ctx.signal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model });
+    const check = await executeTool("verify_task", {}, { conversationId: ctx.conversationId, workspace: ctx.root, signal: ctx.signal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model, waitUntil: waitDeadline(ctx) });
     addTime(ledger.speed, "toolsMs", verifyStarted);
     result = check.result; detail = check.detail;
     state = verificationIsCurrent(ctx.conversationId, ctx.root) ? "done" : "error";

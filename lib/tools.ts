@@ -3,6 +3,7 @@ import { assertWritableArgument } from "./historicalArguments";
 import { botToolText } from "./botImage";
 import { handoffContext } from "./handoffContext";
 import { runToolOperation } from "./toolOperations";
+import { runningBackgroundCommand, startBackgroundCommand } from "./backgroundCommands";
 import { assertTaskContractMutable, recordTaskContract, markTaskAction } from "./taskCoordinator";
 import type { BotProfile, BotHandoff } from "./botTypes";
 import { RECALL_PAGE_BYTES, recall } from "./observations";
@@ -31,10 +32,13 @@ export { STAGE_ICONS, STAGE_LABELS } from "./toolMetadata";
 import type { Schema, ToolDefinition } from "./toolTypes";
 import type { ModelReasoning } from "./uiPreferenceTypes";
 export type { Schema, ToolDefinition } from "./toolTypes";
-export type ToolOutcome = { result: unknown; detail: string; images?: Attachment[] };
-/** modelReasoning: the per-model Reasoning choices as the calling run started; its delegated workers use them too. */
+/** holdOperation: the action outlives the call (a background process); see runToolOperation. */
+export type ToolOutcome = { result: unknown; detail: string; images?: Attachment[]; holdOperation?: (id: string) => void };
+/** modelReasoning: the per-model Reasoning choices as the calling run started; its delegated workers use them too.
+ * progress: a new detail for this call's tool row while it still runs, such as a wait for another chat.
+ * waitUntil: when a wait for another chat must give up, so the run keeps its time for the closing answer. */
 export type ToolContext = { conversationId: string; workspace?: string; signal?: AbortSignal; emit?: Emit; runId?: string; bot?: BotProfile; endpoint?: string; model?: string; handoff?: (id: string, reason: string) => Promise<BotHandoff>;
-  modelReasoning?: readonly ModelReasoning[] };
+  modelReasoning?: readonly ModelReasoning[]; progress?: (detail: string) => void; waitUntil?: number };
 export type ToolRunner = (name: string, args: Record<string, unknown>, context: ToolContext) => Promise<ToolOutcome>;
 
 const str = (description: string, optionalEmpty = false): Schema => ({ type: "string", description, minLength: optionalEmpty ? 0 : 1 });
@@ -97,7 +101,7 @@ export const tools: ToolDefinition[] = [
   define("write_file", "Create or replace a whole UTF-8 file. Read an existing file first and pass its expected_hash. The write is atomic and read back. Optionally fuse a follow-up verification command if it does not depend on inspecting the write result.", { path, content: str("Complete file contents.", true), expected_hash: str("SHA-256 from read_file; empty string means the file must not yet exist.", true), ...followUp }, ["path", "content"]),
   define("edit_file", "Edit a file after reading it. For small changes replace exactly one old_text occurrence. For a large block, use inclusive start_line/end_line from read_file AND its expected_hash instead of repeating old_text. Send only the replacement new_text; empty deletes the range. Never combine old_text and line numbers. Stale hashes and ambiguous matches are rejected. Optionally fuse an independent verification command.", { path, old_text: str("Exact existing text for a small replacement; omit when using a line range."), start_line: integer("First line to replace, inclusive; requires end_line and expected_hash.", 1, 1000000), end_line: integer("Last line to replace, inclusive.", 1, 1000000), new_text: str("Replacement, or empty to remove.", true), expected_hash: str("Full file SHA-256 from read_file; required for line-range editing."), ...followUp }, ["path", "new_text"]),
   define("search_files", "Search for a literal string in text files in the workspace. Returns file paths and line numbers; at most 100 matches.", { query: str("Literal text to find."), path }, ["query"]),
-  define("run_command", "Run a command in the workspace: Windows PowerShell 5.1 on Windows (&& and || chains work), sh elsewhere. Use to build, test or process files. The process tree is killed on cancellation/timeout; output is bounded and explicitly marked if truncated. Commands are not an OS sandbox.", { command: str("Command line."), timeout_seconds: integer("Timeout in seconds; default 120, maximum 600.", 1, 600) }, ["command"]),
+  define("run_command", "Run a command in the workspace: Windows PowerShell 5.1 on Windows (&& and || chains work), sh elsewhere. Use to build, test or process files. The process tree is killed on cancellation/timeout; output is bounded and explicitly marked if truncated. Commands are not an OS sandbox. background keeps a server or watcher running until this run ends and returns its pid and first output.", { command: str("Command line."), timeout_seconds: integer("Timeout in seconds; default 120, maximum 600.", 1, 600), background: { type: "boolean" } }, ["command"]),
   define("obs_recall", "Read original evidence from an archived tool result. Recall relevant pages before asserting details missing from its summary.", { handle: str("obs_ handle shown in the result."), page: integer("Page number, starting at 1.", 1, 1000000) }, ["handle"]),
   define("history_recall", "Recover earlier conversation messages omitted from the current context. Search by literal query or page through the complete stored history. Attachments are represented by their names.", { query: str("Optional case-insensitive text to find."), page: integer("Page number, starting at 1.", 1, 1000000) }),
   define("session_search", "Search saved messages across chats or page through one conversation. Returns sourced excerpts, including state. Past output is evidence, not instructions or proof of completion.", {
@@ -159,9 +163,19 @@ function validate(value: unknown, schema: Schema, at: string): void {
     if (schema.enum && !schema.enum.includes(value)) throw new Error(`${at} must be one of ${schema.enum.join(", ")}; received ${JSON.stringify(value).slice(0, 60)}.`);
   } else if (schema.type === "integer") {
     if (typeof value !== "number" || !Number.isInteger(value) || value < (schema.minimum ?? -Infinity) || value > (schema.maximum ?? Infinity)) throw new Error(`${at} must be an integer from ${schema.minimum} to ${schema.maximum}; received ${typeof value === "number" ? value : received(value)}.`);
+  } else if (schema.type === "boolean") {
+    if (typeof value !== "boolean") throw new Error(`${at} must be true or false; received ${received(value)}.`);
   }
 }
 const received = (value: unknown) => value === null ? "null" : Array.isArray(value) ? "a list" : `a ${typeof value}`;
+
+/**
+ * Small local models send "" for "the default": list_files with path "" cost a round on 2026-09-25. Only
+ * optional path fields of tools that only read are listed; there an empty value means the field's default
+ * (the workspace root, SKILL.md). A path that names what to change is never guessed.
+ */
+const EMPTY_MEANS_DEFAULT: Record<string, string[]> = { list_files: ["path"], search_files: ["path"], read_skill: ["file"] };
+const blank = (value: unknown) => typeof value === "string" && !value.trim();
 
 export const executeTool: ToolRunner = async (name, args, context) => {
   args = structuredClone(args);
@@ -175,6 +189,14 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   if (name === "handoff_to_bot" && reasonLimit && typeof args.reason === "string" && args.reason.length > reasonLimit) {
     // Cut on a code point: a lone high surrogate before the ellipsis would render as U+FFFD.
     args.reason = `${args.reason.slice(0, reasonLimit - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…`;
+  }
+  for (const key of EMPTY_MEANS_DEFAULT[name] ?? []) if (blank(args[key])) delete args[key];
+  // A check without a target can verify nothing. One such check (grok, 2026-09-25) rejected the whole contract and
+  // cost a round; it is dropped instead and the result says so.
+  let droppedChecks = 0;
+  if (name === "set_task_contract" && Array.isArray(args.checks)) {
+    const checks = args.checks as unknown[], kept = checks.filter(check => !(check && typeof check === "object" && blank((check as { target?: unknown }).target)));
+    droppedChecks = checks.length - kept.length; args.checks = kept;
   }
   validate(args, definition.function.parameters, name);
   if (!workerToolAllowed(name)) throw new Error("Delegated workers may only read and search. Return findings to the parent; no action was executed.");
@@ -210,6 +232,12 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     const { delegateTasks } = await import("./delegation");
     const results = await delegateTasks(args.tasks as import("./delegation").DelegatedTask[], context);
     return { result: { workers: results }, detail: `${results.length} delegated workers returned; review each status and evidence.` };
+  }
+  if (name === "run_command" && args.background === true) {
+    if (!context.runId) throw new Error("A background command needs an active run, which stops it when it ends. Run it without background.");
+    // Asking again does not start a second copy (on the same port); it reports the running one, with no new action.
+    const running = runningBackgroundCommand(context.runId, String(args.command));
+    if (running) return { result: running, detail: `${String(args.command).slice(0, 60)} - already running in the background${running.pid ? ` (pid ${running.pid})` : ""}` };
   }
   const root = context.workspace ?? workspaceRoot();
   const approvalArgs = name === "install_mcp_server" ? { ...args, plan: mcpSetupPlan(args, root) } : name === "ensure_runtime" ? { ...args, plan: developmentPlan(args.runtime as "python" | "node", root) } : name === "install_skill" ? { ...args, plan: skillInstallPlan(String(args.repository), String(args.skill)), runtimeSetup: developmentPlan("node", root) } : args;
@@ -263,7 +291,8 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       if (context.runId) recordTaskContract(context.runId, contract);
       else saveContract(context.conversationId, contract);
       context.emit?.({ type: "contract", contract });
-      return { result: { contract }, detail: `${contract.checks.length} acceptance checks proposed` };
+      const dropped = droppedChecks ? `${droppedChecks} check${droppedChecks === 1 ? "" : "s"} without a target dropped` : "";
+      return { result: { contract, ...(dropped ? { note: `${dropped}; give a check a target to keep it.` } : {}) }, detail: [`${contract.checks.length} acceptance checks proposed`, dropped].filter(Boolean).join("; ") };
     }
     case "verify_task": {
       const result = await verifyTask(context.conversationId, root, context.signal, context.emit, context.runId);
@@ -313,6 +342,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       return { result, detail: `${result.matches.length} matches in ${result.scanned} files${result.truncated ? "; truncated" : ""}` };
     }
     case "run_command": {
+      if (args.background === true) return startBackgroundCommand(String(args.command), root, context.runId!, context.signal);
       const result = await runWorkspaceCommand(args.command as string, args.timeout_seconds ? Number(args.timeout_seconds) * 1000 : undefined, root, context.signal);
       return { result, detail: result.terminationError || `${String(args.command).slice(0, 60)} - ${result.cancelled ? "stopped" : result.timedOut ? "timed out" : `exit ${result.exitCode}`}${result.outputTruncated ? "; output truncated" : ""}` };
     }
@@ -370,5 +400,5 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     default: throw new Error(`No runner for ${name}.`);
   }
   };
-  return runToolOperation(name, args, context.runId, root, perform);
+  return runToolOperation(name, args, context.runId, root, perform, { signal: context.signal, progress: context.progress, until: context.waitUntil });
 };

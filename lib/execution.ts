@@ -14,6 +14,7 @@ import { bindRunToTask, isTaskBudgetError } from "./taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
 import { describeError, log } from "./log";
 import { runFinishedFields } from "./runTelemetry";
+import { stopBackgroundCommands } from "./backgroundCommands";
 
 /** Shared lifecycle for interactive chats, scheduled tasks and delegated work. */
 export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit = () => {}, options: {
@@ -26,12 +27,14 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
   log("info", "run.started", { runId: run.id, conversationId: run.conversation_id, endpoint: run.endpoint, model: run.model, resume: Boolean(options.resume), worker: isWorker() });
   try {
     bindRunToTask(run.id, { resume: options.resume });
+    // The agent can no longer use a background process once its loop has ended, whichever way: it is stopped
+    // here, before the title, lessons and receipt, and before the run releases its workspace writer.
     const outcome = await runChat(run.conversation_id, event => {
       if (event.type === "stats") stats = event.stats;
       emit(event);
     }, { endpoint: run.endpoint, model: run.model, workspace: run.workspace, runId: run.id,
       signal: controller.signal, remainingMs: entry.remainingMs, resume: options.resume, maxRounds: options.maxRounds, bot: run.bot_snapshot ? JSON.parse(run.bot_snapshot) : undefined, scheduled: options.scheduled,
-      modelReasoning: options.modelReasoning });
+      modelReasoning: options.modelReasoning }).finally(() => stopBackgroundCommands(run.id));
     controller.signal.throwIfAborted();
     if (["completed", "needs_review"].includes(outcome.status)) await options.beforeFinish?.();
     controller.signal.throwIfAborted();

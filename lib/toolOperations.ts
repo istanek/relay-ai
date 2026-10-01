@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { sep } from "node:path";
-import { db, getRun } from "./db";
+import { db, getConversation, getRun } from "./db";
+import { boundedNumber } from "./limits";
+import { log } from "./log";
 import { ensureWorkspace } from "./workspace";
 
 /** Durable exclusion is deliberately conservative after an uncertain side effect.
@@ -33,6 +35,20 @@ function canonical(root: string) {
 }
 const overlaps = (a: string, b: string) => a === b || a.startsWith(b.endsWith(sep) ? b : b + sep) || b.startsWith(a.endsWith(sep) ? a : a + sep);
 
+/**
+ * Another run holds an overlapping workspace. `waitable` while that run is still working; a finished run keeps
+ * the reservation only for an action with an unknown outcome, which waiting does not resolve. The message reaches
+ * the model, so it says who only as "another chat" (`who`): a title can carry another bot's or a Google-derived
+ * chat's content. `title` names the chat for the user, in the waiting line of the tool row.
+ */
+export class WorkspaceBusyError extends Error {
+  ownerRunId: string; waitable: boolean; who: string; title: string;
+  constructor(message: string, owner: { runId: string; waitable: boolean; who: string; title: string }) {
+    super(message); this.name = "WorkspaceBusyError";
+    this.ownerRunId = owner.runId; this.waitable = owner.waitable; this.who = owner.who; this.title = owner.title;
+  }
+}
+
 export function acquireWorkspaceWriter(runId: string, root: string) {
   const store = schema(), scope = canonical(root);
   store.exec("SAVEPOINT workspace_writer");
@@ -42,12 +58,53 @@ export function acquireWorkspaceWriter(runId: string, root: string) {
     recoverWorkspaceWriters();
     const owners = store.prepare("SELECT scope,run_id FROM workspace_write_owners").all() as { scope: string; run_id: string }[];
     const conflict = owners.find(owner => owner.run_id !== runId && overlaps(owner.scope, scope));
-    if (conflict) throw new Error(`Workspace is reserved by run ${conflict.run_id}. Wait for it to finish. If its outcome is uncertain, review and resolve that operation before another writer starts.`);
+    if (conflict) throw busy(conflict.run_id, runId);
     if (getRun(runId)?.status !== "running") throw new Error("A workspace action requires an active run.");
     store.prepare("INSERT OR IGNORE INTO workspace_write_owners VALUES (?,?,?)").run(scope, runId, Date.now());
     store.exec("RELEASE workspace_writer");
     return scope;
   } catch (error) { store.exec("ROLLBACK TO workspace_writer; RELEASE workspace_writer"); throw error; }
+}
+
+function busy(ownerRunId: string, runId: string): WorkspaceBusyError {
+  const owner = getRun(ownerRunId), sameChat = Boolean(owner) && owner!.conversation_id === getRun(runId)?.conversation_id;
+  const who = sameChat ? "an earlier run in this chat" : "another chat";
+  const title = owner && !sameChat ? getConversation(owner.conversation_id)?.title ?? "" : "";
+  const details = { runId: ownerRunId, who, title: title.length > 60 ? `${title.slice(0, 59)}…` : title };
+  if (owner?.status === "running") return new WorkspaceBusyError(`Workspace busy: ${who} has reserved this workspace and is still changing files, so this action was not run. Do not repeat it right away.`, { ...details, waitable: true });
+  return new WorkspaceBusyError(`Workspace busy: ${who} reserved this workspace because one of its actions has an unknown outcome, so this action was not run. Do not repeat it; tell the user that action must be reviewed first.`, { ...details, waitable: false });
+}
+
+const pause = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
+  const stop = () => { clearTimeout(timer); reject(signal!.reason); };
+  const timer = setTimeout(() => { signal?.removeEventListener("abort", stop); resolve(); }, ms);
+  signal?.addEventListener("abort", stop, { once: true });
+});
+
+/**
+ * One writer per workspace, and a second chat waits for it: up to a minute, polled every second, and Stop or
+ * Send now end the wait (both abort the step's signal). Before this, the conflict failed at once and a model in
+ * another chat repeated the same write until the identical-calls guard ended its run (2026-09-25). `until`
+ * shortens the wait so the run keeps the time it needs for its closing answer.
+ */
+export async function waitForWorkspaceWriter(runId: string, root: string, signal?: AbortSignal, progress?: (detail: string) => void, until?: number): Promise<string> {
+  const started = Date.now();
+  const limit = Math.min(boundedNumber(process.env.AGENT_WRITER_WAIT_MS, 60_000, 0, 600_000), until === undefined ? Infinity : Math.max(0, until - started));
+  for (;;) {
+    signal?.throwIfAborted();
+    try { return acquireWorkspaceWriter(runId, root); }
+    catch (error) {
+      if (!(error instanceof WorkspaceBusyError) || !error.waitable) throw error;
+      const waited = Date.now() - started;
+      if (waited >= limit) {
+        log("warn", "workspace.busy", { runId, ownerRunId: error.ownerRunId, waitedMs: waited });
+        throw new WorkspaceBusyError(`Workspace busy: ${error.who} was still changing files in this workspace after a ${Math.round(waited / 1000)} s wait, so this action was not run. Do not repeat it right away: continue with work that changes no files, or tell the user it can continue once that chat has finished.`,
+          { runId: error.ownerRunId, waitable: false, who: error.who, title: error.title });
+      }
+      progress?.(`Waiting for ${error.title ? `“${error.title}”` : error.who} to finish changing files in this workspace · ${Math.round(waited / 1000)} s`);
+      await pause(Math.min(1000, limit - waited), signal);
+    }
+  }
 }
 
 export function releaseWorkspaceWriter(runId: string) {
@@ -62,11 +119,20 @@ export function operationsForRun(runId: string) {
   return schema().prepare("SELECT id,tool,state,started,ended,detail FROM tool_operations WHERE run_id=? ORDER BY started,id").all(runId) as { id: string; tool: string; state: string; started: number; ended: number | null; detail: string }[];
 }
 
+/** An action that outlived its tool call (a background process) settles its operation when it has ended. */
+export function settleOperation(id: string, unknown: boolean, detail: string) {
+  schema().prepare("UPDATE tool_operations SET state=?,ended=?,detail=? WHERE id=? AND state='executing'").run(unknown ? "outcome_unknown" : "completed", Date.now(), detail, id);
+}
+
 const actions = new Set(["write_file", "edit_file", "generate_image", "run_command", "mcp_call", "ensure_runtime", "install_skill", "install_mcp_server", "verify_task"]);
 
-export async function runToolOperation<T extends { result: unknown }>(name: string, args: Record<string, unknown>, runId: string | undefined, root: string, perform: () => Promise<T>): Promise<T> {
+/** `holdOperation`: the action keeps running after this call returns (a background process). Its operation stays
+ * executing, so the run keeps the writer and an identical action is not replayed, until settleOperation. */
+export async function runToolOperation<T extends { result: unknown; holdOperation?: (id: string) => void }>(name: string, args: Record<string, unknown>, runId: string | undefined, root: string, perform: () => Promise<T>,
+  wait: { signal?: AbortSignal; progress?: (detail: string) => void; until?: number } = {}): Promise<T> {
   if (!actions.has(name) || !runId) return perform();
-  const store = schema(), scope = acquireWorkspaceWriter(runId, root), id = randomUUID();
+  const scope = await waitForWorkspaceWriter(runId, root, wait.signal, wait.progress, wait.until);
+  const store = schema(), id = randomUUID();
   // Arguments can contain private data: persist a fingerprint, never a second raw copy.
   const inputHash = createHash("sha256").update(JSON.stringify({ name, args })).digest("hex");
   const uncertain = store.prepare("SELECT id FROM tool_operations WHERE scope=? AND tool=? AND input_hash=? AND state IN ('executing','outcome_unknown') LIMIT 1").get(scope, name, inputHash);
@@ -74,6 +140,11 @@ export async function runToolOperation<T extends { result: unknown }>(name: stri
   store.prepare("INSERT INTO tool_operations(id,run_id,scope,tool,input_hash,state,started) VALUES (?,?,?,?,?,'executing',?)").run(id, runId, scope, name, inputHash, Date.now());
   try {
     const outcome = await perform();
+    if (outcome.holdOperation) {
+      store.prepare("UPDATE tool_operations SET detail=? WHERE id=?").run("Background process running; it is stopped when its run ends.", id);
+      outcome.holdOperation(id);
+      return outcome;
+    }
     const value = outcome.result as { terminationError?: string; error?: string; verification?: { terminationError?: string }; results?: { evidence?: { terminationError?: string } }[] } | null;
     const unknown = Boolean(value?.terminationError || value?.verification?.terminationError || (name === "verify_task" && value?.results?.some(check => check.evidence?.terminationError)));
     store.prepare("UPDATE tool_operations SET state=?,ended=?,detail=? WHERE id=?").run(unknown ? "outcome_unknown" : "completed", Date.now(), unknown ? "Process termination was not confirmed; writer ownership retained." : "Action returned; consult its recorded result for success or failure.", id);
