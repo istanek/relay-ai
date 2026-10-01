@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { inside, hostKind, matchesBlockedOrigin, isExternalUrl, displayUrl, subresourceAllowed, browserRequestAllowed, urlScope, DOCUMENT_SANDBOX, withDocumentSandbox, externalEffect, requestVia, carriesSecret } from "../electron/browser-policy.js";
-import { parseKey, keyLabel, clipboardShortcut, keyEvents, canvasStats, browserUserAgent, fingerprint, idleClock, pageScript, NO_NATIVE_DIALOGS, actionRefusal, CLIPBOARD_REFUSAL } from "../electron/browser-page.js";
+import { inside, hostKind, matchesBlockedOrigin, isExternalUrl, displayUrl, subresourceAllowed, browserRequestAllowed, urlScope, DOCUMENT_SANDBOX, withDocumentSandbox, externalEffect, requestVia, carriesSecret, redirectRefusal, requestDigest } from "../electron/browser-policy.js";
+import { parseKey, keyLabel, clipboardShortcut, keyEvents, canvasStats, browserUserAgent, fingerprint, idleClock, pageScript, NO_NATIVE_DIALOGS, actionRefusal, CLIPBOARD_REFUSAL, DEEP_ACTIVE, ACTIVE_IN_ROOT, DESCRIBE_ELEMENT } from "../electron/browser-page.js";
 import { tempWorkspace } from "./helpers.mjs";
 
 const temp = tempWorkspace();
@@ -282,6 +282,13 @@ test("the agent browser looks like plain Chrome, fingerprints ignore position, a
   const code = pageScript("snapshot", { filter: "buy", next: 12 });
   assert.doesNotThrow(() => new Function(code)); assert.ok(code.endsWith('("snapshot", {"filter":"buy","next":12})'));
   assert.doesNotThrow(() => new Function(NO_NATIVE_DIALOGS));
+  // What main sends DevTools to follow the focus into closed shadow roots and frames: an expression and two functions.
+  assert.doesNotThrow(() => new Function(`return ${DEEP_ACTIVE}`));
+  for (const source of [ACTIVE_IN_ROOT, DESCRIBE_ELEMENT]) assert.equal(typeof new Function(`return (${source})`)(), "function");
+  // Where the focus went is part of the target: a field inside a closed root or a frame, or one main could not look into.
+  const hidden = { ref: "", tag: "input", role: "textbox", name: "Password", type: "password", editable: true, inside: "shadow" };
+  assert.notEqual(fingerprint(hidden), fingerprint({ ...hidden, inside: "frame" }));
+  assert.notEqual(fingerprint({ ref: "e3", tag: "iframe", role: "clickable", name: "" }), fingerprint({ ref: "e3", tag: "iframe", role: "clickable", name: "", opaque: "frame" }));
 });
 
 test("a session's idle close waits while the server holds it for the user's decision, and counts again from the answer", () => {
@@ -350,6 +357,17 @@ test("a request that can change something on an external site is any method but 
   for (const method of ["GET", "HEAD", "OPTIONS", "get", undefined]) assert.equal(externalEffect({ method, url: "https://shop.example.com/order" }), false, String(method));
   // How main names what sent it (measured in Electron 44: fetch, XHR and fetch with keepalive are xhr; sendBeacon is ping).
   assert.deepEqual(["mainFrame", "subFrame", "xhr", "ping", "cspReport", "webSocket", "other"].map(requestVia), ["form", "frame", "script", "beacon", "report", "other", "other"]);
+});
+
+test("a redirect that is not followed says where it led, and a held request's digest tells identical requests from different ones without showing either", () => {
+  assert.equal(redirectRefusal("http://pay.example.com/hit/pay?card=never-shown"), "the server redirected it to http://pay.example.com; a redirect that carries it on to an external site is not followed");
+  const digest = requestDigest({ method: "POST", url: "https://shop.example.com/api/twice?a=1", body: Buffer.from("x=1") });
+  assert.match(digest, /^[0-9a-f]{16}$/);
+  assert.equal(requestDigest({ method: "post", url: "https://shop.example.com/api/twice?a=1", body: "x=1" }), digest, "the same request, however its body and method are given");
+  for (const other of [{ url: "https://shop.example.com/api/twice?a=2", body: "x=1" }, { url: "https://shop.example.com/api/twice?a=1", body: "x=2" }, { url: "https://shop.example.com/api/twice?a=1" }]) {
+    assert.notEqual(requestDigest({ method: "POST", ...other }), digest, JSON.stringify(other));
+  }
+  assert.notEqual(requestDigest({ method: "PUT", url: "https://shop.example.com/api/twice?a=1", body: "x=1" }), digest);
 });
 
 test("a request carries a secret when its body or URL holds a typed password in any usual encoding", () => {

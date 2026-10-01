@@ -164,6 +164,19 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
   - The server classifies keys through the same parse (`parseKey`), so main
     and the approval rules never read a key differently. The card and the
     summaries name such keys as pressed: "Enter", "Shift+Enter".
+  - **Where a key goes.** The page script sees the focused element through
+    open shadow roots only. When the focus may be beyond that (on a frame, or
+    on an element that can host a closed shadow root and has none open), main
+    follows it with DevTools from a DevTools isolated world the page cannot
+    tamper with (`focusInside`): through closed shadow roots
+    (`DOM.describeNode` with `pierce` sees them), same-process frames and
+    frames in their own process (through their own target). The facts are
+    then the field itself, without a ref, marked `inside`; when it presses,
+    main also takes the values of that document's password fields and the
+    field's own as secrets. Measured in 2 to 12 ms through a closed root, a
+    same-origin frame, a same-site frame of another origin and a cross-site
+    one. When DevTools cannot tell, the target is `opaque`, and a character
+    typed there counts as typing a secret.
 - **Refused keys.** Copy, cut and paste shortcuts, because they would read or
   overwrite this computer's clipboard.
 - **Checks before typing.** `phase: "inspect"` describes the target without
@@ -286,22 +299,41 @@ What happens to it (`screen` in `electron/browser-sessions.js`):
 
 | Request | What happens |
 |---|---|
-| Caused by the agent's `click`, `type` or `press`: sent while that action runs, or while its decision continues it | Held. The action's reply carries it as `held` (method, origin and path, how it was sent) instead of a page; the server asks the user, in Auto and Ask mode alike, and answers with `decide` |
+| Caused by the agent's `click`, `type` or `press`: sent while that action runs (the rest of its burst too), while its decision continues it, or while its requests wait for the user's decision | Held. The action's reply carries it as `held` (method, origin and path, how it was sent, a digest) instead of a page; the server asks the user, in Auto and Ask mode alike, and answers with `decide`. One sent while the user decides comes back in that decision's reply and is asked about next |
 | Its body or URL carries a password typed into this browser, or one a page's password field held when the agent acted | Refused outright, never asked: `it carries a password to an external site` |
-| Sent while no agent action runs: on load, from a timer, during `open`, `scroll`, `wait` or `back` | Cancelled and counted, never asked |
+| Sent while no agent action runs and nothing waits for a decision: on load, from a timer, during `open`, `scroll`, `wait` or `back`, or later than the action | Cancelled and counted, never asked: `sent while no agent action was running` |
 | A beacon or browser report (`navigator.sendBeacon`, `<a ping>`, CSP reports), also during an action | Cancelled and counted, never asked |
 | Still held when the next action starts, or 30 s after nobody holds the session for a decision | Cancelled and counted |
-| A redirect of an approved request | Goes on while it stays on the approved origin; to another origin it is held again |
+| A redirect hop of any request with an external effect (a 307 or 308 keeps the method and body) | Decided at once, never held. An approved request goes on while it stays on its approved site (its origin, or the same host upgraded to https). Any other hop to an external site is cancelled and comes back with the action as `refused` (`the server redirected it to <origin>; ...`), or is counted when nobody acted: the user's own server relaying a POST to an external site, an approved POST sent on to another site |
 
 - **Measured** in Electron 44 on this machine: fetch, XHR and fetch with
   `keepalive` arrive as `xhr`, `sendBeacon` as `ping`, a form as `mainFrame`
   and a form into a named frame as `subFrame`. Bodies come as bytes or, for a
   Blob, as an id read back with `session.getBlobData`; a streamed body is not
-  exposed. A held request is sent exactly once when released: a form POST and
+  exposed. A held first hop is sent exactly once when released: a form POST and
   a fetch POST held for 661 s (11 minutes, longer than a session's idle close)
-  both arrived once, and the form's result page loaded (a bare Electron probe,
-  `tests/.tmp/hold-probe/long.mjs`). A fetch the page aborts while it is held
-  reports `net::ERR_ABORTED` at once; the decision then finds it gone.
+  both arrived once, and the form's result page loaded, in two runs on
+  2026-10-01 (`scripts/browser-hold-probe.mjs`, a bare Electron probe;
+  `HOLD_MS` shortens it). A fetch the page aborts while it is held reports
+  `net::ERR_ABORTED` at once; the decision then finds it gone.
+- **A redirect hop is never held.** For a script's request Chromium follows a
+  redirect while the hop still waits in `onBeforeRequest`: it already asks for
+  the hop's headers. Measured three times in Electron 44 (twice with this
+  probe): hops of fetch and XHR POSTs (307 and 308) answered synchronously
+  were stopped (0 of 50 arrived each time); answered a `setTimeout(0)` later,
+  18 to 20 of 20 arrived, and 500 ms later all of them. So main decides every
+  hop at once (`redirectHop`), navigations too.
+- **The gate.** A request with an external effect leaves only for the URL main
+  released (a held one approved, an approved one's hop within its site).
+  `onBeforeSendHeaders`, where Chromium waits before sending, cancels anything
+  else; in the probe, hops answered 500 ms late in `onBeforeRequest` were all
+  stopped there (0 of 10 arrived, three times).
+- **Bursts and follow-ups.** One input often sends several requests: a PUT and
+  a DELETE at once, a second POST moments later. After the first held one the
+  reply waits until none came for 200 ms, at most 1 s after the first, so they
+  are asked about in one round. One the page sends later, while the user
+  decides, is held with them and asked about in the next round: a decision
+  cancels only what a reply showed the server.
 - **A held page form keeps the page loading**, and Electron runs no
   isolated-world script until loading stops (measured: the call waits for
   `did-stop-loading`). So the reply that carries `held` has no page; the reply
@@ -310,26 +342,34 @@ What happens to it (`screen` in `electron/browser-sessions.js`):
   password field or into one the server calls secret (card, CVV, PIN,
   one-time code: `secret: true` on `type`), and the values of password and
   `autocomplete` secret fields in the page, its open shadow roots and
-  same-origin frames whenever the agent clicks, types or presses. A request to
-  an external site whose body or URL holds one of them (4 characters or more)
-  as typed, form-encoded, URI-encoded, JSON-escaped or in base64 is refused.
-  Typing a secret on an external site is refused before anything is typed.
+  same-origin frames whenever the agent clicks, types or presses; on a key, also
+  those of the document the focus is in behind a closed shadow root or a frame,
+  and the focused field's own (see Where a key goes). A request with an
+  external effect, or any request's URL, to an external site that holds one of
+  them (4 characters or more) as typed, form-encoded, URI-encoded,
+  JSON-escaped or in base64 is refused. Headers are never searched, and a
+  WebSocket message is no request at all (see What this is not). Typing a
+  secret on an external site is refused before anything is typed.
 
 The server's side (`settleHeld` in `lib/browserTool.ts`):
 
 1. It holds the session (`hold`): no idle close and no decision time while the
    user decides, however long that takes. The run's time budget pauses too.
-2. For each held request (identical method, origin and path once per batch),
-   `decideRequest` in `lib/browserPolicy.ts`: one the user declined in this
-   run, from the same control, is cancelled again without asking; without a run nobody can answer, so
-   it is cancelled; otherwise the user is asked.
+2. For each address in the batch (method, origin and path; the card counts the
+   requests to it and says whether their queries or bodies differ, from main's
+   digests), `decideRequest` in `lib/browserPolicy.ts`: one the user declined
+   in this run, from the same control, is cancelled again without asking;
+   without a run nobody can answer, so it is cancelled; otherwise the user is
+   asked once for all of them.
 3. It tells main (`decide`): approved ones go, the rest are cancelled. The
-   agent's action goes on: what the page sends next is held and asked about in
-   turn, for at most five rounds; a sixth is cancelled unasked.
+   agent's action goes on: what the page sends next, and what it sent while
+   the user decided, is held and asked about in turn, for at most five
+   rounds; the sixth is cancelled unasked with a `final` decision, which also
+   cancels whatever the page sends while it runs.
 4. An approval whose request is gone (the page gave it up, or the session
    closed while the user decided) sends nothing, and the reply says so. Stop,
    "Send now" or any failure while asking tells main to cancel what still
-   waits.
+   waits (a `final` decision).
 
 ## The `browser` tool (server)
 
@@ -426,10 +466,13 @@ without main.
 1. For `type` and `press` only, main describes the target without acting
    (`phase: "inspect"`): element facts, the page URL and a fingerprint, or
    main's refusal (disabled, a line break into a one-line field, ...), which
-   ends the action. `classifyAction` and `decide` refuse writing a password,
-   card number, PIN or one-time code on an external site before anything is
-   typed; on the user's own pages it runs (a dummy login), marked `secret` so
-   main keeps the value from ever reaching an external site.
+   ends the action. For `press` the target is where the key really goes,
+   behind a closed shadow root or in a frame too (Where a key goes).
+   `classifyAction` and `decide` refuse writing a password, card number, PIN
+   or one-time code on an external site before anything is typed, and a
+   character typed where main could not look; on the user's own pages it runs
+   (a dummy login), marked `secret` so main keeps the value from ever reaching
+   an external site.
 2. Main acts. Whatever the page sends that can change something on an
    external site comes back as `held` (see [Requests that leave for external
    sites](#requests-that-leave-for-external-sites)), whatever the element
@@ -443,8 +486,12 @@ without main.
    result follows: the page after it, which requests went and which did not.
 
 - **Refusals** come back as the result's `error`: a secret typed on an external
-  site, a request that carries a password, a held request when there is no run
-  to ask in. Nothing is sent.
+  site, a request that carries a password, a redirect that would carry a
+  request on to an external site ("After clicking 'Save',
+  http://127.0.0.1:5173/save redirected the page's POST on to
+  https://forms.example.com/collect; ... nothing was sent there"), a held
+  request when there is no run to ask in. Nothing is sent there, and
+  `notSent` lists each with its reason.
 - **A decline is an answer, not a stop** (`decideApproval` stops the run only
   for other tools). The request is cancelled; the click or key itself already
   happened. The result is `{ declined: true, notSent: ["POST
@@ -454,13 +501,18 @@ without main.
   user." }`, with the page as it is now. The same request (method, origin and
   path) from the same control is not asked about again in that run: it is
   cancelled again. Another control that posts to the same endpoint asks.
-- **Sent** requests are listed in `sent`, and the summary says `sent POST
-  https://shop.example.com/order after the user's approval`.
+- **Sent** requests are listed in `sent`, counted when one address got several
+  (`POST https://shop.example.com/api (2 requests)`), and the summary says
+  `sent POST https://shop.example.com/order after the user's approval`.
 - **The card** (`app/ToolApproval.tsx`, `ToolApprovalRequest.browser`):
   - The title is "Allow this browser request?" in Ask mode and "Approval
     required even in Auto mode" in Auto mode. Both modes ask.
   - "{Bot} clicked 'Place order'. The page now wants to send a form (POST) to
     {site} (external site)." For a script's request it says "a POST request".
+    One answer covers every request of the batch to that address, so with
+    more than one it says "2 POST requests", the request line adds "2 requests
+    with different contents" (or "all the same", from main's digests of method,
+    full URL and body), and declining "cancels them".
   - "Why this pauses: …" (`requestReason`: who sends what where, and what a
     consequential name such as "Place order" or "Odeslat" suggests), the page
     (origin and path) and the request (method, origin and path, never a
@@ -483,7 +535,7 @@ The same code decides in main (`browserRequestAllowed`) and on the server
 | `file://` inside the workspace, after junctions and symlinks | Allowed: the page, frames, subresources (up to 64 MiB; a folder only as the page) |
 | `file://` outside the workspace, UNC, device names, NTFS streams | Blocked (`outside workspace`, `UNC path`, `invalid path`) |
 | http(s) and ws(s) to public hosts | Allowed |
-| The app origin; every model connection except a cloud API (https on a public host name with an API key), named by address or by host name (`dgx-spark`, `gpu.local`); and the model servers the app knows without a connection: the llama-server it starts (`LLAMA_PORT`), Ollama on this computer (`127.0.0.1:11434`) and every Ollama server LAN discovery found (`knownModelServers` in `lib/browserTool.ts`) | Blocked for its host and port in every scheme, and on every loopback name for a loopback port (`app or model server`) |
+| The app origin; every model connection except a cloud API (https on a public host name with an API key), named by address or by host name (`dgx-spark`, `gpu.local`); and the model servers the app knows without a connection: the llama-server it started, while it runs (`LLAMA_PORT`), Ollama's port on this computer (`127.0.0.1:11434`) and every Ollama server LAN discovery found (`knownModelServers` in `lib/browserTool.ts`) | Blocked for its host and port in every scheme, and on every loopback name for a loopback port (`app or model server`) |
 | Loopback (127/8, 0/8, ::1, localhost, *.localhost) or private (10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, fc00::/7, fe80::/10) from an external page or redirect hop | Blocked (`private-network`); a LAN page may still load from its own host |
 | URLs with a user name or password | Blocked |
 | Page-level `data:`, `javascript:`, `chrome:`, `devtools:`, `view-source:`, `about:` other than blank | Blocked; `data:` and `blob:` below the page are allowed |
@@ -504,6 +556,13 @@ The same code decides in main (`browserRequestAllowed`) and on the server
 - **Model servers by name.** Host names are not resolved: a LAN model server
   reached under its IP address, or under another name than the configured one,
   is not matched. External pages still cannot reach its private address.
+- **The llama-server's port.** `LLAMA_PORT` is 8080 by default, a port many dev
+  servers use. It is blocked only while the app's own llama-server runs (from
+  its start, loading included, until it stops) or while a connection names it;
+  otherwise a page there opens. Main gets the list on every `open`: a server the
+  app starts while a page is open counts from the next `open`, and until then
+  only the user's own pages could reach it (external pages cannot reach
+  loopback at all).
 - **The server's own `open` and `back`** are exempt from the private-network
   rule. They are not exempt from the blocked origins or file containment, which
   main checks again before loading anything.
@@ -520,10 +579,11 @@ sites](#requests-that-leave-for-external-sites)).
 | What | Decision |
 |---|---|
 | Reading, following links, scrolling, waiting, screenshots; clicking, typing and keys that send nothing with an external effect, on any page | Runs |
-| A held request the agent's click, typing or key caused, from any page (the user's own pages included) | Asks every time; declined, it is cancelled, and the same request from the same control is not asked about again in the run |
+| A held request the agent's click, typing or key caused, or that the page sent while its requests waited for the user, from any page (the user's own pages included) | Asks every time (one card per address in a batch, counting the requests); declined, it is cancelled, and the same request from the same control is not asked about again in the run |
 | A held request that carries a password typed into this browser or held in a page's password field | Refused outright |
-| A held request the page sends on its own, a beacon or report, one left undecided | Cancelled and counted, never asked |
-| Typing a password, card number, CVV, IBAN, PIN, one-time code or rodné číslo on an external site, with `type` or key by key with `press` | Refused before anything is typed: "login and payment on external sites are out of scope; this browser has no accounts" |
+| A redirect that would carry a request with an external effect on to an external site, except an approved one within its own site | Refused at once, never asked; the reply says it was not sent there |
+| A held request the page sends while no action runs and nothing waits, a beacon or report, one left undecided | Cancelled and counted, never asked |
+| Typing a password, card number, CVV, IBAN, PIN, one-time code or rodné číslo on an external site, with `type` or key by key with `press` (behind a closed shadow root or in a frame too), and a character typed where main cannot look | Refused before anything is typed: "login and payment on external sites are out of scope; this browser has no accounts" |
 | File and colour inputs, downloads, clipboard shortcuts, a key main does not press | Refused |
 
 Without a run nobody can answer, so a held request is cancelled and the reply
@@ -550,7 +610,9 @@ to, but only to word the approval card and to refuse secret typing (`decide`):
   registrovat, rezervovat, sdílet, uložit and the rest in the code); any click
   on a checkout, cart, payment, billing or account-deletion page.
 - **credential:** writing into a password, card, CVV, IBAN, PIN,
-  one-time-code, `cc-*` or rodné číslo field, with `type` or key by key.
+  one-time-code, `cc-*` or rodné číslo field, with `type` or key by key (the
+  field main found behind a closed shadow root or in a frame too); a character
+  typed into a frame or closed component main could not look into.
 - **blocked:** file and colour inputs, downloads, clipboard shortcuts, a key
   main does not press.
 
@@ -572,23 +634,39 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   127.0.0.1 or a LAN address (DNS rebinding) passes the address rule.
 - **What is held is decided by the method.** A GET can have an effect too (a
   link that unsubscribes, a script that reports with an image or a GET fetch),
-  and messages over an open WebSocket are not requests at all: neither is held.
-  The approval names the request, not its effect: the browser cannot tell a
-  "Next" button's POST from a purchase, so it asks about both. The real anchor
-  is the empty, account-less session that presents no identity (no cookies,
-  no client certificate, no integrated sign-in).
+  and it is not held. Nor is anything sent over a channel that is no request:
+  messages over an open WebSocket, WebRTC peer connections and data channels,
+  and WebTransport sessions never pass `webRequest` once open (WebRTC and
+  WebTransport were not measured here). The approval names the request, not
+  its effect: the browser cannot tell a "Next" button's POST from a purchase,
+  so it asks about both. The real anchor is the empty, account-less session
+  that presents no identity (no cookies, no client certificate, no integrated
+  sign-in).
 - **Only an agent action makes a request askable.** A request counts as the
   action's while main still waits for the page after the input (the
-  navigation, or 150 ms of DOM quiet, at most 1 s) and while its decision
-  continues it. A page that posts later, after a timer or a slow validation, has
-  it cancelled as the page's own; the reply counts it. Pages that load their
-  content with POST (a GraphQL client, for example) lose those requests on
-  external sites, also when the user's own app on localhost calls an external
-  API with POST on load.
-- **Secrets are found by value.** A typed password in the body or URL, as
-  typed or in the usual encodings, is found; one the page hashes or encrypts
-  first, or sends in a streamed body or a header, is not. Such a request is
-  still held and asked about like any other.
+  navigation, or 150 ms of DOM quiet, at most 1 s; after a held request, the
+  rest of its burst, 200 ms quiet, at most 1 s), while its decision continues
+  it, and while its requests wait for the user. A page that posts later, when
+  nothing waits (after a timer or a slow validation that outlasts the
+  action), has it cancelled as `sent while no agent action was running`; the
+  reply counts it. Pages that load their content with POST (a GraphQL client,
+  for example) lose those requests on external sites, also when the user's
+  own app on localhost calls an external API with POST on load.
+- **A redirect on to an external site is refused, not asked.** Its hop cannot
+  be held (see Requests that leave for external sites), so a flow in which a
+  server sends a POST on with 307 or 308 (the user's own server relaying to an
+  external service, a payment hand-off to another site) stops there; the reply
+  says where it was redirected. An approved request may still be redirected
+  within its own site.
+- **Secrets are found by value, in what is held.** A typed password in the
+  body or URL of a request with an external effect, and in the URL of any
+  request, as typed or in the usual encodings, is found; one the page hashes or
+  encrypts first, or sends in a streamed body, is not, and such a request is
+  still held and asked about like any other. Headers are not searched, and a
+  GET or a WebSocket message is not held: a page script on the user's own page
+  can send a typed password to an external site in a GET's header or over a
+  WebSocket unasked (measured: both arrived). On an external site the password
+  is never typed in the first place.
 - **Implicit submission follows Chromium as measured.** What Enter sends is
   modelled on Electron 44 on Windows (see What Enter sends); it only words the
   card now.
@@ -616,7 +694,11 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
 - **Frames are not listed element by element.** An external frame inside a
   workspace page can be clicked or typed into only through the frame itself
   (when it is listed, `tabindex`) or keys; what it then sends is held like any
-  other request.
+  other request. A frame in another process (a cross-site one) takes even less
+  offscreen: measured in `ui-browser`, the agent's click on it gave the frame
+  the focus but not the field under the click, and a key pressed after the
+  frame's own script had focused its field did not reach the field. Main still
+  follows the focus there, so the classes see the field.
 - **Screenshots cost context.** Every attached screenshot is sent again in each
   later round of the run (about 4,096 estimated tokens each, `lib/context.ts`).
   Only `screenshot` attaches pixels; on a small window, `snapshot` and the
@@ -636,13 +718,16 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     into a single-line field), canvas statistics, fingerprints, and the idle
     close with its hold (fake timers), which requests are held (every method
     but GET, HEAD and OPTIONS to an external host, never loopback, files,
-    `blob:` or `data:`), how main names what sent them, and a typed password
-    found in a body or URL in every usual encoding.
+    `blob:` or `data:`), how main names what sent them, a typed password
+    found in a body or URL in every usual encoding, the reason a redirect is
+    not followed, request digests, and the DevTools scripts that follow the
+    focus.
   - `tests/browser-policy.test.mjs`: target normalization, blocked model
     connections and the model servers the app knows without one (the local
     llama-server's port, Ollama here and on the LAN, every loopback name),
     classes including the Czech verbs, consequential links, keys typed into
-    secret fields, keys classified as main presses them, colour inputs, clicks
+    secret fields (behind a closed shadow root or in a frame, and a character
+    where main could not look), keys classified as main presses them, colour inputs, clicks
     into text fields and into controls a page made editable, Enter in any field
     and through the form's default button, `decide` (only secret typing on an
     external site and blocked actions are refused, and it fails closed),
@@ -666,7 +751,8 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     - log lines without URLs or typed text, including `tool.failed` for a
       refused target dispatched by the run loop;
     - every model server the app knows refused before the bridge and blocked in
-      the session.
+      the session; the llama-server's port (8080 by default) opens while no
+      local model runs and no connection names it.
   - `tests/approvals-browser.test.mjs`: held requests through `executeTool`
     and the approvals API, against the fake bridge, which applies main's
     request rules through the same code:
@@ -695,9 +781,20 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
       still sent, and one whose request the page gave up, or whose session
       closed, sends nothing and says so;
     - Stop or "Send now" while the user decides cancels what is held;
-    - without a run a held request is cancelled; identical requests are asked
-      once; a page that keeps posting is cut off after five rounds;
-    - the log records declined and refused outcomes, never a URL or body.
+    - without a run a held request is cancelled; requests to one address are
+      asked once, and the card counts them and says whether they differ; a
+      page that keeps posting is cut off after five rounds with a final
+      decision;
+    - the log records declined and refused outcomes, never a URL or body;
+    - B2n verification: a redirect on to an external site (the user's own
+      server relaying a POST, an approved POST sent on to another site) is
+      refused at once and the reply says nothing was sent there, while an
+      approved one's hop within its site goes; a PUT and a DELETE from one
+      click are both asked, in one decision, and a POST the page sends while
+      the user decides is asked in the next round, never cancelled as the
+      page's own; a key typed into a password or card field behind a closed
+      shadow root or in a frame, and a character typed where main could not
+      look, is refused on an external site and runs on the user's own page.
   - `tests/chat-turns.test.mjs`: a finished run opens its own document in the
     review panel, never the screenshot it took last.
 - **`scripts/ui-browser.mjs`** runs against the actual `electron/main.js` and the
@@ -728,6 +825,20 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     own POST on load are cancelled and counted; a fetch the page gives up
     while held is gone at the decision; one left undecided is cancelled at the
     next action;
+  - B2n verification, through the real bridge: the user's own server
+    answering a fetch, an XHR and a form with 307 or 308 to an external site
+    (three rounds each): never held, refused with the reply saying where it
+    led, the page kept, nothing arriving there; the page's own such POST on
+    load counted; an approved external POST its server sends on to another
+    site sent once, its hop never; one sent on within its own site arriving;
+    a PUT and a DELETE from one click held together, two POSTs 150 ms apart in
+    one batch with different digests, and a POST 1.5 s after the click, while
+    the decision waited 2 s, carried into that decision's reply; password
+    fields behind a closed shadow root, in a same-origin frame and in a
+    cross-site frame (focused by the agent's click) found by main and refused
+    by the server's classes on an external site; on the user's own page a
+    dummy password typed key by key into the closed root never leaves with
+    its form;
   - passwords: one typed into the user's own login page and sent to an
     external form service, and one a page holds that its script sends, both
     refused outright, nothing asked and nothing arriving;
@@ -793,6 +904,12 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     and dark, surviving a reload), a decline the run continues from, controls
     that send nothing running without a card, and the allowed order sent
     exactly once while the declined one never reached the server.
+- **`scripts/browser-hold-probe.mjs`**, a bare Electron probe of the
+  `webRequest` mechanics the boundary rests on (loopback only; run it with
+  `node_modules/electron/dist/electron.exe`, `HOLD_MS` shortens the hold): a
+  form and a fetch POST held 11 minutes in `onBeforeRequest` arrive once when
+  released, and a script's redirect hop is stopped by a synchronous answer or
+  in `onBeforeSendHeaders`, not by a late answer in `onBeforeRequest`.
 - **Integrated sign-in, measured** with a standalone Electron probe and an
   NTLM fixture that refuses any `Authorization` header, recording only its
   scheme. Without an allowlist, the dotless intranet name received `NTLM` with no

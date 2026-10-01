@@ -249,6 +249,11 @@ function keyClass(key: string | undefined, element: ElementFacts | undefined, pa
   // A character, Space, Backspace or Delete (Shift alone still types) writes into the focused field, one key at a
   // time what type writes at once, so it is classed the same way: a secret field is refused, any field is input.
   const writes = !modifiers.some(item => item !== "shift") && (space || ERASE.has(name) || [...name].length === 1);
+  // A character typed where main could not see the field (in a frame or a closed component DevTools could not look into)
+  // may be part of a password: it counts as typing a secret. Main looks inside whenever it can (ElementFacts.inside).
+  if (writes && [...name].length === 1 && element?.opaque) {
+    return { class: "credential", reason: `it types into ${element.opaque === "frame" ? "a frame" : "a closed component"} the browser cannot look into, which may hold a password or card field` };
+  }
   if (writes && !onPage && secretField(element!)) return { class: "credential", reason: "it types into a password, card, PIN or other secret field" };
   if (writes && !onPage && (textField(element!) || element!.tag === "select")) return { class: "input", reason: space ? "it types a space" : "it types into a field" };
   if (!enter && !space) return writes ? { class: "interact", reason: "a key typed outside a field may trigger the page's keyboard shortcuts" } : { class: "read", reason: "it moves focus, scrolls or edits text" };
@@ -279,7 +284,9 @@ function keyClass(key: string | undefined, element: ElementFacts | undefined, pa
  * control or a link (English and Czech verbs), any click on a checkout, cart,
  * payment, billing or account-deletion page, a form with a password field.
  * credential: typing a password, card number, one-time code or similar, by type
- * or key by key. blocked: file and colour inputs, downloads, clipboard
+ * or key by key (in a closed shadow root or a frame too, as main finds the
+ * focused field there; a character typed where main could not look counts as
+ * one). blocked: file and colour inputs, downloads, clipboard
  * shortcuts, a key main does not press. Keys are read as main reads them
  * (parseKey): a carriage return or line feed is Enter. These classes word the
  * approval card and refuse secret typing on external sites (decide); they never
@@ -342,11 +349,14 @@ export const requestLabel = (request: Pick<HeldRequest, "method" | "url">) => `$
  * suggests (English and Czech consequential verbs), e.g. "The page submits a form (POST) to shop.example.com, an
  * external site. 'Place order' suggests a purchase, message, deletion or another lasting effect."
  */
-export function requestReason({ request, element, pageScope }: { request: Pick<HeldRequest, "method" | "origin" | "via">; element?: ElementFacts; pageScope: BrowserScope | "blocked" | "none" }): string {
+export function requestReason({ request, element, pageScope, count = 1 }: { request: Pick<HeldRequest, "method" | "origin" | "via">; element?: ElementFacts; pageScope: BrowserScope | "blocked" | "none"; count?: number }): string {
   let host = request.origin;
   try { host = new URL(request.origin).host || request.origin; } catch { /* Shown as given. */ }
   const who = pageScope === "workspace" || pageScope === "loopback" ? "Your own page" : "The page";
-  const sends = request.via === "form" ? `submits a form (${request.method})` : request.via === "frame" ? `submits a form (${request.method}) in a frame` : `sends a ${request.method} request from its script`;
+  // One answer covers every request of the batch to that address (lib/browserTool.ts): the reason counts them too.
+  const forms = count > 1 ? `${count} forms` : "a form";
+  const sends = request.via === "form" ? `submits ${forms} (${request.method})` : request.via === "frame" ? `submits ${forms} (${request.method}) in a frame`
+    : count > 1 ? `sends ${count} ${request.method} requests from its script` : `sends a ${request.method} request from its script`;
   const named = element ? consequentialName(element) : undefined;
   return `${who} ${sends} to ${host}, an external site.${named ? ` '${named.replace(/\s+/g, " ").trim().slice(0, 60)}' suggests a purchase, message, deletion or another lasting effect.` : ""}`;
 }

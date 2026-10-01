@@ -49,9 +49,9 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
       <details open key={request.id}><summary>Task instructions</summary><div className="sp-approval-arguments"><pre>{schedule.prompt}</pre></div></details></>
     : browser ? <><p>{browser.bot.name} {browserDone(browser)}. The page now wants to send {browserSends(browser)} to <strong>{site}</strong> (external site).</p>
       <p role="note"><strong>Why this pauses:</strong> {browser.reason}</p>
-      <small>Page: {browser.page} · Request: {browser.request.method} {browser.request.target}</small>
+      <small>Page: {browser.page} · Request: {browser.request.method} {browser.request.target}{(browser.request.count ?? 1) > 1 && ` · ${browser.request.count} requests${browser.request.differ ? " with different contents" : ", all the same"}`}</small>
       {browser.text !== undefined && <details open key={request.id}><summary>Text typed</summary><div className="sp-approval-arguments"><pre>{browser.text}</pre></div></details>}
-      <p>Nothing has been sent yet. Declining cancels this request and the agent continues without it. The browser has no accounts or saved sign-ins.</p></>
+      <p>Nothing has been sent yet. {(browser.request.count ?? 1) > 1 ? "One answer covers all of them: declining cancels them and the agent continues without them." : "Declining cancels this request and the agent continues without it."} The browser has no accounts or saved sign-ins.</p></>
     : <><p>The agent is waiting. Review this action before it runs.</p>
     {request.risk && <p role="note"><strong>Why this pauses:</strong> {request.risk.reason} Matched <code>{request.risk.match}</code>.</p>}<small>Workspace: {request.workspace}</small>
     <details open key={request.id}><summary>Action details</summary><div className="sp-approval-arguments">
@@ -75,9 +75,10 @@ function browserDone(browser: BrowserApprovalPreview): string {
   return `pressed ${browser.key ?? "a key"}${browser.element.name ? ` on ${name}` : ""}`;
 }
 
-/** What the page sends: "a form (POST)", "a form (POST) in a frame", "a POST request". */
+/** What the page sends: "a form (POST)", "a form (POST) in a frame", "a POST request", "2 POST requests". */
 function browserSends(browser: BrowserApprovalPreview): string {
-  const method = browser.request.method.toUpperCase();
+  const method = browser.request.method.toUpperCase(), count = browser.request.count ?? 1;
+  if (count > 1) return browser.request.via === "form" || browser.request.via === "frame" ? `${count} forms (${method})${browser.request.via === "frame" ? " in a frame" : ""}` : `${count} ${method} requests`;
   if (browser.request.via === "form") return `a form (${method})`;
   if (browser.request.via === "frame") return `a form (${method}) in a frame`;
   return `a ${method} request`;

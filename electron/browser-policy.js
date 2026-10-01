@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -305,6 +306,28 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 export function externalEffect({ method, url }) {
   // A blob: or data: URL goes to no server, whatever page made it.
   return !SAFE_METHODS.has(String(method ?? "GET").toUpperCase()) && /^(?:https?|wss?):/i.test(String(url)) && isExternalUrl(url);
+}
+
+/**
+ * Why a redirect hop of a request with an external effect was not followed: main decides a hop at once and lets only an
+ * approved request go on, and only to the origin the user approved (browser-sessions.js redirectHop).
+ * @param {string} url where the server redirected it
+ */
+export function redirectRefusal(url) {
+  let origin = String(url);
+  try { origin = new URL(origin).origin; } catch { /* Shown as given. */ }
+  return `the server redirected it to ${origin}; a redirect that carries it on to an external site is not followed`;
+}
+
+/**
+ * A short digest of what a held request sends (method, full URL, body), so the approval card can tell identical requests
+ * to one address from different ones without showing a query string or a body.
+ * @param {{ method?: string, url: string, body?: Buffer | Uint8Array | string }} request
+ */
+export function requestDigest({ method, url, body }) {
+  const hash = createHash("sha256").update(`${String(method ?? "GET").toUpperCase()}\n${String(url)}\n`);
+  if (body !== undefined) hash.update(typeof body === "string" ? body : Buffer.from(body));
+  return hash.digest("hex").slice(0, 16);
 }
 
 /**

@@ -14,10 +14,14 @@ import { fakeProvider, reply } from "../tests/helpers.mjs";
  * evidence, listed in the run receipt), a link that opens a new tab (followed in
  * the same page with its query) and a page with a console error and a failed
  * request. "Send now" during a browser wait ends the step and the next round
- * finds the page as it was. Then, in Ask mode, it clicks on an "external" shop:
- * the approval card asks with Allow once and Don't allow; declining is an answer
- * and the run goes on; a plain control asks once per site; the approved order
- * is sent exactly once. No browser window is left after any run.
+ * finds the page as it was. In Auto mode, verify4's bypasses on an "external"
+ * page each show the card before anything leaves (the field behind a frame or a
+ * closed shadow root named on it), and one click's two different POSTs to one
+ * address show one card that counts them. Then, in Ask mode, it clicks on an
+ * "external" shop: the approval card asks with Allow once and Don't allow;
+ * declining is an answer and the run goes on; controls that send nothing run
+ * without a card; the approved order is sent exactly once. No browser window is
+ * left after any run.
  *
  * Isolated profile, database, configuration, agent home and workspace under
  * tests/.tmp; loopback fixtures and a fake OpenAI-compatible provider on
@@ -77,13 +81,15 @@ const BYPASS_PAGE = `<!doctype html><html><head><title>Spark bypass shop</title>
 <form method="post" action="/shop/order-label"><input type="hidden" name="via" value="label"><button id="labelled" type="submit">Go</button></form>
 <label for="labelled" tabindex="0">Confirm the order</label>
 <form method="post" action="/shop/order-enter"><input type="hidden" name="via" value="enter"><label for="qty">Quantity</label> <input id="qty" name="qty" value="1"></form>
-<button id="frame-focus" type="button">Edit in frame</button> <button id="widget-focus" type="button">Edit in widget</button> <button id="like" type="button">Like</button>
+<button id="frame-focus" type="button">Edit in frame</button> <button id="widget-focus" type="button">Edit in widget</button> <button id="like" type="button">Like</button> <button id="double" type="button">Double</button>
 <iframe id="frame" src="/shop/frame.html" width="320" height="60"></iframe>
 <order-widget></order-widget>
 <p id="status">Nothing sent</p>
 <script>
 const status = document.getElementById("status");
 document.getElementById("like").onclick = () => fetch("/shop/like", { method: "POST", body: "like=1" }).then(() => { status.textContent = "Liked"; }, () => { status.textContent = "Like failed"; });
+// Two different operations on one RPC-style address from one click.
+document.getElementById("double").onclick = () => { for (const op of ["add", "remove"]) fetch("/shop/rpc", { method: "POST", body: "op=" + op }).catch(() => {}); };
 document.getElementById("frame-focus").onclick = () => document.getElementById("frame").contentDocument.getElementById("q").focus();
 let widgetField;
 customElements.define("order-widget", class extends HTMLElement { constructor() { super(); const root = this.attachShadow({ mode: "closed" });
@@ -180,6 +186,7 @@ function bypassStep(results) {
     case 5: return browserCall({ action: "press", key: "\r" });
     case 6: return browserCall({ action: "type", ref: refIn(results[0], "textbox: Quantity"), text: "2", key: "Enter" });
     case 7: return browserCall({ action: "click", ref: refIn(results[0], "button: Like") });
+    case 8: return browserCall({ action: "click", ref: refIn(results[0], "button: Double") });
     default:
       observed.bypass = results;
       return { content: `Bypass shop done. Declined: ${results.filter(result => result.declined).length}. Like: ${(results[7].sent ?? []).join(", ") || "not sent"}.` };
@@ -322,18 +329,21 @@ try {
 
   // verify4's bypasses, in Auto mode, through the run: a label for a submit button, Enter in a same-origin frame, a carriage
   // return in a closed shadow root, Enter in an order form's field and a script's POST after a plain click. Each asks before
-  // anything leaves; the four declined never arrive, the allowed like arrives once.
+  // anything leaves; the four declined never arrive, the allowed like arrives once. Then one click's two different POSTs to
+  // one address: one card that counts them, declined, neither arriving.
   step("bypass run in Auto mode");
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await box.waitFor();
   await send("Try the bypass shop.");
   const bypassCard = page.getByRole("region", { name: "Approval required" });
+  // The field behind the frame and the closed shadow root is named: main follows the focus there with DevTools.
   const bypassCards = [
     [/Spark clicked 'Confirm the order'\. The page now wants to send a form \(POST\) to http:\/\/shop\.spark-test\.example \(external site\)\./, "Don't allow"],
-    [/Spark pressed Enter\. The page now wants to send a form \(POST\) in a frame to http:\/\/shop\.spark-test\.example \(external site\)\./, "Don't allow"],
-    [/Spark pressed Enter\. The page now wants to send a form \(POST\) to http:\/\/shop\.spark-test\.example/, "Don't allow"],
+    [/Spark pressed Enter on 'Frame search'\. The page now wants to send a form \(POST\) in a frame to http:\/\/shop\.spark-test\.example \(external site\)\./, "Don't allow"],
+    [/Spark pressed Enter on 'Widget quantity'\. The page now wants to send a form \(POST\) to http:\/\/shop\.spark-test\.example/, "Don't allow"],
     [/Spark typed into 'Quantity' and pressed Enter\. The page now wants to send a form \(POST\) to http:\/\/shop\.spark-test\.example/, "Don't allow"],
     [/Spark clicked 'Like'\. The page now wants to send a POST request to http:\/\/shop\.spark-test\.example/, "Allow once"],
+    [/Spark clicked 'Double'\. The page now wants to send 2 POST requests to http:\/\/shop\.spark-test\.example \(external site\)\.[\s\S]*Why this pauses: The page sends 2 POST requests from its script[\s\S]*Request: POST http:\/\/shop\.spark-test\.example\/shop\/rpc · 2 requests with different contents[\s\S]*One answer covers all of them/, "Don't allow"],
   ];
   const bypassTexts = [];
   for (const [index, [pattern, button]] of bypassCards.entries()) {
@@ -342,9 +352,11 @@ try {
     assert.match(shown, /Approval required even in Auto mode/, shown);
     assert.match(shown, pattern, shown);
     assert.match(shown, /Nothing has been sent yet/);
-    assert.deepEqual(posts, [], `card ${index + 1}: nothing arrived before the decision`);
+    // Only what earlier cards allowed has arrived: the like, once card 5 allowed it.
+    assert.deepEqual(posts, index > 4 ? ["/shop/like like=1"] : [], `card ${index + 1}: nothing arrived before the decision`);
     bypassTexts.push(shown.split("\n").find(line => /The page now wants/.test(line)));
     if (index === 0) await capture("approval-bypass-light.png");
+    if (index === 5) await capture("approval-count-light.png");
     await bypassCard.getByRole("button", { name: button, exact: true }).click();
     // The answered card goes at once; the next one comes with a later poll.
     await bypassCard.waitFor({ state: "hidden", timeout: 30000 });
@@ -352,15 +364,17 @@ try {
   const bypassDone = page.getByText(/^Bypass shop done\./);
   await bypassDone.waitFor({ timeout: 90000 });
   await idle();
-  assert.match(await bypassDone.innerText(), /Declined: 4\. Like: POST http:\/\/shop\.spark-test\.example\/shop\/like\./);
+  assert.match(await bypassDone.innerText(), /Declined: 5\. Like: POST http:\/\/shop\.spark-test\.example\/shop\/like\./);
   assert.deepEqual(posts, ["/shop/like like=1"], "only the allowed like arrived, once");
-  const [, label, frameFocus, frameEnter, widgetFocus, shadowCr, quantity, like] = observed.bypass;
+  const [, label, frameFocus, frameEnter, widgetFocus, shadowCr, quantity, like, double] = observed.bypass;
   for (const [name, result] of [["label", label], ["frame", frameEnter], ["shadow root", shadowCr], ["quantity", quantity]]) {
     assert.equal(result.declined, true, `${name}: ${JSON.stringify(result).slice(0, 300)}`);
     assert.match(result.error, /^The user declined POST http:\/\/shop\.spark-test\.example\/shop\/order-(label|frame|shadow|enter) after /, name);
   }
+  assert.match(frameEnter.error, / after pressing Enter on 'Frame search';/); assert.match(shadowCr.error, / after pressing Enter on 'Widget quantity';/);
   assert.equal(frameFocus.error, undefined); assert.equal(widgetFocus.error, undefined, "focusing sends nothing and asks nothing");
   assert.deepEqual(like.sent, ["POST http://shop.spark-test.example/shop/like"]); assert.match(like.changed, /Liked/);
+  assert.equal(double.error, "The user declined POST http://shop.spark-test.example/shop/rpc (2 requests) after clicking 'Double'; the page did not send them. Do not retry them; continue without them or ask the user.");
   assert.deepEqual(await windows(), ["app"], "no browser window after the run");
   proof.checks.bypassRun = { cards: bypassTexts, posts: [...posts] };
 
@@ -429,7 +443,7 @@ try {
   assert.ok(siteHits.every(hit => hit.includes("127.0.0.1") || hit.includes(SHOP_HOST)), "only the loopback fixture was reached");
   proof.siteHits = siteHits.length; proof.modelRequests = requests.length;
   proof.passed = true;
-  console.log(`PASS agent browser tool: Auto mode on a loopback app (open, type + Enter, click, filtered snapshot, screenshot as evidence and in the receipt, the run's own notes in the panel at its end, a new-tab link followed with its query, console error and failed request), Send now during a wait keeps the page, verify4's bypasses in Auto mode (label, frame, closed shadow root, Enter, CR, a script's POST) each asked before anything left, Ask mode on an external shop (Allow once / Don't allow card, decline continues, controls that send nothing run, order sent once), no window left after any run. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
+  console.log(`PASS agent browser tool: Auto mode on a loopback app (open, type + Enter, click, filtered snapshot, screenshot as evidence and in the receipt, the run's own notes in the panel at its end, a new-tab link followed with its query, console error and failed request), Send now during a wait keeps the page, verify4's bypasses in Auto mode (label, frame, closed shadow root, Enter, CR, a script's POST) each asked before anything left and two POSTs to one address on one counted card, Ask mode on an external shop (Allow once / Don't allow card, decline continues, controls that send nothing run, order sent once), no window left after any run. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
 } catch (error) { proof.error = String(error?.stack ?? error); proof.failures = failures; throw error; }
 finally {
   if (app) await app.close().catch(error => console.error(String(error)));

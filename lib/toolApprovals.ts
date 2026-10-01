@@ -127,13 +127,15 @@ export async function approveScheduledTask(schedule: ScheduledTaskPreview, conte
 /**
  * A request the built-in browser holds (lib/browserTool.ts): the agent's click, typing or key made a page send
  * something with a method other than GET, HEAD or OPTIONS to an external site. The user decides in Auto and Ask mode
- * alike; a decline is an answer, not a stop: the request is cancelled and the run continues.
+ * alike; a decline is an answer, not a stop: the request is cancelled and the run continues. One answer covers every
+ * request of the batch to that address, and the request line says how many.
  */
 export async function approveBrowserAction(preview: BrowserApprovalPreview, context: ToolContext, workspace: string): Promise<boolean> {
   if (!context.runId) throw new Error("A request to an external site needs the user's approval, which is only possible during an agent run.");
+  const { method, target, count, differ } = preview.request;
   return askConsent({ id: randomUUID(), runId: context.runId, conversationId: context.conversationId, tool: "browser", workspace,
     args: { action: preview.action, site: preview.site, element: `${preview.element.role}${preview.element.name ? `: ${preview.element.name}` : ""}`,
-      request: `${preview.request.method} ${preview.request.target}`, ...(preview.text !== undefined ? { text: preview.text } : {}) },
+      request: `${method} ${target}${count && count > 1 ? ` (${count} requests${differ ? " with different contents" : ""})` : ""}`, ...(preview.text !== undefined ? { text: preview.text } : {}) },
     browser: structuredClone(preview), created: Date.now() }, context);
 }
 

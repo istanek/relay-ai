@@ -11,6 +11,7 @@ import { harnessSettings } from "./harnessSettings";
 import { httpSession } from "./httpPerimeter";
 import { readImageEvidence } from "./imageEvidence";
 import { llamaBaseUrl } from "./localModelConnection";
+import { ownServerGeneration } from "./localModels";
 import { log } from "./log";
 import { modelContext } from "./modelContext";
 import { contextLimit, readConfig, resolveEndpoint } from "./provider";
@@ -135,11 +136,14 @@ export async function closeBrowserSession(runId: string): Promise<void> {
 type Discovery = { sparkOllamaDiscovery?: { results?: { baseUrl?: string }[] } };
 /**
  * Model servers the app knows beyond its connections, which the browser never loads (blockedOriginsFor): the
- * llama-server this app starts (LLAMA_PORT), Ollama on this computer (127.0.0.1:11434; every loopback name on the
- * port counts) and every Ollama server LAN discovery found, saved or in its latest scan (lib/ollamaDiscovery.ts).
+ * llama-server this app started, while it runs (its port, LLAMA_PORT, is 8080 by default, a common port for other
+ * apps too: without a running server or a connection to it, a page there opens), Ollama's own port on this computer
+ * (127.0.0.1:11434; every loopback name on the port counts) and every Ollama server LAN discovery found, saved or in
+ * its latest scan (lib/ollamaDiscovery.ts). Configured connections are blocked by blockedOriginsFor itself. Main gets
+ * the list on every open.
  */
 export function knownModelServers(): string[] {
-  const known = [llamaBaseUrl(), "http://127.0.0.1:11434"];
+  const known = [...(ownServerGeneration() !== undefined ? [llamaBaseUrl()] : []), "http://127.0.0.1:11434"];
   try {
     const saved: unknown = JSON.parse(getSetting("ollama.discovered") || "[]");
     if (Array.isArray(saved)) for (const ip of saved) if (typeof ip === "string" && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) known.push(`http://${ip}:11434`);
@@ -363,7 +367,7 @@ function reported(reply: BrowserReply, state: RunState, current: boolean): Repor
     : { errors, errorTotal: errors.length, failed, blocked: others, popups, cancelled, current };
 }
 const anything = (found: Reported) => Boolean(found.errorTotal || found.failed.length || found.blocked.length || found.popups.length || found.cancelled.length);
-/** Requests with an external effect main cancelled without asking, e.g. "POST https://stats.example/collect (the page sent it without an agent action)". */
+/** Requests with an external effect main cancelled without asking, e.g. "POST https://stats.example/collect (sent while no agent action was running)". */
 const cancelledLines = (entries: CancelledEntry[], limit: number) => [...new Set(entries.map(entry => cut(`${entry.method} ${entry.url} (${entry.reason})`, 220)))].slice(0, limit);
 function bufferFields(found: Reported, caps: Caps) {
   const popup = found.popups.at(-1);
@@ -454,11 +458,13 @@ function errorReply(reply: BrowserReply, state: RunState, root: string, error: s
 
 type Target = { ref?: string; role: string; name: string };
 const described = (target: Target) => `${target.ref ? `${target.ref} ` : ""}(${target.role}${target.name ? `: ${cut(target.name, 60)}` : ""})`;
+/** A key's target worth naming: a listed element, or a field main found in a frame or a closed shadow root (no ref); not the page itself. */
+const keyTarget = (target: Target) => Boolean(target.ref) || (target.role !== "document" && Boolean(target.name));
 function actionPhrase(action: "click" | "type" | "press", target: Target, key?: string): string {
   const name = cut(target.name || target.role, 60);
   if (action === "click") return `clicking '${name}'`;
   if (action === "type") return `typing into '${name}'${key ? ` and pressing ${key}` : ""}`;
-  return `pressing ${key}${target.ref ? ` on '${name}'` : ""}`;
+  return `pressing ${key}${keyTarget(target) ? ` on '${name}'` : ""}`;
 }
 
 type Interaction = { action: "click" | "type" | "press"; args: Args };
@@ -511,11 +517,12 @@ async function interact(bridge: BrowserBridge, { action, args }: Interaction, co
 
 /**
  * The user decides each held request: the run pauses and the approval card shows the request (method, origin and
- * path, how the page sent it) and the action that led to it. Identical ones in a batch are asked once. Main holds the
- * session and the requests meanwhile, however long the user takes. Then main is told (decide): approved ones go,
- * declined ones are cancelled and remembered for the run, and the action goes on, so a request that follows is held
- * and asked about in turn. Without a run nobody can answer, so they are cancelled. An abort (Stop, Send now) or any
- * failure leaves nothing held: main is told to cancel what still waits.
+ * path, how the page sent it, how many in the batch go to that address) and the action that led to it. Requests to one
+ * address in a batch are asked once, and the card counts them. Main holds the session and the requests meanwhile,
+ * however long the user takes, and what the page sends meanwhile is held with them. Then main is told (decide):
+ * approved ones go, declined ones are cancelled and remembered for the run, and the action goes on, so a request that
+ * follows is held and asked about in turn. Without a run nobody can answer, so they are cancelled. The last round, an
+ * abort (Stop, Send now) or any failure ends with a final decision: nothing is left held.
  */
 async function settleHeld(bridge: BrowserBridge, first: BrowserReply, action: { action: Interaction["action"]; args: Args; element?: ElementFacts; keyName?: string; secret: boolean; source: string; pageUrl: string },
   context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void, outcomes: RequestOutcome[], refused: RefusedRequest[]): Promise<BrowserReply> {
@@ -535,9 +542,11 @@ async function settleHeld(bridge: BrowserBridge, first: BrowserReply, action: { 
           const verdict = decideRequest({ canAsk: Boolean(context.runId), declined: state.declined.has(`${label}|${action.source}`) });
           if (verdict.verdict === "refuse") Object.assign(outcome, { result: verdict.declined ? "not asked" : "refused", reason: verdict.reason });
           else {
+            const differ = items.length > 1 && new Set(items.map(item => item.digest ?? item.id)).size > 1;
             const preview: BrowserApprovalPreview = { site: held.origin, page: displayUrl(action.pageUrl, root), action: action.action,
               element: { role: action.element?.role ?? "element", name: cut(action.element?.name ?? "", 80) }, ...typed, ...(action.keyName ? { key: action.keyName } : {}),
-              request: { method: held.method, target: held.url, via: held.via }, reason: requestReason({ request: held, element: action.element, pageScope }), mode, bot };
+              request: { method: held.method, target: held.url, via: held.via, ...(items.length > 1 ? { count: items.length, differ } : {}) },
+              reason: requestReason({ request: held, element: action.element, pageScope, count: items.length }), mode, bot };
             const approved = await approveBrowserAction(preview, context, context.workspace ?? root);
             if (!approved) state.declined.add(`${label}|${action.source}`);
             outcome.result = approved ? "sent" : "declined";
@@ -546,7 +555,8 @@ async function settleHeld(bridge: BrowserBridge, first: BrowserReply, action: { 
         for (const id of outcome.ids) decisions.push({ id, allow: outcome.result === "sent" });
         current.push(outcome); outcomes.push(outcome);
       }
-      reply = await act(bridge, { session: state.key, action: "decide", decisions }, context.signal);
+      // The last round answers for good: what the page sends after it is cancelled too, not held for a round nobody asks.
+      reply = await act(bridge, { session: state.key, action: "decide", decisions, ...(last ? { final: true } : {}) }, context.signal);
       adopt(state, reply); count(reply);
       refused.push(...(reply.refused ?? []));
       // Approved, but no longer there: the page gave it up, or the session closed while the user decided. Nothing went.
@@ -556,12 +566,12 @@ async function settleHeld(bridge: BrowserBridge, first: BrowserReply, action: { 
       }
       if (last) break;
     }
-    // A page that sends more after the last round gets nothing sent; main is told to cancel it now.
-    if (reply.held?.length) { reply = await act(bridge, { session: state.key, action: "decide", decisions: [] }, context.signal); adopt(state, reply); count(reply); }
+    // A page that still holds something after the last round gets nothing sent; main is told to cancel it now.
+    if (reply.held?.length) { reply = await act(bridge, { session: state.key, action: "decide", decisions: [], final: true }, context.signal); adopt(state, reply); count(reply); }
     settled = !reply.held?.length;
   } finally {
     // Stopped, interrupted or failed while asking: nothing held may go out unanswered.
-    if (!settled) void act(bridge, { session: state.key, action: "decide", decisions: [] }).catch(() => { /* The session is gone or closing. */ });
+    if (!settled) void act(bridge, { session: state.key, action: "decide", decisions: [], final: true }).catch(() => { /* The session is gone or closing. */ });
     release();
   }
   return reply;
@@ -581,21 +591,30 @@ const NOT_SENT: Record<Exclude<RequestOutcome["result"], "sent">, (outcome: Requ
  * action's effect did not happen: `error` tells the model why and what to do, and `head` is the stage line.
  */
 function requestReport({ requests, refused }: { requests: RequestOutcome[]; refused: RefusedRequest[] }, phrase: string): { parts: string[]; fields: Record<string, unknown>; error?: string; head?: string; outcome?: "declined" | "refused" } {
-  const sent = [...new Set(requests.filter(item => item.result === "sent").map(item => item.label))];
-  const notSent = [...new Set([...refused.map(item => `${item.method} ${item.url} (refused: ${item.reason})`), ...requests.filter(item => item.result !== "sent").map(item => `${item.label} (${NOT_SENT[item.result as Exclude<RequestOutcome["result"], "sent">](item)})`)])];
+  // Sent requests per address, counted across the rounds: "POST https://shop.example/api (2 requests)".
+  const sentCounts = new Map<string, number>();
+  for (const item of requests.filter(entry => entry.result === "sent")) sentCounts.set(item.label, (sentCounts.get(item.label) ?? 0) + item.ids.length);
+  const sent = [...sentCounts].map(([label, total]) => (total > 1 ? `${label} (${total} requests)` : label));
+  const notSent = [...new Set([...refused.map(item => `${item.method} ${item.url} (refused: ${item.reason})`), ...requests.filter(item => item.result !== "sent").map(item => `${item.label}${item.ids.length > 1 ? ` (${item.ids.length} requests)` : ""} (${NOT_SENT[item.result as Exclude<RequestOutcome["result"], "sent">](item)})`)])];
   if (!sent.length && !notSent.length) return { parts: [], fields: {} };
   const declined = requests.find(item => item.result === "declined"), again = requests.find(item => item.result === "not asked");
   const fields = { ...(sent.length ? { sent: sent.slice(0, 5) } : {}), ...(notSent.length ? { notSent: notSent.slice(0, 5).map(line => cut(line, 300)) } : {}), ...(declined || again ? { declined: true } : {}) };
   const parts = [...(sent.length ? [`sent ${sent.length === 1 ? sent[0] : plural(sent.length, "request")} after the user's approval`] : []), ...(notSent.length ? [`${plural(notSent.length, "request")} not sent`] : [])];
   const outcome = declined || again ? "declined" as const : refused.length || requests.some(item => item.result === "refused") ? "refused" as const : undefined;
   if (sent.length) return { parts, fields, ...(outcome ? { outcome } : {}) };
-  const password = refused[0], noRun = requests.find(item => item.result === "refused"), gone = requests.find(item => item.result === "gone"), capped = requests.find(item => item.result === "cancelled");
+  const password = refused.find(item => item.kind !== "redirect"), redirect = refused.find(item => item.kind === "redirect");
+  const noRun = requests.find(item => item.result === "refused"), gone = requests.find(item => item.result === "gone"), capped = requests.find(item => item.result === "cancelled");
   if (password) return { parts: [], fields, outcome: "refused", head: `Refused: ${password.method} ${password.url} carried a password to an external site`,
     error: `Refused ${password.method} ${password.url} after ${phrase}: it carries a password to an external site, so it was cancelled. Login and payment on external sites are out of scope; this browser has no accounts.` };
-  if (declined) return { parts: [], fields, outcome: "declined", head: `Declined by the user: ${declined.label} after ${phrase}`,
-    error: `The user declined ${declined.label} after ${phrase}; the page did not send it. Do not retry it; continue without it or ask the user.` };
+  if (declined) {
+    const many = declined.ids.length > 1, label = many ? `${declined.label} (${declined.ids.length} requests)` : declined.label, it = many ? "them" : "it";
+    return { parts: [], fields, outcome: "declined", head: `Declined by the user: ${label} after ${phrase}`,
+      error: `The user declined ${label} after ${phrase}; the page did not send ${it}. Do not retry ${it}; continue without ${it} or ask the user.` };
+  }
   if (again) return { parts: [], fields, outcome: "declined", head: `Not asked again: the user declined ${again.label} earlier in this run`,
     error: `The user already declined ${again.label} in this run; it was cancelled again without asking. Do not retry it; continue without it or ask the user.` };
+  if (redirect) return { parts: [], fields, outcome: "refused", head: `Not followed: a redirect of ${redirect.method} to ${redirect.url}`,
+    error: `After ${phrase}, ${redirect.from ?? "the server"} redirected the page's ${redirect.method} on to ${redirect.url}; a redirect that carries such a request on to an external site is not followed, so nothing was sent there.` };
   if (noRun) return { parts: [], fields, outcome: "refused", error: `Refused ${noRun.label} after ${phrase}: ${noRun.reason}. The page did not send it.` };
   if (gone) return { parts: [], fields, error: `Nothing was sent: ${gone.label} after ${phrase} was approved, but ${gone.reason}.` };
   return { parts: [], fields, error: `Nothing was sent after ${phrase}: ${capped?.label ?? "the page's requests"} ${capped?.reason ? `was cancelled (${capped.reason})` : "was cancelled"}.` };
@@ -718,7 +737,7 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
       if (reply.error || !reply.page) return errorReply(reply, state, root, error ?? reply.error ?? "the page returned no snapshot", { extra: report.fields, ...(report.head ? { head: report.head } : {}) });
       const head = report.head ?? (args.action === "click" ? `Clicked ${described(target)}`
         : args.action === "type" ? (element?.tag === "select" ? `Chose '${cut(args.text ?? "", 60)}' in ${described(target)}` : `Typed ${plural([...(args.text ?? "")].length, "character")} into ${described(target)}${keyName ? ` and pressed ${keyName}` : ""}`)
-        : `Pressed ${keyName}${element?.ref ? ` on ${described(target)}` : ""}`);
+        : `Pressed ${keyName}${keyTarget(target) ? ` on ${described(target)}` : ""}`);
       if (moved(reply)) return fullReply(reply, state, root, `${head} · opened ${displayUrl(reply.url, root)}`, { navigated: true, parts: report.parts, extra });
       return deltaReply(reply, state, root, head, { parts: report.parts, extra });
     }

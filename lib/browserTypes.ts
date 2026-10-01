@@ -41,8 +41,13 @@ export type BrowserRequest = {
   expect?: string;
   /** type: the field is a secret one (password, card, PIN...): main never lets the typed value reach an external site. */
   secret?: boolean;
-  /** decide: for each held request, whether it may go; held requests left out are cancelled. */
+  /**
+   * decide: for each held request, whether it may go. A held request it leaves out is cancelled if a reply showed it;
+   * one the page sent after that reply stays held and comes back in this decision's reply, to be asked about next.
+   */
   decisions?: { id: number; allow: boolean }[];
+  /** decide: nothing more will be asked; every held request not approved here is cancelled, and so is what the page sends meanwhile. */
+  final?: boolean;
   /** A shorter limit than the action's own (open 20 s, wait ms + 1 s, others 10 s), 1,000–30,000 ms, e.g. a run's remaining time. */
   timeoutMs?: number;
 };
@@ -91,6 +96,10 @@ export type ElementFacts = {
    * formaction count, and for a field that Enter submits, those of the button Chromium clicks for it (the form's default).
    */
   form?: { method: string; action: string; hasPassword: boolean };
+  /** press: the focused element sits inside a frame or a closed shadow root that main looked into with DevTools; it has no ref. */
+  inside?: "frame" | "shadow";
+  /** press: the focus is inside a frame or a closed shadow root main could not look into, so what a key types there is unknown. */
+  opaque?: "frame" | "shadow";
 };
 
 export type SnapshotElement = {
@@ -156,13 +165,17 @@ export type CancelledEntry = { seq: number; method: string; url: string; reason:
 export type RequestVia = "form" | "frame" | "script" | "beacon" | "report" | "other";
 /**
  * A request the agent's click, typing or key caused that can change something on an external site (a method other
- * than GET, HEAD or OPTIONS): main holds it until the server's decide. url is origin and path, never a query.
+ * than GET, HEAD or OPTIONS): main holds it until the server's decide. url is origin and path, never a query; digest
+ * is a short hash of its method, full URL and body, equal for identical requests and revealing neither.
  */
-export type HeldRequest = { id: number; method: string; url: string; origin: string; via: RequestVia };
+export type HeldRequest = { id: number; method: string; url: string; origin: string; via: RequestVia; digest?: string };
 /** What became of a held request on decide: sent, cancelled, or gone (the page gave it up, the session changed). */
 export type DecidedRequest = { id: number; outcome: "sent" | "cancelled" | "gone"; reason?: string };
-/** A request main refused outright during the action: it carried a password to an external site. */
-export type RefusedRequest = { method: string; url: string; reason: string };
+/**
+ * A request main refused outright during the action: it carried a password to an external site, or (kind "redirect")
+ * a server redirected a request with an external effect on to an external site, from `from`, other than the approved one.
+ */
+export type RefusedRequest = { method: string; url: string; reason: string; kind?: "redirect"; from?: string };
 
 export type BrowserReply = {
   /** The session this reply came from; a new value means a fresh session (sequence numbers and refs start again). */
@@ -191,11 +204,14 @@ export type BrowserReply = {
   /** Requests with an external effect cancelled without asking (ring of 30), and how many there were in the session. */
   cancelled?: CancelledEntry[];
   cancelledTotal?: number;
-  /** click, type, press, decide: requests this action caused that wait for the server's decide. No page comes with them. */
+  /**
+   * click, type, press, decide: requests this action caused, or that the page sent while the user decided, waiting for
+   * the server's decide. No page comes with them.
+   */
   held?: HeldRequest[];
   /** decide: what became of each held request. */
   decided?: DecidedRequest[];
-  /** click, type, press, decide: requests refused outright because they carried a password to an external site. */
+  /** click, type, press, decide: requests refused outright: a password to an external site, or a redirect on to one. */
   refused?: RefusedRequest[];
   /** Highest sequence number in the session's buffers. */
   seq: number;
@@ -249,8 +265,11 @@ export type BrowserApprovalPreview = {
   element: { role: string; name: string };
   text?: string;
   key?: string;
-  /** The held request: its method, origin and path, and how the page sent it. */
-  request: { method: string; target: string; via: RequestVia };
+  /**
+   * The held request: its method, origin and path, and how the page sent it. One approval covers every request held in
+   * the batch to that address: `count` of them when more than one, and `differ` when their queries or bodies differ.
+   */
+  request: { method: string; target: string; via: RequestVia; count?: number; differ?: boolean };
   reason: string;
   /** The approval mode at the time: the browser asks in both. */
   mode: "auto" | "ask";

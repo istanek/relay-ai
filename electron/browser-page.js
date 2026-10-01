@@ -121,6 +121,12 @@ export function pageAgent(command, args) {
     return hit;
   };
   const deepActive = () => { let el = document.activeElement; while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; return el; };
+  // Where the element a key reaches may lie beyond this world's sight: a frame holds the focus, or an element that can
+  // host a closed shadow root (a custom element or one of these tags) has none open, so a focused field inside a closed
+  // one would look like the host. Main then looks with DevTools (browser-sessions.js focusInside).
+  const FRAME_OWNERS = new Set(["iframe", "frame", "object", "embed"]);
+  const SHADOW_HOSTS = new Set(["article", "aside", "blockquote", "body", "div", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "main", "nav", "p", "section", "span"]);
+  const hiddenFocus = el => FRAME_OWNERS.has(tagOf(el)) ? "frame" : !el.shadowRoot && (tagOf(el).includes("-") || SHADOW_HOSTS.has(tagOf(el))) ? "shadow" : undefined;
   const describe = el => { const name = nameOf(el); return `${roleOf(el)}${name ? `: ${name}` : ""}`; };
   // Inputs that Enter or Space activates like a button. Enter on any other input, or on a select, submits its form
   // implicitly instead (Chromium's HTMLFormElement::SubmitImplicitly).
@@ -273,9 +279,19 @@ export function pageAgent(command, args) {
       return result;
     }
     case "active": {
-      const el = deepActive(), secrets = args.secrets ? { secrets: secretValues() } : {};
-      if (!el || el === document.body || el === document.documentElement) return { facts: { ref: "", tag: "body", role: "document", name: clean(document.title) }, next: S.next, ...secrets };
-      return { facts: factsOf(el), next: S.next, ...secrets };
+      const el = deepActive(), secrets = args.secrets ? { secrets: secretValues() } : {}, hidden = el ? hiddenFocus(el) : undefined;
+      if (!el || el === document.body || el === document.documentElement) return { facts: { ref: "", tag: "body", role: "document", name: clean(document.title) }, next: S.next, ...secrets, ...(hidden ? { hidden } : {}) };
+      return { facts: factsOf(el), next: S.next, ...secrets, ...(hidden ? { hidden } : {}) };
+    }
+    // The element main reached through DevTools (args.element: inside a closed shadow root or a frame), in a DevTools
+    // isolated world: its facts without a ref (no snapshot lists it) and, when asked, the secret values of its document
+    // and its own, so a password typed there key by key never reaches an external site either.
+    case "describe": {
+      const el = args.element, home = el?.ownerDocument ?? document;
+      const found = args.secrets ? secretValues() : [];
+      if (el?.nodeType !== 1 || el === home.body || el === home.documentElement) return { facts: { ref: "", tag: "body", role: "document", name: clean(home.title) }, ...(found.length ? { secrets: found } : {}) };
+      if (args.secrets && tagOf(el) === "input" && (el.type === "password" || SECRET_AUTOCOMPLETE.test(el.getAttribute("autocomplete") ?? "")) && el.value.length >= 4 && el.value.length <= 500) found.push(el.value);
+      return { facts: { ...factsOf(el), ref: "" }, ...(found.length ? { secrets: found } : {}) };
     }
     case "prepareType": {
       const el = lookup(args.ref);
@@ -334,6 +350,13 @@ export function pageAgent(command, args) {
 const PAGE_AGENT = `(${pageAgent.toString()})`;
 /** Source for executeJavaScriptInIsolatedWorld. */
 export const pageScript = (command, args = {}) => `${PAGE_AGENT}(${JSON.stringify(command)}, ${JSON.stringify(args)})`;
+/**
+ * For DevTools in a DevTools isolated world (browser-sessions.js focusInside): the focused element of a document and of a
+ * shadow root (`this`) through the open shadow roots below it, and pageAgent's describe for the element (`this`) found.
+ */
+export const DEEP_ACTIVE = "(() => { let el = document.activeElement; while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; return el; })()";
+export const ACTIVE_IN_ROOT = "function () { let el = this.activeElement; while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; return el; }";
+export const DESCRIBE_ELEMENT = `function (secrets) { return ${PAGE_AGENT}("describe", { element: this, secrets: secrets === true }); }`;
 
 /**
  * Main-world guard injected before any page script (CDP addScriptToEvaluateOnNewDocument),
@@ -573,6 +596,6 @@ export function browserUserAgent(defaultAgent, chromeVersion) {
 export function fingerprint(facts) {
   const button = facts.tag === "button" || ["submit", "button", "reset", "image"].includes(facts.type ?? "");
   const stable = [facts.ref, facts.tag, facts.role, facts.name, facts.type ?? "", facts.href ?? "", Boolean(facts.download), facts.form ? [facts.form.method, facts.form.action, facts.form.hasPassword] : null,
-    Boolean(facts.disabled), Boolean(facts.submits), button ? facts.value ?? "" : "", Boolean(facts.editable), Boolean(facts.editingHost), Boolean(facts.inControl)];
+    Boolean(facts.disabled), Boolean(facts.submits), button ? facts.value ?? "" : "", Boolean(facts.editable), Boolean(facts.editingHost), Boolean(facts.inControl), facts.inside ?? "", facts.opaque ?? ""];
   return createHash("sha256").update(JSON.stringify(stable)).digest("hex").slice(0, 32);
 }

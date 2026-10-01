@@ -230,6 +230,29 @@ test("classifyAction treats keys typed one by one like type: a secret field is r
   assert.equal(decide("workspace", kind({ action: "press", key: "h", element: password })).verdict, "allow");
 });
 
+test("keys are classed by the field main finds behind a closed shadow root or a frame; where it cannot look, a typed character counts as a secret", () => {
+  // Facts as main reports them: the focused field inside (`inside`, no ref), or the host or frame it could not enter (`opaque`).
+  const insidePassword = { ref: "", tag: "input", role: "textbox", name: "Widget password", type: "password", editable: true, inside: "shadow" };
+  const insideSearch = { ref: "", tag: "input", role: "searchbox", name: "Search", type: "search", editable: true, inside: "frame" };
+  const frame = { ref: "e3", tag: "iframe", role: "clickable", name: "", opaque: "frame" }, host = { ref: "e4", tag: "pw-widget", role: "clickable", name: "", opaque: "shadow" };
+  const cases = [
+    [{ action: "press", key: "h", element: insidePassword }, "credential"], [{ action: "press", key: "Backspace", element: insidePassword }, "credential"],
+    [{ action: "press", key: "h", element: insideSearch }, "input"],
+    [{ action: "press", key: "h", element: frame }, "credential"], [{ action: "press", key: "Shift+9", element: host }, "credential"], [{ action: "press", key: "ž", element: host }, "credential"],
+    // Keys that type no character stay what they were: Space, erasing, moving, Enter (what Enter sends is held at the network).
+    [{ action: "press", key: "Space", element: frame }, "interact"], [{ action: "press", key: "Backspace", element: host }, "interact"], [{ action: "press", key: "Tab", element: frame }, "read"],
+    [{ action: "press", key: "Enter", element: host }, "interact"], [{ action: "press", key: "Control+A", element: frame }, "read"],
+  ];
+  for (const [input, expected] of cases) assert.equal(kind(input), expected, JSON.stringify(input));
+  assert.equal(classifyAction({ action: "press", key: "h", element: frame }).reason, "it types into a frame the browser cannot look into, which may hold a password or card field");
+  assert.equal(classifyAction({ action: "press", key: "h", element: host }).reason, "it types into a closed component the browser cannot look into, which may hold a password or card field");
+  // Refused on an external site before the key is pressed; the user's own pages take it (main keeps what it finds there secret).
+  for (const element of [insidePassword, frame, host]) {
+    assert.equal(decide("external", kind({ action: "press", key: "h", element })).verdict, "refuse", JSON.stringify(element));
+    assert.equal(decide("loopback", kind({ action: "press", key: "h", element })).verdict, "allow", JSON.stringify(element));
+  }
+});
+
 test("a click into a text field only focuses it, whatever its name, form or page", () => {
   for (const element of [field({ submits: true, form: form("post") }), field({ name: "Order number", submits: true, form: form("post") }), field({ type: "password", name: "Password", submits: true, form: form("post", true) }),
     field({ tag: "textarea", type: undefined, name: "Send a message" })]) {
@@ -381,4 +404,7 @@ test("requestReason says who sends what where, and what the element's name sugge
   assert.equal(requestReason({ request: held("form"), element: button("Odeslat"), pageScope: "workspace" }),
     "Your own page submits a form (POST) to shop.example.com, an external site. 'Odeslat' suggests a purchase, message, deletion or another lasting effect.");
   assert.equal(requestReason({ request: held("script"), pageScope: "loopback" }), "Your own page sends a POST request from its script to shop.example.com, an external site.");
+  // One answer for several requests to one address: the reason counts them, as the card does.
+  assert.equal(requestReason({ request: held("script"), pageScope: "external", count: 2 }), "The page sends 2 POST requests from its script to shop.example.com, an external site.");
+  assert.equal(requestReason({ request: held("frame"), pageScope: "external", count: 3 }), "The page submits 3 forms (POST) in a frame to shop.example.com, an external site.");
 });

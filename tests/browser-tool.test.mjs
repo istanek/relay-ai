@@ -113,10 +113,11 @@ test("targets outside the workspace, other schemes, credentials, the app and mod
   assert.equal(browser.calls.length, 0, "nothing reached the bridge");
 });
 
-test("every model server the app knows is refused before the bridge and blocked in the session: the local llama-server, Ollama here and on the LAN", async () => {
+test("every model server the app knows is refused before the bridge and blocked in the session: the local llama-server while it runs, Ollama here and on the LAN", async () => {
   const { root, browser, browse } = setup({ pages: { "page.html": { title: "Page", text: "Hi", elements: [] } } });
-  // No connection names them: the app may start llama-server on LLAMA_PORT, and discovery found Ollama servers.
+  // No connection names them: the app runs its llama-server on LLAMA_PORT, and discovery found Ollama servers.
   process.env.LLAMA_PORT = "18123";
+  runningLlama(1);
   setSetting("ollama.discovered", JSON.stringify(["192.168.7.20", "not-an-ip"]));
   globalThis.sparkOllamaDiscovery = { time: Date.now(), results: [{ baseUrl: "http://10.0.0.9:11434/v1" }] };
   cleanups.push(() => { delete globalThis.sparkOllamaDiscovery; });
@@ -130,6 +131,29 @@ test("every model server the app knows is refused before the bridge and blocked 
   for (const origin of ["http://127.0.0.1:1", "http://127.0.0.1:18123", "http://127.0.0.1:11434", "http://192.168.7.20:11434", "http://10.0.0.9:11434"]) {
     assert.ok(browser.calls[0].blockedOrigins.includes(origin), `${origin} in ${JSON.stringify(browser.calls[0].blockedOrigins)}`);
   }
+});
+
+/** lib/localModels.ts keeps its llama-server's state on globalThis: a live pid is the app's own server running (this process stands in). */
+function runningLlama(generation) {
+  const previous = globalThis.sparkChatLlama;
+  globalThis.sparkChatLlama = generation ? { pid: process.pid, file: "model.gguf", loading: null, error: null, generation } : { pid: null, file: null, loading: null, error: null };
+  cleanups.push(() => { if (previous === undefined) delete globalThis.sparkChatLlama; else globalThis.sparkChatLlama = previous; });
+}
+
+test("the llama-server's port is another app's while no local model runs and no connection names it: localhost:8080 opens", async () => {
+  const dev = { title: "Dev server", text: "Dev server", elements: [] };
+  const { browser, browse } = setup({ pages: { "http://localhost:8080/": dev, "http://127.0.0.1:18124/": dev } });
+  runningLlama(0);
+  // The default port, 8080, and another LLAMA_PORT alike: a dev server there opens; Ollama's own port stays blocked.
+  delete process.env.LLAMA_PORT;
+  assert.match((await browse({ action: "open", url: "http://localhost:8080/" })).result.summary, /^Loaded http:\/\/localhost:8080\//);
+  assert.ok(!browser.calls[0].blockedOrigins.some(origin => origin.endsWith(":8080")), JSON.stringify(browser.calls[0].blockedOrigins));
+  process.env.LLAMA_PORT = "18124";
+  assert.match((await browse({ action: "open", url: "http://127.0.0.1:18124/" })).result.summary, /^Loaded http:\/\/127\.0\.0\.1:18124\//);
+  await assert.rejects(browse({ action: "open", url: "http://localhost:11434/" }), /this app's own server or a model server/);
+  // Once the app's own server runs there, the port is a model server's again.
+  globalThis.sparkChatLlama = { pid: process.pid, file: "model.gguf", loading: null, error: null, generation: 2 };
+  await assert.rejects(browse({ action: "open", url: "http://127.0.0.1:18124/" }), /this app's own server or a model server/);
 });
 
 test("each action names what it is missing, and the schema's bounds use the shared validation messages", async () => {

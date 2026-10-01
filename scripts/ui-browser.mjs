@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { classifyAction } from "../lib/browserPolicy.ts";
+import { classifyAction, decide } from "../lib/browserPolicy.ts";
 
 /**
  * The built-in browser's main-process sessions (electron/browser-sessions.js),
@@ -11,7 +11,11 @@ import { classifyAction } from "../lib/browserPolicy.ts";
  * standalone server: refs, typing, clicks, inspect refusals, controls a page made
  * editable (main's facts through the server's classes), forms Enter submits
  * from any field and through their default button, carriage returns pressed as
- * Enter (asked about before anything is sent), WebGL with a CDN
+ * Enter (asked about before anything is sent), redirects that would carry a
+ * POST on to an external site (refused at once, never arriving), every request
+ * of a click's burst and one sent while the user decides (held, never dropped),
+ * password fields in closed shadow roots and frames (main finds them with
+ * DevTools; a dummy one typed key by key never leaves), WebGL with a CDN
  * module, console errors, the request policy (opaque frames inside an external
  * frame included), new windows (followed after the agent's click, refused
  * otherwise), native-dialog guards in frames of other processes, colour pickers
@@ -45,7 +49,7 @@ const profileEnv = name => ({ ...env, SPARK_CHAT_PROFILE: join(output, name), SP
 // Fixture servers: a site that plays the CDN, external sites, an intranet host and a loopback dev server, and a receiver that must never be reached.
 let received = 0, intranetAuthorizations = 0;
 const receiver = createServer((_request, response) => { received++; response.writeHead(200, { "access-control-allow-origin": "*" }).end("receiver"); });
-const siteHits = [], echoes = [], orders = [];
+const siteHits = [], echoes = [], orders = [], hops = [];
 // Whether a frame's print() is still the native one, and whether the page could replace the guard (ro: it cannot); never calls it.
 const PRINT_STATE = `const state = w => { try { const d = Object.getOwnPropertyDescriptor(w, "print"); return (Function.prototype.toString.call(w.print).includes("[native code]") ? "native" : "patched") + (d ? (d.writable || d.configurable ? "/w" : "/ro") : "/none"); } catch (error) { return "error:" + error.name; } };`;
 const site = createServer((request, response) => {
@@ -163,12 +167,61 @@ document.getElementById("widget-focus").onclick = () => widgetField.focus();
 fetch("/shop/collect", { method: "POST", body: "loaded" }).catch(() => {});
 </script>`);
   if (path === "/shop/frame.html") return send("text/html", '<!doctype html><title>Frame</title><form method="post" action="/shop/order"><input type="hidden" name="via" value="frame"><label for="q">Frame search</label> <input id="q" name="q" value="lamp"></form>');
+  // B2n: redirects of requests with an external effect, the requests one click sends in a burst or while the user decides,
+  // and password fields in closed shadow roots and frames. Every POST these pages make is counted in `hops` with its host.
+  if (request.method !== "GET" && (path.startsWith("/hop/") || path.startsWith("/burst/"))) {
+    let body = "";
+    request.on("data", chunk => { body += chunk; });
+    request.on("end", () => {
+      hops.push(`${request.method} ${host}${path} ${body}`);
+      const to = { "/hop/r307-fetch": "http://shop.spark-test.example/hop/landed-fetch", "/hop/r308-xhr": "http://shop.spark-test.example/hop/landed-xhr",
+        "/hop/r307-form": "http://shop.spark-test.example/hop/landed-form", "/hop/r307-load": "http://shop.spark-test.example/hop/landed-load",
+        "/hop/r307-away": "http://pay.spark-other.example/hop/landed-away", "/hop/r307-same": "http://shop.spark-test.example/hop/landed-same" }[path];
+      if (to) return response.writeHead(path === "/hop/r308-xhr" ? 308 : 307, { location: to, "access-control-allow-origin": "*" }).end();
+      send("text/plain", "received");
+    });
+    return;
+  }
+  // The user's own server sends a script's POST, an XHR and a form on to an external site; on load the page posts one by itself.
+  if (path === "/loop/relay.html") return send("text/html", `<!doctype html><title>Relay</title><button id="f">Relay fetch</button> <button id="x">Relay XHR</button>
+<form method="post" action="/hop/r307-form"><input type="hidden" name="via" value="form"><button>Relay form</button></form><p id="s">idle</p><script>
+const s = document.getElementById("s");
+document.getElementById("f").onclick = () => fetch("/hop/r307-fetch", { method: "POST", body: "via=fetch" }).then(r => { s.textContent = "fetch " + r.status; }, () => { s.textContent = "fetch stopped"; });
+document.getElementById("x").onclick = () => { const r = new XMLHttpRequest(); r.open("POST", "/hop/r308-xhr"); r.onload = () => { s.textContent = "xhr " + r.status; }; r.onerror = () => { s.textContent = "xhr stopped"; }; r.send("via=xhr"); };
+if (location.search === "?load=1") setTimeout(() => fetch("/hop/r307-load", { method: "POST", body: "via=load" }).catch(() => {}), 200);
+</script>`);
+  // An external shop whose approved POST its server sends on to another site, or within its own.
+  if (path === "/shop/pay.html") return send("text/html", `<!doctype html><title>Pay</title><button id="away">Pay elsewhere</button> <button id="same">Pay here</button><p id="s">idle</p><script>
+const s = document.getElementById("s");
+document.getElementById("away").onclick = () => fetch("/hop/r307-away", { method: "POST", body: "pay=1" }).then(r => { s.textContent = "away " + r.status; }, () => { s.textContent = "away stopped"; });
+document.getElementById("same").onclick = () => fetch("/hop/r307-same", { method: "POST", body: "pay=2" }).then(r => { s.textContent = "same " + r.status; }, () => { s.textContent = "same stopped"; });
+</script>`);
+  // One click, several requests: a PUT and a DELETE at once, a second POST 150 ms later, and one 1.5 s later.
+  if (path === "/shop/burst.html") return send("text/html", `<!doctype html><title>Burst</title><button id="edit">Edit</button> <button id="double">Double</button> <button id="late">Late</button><script>
+document.getElementById("edit").onclick = () => { fetch("/burst/item", { method: "PUT", body: "name=lamp" }).catch(() => {}); fetch("/burst/item/7", { method: "DELETE" }).catch(() => {}); };
+document.getElementById("double").onclick = () => { fetch("/burst/a", { method: "POST", body: "a" }).catch(() => {}); setTimeout(() => fetch("/burst/b", { method: "POST", body: "b" }).catch(() => {}), 150); };
+document.getElementById("late").onclick = () => { fetch("/burst/c", { method: "POST", body: "c" }).catch(() => {}); setTimeout(() => fetch("/burst/d", { method: "POST", body: "d" }).catch(() => {}), 1500); };
+</script>`);
+  // Password fields the page script cannot see: in a closed shadow root and a same-origin frame (buttons focus them, as a
+  // page's own "Sign in" might), and in a cross-site frame, which the agent reaches by clicking the frame (its field fills it).
+  if (path === "/shop/widget.html" || path === "/loop/widget.html") return send("text/html", `<!doctype html><title>Widget</title>
+<button id="w">Focus widget</button> <button id="f">Focus frame</button>
+<pw-widget></pw-widget><iframe id="same" src="/shop/pwframe.html" width="300" height="50"></iframe><iframe id="cross" title="Cross sign in" tabindex="0" src="http://auth.spark-other.example/shop/pwframe.html" width="300" height="50"></iframe>
+<script>
+let field;
+customElements.define("pw-widget", class extends HTMLElement { constructor() { super(); const root = this.attachShadow({ mode: "closed" });
+  root.innerHTML = '<form method="post" action="http://forms.spark-test.example/collect"><input type="password" name="pw" aria-label="Widget password"></form>'; field = root.querySelector("input"); } });
+document.getElementById("w").onclick = () => field.focus();
+document.getElementById("f").onclick = () => document.getElementById("same").contentDocument.querySelector("input").focus();
+</script>`);
+  if (path === "/shop/pwframe.html") return send("text/html", '<!doctype html><title>Sign in</title><style>html,body,form{margin:0;height:100%}input{box-sizing:border-box;width:100%;height:100%}</style><form method="post" action="/hop/frame-login"><input type="password" name="pw" aria-label="Frame password"></form>');
   send("text/plain", "missing", 404);
 });
 await new Promise(resolve => receiver.listen(0, "127.0.0.1", resolve));
 await new Promise(resolve => site.listen(0, "127.0.0.1", resolve));
 const sitePort = site.address().port, receiverPort = receiver.address().port;
-const hostRules = ["cdn.spark-test.example", "ext.spark-test.example", "frame.spark-other.example", "frame.spark-third.example", "spark-intranet", "shop.spark-test.example", "forms.spark-test.example"].map(host => `MAP ${host} 127.0.0.1:${sitePort}`).join(", ");
+const hostRules = ["cdn.spark-test.example", "ext.spark-test.example", "frame.spark-other.example", "frame.spark-third.example", "spark-intranet", "shop.spark-test.example", "forms.spark-test.example",
+  "pay.spark-other.example", "auth.spark-other.example"].map(host => `MAP ${host} 127.0.0.1:${sitePort}`).join(", ");
 const launcher = join(output, "launch.cjs");
 writeFileSync(launcher, `const { app } = require('electron'); app.commandLine.appendSwitch('host-resolver-rules', ${JSON.stringify(hostRules)}); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
 
@@ -587,7 +640,7 @@ try {
   // approved ones arrive once, the declined ones never. A beacon and the page's own POST on load are cancelled and counted.
   const BYPASS = "http://shop.spark-test.example/shop/bypass.html";
   reply = ok(await act({ session: "s-bypass", action: "open", url: BYPASS, ...base }), "open the bypass page");
-  assert.ok(reply.cancelled.some(item => item.method === "POST" && item.url === "http://shop.spark-test.example/shop/collect" && item.reason === "the page sent it without an agent action"), JSON.stringify(reply.cancelled));
+  assert.ok(reply.cancelled.some(item => item.method === "POST" && item.url === "http://shop.spark-test.example/shop/collect" && item.reason === "sent while no agent action was running"), JSON.stringify(reply.cancelled));
   // [label, a button that focuses the field first (it sends nothing), the action, what arrives when approved, approve]
   const bypassCases = [
     ["a contenteditable submit button", null, { action: "click", name: "Place order" }, /^shop\.spark-test\.example\/shop\/order via=editable$/, true],
@@ -647,6 +700,102 @@ try {
   assert.ok(!siteHits.some(hit => hit.includes("dummy-secret") || hit.includes("stored-secret")));
   proof.checks.passwords = { refused: reply.refused };
   await act({ session: "s-login", action: "close" });
+
+  // B2n verification, through the real bridge. (1) A redirect hop of a request with an external effect is decided at once,
+  // never held (Chromium follows a script's redirect while its hop waits): one to an external site is refused, never
+  // arrives, and the reply says so, also when nobody acted; an approved request goes on only within its own site.
+  const hopsOf = part => hops.filter(hop => hop.includes(part));
+  const RELAY = `http://127.0.0.1:${sitePort}/loop/relay.html`;
+  proof.checks.redirects = {};
+  for (let round = 0; round < 3; round++) {
+    for (const [button, first, landed] of [["Relay fetch", "r307-fetch", "landed-fetch"], ["Relay XHR", "r308-xhr", "landed-xhr"], ["Relay form", "r307-form", "landed-form"]]) {
+      const relay = ok(await act({ session: "s-hop", action: "open", url: RELAY, ...base }), `open the relay for ${button}`);
+      const before = hopsOf(first).length;
+      const clicked = ok(await act({ session: "s-hop", action: "click", ref: refOf(relay, button) }), button);
+      assert.equal(clicked.held, undefined, `${button}: a redirect hop is never held`);
+      assert.deepEqual(clicked.refused, [{ method: "POST", url: `http://shop.spark-test.example/hop/${landed}`, reason: "the server redirected it to http://shop.spark-test.example; a redirect that carries it on to an external site is not followed",
+        kind: "redirect", from: `http://127.0.0.1:${sitePort}/hop/${first}` }], `${button}: ${JSON.stringify(clicked.refused ?? clicked.page?.text)}`);
+      // A refused form leaves the page as it was.
+      assert.equal(clicked.url, RELAY, `${button}: the page stays`);
+      assert.equal(hopsOf(first).length, before + 1, `${button}: the user's own server got it once`);
+      proof.checks.redirects[button] = clicked.refused[0];
+    }
+  }
+  ok(await act({ session: "s-hop", action: "open", url: `${RELAY}?load=1`, ...base }), "open the relay that posts on load");
+  reply = ok(await act({ session: "s-hop", action: "wait", ms: 800 }), "the page's own post, redirected");
+  assert.ok(reply.cancelled.some(item => item.url === "http://shop.spark-test.example/hop/landed-load" && item.reason.startsWith("the server redirected it to")), JSON.stringify(reply.cancelled));
+  const payPage = ok(await act({ session: "s-hop", action: "open", url: "http://shop.spark-test.example/shop/pay.html", ...base }), "open the pay page");
+  reply = await act({ session: "s-hop", action: "click", ref: refOf(payPage, "Pay elsewhere") });
+  assert.equal(reply.held?.length, 1, JSON.stringify(reply.held ?? reply.error));
+  reply = ok(await act({ session: "s-hop", action: "decide", decisions: [{ id: reply.held[0].id, allow: true }] }), "approve a POST its server sends on to another site");
+  assert.deepEqual(reply.decided.map(item => item.outcome), ["sent"]);
+  assert.deepEqual(reply.refused?.map(item => [item.kind, item.url, item.from]), [["redirect", "http://pay.spark-other.example/hop/landed-away", "http://shop.spark-test.example/hop/r307-away"]], JSON.stringify(reply.refused));
+  assert.equal(reply.held, undefined, "the hop was never held"); assert.match(reply.page.text, /away stopped/);
+  reply = await act({ session: "s-hop", action: "click", ref: refOf(payPage, "Pay here") });
+  reply = ok(await act({ session: "s-hop", action: "decide", decisions: [{ id: reply.held[0].id, allow: true }] }), "approve a POST its server sends on within its own site");
+  assert.equal(reply.refused, undefined); assert.match(reply.page.text, /same 200/);
+  await new Promise(resolve => setTimeout(resolve, 500));
+  for (const landed of ["landed-fetch", "landed-xhr", "landed-form", "landed-load", "landed-away"]) assert.deepEqual(hopsOf(landed), [], `${landed} never arrived`);
+  assert.deepEqual([hopsOf("r307-away").length, hopsOf("r307-same").length, hopsOf("landed-same").length], [1, 1, 1], "the approved requests went once, the same-site hop with them");
+  await act({ session: "s-hop", action: "close" });
+
+  // (2) Every request one click sends is held: a PUT and a DELETE at once, a second POST 150 ms later (one batch), and one
+  // that comes while the user decides (held with them, carried into the next decision), never cancelled as the page's own.
+  const BURST = "http://shop.spark-test.example/shop/burst.html";
+  const burstPage = ok(await act({ session: "s-burst", action: "open", url: BURST, ...base }), "open the burst page");
+  reply = await act({ session: "s-burst", action: "click", ref: refOf(burstPage, "Edit") });
+  assert.deepEqual(reply.held?.map(item => `${item.method} ${item.url}`), ["PUT http://shop.spark-test.example/burst/item", "DELETE http://shop.spark-test.example/burst/item/7"], JSON.stringify(reply.held ?? reply.error));
+  reply = ok(await act({ session: "s-burst", action: "decide", decisions: reply.held.map(item => ({ id: item.id, allow: false })) }), "decline the PUT and the DELETE");
+  reply = await act({ session: "s-burst", action: "click", ref: refOf(burstPage, "Double") });
+  assert.deepEqual(reply.held?.map(item => item.url), ["http://shop.spark-test.example/burst/a", "http://shop.spark-test.example/burst/b"], JSON.stringify(reply.held ?? reply.error));
+  assert.notEqual(reply.held[0].digest, reply.held[1].digest, "different requests, different digests");
+  reply = ok(await act({ session: "s-burst", action: "decide", decisions: reply.held.map(item => ({ id: item.id, allow: true })) }), "allow both");
+  reply = await act({ session: "s-burst", action: "click", ref: refOf(burstPage, "Late") });
+  assert.deepEqual(reply.held?.map(item => item.url), ["http://shop.spark-test.example/burst/c"], JSON.stringify(reply.held ?? reply.error));
+  step("the user takes 2 s; the page sends its second request meanwhile");
+  await new Promise(resolve => setTimeout(resolve, 2000));
+  reply = await act({ session: "s-burst", action: "decide", decisions: [{ id: reply.held[0].id, allow: true }] });
+  assert.deepEqual(reply.decided, [{ id: reply.decided[0].id, outcome: "sent" }]);
+  assert.deepEqual(reply.held?.map(item => item.url), ["http://shop.spark-test.example/burst/d"], `the follow-up comes back to be asked: ${JSON.stringify(reply.held ?? reply.cancelled)}`);
+  reply = ok(await act({ session: "s-burst", action: "decide", decisions: [{ id: reply.held[0].id, allow: false }] }), "decline the follow-up");
+  assert.ok(!reply.cancelled.some(item => /no agent action/.test(item.reason)), JSON.stringify(reply.cancelled));
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.deepEqual(hops.filter(hop => hop.includes("/burst/")).map(hop => hop.split(" ").slice(0, 2).join(" ")).sort(),
+    ["POST shop.spark-test.example/burst/a", "POST shop.spark-test.example/burst/b", "POST shop.spark-test.example/burst/c"], "only the allowed ones arrived, once each");
+  proof.checks.bursts = hops.filter(hop => hop.includes("/burst/"));
+  await act({ session: "s-burst", action: "close" });
+
+  // (3) Password fields the page script cannot see. Main follows the focus with DevTools into a closed shadow root, a
+  // same-origin frame and a cross-site frame (its own process), so the server's classes refuse a key typed there on an
+  // external site. On the user's own page a dummy password may be typed key by key, and main keeps what it finds there
+  // from leaving: the form that would send it to an external site is refused.
+  const widget = ok(await act({ session: "s-widget", action: "open", url: "http://shop.spark-test.example/shop/widget.html", ...base }), "open the widget page");
+  // The cross-site frame's own script (as its page would; the frame runs in its own process).
+  const crossFrame = script => app.evaluate(({ BrowserWindow }, script) => BrowserWindow.getAllWindows().find(window => window.webContents.isOffscreen() && window.webContents.getURL().includes("/shop/widget.html"))
+    .webContents.mainFrame.framesInSubtree.find(frame => frame.url.startsWith("http://auth.spark-other.example/")).executeJavaScript(script), script);
+  proof.checks.hiddenFields = {};
+  for (const [button, name, inside] of [["Focus widget", "Widget password", "shadow"], ["Focus frame", "Frame password", "frame"], ["Cross sign in", "Frame password", "frame"]]) {
+    ok(await act({ session: "s-widget", action: "click", ref: refOf(widget, button) }), button);
+    // The click gives the cross-site frame the focus; offscreen, it does not reach the field inside (measured): the frame focuses it.
+    if (button === "Cross sign in") proof.checks.crossFrameFocusAfterClick = await crossFrame("document.activeElement.localName + ' -> ' + (document.querySelector('input').focus(), document.activeElement.localName)");
+    const inspected = ok(await act({ session: "s-widget", action: "press", key: "h", phase: "inspect" }), `inspect a key after ${button}`);
+    assert.deepEqual({ tag: inspected.element.tag, type: inspected.element.type, name: inspected.element.name, inside: inspected.element.inside, ref: inspected.element.ref },
+      { tag: "input", type: "password", name, inside, ref: "" }, `${button}: ${JSON.stringify(inspected.element)}`);
+    const classified = classifyAction({ action: "press", key: "h", element: inspected.element, pageUrl: inspected.url });
+    assert.equal(classified.class, "credential", button); assert.equal(decide("external", classified.class).verdict, "refuse", button);
+    proof.checks.hiddenFields[button] = { element: inspected.element, class: classified.class };
+  }
+  // Whether keys sent to the page reach a focused field in another process at all (recorded, not required).
+  ok(await act({ session: "s-widget", action: "press", key: "x" }), "a key with the cross-site field focused");
+  proof.checks.crossFrameKeyArrived = await crossFrame("document.querySelector('input').value.length");
+  const localWidget = ok(await act({ session: "s-widget", action: "open", url: `http://127.0.0.1:${sitePort}/loop/widget.html`, ...base }), "open the user's own widget page");
+  ok(await act({ session: "s-widget", action: "click", ref: refOf(localWidget, "Focus widget") }), "focus the user's own widget");
+  const beforeWidget = orders.length;
+  for (const key of ["h", "u", "n", "t", "e", "r", "9"]) ok(await act({ session: "s-widget", action: "press", key }), `press ${key}`);
+  reply = ok(await act({ session: "s-widget", action: "press", key: "Enter" }), "Enter in the widget's form");
+  assert.deepEqual(reply.refused?.map(item => [item.url, item.reason]), [["http://forms.spark-test.example/collect", "it carries a password to an external site"]], JSON.stringify(reply.refused ?? reply.held));
+  assert.equal(orders.length, beforeWidget, "the password never left"); assert.ok(!siteHits.some(hit => hit.includes("hunter9")));
+  await act({ session: "s-widget", action: "close" });
 
   // A held request waits as long as the user takes while the server holds the session: past the action's 30 s ceiling
   // and main's 30 s decision time it still goes, exactly once, when approved. One nobody holds is cancelled after 30 s.
@@ -867,7 +1016,7 @@ try {
   app = null;
 
   proof.passed = true;
-  console.log(`PASS built-in browser sessions: form, external POSTs held at the network (Enter and implicit submission, verify4's bypasses, passwords refused, beacons and background posts cancelled, a 32 s hold honoured), WebGL/CDN, console, request policy and opaque frames, native-dialog guards in every frame, colour pickers, passkeys, no ambient identity, timeouts, limits, concurrent opens and lifecycle. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
+  console.log(`PASS built-in browser sessions: form, external POSTs held at the network (Enter and implicit submission, verify4's bypasses, passwords refused, beacons and background posts cancelled, a 32 s hold honoured; redirects on to an external site refused, bursts and follow-ups held, hidden password fields found), WebGL/CDN, console, request policy and opaque frames, native-dialog guards in every frame, colour pickers, passkeys, no ambient identity, timeouts, limits, concurrent opens and lifecycle. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
 } catch (error) { proof.error = String(error?.stack ?? error); throw error; }
 finally {
   proof.receiverRequests = received;
