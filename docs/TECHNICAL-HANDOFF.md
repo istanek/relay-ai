@@ -72,15 +72,16 @@ in the published installers.
   `ui-mcp-setup`, `ui-model-fit`, `ui-ollama-search` and the two
   `electron/main.js` scripts pass. `ui-design` and `ui-smoke` pass again since
   step R's J2 and L3 changes check the Jev outcomes as runs store them and a
-  real run error in Run details (rerun on the merge of
+  real run error in Run details, and so does `ui-artifacts`, which step L
+  updated for the Local models views (all three rerun on the merge of
   `feature/review-local-models` into main, 2026-10-01). The rest reach the UI
   and fail on assertions that predate later features (drift, not this branch):
   `ui-autonomy` expects the task editor to be open before "New task" is
   clicked, `ui-model-picker` expects the keyboard to select a searched cloud
   model, `ui-output-budget` now answers the specialist suggestion and verifies
   the "Response limit reached" notice but then finds two advanced sections in
-  Agent settings, and `ui-code-review`, `ui-artifacts`, `ui-session` fail as
-  before; `ui-run-activity` refuses to run beside a developer `.env.local`.
+  Agent settings, and `ui-code-review` and `ui-session` fail as before;
+  `ui-run-activity` refuses to run beside a developer `.env.local`.
 - **Per-bot learning that actually saves.** Memory was already keyed by bot, but
   the post-run extractor almost never produced a lesson: it needed two results
   from an allowlist, an exact-case quote from a 1,800-character excerpt and a
