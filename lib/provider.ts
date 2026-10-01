@@ -23,7 +23,7 @@ export type EndpointType = "ollama" | "openai" | "anthropic";
 export type Endpoint = { id: string; label: string; baseUrl: string; type: EndpointType; apiKey: string; model?: string; reasoning?: ReasoningChoice };
 export type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 export type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
-/** reasoning_content: an assistant turn's own reasoning, sent back only to local llama.cpp thinking templates (lib/reasoningEcho.ts). */
+/** reasoning_content: an assistant turn's own reasoning, sent back only to local llama.cpp thinking templates and only when forced (lib/reasoningEcho.ts). */
 export type Message = { role: "system" | "user" | "assistant" | "tool"; content?: string | ContentPart[] | null; tool_calls?: ToolCall[]; tool_call_id?: string; name?: string; reasoning_content?: string };
 export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: boolean; temperature: number; maxTokens: number; contextTokens?: number; ollamaContext?: number; supportsThinking?: boolean; supportsImages?: boolean; systemMessagesFirst?: boolean; agentIdentity?: string; agentMemory?: string; skipAuxiliaryReduction?: boolean;
   /** The run whose context block the history renders, and marks as indispensable (lib/runContext.ts). */
@@ -44,7 +44,7 @@ export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: bo
   reasoningSource?: ReasoningSource;
   /** The levels the model lists (Ollama /api/show), when it reports them. */
   thinking?: ThinkingLevels;
-  /** The local llama.cpp server's chat template renders past reasoning, so the model's own turns carry it (lib/reasoningEcho.ts). */
+  /** The local llama.cpp server's chat template renders past reasoning, so the model's own turns can carry it (lib/reasoningEcho.ts). */
   pastReasoning?: PastReasoning };
 export const envKey = (id: string, suffix: string) => `LLM_${id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${suffix}`;
 

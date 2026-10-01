@@ -28,9 +28,9 @@
 // --thinking adds a thinking model on llama.cpp: every scripted reply streams reasoning, and a slot replay puts the
 // previous prompt and the generated text in the server's cache, rendered by three kinds of thinking template (every turn
 // shows its reasoning while the request thinks, like Laguna; every turn always, like Qwen3.8; only the turns after the
-// last user message, like Qwen3). Each is run with reasoning_content not sent back (SPARK_REASONING_ECHO=off), sent back
-// for the current run only ("run"), for every run the template keeps ("all") and as the app decides by default
-// (lib/reasoningEcho.ts), for a full-attention model and for a hybrid model that resumes only from context checkpoints
+// last user message, like Qwen3). Each is run with reasoning_content not sent back (the app's default), sent back for the
+// current run only (SPARK_REASONING_ECHO=run) and for every run the template keeps, earlier runs' within a bound ("all";
+// lib/reasoningEcho.ts), for a full-attention model and for a hybrid model that resumes only from context checkpoints
 // (--checkpoint-min-step 1024, which the app sets for hybrid and sliding-window models, and the default 8192). llama-server
 // b10360 also saves a checkpoint a few tokens before the end of every prompt, so for a turn left out once the attention
 // figure is the closer one. Warm: one slot keeps the conversation from request to request; every request after the first.
@@ -42,9 +42,9 @@
 // request's prompt together, what a server without a prompt cache would process.
 // --followups=N plays N follow-up runs instead of one (the later ones each read the script, run it and write a report),
 // --reasoning-scale=X multiplies every reply's reasoning (0.4-1.8 KB at 1), --styles= picks the templates.
-// --bounds=16,none,prev adds variants of the default with another bound on earlier runs' reasoning: N KB, none (every
-// earlier turn until the horizon moves, the default before the bound), or the what-if that only the previous run's turns
-// keep theirs where a follow-up starts (prev; the horizon moves then, which the app does not do).
+// --bounds=8,none,prev adds variants of "all" with another bound on earlier runs' reasoning: N KB, none (every earlier
+// turn until the horizon moves), or the what-if that only the previous run's turns keep theirs where a follow-up starts
+// (prev; the horizon moves then, which the app does not do). scripts/reasoning-long-run.mjs measures one long run.
 //
 //   node --experimental-strip-types --no-warnings --import ./tests/register.mjs scripts/prefix-replay.mjs
 //     [--endpoint=llama,cloud] [--ctx=32768,262144] [--clock=fixed,tick61] [--thinking] [--followups=1] [--reasoning-scale=1]
@@ -270,7 +270,7 @@ const earlierKb = (bound) => bound === "none" || bound === "prev" ? "1000000" : 
 
 /** restart: the fake server is the app's own local server, and the app restarts with it before every follow-up.
  *  bound: a --bounds what-if. */
-async function scenario(endpoint, ctx, clockMode, thinking, echo = "auto", { restart = false, bound = "" } = {}) {
+async function scenario(endpoint, ctx, clockMode, thinking, echo = "off", { restart = false, bound = "" } = {}) {
   const temp = mkdtempSync(join(scratch, "replay-"));
   const workspace = join(temp, "workspace"), agentHome = join(temp, "agent");
   mkdirSync(workspace, { recursive: true }); mkdirSync(agentHome, { recursive: true });
@@ -458,20 +458,20 @@ const thinking = [];
 if (THINKING) {
   const warm = (rows, key) => rows.slice(1).reduce((n, row) => n + row[key], 0);
   const sum = (rows, key) => rows.reduce((n, row) => n + row[key], 0);
-  const LABELS = { off: "not sent", run: "this run", all: "all runs", auto: "app" };
+  const LABELS = { off: "not sent", run: "this run", all: "all runs" };
   const label = (echo, bound) => `${LABELS[echo]}${bound === "prev" ? "+prev" : bound === "none" ? " no bound" : bound ? ` ${bound}KB` : ""}`;
   console.log(`\n=== Thinking model on llama.cpp: slot replay, the cache holds the previous prompt and the generated text (reasoning ${(0.4 * REASONING_SCALE).toFixed(1)}-${(1.8 * REASONING_SCALE).toFixed(1)} KB per reply; ${FOLLOWUPS + 1} runs)`);
   console.log("    templates: all = every turn while thinking (Laguna), preserve = every turn always (Qwen3.8), turn = after the last user message (Qwen3).");
-  console.log("    reasoning_content (SPARK_REASONING_ECHO): not sent (off), this run only (run), every run the template keeps (all; for turn the same as run),");
-  console.log("    app = the default (lib/reasoningEcho.ts); app N KB / app no bound: another bound on earlier runs' reasoning; app+prev: what-if,");
-  console.log("    only the previous run's turns keep theirs where a follow-up starts (--bounds).");
+  console.log("    reasoning_content (SPARK_REASONING_ECHO, lib/reasoningEcho.ts): not sent (the app's default), this run only (run), every run the template");
+  console.log("    keeps with earlier runs' within 16 KB (all; for turn the same as run); all N KB / all no bound: another bound on earlier runs' reasoning;");
+  console.log("    all+prev: what-if, only the previous run's turns keep theirs where a follow-up starts (--bounds).");
   console.log("    turns: assistant turns sent with reasoning / all sent. exact: warm requests extending the whole cache. KB processed; hybrid resumes only");
   console.log("    from context checkpoints (--checkpoint-min-step 1024 as the app starts hybrid models, 8192 the server default). warm: one slot keeps");
   console.log("    the conversation, requests after the first. cold: the same requests, each follow-up's first processed from scratch (a cold start the app");
   console.log("    does not see). seen: the same, the app sees it (its own server restarted before every follow-up). prompts: every request's prompt");
   console.log("    together. r0: the first requests of runs 2 and on, warm. steps: compaction steps.");
   console.log("  template ctx     reasoning      turns  exact | warm KB attn / 1024 / 8192 | cold KB attn / 1024 | seen KB attn / 1024 | prompts KB | r0 KB attn / 1024 | steps");
-  for (const style of STYLES) for (const ctx of CONTEXTS) for (const [echo, bound] of style === "turn" ? [["off"], ["run"], ["auto"]] : [["off"], ["run"], ["all"], ["auto"], ...BOUNDS.map(bound => ["auto", bound])]) {
+  for (const style of STYLES) for (const ctx of CONTEXTS) for (const [echo, bound] of style === "turn" ? [["off"], ["run"]] : [["off"], ["run"], ["all"], ...BOUNDS.map(bound => ["all", bound])]) {
     const { captured, runs, compactions } = await scenario("llama", ctx, CLOCKS[0], style, echo, { bound });
     const turns = captured.reduce((n, entry) => n + entry.body.messages.filter(message => message.role === "assistant" && message.reasoning_content).length, 0);
     const all = captured.reduce((n, entry) => n + entry.body.messages.filter(message => message.role === "assistant").length, 0);

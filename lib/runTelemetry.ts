@@ -59,7 +59,7 @@ export function logCapacity(speed: SpeedLedger | undefined, runId: string | unde
       numCtx: cfg.ollamaContext, discoveryMs: whole(facts.discoveryMs), build: builds.get(cfg.endpoint.baseUrl), worker: isWorker() || null,
       // Whether the local template renders past reasoning ("run", "all"), and which turns the run sends back with theirs
       // (lib/reasoningEcho.ts), so the run.round cache figures can be compared with it on and off.
-      pastReasoning: cfg.pastReasoning, echo: cfg.pastReasoning ? echoScope(cfg, ctx) ?? "none" : undefined, coldStart: facts.coldStart ? 1 : undefined }));
+      pastReasoning: cfg.pastReasoning, echo: cfg.pastReasoning ? echoScope(cfg) ?? "none" : undefined, coldStart: facts.coldStart ? 1 : undefined }));
   } catch { /* Telemetry never affects the run. */ }
 }
 

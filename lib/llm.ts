@@ -245,7 +245,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   if (budget.recoveringOutput) reduceOutputReasoning(cfg);
   // The app's own local server started after this conversation's last run on it: the first request is processed whole
   // anyway, so no earlier run's turn carries its reasoning from now on (lib/reasoningEcho.ts).
-  const coldStart = echoAtRunStart(conversationId, cfg, capacity.limit);
+  const coldStart = echoAtRunStart(conversationId, cfg);
   logCapacity(ledger.speed, options.runId, cfg, { discoveryMs, outputSetting: settings.maxTokens, outputCeiling: budget.outputCeiling, outputReserve: outputReserveFor(cfg, speaker.bot), modelMaxOutput: capacity.maxOutputTokens, coldStart });
   const repeat: RepeatGuard = { previousActions: "", repeated: 0 };
   const verdict: LoopVerdict = { finalReason: "", closingStatus: "budget_exhausted", status: "completed", stagnating: false };

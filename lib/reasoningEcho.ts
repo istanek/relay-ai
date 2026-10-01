@@ -7,78 +7,83 @@ import { llamaBaseUrl } from "./localModelConnection";
 import { ownServerGeneration } from "./localModels";
 
 /**
- * Thinking models on llama.cpp (speed step 12). Their chat templates render a past assistant turn with its reasoning
- * (<think>…</think>), and llama-server keeps the reasoning the model generated in its cache. A turn sent back without
- * reasoning_content renders an empty or no think block, so the next prompt leaves the cache at that turn, and a hybrid
- * (Qwen3-Next, Qwen3.8) or sliding-window (Laguna) model resumes from its latest context checkpoint before it. Sending the
- * model's own turns back with their reasoning makes each request extend the previous one exactly, but it only pays where
- * the template keeps rendering them and the window has room for them.
+ * Reasoning sent back (reasoning_content) to thinking models on a local llama.cpp server (speed step 12): off by default.
  *
- * - A template that keeps reasoning across user messages (pastReasoning "all": Qwen3.8, Laguna) gets it by default from a
- *   128k window, when the run thinks: the current run's turns and earlier runs' by the same bot on the same connection
- *   and model. Only the current run's is worse warm than none (a follow-up re-renders the whole previous run), and below
- *   128k the reasoning brings compaction forward (5 runs at 64k: a step).
- * - A template that drops reasoning before the last user message (pastReasoning "run": Qwen3, GLM) gets none: every
- *   steering message, note and follow-up re-renders the tool loop before it without reasoning, which costs more than
- *   exact extensions save (5 runs 109 / 110 instead of 69 / 89 KB; 2 runs with a cutoff 66 / 268 instead of 41 / 108).
+ * Their chat templates render a past assistant turn with its reasoning: Qwen3.8 (preserve_thinking) and Laguna every turn
+ * (pastReasoning "all"), Qwen3 and GLM the turns after the last user message ("run"). llama-server caches the reasoning
+ * the model generated, so a turn sent back without it leaves the cache where the previous prompt ended, and b10360 saves
+ * a context checkpoint a few tokens before the end of every prompt (tools/server/server-context.cpp, checkpoint_offsets),
+ * so hybrid (Qwen3-Next, Qwen3.8) and sliding-window (Laguna) models resume there too. Not sending costs each assistant
+ * turn's visible text (calls, arguments, answer) processed once more. Sending costs the reasoning in every later prompt
+ * until a compaction step drops it, which measured more (MEASUREMENTS below):
+ * - Long runs: the reasoning brings compaction steps, and each processes the prompt again (128k, 120 rounds of reads: 2
+ *   steps and 333 KB warm against none and 135). Sending is ahead only when every turn writes large arguments (6 KB: 541
+ *   against 720 KB at 128k, 901 against 1556 at 256k) and level (within 2 %) in runs that take no step.
+ * - A cold start mid-run processes the whole prompt, the current run's reasoning included: up to 190 KB at 128k and 434 KB
+ *   at 256k, 70 % of it. The slot is idle while the run's tools work, and with -np auto (unified KV) and
+ *   --cache-idle-slots b10360 saves every idle slot to its RAM prompt cache and clears it when another task starts: a
+ *   delegated worker on the same server, another conversation, a title, learning after a run. A state over --cache-ram
+ *   (8192 MiB; Qwen3.8-27B keeps 64 KiB a token, so roughly 80-120k tokens with its checkpoints) is not saved, and the
+ *   reasoning brings a conversation there much sooner (256k, 200 rounds: largest prompt 609 KB against 233).
+ * - Decoding attends to the whole context. Qwen3.8-27B reads about 16 GB of weights and 64 KiB a token of context for
+ *   every token it generates, so 10k tokens (about 30 KB) of reasoning carried slow decoding by 3-4 %; the long run above
+ *   carries 89 KB on average (an estimate: the replays count prompt processing only).
+ * - Short conversations gain little warm (2 runs 29 against 40 KB, 5 runs 61 against 69) and lose cold (111 against 108,
+ *   425 against 385). A template that drops reasoning before the last user message loses warm too: every steering message,
+ *   note and follow-up re-renders the tool loop before it without reasoning.
  *
- * Which turns:
+ * SPARK_REASONING_ECHO, for live A/B measurements of cache_n (run.capacity logs pastReasoning and echo), at any window and
+ * only when the run thinks: run = the current run's turns; all = every turn the template keeps (with "run" the current
+ * run's), earlier runs' within ECHO_EARLIER_BYTES (SPARK_REASONING_ECHO_EARLIER_KB: another bound); unset or anything
+ * else: off. Which turns then:
  * - Every turn of the current run (one above turnBytes is not sent back; its empty think block leaves the cache there
  *   once). Only compaction bounds them: their reasoning counts in the history budget, and a step keeps the newest turns'
- *   within stepBytes, an eighth of the budget. So every request between two steps extends the one before and carries the
- *   reasoning of every turn since the last step, however long the run.
- * - Earlier runs' turns within earlierBytes (ECHO_EARLIER_BYTES) together, oldest first over the turns the request sends;
- *   the first that does not fit closes the bound. Which turns keep their reasoning then never changes until the horizon
- *   moves, a run never waits for earlier runs, and a follow-up leaves the cache no earlier than the first turn the bound
- *   leaves out, a turn of the previous run. Keeping the newest instead (the previous run's, say) would leave it at the
- *   oldest turn that had reasoning, at every follow-up.
+ *   within stepBytes, an eighth of the budget. So every request between two steps extends the one before.
+ * - Earlier runs' turns by the same bot on the same connection and model within earlierBytes together, oldest first over
+ *   the turns the request sends; the first that does not fit closes the bound. Which turns keep their reasoning then never
+ *   changes until the horizon moves, and a follow-up leaves the cache no earlier than the first turn the bound leaves out.
  * - Only turns after the conversation's horizon (agent_state.reasoning_from, a message row). It moves only where the
  *   prompt is processed again anyway: at a compaction step to just before the current run's newest turns it keeps; at a
  *   restore of compacted history and at a cold start the app sees (its own local server started after the conversation's
- *   last run on it: an app restart, a model reload; coldLocalServer) to the newest row.
- * - A cold start the app does not see pays for earlierBytes at most. llama-server (b10360 defaults: -np auto with unified
- *   KV, --cache-idle-slots, --cache-ram 8192) saves every idle slot to its RAM prompt cache and clears it whenever another
- *   task starts, and the app starts one after every completed chat run (learning, on by default), besides titles, workers
- *   and other conversations. A slot state over that limit, checkpoints included, is not saved: Qwen3.8-27B keeps 64 KiB a
- *   token, so from roughly 80-120k tokens a conversation starts every follow-up from scratch.
+ *   last run on it: an app restart, a model reload; coldLocalServer) to the newest row. A cold start the app does not see
+ *   (above) processes everything sent.
  *
- * SPARK_REASONING_ECHO, for measurements and at any window: off; run = the current run's turns, whatever the template;
- * all = every turn the template keeps, without the bound. SPARK_REASONING_ECHO_EARLIER_KB: another bound. Unset or auto:
- * the default above.
- *
- * MEASUREMENTS, scripts/prefix-replay.mjs --thinking --no-cutoff, Qwen3.8-like template (Laguna-like within 0.5 KB): KB
- * processed, full attention / hybrid with checkpoints every 1024 tokens. b10360 also saves one a few tokens before the end
- * of every prompt (tools/server/server-context.cpp), so for the turn a request leaves out the attention figure is the
- * closer one. warm: one slot keeps the conversation, every request after the first. cold: the same requests with each
- * follow-up's first from scratch, a cold start the app does not see; seen: the same when the app sees it. prompts: every
- * request's prompt together. The same at 64k, 128k and 256k, except that the default sends nothing below 128k:
- *                  not sent       this run only   default        no bound (step 12b)
- *   2 runs  warm    40 /  51       68 /  68        29 /  29       29 /  29
- *           cold   108 / 119      101 / 101       111 / 111      111 / 111      seen 101
- *        prompts   775            820             839            839
- *   5 runs  warm    69 /  90      110 / 111        61 /  62       52 /  52
- *           cold   385 / 399      373 / 373       425 / 425      434 / 434      seen 373
- *        prompts  1843           1905            2096           2131
- * The bound, ten runs with three times the reasoning at 128k (--followups=9 --reasoning-scale=3), warm | cold: not sent
- * 117 / 157 | 1037 / 1056, this run only 192 / 193 | 1016, 8 KB 168 / 171 | 1087, 16 KB 161 / 164 | 1146, 32 KB
- * 152 / 153 | 1273, 64 KB 135 / 135 | 1504, no bound 216 / 216 | 1847 / 1880 and a compaction step, only the previous
- * run's (what-if) 361 / 790 | 1152; at 256k the same, but no bound takes no step (90 / 90 | 1722). 16 KB keeps a cold
- * start within 2-12 % of not sending in every replay (5 runs x3: 431 against 385 / 399, 32 KB 486, no bound 545) and the
- * light runs' warm gain. With an output cutoff, whose recovery and closing answer switch thinking off and so re-render
- * Qwen3.8's head and every Laguna turn anyway, 5 runs at 128k: default 189 / 189 | 473 against 190 / 202 | 441 / 446 not
- * sent (Laguna-like 120 / 186 | 437 / 470 against 124 / 202 | 408 / 445). The current run's turns are never left out: one
- * run of 120 rounds at 128k with 3 KB of reasoning and 1 KB results (tests/reasoning-echo.test.mjs) takes 2 compaction
- * steps, warm 334 / 409 against 135 / 269 not sent, which takes none.
+ * MEASUREMENTS, KB processed: full attention / hybrid with checkpoints every 1024 tokens (for a turn sent without its
+ * reasoning the attention figure is the closer one, above). scripts/prefix-replay.mjs --thinking --no-cutoff
+ * --followups=1|4, Qwen3.8-like template (Laguna-like within 0.5 KB). warm: one slot keeps the conversation, every request
+ * after the first. cold: the same with each follow-up's first request from scratch; seen: the same when the app sees it.
+ * prompts: every request's prompt together. The same at 64k, 128k and 256k (all at 64k, 5 runs: 63 / 64 | 422 | 2081):
+ *                  not sent (default)  this run only   all
+ *   2 runs  warm    40 /  51            68 /  68        29 /  29
+ *           cold   108 / 119           101 / 101       111 / 111     seen 101
+ *        prompts   775                 820             839
+ *   5 runs  warm    69 /  90           110 / 111        61 /  62
+ *           cold   385 / 399           373 / 373       425 / 425     seen 373
+ *        prompts  1843                1905            2096
+ * With an output cutoff (its recovery and closing answer switch thinking off, which re-renders Qwen3.8's head and every
+ * Laguna turn anyway), 5 runs at 128k, warm | cold: not sent 190 / 202 | 441 / 446, all 189 / 189 | 473; Qwen3-like,
+ * this run only 107 / 311 | 408 / 575 against 70 / 147 | 389 / 446.
+ * scripts/reasoning-long-run.mjs, one run, Qwen3.8-like: window, rounds, bytes a turn of reasoning, result and arguments;
+ * not sent | all: compaction steps, KB warm, prompt KB mean / largest:
+ *   128k  60  2000 3000    0   0   182 /  182   99 / 190 | 1   350 /  357  146 / 275
+ *   128k 120  3000 1000    0   0   135 /  269   75 / 142 | 2   333 /  408  164 / 272
+ *   128k 120  3000 6000    0   5  1550 / 1589  192 / 272 | 9  2226 / 2299  205 / 276
+ *   256k 100  2000 3000    0   0   305 /  305  160 / 313 | 0   299 /  299  257 / 506
+ *   256k 200  3000 1000    0   0   226 /  450  120 / 233 | 1   466 /  474  322 / 609
+ *   128k  60  1500 1000 6000   2   720 /  760  167 / 274 | 3   541 /  574  177 / 273
+ *   128k 120  2000  500 3000   2   766 /  781  170 / 273 | 5   938 /  977  190 / 274
+ *   256k 200  2000  500 3000   1  1107 / 1114  331 / 607 | 3  1312 / 1335  395 / 612
+ *   256k 120  1500 1000 6000   2  1556 / 1625  364 / 617 | 2   901 /  936  386 / 617
  */
 export const ECHO_TURN_BYTES = 16 * 1024;
 export const ECHO_STEP_SHARE = 0.125;
 export const ECHO_EARLIER_BYTES = 16 * 1024;
-export const ECHO_MIN_WINDOW = 131072;
 
-export type EchoSetting = "auto" | "off" | "run" | "all";
+export type EchoSetting = "off" | "run" | "all";
+/** SPARK_REASONING_ECHO: run or all; unset or anything else is off, the default. */
 export const echoSetting = (): EchoSetting => {
   const value = process.env.SPARK_REASONING_ECHO?.trim().toLowerCase();
-  return value === "off" || value === "run" || value === "all" ? value : "auto";
+  return value === "run" || value === "all" ? value : "off";
 };
 /** SPARK_REASONING_ECHO_EARLIER_KB, for measurements: the bound on earlier runs' reasoning in KB instead of the default. */
 const earlierSetting = (): number | undefined => {
@@ -92,11 +97,10 @@ const earlierSetting = (): number | undefined => {
 export type ReasoningEcho = { scope: PastReasoning; runId?: string; anchor?: string; botId?: string; endpoint: string; model: string; turnBytes: number; stepBytes: number;
   earlierBytes: number; from: string; omitted: ReadonlySet<string> };
 
-/** Which turns a run on this connection sends back with their reasoning, or undefined for none; limit is its window. */
-export function echoScope(cfg: TurnConfig, limit: number): PastReasoning | undefined {
+/** Which turns a run on this connection sends back with their reasoning, or undefined for none. */
+export function echoScope(cfg: TurnConfig): PastReasoning | undefined {
   const setting = echoSetting();
   if (!cfg.pastReasoning || setting === "off" || cfg.ollamaContext) return undefined;
-  if (setting === "auto" && (cfg.pastReasoning !== "all" || limit < ECHO_MIN_WINDOW)) return undefined;
   try { if (!isLocalHost(new URL(cfg.endpoint.baseUrl).hostname)) return undefined; } catch { return undefined; }
   // The run's own choice, without the floor that output recovery and the closing answer put on a request (reasoningEffort
   // and the llama.cpp enable flag, lib/outputBudget.ts): a template that renders reasoning whether or not the request
@@ -106,16 +110,16 @@ export function echoScope(cfg: TurnConfig, limit: number): PastReasoning | undef
   return setting === "run" ? "run" : cfg.pastReasoning;
 }
 
-/** The policy for one request, or undefined when nothing is sent back. limit: the request's window; historyBudget: its
- * compaction budget in tokens at pressure 1, so a retry after a context rejection makes the same choices; from and
- * omitted: the conversation's horizon and the rows the request leaves out. */
-export function reasoningEcho(cfg: TurnConfig, { limit, historyBudget }: { limit: number; historyBudget: number }, botId?: string, from = "", omitted: Iterable<string> = []): ReasoningEcho | undefined {
+/** The policy for one request, or undefined when nothing is sent back. historyBudget: the request's compaction budget in
+ * tokens at pressure 1, so a retry after a context rejection makes the same choices; from and omitted: the conversation's
+ * horizon and the rows the request leaves out. */
+export function reasoningEcho(cfg: TurnConfig, { historyBudget }: { historyBudget: number }, botId?: string, from = "", omitted: Iterable<string> = []): ReasoningEcho | undefined {
   const run = cfg.runContext;
   if (!run || (!run.runId && !run.anchor)) return undefined;
-  const scope = echoScope(cfg, limit);
+  const scope = echoScope(cfg);
   if (!scope) return undefined;
   const stepBytes = Math.max(0, Math.floor(historyBudget * ECHO_STEP_SHARE)) * 3;
-  const earlierBytes = earlierSetting() ?? (echoSetting() === "all" ? Number.POSITIVE_INFINITY : Math.min(ECHO_EARLIER_BYTES, stepBytes));
+  const earlierBytes = earlierSetting() ?? Math.min(ECHO_EARLIER_BYTES, stepBytes);
   return { scope, runId: run.runId, anchor: run.anchor, botId, endpoint: cfg.endpoint.id, model: cfg.model, turnBytes: Math.min(ECHO_TURN_BYTES, stepBytes), stepBytes,
     earlierBytes, from, omitted: new Set(omitted) };
 }
@@ -198,10 +202,10 @@ export function coldLocalServer(conversationId: string, cfg: TurnConfig): boolea
   return cold;
 }
 
-/** At a run's start (lib/llm.ts), with its capacity known: on a cold cache the app can see, no earlier run's turn carries
- * its reasoning from now on. Returns whether the run starts cold. */
-export function echoAtRunStart(conversationId: string, cfg: TurnConfig, limit: number): boolean {
+/** At a run's start (lib/llm.ts): on a cold cache the app can see, no earlier run's turn carries its reasoning from now
+ * on. Returns whether the run starts cold. */
+export function echoAtRunStart(conversationId: string, cfg: TurnConfig): boolean {
   const cold = coldLocalServer(conversationId, cfg);
-  if (cold && echoScope(cfg, limit)) saveReasoningFrom(conversationId, newestMessageId(conversationId));
+  if (cold && echoScope(cfg)) saveReasoningFrom(conversationId, newestMessageId(conversationId));
   return cold;
 }

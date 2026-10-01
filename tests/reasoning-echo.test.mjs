@@ -7,13 +7,13 @@ import { FIRST_REQUEST, FOLLOWUP_REQUEST, FOLLOWUP_STEPS, NOTES, firstRunSteps, 
 import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
 
 /**
- * Step 12 (a): thinking models on llama.cpp. By default the model's own turns carry their reasoning back
- * (reasoning_content) to a local llama.cpp server whose chat template keeps reasoning across user messages, from a 128k
- * window: every turn of the current run, bounded only by compaction, and earlier runs' turns oldest first within
- * ECHO_EARLIER_BYTES, until a point where the prompt is processed again anyway (a compaction step, a restore, a cold start
- * the app sees) drops them. So every request of a run extends what the server cached, and a follow-up leaves it no earlier
- * than the first earlier turn the bound leaves out; a template that drops reasoning before the last user message gets
- * none (lib/reasoningEcho.ts). SPARK_REASONING_ECHO and SPARK_REASONING_ECHO_EARLIER_KB force variants for measurements.
+ * Step 12 (a): thinking models on llama.cpp. By default no turn carries its reasoning back (reasoning_content): in long
+ * runs and cold starts it costs more than the exact extensions save (lib/reasoningEcho.ts). SPARK_REASONING_ECHO forces it
+ * for measurements, to a local llama.cpp server whose template renders past reasoning: run = the current run's turns;
+ * all = every turn the template keeps, the current run's bounded only by compaction and earlier runs' oldest first within
+ * ECHO_EARLIER_BYTES (SPARK_REASONING_ECHO_EARLIER_KB: another bound), until a point where the prompt is processed again
+ * anyway (a compaction step, a restore, a cold start the app sees) drops them. Then every request of a run extends what
+ * the server cached, and a follow-up leaves it no earlier than the first earlier turn the bound leaves out.
  */
 const clock = installReplayClock(); // before any app module reads the time
 const { addMessage, closeDb, createConversation, finishRun, getAgentState, listMessages, listRuns, saveRunContextBlock } = await import("../lib/db.ts");
@@ -46,34 +46,32 @@ const reasoned = (messages) => messages.filter(message => message.role === "assi
 /** What a compaction step keeps of the current run's newest reasoning, for a speaker's catalog (lib/context.ts sizes it the same way). */
 const stepBytesFor = (cfg, bot) => reasoningEcho(cfg, { limit: cfg.contextTokens, historyBudget: compactionBudget(cfg.contextTokens, Math.ceil(Buffer.byteLength(JSON.stringify(availableTools(bot))) / 3), cfg.outputReserve) }, bot?.id).stepBytes;
 
-test("the echo policy: by default a local template that keeps reasoning across user messages, a thinking run and a 128k window", () => {
+test("the echo policy: none by default; forced, a local llama.cpp template that renders past reasoning and a thinking run, at any window", () => {
   useProvider("http://127.0.0.1:1/v1");
+  for (const template of ["all", "run"]) for (const size of [window, small]) assert.equal(reasoningEcho(config({ pastReasoning: template }), size), undefined, `by default none: ${template}, ${size.limit}`);
+  process.env.SPARK_REASONING_ECHO = "sometimes"; assert.equal(reasoningEcho(config(), window), undefined, "an unknown value is the default");
+  process.env.SPARK_REASONING_ECHO = "off"; assert.equal(reasoningEcho(config(), window), undefined);
+  // The variants for measurements, at any window; never to a hosted API or a run that does not think.
+  process.env.SPARK_REASONING_ECHO = "all";
   const echo = reasoningEcho(config(), window, "spark", "m7", ["m3"]);
   assert.deepEqual(echo, { scope: "all", runId: "r2", anchor: undefined, botId: "spark", endpoint: "local", model: "qwen", turnBytes: ECHO_TURN_BYTES, stepBytes: Math.floor(100000 * ECHO_STEP_SHARE) * 3,
     earlierBytes: ECHO_EARLIER_BYTES, from: "m7", omitted: new Set(["m3"]) });
   assert.equal(ECHO_EARLIER_BYTES, 16 * 1024, "the bound on earlier runs' reasoning the measurements chose");
   assert.equal(reasoningEcho(config(), window).from, "", "no horizon: every earlier turn");
-  assert.equal(reasoningEcho(config({ pastReasoning: "run" }), window), undefined, "a template that drops reasoning before the last user message gets none");
-  assert.equal(reasoningEcho(config(), small), undefined, "below 128k the reasoning would bring compaction forward");
+  assert.equal(reasoningEcho(config(), small).scope, "all"); assert.equal(reasoningEcho(config({ pastReasoning: "run" }), small).scope, "run", "as far as the template keeps them");
   assert.equal(reasoningEcho(config({ pastReasoning: undefined }), window), undefined, "a template without reasoning, or a server that is not llama.cpp");
   assert.equal(reasoningEcho(config({ endpoint: { ...local, baseUrl: "https://inference.example.com/v1" } }), window), undefined, "never a hosted API");
   assert.equal(reasoningEcho(config({ ollamaContext: 131072 }), window), undefined, "never native Ollama");
   assert.equal(reasoningEcho(config({ runContext: undefined }), window), undefined, "only inside a run");
   assert.equal(reasoningEcho(config({ reasoningChoice: "off", reasoningSource: "model" }), window), undefined, "a run that does not think sends none");
   assert.equal(reasoningEcho(config({ reasoningEffort: "low", enableThinking: false }), window)?.scope, "all", "output recovery switches thinking off for a request, not the run's echo");
-  // The variants the replay measures, at any window; never to a hosted API or a run that does not think.
-  process.env.SPARK_REASONING_ECHO = "run";
-  assert.equal(reasoningEcho(config(), window).scope, "run"); assert.equal(reasoningEcho(config({ pastReasoning: "run" }), small).scope, "run");
-  process.env.SPARK_REASONING_ECHO = "all";
-  assert.equal(reasoningEcho(config(), small).scope, "all"); assert.equal(reasoningEcho(config({ pastReasoning: "run" }), small).scope, "run", "as far as the template keeps them");
-  assert.equal(reasoningEcho(config(), window).earlierBytes, Infinity, "every earlier turn the template keeps: no bound");
   process.env.SPARK_REASONING_ECHO_EARLIER_KB = "8"; assert.equal(reasoningEcho(config(), window).earlierBytes, 8192, "another bound, for measurements");
   delete process.env.SPARK_REASONING_ECHO_EARLIER_KB;
+  process.env.SPARK_REASONING_ECHO = "run";
+  assert.equal(reasoningEcho(config(), window).scope, "run"); assert.equal(reasoningEcho(config({ pastReasoning: "run" }), small).scope, "run");
   assert.equal(reasoningEcho(config({ endpoint: { ...local, baseUrl: "https://inference.example.com/v1" } }), small), undefined);
   assert.equal(reasoningEcho(config({ reasoningChoice: "off", reasoningSource: "model" }), small), undefined);
-  process.env.SPARK_REASONING_ECHO = "off"; assert.equal(reasoningEcho(config(), window), undefined);
-  process.env.SPARK_REASONING_ECHO = "sometimes"; assert.equal(reasoningEcho(config(), window).scope, "all", "an unknown value is the default");
-  delete process.env.SPARK_REASONING_ECHO; process.env.LLM_ENABLE_THINKING = "false";
+  process.env.LLM_ENABLE_THINKING = "false";
   assert.equal(reasoningEcho(config(), window), undefined, "the legacy thinking switch off with the Auto choice");
 });
 
@@ -120,9 +118,9 @@ test("the echoed turns: every turn of the current run, earlier runs' oldest firs
   assert.deepEqual([...echoedTurns(rows, { ...echo, scope: "run", runId: undefined, anchor: "u" }, []).keys()], ["t1", "t4", "t5"]);
 });
 
-test("ten runs of heavy reasoning: the current run always carries its own, earlier runs' stays within the bound, and only a follow-up leaves the cache, at a turn the bound leaves out", async () => {
+test("forced, ten runs of heavy reasoning: the current run always carries its own, earlier runs' stays within the bound, and only a follow-up leaves the cache, at a turn the bound leaves out", async () => {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
-  useProvider("http://127.0.0.1:1/v1", { LLM_CONTEXT_TOKENS: "131072", LLM_MAX_TOKENS: "16384", AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_MCP_SERVERS: "" });
+  useProvider("http://127.0.0.1:1/v1", { LLM_CONTEXT_TOKENS: "131072", LLM_MAX_TOKENS: "16384", AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_MCP_SERVERS: "", SPARK_REASONING_ECHO: "all" });
   const bot = getBot("spark"), snapshot = JSON.stringify({ id: bot.id }), conv = createConversation("Ten thinking runs");
   let previous, request = 0, steps = 0, earlierSent = 0, tenth = 0, left = 0;
   for (let run = 1; run <= 10; run++) {
@@ -180,38 +178,53 @@ test("ten runs of heavy reasoning: the current run always carries its own, earli
   assert.ok(tenth >= 7, `the tenth run sent its previous turn's reasoning in ${tenth} of its 9 later requests`);
 });
 
-test("one long run at 128k: every request outside a compaction step extends the one before and carries the previous turn's reasoning", async () => {
+test("one long run at 128k: by default no reasoning goes back and no step comes; forced, every request outside a compaction step extends the one before and carries the previous turn's reasoning", async () => {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   useProvider("http://127.0.0.1:1/v1", { LLM_CONTEXT_TOKENS: "131072", LLM_MAX_TOKENS: "16384", AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_MCP_SERVERS: "" });
-  const bot = getBot("spark"), snapshot = JSON.stringify({ id: bot.id }), conv = createConversation("One long thinking run");
-  const entry = beginRun(conv.id, temp.path, "test", "test-model");
-  cleanups.push(() => { finishRun(entry.run.id, "completed"); entry.dispose(); });
-  const cfg = { endpoint: resolveEndpoint("test"), model: "test-model", enableThinking: true, temperature: .3, maxTokens: 16384, contextTokens: 131072, outputReserve: 16384,
-    systemMessagesFirst: true, pastReasoning: "all", runContext: { runId: entry.run.id, block: "Run block." } };
-  addMessage(conv.id, "user", "Read every file.", { runId: entry.run.id });
-  const stepBytes = stepBytesFor(cfg, bot);
-  let previous, steps = 0, carried = 0;
-  for (let round = 1; round <= 120; round++) {
-    const prepared = await prepareMessages(conv.id, round, cfg, temp.path, undefined, undefined, 1, bot);
-    const turns = prepared.messages.filter(message => message.role === "assistant"), sent = reasoned(prepared.messages);
-    assert.equal(turns.at(-1)?.reasoning_content?.slice(0, 30), round > 1 ? `REASONING-MARK round ${round - 1}: `.padEnd(30, "r") : undefined, `request ${round}: the previous turn's reasoning`);
-    if (getAgentState(conv.id).compaction?.atRequest === round) {
-      steps++;
-      // The step keeps the newest turns' reasoning, within an eighth of the history budget, and the turns before them none.
-      const marks = sent.map(text => Number(text.match(/^REASONING-MARK round (\d+):/)[1]));
-      assert.deepEqual(marks, Array.from({ length: marks.length }, (_, offset) => round - marks.length + offset), `request ${round}: the newest turns`);
-      assert.ok(marks.length > 0 && Buffer.byteLength(sent.join("")) <= stepBytes, `request ${round}: ${marks.length} turns kept theirs`);
-    } else if (previous) {
-      assert.deepEqual(prepared.messages.slice(0, previous.length - 1), previous.slice(0, -1), `request ${round} extends the one before`);
-      assert.equal(sent.length, carried + 1, `request ${round}: every turn since the last step carries its reasoning`);
+  const bot = getBot("spark"), snapshot = JSON.stringify({ id: bot.id });
+  const play = async (echo) => {
+    if (echo) process.env.SPARK_REASONING_ECHO = echo; else delete process.env.SPARK_REASONING_ECHO;
+    const conv = createConversation("One long thinking run"), entry = beginRun(conv.id, temp.path, "test", "test-model");
+    let finished = false;
+    cleanups.push(() => { if (!finished) { finishRun(entry.run.id, "completed"); entry.dispose(); } });
+    const cfg = { endpoint: resolveEndpoint("test"), model: "test-model", enableThinking: true, temperature: .3, maxTokens: 16384, contextTokens: 131072, outputReserve: 16384,
+      systemMessagesFirst: true, pastReasoning: "all", runContext: { runId: entry.run.id, block: "Run block." } };
+    addMessage(conv.id, "user", "Read every file.", { runId: entry.run.id });
+    const stepBytes = echo ? stepBytesFor(cfg, bot) : 0;
+    let previous, steps = 0, carried = 0;
+    for (let round = 1; round <= 120; round++) {
+      const prepared = await prepareMessages(conv.id, round, cfg, temp.path, undefined, undefined, 1, bot);
+      const turns = prepared.messages.filter(message => message.role === "assistant"), sent = reasoned(prepared.messages);
+      const stepped = getAgentState(conv.id).compaction?.atRequest === round;
+      if (!echo) {
+        assert.deepEqual(sent, [], `request ${round}: no turn carries reasoning`);
+        if (previous && !stepped) assert.deepEqual(prepared.messages.slice(0, previous.length - 1), previous.slice(0, -1), `request ${round} extends the one before`);
+      } else {
+        assert.equal(turns.at(-1)?.reasoning_content?.slice(0, 30), round > 1 ? `REASONING-MARK round ${round - 1}: `.padEnd(30, "r") : undefined, `request ${round}: the previous turn's reasoning`);
+        if (stepped) {
+          // The step keeps the newest turns' reasoning, within an eighth of the history budget, and the turns before them none.
+          const marks = sent.map(text => Number(text.match(/^REASONING-MARK round (\d+):/)[1]));
+          assert.deepEqual(marks, Array.from({ length: marks.length }, (_, offset) => round - marks.length + offset), `request ${round}: the newest turns`);
+          assert.ok(marks.length > 0 && Buffer.byteLength(sent.join("")) <= stepBytes, `request ${round}: ${marks.length} turns kept theirs`);
+        } else if (previous) {
+          assert.deepEqual(prepared.messages.slice(0, previous.length - 1), previous.slice(0, -1), `request ${round} extends the one before`);
+          assert.equal(sent.length, carried + 1, `request ${round}: every turn since the last step carries its reasoning`);
+        }
+      }
+      steps += stepped ? 1 : 0;
+      previous = prepared.messages; carried = sent.length;
+      // The model's turn: 3 KB of reasoning, one read_file call and its 1 KB result.
+      addMessage(conv.id, "assistant", "", { runId: entry.run.id, botSnapshot: snapshot, reasoning: `REASONING-MARK round ${round}: `.padEnd(3000, "r"),
+        toolCalls: JSON.stringify([{ id: `c${round}`, type: "function", function: { name: "read_file", arguments: JSON.stringify({ path: `f${round}.txt` }) } }]) });
+      addMessage(conv.id, "tool", JSON.stringify({ path: `f${round}.txt`, text: "x".repeat(1000) }), { runId: entry.run.id, toolCallId: `c${round}`, name: "read_file" });
     }
-    previous = prepared.messages; carried = sent.length;
-    // The model's turn: 3 KB of reasoning, one read_file call and its 1 KB result.
-    addMessage(conv.id, "assistant", "", { runId: entry.run.id, botSnapshot: snapshot, reasoning: `REASONING-MARK round ${round}: `.padEnd(3000, "r"),
-      toolCalls: JSON.stringify([{ id: `c${round}`, type: "function", function: { name: "read_file", arguments: JSON.stringify({ path: `f${round}.txt` }) } }]) });
-    addMessage(conv.id, "tool", JSON.stringify({ path: `f${round}.txt`, text: "x".repeat(1000) }), { runId: entry.run.id, toolCallId: `c${round}`, name: "read_file" });
-  }
-  assert.ok(steps >= 1, `${steps} compaction steps over 120 requests`);
+    finishRun(entry.run.id, "completed"); entry.dispose(); finished = true;
+    return steps;
+  };
+  // The reason for the default: sent back, the reasoning brings compaction steps that process the prompt again.
+  assert.equal(await play(undefined), 0, "not sent: 120 rounds of 3 KB reasoning and 1 KB results take no step");
+  const forced = await play("all");
+  assert.ok(forced >= 1, `${forced} compaction steps over 120 requests with the reasoning sent back`);
 });
 
 test("discovery asks the server's own template whether it keeps reasoning before the last user message", async () => {
@@ -265,8 +278,8 @@ async function thinkingConversation({ style, ctx, llama = true, cutoff = false, 
     thoughts: new Set(provider.captured.map(entry => entry.reply?.thinking).filter(Boolean)), statuses: listRuns(conversationId).map(run => run.status), conversationId };
 }
 
-test("Qwen3.8-like template at 128k: every turn carries its own reasoning into both runs, and every request extends the server's cache", async () => {
-  const { captured, requests, reasoned: turns, probes, thoughts, statuses, capacity } = await thinkingConversation({ style: "preserve", ctx: 131072 });
+test("forced, Qwen3.8-like template at 128k: every turn carries its own reasoning into both runs, and every request extends the server's cache", async () => {
+  const { captured, requests, reasoned: turns, probes, thoughts, statuses, capacity } = await thinkingConversation({ style: "preserve", ctx: 131072, env: { SPARK_REASONING_ECHO: "all" } });
   assert.deepEqual(statuses, ["completed", "completed"]); assert.ok(probes.length >= 2, "each run's discovery asks the template");
   assert.ok(capacity.length >= 2 && capacity.every(line => Buffer.byteLength(line) < 650), "one run.capacity line per run, within the log bound");
   assert.deepEqual(capacity.map(line => [JSON.parse(line).pastReasoning, JSON.parse(line).echo]), capacity.map(() => ["all", "all"]), "the log says what the run sends back");
@@ -295,12 +308,18 @@ test("Qwen3-like template: none by default; forced, only the current run's turns
   assert.ok(followUp.some(message => message.reasoning_content), "its own read_file turn carries its reasoning");
 });
 
-test("no reasoning goes back below 128k, to a server without a llama.cpp template, or when switched off", async () => {
-  for (const [label, options] of [["64k", { style: "preserve", ctx: 65536 }], ["hosted-like", { style: "preserve", ctx: 131072, llama: false, env: { SPARK_REASONING_ECHO: "all" } }],
-    ["off", { style: "all", ctx: 131072, env: { SPARK_REASONING_ECHO: "off" } }]]) {
-    const { reasoned: turns, statuses, probes } = await thinkingConversation(options);
+test("no reasoning goes back by default, to a server without a llama.cpp template, or when switched off", async () => {
+  for (const [label, options] of [["default", { style: "preserve", ctx: 131072 }], ["default 256k", { style: "all", ctx: 262144 }],
+    ["hosted-like", { style: "preserve", ctx: 131072, llama: false, env: { SPARK_REASONING_ECHO: "all" } }], ["off", { style: "all", ctx: 131072, env: { SPARK_REASONING_ECHO: "off" } }]]) {
+    const { captured, reasoned: turns, statuses, probes, capacity } = await thinkingConversation(options);
     assert.deepEqual(statuses, ["completed", "completed"], label); assert.equal(turns.length, 0, label);
     if (label === "hosted-like") assert.equal(probes.length, 0, "no /props, no template probe");
+    if (label.startsWith("default")) {
+      assert.deepEqual(capacity.map(line => [JSON.parse(line).pastReasoning, JSON.parse(line).echo]), capacity.map(() => ["all", "none"]), "the template keeps reasoning, the run sends none");
+      // Every warm request leaves the cache where the request before it ended: the turn after it, without its reasoning.
+      const rows = slotReplay(captured, options.style);
+      assert.deepEqual(rows.slice(1).filter((row, index) => row.prefix !== rows[index].bytes).map(row => `${row.run}.${row.round}`), [], label);
+    }
     closeDb(); delete globalThis.sparkSteering;
   }
 });
@@ -379,32 +398,35 @@ test("history compacted at a smaller window comes back whole without earlier run
 });
 
 test("a cold start the app sees, its own local server started after the conversation's last run on it, drops earlier runs' reasoning", async () => {
-  useProvider("http://127.0.0.1:1/v1");
+  useProvider("http://127.0.0.1:1/v1", { SPARK_REASONING_ECHO: "all" });
   const conv = createConversation("Cold starts"), cfg = config();          // local: http://127.0.0.1:8080, the app's own port by default
   addMessage(conv.id, "user", "First"); const first = addMessage(conv.id, "assistant", "Done", { reasoning: "thought" });
-  assert.equal(echoAtRunStart(conv.id, cfg, 131072), false, "no server of its own runs: taken as warm, even on its port");
+  assert.equal(echoAtRunStart(conv.id, cfg), false, "no server of its own runs: taken as warm, even on its port");
   assert.equal(getAgentState(conv.id).reasoningFrom, "");
   ownServer(); delete globalThis.sparkReasoningServed;                     // the app restarts and starts its server
-  assert.equal(echoAtRunStart(conv.id, cfg, 131072), true, "a new app process has sent nothing to the server it starts");
+  assert.equal(echoAtRunStart(conv.id, cfg), true, "a new app process has sent nothing to the server it starts");
   assert.equal(getAgentState(conv.id).reasoningFrom, first.id);
   const second = addMessage(conv.id, "user", "Second");
-  assert.equal(echoAtRunStart(conv.id, cfg, 131072), false, "the same server in the same process keeps the conversation");
+  assert.equal(echoAtRunStart(conv.id, cfg), false, "the same server in the same process keeps the conversation");
   assert.equal(getAgentState(conv.id).reasoningFrom, first.id);
   // A model reload stops the server and starts another: its generation changes (pid null so this process is not stopped).
   globalThis.sparkChatLlama.pid = null; await stopLocalServer({ preserveSelection: true }); globalThis.sparkChatLlama.pid = process.pid;
-  assert.equal(echoAtRunStart(conv.id, cfg, 131072), true, "a model reload");
+  assert.equal(echoAtRunStart(conv.id, cfg), true, "a model reload");
   assert.equal(getAgentState(conv.id).reasoningFrom, second.id);
   addMessage(conv.id, "user", "Third"); delete globalThis.sparkReasoningServed; // an app restart
-  assert.equal(echoAtRunStart(conv.id, config({ pastReasoning: "run" }), 131072), true, "a run that sends no reasoning starts cold too");
+  assert.equal(echoAtRunStart(conv.id, config({ reasoningChoice: "off", reasoningSource: "model" })), true, "a run that sends no reasoning starts cold too");
   assert.equal(getAgentState(conv.id).reasoningFrom, second.id, "but moves nothing");
-  assert.equal(echoAtRunStart(conv.id, cfg, 131072), false, "and its request reached the server");
-  delete globalThis.sparkReasoningServed; process.env.LLAMA_PORT = "18097";
-  assert.equal(echoAtRunStart(conv.id, cfg, 131072), false, "a server on another port is not the app's own");
+  assert.equal(echoAtRunStart(conv.id, cfg), false, "and its request reached the server");
+  delete globalThis.sparkReasoningServed; delete process.env.SPARK_REASONING_ECHO;
+  assert.equal(echoAtRunStart(conv.id, cfg), true, "by default the same cold start (run.capacity logs it)");
+  assert.equal(getAgentState(conv.id).reasoningFrom, second.id, "and moves nothing either");
+  delete globalThis.sparkReasoningServed; process.env.SPARK_REASONING_ECHO = "all"; process.env.LLAMA_PORT = "18097";
+  assert.equal(echoAtRunStart(conv.id, cfg), false, "a server on another port is not the app's own");
   assert.equal(getAgentState(conv.id).reasoningFrom, second.id);
 });
 
-test("after an app restart the follow-up sends no earlier reasoning: its first request is processed whole anyway, and its own turns extend it", async () => {
-  const { captured, requests, statuses, capacity, conversationId, thoughts } = await thinkingConversation({ style: "preserve", ctx: 131072, restart: true });
+test("forced, after an app restart the follow-up sends no earlier reasoning: its first request is processed whole anyway, and its own turns extend it", async () => {
+  const { captured, requests, statuses, capacity, conversationId, thoughts } = await thinkingConversation({ style: "preserve", ctx: 131072, restart: true, env: { SPARK_REASONING_ECHO: "all" } });
   assert.deepEqual(statuses, ["completed", "completed"]);
   assert.equal(capacity.filter(line => JSON.parse(line).coldStart === 1).length, 2, "each run.capacity line says so");
   const followUp = requests.filter(entry => entry.run === 2), own = new Set(captured.filter(entry => entry.run === 2).map(entry => entry.reply?.thinking));
