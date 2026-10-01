@@ -25,16 +25,27 @@ export const NOUL_YES = 0.80, NOUL_NO = 0.30, NOUL_YES_WITH_GAP = 0.85, CHOICE_D
  * reviews to check it against, and the owner confirms it. Every review stores it, so a retune applies to new runs only.
  */
 export const PROBLEM_LEAN = 0.60;
-export const REVIEW_THRESHOLDS: Required<ReviewThresholds> = Object.freeze({ noulYes: NOUL_YES, noulNo: NOUL_NO, noulYesWithGap: NOUL_YES_WITH_GAP, choiceDecided: CHOICE_DECIDED, choiceConcern: CHOICE_CONCERN, problemLean: PROBLEM_LEAN });
+/**
+ * Deciding mass: a criterion (met / unmet / not shown) leans only when met and unmet together hold at least 40 % of its
+ * probability. "Not shown by evidence" is on neither side, whatever its rank, so not shown / unmet / met at 0.41 / 0.40 /
+ * 0.19 leans to Unmet just as 0.40 / 0.41 / 0.19 does; ranking the options flipped the run on a 0.01 shift. Below the
+ * mass the answer is mostly not shown, the abstention itself, and its share is noise: at 40 % Jev's ±0.02 moves the
+ * share by at most ±0.05, half the margin's distance from even odds. Provisional like PROBLEM_LEAN, for the owner to
+ * confirm; every review stores it.
+ */
+export const LEAN_MASS = 0.40;
+export const REVIEW_THRESHOLDS: Required<ReviewThresholds> = Object.freeze({ noulYes: NOUL_YES, noulNo: NOUL_NO, noulYesWithGap: NOUL_YES_WITH_GAP, choiceDecided: CHOICE_DECIDED, choiceConcern: CHOICE_CONCERN, problemLean: PROBLEM_LEAN, leanMass: LEAN_MASS });
 /** The lean margin of reviews stored before it was recorded: 0.60, the margin step R shipped with, whatever PROBLEM_LEAN becomes. */
 export const UNRECORDED_LEAN = 0.60;
+/** The deciding mass of reviews stored before it was recorded: 0.40, the mass the rule shipped with, whatever LEAN_MASS becomes. */
+export const UNRECORDED_LEAN_MASS = 0.40;
 /**
  * The thresholds a stored review was decided and routed at, so a retune never changes how an earlier run reads (its
  * route, badge, banner, reason and receipt rows): its own `thresholds`, today's for receipts written before phase B
- * stored any, and UNRECORDED_LEAN for a lean margin stored before 2026-10-01.
+ * stored any, and UNRECORDED_LEAN / UNRECORDED_LEAN_MASS for a lean margin and deciding mass it did not store.
  */
 export function storedThresholds(review?: Pick<SemanticReview, "thresholds"> | null): Required<ReviewThresholds> {
-  return { ...REVIEW_THRESHOLDS, ...review?.thresholds, problemLean: review?.thresholds?.problemLean ?? UNRECORDED_LEAN };
+  return { ...REVIEW_THRESHOLDS, ...review?.thresholds, problemLean: review?.thresholds?.problemLean ?? UNRECORDED_LEAN, leanMass: review?.thresholds?.leanMass ?? UNRECORDED_LEAN_MASS };
 }
 
 /** Criteria that inform the reader but never decide the verdict; code combines them with facts it computes itself (dates, source flags). */
@@ -122,38 +133,46 @@ export function openQuestions(review: Pick<SemanticReview, "answers" | "probabil
 const CHOICE_SIDES: Record<string, { favorable: string; problem: string[] }> = {
   addresses_request: { favorable: "provides_outcome", problem: ["explains_blocker", "other"] }, criterion: { favorable: "met", problem: ["unmet"] },
 };
+/** Sums and ratios of probabilities carry float noise (0.35 + 0.05 < 0.40); a figure at a margin counts as reaching it. */
+const atLeast = (value: number, margin: number) => value >= margin - 1e-9;
+/** Answers whose lean their split decides (problemShare), not their decision: undecided ones and "not shown by evidence". */
+const leansBySplit = (answer: ReviewAnswer) => answer.decision === "unclear" || answer.decision === "not_shown";
 /**
- * The share of an undecided answer's deciding probability on the problem side; null when it decides nothing. A noul
- * splits all of it between its problem answer and the other; a Choice weighs its problem options together against its
- * favorable one, so 0.40 / 0.30 / 0.30 on "provides" / "blocker" / "other" is 60 % against the outcome. "Not shown by
- * evidence" lies on neither side, and an answer whose most probable option it is, is the abstention itself.
+ * The share of an answer's deciding probability on the problem side; null when it decides nothing. A noul splits all of
+ * it between its problem answer and the other; a Choice weighs its problem options together against its favorable one,
+ * so 0.40 / 0.30 / 0.30 on "provides" / "blocker" / "other" is 60 % against the outcome. "Not shown by evidence" lies on
+ * neither side, whatever its rank: a criterion weighs unmet against met, and only when the two hold at least `mass`
+ * (LEAN_MASS); with less, the answer is mostly not shown, which is the abstention itself.
  */
-function problemShare(id: string, answer: ReviewAnswer): number | null {
+function problemShare(id: string, answer: ReviewAnswer, mass: number): number | null {
   // unsupported_completion asks whether there is a problem; every other noul asks whether something holds.
   if (answer.kind === "noul") return id === "unsupported_completion" ? answer.value : 1 - answer.value;
   const sides = CHOICE_SIDES[id.startsWith("criterion_") ? "criterion" : id];
-  if (!sides || answer.value === "not_shown") return null;
+  if (!sides) return null;
   const p = (option: string) => answer.probabilities[option] ?? 0;
   const problem = sides.problem.reduce((sum, option) => sum + p(option), 0), deciding = problem + p(sides.favorable);
-  return deciding > 0 ? problem / deciding : null;
+  return deciding > 0 && atLeast(deciding, mass) ? problem / deciding : null;
 }
+type LeanThresholds = Pick<Required<ReviewThresholds>, "problemLean" | "leanMass">;
 /**
- * Whether an answer points toward an unsupported claim or an unmet outcome: an undecided answer whose problem side holds
- * at least `lean` of its deciding probability (problemShare), or a decision against the favorable answer (a weak "does
- * not address it" or "unmet", an explained blocker, a flagged noul). A decided "not shown by evidence" is the abstention
- * itself; advisory questions never count. Reads phase-B answers and older probability-only receipts alike (reviewAnswers).
- * `lean` has no default: a stored answer leans at its review's margin (storedThresholds), never at today's constant.
+ * Whether an answer points toward an unsupported claim or an unmet outcome: an undecided answer, or a criterion not shown
+ * by evidence (decided or not), whose problem side holds at least the margin of its deciding probability (problemShare);
+ * or a decision against the favorable answer (a weak "does not address it" or "unmet", an explained blocker, a flagged
+ * noul). So a criterion leans by its probabilities, never by which option ranks first. Advisory questions never count.
+ * Reads phase-B answers and older probability-only receipts alike (reviewAnswers). The thresholds have no default: a
+ * stored answer leans at its review's own (storedThresholds), never at today's constants.
  */
-export function leansNegative(id: string, answer: ReviewAnswer, lean: number): boolean {
+export function leansNegative(id: string, answer: ReviewAnswer, thresholds: LeanThresholds): boolean {
   if (isAdvisory(id) || favorable(id, answer)) return false;
-  if (answer.decision === "unclear") { const share = problemShare(id, answer); return share !== null && share >= lean; }
+  if (leansBySplit(answer)) { const share = problemShare(id, answer, thresholds.leanMass); return share !== null && atLeast(share, thresholds.problemLean); }
   if (answer.kind === "noul") return answer.decision === (id === "unsupported_completion" ? "yes" : "no");
   if (id === "addresses_request") return answer.decision === "other" || answer.decision === "explains_blocker";
   return id.startsWith("criterion_") && answer.decision === "unmet";
 }
-/** The question ids whose answers lean toward a problem, in the order Jev answered them, at the review's stored margin unless `lean` re-scores it. */
+/** The question ids whose answers lean toward a problem, in the order Jev answered them, at the review's stored thresholds unless `lean` re-scores its margin. */
 export function negativeLeans(review: Pick<SemanticReview, "answers" | "probabilities" | "thresholds">, lean = storedThresholds(review).problemLean): string[] {
-  return Object.entries(reviewAnswers(review)).filter(([id, answer]) => leansNegative(id, answer, lean)).map(([id]) => id);
+  const thresholds = { ...storedThresholds(review), problemLean: lean };
+  return Object.entries(reviewAnswers(review)).filter(([id, answer]) => leansNegative(id, answer, thresholds)).map(([id]) => id);
 }
 
 /**
@@ -161,14 +180,16 @@ export function negativeLeans(review: Pick<SemanticReview, "answers" | "probabil
  * review needs review"). Jev is evidence, never authorization, and an abstention is not a concern. Loops, failed checks
  * and unfinished handoffs end needs_review in the loop itself, whatever a review said.
  * - supported: the run completes.
- * - not_verified: Jev abstained without leaning toward a problem (no problem side at the lean margin, not even odds), or
- *   judged favorably on excerpts only (partial review); the run completes with a visible "Jev: not verified". This
- *   includes an abstention on the answer repaired after a concern: that answer is what the user gets, and it is not a
- *   concern; the withdrawn answer's concern stays visible among the run's steps.
+ * - not_verified: Jev abstained without leaning toward a problem (no problem side at the lean margin, not even odds; a
+ *   criterion mostly not shown by evidence decides no side), or judged favorably on excerpts only (partial review); the
+ *   run completes with a visible "Jev: not verified". This includes an abstention on the answer repaired after a
+ *   concern: that answer is what the user gets, and it is not a concern; the withdrawn answer's concern stays visible
+ *   among the run's steps.
  * - unavailable: the review did not run; the run completes with "Jev: unavailable".
  * - needs_review: a concern (after its one repair), an explained blocker, or an abstention that leans negative.
- * A review routes at the margin stored with it (a fresh one stores PROBLEM_LEAN), so the run's status and every later
- * view of it agree after a retune; `lean` re-scores a stored review at another margin (scripts/jev-eval.mjs).
+ * A review routes at the margin and deciding mass stored with it (a fresh one stores PROBLEM_LEAN and LEAN_MASS), so the
+ * run's status and every later view of it agree after a retune; `lean` re-scores a stored review at another margin
+ * (scripts/jev-eval.mjs).
  */
 export type ReviewRoute = "supported" | "not_verified" | "unavailable" | "needs_review";
 export function reviewRoute(review: Pick<SemanticReview, "status" | "answers" | "probabilities" | "thresholds">, lean = storedThresholds(review).problemLean): ReviewRoute {
@@ -188,9 +209,9 @@ export function reviewSummary(review?: SemanticReview | null): { label: string; 
   if (onlyPartialReview(review)) return { label: NOT_VERIFIED, detail: "Favorable judgments on excerpts; the complete evidence was not checked.", tone: "unverified" };
   if (reviewAnswers(review).addresses_request?.decision === "explains_blocker") return { label: "Jev: blocker explained", detail: review.detail, tone: "neutral" };
   const thresholds = storedThresholds(review), { unclear, notShown } = openQuestions(review, thresholds), leaning = negativeLeans(review, thresholds.problemLean);
-  // A leaning question is named once, with where it leans, not again among the undecided ones.
-  const leaningLabels = new Set(leaning.map(id => reviewCriterionLabel(id, review))), open = unclear.filter(label => !leaningLabels.has(label));
-  const parts = [open.length ? `No clear judgment on: ${open.join("; ")}.` : "", notShown.length ? `Not shown by the supplied evidence: ${notShown.join("; ")}.` : ""].filter(Boolean);
+  // A leaning question is named once, with where it leans, not again among the undecided or not shown ones.
+  const leaningLabels = new Set(leaning.map(id => reviewCriterionLabel(id, review))), open = unclear.filter(label => !leaningLabels.has(label)), unshown = notShown.filter(label => !leaningLabels.has(label));
+  const parts = [open.length ? `No clear judgment on: ${open.join("; ")}.` : "", unshown.length ? `Not shown by the supplied evidence: ${unshown.join("; ")}.` : ""].filter(Boolean);
   // Only gaps that could change a decision earn the caveat; receipts written before phase B only know the boolean.
   const limited = review.gaps ? blockingGaps(review.gaps, Object.keys(reviewAnswers(review))).length > 0 : review.coverage === "excerpted";
   if (leaning.length) return { label: "Jev: possible concern", tone: "warning",
@@ -230,11 +251,11 @@ const CHOICE_LABELS: Record<string, string> = { provides_outcome: "Provides the 
  */
 function leanDirection(id: string, answer: ReviewAnswer, thresholds: Required<ReviewThresholds>): string {
   if (answer.kind === "noul") return answer.decision === "unclear" ? "leaning Flagged" : "Flagged";
-  if (answer.decision !== "unclear") return `${CHOICE_LABELS[answer.decision] ?? answer.decision}${(answer.decision === "other" || answer.decision === "unmet") && answer.confidence < thresholds.choiceConcern ? ", low confidence" : ""}`;
+  if (!leansBySplit(answer)) return `${CHOICE_LABELS[answer.decision] ?? answer.decision}${(answer.decision === "other" || answer.decision === "unmet") && answer.confidence < thresholds.choiceConcern ? ", low confidence" : ""}`;
   if (id !== "addresses_request") return `leaning ${CHOICE_LABELS.unmet}`;
   const p = (option: string) => answer.probabilities[option] ?? 0, total = p("provides_outcome") + p("explains_blocker") + p("other");
   const miss = p("other") >= p("explains_blocker") ? "other" : "explains_blocker";
-  return `leaning ${total > 0 && p(miss) / total >= thresholds.problemLean ? CHOICE_LABELS[miss] : "Does not provide the outcome"}`;
+  return `leaning ${total > 0 && atLeast(p(miss) / total, thresholds.problemLean) ? CHOICE_LABELS[miss] : "Does not provide the outcome"}`;
 }
 /** "Label (where it leans)" for each leaning question, as the banner and the badge's tooltip name them. */
 function leanList(review: SemanticReview, ids: string[]): string {
@@ -242,8 +263,8 @@ function leanList(review: SemanticReview, ids: string[]): string {
   return ids.map(id => `${reviewCriterionLabel(id, review)} (${leanDirection(id, answers[id], thresholds)})`).join("; ");
 }
 function decisionLabel(id: string, answer: ReviewAnswer, thresholds: Required<ReviewThresholds>): string {
-  // An undecided answer names a direction only when it leans toward a problem, so the row says what the run's route says.
-  if (answer.decision === "unclear" && leansNegative(id, answer, thresholds.problemLean)) return `Unclear, ${leanDirection(id, answer, thresholds)}`;
+  // An undecided or not shown answer names a direction only when it leans toward a problem, so the row says what the run's route says.
+  if (leansBySplit(answer) && leansNegative(id, answer, thresholds)) return `${answer.decision === "unclear" ? "Unclear" : CHOICE_LABELS.not_shown}, ${leanDirection(id, answer, thresholds)}`;
   if (answer.kind === "choice") {
     if (answer.decision === "unclear") return "Unclear";
     const weak = (answer.decision === "other" || answer.decision === "unmet") && answer.confidence < thresholds.choiceConcern;
@@ -254,11 +275,11 @@ function decisionLabel(id: string, answer: ReviewAnswer, thresholds: Required<Re
   return { yes: "Supported", no: "Flagged", unclear: "Unclear" }[answer.decision];
 }
 const percent = (value: number) => `${Math.round(value * 100)} %`;
-/** The number a decision came from; an undecided Choice lists every option it gave weight to, so the split is visible. */
+/** The number a decision came from; an undecided or not shown Choice lists every option it gave weight to, so the split its lean comes from is visible. */
 function decisionFigure(answer: ReviewAnswer): string {
   if (answer.kind === "noul") return `${percent(answer.value)} yes`;
   const confidence = `confidence ${answer.confidence.toFixed(2)}`;
-  if (answer.decision !== "unclear") return `${percent(answer.probabilities[answer.value] ?? 0)} · ${confidence}`;
+  if (!leansBySplit(answer)) return `${percent(answer.probabilities[answer.value] ?? 0)} · ${confidence}`;
   const options = Object.entries(answer.probabilities).filter(([, value]) => Math.round(value * 100) > 0).sort((a, b) => b[1] - a[1]);
   return [...options.map(([option, value]) => `${CHOICE_LABELS[option] ?? option} ${percent(value)}`), confidence].join(" · ");
 }

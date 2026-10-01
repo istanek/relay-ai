@@ -293,12 +293,14 @@ aktuálního buildu, takže stav přestával cokoli znamenat.
   něj nastaví needs_review. Jev zůstává důkazem: `reviewVerdict`, otázky, prahy, stav `uncertain`
   ani jedno opravné kolo po výhradě se neměnily. Smyčky, checky a handoff o stavu rozhodují
   dřív, než se Jev vůbec zeptá.
-- **Náklon k problému** (`leansNegative`, po opravě z 1. 10. níže): nerozhodnutá odpověď, jejíž
+- **Náklon k problému** (`leansNegative`, po opravách z 1. 10. níže): nerozhodnutá odpověď, jejíž
   strana problému drží aspoň `PROBLEM_LEAN` = 0,60 pravděpodobnosti, která o ní rozhoduje
   (`unsupported_completion` od 0,60, ostatní nouly do 0,40; u Choice volby problému dohromady
   proti příznivé volbě), a rozhodnutá Choice „neřeší požadavek“, „vysvětluje překážku“ nebo
-  „nesplněno“ (slabé záporné volby pod 0,75 se tak počítají také). „Neukázáno důkazy“ je samo
-  zdržení a nikam se nekloní; poradní otázky se nepočítají. Původní verze kroku brala sudou
+  „nesplněno“ (slabé záporné volby pod 0,75 se tak počítají také). „Neukázáno důkazy“ nepatří na
+  žádnou stranu: kritérium (i rozhodnuté „neukázáno“) se kloní podle „nesplněno“ proti „splněno“
+  bez ohledu na pořadí voleb, a jen když ty dvě drží aspoň `LEAN_MASS` = 0,40; převážně neukázané
+  kritérium je samo zdržení. Poradní otázky se nepočítají. Původní verze kroku brala sudou
   šanci 0,5 a u Choice jen nejpravděpodobnější volbu; `review.finished` nese hodnoty, takže jde
   přepočítat.
 - **Částečný posudek** (příznivá rozhodnutí jen nad výňatky) teď také dokončí běh s odznakem
@@ -343,8 +345,9 @@ Oprava po nezávislé kontrole (2026-10-01):
   se sčítá „vysvětluje překážku“ a „neřeší požadavek“ proti „dodává výsledek“, takže 0,40 / 0,30
   / 0,30 je 60 % proti výsledku a needs_review, i když nejpravděpodobnější volba je příznivá
   (typické částečné dodání s překážkou). U kritéria se „nesplněno“ váží proti „splněno“;
-  „neukázáno důkazy“ nerozhoduje ani jedním směrem, a když je nejpravděpodobnější volbou, je
-  odpověď samo zdržení. Stejný odstup jako u noulu: 55 % proti výsledku (0,45 / 0,35 / 0,20) se
+  „neukázáno důkazy“ nerozhoduje ani jedním směrem. (Tato oprava k tomu přidala výjimku: kritérium,
+  jehož nejpravděpodobnější volbou je „neukázáno“, se nekloní vůbec. Třetí kontrola níže ji nahradila
+  spojitou podmínkou `LEAN_MASS`.) Stejný odstup jako u noulu: 55 % proti výsledku (0,45 / 0,35 / 0,20) se
   ještě nekloní a dokončí běh jako „Jev: not verified“; kdyby měl stačit těsnější náklon, mění se
   jen `PROBLEM_LEAN`.
 - **Čitelné texty.** Banner i tooltip jmenují, kam se odpověď kloní, slovy účtenky: „Addresses
@@ -414,6 +417,30 @@ Druhá nezávislá kontrola (2026-10-01):
   `scripts/jev-eval.mjs --from` nad uloženými výsledky fáze C beze změny; Electron `scripts/ui-jev-review.mjs` (nově
   výhrada → oprava → částečný posudek živě i po znovuotevření, důvod náklonu u kroku a ve staženém záznamu, žádný
   zvláštní chybový řádek) a `scripts/ui-steering.mjs` na `.next-check`.
+
+Třetí nezávislá kontrola (2026-10-01):
+
+- **Kritérium se kloní podle pravděpodobností, ne podle pořadí voleb.** `problemShare` vracel u kritéria,
+  jehož nejpravděpodobnější volbou bylo „neukázáno“, null, takže se takové kritérium nikdy nenaklonilo. Na
+  remíze „neukázáno“ / „nesplněno“ pak posun o 0,01 přepínal výsledek: neukázáno 0,41 / nesplněno 0,40 / splněno
+  0,19 skončilo completed bez banneru, nesplněno 0,41 / neukázáno 0,40 / splněno 0,19 needs_review; a neukázáno
+  0,50 / nesplněno 0,45 / splněno 0,05 skončilo completed, i když „nesplněno“ bylo devětkrát pravděpodobnější než
+  „splněno“ (na f742022 všechny tři needs_review). Teď se kritérium kloní podle podílu „nesplněno“ proti
+  „splněno“ bez ohledu na to, která volba je nahoře, a to i u rozhodnutého „neukázáno“ (jinak by výsledek
+  přepínala brána rozhodnutí 0,60 na confidence, kterou Jev opakuje na ±0,05). „Převážně neukázáno“ zůstává
+  zdržením podle spojité veličiny: kritérium se kloní, jen když „splněno“ + „nesplněno“ drží aspoň `LEAN_MASS`
+  = 0,40. Zdůvodnění: při hmotě 0,40 pohne Jevův šum ±0,02 podílem nejvýš o ±0,05, tedy o polovinu odstupu
+  okraje 0,60 od sudé šance; pod ní je podíl šum. Je to **směrovací nastavení k potvrzení vlastníkem**, jako
+  `PROBLEM_LEAN`, a ukládá se s posudkem (`thresholds.leanMass`); posudky bez něj se čtou při 0,40
+  (`UNRECORDED_LEAN_MASS`; pravidlo podle pořadí voleb existovalo jen na této větvi a nikdy nevyšlo). Zaznamenané
+  zdržení z fáze C (splněno 0,33 / nesplněno 0,01 / neukázáno 0,66, podíl 3 %, hmota 0,34) zůstává „Jev: not
+  verified“ z obou důvodů. Řádek účtenky u nakloněného „neukázáno“ píše „Not shown by evidence, leaning Unmet“
+  a u každého „neukázáno“ ukazuje celé rozložení, ze kterého náklon plyne; tooltip jmenuje nakloněné kritérium
+  jednou (ne znovu pod „Not shown by the supplied evidence“). Porovnání s okraji je odolné vůči šumu plovoucí
+  čárky (0,35 + 0,05 < 0,40). Testy: remíza oběma směry a neukázáno 0,50 / nesplněno 0,45 / splněno 0,05 end to
+  end přes `executeRun` (needs_review, banner, důvod, krok „!“, řádek „Unclear, leaning Unmet“), převážně
+  neukázané kritérium end to end completed; hrany hmoty 0,40 / 0,39, rozhodnuté „neukázáno“, texty banneru,
+  tooltipu a řádků, uložená hmota 0,40 / 0,50 a posudek bez ní.
 
 ## Mimochodem: databáze profilu (opraveno 2026-09-23 dopoledne)
 

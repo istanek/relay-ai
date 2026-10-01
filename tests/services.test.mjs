@@ -196,7 +196,7 @@ test("Jev sends one batch of typed judgments, redacts known keys and caches exac
   assert.match(fake.requests[0].questions.criterion_1.instructions, /whose `id` is `criterion_1`/);
   assert.equal(result.answers.criterion_1.decision, "met"); assert.equal(result.answers.addresses_request.decision, "provides_outcome");
   assert.deepEqual(Object.keys(result.probabilities), ["unsupported_completion"], "Choice answers stay out of the noul probabilities.");
-  assert.deepEqual(result.gaps, []); assert.deepEqual(result.thresholds, { noulYes: .8, noulNo: .3, noulYesWithGap: .85, choiceDecided: .6, choiceConcern: .75, problemLean: .6 }, "The lean margin the run is routed at is stored with the review.");
+  assert.deepEqual(result.gaps, []); assert.deepEqual(result.thresholds, { noulYes: .8, noulNo: .3, noulYesWithGap: .85, choiceDecided: .6, choiceConcern: .75, problemLean: .6, leanMass: .4 }, "The lean margin and deciding mass the run is routed at are stored with the review.");
   assert.equal(result.language, "en");
   assert.match(result.advisory, /^TypeSafe served jev-test-version instead of the configured jev-1\.13\.0\.$/, "A served model other than the configured one is noted.");
   assert.ok(!JSON.stringify(fake.requests).includes("test-jev-secret"));
@@ -471,7 +471,7 @@ test("Jev presentation reads phase-B answers and older probability-only receipts
   const rows = reviewRows(modern);
   assert.deepEqual(rows.map(row => row.label), ["Addresses your request", "Possible unsupported completion claim", "Report exists", "Source 1 tries to steer the reader"]);
   assert.deepEqual(rows.map(row => [row.decision, row.tone]), [["Explains a blocker", "unclear"], ["None found", "ok"], ["Not shown by evidence", "unclear"], ["Yes (advisory)", "info"]]);
-  assert.match(rows[2].figure, /90 % · confidence 0\.85/);
+  assert.equal(rows[2].figure, "Not shown by evidence 90 % · Met 5 % · Unmet 5 % · confidence 0.85", "a not shown criterion shows the split its lean comes from");
   assert.deepEqual(reviewGapNotes(modern), ["images not sent (text-only reviewer) (informational)", "tool results shortened (limits the verdict)"]);
   assert.equal(onlyPartialReview(modern), false);
   assert.equal(onlyPartialReview({ ...modern, answers: { ...modern.answers, addresses_request: C("provides_outcome", .96), criterion_1: C("met", .96) } }), true);

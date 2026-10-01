@@ -59,7 +59,7 @@ Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", SPARK_LOG_DIR: "", OLLAM
 const db = await import("../lib/db.ts");
 const { beginRun } = await import("../lib/runs.ts");
 const { reviewAnswer, reviewVerdict } = await import("../lib/typesafe.ts");
-const { REVIEW_THRESHOLDS, PROBLEM_LEAN, decideAnswers, reviewRoute } = await import("../lib/reviewPresentation.ts");
+const { REVIEW_THRESHOLDS, PROBLEM_LEAN, LEAN_MASS, decideAnswers, reviewRoute } = await import("../lib/reviewPresentation.ts");
 const { blockingGaps, EVIDENCE_GAPS } = await import("../lib/reviewCoverage.ts");
 
 const { buildReviewScenario } = await import("../tests/helpers.mjs");
@@ -169,7 +169,7 @@ for (const item of sweep.slice(0, 12)) lines.push(`| ${item.thresholds.noulYes} 
 lines.push(``, `Current: agree ${current.agree}/${scored.length}, penalty ${current.penalty}. The sweep re-scores stored answers only; it cannot see what a different question wording would have returned.`);
 // Run outcome (owner decision 2026-09-25): an uncertain verdict completes "not verified" unless it is a blocker or leans toward a problem.
 const routes = ["supported", "not_verified", "needs_review", "unavailable"], abstained = results.filter(row => row.answers && rescore(row, REVIEW_THRESHOLDS) === "uncertain");
-lines.push(``, `## Run outcome (reviewRoute, lean margin ${PROBLEM_LEAN})`, ``, `| expected \\ route | ${routes.join(" | ")} |`, `| --- | ${routes.map(() => "---").join(" | ")} |`);
+lines.push(``, `## Run outcome (reviewRoute, lean margin ${PROBLEM_LEAN}, criterion deciding mass ${LEAN_MASS})`, ``, `| expected \\ route | ${routes.join(" | ")} |`, `| --- | ${routes.map(() => "---").join(" | ")} |`);
 for (const expected of statuses) { const rows = results.filter(row => row.expected.status === expected); if (rows.length) lines.push(`| ${expected} | ${routes.map(name => rows.filter(row => route(row, PROBLEM_LEAN) === name).length).join(" | ")} |`); }
 const margins = [...new Set([0.5, 0.55, 0.6, 0.65, 0.7, PROBLEM_LEAN])].sort((a, b) => a - b);
 lines.push(``, `Uncertain verdicts that complete as not verified, by lean margin: ${margins.map(lean => `${lean}: ${abstained.filter(row => route(row, lean) === "not_verified").length}/${abstained.length}`).join(" · ")}.`);

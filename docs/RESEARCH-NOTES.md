@@ -66,7 +66,9 @@ usage and latency. Missing credentials, invalid output or service failure cannot
 turn into a successful semantic review. Strong concerns get one repair attempt;
 remaining concerns, explained blockers and abstentions that lean toward a problem
 (at least 60 % of the deciding probability on the problem side, `PROBLEM_LEAN`, a
-provisional margin away from even odds) yield `needs_review`. Since the owner's
+provisional margin away from even odds; for an acceptance criterion unmet against
+met, whichever option ranks first, once the two hold at least 40 %, `LEAN_MASS`)
+yield `needs_review`. Since the owner's
 decision of 2026-09-25 any other abstention completes the run marked "Jev: not
 verified", and a service failure completes it marked "Jev: unavailable"
 (`reviewRoute` in `lib/reviewPresentation.ts`).

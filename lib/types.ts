@@ -169,8 +169,11 @@ export type CoverageGap = "answer_truncated" | "request_truncated" | "evidence_t
 export type ReviewAnswer =
   | { kind: "noul"; value: number; confidence: null; decision: "yes" | "no" | "unclear" }
   | { kind: "choice"; value: string; probabilities: Record<string, number>; confidence: number; decision: string };
-/** problemLean: the lean margin the run was routed at (reviewRoute); absent on reviews stored before 2026-10-01, which read at 0.60. */
-export type ReviewThresholds = { noulYes: number; noulNo: number; noulYesWithGap: number; choiceDecided: number; choiceConcern: number; problemLean?: number };
+/**
+ * problemLean and leanMass: the lean margin and a criterion's deciding mass the run was routed at (reviewRoute); reviews
+ * stored without them read at 0.60 and 0.40 (storedThresholds).
+ */
+export type ReviewThresholds = { noulYes: number; noulNo: number; noulYesWithGap: number; choiceDecided: number; choiceConcern: number; problemLean?: number; leanMass?: number };
 /** Code-facing provenance of state.evidence, same order and length; stored next to the judgment, never sent to the reviewer. */
 export type EvidenceIndexEntry = { tool: string; message_id: string; tool_call_id: string | null; created: number; state: string; original_bytes: number; original_sha256: string; supplied_bytes: number; excerpted: boolean; action_excerpted: boolean; earlier_run?: boolean };
 export type SemanticReview = {
