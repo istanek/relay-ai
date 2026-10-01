@@ -1,0 +1,87 @@
+"use client";
+import { useRef, useState } from "react";
+import type { OfflineModel } from "@/lib/offlineModels";
+import { requestedWindow, type LocalWindowFacts } from "@/lib/localWindow";
+import LocalModelImageSupport, { imageChip } from "./LocalModels";
+
+const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+const kilo = (tokens: number) => `${Math.round(tokens / 1024)}K`;
+const SOURCE = { setting: "server context window", legacy: "LLAMA_MAX_CTX", agent: "Agent context window" } as const;
+const chevron = <svg className="sp-lm-chevron" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" /></svg>;
+
+/** The window a model starts with: the requested window, never more than it was trained for. */
+function loadsAt(model: OfflineModel, facts: LocalWindowFacts | null): string {
+  if (!facts) return "";
+  const requested = requestedWindow(facts);
+  return model.trainedContext > 0 && model.trainedContext < requested.tokens
+    ? `Loads with ${model.trainedContext.toLocaleString("en-US")} tokens (the model's maximum)`
+    : `Loads with ${requested.tokens.toLocaleString("en-US")} tokens (${SOURCE[requested.source]})`;
+}
+
+/**
+ * Installed models, one row each: what it is, at most two chips, one primary action and one Details
+ * button. Details stay mounted while closed, so image preparation keeps its progress and state.
+ */
+export default function InstalledModels({ models, serverImages, busy, serverLoading, changing, blocked, libraryDisabled, facts, onLoad, onDelete, onPrepared }: {
+  models: OfflineModel[]; serverImages?: boolean; busy: string | null; serverLoading: string | null;
+  /** A model is loading or stopping, or Delete runs: no other change may start. */
+  changing: boolean;
+  /** Why loading is unavailable now (a chat runs), or "". */
+  blocked: string; libraryDisabled: boolean; facts: LocalWindowFacts | null;
+  onLoad: (model: OfflineModel) => void; onDelete: (model: OfflineModel) => void; onPrepared: () => void;
+}) {
+  const [open, setOpen] = useState<Record<string, boolean>>({}), [progress, setProgress] = useState<Record<string, number>>({});
+  const opened = useRef(new Set<string>());
+  const toggle = (file: string, value?: boolean) => setOpen(current => ({ ...current, [file]: value ?? !current[file] }));
+  const reportProgress = (file: string, share: number | null) => {
+    setProgress(current => {
+      if (share === null) { if (!(file in current)) return current; const next = { ...current }; delete next[file]; return next; }
+      return current[file] === share ? current : { ...current, [file]: share };
+    });
+    // Preparation opens the row once, so its progress and Cancel are in view; closing it again sticks.
+    if (share !== null && !opened.current.has(file)) { opened.current.add(file); toggle(file, true); }
+    if (share === null) opened.current.delete(file);
+  };
+  const changeReason = changing ? "Wait for the current model change to finish." : blocked;
+  return <ul className="sp-local-list" aria-label="Downloaded models">
+    {models.map((model, index) => {
+      const gguf = model.format !== "safetensors", expanded = Boolean(open[model.file]), id = `sp-lm-details-${index}`;
+      const chip = imageChip(model, model.loaded ? serverImages : undefined), preparing = progress[model.file];
+      const place = !gguf ? model.availability === "incomplete" ? "Incomplete download" : "Needs a separate server" : model.external ? "External file" : "";
+      const loading = busy === model.file || serverLoading === model.name;
+      const meta = [gib(model.bytes), gguf ? "GGUF" : "Safetensors", model.quantization, model.architecture, model.trainedContext > 0 ? `trained to ${kilo(model.trainedContext)}` : ""].filter(Boolean).join(" · ");
+      const openImages = () => { toggle(model.file, true); requestAnimationFrame(() => document.getElementById(id)?.querySelector<HTMLElement>("[role=group] button, [role=group]")?.focus()); };
+      return <li key={model.file} className={[model.loaded && "loaded", expanded && "is-open"].filter(Boolean).join(" ") || undefined}>
+        <div className="sp-lm-row">
+          <div className="sp-lm-row-main"><strong>{model.name}</strong><small>{meta}</small></div>
+          <div className="sp-lm-chips">
+            {preparing !== undefined ? <button type="button" className="sp-lm-chip is-accent" onClick={openImages}>Preparing images {Math.round(preparing * 100)}%</button>
+              : chip && (chip.actionable ? <button type="button" className={`sp-lm-chip is-${chip.tone}`} onClick={openImages} title="Show image support">{chip.label}</button>
+                : <span className={`sp-lm-chip is-${chip.tone}`}>{chip.label}</span>)}
+            {place && <span className={place === "Incomplete download" ? "sp-lm-chip is-warn" : "sp-lm-chip"}>{place}</span>}
+          </div>
+          <div className="sp-lm-slot">
+            {gguf && (loading ? <button type="button" disabled>Loading…</button>
+              : model.loaded ? <span className="sp-lm-chip is-running">Running</span>
+              : <button type="button" disabled={Boolean(changeReason)} title={changeReason || undefined} onClick={() => onLoad(model)}>Load</button>)}
+          </div>
+          <button type="button" className="sp-lm-details-toggle" aria-expanded={expanded} aria-controls={id} aria-label={`Details for ${model.name}`} onClick={() => toggle(model.file)}>Details{chevron}</button>
+        </div>
+        <div className="sp-lm-row-details" id={id} hidden={!expanded}>
+          {gguf && <section className="sp-lm-kv" aria-label="Image support"><span>Image support</span>
+            <LocalModelImageSupport model={model} disabled={libraryDisabled} supportsImages={model.loaded ? serverImages : undefined} onPrepared={onPrepared} onProgress={share => reportProgress(model.file, share)} /></section>}
+          {!gguf && <div className="sp-lm-kv"><span>Serving</span><p>{model.reason}</p>
+            {model.requestedRuntime && <p>Selected server: {model.requestedRuntime === "vllm" ? "vLLM" : "SGLang"}. Check its support for this model before serving.</p>}</div>}
+          <div className="sp-lm-kv"><span>File</span><p>{model.external ? "External file · the original stays where it is" : "In the app's model library"}</p><code>{model.file}</code></div>
+          <div className="sp-lm-row-foot">
+            {model.repo && <a href={`https://huggingface.co/${model.repo}`} target="_blank" rel="noreferrer">{gguf ? "Model card ↗" : "Model card and serving instructions ↗"}</a>}
+            {gguf && <span>{loadsAt(model, facts)}</span>}
+            {(model.deleteDirectory || model.external) && (model.loaded ? <span className="sp-lm-note">Stop the model to {model.external ? "hide" : "delete"} it.</span>
+              : <button type="button" className="sp-lm-danger" disabled={Boolean(changeReason)} title={changeReason || undefined}
+                aria-label={model.external ? `Hide ${model.name} from the list` : `Delete ${model.name} from library`} onClick={() => onDelete(model)}>{model.external ? "Hide from list…" : "Delete from library…"}</button>)}
+          </div>
+        </div>
+      </li>;
+    })}
+  </ul>;
+}

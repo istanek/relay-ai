@@ -64,6 +64,9 @@ try {
     return route.fulfill({ json: {} }); // Never a real runtime or model download.
   });
   await page.getByRole("button", { name: "Settings", exact: true }).click(); await page.getByRole("button", { name: "Local models", exact: true }).click();
+  // Nothing is installed, so Local models opens on Get models; Review is a step there and its breadcrumb goes back.
+  await page.getByRole("tab", { name: /^Get models/ }).and(page.locator("[aria-selected=true]")).waitFor();
+  const back = () => page.getByRole("button", { name: "Get models", exact: true }).click();
   const recommendations = page.getByRole("region", { name: "Recommended local models", exact: true });
   const firstModel = recommendations.getByRole("article", { name: "Qwen3.8 27B", exact: true }), secondModel = recommendations.getByRole("article", { name: "Qwen3.6 35B-A3B", exact: true });
   await recommendations.getByText("Unified memory · counted once", { exact: true }).waitFor(); assert.equal(await recommendations.getByRole("article").count(), 2);
@@ -72,9 +75,11 @@ try {
   await secondModel.getByRole("button", { name: /Review download/ }).click();
   await page.getByRole("region", { name: "Hardware compatibility", exact: true }).getByText("May fit, with limitations", { exact: true }).waitFor();
   assert.equal(await page.getByLabel("GGUF file", { exact: true }).inputValue(), catalog[1].file); assert.equal(await page.getByLabel("Model runtime", { exact: true }).inputValue(), "llama"); assert.equal(download, undefined);
+  assert.equal(await recommendations.isVisible(), false, "the review replaces the list in place"); await back();
   await firstModel.getByRole("button", { name: /Review download/ }).click();
   await page.getByRole("region", { name: "Hardware compatibility", exact: true }).getByText("May fit, with limitations", { exact: true }).waitFor();
   assert.equal(await page.getByLabel("GGUF file", { exact: true }).inputValue(), catalog[0].file);
+  await back(); await recommendations.waitFor();
   recommendationMode = "small"; await recommendations.getByRole("button", { name: "Refresh recommendations", exact: true }).click(); await firstModel.getByText("Not recommended for this computer", { exact: true }).waitFor();
   assert.equal(await recommendations.getByText(/Starter pick/).count(), 0);
   recommendationMode = "partial"; await recommendations.getByRole("button", { name: "Refresh recommendations", exact: true }).click(); await secondModel.getByText("Fixture build unavailable", { exact: true }).waitFor();
@@ -83,14 +88,12 @@ try {
   assert.equal(await recommendations.getByRole("article").count(), 2); assert.equal(await firstModel.getByRole("button", { name: /Review download/ }).isDisabled(), true);
   recommendationMode = "normal"; await recommendations.getByRole("button", { name: "Refresh recommendations", exact: true }).click(); await recommendations.getByText("Starter pick · verify fit", { exact: true }).waitFor();
   assert.equal(recommendationRequests, 5, "recommendations are not refetched by the library's background job polling");
-  await page.getByText("Find & download from Hugging Face", { exact: true }).click(); // Close the panel opened by the recommendation.
   console.log("Automatic two-model shortlist, unified memory, pinned preselection, weak hardware and retry states passed.");
-  await page.getByText("Find & download from Hugging Face", { exact: true }).click();
   await page.getByLabel("Search Hugging Face", { exact: true }).fill("fixture/model"); await page.getByRole("button", { name: "Open repo", exact: true }).click();
   const file = page.getByLabel("GGUF file", { exact: true }), report = page.getByRole("region", { name: "Hardware compatibility", exact: true }), button = page.getByRole("button", { name: "Download & prepare", exact: true }), consent = page.getByRole("checkbox", { name: /I understand this model is not recommended/ });
   assert.equal(await button.isDisabled(), true); await file.selectOption(manifest.files[0].path);
   await report.getByText("Not recommended for this computer", { exact: true }).waitFor(); assert.equal(await button.isDisabled(), true); assert.equal(download, undefined);
-  assert.equal(await report.locator("dl div").filter({ hasText: "Total download" }).locator("dd").innerText(), "16.0 GiB");
+  assert.equal(await report.locator("dl div").filter({ hasText: "Total download" }).locator("dd").first().innerText(), "16.0 GiB");
   await report.scrollIntoViewIfNeeded(); await capture("model-too-large-light.png");
   await consent.check(); assert.equal(await button.isEnabled(), true); await consent.uncheck();
   await report.getByText("Smaller variants in this repository", { exact: true }).click(); await report.getByRole("button", { name: /small-Q4.gguf/ }).click();
@@ -107,9 +110,9 @@ try {
   mode = "normal"; await file.selectOption(manifest.files[0].path); await report.getByText("Not recommended for this computer", { exact: true }).waitFor(); await consent.check(); const accepted = page.waitForResponse(r => r.url().endsWith("/api/model-library") && r.request().method() === "POST" && r.request().postDataJSON().action === "download"); await button.click(); await accepted; assert.equal(download.acknowledgeRisk, true); assert.equal(download.file, manifest.files[0].path);
   await page.getByRole("checkbox", { name: /Download files only/ }).check(); await report.getByText("Not recommended for this computer", { exact: true }).waitFor(); assert.equal(await consent.isChecked(), false);
   await sessionFetch(env, base + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "dark" }) }); await page.reload();
-  await page.getByRole("button", { name: "Settings", exact: true }).click(); await page.getByRole("button", { name: "Local models", exact: true }).click(); await page.getByText("Find & download from Hugging Face", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click(); await page.getByRole("button", { name: "Local models", exact: true }).click();
   await page.getByLabel("Search Hugging Face", { exact: true }).fill("fixture/model"); await page.getByRole("button", { name: "Open repo", exact: true }).click(); await file.selectOption("small-Q4.gguf"); await report.getByText("Likely to fit in memory", { exact: true }).waitFor(); await report.scrollIntoViewIfNeeded(); await capture("model-fits-dark.png");
-  await page.getByText("Find & download from Hugging Face", { exact: true }).click(); await recommendations.scrollIntoViewIfNeeded(); await capture("recommendations-dark.png");
+  await back(); await recommendations.scrollIntoViewIfNeeded(); await capture("recommendations-dark.png");
   assert.deepEqual(errors, []); assert.ok(checks >= 12);
   console.log("PASS: model suitability UI, full-shard sizes, smaller variants, explicit override, stale/error/disk handling and light/dark themes. No real downloads or inference.");
 } catch (error) { console.error(log.slice(-2000)); if (page) console.error((await page.locator("body").innerText()).slice(-5000)); throw error; }

@@ -1,0 +1,94 @@
+"use client";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import type { OfflineModel } from "@/lib/offlineModels";
+import type { LocalWindowFacts } from "@/lib/localWindow";
+import ModelLibrary, { type LibrarySummary } from "./ModelLibrary";
+import RunningModelCard from "./RunningModelCard";
+import InstalledModels from "./InstalledModels";
+import type { WindowSaved } from "./ServerContextWindow";
+
+export type LocalView = "installed" | "get" | "advanced";
+/** The local server status as Home polls it (app/api/local-models). */
+export type LocalServerView = {
+  running: boolean; occupied?: boolean; ours: boolean; pid: number | null; port: number; model: string | null; baseUrl: string;
+  loading: string | null; error: string | null; restoring?: boolean; supportsImages?: boolean; contextTokens?: number; slots?: number; launchedContext?: number;
+};
+const VIEWS: [LocalView, string][] = [["installed", "Installed"], ["get", "Get models"], ["advanced", "Advanced"]];
+
+/**
+ * Settings > Local models: three views under one sticky row instead of one long column. Installed
+ * (the default once something is installed) answers what runs now and switches models; Get models
+ * downloads; Advanced holds the rare settings. Every view stays mounted, so switching is instant.
+ */
+export default function LocalModelsPage({ view, onView, models, scanned, server, busy, failure, scanError, refreshing, running, botName, selected, onLoad, onStop, onRefresh, onDelete, onWindowSaved }: {
+  /** null until the user picks a view: Installed when anything is installed or running, else Get models. */
+  view: LocalView | null; onView: (view: LocalView) => void;
+  models: OfflineModel[]; scanned: boolean; server: LocalServerView | null; busy: string | null; failure: string | null; scanError: string | null; refreshing: boolean;
+  /** A chat runs: the server refuses loads, stops and window changes until it finishes. */
+  running: boolean; botName: string; selected: boolean;
+  onLoad: (model: OfflineModel) => void; onStop: () => void; onRefresh: () => void; onDelete: (model: OfflineModel) => void;
+  onWindowSaved: (saved: WindowSaved) => void;
+}) {
+  const [facts, setFacts] = useState<LocalWindowFacts | null>(null), [factsError, setFactsError] = useState("");
+  const [summary, setSummary] = useState<LibrarySummary>({ active: false, progress: null, external: 0 }), [help, setHelp] = useState(false);
+  const tabs = useRef<Partial<Record<LocalView, HTMLButtonElement | null>>>({});
+  const current: LocalView = view ?? (!scanned || models.length || server?.ours || server?.loading ? "installed" : "get");
+  const changing = Boolean(busy || server?.loading);
+  const blocked = running ? "Available when the running chat finishes." : "";
+  // What the window rows depend on: read again when the server starts, stops or changes its window.
+  const serverKey = JSON.stringify([server?.ours, server?.running, server?.model, server?.loading, server?.launchedContext, server?.contextTokens]);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/local-models?window=1", { cache: "no-store", signal: controller.signal }).then(async response => {
+      const data = await response.json();
+      if (!response.ok || !data.window) throw new Error(data.error || "Could not read the server context window.");
+      setFacts(data.window); setFactsError("");
+    }).catch(caught => { if (!controller.signal.aborted) setFactsError((caught as Error).message); });
+    return () => controller.abort();
+  }, [serverKey]);
+  const show = (next: LocalView, focusTab = false) => { onView(next); if (focusTab) tabs.current[next]?.focus(); };
+  const onKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const next = event.key === "ArrowRight" ? index + 1 : event.key === "ArrowLeft" ? index - 1 : event.key === "Home" ? 0 : event.key === "End" ? VIEWS.length - 1 : null;
+    if (next === null) return;
+    event.preventDefault(); show(VIEWS[(next + VIEWS.length) % VIEWS.length][0], true);
+  };
+  const openFound = () => { show("get"); requestAnimationFrame(() => document.getElementById("sp-lm-found-title")?.focus()); };
+  return <div className="sp-lm">
+    <div className="sp-lm-nav">
+      <div className="sp-lm-tabs" role="tablist" aria-label="Local models views">{VIEWS.map(([id, label], index) =>
+        <button type="button" role="tab" key={id} id={`sp-lm-tab-${id}`} ref={node => { tabs.current[id] = node; }} aria-selected={current === id} aria-controls={`sp-lm-panel-${id}`}
+          tabIndex={current === id ? 0 : -1} onClick={() => show(id)} onKeyDown={event => onKey(event, index)}>
+          {label}{id === "installed" && scanned && <> <span className="sp-lm-count">{models.length}</span></>}
+          {id === "get" && summary.active && <> <span className="sp-lm-tab-progress"><i aria-hidden="true" />{summary.progress === null ? "…" : `${Math.round(summary.progress * 100)}%`}</span></>}
+        </button>)}</div>
+      <button type="button" className="sp-lm-quiet" aria-expanded={help} aria-controls="sp-lm-help" onClick={() => setHelp(value => !value)}><span aria-hidden="true">? </span>How it works</button>
+    </div>
+    <div className="sp-lm-help" id="sp-lm-help" role="note" aria-label="How local models work" hidden={!help}><ul>
+      <li>One model runs at a time. Load starts it and selects it for {botName}; another Load switches to that model.</li>
+      <li>Loading starts llama-server on port {server?.port ?? "8080"}. The Local · llama.cpp connection talks to it.</li>
+      <li>The last loaded model starts again with the app. Stop turns that off until you load a model again.</li>
+      <li>The server context window is how much text the model reads at once. A change applies at the next Load or Reload.</li>
+      <li>GGUF models run in this app. Safetensors need a separate server, such as vLLM.</li>
+    </ul></div>
+    <section className="sp-lm-panel" role="tabpanel" id="sp-lm-panel-installed" aria-labelledby="sp-lm-tab-installed" tabIndex={-1} hidden={current !== "installed"}>
+      <RunningModelCard server={server} models={models} busy={busy} failure={failure} facts={facts} factsError={factsError} blocked={blocked} botName={botName} selected={selected}
+        onReload={onLoad} onStop={onStop} onWindowSaved={saved => { setFacts(saved.window); onWindowSaved(saved); }} />
+      <div className="sp-lm-section-head">
+        <h3>Installed {scanned && <span className="sp-lm-count">{models.length}</span>}</h3>
+        <p>One model runs at a time. Load switches to it.</p>
+        <div className="sp-lm-head-actions">
+          <button type="button" className="sp-lm-quiet" aria-label="Refresh local models" disabled={refreshing || changing} onClick={onRefresh}><span aria-hidden="true">↻ </span>{refreshing ? "Refreshing…" : "Refresh"}</button>
+          <button type="button" className="sp-lm-link" onClick={() => show("get")}>+ Get models</button>
+        </div>
+      </div>
+      {scanError && <p className="sp-modal-warn" role="alert">{scanError}</p>}
+      {models.length ? <InstalledModels models={models} serverImages={server?.supportsImages} busy={busy} serverLoading={server?.loading ?? null} changing={changing} blocked={blocked}
+        libraryDisabled={changing || running} facts={facts} onLoad={onLoad} onDelete={onDelete} onPrepared={onRefresh} />
+        : scanned && !scanError && <div className="sp-lm-empty"><strong>No models installed yet</strong><p>Download a recommended model or any GGUF from Hugging Face. Nothing downloads until you review it.</p>
+          <div><button type="button" className="sp-lm-primary" onClick={() => show("get")}>Get models</button>
+            {summary.external > 0 && <button type="button" className="sp-lm-link" onClick={openFound}>or copy {summary.external === 1 ? "the GGUF file" : `${summary.external} GGUF files`} already on this computer</button>}</div></div>}
+    </section>
+    <ModelLibrary view={current} onView={show} disabled={changing || running} onDownloaded={onRefresh} installed={models} onLoad={onLoad}
+      loadBlocked={changing ? "Wait for the current model change to finish." : blocked} onSummary={setSummary} />
+  </div>;
+}

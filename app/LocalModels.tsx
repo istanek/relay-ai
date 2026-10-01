@@ -8,16 +8,33 @@ import styles from "./LocalModels.module.css";
 
 const size = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GiB` : `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
 
+/** The installed row's short image state; the group below holds the explanation and the actions. */
+export function imageChip(model: OfflineModel, supportsImages?: boolean): { label: string; tone: "accent" | "warn" | "muted"; actionable: boolean } | null {
+  if (model.format !== "gguf") return null;
+  const support = model.imageSupport;
+  if (model.loaded && supportsImages === true) return { label: "Images on", tone: "accent", actionable: false };
+  if (support?.status === "prepared") return { label: model.loaded ? "Images: Reload to use" : "Images ready", tone: "accent", actionable: false };
+  if (support?.status === "invalid") return { label: "Images need attention", tone: "warn", actionable: true };
+  if (support?.canPrepare) return { label: "Text only · add images", tone: "muted", actionable: true };
+  if (support) return { label: "Text only", tone: "muted", actionable: false };
+  return { label: "Images not checked", tone: "muted", actionable: true };
+}
+
 /** Component preparation never changes the loaded model or starts inference. */
-export default function LocalModelImageSupport({ model, disabled = false, supportsImages, onPrepared }: {
+export default function LocalModelImageSupport({ model, disabled = false, supportsImages, onPrepared, onProgress }: {
   model: OfflineModel; disabled?: boolean; supportsImages?: boolean; onPrepared: () => void;
+  /** The share prepared so far while a component downloads, else null: the collapsed row shows it. */
+  onProgress?: (progress: number | null) => void;
 }) {
   const [busy, setBusy] = useState(false), [job, setJob] = useState<DownloadJob | null>(null);
   const [error, setError] = useState(""), [notice, setNotice] = useState("");
   const [assessment, setAssessment] = useState<ModelFit | null>(null), [accepted, setAccepted] = useState(false);
   const callback = useRef(onPrepared); callback.current = onPrepared;
+  const progress = useRef(onProgress); progress.current = onProgress;
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const share = job?.status === "downloading" ? job.downloaded / Math.max(job.total, 1) : null;
+  useEffect(() => { progress.current?.(share); }, [share]);
   useEffect(() => {
     if (job?.status !== "downloading") return;
     const controller = new AbortController(); let timer: ReturnType<typeof setTimeout>;

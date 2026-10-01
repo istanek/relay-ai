@@ -1,6 +1,6 @@
 "use client";
 import { RECOMMENDED_OUTPUT_TOKENS } from "@/lib/outputBudget";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ConnectionSettings, EndpointModels, HarnessSettings } from "@/lib/types";
 import ContextSelect from "./ContextSelect";
 import AgentProfile from "./AgentProfile";
@@ -13,6 +13,7 @@ import BotTransfer from "./BotTransfer";
 import AboutSettings from "./AboutSettings";
 import DiagnosticsSettings from "./DiagnosticsSettings";
 import { LocalWindowNote } from "./LocalWindowLimits";
+import ServerContextWindow, { type WindowSaved } from "./ServerContextWindow";
 import type { BotProfile } from "@/lib/botTypes";
 import type { ReasoningChoice } from "@/lib/reasoning";
 import { ANTHROPIC_REASONING_NOTE } from "@/lib/reasoningMenu";
@@ -62,6 +63,9 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
   const [keyConfigured, setKeyConfigured] = useState(false);
   const [testResults, setTestResults] = useState<Record<string, string>>({});
   const [testing, setTesting] = useState("");
+  /** The draft as loaded, plus what was saved outside it since: Save settings shows on Local models only when they differ. */
+  const [savedDraft, setSavedDraft] = useState<{ settings: HarnessSettings; connections: ConnectionSettings } | null>(null);
+  const [windowRevision, setWindowRevision] = useState(0);
   const card = useRef<HTMLDivElement>(null);
   const testController = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -71,16 +75,25 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
     fetch("/api/agent-settings", { signal: controller.signal }).then(async response => {
       const data = await response.json(); if (!response.ok) throw new Error(data.error);
       setSettings(data.settings); setConnections(data.connections); setKeyConfigured(data.typeSafeKeyConfigured);
+      setSavedDraft({ settings: data.settings, connections: data.connections });
     }).catch(error => { if (!controller.signal.aborted) setError(error.message); });
     return () => { controller.abort(); testController.current?.abort(); previous?.focus(); };
   }, []);
-  // Loading a model can save a new connection while this editor is open.
-  // Merge that entry so saving this draft retains it and all unrelated edits.
-  useEffect(() => {
-    if (!localConnection) return;
-    setConnections(current => current && !current.endpoints.some(endpoint => endpoint.id === localConnection.id)
-      ? { ...current, endpoints: [...current.endpoints, localConnection] } : current);
-  }, [localConnection]);
+  // Loading a model can save a new connection, and the server window saves at once, while this editor is open.
+  // Merge both into the draft and into what counts as saved, so saving the draft keeps them and all unrelated edits.
+  const mergeLocal = useCallback((local: Connection) => {
+    const merge = (current: ConnectionSettings) => {
+      const existing = current.endpoints.find(endpoint => endpoint.id === local.id);
+      if (!existing) return { ...current, endpoints: [...current.endpoints, local] };
+      if (existing.contextTokens === local.contextTokens && existing.contextFrom === local.contextFrom) return current;
+      return { ...current, endpoints: current.endpoints.map(endpoint => endpoint.id === local.id ? { ...endpoint, contextTokens: local.contextTokens, contextFrom: local.contextFrom } : endpoint) };
+    };
+    setConnections(current => current && merge(current));
+    setSavedDraft(current => current && { ...current, connections: merge(current.connections) });
+  }, []);
+  useEffect(() => { if (localConnection) mergeLocal(localConnection); }, [localConnection, mergeLocal]);
+  const windowSaved = (saved: WindowSaved) => { mergeLocal(saved.connection); setWindowRevision(value => value + 1); };
+  const dirty = Boolean(settings && connections && savedDraft && (typeSafeKey || removeTypeSafeKey || JSON.stringify({ settings, connections }) !== JSON.stringify(savedDraft)));
   const save = async () => {
     setSaving(true); setError("");
     try {
@@ -202,9 +215,11 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
                   <label className="sp-agent-field"><span>Server type</span><select aria-label="Server type" value={endpoint.type} onChange={event => updateConnection(endpoint.id, { type: event.target.value as Connection["type"] })}><option value="ollama">Ollama</option><option value="openai">OpenAI-compatible</option><option value="anthropic">Anthropic Messages API</option></select></label>
                 </div>
                 <KeyField label="API key" configured={endpoint.keyConfigured} value={endpoint.apiKey} removed={endpoint.removeKey} onChange={(apiKey, removeKey) => updateConnection(endpoint.id, { apiKey, removeKey })} />
-                {/* The local connection's field decides the window llama-server starts with; elsewhere it only lowers the Agent setting. */}
-                <ContextSelect label={endpoint.localServer ? "Server context window" : "Server context cap (optional)"} value={endpoint.contextTokens} optional onChange={contextTokens => updateConnection(endpoint.id, { contextTokens, contextFrom: undefined })} />
-                {endpoint.localServer && <LocalWindowNote connection={endpoint} agent={settings.contextTokens} />}
+                {/* The local connection's field decides the window llama-server starts with and saves at once, as on Local models; elsewhere it only lowers the Agent setting. */}
+                {endpoint.localServer ? <>
+                  <ServerContextWindow value={endpoint.contextTokens} agent={settings.contextTokens} onSaved={windowSaved} />
+                  <LocalWindowNote key={windowRevision} connection={endpoint} agent={settings.contextTokens} />
+                </> : <ContextSelect label="Server context cap (optional)" value={endpoint.contextTokens} optional onChange={contextTokens => updateConnection(endpoint.id, { contextTokens, contextFrom: undefined })} />}
                 <label className="sp-agent-field"><span>Reasoning</span><select aria-label="Reasoning" value={endpoint.type === "anthropic" ? "off" : endpoint.reasoning || "auto"} disabled={endpoint.type === "anthropic"} onChange={event => updateConnection(endpoint.id, { reasoning: event.target.value as ReasoningChoice })}>
                   {reasoningOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
                 <p className="sp-modal-note">{endpoint.type === "anthropic" ? ANTHROPIC_REASONING_NOTE : "Auto keeps each model's own depth, but Ollama models that default to Max run at High. A level a model lacks uses its nearest one; some models cannot turn thinking off. Recovery after an output limit and closing summaries use low reasoning. The model menu can override this setting for each model."}</p>
@@ -279,7 +294,12 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
           <p className="sp-modal-note">Agents keep working when you switch chats or reload the page. Keep the application server running. Stop cancels the selected chat's run.</p>
         </div>}
       </fieldset> : <p>Loading settings…</p>}
-      <footer>{["identity", "appearance", "mcp", "skills", "obsidian", "transfer", "diagnostics", "about"].includes(tab) ? <><span>{tab === "about" ? "" : tab === "diagnostics" ? "Read-only. Copy the report when asking for help." : tab === "appearance" ? "Appearance is saved automatically." : tab === "transfer" ? "Review compatibility before importing." : "Each section has its own Save control."}</span><button type="button" onClick={onClose}>Done</button></> : <><span>Keys are stored in the app's local configuration.</span><button type="button" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button></>}</footer>
+      <footer>{tab === "local" ? <>
+        {/* Every Local models action saves itself; Save settings appears only for unsaved edits made in other sections. */}
+        <span>{dirty ? "Other sections have unsaved changes." : "Model changes apply immediately."}</span>
+        <div className="sp-footer-actions">{dirty && <button type="button" className="is-primary" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button>}
+          <button type="button" className={dirty ? undefined : "is-primary"} onClick={onClose}>Done</button></div>
+      </> : ["identity", "appearance", "mcp", "skills", "obsidian", "transfer", "diagnostics", "about"].includes(tab) ? <><span>{tab === "about" ? "" : tab === "diagnostics" ? "Read-only. Copy the report when asking for help." : tab === "appearance" ? "Appearance is saved automatically." : tab === "transfer" ? "Review compatibility before importing." : "Each section has its own Save control."}</span><button type="button" onClick={onClose}>Done</button></> : <><span>Keys are stored in the app's local configuration.</span><button type="button" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button></>}</footer>
       </div>
     </div>
   </section>;
