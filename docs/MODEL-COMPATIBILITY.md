@@ -2,15 +2,16 @@
 
 ## Automatic RTX Spark shortlist
 
-Opening **Settings > Local models** automatically shows **This computer** and two
-starting models: **Qwen3.8 27B** and **Qwen3.6 35B-A3B**. The shortlist deliberately
-contains only these two; the existing Hugging Face search remains below it.
+**Settings > Local models > Get models** automatically shows this computer's
+hardware and two starting models: **Qwen3.8 27B** and **Qwen3.6 35B-A3B**. The
+shortlist deliberately contains only these two; Hugging Face search follows it.
 Both use the explicit Unsloth `UD-Q4_K_M` build. This is a reviewed four-bit default,
 not an automatic search for the highest precision or a claim of measured quality.
 Sizes and availability come from Hugging Face and are pinned to an immutable
 revision, rather than copied from a screenshot. **Review download** opens that
-exact build in the existing download panel and performs a fresh fit check. It does
+exact build as a review step in place and performs a fresh fit check. It does
 not start a transfer, install a runtime, change the active model or change context.
+An installed recommendation shows **Installed**, one being downloaded its progress.
 
 The hardware overview shows RAM, available RAM, GPU identity/VRAM where measured,
 disk space and unified memory. NVIDIA RTX Spark N1X is recognized by its specific
@@ -73,8 +74,8 @@ fixtures, not downloaded models or measured model performance on RTX Spark.
 
 ## Manual search and download checks
 
-In **Settings > Local models > Find & download from Hugging Face**, select a
-repository and GGUF variant (or a Safetensors snapshot). The app automatically
+In **Settings > Local models > Get models**, search Hugging Face, open a
+repository and select a GGUF variant (or a Safetensors snapshot). The app automatically
 checks the computer running its server and shows a memory assessment before
 enabling the download button. This is the app's computer, not a remote model
 server or a browser client's machine.
@@ -108,7 +109,8 @@ An ambiguous pairing blocks preparation rather than choosing an arbitrary file.
 **No image component selected** does not claim that a model supports images.
 
 Previously downloaded models from a pinned Hugging Face repository can offer
-**Prepare image support** in **Downloaded models**. This checks the existing
+**Prepare image support** in the model's **Details** under **Installed** (the row's
+**Text only · add images** chip opens it). This checks the existing
 model's source and downloads only the missing component. The same disk and
 memory checks apply; preparation reports progress and can be cancelled. Failed
 or cancelled preparation does not reload the model. Imported files and models

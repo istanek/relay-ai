@@ -208,8 +208,9 @@ before launching it. The launcher uses the existing local settings and history.
 - Deleting an imported library copy previously exposed its still-existing source
   file through the external directory scan. Imported originals are now hidden
   from the inventory after successful deletion, while their files stay intact.
-  External rows have **Remove from list**; **Import existing models → Show in
-  list** restores visibility. Path/origin details distinguish the two copies.
+  External rows have **Hide from list** in their Details; **Get models → Already
+  on this computer → Show in list** restores visibility. Path/origin details
+  distinguish the two copies.
 - Image preparation now recognizes canonical F16/BF16/F32 projector variants in
   the same snapshot and chooses F16. Mixed model families and arbitrary ambiguous
   mappings remain rejected. The reported pinned Qwen snapshot has those three
@@ -508,8 +509,9 @@ instead of silently dropped or routed to another provider. Unknown metadata
 remains unknown. Image captions now sit below the preview and wrap within its
 width rather than inheriting the narrow run-step icon column.
 
-For an existing supported Qwen: **Settings > Local models > Prepare image
-support > Reload**, then confirm **Images enabled**. See
+For an existing supported Qwen: **Settings > Local models > Installed > Details >
+Prepare image support**, then **Reload** on the running card and confirm
+**Images on** (**Images enabled** in Details). See
 [compatibility and actual validation](MODEL-COMPATIBILITY.md).
 
 ### Mia's later context failure
@@ -735,6 +737,7 @@ packages must be built and tested on a Mac.
 | Checks, approvals and uncertain actions | `lib/artifactVerification.ts`, `lib/verification.ts`, `lib/toolApprovals.ts`, `lib/commandSafety.ts`, `lib/toolOperations.ts`, `lib/execution.ts` |
 | Google and mail projection | `lib/googleWorkspace.ts`, `lib/googleCredentialStore.ts`, `lib/googleWorkspaceTools.ts`, `lib/googleWorkspacePolicy.ts`, `lib/googleObservation.ts`, `app/AccountsSettings.tsx` |
 | Local models and image preparation | `lib/modelLibrary.ts`, `lib/modelVision.ts`, `lib/modelFiles.ts`, `lib/localModels.ts`, `lib/offlineModels.ts`, `lib/imageInput.ts`, `lib/imageEvidence.ts`, `app/LocalModels.tsx` |
+| Settings > Local models page | `app/LocalModelsPage.tsx` (views, facts), `app/RunningModelCard.tsx`, `app/InstalledModels.tsx`, `app/ModelLibrary.tsx` (Get models, review, Advanced), `app/ServerContextWindow.tsx` (immediate save via `app/api/local-models/window/route.ts`), `app/localModels.css` |
 | HTTP and Windows commands | `proxy.ts`, `lib/httpPerimeter.ts`, `lib/windowsJob.ts`, `lib/workspace.ts`, `electron/html-verifier.js` |
 | Durable history and memory | `lib/db.ts`, `lib/agentMemory.ts`, `lib/observations.ts`, `lib/historicalArguments.ts` |
 | Diagnostics | `lib/log.ts` (JSON lines under `<profile>/logs/`), `scripts/llama-grammar-check.mjs`, `scripts/jev-judgments-report.mjs` (stored Jev decisions, read-only, for threshold labelling) |
@@ -748,7 +751,8 @@ prompt usage is not the last request's context. A receipt's last successful
 context estimate can precede the request that failed to prepare. Do not infer
 GPU exhaustion or an architecture mismatch from a generic failure label.
 
-Useful isolated scripts include `ui-model-images.mjs`, `ui-run-activity.mjs`,
+Useful isolated scripts include `ui-local-models-page.mjs` (every Local models
+view, light/dark at 1440 and 1024 wide), `ui-model-images.mjs`, `ui-run-activity.mjs`,
 `ui-local-launcher.mjs`, `ui-http-perimeter.mjs` and `ui-packaged.mjs`. Read their
 inputs before running. Live model/mail scripts are opt-in and require configured
 services; do not copy private credentials or proof data into test fixtures.
