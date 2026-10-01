@@ -57,6 +57,20 @@ test("artifactFromRun opens the last Markdown or image change of a finished run 
   assert.equal(artifactFromRun(run("r1", "completed")), null);
 });
 
+test("artifactFromRun opens the run's own document at the end, never the browser screenshot it took last", () => {
+  const shot = (sha256) => ({ path: `screenshots/browser-${sha256.repeat(10)}.png`, sha256: sha256.repeat(64), operation: "browser" });
+  const finished = changes => artifactFromRun(run("r1", "completed", { receipt: JSON.stringify({ changes }) }));
+  // A report, then screenshots of the page it describes: the report opens.
+  assert.equal(finished([{ path: "report.md", sha256: "1", operation: "write_file" }, shot("a"), shot("b")]).path, "report.md");
+  // A page the run built and then checked in the browser: the panel ended on the screenshot, so the page opens again.
+  assert.deepEqual(finished([{ path: "site/index.html", sha256: "2", operation: "write_file" }, shot("c")]), { kind: "file", path: "site/index.html", root: "C:\\ws", runId: "r1", sha256: "2" });
+  // A generated image is the run's own; a run that only looked at pages opens nothing at the end.
+  assert.equal(finished([{ path: "images/hero.png", sha256: "3", operation: "generate_image" }, shot("d")]).path, "images/hero.png");
+  assert.equal(finished([shot("e"), shot("f")]), null);
+  // Without a screenshot last, a run of code files keeps whatever the panel showed, as before.
+  assert.equal(finished([shot("g"), { path: "app.js", sha256: "4", operation: "write_file" }]), null);
+});
+
 test("previewTarget distinguishes a saved file from a draft still being generated", () => {
   const saved = { id: "p", runId: "r1", root: "C:\\ws", path: "index.html", content: "", phase: "saved", operation: "write", sha256: "abc" };
   assert.deepEqual(previewTarget(saved), { kind: "file", path: "index.html", root: "C:\\ws", runId: "r1", sha256: "abc" });

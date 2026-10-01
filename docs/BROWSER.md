@@ -4,12 +4,21 @@ Status 2026-10-01, branch `feature/agent-browser`: steps B1–B6 of the browser
 plan are in. That is the shared request policy (`electron/browser-policy.js`),
 the HTML verifier built on it, the main-process sessions
 (`electron/browser-sessions.js`, bridge `globalThis.__sparkChatBrowser`), the
-server policy (`lib/browserPolicy.ts`), and now the model-facing `browser` tool
+server policy (`lib/browserPolicy.ts`), and the model-facing `browser` tool
 (`lib/browserTool.ts`), its wiring and its approval card. Still to come: the
 agent guidance (the skills note and the `run_command` hint, B7), the bundled
 bots' toolsets and their migration (B8), the capabilities line (B9) and the live
 view (B10). Until B8, bots with an explicit tool list (Picaso, Einstein, Elon)
 do not see the tool; Spark and Mia, which have no list, do.
+
+The approval boundary is the network, not the element (decided after four
+verifications each found another element the classifier misread: controls a
+page made editable, a carriage return, Enter on a checkbox, radio, date or
+range, a default button's `formaction`, keys into a same-origin frame or a
+closed shadow root, a `<label>` for a submit button). Main holds every request
+that can change something on an external site, and the server asks about each
+one the agent's action caused. See [Requests that leave for external
+sites](#requests-that-leave-for-external-sites).
 
 Why it exists: agents drove Chrome through the agent-browser CLI skill, which
 starts PowerShell and an x64-emulated CLI for every step. One `| Out-String` on
@@ -67,9 +76,10 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
     keeps it.
 - **Closing.** A session closes on the `close` action, on the bridge's `close`
   and `closeAll`, and after 10 minutes idle. The idle time does not run while
-  the server holds the session (`hold`) for the user's decision on an inspected
-  action, however long that takes; it starts again from the answer. A held
-  session is also the last to make room for a fourth. It also closes on a renderer crash
+  the server holds the session (`hold`) for the user's decision on a held
+  request, however long that takes; it starts again from the answer. A held
+  session is also the last to make room for a fourth. Closing cancels every
+  request it holds. It also closes on a renderer crash
   (the next action says `page crashed (<reason>)`), on a timeout or an
   interrupt of a page that no longer answers, on Stop (abort), when the main
   window closes, and on quit. Cleanup destroys the window first, synchronously,
@@ -156,23 +166,26 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
     summaries name such keys as pressed: "Enter", "Shift+Enter".
 - **Refused keys.** Copy, cut and paste shortcuts, because they would read or
   overwrite this computer's clipboard.
-- **Approval support.** `phase: "inspect"` describes the target without acting.
-  It also returns main's refusals as `error`, the same ones acting would give
-  (`actionRefusal` in `electron/browser-page.js`): covered, disabled, a select, a
-  file or colour input, a download, a field that does not take text, a line
-  break typed into a single-line field, a clipboard shortcut. So the server
-  never asks the user about an action that cannot happen, such as a click under
-  a cookie banner. `expect` acts only when
-  the target's fingerprint still matches (identity, name, link target and form,
-  not position or a field's value). Otherwise the reply says `the element
-  changed after approval; nothing was clicked`.
+- **Checks before typing.** `phase: "inspect"` describes the target without
+  acting. It also returns main's refusals as `error`, the same ones acting would
+  give (`actionRefusal` in `electron/browser-page.js`): covered, disabled, a
+  select, a file or colour input, a download, a field that does not take text,
+  a line break typed into a single-line field, a clipboard shortcut. The server
+  inspects before `type` and `press` only, to refuse a secret typed on an
+  external site before anything is typed. `expect` acts only when the target's
+  fingerprint still matches (identity, name, link target and form, not
+  position or a field's value); on an external site the server sends it, so a
+  page cannot swap a search box for a password field between the check and the
+  typing. Otherwise the reply says `the field changed after it was checked;
+  nothing was typed`.
 - **What Enter sends.** Chromium submits a form implicitly on Enter from any
   input that is not a button and from a list box
   (`HTMLFormElement::SubmitImplicitly`). It clicks a submit button of the form,
   so that button's `formmethod` and `formaction` apply. Main reports this for
-  the field in `submits` and `form`, and the fingerprint covers it. Measured in
-  Electron 44 for every input type, a list box and a drop-down select, in nine
-  form layouts (171 cases), all of them matching:
+  the field in `submits` and `form`, and the fingerprint covers it. The facts
+  only word the approval card now: what is sent is held at the network. Measured
+  in Electron 44 for every input type, a list box and a drop-down select, in
+  nine form layouts (171 cases), all of them matching:
   - From a text input (text, search, email, URL, phone, password, number), the
     form's first submit button in tree order is clicked, including an image
     button or one tied to the form with `form=`. If that button is disabled,
@@ -255,6 +268,68 @@ stays held, so none of its scripts run.
 - **Fidelity flag.** A workspace page that loads a module script or fetches a
   file carries `fidelity`. Electron allows that from `file://`; Chrome and Edge
   refuse it when the file is double-clicked.
+- **Cancelled requests.** 30 entries: requests with an external effect that
+  main cancelled without asking (below), with method, origin and path and why.
+
+## Requests that leave for external sites
+
+Main holds every request that can change something on an external site: a
+method other than GET, HEAD or OPTIONS (POST, PUT, PATCH, DELETE and the rest)
+to an http(s) or ws(s) host that is not loopback (`externalEffect` in
+`electron/browser-policy.js`). What sends it does not matter: a form or
+navigation of the page, a form into a frame, a page script's fetch or XHR, a
+beacon. Workspace files and loopback servers are the user's own and are not
+held; a form the user's own page sends to an external site is. Private LAN
+addresses count as external.
+
+What happens to it (`screen` in `electron/browser-sessions.js`):
+
+| Request | What happens |
+|---|---|
+| Caused by the agent's `click`, `type` or `press`: sent while that action runs, or while its decision continues it | Held. The action's reply carries it as `held` (method, origin and path, how it was sent) instead of a page; the server asks the user, in Auto and Ask mode alike, and answers with `decide` |
+| Its body or URL carries a password typed into this browser, or one a page's password field held when the agent acted | Refused outright, never asked: `it carries a password to an external site` |
+| Sent while no agent action runs: on load, from a timer, during `open`, `scroll`, `wait` or `back` | Cancelled and counted, never asked |
+| A beacon or browser report (`navigator.sendBeacon`, `<a ping>`, CSP reports), also during an action | Cancelled and counted, never asked |
+| Still held when the next action starts, or 30 s after nobody holds the session for a decision | Cancelled and counted |
+| A redirect of an approved request | Goes on while it stays on the approved origin; to another origin it is held again |
+
+- **Measured** in Electron 44 on this machine: fetch, XHR and fetch with
+  `keepalive` arrive as `xhr`, `sendBeacon` as `ping`, a form as `mainFrame`
+  and a form into a named frame as `subFrame`. Bodies come as bytes or, for a
+  Blob, as an id read back with `session.getBlobData`; a streamed body is not
+  exposed. A held request is sent exactly once when released: a form POST and
+  a fetch POST held for 661 s (11 minutes, longer than a session's idle close)
+  both arrived once, and the form's result page loaded (a bare Electron probe,
+  `tests/.tmp/hold-probe/long.mjs`). A fetch the page aborts while it is held
+  reports `net::ERR_ABORTED` at once; the decision then finds it gone.
+- **A held page form keeps the page loading**, and Electron runs no
+  isolated-world script until loading stops (measured: the call waits for
+  `did-stop-loading`). So the reply that carries `held` has no page; the reply
+  after the decision has one.
+- **Secrets.** Main remembers, for the session only, a value typed into a
+  password field or into one the server calls secret (card, CVV, PIN,
+  one-time code: `secret: true` on `type`), and the values of password and
+  `autocomplete` secret fields in the page, its open shadow roots and
+  same-origin frames whenever the agent clicks, types or presses. A request to
+  an external site whose body or URL holds one of them (4 characters or more)
+  as typed, form-encoded, URI-encoded, JSON-escaped or in base64 is refused.
+  Typing a secret on an external site is refused before anything is typed.
+
+The server's side (`settleHeld` in `lib/browserTool.ts`):
+
+1. It holds the session (`hold`): no idle close and no decision time while the
+   user decides, however long that takes. The run's time budget pauses too.
+2. For each held request (identical method, origin and path once per batch),
+   `decideRequest` in `lib/browserPolicy.ts`: one the user declined in this
+   run, from the same control, is cancelled again without asking; without a run nobody can answer, so
+   it is cancelled; otherwise the user is asked.
+3. It tells main (`decide`): approved ones go, the rest are cancelled. The
+   agent's action goes on: what the page sends next is held and asked about in
+   turn, for at most five rounds; a sixth is cancelled unasked.
+4. An approval whose request is gone (the page gave it up, or the session
+   closed while the user decided) sends nothing, and the reply says so. Stop,
+   "Send now" or any failure while asking tells main to cancel what still
+   waits.
 
 ## The `browser` tool (server)
 
@@ -348,50 +423,55 @@ without main.
 
 `click`, `type` and `press` go through these steps:
 
-1. Main describes the target without acting (`phase: "inspect"`): element facts,
-   the page URL and a fingerprint, or main's refusal (covered, disabled, ...),
-   which ends the action before anyone is asked.
-2. `classifyAction` and `decide` (below) give run, ask or refuse, by the page's
-   scope. A form that the user's own page (workspace or loopback) sends to an
-   external site is decided under that site's scope (`actionScope`): what it
-   carries leaves this machine. A contact form posting to an external form
-   service therefore asks in both modes, and a login form posting there is
-   refused. The reason on the card says `from your own page to {site}`.
-3. Asking pauses the run (its time budget too) and shows the approval card;
-   see below. Main holds the session meanwhile, so an answer given after its
-   10 idle minutes still finds the page the user saw, with its typed fields;
-   the answer, a Stop or the run's end lets go.
-4. Main acts. On an external page, and for a form the user's own page sends
-   to an external site, it acts only if the fingerprint is still the one
-   classified and approved, for every class. Otherwise nothing happens and the
-   reply says so. A page cannot rename a "Next" button to "Place order" or
-   point its form elsewhere between the check and the click. The user's own
-   pages otherwise run every class, so their changing controls are not held to
-   it.
+1. For `type` and `press` only, main describes the target without acting
+   (`phase: "inspect"`): element facts, the page URL and a fingerprint, or
+   main's refusal (disabled, a line break into a one-line field, ...), which
+   ends the action. `classifyAction` and `decide` refuse writing a password,
+   card number, PIN or one-time code on an external site before anything is
+   typed; on the user's own pages it runs (a dummy login), marked `secret` so
+   main keeps the value from ever reaching an external site.
+2. Main acts. Whatever the page sends that can change something on an
+   external site comes back as `held` (see [Requests that leave for external
+   sites](#requests-that-leave-for-external-sites)), whatever the element
+   looked like: a contenteditable control, a label for a submit button, Enter
+   in a same-origin frame or a closed shadow root, a carriage return, Enter on
+   a checkbox or a date, a default button's `formaction`, a script's fetch.
+3. Each held request pauses the run (its time budget too) and shows the
+   approval card; see below. Main holds the session and the request meanwhile,
+   however long the user takes; the answer, a Stop or the run's end lets go.
+4. Main sends the approved requests and cancels the rest, and the action's
+   result follows: the page after it, which requests went and which did not.
 
-- **Refusals** come back as the result's `error`: credentials on external
-  sites, blocked classes, and anything that would ask when there is no run.
-- **A decline is an answer, not a stop**
-  (`decideApproval` stops the run only for other tools). The result is
-  `{ declined: true, error: "The user declined clicking 'Place order' on
-  shop.example.com. Do not retry it; continue without it or ask the user." }`.
-  The same element on the same site is not asked about again in that run.
-- **Approvals are per run.** "Allow on {site} for this run" (Ask mode,
-  controls) covers the rest of that run only, handoffs included.
+- **Refusals** come back as the result's `error`: a secret typed on an external
+  site, a request that carries a password, a held request when there is no run
+  to ask in. Nothing is sent.
+- **A decline is an answer, not a stop** (`decideApproval` stops the run only
+  for other tools). The request is cancelled; the click or key itself already
+  happened. The result is `{ declined: true, notSent: ["POST
+  https://shop.example.com/order (declined by the user)"], error: "The user
+  declined POST https://shop.example.com/order after clicking 'Place order';
+  the page did not send it. Do not retry it; continue without it or ask the
+  user." }`, with the page as it is now. The same request (method, origin and
+  path) from the same control is not asked about again in that run: it is
+  cancelled again. Another control that posts to the same endpoint asks.
+- **Sent** requests are listed in `sent`, and the summary says `sent POST
+  https://shop.example.com/order after the user's approval`.
 - **The card** (`app/ToolApproval.tsx`, `ToolApprovalRequest.browser`):
-  - The title is "Allow this browser action?" in Ask mode and "Approval
-    required even in Auto mode" in Auto mode.
-  - "{Bot} wants to click 'Place order' on {site} (external site)." For a form
-    sent with Enter it says "submit a form".
-  - "Why this pauses: …", the page (origin and path) and where a form sends
-    to. Typed text is shown, at most 200 characters; it is never a secret,
-    because secret fields on external sites are refused before asking.
-  - The buttons are "Don't allow" and "Allow once", or "Allow on {site} for
-    this run" for a control in Ask mode.
+  - The title is "Allow this browser request?" in Ask mode and "Approval
+    required even in Auto mode" in Auto mode. Both modes ask.
+  - "{Bot} clicked 'Place order'. The page now wants to send a form (POST) to
+    {site} (external site)." For a script's request it says "a POST request".
+  - "Why this pauses: …" (`requestReason`: who sends what where, and what a
+    consequential name such as "Place order" or "Odeslat" suggests), the page
+    (origin and path) and the request (method, origin and path, never a
+    query). Typed text is shown, at most 200 characters; a secret typed on the
+    user's own page shows as `(n characters hidden)`.
+  - The buttons are "Don't allow" and "Allow once". "Nothing has been sent
+    yet" tells the user the request waits.
   - The site is shown as its host for https, and with its scheme otherwise.
 - **Binding.** The approval is bound like every other one (`lib/toolApprovals.ts`):
   a changed bot, model or connection before the decision invalidates it, stops
-  the run, and nothing is clicked.
+  the run, and the held request is cancelled.
 
 ## Request policy
 
@@ -403,7 +483,7 @@ The same code decides in main (`browserRequestAllowed`) and on the server
 | `file://` inside the workspace, after junctions and symlinks | Allowed: the page, frames, subresources (up to 64 MiB; a folder only as the page) |
 | `file://` outside the workspace, UNC, device names, NTFS streams | Blocked (`outside workspace`, `UNC path`, `invalid path`) |
 | http(s) and ws(s) to public hosts | Allowed |
-| The app origin, and every model connection except a cloud API (https on a public host name with an API key), named by address or by host name (`dgx-spark`, `gpu.local`) | Blocked for its host and port in every scheme, and on every loopback name for a loopback port (`app or model server`) |
+| The app origin; every model connection except a cloud API (https on a public host name with an API key), named by address or by host name (`dgx-spark`, `gpu.local`); and the model servers the app knows without a connection: the llama-server it starts (`LLAMA_PORT`), Ollama on this computer (`127.0.0.1:11434`) and every Ollama server LAN discovery found (`knownModelServers` in `lib/browserTool.ts`) | Blocked for its host and port in every scheme, and on every loopback name for a loopback port (`app or model server`) |
 | Loopback (127/8, 0/8, ::1, localhost, *.localhost) or private (10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, fc00::/7, fe80::/10) from an external page or redirect hop | Blocked (`private-network`); a LAN page may still load from its own host |
 | URLs with a user name or password | Blocked |
 | Page-level `data:`, `javascript:`, `chrome:`, `devtools:`, `view-source:`, `about:` other than blank | Blocked; `data:` and `blob:` below the page are allowed |
@@ -431,106 +511,94 @@ The same code decides in main (`browserRequestAllowed`) and on the server
 The HTML verifier (`verify_task`) uses a stricter rule from the same module; see
 [HTTP-PERIMETER.md](HTTP-PERIMETER.md).
 
-## Approval matrix
+## What runs, what asks, what is refused
 
-`classifyAction` in `lib/browserPolicy.ts` decides the class from the action,
-the element the main process inspected (`phase: "inspect"`) and the page URL.
-`decide` applies the matrix. `tests/browser-policy.test.mjs` pins both.
+The same in Auto and Ask mode. A held request is one that can change something
+on an external site (see [Requests that leave for external
+sites](#requests-that-leave-for-external-sites)).
+
+| What | Decision |
+|---|---|
+| Reading, following links, scrolling, waiting, screenshots; clicking, typing and keys that send nothing with an external effect, on any page | Runs |
+| A held request the agent's click, typing or key caused, from any page (the user's own pages included) | Asks every time; declined, it is cancelled, and the same request from the same control is not asked about again in the run |
+| A held request that carries a password typed into this browser or held in a page's password field | Refused outright |
+| A held request the page sends on its own, a beacon or report, one left undecided | Cancelled and counted, never asked |
+| Typing a password, card number, CVV, IBAN, PIN, one-time code or rodné číslo on an external site, with `type` or key by key with `press` | Refused before anything is typed: "login and payment on external sites are out of scope; this browser has no accounts" |
+| File and colour inputs, downloads, clipboard shortcuts, a key main does not press | Refused |
+
+Without a run nobody can answer, so a held request is cancelled and the reply
+says why. A Jev judgment may only escalate; it never authorizes anything.
+
+`classifyAction` in `lib/browserPolicy.ts` still names what an action amounts
+to, but only to word the approval card and to refuse secret typing (`decide`):
 
 - **read:** open, snapshot, scroll, wait, screenshot, back, close; following a
   link to another document; Enter in a GET form (as the button Enter clicks
   sends it: a GET search whose button posts is a POST form).
-- **input:** clicking into a text field (whatever its name, form or page: a
-  click only focuses it); typing into an ordinary field, with `type` or key by
-  key with `press`; choosing an option. A text field is a text input, a
-  textarea, or an editing host (`contenteditable` on the element itself) that
-  is no control and sits in none. A control stays a control when the page
-  makes it editable: a `contenteditable` button, submit input or
+- **input:** clicking into a text field; typing into an ordinary field, with
+  `type` or key by key with `press`; choosing an option. A control stays a
+  control when the page makes it editable (a `contenteditable` button or
   `role=button`, a control inside an editable region or a `designMode` page,
-  and an editable span inside a submit button all still activate on a click,
-  the buttons on Enter and Space too (measured in Electron 44). Main reports
-  `editingHost` and `inControl` with the element, and a submit button's form
-  for anything inside it, so those are classed like any control below.
-- **interact:** any of these:
-  - clicking a control, including a link to a spot on the same page and a link
-    the page calls a button (`role=button`): the page's scripts handle those;
-  - Enter outside a form (a chat box); Space on a control;
-  - a character typed outside a field, which reaches the page's keyboard
-    shortcuts.
-- **submit:** any of these:
-  - a POST form, also by a click on anything inside its submit button, and by
-    Enter in any field it submits from: a text input, a checkbox, a radio
-    button, a date, a range or a list box (see What Enter sends). A click or
-    Space on such a field sends nothing, so a click on a checkbox stays a
-    control;
-  - a control or a link named with a consequential verb, English or Czech: buy,
-    order, pay, send, post, delete, confirm, subscribe, unsubscribe, book, sign
-    up, accept, save changes, koupit, objednat, zaplatit, odeslat, smazat,
-    potvrdit, přihlásit, registrovat, rezervovat, sdílet, uložit and the rest in
-    the code. Links count too, because a GET link can delete, unsubscribe or
-    place an order, and a script can turn it into a POST (Rails
-    `data-method`). The price is a pause for a link such as "Order details";
-  - any click on a checkout, cart, payment, billing or account-deletion page.
-- **credential:** typing into a password, card, CVV, IBAN, PIN, one-time-code,
-  `cc-*` or rodné číslo field. That includes `press` key by key: a character,
-  Space, Backspace or Delete into such a field is refused like `type`. Submitting
-  a form with a password field is credential too.
+  an editable span inside a submit button).
+- **interact:** clicking a control; Enter outside a form; Space on a control;
+  a character typed outside a field.
+- **submit:** a POST form or one with a password field, by a click on its
+  submit button or by Enter in any field it submits from; a control or a link
+  named with a consequential verb, English or Czech (buy, order, pay, send,
+  post, delete, confirm, subscribe, book, sign up, accept, save changes,
+  koupit, objednat, zaplatit, odeslat, smazat, potvrdit, přihlásit,
+  registrovat, rezervovat, sdílet, uložit and the rest in the code); any click
+  on a checkout, cart, payment, billing or account-deletion page.
+- **credential:** writing into a password, card, CVV, IBAN, PIN,
+  one-time-code, `cc-*` or rodné číslo field, with `type` or key by key.
 - **blocked:** file and colour inputs, downloads, clipboard shortcuts, a key
   main does not press.
 
 Keys are classified as main presses them: a carriage return or a line feed is
-Enter. The method and target a field's Enter is decided by are those of the
-button Chromium clicks for it, as main reports them.
-
-`decide` fails closed. Only `workspace` and `loopback` run everything. Any
-other scope is refused: `scopeOf` returns `blocked` for a file outside the
-workspace or one that is gone, and a missing or unknown scope counts the same.
-An unknown class is refused, and an unknown mode counts as Ask.
-
-The scope is the page's, except for a form that the user's own page sends to
-an external site: that is decided as on the external site.
-
-| Scope | Auto mode | Ask mode |
-|---|---|---|
-| Workspace or loopback | Everything except blocked, no pause (the user's own pages, dummy logins included) | Same |
-| External: read, input | Runs | Runs |
-| External: interact | Runs | Asks once per site per run |
-| External: submit | Asks every time | Asks every time |
-| External: credential | Refused: "login and payment on external sites are out of scope; this browser has no accounts" | Same |
-
-Without a run nobody can answer, so an action that would ask is refused. A Jev
-judgment may only escalate an external interact to a pause; it never authorizes
-anything.
+Enter. `decide` fails closed: a page that is neither the user's own nor a
+website (`scopeOf` returns `blocked` for a file outside the workspace or one
+that is gone) and an unknown class are refused. `tests/browser-policy.test.mjs`
+pins the classes and both decisions.
 
 ## What this is not
 
-This is a policy over URLs, paths and elements. It is not an OS or network
-sandbox, in the same sense as `lib/commandSafety.ts` for commands.
+This is a policy over URLs, paths, elements and request methods. It is not an
+OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
 
 - **Other local services.** Workspace and loopback pages can reach loopback
   services other than the app and the model servers (a dev server, a local
   dashboard). That is deliberate: they are the user's own pages.
 - **Host names are not resolved.** A public host name that resolves to
   127.0.0.1 or a LAN address (DNS rebinding) passes the address rule.
-- **The classifier cannot see JavaScript handlers.** A button named "Next" on
-  an external site may still complete something, and so may a click into an
-  editor whose own click handler does more than place the caret: only its tag,
-  role and the controls around it say it is a control. On the user's own pages, a
-  script that sends a form's data elsewhere with `fetch` is not seen either;
-  only a form's own target, or that of the button a click or Enter sends it
-  through, raises the decision to the external site's. The
-  real anchor is the empty, account-less session that presents no identity (no
-  cookies, no client certificate, no integrated sign-in).
+- **What is held is decided by the method.** A GET can have an effect too (a
+  link that unsubscribes, a script that reports with an image or a GET fetch),
+  and messages over an open WebSocket are not requests at all: neither is held.
+  The approval names the request, not its effect: the browser cannot tell a
+  "Next" button's POST from a purchase, so it asks about both. The real anchor
+  is the empty, account-less session that presents no identity (no cookies,
+  no client certificate, no integrated sign-in).
+- **Only an agent action makes a request askable.** A request counts as the
+  action's while main still waits for the page after the input (the
+  navigation, or 150 ms of DOM quiet, at most 1 s) and while its decision
+  continues it. A page that posts later, after a timer or a slow validation, has
+  it cancelled as the page's own; the reply counts it. Pages that load their
+  content with POST (a GraphQL client, for example) lose those requests on
+  external sites, also when the user's own app on localhost calls an external
+  API with POST on load.
+- **Secrets are found by value.** A typed password in the body or URL, as
+  typed or in the usual encodings, is found; one the page hashes or encrypts
+  first, or sends in a streamed body or a header, is not. Such a request is
+  still held and asked about like any other.
 - **Implicit submission follows Chromium as measured.** What Enter sends is
-  modelled on Electron 44 on Windows (see What Enter sends). Custom elements
-  that act as submit buttons are not modelled.
+  modelled on Electron 44 on Windows (see What Enter sends); it only words the
+  card now.
 - **New windows follow the agent's input, not the element.** A window opened
   while the agent's click, key or typing is under way loads in the page. A
   page that opens one from a timer during that moment gets it followed too, as
   if it had navigated itself; the request policy still applies.
 - **Intranet pages are external.** An intranet name such as `wiki` is
-  `external`, so clicking there runs in Auto mode. The page gets no sign-in from
-  this browser, but a page that needs none is read and clicked like any website.
+  `external`: reading and clicking there run, and what it sends with a method
+  other than GET asks. The page gets no sign-in from this browser.
 - **Workspace files' own sandboxed frames.** The document sandbox needs an HTTP
   header, so it does not reach `file://` pages. A sandboxed `srcdoc` frame with
   `allow-modals` that a workspace file creates itself starts in its own process
@@ -545,10 +613,10 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   are refused.
 - **Electron's `file://` is more permissive than Chrome's.** The fidelity flag
   covers only the cases it can detect.
-- **Frames take the page's scope.** The rules look at the page's own URL. An
-  external frame inside a workspace page is not listed element by element, but
-  a click on the frame itself, when it is listed (`tabindex`), lands inside it
-  under the workspace page's rules.
+- **Frames are not listed element by element.** An external frame inside a
+  workspace page can be clicked or typed into only through the frame itself
+  (when it is listed, `tabindex`) or keys; what it then sends is held like any
+  other request.
 - **Screenshots cost context.** Every attached screenshot is sent again in each
   later round of the run (about 4,096 estimated tokens each, `lib/context.ts`).
   Only `screenshot` attaches pixels; on a small window, `snapshot` and the
@@ -566,14 +634,19 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     events (a carriage return or line feed pressed as Enter, invisible
     characters refused), main's refusals of click, type and press (a line break
     into a single-line field), canvas statistics, fingerprints, and the idle
-    close with its hold (fake timers).
+    close with its hold (fake timers), which requests are held (every method
+    but GET, HEAD and OPTIONS to an external host, never loopback, files,
+    `blob:` or `data:`), how main names what sent them, and a typed password
+    found in a body or URL in every usual encoding.
   - `tests/browser-policy.test.mjs`: target normalization, blocked model
-    connections, classes including the Czech verbs, consequential links, keys
-    typed into secret fields, keys classified as main presses them, colour
-    inputs, clicks into text fields and into controls a page made editable,
-    Enter in any field and through the form's default button, which actions
-    send a form and the scope a form from the user's own page is decided under,
-    the full mode × scope × class matrix and its fail-closed edges.
+    connections and the model servers the app knows without one (the local
+    llama-server's port, Ollama here and on the LAN, every loopback name),
+    classes including the Czech verbs, consequential links, keys typed into
+    secret fields, keys classified as main presses them, colour inputs, clicks
+    into text fields and into controls a page made editable, Enter in any field
+    and through the form's default button, `decide` (only secret typing on an
+    external site and blocked actions are refused, and it fails closed),
+    `decideRequest` and the card's `requestReason`.
   - `tests/browser-tool.test.mjs`, against a fake bridge
     (`tests/fakeBrowser.mjs`) that keeps sessions, sequence numbers and
     fingerprints like main:
@@ -591,35 +664,42 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     - Stop and a bridge that stops answering; "Send now" through
       `lib/steering.ts` keeps the session, Stop closes it;
     - log lines without URLs or typed text, including `tool.failed` for a
-      refused target dispatched by the run loop.
-  - `tests/approvals-browser.test.mjs`: the Auto and Ask matrix through
-    `executeTool` and the approvals API:
-    - the preview on the card;
-    - a decline that continues the run and is not asked again;
-    - one act with the approved fingerprint;
-    - a changed element or bot acts on nothing;
-    - once per site, credentials refused without asking;
-    - the user's own pages never ask, except for a form they send to an
-      external site, which asks (and a login there is refused);
-    - a covered or disabled target is refused when inspected, before anyone
-      is asked;
-    - an external page swapping a control for a submit between the check and
-      the click acts on nothing;
-    - controls a page made editable, in both modes: a contenteditable POST
-      submit asks (clicked, by Space, through a span inside it), so does a
-      contenteditable `role=button` "Buy now", a login is refused, and a click
-      into an editor runs;
-    - in both modes, a carriage return or line feed in an order form's field
-      asks before anything is pressed (and "3" typed with one), a line break
-      typed into it is refused without asking, Enter on a checkbox or after a
-      date asks every time (in Ask mode too once the site's controls are
-      allowed), and a click on the checkbox is a control;
-    - the user's own page sending its form to an external site with a
-      carriage return, or with Enter on a checkbox, asks as on that site; an
-      external GET search whose button posts, and the user's draft whose button
-      sends elsewhere, ask by what the button sends;
-    - the session held while the user decides, past main's idle close (the
-      fake runs it on demand), and let go by the answer, a decline or a Stop.
+      refused target dispatched by the run loop;
+    - every model server the app knows refused before the bridge and blocked in
+      the session.
+  - `tests/approvals-browser.test.mjs`: held requests through `executeTool`
+    and the approvals API, against the fake bridge, which applies main's
+    request rules through the same code:
+    - the preview on the card (request, action, reason, no query string);
+    - nothing sent before the decision; a decline that cancels, continues the
+      run and is not asked again; an approval sent exactly once; a changed
+      model before the decision sends nothing and stops the run;
+    - in Auto and Ask mode alike, a script's POST after a plain click asks,
+      while reading, typing and controls that send nothing never ask, and a
+      beacon is cancelled and counted;
+    - every bypass verify4 found, in both modes, with the facts main reported
+      for it: a contenteditable submit button, a contenteditable `role=button`
+      whose script posts, an editable span inside a submit button, a carriage
+      return (alone, with Shift, after typing), Enter on a checkbox or a radio
+      button, a date or a range typed with Enter, a GET search whose default
+      button posts, Enter in a same-origin frame or a closed shadow root, a
+      label for a submit button: each asks before the POST leaves;
+    - the user's own page asks before its form leaves for an external site;
+      its own server does not;
+    - a password typed on the user's own page, sent in a form or by a script
+      in base64, and one a page holds, are refused without asking; typing one on
+      an external site is refused before anything is typed;
+    - requests the page sends by itself are cancelled and counted, and one
+      left undecided is cancelled at the next action;
+    - an approval after main's idle close (the fake runs it on demand) is
+      still sent, and one whose request the page gave up, or whose session
+      closed, sends nothing and says so;
+    - Stop or "Send now" while the user decides cancels what is held;
+    - without a run a held request is cancelled; identical requests are asked
+      once; a page that keeps posting is cut off after five rounds;
+    - the log records declined and refused outcomes, never a URL or body.
+  - `tests/chat-turns.test.mjs`: a finished run opens its own document in the
+    review panel, never the screenshot it took last.
 - **`scripts/ui-browser.mjs`** runs against the actual `electron/main.js` and the
   built standalone server. It uses an isolated profile and workspace, loopback
   fixtures only, and fixture CDN and external host names mapped to loopback with
@@ -630,15 +710,31 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   - controls a page made editable: main's facts (`editingHost`, `inControl`,
     the form of the submit button around an editable span) through the
     server's classes, and a click on that span sending the form;
-  - what Enter sends, on an external order form, a GET search whose button
-    posts and the user's own contact form and draft: a carriage return and
-    Shift with one in a text field, "3" typed with one, Enter on a checkbox and
-    a radio button, a date, a range and a list box typed with Enter, the
-    search, and both of the user's forms. Main's facts through the server's
-    classes ask in Auto mode and in Ask mode with the site's controls allowed;
-    inspecting sends nothing, and acting sends exactly the one post asked
-    about. A line feed typed into the field is refused when inspected and when
-    acting, and Enter on a drop-down select sends nothing on Windows;
+  - requests held at the network, on an external order form, a GET search
+    whose button posts and the user's own contact form and draft: a carriage
+    return and Shift with one in a text field, "3" typed with one, Enter on a
+    checkbox and a radio button, a date, a range and a list box typed with
+    Enter, the search, and both of the user's forms. Each POST comes back as
+    `held` with no page and nothing reaches the site before `decide`;
+    approved, exactly that post arrives, declined, nothing does and the page
+    stays (no error page). A line feed typed into the field is refused, and
+    Enter on a drop-down select sends nothing on Windows;
+  - verify4's bypasses on one external page, through the real bridge: a
+    contenteditable submit button, a label for a submit button, a
+    contenteditable `role=button` whose script posts, Enter in a same-origin
+    frame (held as a frame's form), a carriage return in a closed shadow root,
+    a script's POST after a plain click; each held, the approved ones arriving
+    once and the declined ones never. A beacon after a click and the page's
+    own POST on load are cancelled and counted; a fetch the page gives up
+    while held is gone at the decision; one left undecided is cancelled at the
+    next action;
+  - passwords: one typed into the user's own login page and sent to an
+    external form service, and one a page holds that its script sends, both
+    refused outright, nothing asked and nothing arriving;
+  - a held request kept 32 s while the session is held (past the action's
+    30 s ceiling and main's 30 s decision time) arrives exactly once when
+    approved; one in a session nobody holds is cancelled after 30 s; one whose
+    session closes while the user decides goes nowhere;
   - the file chooser, `alert`, `mailto:`, `print` and clipboard shortcuts;
   - new windows: a page's own popup refused and recorded without its query; a
     `target=_blank` link, `window.open` in a click handler and a form sent to a
@@ -682,15 +778,21 @@ sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     (the site got the query once, the reply shows none) and the error with its
     source and line;
   - seven "Using the browser" stages with their details;
-  - the screenshot as image evidence, in the side panel and in the receipt
-    ("1 file changes" and its chip);
+  - the screenshot as image evidence and in the receipt ("2 file changes"
+    with the run's notes; its chip opens it in the side panel); at the run's
+    end the panel shows the run's own notes, not the screenshot it took last;
   - no browser window after the run;
   - "Send now" during a browser `wait`: the row says it was interrupted, and
     the next round's snapshot finds the same page with the typed value;
+  - in Auto mode, verify4's bypasses on an external page through the run: a
+    label for a submit button, Enter in a same-origin frame, a carriage return
+    in a closed shadow root, Enter in an order form's field and a script's POST
+    after a plain click each show the card before anything leaves; the four
+    declined never arrive, the allowed one arrives once;
   - in Ask mode on the shop: the card with Allow once and Don't allow (light
-    and dark, surviving a reload), a decline the run continues from, a control
-    asked once for the site, and the allowed order sent exactly once while the
-    declined one never reached the server.
+    and dark, surviving a reload), a decline the run continues from, controls
+    that send nothing running without a card, and the allowed order sent
+    exactly once while the declined one never reached the server.
 - **Integrated sign-in, measured** with a standalone Electron probe and an
   NTLM fixture that refuses any `Authorization` header, recording only its
   scheme. Without an allowlist, the dotless intranet name received `NTLM` with no

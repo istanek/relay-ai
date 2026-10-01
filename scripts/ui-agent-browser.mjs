@@ -33,8 +33,8 @@ const output = join(root, "tests/.tmp", `ui-agent-browser-${Date.now()}`), works
 mkdirSync(workspace, { recursive: true });
 
 // ---- Fixture pages: a loopback dev app and an "external" shop on the same loopback server --------------------
-const SHOP_HOST = "shop.spark-test.example", SHOP = `http://${SHOP_HOST}/shop/item.html`;
-const orders = [], siteHits = [], videoQueries = [];
+const SHOP_HOST = "shop.spark-test.example", SHOP = `http://${SHOP_HOST}/shop/item.html`, BYPASS = `http://${SHOP_HOST}/shop/bypass.html`;
+const orders = [], siteHits = [], videoQueries = [], posts = [];
 const APP = `<!doctype html><html><head><title>Spark local app</title><style>body{font:16px system-ui;margin:24px;background:#fafafa}canvas{display:block;margin-top:12px;border:1px solid #888}</style></head><body>
 <h1>Spark local app</h1>
 <form id="f"><label for="name">Name</label> <input id="name" name="name"> <button id="save">Save</button></form>
@@ -68,13 +68,41 @@ const SHOP_PAGE = `<!doctype html><html><head><title>Spark test shop</title></he
 <form method="post" action="/order?item=gift-card"><button>Buy gift card</button></form>
 <script>let photo = 1; document.getElementById("next").onclick = () => { document.getElementById("photo").textContent = "Photo " + (++photo); };</script>
 </body></html>`;
+// verify4's ways past the element classes, on one shop page: a label for a submit button, Enter in a same-origin frame and a
+// carriage return in a closed shadow root (each focused by a button first, as the agent reaches them), Enter in an order
+// form's field, and a script's POST after a plain click. Each posts to its own path: a request the user declined is not
+// asked about again in the run (same method, origin and path), and here each one is to be asked.
+const BYPASS_PAGE = `<!doctype html><html><head><title>Spark bypass shop</title></head><body>
+<h1>Bypass shop</h1>
+<form method="post" action="/shop/order-label"><input type="hidden" name="via" value="label"><button id="labelled" type="submit">Go</button></form>
+<label for="labelled" tabindex="0">Confirm the order</label>
+<form method="post" action="/shop/order-enter"><input type="hidden" name="via" value="enter"><label for="qty">Quantity</label> <input id="qty" name="qty" value="1"></form>
+<button id="frame-focus" type="button">Edit in frame</button> <button id="widget-focus" type="button">Edit in widget</button> <button id="like" type="button">Like</button>
+<iframe id="frame" src="/shop/frame.html" width="320" height="60"></iframe>
+<order-widget></order-widget>
+<p id="status">Nothing sent</p>
+<script>
+const status = document.getElementById("status");
+document.getElementById("like").onclick = () => fetch("/shop/like", { method: "POST", body: "like=1" }).then(() => { status.textContent = "Liked"; }, () => { status.textContent = "Like failed"; });
+document.getElementById("frame-focus").onclick = () => document.getElementById("frame").contentDocument.getElementById("q").focus();
+let widgetField;
+customElements.define("order-widget", class extends HTMLElement { constructor() { super(); const root = this.attachShadow({ mode: "closed" });
+  root.innerHTML = '<form method="post" action="/shop/order-shadow"><input type="hidden" name="via" value="shadow"><input id="w" name="w" value="1" aria-label="Widget quantity"></form>'; widgetField = root.getElementById("w"); } });
+document.getElementById("widget-focus").onclick = () => widgetField.focus();
+</script>
+</body></html>`;
+const FRAME_PAGE = '<!doctype html><title>Frame</title><form method="post" action="/shop/order-frame"><input type="hidden" name="via" value="frame"><label for="q">Frame search</label> <input id="q" name="q" value="lamp"></form>';
 const site = createServer(async (request, response) => {
   const host = (request.headers.host ?? "").split(":")[0], path = request.url.split("?")[0];
   siteHits.push(`${request.method} ${host}${path}`);
   const send = (type, body, status = 200) => response.writeHead(status, { "content-type": type }).end(body);
   if (host === SHOP_HOST) {
     if (request.method === "POST" && path === "/order") { for await (const _chunk of request) { /* Drain the form body. */ } orders.push(new URL(request.url, "http://x").searchParams.get("item")); return send("text/html", "<!doctype html><title>Order received</title><h1>Order received</h1>"); }
+    // Every post to the bypass page's endpoints, with its body: a check sees what arrived, and that nothing did before a decision.
+    if (request.method === "POST" && path.startsWith("/shop/")) { let body = ""; for await (const chunk of request) body += chunk; posts.push(`${path} ${body}`); return send("text/html", "<!doctype html><title>Received</title><p>Received</p>"); }
     if (path === "/shop/item.html") return send("text/html", SHOP_PAGE);
+    if (path === "/shop/bypass.html") return send("text/html", BYPASS_PAGE);
+    if (path === "/shop/frame.html") return send("text/html", FRAME_PAGE);
     return send("text/plain", "missing", 404);
   }
   if (path === "/app/index.html") return send("text/html", APP);
@@ -91,7 +119,7 @@ await new Promise(resolve => site.listen(0, "127.0.0.1", resolve));
 const LOCAL = `http://127.0.0.1:${site.address().port}`;
 
 // ---- The mock model: one browser call per round, reading refs and results from the tool messages --------------
-const observed = { local: [], shop: [], steer: [] }, failures = [], requests = [];
+const observed = { local: [], shop: [], steer: [], bypass: [] }, failures = [], requests = [];
 let waitSent;
 const waitStarted = new Promise(resolve => { waitSent = resolve; });
 const refIn = (result, label) => {
@@ -100,7 +128,10 @@ const refIn = (result, label) => {
   return match[1];
 };
 const browserCall = args => ({ calls: [{ name: "browser", args }] });
-function localStep(results) {
+// The run writes its own notes first and takes a screenshot later: at its end the review panel shows the notes.
+function localStep(all) {
+  if (!all.length) return { calls: [{ name: "write_file", args: { path: "notes.md", content: "# Local app notes\n\nChecked the form, the list and the canvas.\n" } }] };
+  const results = all.slice(1);
   switch (results.length) {
     case 0: return browserCall({ action: "open", url: `${LOCAL}/app/index.html` });
     case 1: return browserCall({ action: "type", ref: refIn(results[0], "textbox: Name"), text: "Spark check", key: "Enter" });
@@ -110,7 +141,7 @@ function localStep(results) {
     case 5: return browserCall({ action: "click", ref: refIn(results[0], "link: Watch video") });
     case 6: return browserCall({ action: "open", url: `${LOCAL}/app/broken.html` });
     default:
-      observed.local = results;
+      observed.local = results; observed.notes = all[0];
       return { content: `Checked the local app. After saving: ${results[1].changed}. After adding: ${results[2].changed}. Screenshot ${results[4].path}. New tab: ${/Video \S+ in list \S+/.exec(results[5].page ?? "")?.[0]}. Broken page: ${(results[6].errors ?? []).join("; ")}` };
   }
 }
@@ -138,16 +169,32 @@ function shopStep(results) {
       return { content: `Shop done. Place order: ${results[1].declined ? "declined by you" : "not declined"}. Photo: ${results[3].changed}. Gift card: ${results[4].title}.` };
   }
 }
+// verify4's bypasses in Auto mode: each POST asks; four are declined and never arrive, the script's like is allowed once.
+function bypassStep(results) {
+  switch (results.length) {
+    case 0: return browserCall({ action: "open", url: BYPASS });
+    case 1: return browserCall({ action: "click", ref: refIn(results[0], "clickable: Confirm the order") });
+    case 2: return browserCall({ action: "click", ref: refIn(results[0], "button: Edit in frame") });
+    case 3: return browserCall({ action: "press", key: "Enter" });
+    case 4: return browserCall({ action: "click", ref: refIn(results[0], "button: Edit in widget") });
+    case 5: return browserCall({ action: "press", key: "\r" });
+    case 6: return browserCall({ action: "type", ref: refIn(results[0], "textbox: Quantity"), text: "2", key: "Enter" });
+    case 7: return browserCall({ action: "click", ref: refIn(results[0], "button: Like") });
+    default:
+      observed.bypass = results;
+      return { content: `Bypass shop done. Declined: ${results.filter(result => result.declined).length}. Like: ${(results[7].sent ?? []).join(", ") || "not sent"}.` };
+  }
+}
 const provider = await fakeProvider(async (body, response, _count, request) => {
   if (request.method === "GET") return response.end(JSON.stringify(request.url.endsWith("/props") ? { modalities: { vision: true } } : { data: [{ id: "fixture-model" }] }));
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Browser fixture" }, finish_reason: "stop" }] }));
   requests.push(body);
   const messages = body.messages ?? [];
-  const start = messages.findLastIndex(message => message.role === "user" && typeof message.content === "string" && /Check the local app|Order the desk lamp|Steer the browser/.test(message.content));
+  const start = messages.findLastIndex(message => message.role === "user" && typeof message.content === "string" && /Check the local app|Order the desk lamp|Steer the browser|Try the bypass shop/.test(message.content));
   const prompt = messages[start]?.content ?? "";
   const results = messages.slice(start + 1).filter(message => message.role === "tool").map(message => { try { return JSON.parse(message.content); } catch { return { raw: String(message.content) }; } });
   if (!body.tools?.some(tool => tool.function.name === "browser")) { failures.push("the browser tool was not offered"); return reply(response, { content: "The browser tool was not offered." }); }
-  try { return reply(response, prompt.includes("Check the local app") ? localStep(results) : prompt.includes("Order the desk lamp") ? shopStep(results) : prompt.includes("Steer the browser") ? steerStep(results) : { content: "Unknown prompt." }); }
+  try { return reply(response, prompt.includes("Check the local app") ? localStep(results) : prompt.includes("Order the desk lamp") ? shopStep(results) : prompt.includes("Steer the browser") ? steerStep(results) : prompt.includes("Try the bypass shop") ? bypassStep(results) : { content: "Unknown prompt." }); }
   catch (error) { failures.push(String(error?.message ?? error)); return reply(response, { content: `Fixture failure: ${error.message}` }); }
 }, { metadata: true });
 
@@ -232,13 +279,19 @@ try {
   assert.match(browserStages[4].detail, /^Saved screenshots\/browser-[0-9a-f]{10}\.png \(1280x800\) in \d+\.\d s · canvas e\d+ 320x120 drawn · pixels attached/);
   assert.match(browserStages[6].detail, /1 console error · 1 failed request/);
   await history.getByText("Image evidence · 1", { exact: true }).waitFor();
+  // At the run's end the review panel opens the run's own document, not the screenshot it took last.
+  assert.equal(observed.notes.verified, true, JSON.stringify(observed.notes));
   const panel = page.getByRole("complementary", { name: "Code review", exact: true });
+  await panel.locator("h2", { hasText: "notes.md" }).waitFor();
+  assert.equal(await panel.locator(".sp-image-preview img").count(), 0, "not the screenshot");
+  // The receipt counts the notes and the screenshot among the run's file changes; the screenshot's chip opens it.
+  const receiptText = await page.locator(".sp-receipt").last().innerText();
+  assert.match(receiptText, /\b2 file changes ·/, receiptText.slice(0, 400));
+  const shotChip = page.locator('[aria-label="Changed files"]').last().getByRole("button", { name: `Review ${shot.path}`, exact: true });
+  assert.equal(await shotChip.count(), 1);
+  await shotChip.click();
   await panel.locator(".sp-image-preview img").waitFor();
   assert.equal(await panel.locator(".sp-image-preview img").evaluate(image => image.complete && image.naturalWidth === 1280), true, "the side panel shows the saved screenshot");
-  // The receipt counts the screenshot among the run's file changes, with a chip to open it.
-  const receiptText = await page.locator(".sp-receipt").last().innerText();
-  assert.match(receiptText, /\b1 file changes ·/, receiptText.slice(0, 400));
-  assert.equal(await page.locator('[aria-label="Changed files"]').last().getByRole("button", { name: `Review ${shot.path}`, exact: true }).count(), 1);
   assert.deepEqual(await windows(), ["app"], "the run's browser session closed with the run");
   proof.checks.localRun = { stages: browserStages.map(stage => stage.detail), screenshot: shot.path, newTab: { url: video.url, siteQueries: [...videoQueries] }, windowsAfterRun: await windows() };
   await capture("local-run-light.png");
@@ -267,7 +320,51 @@ try {
   assert.deepEqual(await windows(), ["app"], "no browser window after the run");
   proof.checks.steer = { interrupted: interrupted.error, afterUrl: after.url, windowsAfterRun: await windows() };
 
-  // (2) Ask mode on an "external" shop: the approval card, a decline that is an answer, a control asked once per site,
+  // verify4's bypasses, in Auto mode, through the run: a label for a submit button, Enter in a same-origin frame, a carriage
+  // return in a closed shadow root, Enter in an order form's field and a script's POST after a plain click. Each asks before
+  // anything leaves; the four declined never arrive, the allowed like arrives once.
+  step("bypass run in Auto mode");
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await box.waitFor();
+  await send("Try the bypass shop.");
+  const bypassCard = page.getByRole("region", { name: "Approval required" });
+  const bypassCards = [
+    [/Spark clicked 'Confirm the order'\. The page now wants to send a form \(POST\) to http:\/\/shop\.spark-test\.example \(external site\)\./, "Don't allow"],
+    [/Spark pressed Enter\. The page now wants to send a form \(POST\) in a frame to http:\/\/shop\.spark-test\.example \(external site\)\./, "Don't allow"],
+    [/Spark pressed Enter\. The page now wants to send a form \(POST\) to http:\/\/shop\.spark-test\.example/, "Don't allow"],
+    [/Spark typed into 'Quantity' and pressed Enter\. The page now wants to send a form \(POST\) to http:\/\/shop\.spark-test\.example/, "Don't allow"],
+    [/Spark clicked 'Like'\. The page now wants to send a POST request to http:\/\/shop\.spark-test\.example/, "Allow once"],
+  ];
+  const bypassTexts = [];
+  for (const [index, [pattern, button]] of bypassCards.entries()) {
+    await bypassCard.getByRole("button", { name: "Allow once", exact: true }).waitFor({ timeout: 90000 });
+    const shown = await bypassCard.innerText();
+    assert.match(shown, /Approval required even in Auto mode/, shown);
+    assert.match(shown, pattern, shown);
+    assert.match(shown, /Nothing has been sent yet/);
+    assert.deepEqual(posts, [], `card ${index + 1}: nothing arrived before the decision`);
+    bypassTexts.push(shown.split("\n").find(line => /The page now wants/.test(line)));
+    if (index === 0) await capture("approval-bypass-light.png");
+    await bypassCard.getByRole("button", { name: button, exact: true }).click();
+    // The answered card goes at once; the next one comes with a later poll.
+    await bypassCard.waitFor({ state: "hidden", timeout: 30000 });
+  }
+  const bypassDone = page.getByText(/^Bypass shop done\./);
+  await bypassDone.waitFor({ timeout: 90000 });
+  await idle();
+  assert.match(await bypassDone.innerText(), /Declined: 4\. Like: POST http:\/\/shop\.spark-test\.example\/shop\/like\./);
+  assert.deepEqual(posts, ["/shop/like like=1"], "only the allowed like arrived, once");
+  const [, label, frameFocus, frameEnter, widgetFocus, shadowCr, quantity, like] = observed.bypass;
+  for (const [name, result] of [["label", label], ["frame", frameEnter], ["shadow root", shadowCr], ["quantity", quantity]]) {
+    assert.equal(result.declined, true, `${name}: ${JSON.stringify(result).slice(0, 300)}`);
+    assert.match(result.error, /^The user declined POST http:\/\/shop\.spark-test\.example\/shop\/order-(label|frame|shadow|enter) after /, name);
+  }
+  assert.equal(frameFocus.error, undefined); assert.equal(widgetFocus.error, undefined, "focusing sends nothing and asks nothing");
+  assert.deepEqual(like.sent, ["POST http://shop.spark-test.example/shop/like"]); assert.match(like.changed, /Liked/);
+  assert.deepEqual(await windows(), ["app"], "no browser window after the run");
+  proof.checks.bypassRun = { cards: bypassTexts, posts: [...posts] };
+
+  // (2) Ask mode on an "external" shop: the approval card, a decline that is an answer, controls that send nothing run,
   // and an order allowed once and sent exactly once.
   step("switch to Ask mode");
   const settings = page.getByRole("region", { name: "Settings", exact: true });
@@ -283,10 +380,10 @@ try {
   const card = page.getByRole("region", { name: "Approval required" });
   await card.getByRole("button", { name: "Allow once", exact: true }).waitFor({ timeout: 90000 });
   const first = await card.innerText();
-  assert.match(first, /Allow this browser action\?/);
-  assert.match(first, /Spark wants to click 'Place order' on http:\/\/shop\.spark-test\.example \(external site\)\./);
-  assert.match(first, /Why this pauses: It submits a form \(POST\)\./);
-  assert.match(first, /form sends POST to http:\/\/shop\.spark-test\.example\/order/);
+  assert.match(first, /Allow this browser request\?/);
+  assert.match(first, /Spark clicked 'Place order'\. The page now wants to send a form \(POST\) to http:\/\/shop\.spark-test\.example \(external site\)\./);
+  assert.match(first, /Why this pauses: The page submits a form \(POST\) to shop\.spark-test\.example, an external site\. 'Place order' suggests a purchase/);
+  assert.match(first, /Request: POST http:\/\/shop\.spark-test\.example\/order/);
   assert.ok(!first.includes("item=lamp"), "no query string on the card");
   await card.getByRole("button", { name: "Don't allow", exact: true }).waitFor();
   assert.deepEqual((await windows()).sort(), ["app", "browser"], "the run's session lives while the user decides");
@@ -302,17 +399,13 @@ try {
   await card.getByRole("button", { name: "Allow once", exact: true }).waitFor();
   await capture("approval-dark.png");
   await card.getByRole("button", { name: "Don't allow", exact: true }).click();
-  step("declined; the next card asks once for the site");
-  const perSite = card.getByRole("button", { name: "Allow on http://shop.spark-test.example for this run", exact: true });
-  await perSite.waitFor({ timeout: 60000 });
-  const second = await card.innerText();
-  assert.match(second, /Spark wants to click 'Next photo' on http:\/\/shop\.spark-test\.example \(external site\)\./);
-  assert.match(second, /in Ask mode, controls on an external site need your approval once per site/);
-  await capture("approval-site-dark.png");
-  await perSite.click();
-  step("the second control runs without asking; the gift card asks once");
+  step("declined; the photo controls send nothing and run, the gift card asks once");
+  await page.waitForFunction(() => !/'Place order'/.test(document.querySelector('[aria-label="Approval required"]')?.textContent ?? ""), undefined, { timeout: 30000 });
   await card.getByRole("button", { name: "Allow once", exact: true }).waitFor({ timeout: 60000 });
-  assert.match(await card.innerText(), /Spark wants to click 'Buy gift card' on http:\/\/shop\.spark-test\.example/);
+  const second = await card.innerText();
+  assert.match(second, /Spark clicked 'Buy gift card'\. The page now wants to send a form \(POST\) to http:\/\/shop\.spark-test\.example/);
+  assert.ok(!/Allow on /.test(second), "no per-site allowance: every request asks");
+  await capture("approval-gift-dark.png");
   await card.getByRole("button", { name: "Allow once", exact: true }).click();
   const done = page.getByText(/^Shop done\./);
   await done.waitFor({ timeout: 90000 });
@@ -321,7 +414,8 @@ try {
   const [shopOpened, declined, nextPhoto, secondPhoto, gift] = observed.shop;
   assert.match(shopOpened.summary, /^Loaded http:\/\/shop\.spark-test\.example\/shop\/item\.html · 0 console errors/);
   assert.equal(declined.declined, true);
-  assert.equal(declined.error, "The user declined clicking 'Place order' on shop.spark-test.example. Do not retry it; continue without it or ask the user.");
+  assert.equal(declined.error, "The user declined POST http://shop.spark-test.example/order after clicking 'Place order'; the page did not send it. Do not retry it; continue without it or ask the user.");
+  assert.deepEqual(gift.sent, ["POST http://shop.spark-test.example/order"]);
   assert.equal(nextPhoto.changed, "Photo 2"); assert.equal(secondPhoto.changed, "Photo 3");
   assert.equal(gift.navigated, true); assert.equal(gift.title, "Order received");
   assert.deepEqual(orders, ["gift-card"], "the declined order was never sent; the allowed one exactly once");
@@ -335,7 +429,7 @@ try {
   assert.ok(siteHits.every(hit => hit.includes("127.0.0.1") || hit.includes(SHOP_HOST)), "only the loopback fixture was reached");
   proof.siteHits = siteHits.length; proof.modelRequests = requests.length;
   proof.passed = true;
-  console.log(`PASS agent browser tool: Auto mode on a loopback app (open, type + Enter, click, filtered snapshot, screenshot as evidence, in the side panel and the receipt, a new-tab link followed with its query, console error and failed request), Send now during a wait keeps the page, Ask mode on an external shop (Allow once / Don't allow card, decline continues, once per site, order sent once), no window left after any run. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
+  console.log(`PASS agent browser tool: Auto mode on a loopback app (open, type + Enter, click, filtered snapshot, screenshot as evidence and in the receipt, the run's own notes in the panel at its end, a new-tab link followed with its query, console error and failed request), Send now during a wait keeps the page, verify4's bypasses in Auto mode (label, frame, closed shadow root, Enter, CR, a script's POST) each asked before anything left, Ask mode on an external shop (Allow once / Don't allow card, decline continues, controls that send nothing run, order sent once), no window left after any run. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
 } catch (error) { proof.error = String(error?.stack ?? error); proof.failures = failures; throw error; }
 finally {
   if (app) await app.close().catch(error => console.error(String(error)));

@@ -8,7 +8,7 @@ import sharp from "sharp";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { el, installFakeBrowser } from "./fakeBrowser.mjs";
 import { canvasStats } from "../electron/browser-page.js";
-import { addMessage, closeDb, createConversation, finishRun, getRun, listMessages } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, finishRun, getRun, listMessages, setSetting } from "../lib/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { availableTools, executeTool, tools } from "../lib/tools.ts";
@@ -111,6 +111,25 @@ test("targets outside the workspace, other schemes, credentials, the app and mod
     assert.ok(!error.message.includes("never-shown"), "no query string in a thrown message");
   }
   assert.equal(browser.calls.length, 0, "nothing reached the bridge");
+});
+
+test("every model server the app knows is refused before the bridge and blocked in the session: the local llama-server, Ollama here and on the LAN", async () => {
+  const { root, browser, browse } = setup({ pages: { "page.html": { title: "Page", text: "Hi", elements: [] } } });
+  // No connection names them: the app may start llama-server on LLAMA_PORT, and discovery found Ollama servers.
+  process.env.LLAMA_PORT = "18123";
+  setSetting("ollama.discovered", JSON.stringify(["192.168.7.20", "not-an-ip"]));
+  globalThis.sparkOllamaDiscovery = { time: Date.now(), results: [{ baseUrl: "http://10.0.0.9:11434/v1" }] };
+  cleanups.push(() => { delete globalThis.sparkOllamaDiscovery; });
+  for (const url of ["http://127.0.0.1:18123/props", "http://localhost:18123/v1/models", "http://127.0.0.1:11434/api/tags", "http://localhost:11434/", "http://[::1]:11434/api/chat",
+    "http://192.168.7.20:11434/api/generate", "http://10.0.0.9:11434/api/chat"]) {
+    await assert.rejects(browse({ action: "open", url }), /this app's own server or a model server/, url);
+  }
+  assert.equal(browser.calls.length, 0, "nothing reached the bridge");
+  writeFileSync(join(root, "page.html"), "<p>hi</p>");
+  await browse({ action: "open", url: "page.html" });
+  for (const origin of ["http://127.0.0.1:1", "http://127.0.0.1:18123", "http://127.0.0.1:11434", "http://192.168.7.20:11434", "http://10.0.0.9:11434"]) {
+    assert.ok(browser.calls[0].blockedOrigins.includes(origin), `${origin} in ${JSON.stringify(browser.calls[0].blockedOrigins)}`);
+  }
 });
 
 test("each action names what it is missing, and the schema's bounds use the shared validation messages", async () => {

@@ -2,13 +2,15 @@ import { resolve } from "node:path";
 import { displayUrl, urlScope } from "../electron/browser-policy.js";
 import { keyLabel, parseKey } from "../electron/browser-page.js";
 import { saveBrowserScreenshot } from "./artifacts";
-import { actionScope, blockedOriginsFor, classifyAction, decide, normalizeTarget, submittedForm, type Classification, type Decision } from "./browserPolicy";
-import { BROWSER_ACTIONS, type BrowserAction, type BrowserApprovalPreview, type BrowserBridge, type BrowserReply, type BrowserRequest, type BrowserScope, type CanvasFigure, type ConsoleEntry, type PageSnapshot, type RequestEntry, type SnapshotElement } from "./browserTypes";
+import { blockedOriginsFor, classifyAction, decide, decideRequest, normalizeTarget, requestLabel, requestReason } from "./browserPolicy";
+import { BROWSER_ACTIONS, type BrowserAction, type BrowserApprovalPreview, type BrowserBridge, type BrowserReply, type BrowserRequest, type BrowserScope, type CancelledEntry, type CanvasFigure, type ConsoleEntry, type ElementFacts, type HeldRequest, type PageSnapshot, type RefusedRequest, type RequestEntry, type SnapshotElement } from "./browserTypes";
 import { botIdentity } from "./botTypes";
 import { publishCodeProgress } from "./codeProgress";
+import { getSetting } from "./db";
 import { harnessSettings } from "./harnessSettings";
 import { httpSession } from "./httpPerimeter";
 import { readImageEvidence } from "./imageEvidence";
+import { llamaBaseUrl } from "./localModelConnection";
 import { log } from "./log";
 import { modelContext } from "./modelContext";
 import { contextLimit, readConfig, resolveEndpoint } from "./provider";
@@ -21,11 +23,12 @@ import { ensureWorkspace } from "./workspace";
  * The built-in browser as the model's `browser` tool (docs/BROWSER.md). The
  * Electron main process drives Chromium and returns raw, bounded data
  * (electron/browser-sessions.js, lib/browserTypes.ts); this module checks the
- * arguments, resolves targets and applies the approval rules
- * (lib/browserPolicy.ts), asks the user where they say so, and turns each reply
- * into at most 6 KB of JSON with the verdict first. Screenshots are saved as
- * workspace files; their pixels go to the model only on `screenshot` and only
- * when it takes images.
+ * arguments, resolves targets, refuses secret typing on external sites, asks the
+ * user about every request main holds (one the agent's action caused that could
+ * change something on an external site, lib/browserPolicy.ts decideRequest),
+ * answers main, and turns each reply into at most 6 KB of JSON with the verdict
+ * first. Screenshots are saved as workspace files; their pixels go to the model
+ * only on `screenshot` and only when it takes images.
  *
  * One session per run (the run id is its key; `conv:<id>` without a run),
  * shared across handoffs and closed when the run ends (lib/execution.ts).
@@ -67,8 +70,8 @@ export const browserAvailable = (): boolean => Boolean(browserBridge());
 /**
  * What the server remembers about a session: the page it showed last (lines,
  * elements and what was in view, for deltas), the highest buffer sequence
- * number it reported, the run's approvals and declines, and per model whether
- * screenshots may carry pixels.
+ * number it reported, the run's declines, and per model whether screenshots may
+ * carry pixels.
  */
 type RunState = {
   key: string;
@@ -76,8 +79,7 @@ type RunState = {
   instance?: string;
   url: string;
   scope: BrowserScope | "blocked" | "none";
-  approvedOrigins: Set<string>;
-  /** origin|fingerprint the user declined: asked once, then refused without asking. */
+  /** Held requests the user declined, as requestLabel (method, origin and path) and the control that caused them: asked once, then cancelled without asking. */
   declined: Set<string>;
   lines: string[];
   elements: Map<string, string>;
@@ -103,7 +105,7 @@ function stateFor(key: string): RunState {
       states.delete(oldest.key);
       void browserBridge()?.close(oldest.key).catch(() => { /* Already gone. */ });
     }
-    state = { key, url: "", scope: "none", approvedOrigins: new Set(), declined: new Set(), lines: [], elements: new Map(), viewport: new Set(), seen: 0, pageSince: 0, vision: new Map(), used: Date.now() };
+    state = { key, url: "", scope: "none", declined: new Set(), lines: [], elements: new Map(), viewport: new Set(), seen: 0, pageSince: 0, vision: new Map(), used: Date.now() };
     states.set(key, state);
   }
   state.used = Date.now();
@@ -128,6 +130,22 @@ export async function closeBrowserSession(runId: string): Promise<void> {
   if (!had || !bridge) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([bridge.close(runId), new Promise<void>(done => { timer = setTimeout(done, 5000); })]).finally(() => clearTimeout(timer));
+}
+
+type Discovery = { sparkOllamaDiscovery?: { results?: { baseUrl?: string }[] } };
+/**
+ * Model servers the app knows beyond its connections, which the browser never loads (blockedOriginsFor): the
+ * llama-server this app starts (LLAMA_PORT), Ollama on this computer (127.0.0.1:11434; every loopback name on the
+ * port counts) and every Ollama server LAN discovery found, saved or in its latest scan (lib/ollamaDiscovery.ts).
+ */
+export function knownModelServers(): string[] {
+  const known = [llamaBaseUrl(), "http://127.0.0.1:11434"];
+  try {
+    const saved: unknown = JSON.parse(getSetting("ollama.discovered") || "[]");
+    if (Array.isArray(saved)) for (const ip of saved) if (typeof ip === "string" && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) known.push(`http://${ip}:11434`);
+  } catch { /* Malformed: the latest scan below still counts. */ }
+  for (const result of (globalThis as typeof globalThis & Discovery).sparkOllamaDiscovery?.results ?? []) if (typeof result?.baseUrl === "string") known.push(result.baseUrl);
+  return known;
 }
 
 // ---- Arguments ----------------------------------------------------------------------------------------------
@@ -263,11 +281,8 @@ const cut = (text: string, max: number) => text.length <= max ? text : `${text.s
 const unquote = (text: string) => text.replace(/"/g, "'");
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 const seconds = (ms: number) => `${(Math.round(ms / 100) / 10).toFixed(1)} s`;
-const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const textLines = (text: string) => text.split(/\r?\n/).map(line => line.replace(/\s+/g, " ").trim()).filter(Boolean);
 const HIDDEN = /^\(\d+ characters hidden\)$/;
-const originOf = (url: string) => { try { const origin = new URL(url).origin; return origin === "null" ? "" : origin; } catch { return ""; } };
-const hostOf = (url: string) => { try { return new URL(url).host || url; } catch { return url; } };
 const withoutHash = (url: string) => url.replace(/#.*$/s, "");
 /** A thrown message never carries a query string or fragment: they can hold tokens, and failures are logged. */
 const withoutQueries = (text: string) => text.replace(/\b((?:https?|wss?|file):\/\/[^\s?#'"]*)[?#][^\s'"]*/gi, "$1");
@@ -336,31 +351,37 @@ const requestLines = (entries: RequestEntry[], limit: number) => [...new Set(ent
 /**
  * What a reply reports from the session's buffers: entries new since the last
  * reply, or for a snapshot (`current`) the current page's latest ones: its last
- * 10 errors and 5 failed and blocked requests. Popups are always the new ones.
+ * 10 errors and 5 failed, blocked and cancelled requests. Popups are always the
+ * new ones.
  */
-type Reported = { errors: ConsoleEntry[]; errorTotal: number; failed: RequestEntry[]; blocked: RequestEntry[]; popups: RequestEntry[]; current: boolean };
+type Reported = { errors: ConsoleEntry[]; errorTotal: number; failed: RequestEntry[]; blocked: RequestEntry[]; popups: RequestEntry[]; cancelled: CancelledEntry[]; current: boolean };
 function reported(reply: BrowserReply, state: RunState, current: boolean): Reported {
   const since = current ? state.pageSince : state.seen, fresh = <T extends { seq: number }>(list: T[]) => list.filter(item => item.seq > since);
-  const errors = fresh(reply.console.filter(item => item.level === "error")), blocked = fresh(reply.blocked), failed = fresh(reply.failed);
+  const errors = fresh(reply.console.filter(item => item.level === "error")), blocked = fresh(reply.blocked), failed = fresh(reply.failed), cancelled = fresh(reply.cancelled ?? []);
   const popups = blocked.filter(item => item.reason === "popup" && item.seq > state.seen), others = blocked.filter(item => item.reason !== "popup");
-  return current ? { errors: errors.slice(-10), errorTotal: errors.length, failed: failed.slice(-5), blocked: others.slice(-5), popups, current }
-    : { errors, errorTotal: errors.length, failed, blocked: others, popups, current };
+  return current ? { errors: errors.slice(-10), errorTotal: errors.length, failed: failed.slice(-5), blocked: others.slice(-5), popups, cancelled, current }
+    : { errors, errorTotal: errors.length, failed, blocked: others, popups, cancelled, current };
 }
-const anything = (found: Reported) => Boolean(found.errorTotal || found.failed.length || found.blocked.length || found.popups.length);
+const anything = (found: Reported) => Boolean(found.errorTotal || found.failed.length || found.blocked.length || found.popups.length || found.cancelled.length);
+/** Requests with an external effect main cancelled without asking, e.g. "POST https://stats.example/collect (the page sent it without an agent action)". */
+const cancelledLines = (entries: CancelledEntry[], limit: number) => [...new Set(entries.map(entry => cut(`${entry.method} ${entry.url} (${entry.reason})`, 220)))].slice(0, limit);
 function bufferFields(found: Reported, caps: Caps) {
   const popup = found.popups.at(-1);
+  // Not "cancelled": the run loop reads that field as a stopped call.
   return { errors: errorLines(found.errors, found.current ? caps.errors * 2 : caps.errors, caps.errorChars), errorCount: found.errorTotal,
     failedRequests: requestLines(found.failed, caps.requests), blocked: requestLines(found.blocked, caps.requests),
+    ...(found.cancelled.length ? { cancelledCount: found.cancelled.length, cancelledRequests: cancelledLines(found.cancelled, Math.min(3, caps.requests)) } : {}),
     ...(popup ? { popup: cut(`${popup.url}${found.popups.length > 1 ? ` (+${found.popups.length - 1} more)` : ""}`, 220) } : {}) };
 }
 function noteOf(reply: BrowserReply): string | undefined {
   const notes = [...reply.notes, ...(reply.fidelity ? [FIDELITY_NOTE] : [])];
   return notes.length ? cut(notes.join("; "), 600) : undefined;
 }
-/** The summary's counts: errors and failures always, blocked and popups when there are any. */
+/** The summary's counts: errors and failures always; blocked, popups and requests cancelled without asking when there are any. */
 function countParts(found: Reported, fresh: boolean): string[] {
   return [plural(found.errorTotal, fresh ? "new console error" : "console error"), plural(found.failed.length, fresh ? "new failed request" : "failed request"),
-    ...(found.blocked.length ? [`${found.blocked.length} blocked`] : []), ...(found.popups.length ? ["popup blocked"] : [])];
+    ...(found.blocked.length ? [`${found.blocked.length} blocked`] : []), ...(found.popups.length ? ["popup blocked"] : []),
+    ...(found.cancelled.length ? [`${plural(found.cancelled.length, "outgoing request")} cancelled`] : [])];
 }
 
 type Built = { result: Record<string, unknown>; detail: string; images?: ToolOutcome["images"] };
@@ -381,7 +402,7 @@ function remember(state: RunState, reply: BrowserReply, root: string, page?: Pag
 }
 
 /** open, snapshot, back and any action that navigated: the whole page. */
-function fullReply(reply: BrowserReply, state: RunState, root: string, head: string, { current = false, filter, navigated }: { current?: boolean; filter?: string; navigated?: boolean } = {}): Built {
+function fullReply(reply: BrowserReply, state: RunState, root: string, head: string, { current = false, filter, navigated, parts = [], extra = {} }: { current?: boolean; filter?: string; navigated?: boolean; parts?: string[]; extra?: Record<string, unknown> } = {}): Built {
   const page = reply.page!;
   if (!current) state.pageSince = state.seen;
   const found = reported(reply, state, current);
@@ -389,16 +410,16 @@ function fullReply(reply: BrowserReply, state: RunState, root: string, head: str
   const canvases = (reply.canvases ?? []).slice(0, 2).map(figure => `canvas ${figure.ref} ${figure.width}x${figure.height} ${canvasWords(figure)}`);
   const status = reply.status && reply.status !== 200 && /^https?:/i.test(reply.url) ? ` (HTTP ${reply.status})` : "";
   const matched = filter ? `${plural(page.total, "element")} and ${plural(textLines(page.text).length, "line")} match '${cut(filter, 40)}'` : "";
-  const { summary, detail } = summarize([`${head}${status}`, matched, ...countParts(found, false), ...canvases], current ? undefined : reply.ms);
+  const { summary, detail } = summarize([`${head}${status}`, ...parts, matched, ...countParts(found, false), ...canvases], current ? undefined : reply.ms);
   const note = noteOf(reply), shown = displayUrl(reply.url, root);
   const result = fit(caps => ({ summary, ...(navigated ? { navigated: true } : {}), url: shown, title: cut(reply.title, 200), ...(reply.status ? { status: reply.status } : {}), ms: reply.ms,
-    page: pageString(page, reply.url, root, figures, caps), ...bufferFields(found, caps), ...(note ? { note } : {}) }));
+    page: pageString(page, reply.url, root, figures, caps), ...bufferFields(found, caps), ...(note ? { note } : {}), ...extra }));
   remember(state, reply, root, filter ? undefined : page);
   return { result, detail };
 }
 
 /** click, type, press, scroll and wait on the same page: what changed since the last reply. */
-function deltaReply(reply: BrowserReply, state: RunState, root: string, head: string, { scrolled = false, extra = {} }: { scrolled?: boolean; extra?: Record<string, unknown> } = {}): Built {
+function deltaReply(reply: BrowserReply, state: RunState, root: string, head: string, { scrolled = false, parts = [], extra = {} }: { scrolled?: boolean; parts?: string[]; extra?: Record<string, unknown> } = {}): Built {
   const page = reply.page!;
   const found = reported(reply, state, false);
   const before = new Set(state.lines), lines = textLines(page.text), now = new Set(lines);
@@ -412,7 +433,7 @@ function deltaReply(reply: BrowserReply, state: RunState, root: string, head: st
     ? [changed.length ? plural(changed.length, "new line") : "", removed ? `${removed} removed` : "", elementsPart].filter(Boolean).join(", ")
     : "no visible change";
   const errorParts = anything(found) ? countParts(found, true) : [];
-  const { summary, detail } = summarize([head, scrolled ? `scroll ${page.scroll.y}/${page.scroll.height}` : "", change, ...errorParts], reply.ms);
+  const { summary, detail } = summarize([head, ...parts, scrolled ? `scroll ${page.scroll.y}/${page.scroll.height}` : "", change, ...errorParts], reply.ms);
   const note = noteOf(reply);
   const result = fit(caps => ({ summary, navigated: false, ms: reply.ms, changed: cut(unquote(changed.join("\n")), caps.changed), removedLines: removed,
     newElements: fresh.slice(0, caps.newElements), ...bufferFields(found, caps), ...(note ? { note } : {}), ...extra }));
@@ -429,7 +450,7 @@ function errorReply(reply: BrowserReply, state: RunState, root: string, error: s
   return { result, detail };
 }
 
-// ---- Approvals ----------------------------------------------------------------------------------------------
+// ---- Actions and the requests they cause ---------------------------------------------------------------------
 
 type Target = { ref?: string; role: string; name: string };
 const described = (target: Target) => `${target.ref ? `${target.ref} ` : ""}(${target.role}${target.name ? `: ${cut(target.name, 60)}` : ""})`;
@@ -439,69 +460,145 @@ function actionPhrase(action: "click" | "type" | "press", target: Target, key?: 
   if (action === "type") return `typing into '${name}'${key ? ` and pressing ${key}` : ""}`;
   return `pressing ${key}${target.ref ? ` on '${name}'` : ""}`;
 }
-function pauseReason(classification: Classification, decision: Extract<Decision, { verdict: "ask" }>): string {
-  return decision.perOrigin ? `${capitalize(classification.reason)}; in Ask mode, controls on an external site need your approval once per site.` : `${capitalize(classification.reason)}.`;
-}
 
 type Interaction = { action: "click" | "type" | "press"; args: Args };
-/** main's refusal of a changed element names an approval; without one it changed while being checked. */
-const CHANGED = / after approval; (nothing was \w+)$/;
+/** What became of a held request (identical ones in one batch count once), as the reply tells the model. */
+type RequestOutcome = { label: string; ids: number[]; result: "sent" | "declined" | "not asked" | "refused" | "gone" | "cancelled"; reason?: string };
+type Interacted = { reply?: BrowserReply; built?: Built; outcome?: "refused"; element?: ElementFacts; requests: RequestOutcome[]; refused: RefusedRequest[]; firstError?: string };
+/** Rounds of held requests one action may lead to (the page sends the next after an answer); the last round is cancelled unasked. */
+const MAX_DECISION_ROUNDS = 5;
+/** main's refusal of a field or element that changed between the check and the action. */
+const MAIN_CHANGED = / after it was checked; (nothing was \w+)$/;
+
 /**
- * click, type and press: main describes the target first (phase inspect), the
- * class and the matrix decide (lib/browserPolicy.ts), the user is asked where
- * the matrix says so (main holds the session meanwhile, however long the user
- * takes), and then main acts. On an external page it acts only if
- * the target's fingerprint is still the one classified and approved: the page
- * cannot rename a "Next" button to "Place order", or point its form elsewhere,
- * between the check and the click. The user's own pages run every class, so
- * their dynamic controls are not held to it. A decline is an answer: the run
- * continues and the same action is not asked about again in this run.
+ * click, type and press. Typing and keys are inspected first: a secret is never typed on an external site
+ * (lib/browserPolicy.ts decide), and on one main types only into the field that was checked (its fingerprint). Then
+ * main acts. The approval boundary is the network, not the element: whatever the page sends as a result that can
+ * change something on an external site (a method other than GET, HEAD or OPTIONS: a form, a frame, a script's fetch)
+ * main holds and returns as `held`, however the element looked (a contenteditable control, a label, Enter in a frame
+ * or a closed shadow root, a carriage return). settleHeld asks the user about each and answers main.
  */
-async function interact(bridge: BrowserBridge, { action, args }: Interaction, context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void): Promise<{ reply?: BrowserReply; built?: Built; outcome?: "refused" | "declined" }> {
+async function interact(bridge: BrowserBridge, { action, args }: Interaction, context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void): Promise<Interacted> {
   const request: BrowserRequest = { session: state.key, action, ...(args.ref ? { ref: args.ref } : {}), ...(args.text !== undefined && action === "type" ? { text: args.text } : {}), ...(args.key ? { key: args.key } : {}) };
-  // Main refuses here what it would refuse when acting (covered, disabled, a file input...): nobody is asked about it.
-  const inspected = await act(bridge, { ...request, phase: "inspect" }, context.signal);
-  adopt(state, inspected); count(inspected);
-  if (inspected.error || !inspected.element || !inspected.fingerprint) return { built: errorReply(inspected, state, root, inspected.error ?? "the page did not describe the element; take a snapshot") };
-  const element = inspected.element, { scope, origin, sentTo } = actionScope({ action, element, key: args.key, pageUrl: inspected.url, root });
-  const classified = classifyAction({ action, element, key: args.key, pageUrl: inspected.url });
-  // A form the user's own page sends to an external site is decided as on that site; the reason says where it goes.
-  const classification = sentTo ? { ...classified, reason: `${classified.reason} from your own page to ${sentTo}, an external site` } : classified;
-  const mode = harnessSettings().approvalMode === "ask" ? "ask" : "auto";
-  const decision = decide(mode, scope, classification.class, { origin, approvedOrigins: state.approvedOrigins, canAsk: Boolean(context.runId) });
-  const target: Target = { ref: element.ref, role: element.role, name: element.name }, keyName = args.key === undefined ? undefined : keyLabel(args.key);
-  const nothing = action === "click" ? "Nothing was clicked." : action === "type" ? "Nothing was typed." : "No key was pressed.";
-  if (decision.verdict === "refuse") {
-    const why = classification.class === "blocked" ? classification.reason : `${decision.reason} (${classification.reason})`;
-    return { built: errorReply(inspected, state, root, `Refused ${actionPhrase(action, target, keyName)}: ${why}. ${nothing}`), outcome: "refused" };
-  }
-  const asked = decision.verdict === "ask";
-  if (asked) {
-    const host = sentTo ?? hostOf(inspected.url), declinedKey = `${origin}|${inspected.fingerprint}`, phrase = `${actionPhrase(action, target, keyName)} on ${host}`;
-    if (state.declined.has(declinedKey)) {
-      return { built: errorReply(inspected, state, root, `The user already declined ${phrase} in this run. Do not retry it; continue without it or ask the user.`, { extra: { declined: true }, head: `Not asked again: the user declined ${phrase} earlier in this run` }), outcome: "declined" };
+  const keyName = args.key === undefined ? undefined : keyLabel(args.key);
+  let checked: Partial<BrowserRequest> = {}, inspectedElement: ElementFacts | undefined, secret = false;
+  if (action !== "click") {
+    // Main refuses here what it would refuse when typing (disabled, a file input, a line break in a one-line field...).
+    const inspected = await act(bridge, { ...request, phase: "inspect" }, context.signal);
+    adopt(state, inspected); count(inspected);
+    if (inspected.error || !inspected.element || !inspected.fingerprint) return { built: errorReply(inspected, state, root, inspected.error ?? "the page did not describe the element; take a snapshot"), requests: [], refused: [] };
+    const element = inspected.element, scope = urlScope(inspected.url, root);
+    const classification = classifyAction({ action, element, key: args.key, pageUrl: inspected.url }), decision = decide(scope, classification.class);
+    if (decision.verdict === "refuse") {
+      const target: Target = { ref: element.ref, role: element.role, name: element.name }, why = classification.class === "blocked" ? classification.reason : `${decision.reason} (${classification.reason})`;
+      return { built: errorReply(inspected, state, root, `Refused ${actionPhrase(action, target, keyName)}: ${why}. ${action === "type" ? "Nothing was typed." : "No key was pressed."}`), outcome: "refused", requests: [], refused: [] };
     }
-    // The form a click sends, or the one a field typed into or pressed in belongs to (what Enter there would send).
-    const form = element.form && (action !== "click" || submittedForm({ action, element })) ? { method: element.form.method, target: displayUrl(element.form.action) } : undefined;
-    const preview: BrowserApprovalPreview = { site: origin, page: displayUrl(inspected.url, root), action, kind: classification.class === "submit" ? "submit" : "interact", perOrigin: decision.perOrigin,
-      reason: pauseReason(classification, decision), element: { role: element.role, name: cut(element.name, 80) },
-      ...(action === "type" ? { text: cut(args.text ?? "", 200) } : {}), ...(keyName ? { key: keyName } : {}), ...(form ? { form } : {}),
-      mode, bot: context.bot ? botIdentity(context.bot, false) : { id: "agent", name: "The agent", avatar: "✦", color: "#a78bfa" } };
-    // Main closes a session after 10 minutes idle: held while the user decides, the page is still the one they saw.
-    const release = bridge.hold(state.key);
-    let approved: boolean;
-    try { approved = await approveBrowserAction(preview, context, context.workspace ?? root); }
-    finally { release(); }
-    if (!approved) {
-      state.declined.add(declinedKey);
-      return { built: errorReply(inspected, state, root, `The user declined ${phrase}. Do not retry it; continue without it or ask the user.`, { extra: { declined: true }, head: `Declined by the user: ${phrase}` }), outcome: "declined" };
-    }
-    if (decision.perOrigin && origin) state.approvedOrigins.add(origin);
+    // A secret typed on the user's own page (a dummy login) may never reach an external site: main remembers it.
+    secret = classification.class === "credential";
+    checked = { ...(scope === "external" ? { expect: inspected.fingerprint } : {}), ...(secret && action === "type" ? { secret: true } : {}) };
+    inspectedElement = element;
   }
-  const external = scope !== "workspace" && scope !== "loopback";
-  const reply = await act(bridge, { ...request, ...(external ? { expect: inspected.fingerprint } : {}) }, context.signal);
-  if (!asked && reply.error && CHANGED.test(reply.error)) reply.error = `${reply.error.replace(CHANGED, " while it was being checked; $1")}. Take a snapshot and try again.`;
-  return { reply };
+  let reply = await act(bridge, { ...request, ...checked }, context.signal);
+  adopt(state, reply); count(reply);
+  if (reply.error && MAIN_CHANGED.test(reply.error)) reply.error = `${reply.error.replace(MAIN_CHANGED, " while it was being checked; $1")}. Take a snapshot and try again.`;
+  const element = reply.element ?? inspectedElement, firstError = reply.error, requests: RequestOutcome[] = [], refused = [...(reply.refused ?? [])];
+  // A decline is remembered for this request from this element: the same button sending it again is not asked about,
+  // another control that posts to the same endpoint is.
+  const source = `${action}:${reply.fingerprint ?? (element ? `${element.role}:${element.name}` : "page")}`;
+  if (reply.held?.length) reply = await settleHeld(bridge, reply, { action, args, element, keyName, secret, source, pageUrl: reply.url || state.url }, context, state, root, count, requests, refused);
+  return { reply, element, requests, refused, ...(firstError ? { firstError } : {}) };
+}
+
+/**
+ * The user decides each held request: the run pauses and the approval card shows the request (method, origin and
+ * path, how the page sent it) and the action that led to it. Identical ones in a batch are asked once. Main holds the
+ * session and the requests meanwhile, however long the user takes. Then main is told (decide): approved ones go,
+ * declined ones are cancelled and remembered for the run, and the action goes on, so a request that follows is held
+ * and asked about in turn. Without a run nobody can answer, so they are cancelled. An abort (Stop, Send now) or any
+ * failure leaves nothing held: main is told to cancel what still waits.
+ */
+async function settleHeld(bridge: BrowserBridge, first: BrowserReply, action: { action: Interaction["action"]; args: Args; element?: ElementFacts; keyName?: string; secret: boolean; source: string; pageUrl: string },
+  context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void, outcomes: RequestOutcome[], refused: RefusedRequest[]): Promise<BrowserReply> {
+  const mode = harnessSettings().approvalMode === "ask" ? "ask" : "auto", pageScope = urlScope(action.pageUrl, root);
+  const bot = context.bot ? botIdentity(context.bot, false) : { id: "agent", name: "The agent", avatar: "✦", color: "#a78bfa" };
+  const typed = action.action === "type" ? { text: action.secret ? `(${[...(action.args.text ?? "")].length} characters hidden)` : cut(action.args.text ?? "", 200) } : {};
+  let reply = first, settled = false;
+  const release = bridge.hold(state.key);
+  try {
+    for (let round = 0; reply.held?.length; round++) {
+      const last = round >= MAX_DECISION_ROUNDS, groups = new Map<string, HeldRequest[]>(), decisions: { id: number; allow: boolean }[] = [], current: RequestOutcome[] = [];
+      for (const held of reply.held) groups.set(requestLabel(held), [...(groups.get(requestLabel(held)) ?? []), held]);
+      for (const [label, items] of groups) {
+        const held = items[0], outcome: RequestOutcome = { label, ids: items.map(item => item.id), result: "cancelled" };
+        if (last) outcome.reason = "the page kept sending one request after another";
+        else {
+          const verdict = decideRequest({ canAsk: Boolean(context.runId), declined: state.declined.has(`${label}|${action.source}`) });
+          if (verdict.verdict === "refuse") Object.assign(outcome, { result: verdict.declined ? "not asked" : "refused", reason: verdict.reason });
+          else {
+            const preview: BrowserApprovalPreview = { site: held.origin, page: displayUrl(action.pageUrl, root), action: action.action,
+              element: { role: action.element?.role ?? "element", name: cut(action.element?.name ?? "", 80) }, ...typed, ...(action.keyName ? { key: action.keyName } : {}),
+              request: { method: held.method, target: held.url, via: held.via }, reason: requestReason({ request: held, element: action.element, pageScope }), mode, bot };
+            const approved = await approveBrowserAction(preview, context, context.workspace ?? root);
+            if (!approved) state.declined.add(`${label}|${action.source}`);
+            outcome.result = approved ? "sent" : "declined";
+          }
+        }
+        for (const id of outcome.ids) decisions.push({ id, allow: outcome.result === "sent" });
+        current.push(outcome); outcomes.push(outcome);
+      }
+      reply = await act(bridge, { session: state.key, action: "decide", decisions }, context.signal);
+      adopt(state, reply); count(reply);
+      refused.push(...(reply.refused ?? []));
+      // Approved, but no longer there: the page gave it up, or the session closed while the user decided. Nothing went.
+      for (const outcome of current.filter(item => item.result === "sent")) {
+        const gone = reply.decided?.find(item => outcome.ids.includes(item.id) && item.outcome === "gone");
+        if (gone || !reply.decided) Object.assign(outcome, { result: "gone", reason: (gone?.reason ?? reply.error ?? "the browser session no longer had it").replace(/^[A-Z]/, letter => letter.toLowerCase()).replace(/\.$/, "") });
+      }
+      if (last) break;
+    }
+    // A page that sends more after the last round gets nothing sent; main is told to cancel it now.
+    if (reply.held?.length) { reply = await act(bridge, { session: state.key, action: "decide", decisions: [] }, context.signal); adopt(state, reply); count(reply); }
+    settled = !reply.held?.length;
+  } finally {
+    // Stopped, interrupted or failed while asking: nothing held may go out unanswered.
+    if (!settled) void act(bridge, { session: state.key, action: "decide", decisions: [] }).catch(() => { /* The session is gone or closing. */ });
+    release();
+  }
+  return reply;
+}
+
+const NOT_SENT: Record<Exclude<RequestOutcome["result"], "sent">, (outcome: RequestOutcome) => string> = {
+  declined: () => "declined by the user",
+  "not asked": () => "declined earlier in this run; cancelled without asking",
+  refused: outcome => `refused: ${outcome.reason}`,
+  gone: outcome => `not sent: ${outcome.reason}`,
+  cancelled: outcome => `cancelled: ${outcome.reason}`,
+};
+
+/**
+ * What the reply says about the requests an action caused: `sent` (approved and sent), `notSent` with the reason each
+ * did not go, `declined` when the user declined one. When nothing went and something was declined or refused, the
+ * action's effect did not happen: `error` tells the model why and what to do, and `head` is the stage line.
+ */
+function requestReport({ requests, refused }: { requests: RequestOutcome[]; refused: RefusedRequest[] }, phrase: string): { parts: string[]; fields: Record<string, unknown>; error?: string; head?: string; outcome?: "declined" | "refused" } {
+  const sent = [...new Set(requests.filter(item => item.result === "sent").map(item => item.label))];
+  const notSent = [...new Set([...refused.map(item => `${item.method} ${item.url} (refused: ${item.reason})`), ...requests.filter(item => item.result !== "sent").map(item => `${item.label} (${NOT_SENT[item.result as Exclude<RequestOutcome["result"], "sent">](item)})`)])];
+  if (!sent.length && !notSent.length) return { parts: [], fields: {} };
+  const declined = requests.find(item => item.result === "declined"), again = requests.find(item => item.result === "not asked");
+  const fields = { ...(sent.length ? { sent: sent.slice(0, 5) } : {}), ...(notSent.length ? { notSent: notSent.slice(0, 5).map(line => cut(line, 300)) } : {}), ...(declined || again ? { declined: true } : {}) };
+  const parts = [...(sent.length ? [`sent ${sent.length === 1 ? sent[0] : plural(sent.length, "request")} after the user's approval`] : []), ...(notSent.length ? [`${plural(notSent.length, "request")} not sent`] : [])];
+  const outcome = declined || again ? "declined" as const : refused.length || requests.some(item => item.result === "refused") ? "refused" as const : undefined;
+  if (sent.length) return { parts, fields, ...(outcome ? { outcome } : {}) };
+  const password = refused[0], noRun = requests.find(item => item.result === "refused"), gone = requests.find(item => item.result === "gone"), capped = requests.find(item => item.result === "cancelled");
+  if (password) return { parts: [], fields, outcome: "refused", head: `Refused: ${password.method} ${password.url} carried a password to an external site`,
+    error: `Refused ${password.method} ${password.url} after ${phrase}: it carries a password to an external site, so it was cancelled. Login and payment on external sites are out of scope; this browser has no accounts.` };
+  if (declined) return { parts: [], fields, outcome: "declined", head: `Declined by the user: ${declined.label} after ${phrase}`,
+    error: `The user declined ${declined.label} after ${phrase}; the page did not send it. Do not retry it; continue without it or ask the user.` };
+  if (again) return { parts: [], fields, outcome: "declined", head: `Not asked again: the user declined ${again.label} earlier in this run`,
+    error: `The user already declined ${again.label} in this run; it was cancelled again without asking. Do not retry it; continue without it or ask the user.` };
+  if (noRun) return { parts: [], fields, outcome: "refused", error: `Refused ${noRun.label} after ${phrase}: ${noRun.reason}. The page did not send it.` };
+  if (gone) return { parts: [], fields, error: `Nothing was sent: ${gone.label} after ${phrase} was approved, but ${gone.reason}.` };
+  return { parts: [], fields, error: `Nothing was sent after ${phrase}: ${capped?.label ?? "the page's requests"} ${capped?.reason ? `was cancelled (${capped.reason})` : "was cancelled"}.` };
 }
 
 // ---- Screenshots --------------------------------------------------------------------------------------------
@@ -595,7 +692,7 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
   switch (args.action) {
     case "open": {
       ensureWorkspace(root);
-      const blockedOrigins = blockedOriginsFor(readConfig().endpoints, httpSession()?.origin);
+      const blockedOrigins = blockedOriginsFor(readConfig().endpoints, httpSession()?.origin, knownModelServers());
       const target = normalizeTarget(args.url!, { root, blockedOrigins });
       const reply = await call({ session: key, action: "open", url: target.url, root, blockedOrigins });
       if (reply.error || !reply.page) return failed(reply, `${target.display} did not load`);
@@ -611,16 +708,19 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
       const interaction = await interact(bridge, { action: args.action, args }, context, state, root, count);
       if (interaction.outcome) mark(interaction.outcome);
       if (interaction.built) return interaction.built;
-      const reply = interaction.reply!;
-      adopt(state, reply); count(reply);
-      if (reply.error || !reply.page) return failed(reply, "the page returned no snapshot");
-      const element = reply.element, target: Target = element ? { ref: element.ref, role: element.role, name: element.name } : { ref: args.ref, role: "element", name: "" };
+      const reply = interaction.reply!, element = reply.element ?? interaction.element;
+      const target: Target = element ? { ref: element.ref, role: element.role, name: element.name } : { ref: args.ref, role: "element", name: "" };
       const keyName = args.key === undefined ? undefined : keyLabel(args.key);
-      const head = args.action === "click" ? `Clicked ${described(target)}`
+      // What became of the requests the action caused, and whether its effect happened at all.
+      const report = requestReport(interaction, actionPhrase(args.action, target, keyName));
+      if (report.outcome) mark(report.outcome);
+      const error = interaction.firstError ?? report.error, extra = { ...report.fields, ...(error ? { error } : {}) };
+      if (reply.error || !reply.page) return errorReply(reply, state, root, error ?? reply.error ?? "the page returned no snapshot", { extra: report.fields, ...(report.head ? { head: report.head } : {}) });
+      const head = report.head ?? (args.action === "click" ? `Clicked ${described(target)}`
         : args.action === "type" ? (element?.tag === "select" ? `Chose '${cut(args.text ?? "", 60)}' in ${described(target)}` : `Typed ${plural([...(args.text ?? "")].length, "character")} into ${described(target)}${keyName ? ` and pressed ${keyName}` : ""}`)
-        : `Pressed ${keyName}${element?.ref ? ` on ${described(target)}` : ""}`;
-      if (moved(reply)) return fullReply(reply, state, root, `${head} · opened ${displayUrl(reply.url, root)}`, { navigated: true });
-      return deltaReply(reply, state, root, head);
+        : `Pressed ${keyName}${element?.ref ? ` on ${described(target)}` : ""}`);
+      if (moved(reply)) return fullReply(reply, state, root, `${head} · opened ${displayUrl(reply.url, root)}`, { navigated: true, parts: report.parts, extra });
+      return deltaReply(reply, state, root, head, { parts: report.parts, extra });
     }
     case "scroll": {
       const reply = await call({ session: key, action: "scroll", ...(args.ref ? { ref: args.ref } : args.amount !== undefined ? { amount: args.amount } : {}) });

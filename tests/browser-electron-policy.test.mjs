@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { inside, hostKind, matchesBlockedOrigin, isExternalUrl, displayUrl, subresourceAllowed, browserRequestAllowed, urlScope, DOCUMENT_SANDBOX, withDocumentSandbox } from "../electron/browser-policy.js";
+import { inside, hostKind, matchesBlockedOrigin, isExternalUrl, displayUrl, subresourceAllowed, browserRequestAllowed, urlScope, DOCUMENT_SANDBOX, withDocumentSandbox, externalEffect, requestVia, carriesSecret } from "../electron/browser-policy.js";
 import { parseKey, keyLabel, clipboardShortcut, keyEvents, canvasStats, browserUserAgent, fingerprint, idleClock, pageScript, NO_NATIVE_DIALOGS, actionRefusal, CLIPBOARD_REFUSAL } from "../electron/browser-page.js";
 import { tempWorkspace } from "./helpers.mjs";
 
@@ -336,4 +336,37 @@ test("urlScope names the rules a page falls under", () => {
   assert.equal(urlScope("http://192.168.1.5/", real), "external");
   assert.equal(urlScope("blob:http://127.0.0.1:3000/0f7c", real), "loopback");
   assert.equal(urlScope("blob:https://example.com/0f7c", real), "external");
+});
+
+test("a request that can change something on an external site is any method but GET, HEAD or OPTIONS to a host that is not loopback", () => {
+  for (const method of ["POST", "PUT", "PATCH", "DELETE", "post", "PROPFIND"]) {
+    assert.equal(externalEffect({ method, url: "https://shop.example.com/order" }), true, method);
+    assert.equal(externalEffect({ method, url: "http://192.168.1.20/form" }), true, `${method} to a LAN address is external`);
+    assert.equal(externalEffect({ method, url: "wss://chat.example.com/socket" }), true, `${method} over wss`);
+    for (const url of ["http://127.0.0.1:5173/save", "http://localhost:3000/api", "http://app.localhost/x", "http://[::1]:8080/", file("index.html"), "data:text/plain,x", "blob:https://shop.example.com/1"]) {
+      assert.equal(externalEffect({ method, url }), false, `${method} ${url}`);
+    }
+  }
+  for (const method of ["GET", "HEAD", "OPTIONS", "get", undefined]) assert.equal(externalEffect({ method, url: "https://shop.example.com/order" }), false, String(method));
+  // How main names what sent it (measured in Electron 44: fetch, XHR and fetch with keepalive are xhr; sendBeacon is ping).
+  assert.deepEqual(["mainFrame", "subFrame", "xhr", "ping", "cspReport", "webSocket", "other"].map(requestVia), ["form", "frame", "script", "beacon", "report", "other", "other"]);
+});
+
+test("a request carries a secret when its body or URL holds a typed password in any usual encoding", () => {
+  const secrets = ["hunter22!", "dummy secret"];
+  const body = text => Buffer.from(text);
+  const url = "https://accounts.example.com/login";
+  assert.equal(carriesSecret(body("user=ada&password=hunter22%21"), url, secrets), true, "form-encoded");
+  assert.equal(carriesSecret(body("user=ada&password=dummy+secret"), url, secrets), true, "form-encoded with a space");
+  assert.equal(carriesSecret(body('{"password":"hunter22!"}'), url, secrets), true, "JSON");
+  assert.equal(carriesSecret(body("--b\r\nContent-Disposition: form-data; name=\"pw\"\r\n\r\nhunter22!\r\n--b--"), url, secrets), true, "multipart");
+  assert.equal(carriesSecret(body(Buffer.from("hunter22!").toString("base64")), url, secrets), true, "base64");
+  assert.equal(carriesSecret(body("q=dummy%20secret"), url, secrets), true, "URI-encoded");
+  assert.equal(carriesSecret(undefined, `${url}?pw=hunter22%21`, secrets), true, "in the query of a GET");
+  assert.equal(carriesSecret(Buffer.from("pässwörd1", "latin1"), url, ["pässwörd1"]), true, "a Latin-1 body");
+  assert.equal(carriesSecret(body("user=ada&password=other"), url, secrets), false);
+  assert.equal(carriesSecret(undefined, url, secrets), false, "no body and a clean URL");
+  // Values under four characters would match by chance; a stream body main cannot see carries nothing it can find.
+  assert.equal(carriesSecret(body("a=abc"), url, ["abc"]), false);
+  assert.equal(carriesSecret(body("anything"), url, []), false);
 });

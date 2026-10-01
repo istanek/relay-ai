@@ -2,26 +2,31 @@ import { statSync } from "node:fs";
 import { relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseKey } from "../electron/browser-page.js";
-import { displayUrl, hostKind, inside, isExternalUrl, matchesBlockedOrigin, PathPolicyError, urlScope } from "../electron/browser-policy.js";
-import type { BrowserAction, BrowserScope, ElementFacts } from "./browserTypes";
+import { displayUrl, hostKind, inside, matchesBlockedOrigin, PathPolicyError, urlScope } from "../electron/browser-policy.js";
+import type { BrowserAction, BrowserScope, ElementFacts, HeldRequest } from "./browserTypes";
 
 /**
  * The built-in browser's server-side policy (docs/BROWSER.md): which targets
- * may be opened, what an action on a page amounts to, and whether it runs, asks
- * the user or is refused. Pure over its inputs except for the file checks of
- * normalizeTarget. Host classification and file containment are the same code
- * main enforces (electron/browser-policy.js), so the two cannot disagree.
+ * may be opened, which model servers stay out of reach, what an action on a
+ * page amounts to, and what is decided when. Pure over its inputs except for
+ * the file checks of normalizeTarget. Host classification and file containment
+ * are the same code main enforces (electron/browser-policy.js), so the two
+ * cannot disagree.
  *
- * The action classes are a heuristic over the element: they cannot see the
- * page's JavaScript handlers. The safety anchor is the empty, account-less
+ * The approval boundary is the network: main holds every request the agent's
+ * action causes that can change something on an external site, and
+ * decideRequest says what happens to it. The action classes below are a
+ * heuristic over the element (they cannot see the page's JavaScript handlers),
+ * so they only word the approval and refuse typing a secret on an external site
+ * before anything is typed. The safety anchor is still the empty, account-less
  * session; a Jev judgment may only escalate, never authorize (spec B11).
  */
 
 export type ActionClass = "read" | "input" | "interact" | "submit" | "credential" | "blocked";
 export type Classification = { class: ActionClass; reason: string };
 export type BrowserTarget = { url: string; scope: BrowserScope; display: string; path?: string };
-export type ApprovalMode = "auto" | "ask";
-export type Decision = { verdict: "allow" } | { verdict: "ask"; perOrigin: boolean; reason: string } | { verdict: "refuse"; reason: string };
+export type Decision = { verdict: "allow" } | { verdict: "refuse"; reason: string };
+export type RequestDecision = { verdict: "ask" } | { verdict: "refuse"; reason: string; declined?: boolean };
 
 const MAX_FILE = 64 * 1024 * 1024;
 const DRIVE_OR_UNC = /^[a-zA-Z]:[\\/]|^[\\/]{2}/;
@@ -90,17 +95,22 @@ const LAN_NAME = /^[^.:[\]]+\.?$|\.(?:local|lan|home|home\.arpa|internal|intrane
 const hasKey = (key?: string) => Boolean(key && key !== "not-needed");
 
 /**
- * Origins the browser never loads: the app itself and every model connection
- * except a cloud API. A cloud API is https on a public host name with an API
+ * Origins the browser never loads: the app itself, every model connection
+ * except a cloud API, and the model servers the app knows without a connection
+ * (`known`: the local llama-server's port, Ollama's on this computer and the LAN
+ * ones discovery found). A cloud API is https on a public host name with an API
  * key: the browser has no key, and the origin may also be a website
  * (openrouter.ai). Anything else is taken for a server on this machine or the
  * LAN whose API answers without a key (Ollama, llama-server, vLLM), whether
  * named by address (192.168.1.5), by name (dgx-spark, gpu.local) or reached over
- * plain http.
+ * plain http. A loopback entry covers every loopback name on its port.
  */
-export function blockedOriginsFor(endpoints: readonly { baseUrl: string; apiKey?: string }[], appOrigin?: string | null): string[] {
+export function blockedOriginsFor(endpoints: readonly { baseUrl: string; apiKey?: string }[], appOrigin?: string | null, known: readonly string[] = []): string[] {
   const origins = new Set<string>();
-  if (appOrigin) { try { origins.add(new URL(appOrigin).origin); } catch { /* Not a URL: nothing to block. */ } }
+  for (const origin of [appOrigin, ...known]) {
+    if (!origin) continue;
+    try { const url = new URL(origin); if (url.protocol === "http:" || url.protocol === "https:") origins.add(url.origin); } catch { /* Not a URL: nothing to block. */ }
+  }
   for (const endpoint of endpoints) {
     let url: URL;
     try { url = new URL(endpoint.baseUrl); } catch { continue; }
@@ -212,9 +222,10 @@ function clickClass(element: ElementFacts, pageUrl?: string): Classification {
   if (element.download) return { class: "blocked", reason: "it downloads a file; downloads are out of scope" };
   // A click into a text field only focuses it, whatever its name or form: typing is classed by type, Enter by the key.
   if (textField(element)) return { class: "input", reason: "it focuses a text field" };
-  // A field's form goes only with Enter (keyClass): a click on a checkbox, a date or a range sends nothing.
+  // A field's form goes only with Enter (keyClass): a click on a checkbox, a date or a range sends nothing. A login form
+  // is a submit like any other here: what it sends is decided at the network, and a password in it is refused there.
   const submits = clickSubmits(element);
-  if (submits && element.form?.hasPassword) return { class: "credential", reason: "it submits a form with a password field (a login or sign-up)" };
+  if (submits && element.form?.hasPassword) return { class: "submit", reason: "it submits a form with a password field (a login or sign-up)" };
   if (submits && element.form?.method === "post") return { class: "submit", reason: "it submits a form (POST)" };
   // Links too: a GET link may delete, unsubscribe or place an order, and its script may post.
   const named = consequentialName(element);
@@ -247,7 +258,7 @@ function keyClass(key: string | undefined, element: ElementFacts | undefined, pa
   // click, an editable one too.
   if (textField(element!) || (enter && enterField(element!) && element!.submits)) {
     if (element!.tag === "textarea" || !element!.form || !element!.submits) return { class: "interact", reason: "Enter outside a form may trigger the page's handlers, for example send a chat message" };
-    if (element!.form.hasPassword) return { class: "credential", reason: "Enter submits a form with a password field (a login or sign-up)" };
+    if (element!.form.hasPassword) return { class: "submit", reason: "Enter submits a form with a password field (a login or sign-up)" };
     if (element!.form.method === "post") return { class: "submit", reason: "Enter submits a form (POST)" };
     return { class: "read", reason: "Enter submits a GET form, like a search" };
   }
@@ -266,11 +277,13 @@ function keyClass(key: string | undefined, element: ElementFacts | undefined, pa
  * button, or Enter in any field it submits from: a text input, a checkbox, a
  * date, a list box...), a consequential name on a
  * control or a link (English and Czech verbs), any click on a checkout, cart,
- * payment, billing or account-deletion page. credential: typing a password, card
- * number, one-time code or similar, by type or key by key, or submitting a form
- * with a password field. blocked: file and colour inputs, downloads, clipboard
+ * payment, billing or account-deletion page, a form with a password field.
+ * credential: typing a password, card number, one-time code or similar, by type
+ * or key by key. blocked: file and colour inputs, downloads, clipboard
  * shortcuts, a key main does not press. Keys are read as main reads them
- * (parseKey): a carriage return or line feed is Enter.
+ * (parseKey): a carriage return or line feed is Enter. These classes word the
+ * approval card and refuse secret typing on external sites (decide); they never
+ * decide whether a request leaves (decideRequest).
  */
 export function classifyAction({ action, element, key, pageUrl }: { action: BrowserAction; element?: ElementFacts; key?: string; pageUrl?: string }): Classification {
   switch (action) {
@@ -290,54 +303,50 @@ export function classifyAction({ action, element, key, pageUrl }: { action: Brow
 }
 
 /**
- * The form an action sends, if it sends one: a click, Enter or Space on a submit
- * control (pressed, or after typing into one the page made editable), or Enter
- * in a field that submits its form implicitly (as keyClass and clickClass read
- * it), through the button main names in its form. A click into a field, Space on
- * a checkbox or a key typed into a field sends nothing.
+ * Before typing or a key press: what must never happen there. A blocked action is refused everywhere, and writing a
+ * password, card number, PIN or other secret (classifyAction's credential: type into such a field, or a key that
+ * types into one) is refused on an external site before anything is typed. Everything else runs: whether what the
+ * page then sends may leave is decided per request (decideRequest). On the user's own pages (workspace files,
+ * loopback servers) secrets may be typed, for dummy logins; main then keeps a typed one from reaching an external
+ * site. It fails closed: any other scope (scopeOf's "blocked" for a file outside the workspace, or a missing one)
+ * and any unknown class are refused.
  */
-export function submittedForm({ action, element, key }: { action: BrowserAction; element?: ElementFacts; key?: string }): ElementFacts["form"] | undefined {
-  if (!element?.form || !element.submits) return undefined;
-  const parts = keyParts(key), enter = Boolean(parts && ENTER.has(parts.name)), space = Boolean(parts && SPACE.has(parts.name));
-  if (textField(element) || enterField(element)) return (action === "type" || action === "press") && element.tag !== "textarea" && enter ? element.form : undefined;
-  return action === "click" || ((action === "press" || action === "type") && (enter || space)) ? element.form : undefined;
-}
-
-/**
- * The scope and origin an action on a page is decided under: the page's, except
- * that a form the user's own page (workspace or loopback) sends to an external
- * site is decided as on that site, because what it carries leaves this machine.
- * `sentTo` is then the site's host, for the reason the user reads.
- */
-export function actionScope({ action, element, key, pageUrl, root }: { action: BrowserAction; element?: ElementFacts; key?: string; pageUrl: string; root: string }): { scope: BrowserScope | "blocked"; origin: string; sentTo?: string } {
-  const scope = urlScope(pageUrl, root), origin = (() => { try { const value = new URL(pageUrl).origin; return value === "null" ? "" : value; } catch { return ""; } })();
-  if (scope !== "workspace" && scope !== "loopback") return { scope, origin };
-  const form = submittedForm({ action, element, key });
-  if (!form || !isExternalUrl(form.action)) return { scope, origin };
-  const target = new URL(form.action);
-  return { scope: "external", origin: target.origin, sentTo: target.host };
-}
-
-/**
- * The approval matrix. Workspace files and loopback servers are the user's own
- * pages: everything except blocked runs, dummy logins included. External sites:
- * read and input run; interact runs in Auto mode and asks once per origin per
- * run in Ask mode; submit asks every time in both modes; credential is refused.
- * Without a run nobody can be asked, so asking becomes a refusal. It fails
- * closed: any other scope (scopeOf's "blocked" for a file outside the
- * workspace, or a missing one) and any unknown class are refused, and an
- * unknown mode is treated as Ask.
- */
-export function decide(mode: ApprovalMode, scope: BrowserScope | "blocked", action: ActionClass, state: { origin?: string; approvedOrigins?: ReadonlySet<string>; canAsk?: boolean } = {}): Decision {
+export function decide(scope: BrowserScope | "blocked", action: ActionClass): Decision {
   if (action === "blocked") return { verdict: "refuse", reason: "this action is out of scope for the built-in browser" };
   if (!Object.hasOwn(RANK, action)) return { verdict: "refuse", reason: "the action could not be classified" };
   if (scope === "workspace" || scope === "loopback") return { verdict: "allow" };
   if (scope !== "external") return { verdict: "refuse", reason: "the page is not a workspace file, a local server or a website; open it again" };
-  if (action === "read" || action === "input") return { verdict: "allow" };
   if (action === "credential") return { verdict: "refuse", reason: "login and payment on external sites are out of scope; this browser has no accounts" };
-  if (action === "interact" && (mode === "auto" || (state.origin !== undefined && state.approvedOrigins?.has(state.origin)))) return { verdict: "allow" };
-  if (state.canAsk === false) return { verdict: "refuse", reason: "it needs the user's approval, which is only possible during an agent run" };
-  return action === "interact"
-    ? { verdict: "ask", perOrigin: true, reason: "clicking controls on an external site asks once per site in Ask mode" }
-    : { verdict: "ask", perOrigin: false, reason: "it may complete a purchase, post, deletion or another lasting effect on an external site" };
+  return { verdict: "allow" };
+}
+
+/**
+ * A request the agent's action caused that can change something on an external site, held in main: it asks the user,
+ * in Auto mode and in Ask mode alike, every time. The network cannot tell a "Next" button's POST from a purchase, so
+ * every such request counts as a submit, whatever the element looked like. A request the user declined in this run
+ * (same method, origin and path, from the same control) is cancelled again without asking, and without a run nobody can answer, so it is
+ * cancelled. Requests the page sends on its own, beacons and ones that carry a password never reach this: main
+ * cancels or refuses them.
+ */
+export function decideRequest({ canAsk, declined }: { canAsk: boolean; declined: boolean }): RequestDecision {
+  if (declined) return { verdict: "refuse", declined: true, reason: "the user declined it earlier in this run" };
+  if (!canAsk) return { verdict: "refuse", reason: "it needs the user's approval, which is only possible during an agent run" };
+  return { verdict: "ask" };
+}
+
+/** A held request as the user and the model read it, and the key a decline is remembered by: method, origin and path. */
+export const requestLabel = (request: Pick<HeldRequest, "method" | "url">) => `${request.method} ${request.url}`;
+
+/**
+ * Why a held request pauses, for the card: who sends what to which external site, and what the element's name
+ * suggests (English and Czech consequential verbs), e.g. "The page submits a form (POST) to shop.example.com, an
+ * external site. 'Place order' suggests a purchase, message, deletion or another lasting effect."
+ */
+export function requestReason({ request, element, pageScope }: { request: Pick<HeldRequest, "method" | "origin" | "via">; element?: ElementFacts; pageScope: BrowserScope | "blocked" | "none" }): string {
+  let host = request.origin;
+  try { host = new URL(request.origin).host || request.origin; } catch { /* Shown as given. */ }
+  const who = pageScope === "workspace" || pageScope === "loopback" ? "Your own page" : "The page";
+  const sends = request.via === "form" ? `submits a form (${request.method})` : request.via === "frame" ? `submits a form (${request.method}) in a frame` : `sends a ${request.method} request from its script`;
+  const named = element ? consequentialName(element) : undefined;
+  return `${who} ${sends} to ${host}, an external site.${named ? ` '${named.replace(/\s+/g, " ").trim().slice(0, 60)}' suggests a purchase, message, deletion or another lasting effect.` : ""}`;
 }

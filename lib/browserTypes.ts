@@ -15,7 +15,8 @@ export type BrowserScope = "workspace" | "loopback" | "external";
 export type BrowserRequest = {
   /** Session key: the run id, or conv:<conversationId> without a run. One page per session. */
   session: string;
-  action: BrowserAction;
+  /** The model's actions, and decide: the server's answer for requests main holds (never offered to the model). */
+  action: BrowserAction | "decide";
   /** open: a file:// URL the server resolved inside the workspace, or an http(s) URL it checked. */
   url?: string;
   /** open: the run's workspace root; main confines file requests to it for the session. */
@@ -34,15 +35,22 @@ export type BrowserRequest = {
   ms?: number;
   /** open, snapshot: keep only elements and text lines containing this, before the caps apply. */
   filter?: string;
-  /** click, type, press: resolve and describe the target without acting (approval flow); main's refusals come back as error, as when acting. */
+  /** click, type, press: resolve and describe the target without acting (the typing checks); main's refusals come back as error, as when acting. */
   phase?: "inspect";
   /** click, type, press: act only when the target's fingerprint still matches the inspected one. */
   expect?: string;
+  /** type: the field is a secret one (password, card, PIN...): main never lets the typed value reach an external site. */
+  secret?: boolean;
+  /** decide: for each held request, whether it may go; held requests left out are cancelled. */
+  decisions?: { id: number; allow: boolean }[];
   /** A shorter limit than the action's own (open 20 s, wait ms + 1 s, others 10 s), 1,000–30,000 ms, e.g. a run's remaining time. */
   timeoutMs?: number;
 };
 
-/** What the approval rules look at, for the element an action targets (the focused element for press). */
+/**
+ * The element an action targets (the focused element for press): what the approval card names and what typing is
+ * checked against. The approval itself is decided by the requests the action causes (HeldRequest), not by these facts.
+ */
 export type ElementFacts = {
   ref: string;
   tag: string;
@@ -138,6 +146,23 @@ export type CanvasFigure = {
 export type ConsoleEntry = { seq: number; level: "error" | "warning" | "info" | "debug"; text: string; source?: string; line?: number };
 /** A failed or refused request, popup, download, file chooser or permission; url is origin+path or workspace-relative. */
 export type RequestEntry = { seq: number; url: string; reason: string };
+/** A request with an external effect that main cancelled without asking: the page sent it on its own, a beacon, no decision came. */
+export type CancelledEntry = { seq: number; method: string; url: string; reason: string };
+
+/**
+ * How a held request was sent: a form or navigation of the page, of a frame, a page script's fetch or XHR, a beacon,
+ * a browser report, other (electron/browser-policy.js requestVia).
+ */
+export type RequestVia = "form" | "frame" | "script" | "beacon" | "report" | "other";
+/**
+ * A request the agent's click, typing or key caused that can change something on an external site (a method other
+ * than GET, HEAD or OPTIONS): main holds it until the server's decide. url is origin and path, never a query.
+ */
+export type HeldRequest = { id: number; method: string; url: string; origin: string; via: RequestVia };
+/** What became of a held request on decide: sent, cancelled, or gone (the page gave it up, the session changed). */
+export type DecidedRequest = { id: number; outcome: "sent" | "cancelled" | "gone"; reason?: string };
+/** A request main refused outright during the action: it carried a password to an external site. */
+export type RefusedRequest = { method: string; url: string; reason: string };
 
 export type BrowserReply = {
   /** The session this reply came from; a new value means a fresh session (sequence numbers and refs start again). */
@@ -163,6 +188,15 @@ export type BrowserReply = {
   console: ConsoleEntry[];
   failed: RequestEntry[];
   blocked: RequestEntry[];
+  /** Requests with an external effect cancelled without asking (ring of 30), and how many there were in the session. */
+  cancelled?: CancelledEntry[];
+  cancelledTotal?: number;
+  /** click, type, press, decide: requests this action caused that wait for the server's decide. No page comes with them. */
+  held?: HeldRequest[];
+  /** decide: what became of each held request. */
+  decided?: DecidedRequest[];
+  /** click, type, press, decide: requests refused outright because they carried a password to an external site. */
+  refused?: RefusedRequest[];
   /** Highest sequence number in the session's buffers. */
   seq: number;
   /** One-off facts: a crash, a cancelled login, a native popup that cannot render here. */
@@ -190,35 +224,36 @@ export type BrowserBridge = Readonly<{
   close(session: string): Promise<void>;
   closeAll(): Promise<void>;
   /**
-   * Keeps a live session from its 10-minute idle close while the server waits for the user's decision on an inspected
-   * action, until the returned function is called (once counts); the idle time starts again then. Closing still works.
+   * Keeps a live session from its 10-minute idle close, and its held requests from being cancelled for want of a
+   * decision, while the server waits for the user, until the returned function is called (once counts); both clocks
+   * start again then. Closing still works and cancels what is held.
    */
   hold(session: string): () => void;
 }>;
 
 /**
- * What the user confirms before the browser acts on an external site, or sends
- * a form from the user's own page to one (ToolApprovalRequest.browser,
- * app/ToolApproval.tsx). URLs are origin and path, never a query string; typed
- * text is at most 200 characters and never a secret, because typing into secret
- * fields on external sites is refused before asking.
+ * What the user confirms before a request the agent's action caused leaves for
+ * an external site (ToolApprovalRequest.browser, app/ToolApproval.tsx): the
+ * request as main holds it, and the action that led to it. URLs are origin and
+ * path, never a query string; typed text is at most 200 characters and never a
+ * secret, because typing into secret fields on external sites is refused before
+ * anything happens and a request that carries a password is refused outright.
  */
 export type BrowserApprovalPreview = {
-  /** The external site's origin: the page's, or where the user's own page sends the form. */
+  /** The origin the request goes to. */
   site: string;
-  /** Origin and path of the page; workspace files relative to the workspace. */
+  /** Origin and path of the page the agent acted on; workspace files relative to the workspace. */
   page: string;
+  /** The agent's action that led the page to send it. */
   action: "click" | "type" | "press";
-  kind: "interact" | "submit";
-  /** Approving allows controls on this site for the rest of the run (Ask mode, interact). */
-  perOrigin: boolean;
-  reason: string;
   element: { role: string; name: string };
   text?: string;
   key?: string;
-  form?: { method: string; target: string };
-  /** The approval mode that asked: Auto mode asks only for submits. */
+  /** The held request: its method, origin and path, and how the page sent it. */
+  request: { method: string; target: string; via: RequestVia };
+  reason: string;
+  /** The approval mode at the time: the browser asks in both. */
   mode: "auto" | "ask";
-  /** The bot that wants to act, without its picture. */
+  /** The bot that acted, without its picture. */
   bot: { id: string; name: string; avatar: string; color: string };
 };

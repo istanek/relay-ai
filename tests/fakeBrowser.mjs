@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { actionRefusal, fingerprint, parseKey } from "../electron/browser-page.js";
+import { carriesSecret, displayUrl, externalEffect } from "../electron/browser-policy.js";
 
 /**
  * A stand-in for the main process's browser bridge (electron/browser-sessions.js,
@@ -12,14 +13,27 @@ import { actionRefusal, fingerprint, parseKey } from "../electron/browser-page.j
  * hold keeps a session from main's idle close, which a test runs at once with
  * expireIdle. Pages and effects come from the test.
  *
+ * Requests follow main's rules through the same code (externalEffect,
+ * carriesSecret): an effect's `sends` with an external effect are held while the
+ * agent's action runs and come back as `held` without a page; `decide` sends the
+ * approved ones (their `then` runs, and what that sends is held again), cancels
+ * the rest and reports one the test gave up as gone. A beacon, a request no
+ * action caused (`background`) and one left undecided at the next action are
+ * cancelled and counted; one that carries a typed password is refused. `sent`
+ * lists what reached a "server".
+ *
  * A page: { title, text, elements, total?, status?, canvases?, facts?: { ref: facts }, covered?: { ref: what covers it },
- *   console?: entries logged on load, effects?: { ref | "key:Enter": (session, request) => ({ navigate?: url }) } }
+ *   console?: entries logged on load, passwords?: values in its password fields, background?: sends on load,
+ *   effects?: { ref | "key:Enter" | "ref+Enter": (session, request) => ({ navigate?: url, sends?: [send] }) } }
+ * A send: { method = "POST", url, via = "form", body?, then?: session => ({ navigate?, sends? }) }
  */
 export const el = (ref, role, name, extra = {}) => ({ ref, role, name, tag: extra.tag ?? (role === "link" ? "a" : role === "textbox" ? "input" : role === "canvas" ? "canvas" : "button"),
   inViewport: true, rect: { x: 10, y: 10, width: 120, height: 24 }, ...extra });
 
+const CREDENTIAL = "it carries a password to an external site";
+
 export function installFakeBrowser({ pages = {}, screenshot, hang = () => false, intercept } = {}) {
-  const sessions = new Map(), calls = [], acted = [], closed = [], aborts = [], closedReasons = new Map();
+  const sessions = new Map(), calls = [], acted = [], closed = [], aborts = [], closedReasons = new Map(), sent = [];
   // Holds count per session object, as in main: letting go of a closed session's hold never touches a newer one.
   const hold = key => {
     const session = sessions.get(key);
@@ -32,7 +46,7 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
   const expireIdle = key => {
     const session = sessions.get(key);
     if (!session || session.holds > 0) return false;
-    sessions.delete(key); closedReasons.set(key, "idle for 10 minutes");
+    drop(key, "idle for 10 minutes");
     return true;
   };
   // The longest matching key: a full URL before a bare file name that ends it. File URLs are percent-encoded.
@@ -43,26 +57,66 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
     return matches.sort((a, b) => b[0].length - a[0].length)[0]?.[1];
   };
   const record = (session, kind, entry) => { session.seq += 1; session[kind].push({ seq: session.seq, ...entry }); };
+  const cancel = (session, method, url, reason) => { session.cancelledTotal += 1; record(session, "cancelled", { method, url: displayUrl(url), reason }); };
+  /** Main's rules for what a page sends: through, held for the server (while `acting`), cancelled, or refused. */
+  const send = (session, sends, acting) => {
+    for (const item of sends ?? []) {
+      const method = String(item.method ?? "POST").toUpperCase(), via = item.via ?? "form";
+      if (!externalEffect({ method, url: item.url })) { sent.push({ method, url: displayUrl(item.url), body: item.body }); apply(session, item.then?.(session), acting); continue; }
+      const secrets = [...session.secrets, ...(session.page?.passwords ?? [])];
+      if (carriesSecret(item.body === undefined ? undefined : Buffer.from(item.body), item.url, secrets)) {
+        record(session, "blocked", { url: displayUrl(item.url), reason: CREDENTIAL });
+        acting?.refused.push({ method, url: displayUrl(item.url), reason: CREDENTIAL });
+        continue;
+      }
+      if (!acting || via === "beacon" || via === "report") { cancel(session, method, item.url, acting ? "a beacon or report" : "the page sent it without an agent action"); continue; }
+      const entry = { id: ++session.heldNext, method, url: displayUrl(item.url), origin: new URL(item.url).origin, via, item, full: item.url };
+      session.pending.set(entry.id, entry); acting.held.push(entry);
+    }
+  };
+  const apply = (session, outcome, acting) => {
+    if (outcome?.navigate) load(session, outcome.navigate);
+    if (outcome?.sends) send(session, outcome.sends, acting);
+    return outcome ?? {};
+  };
   const load = (session, url) => {
     const make = find(url);
     if (!make) return false;
     if (session.url && session.url !== "about:blank" && session.url !== url) session.previous = session.url;
-    session.url = url; session.page = typeof make === "function" ? make(session) : structuredClone({ ...make, effects: undefined });
+    session.url = url; session.page = typeof make === "function" ? make(session) : structuredClone({ ...make, effects: undefined, background: undefined });
     session.effects = typeof make === "function" ? session.page.effects ?? {} : make.effects ?? {};
     for (const entry of session.page.console ?? []) record(session, "console", entry);
     for (const entry of session.page.failedRequests ?? []) record(session, "failed", entry);
     for (const entry of session.page.blockedRequests ?? []) record(session, "blocked", entry);
+    send(session, typeof make === "function" ? session.page.background : make.background, null);
     return true;
   };
+  const cancelPending = (session, reason) => {
+    for (const entry of session.pending.values()) if (!entry.gone) cancel(session, entry.method, entry.full, reason);
+    session.pending.clear();
+  };
+  const drop = (key, reason) => {
+    const session = sessions.get(key);
+    if (session) cancelPending(session, "the browser session closed");
+    sessions.delete(key);
+    if (reason) closedReasons.set(key, reason);
+  };
+  const described = entry => ({ id: entry.id, method: entry.method, url: entry.url, origin: entry.origin, via: entry.via });
   const reply = (session, fields = {}) => ({ instance: session?.instance, url: session?.url ?? "", title: session?.page?.title ?? "", ms: 5 + Math.floor(Math.random() * 40), navigated: false,
     ...(session?.page?.status ? { status: session.page.status } : {}), console: [...(session?.console ?? [])], failed: [...(session?.failed ?? [])], blocked: [...(session?.blocked ?? [])],
-    seq: session?.seq ?? 0, notes: session ? session.notes.splice(0) : [], ...fields });
+    cancelled: [...(session?.cancelled ?? [])], cancelledTotal: session?.cancelledTotal ?? 0, seq: session?.seq ?? 0, notes: session ? session.notes.splice(0) : [], ...fields });
   const snapshot = (session, filter) => {
     const page = session.page, needle = filter?.toLowerCase();
     const elements = needle ? page.elements.filter(item => `${item.name} ${item.value ?? ""}`.toLowerCase().includes(needle)) : page.elements;
     const text = needle ? page.text.split("\n").filter(line => line.toLowerCase().includes(needle)).join("\n") : page.text;
     return { viewport: { width: 1280, height: 800 }, scroll: page.scroll ?? { x: 0, y: 0, width: 1280, height: 2400 }, elements, total: needle ? elements.length : page.total ?? elements.length,
       text, textTruncated: Boolean(page.textTruncated), moduleScripts: 0 };
+  };
+  /** After an action or a decision: what it holds (no page, as in main) or the page as it is now. */
+  const settled = (session, acting, fields, navigated) => {
+    const extra = { ...fields, ...(acting.refused.length ? { refused: acting.refused } : {}) };
+    if (acting.held.length) return reply(session, { ...extra, navigated, held: acting.held.map(described) });
+    return reply(session, { ...extra, navigated, page: snapshot(session) });
   };
   // Text-like fields are editable, as main's factsOf says (an input without a type is text).
   const TEXT_TYPES = new Set(["text", "search", "email", "url", "tel", "password", "number"]);
@@ -79,7 +133,7 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
       return new Promise((_, reject) => signal?.addEventListener("abort", () => {
         const keep = signal.reason?.keepSession === true;
         aborts.push({ action: request.action, keepSession: keep });
-        if (!keep && sessions.delete(request.session)) closedReasons.set(request.session, "stopped");
+        if (!keep && sessions.has(request.session)) drop(request.session, "stopped");
         reject(signal.reason);
       }, { once: true }));
     }
@@ -87,14 +141,16 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
     let session = sessions.get(request.session);
     const custom = intercept?.(request, session, (fields = {}) => reply(session, fields));
     if (custom) return custom;
-    if (request.action === "close") { const existed = sessions.delete(request.session); closed.push(request.session); return reply(undefined, { notes: [existed ? "The browser session is closed." : "No browser session was open."] }); }
+    if (request.action === "close") { const existed = sessions.has(request.session); drop(request.session); closed.push(request.session); return reply(undefined, { notes: [existed ? "The browser session is closed." : "No browser session was open."] }); }
     if (!session) {
       const reason = closedReasons.get(request.session);
       if (request.action !== "open") return reply(undefined, { error: reason ? `The browser session was closed (${reason}); open the page again.` : "No page is open in this browser session; use open first." });
       closedReasons.delete(request.session);
-      session = { instance: randomUUID(), seq: 0, console: [], failed: [], blocked: [], notes: [], url: "about:blank", page: null, holds: 0 };
+      session = { instance: randomUUID(), seq: 0, console: [], failed: [], blocked: [], cancelled: [], cancelledTotal: 0, notes: [], url: "about:blank", page: null, holds: 0, pending: new Map(), heldNext: 0, secrets: new Set() };
       sessions.set(request.session, session);
     }
+    // The server moved on without deciding: main cancels what is held first.
+    if (request.action !== "decide" && session.pending.size) cancelPending(session, "no decision came before the next action");
     switch (request.action) {
       case "open": {
         if (!load(session, request.url)) return reply(session, { error: `failed to load ${request.url.replace(/[?#].*$/, "")} (net::ERR_FILE_NOT_FOUND)` });
@@ -107,13 +163,33 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
         const element = { element: target, fingerprint: fingerprint(target) };
         const refusal = actionRefusal(request.action, target, { covered: session.page.covered?.[target.ref], key: request.key ? parseKey(request.key) : undefined, text: request.text });
         if (request.phase === "inspect") return reply(session, refusal ? { ...element, error: refusal } : element);
-        if (request.expect && request.expect !== element.fingerprint) return reply(session, { ...element, error: "the element changed after approval; nothing was clicked" });
+        const thing = request.action === "click" ? "element" : request.action === "type" ? "field" : "focused element", done = request.action === "click" ? "clicked" : request.action === "type" ? "typed" : "pressed";
+        if (request.expect && request.expect !== element.fingerprint) return reply(session, { ...element, error: `the ${thing} changed after it was checked; nothing was ${done}` });
         if (refusal) return reply(session, { ...element, error: refusal });
         acted.push(structuredClone(request));
+        // A value typed into a password field, or one the server calls secret, never reaches an external site.
+        if (request.action === "type" && request.text && (request.secret || target.type === "password")) session.secrets.add(request.text);
+        const acting = { held: [], refused: [] }, before = session.url;
         const effect = session.effects[request.action === "press" ? `key:${request.key}` : request.action === "type" && request.key ? `${request.ref}+${request.key}` : request.ref];
-        const outcome = effect?.(session, request) ?? {};
-        if (outcome.navigate) { load(session, outcome.navigate); return reply(session, { ...element, navigated: true, page: snapshot(session) }); }
-        return reply(session, { ...element, page: snapshot(session) });
+        apply(session, effect?.(session, request), acting);
+        return settled(session, acting, element, session.url !== before);
+      }
+      case "decide": {
+        const answers = new Map(request.decisions.map(item => [item.id, item.allow])), acting = { held: [], refused: [] }, decided = [], before = session.url;
+        for (const entry of [...session.pending.values()]) {
+          session.pending.delete(entry.id);
+          if (entry.gone) { decided.push({ id: entry.id, outcome: "gone", reason: entry.gone }); continue; }
+          if (answers.get(entry.id) === true) {
+            sent.push({ method: entry.method, url: entry.url, body: entry.item.body });
+            decided.push({ id: entry.id, outcome: "sent" });
+            apply(session, entry.item.then?.(session), acting);
+          } else {
+            if (!answers.has(entry.id)) cancel(session, entry.method, entry.full, "no decision came for it");
+            decided.push({ id: entry.id, outcome: "cancelled" });
+          }
+        }
+        for (const id of answers.keys()) if (!decided.some(item => item.id === id)) decided.push({ id, outcome: "gone", reason: "it is no longer waiting in this browser session" });
+        return settled(session, acting, { decided }, session.url !== before);
       }
       case "scroll": {
         const effect = session.effects.scroll;
@@ -137,12 +213,18 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
       default: throw new TypeError(`Unknown browser action ${request.action}.`);
     }
   }
-  const bridge = Object.freeze({ version: 1, act, close: async key => { closed.push(key); sessions.delete(key); }, closeAll: async () => { sessions.clear(); }, hold });
+  const bridge = Object.freeze({ version: 1, act, close: async key => { closed.push(key); drop(key, sessions.has(key) ? "closed" : undefined); }, closeAll: async () => { for (const key of [...sessions.keys()]) drop(key); }, hold });
   globalThis.__sparkChatBrowser = bridge;
-  return { bridge, sessions, calls, acted, closed, aborts, record, expireIdle,
+  return { bridge, sessions, calls, acted, closed, aborts, record, expireIdle, sent,
     /** Calls that act on the page, not the inspections before them. */
     actions: () => calls.filter(call => call.phase !== "inspect"),
     /** Holds on the session under this key that were not let go yet. */
     held: key => sessions.get(key)?.holds ?? 0,
+    /** Requests waiting in the session under this key for the server's decision. */
+    pending: key => [...(sessions.get(key)?.pending.values() ?? [])].map(described),
+    /** The page gives up everything it holds (its fetch aborted): a later decision finds it gone. */
+    giveUp: key => { for (const entry of sessions.get(key)?.pending.values() ?? []) entry.gone = "the page gave it up while it waited"; },
+    /** The page sends these by itself, while no agent action runs. */
+    background: (key, sends) => send(sessions.get(key), sends, null),
     uninstall() { if (globalThis.__sparkChatBrowser === bridge) delete globalThis.__sparkChatBrowser; } };
 }

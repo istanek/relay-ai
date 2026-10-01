@@ -39,7 +39,7 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
   const schedule = request.tool === "schedule_task" ? request.schedule : undefined;
   const browser = request.tool === "browser" ? request.browser : undefined;
   const site = browser ? siteName(browser.site) : "";
-  const title = handoff ? "Transfer this task?" : schedule ? (schedule.timing === "Once" ? "Schedule this task?" : "Schedule this recurring task?") : browser ? (browser.mode === "auto" ? "Approval required even in Auto mode" : "Allow this browser action?") : request.risk ? "Approval required even in Auto mode" : "Approval required";
+  const title = handoff ? "Transfer this task?" : schedule ? (schedule.timing === "Once" ? "Schedule this task?" : "Schedule this recurring task?") : browser ? (browser.mode === "auto" ? "Approval required even in Auto mode" : "Allow this browser request?") : request.risk ? "Approval required even in Auto mode" : "Approval required";
   const subtitle = handoff ? `${handoff.from.name} → ${handoff.to.name}` : schedule ? (schedule.requestedBy.id === schedule.bot.id ? `${schedule.bot.name}'s Tasks` : `${schedule.requestedBy.name} → ${schedule.bot.name}'s Tasks`) : browser ? `${STAGE_LABELS.browser} · external site` : STAGE_LABELS[request.tool] || request.tool;
   return <section className="sp-tool-approval" aria-label="Approval required">
     <header><strong>{title}</strong><span>{subtitle}</span></header>
@@ -47,18 +47,18 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
     : schedule ? <><div className="sp-routing-bot"><BotAvatar bot={schedule.bot} /><div><strong>{schedule.name}</strong><p>{schedule.timing} · first run {new Date(schedule.firstRun).toLocaleString()} · {schedule.model}</p></div></div>
       <p>Confirm to add this task to {schedule.bot.name}&apos;s Tasks. Each run opens a fresh chat with {schedule.bot.name}; pause, edit or delete it there. Declining lets the agent continue without a schedule.</p>
       <details open key={request.id}><summary>Task instructions</summary><div className="sp-approval-arguments"><pre>{schedule.prompt}</pre></div></details></>
-    : browser ? <><p>{browser.bot.name} wants to {browserVerb(browser)} on <strong>{site}</strong> (external site).</p>
+    : browser ? <><p>{browser.bot.name} {browserDone(browser)}. The page now wants to send {browserSends(browser)} to <strong>{site}</strong> (external site).</p>
       <p role="note"><strong>Why this pauses:</strong> {browser.reason}</p>
-      <small>Page: {browser.page}{browser.form ? ` · form sends ${browser.form.method.toUpperCase()} to ${browser.form.target}` : ""}</small>
-      {browser.text !== undefined && <details open key={request.id}><summary>Text to enter</summary><div className="sp-approval-arguments"><pre>{browser.text}</pre></div></details>}
-      <p>Declining lets the agent continue without this action. The browser has no accounts or saved sign-ins.</p></>
+      <small>Page: {browser.page} · Request: {browser.request.method} {browser.request.target}</small>
+      {browser.text !== undefined && <details open key={request.id}><summary>Text typed</summary><div className="sp-approval-arguments"><pre>{browser.text}</pre></div></details>}
+      <p>Nothing has been sent yet. Declining cancels this request and the agent continues without it. The browser has no accounts or saved sign-ins.</p></>
     : <><p>The agent is waiting. Review this action before it runs.</p>
     {request.risk && <p role="note"><strong>Why this pauses:</strong> {request.risk.reason} Matched <code>{request.risk.match}</code>.</p>}<small>Workspace: {request.workspace}</small>
     <details open key={request.id}><summary>Action details</summary><div className="sp-approval-arguments">
       {Object.entries(request.args).map(([key, value]) => <div key={key}><strong>{key.replaceAll("_", " ")}</strong><pre>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</pre></div>)}
     </div></details></>}
     {error && <p role="alert">{error}</p>}
-    <footer><button type="button" disabled={busy} onClick={() => void decide(false)}>{handoff ? `Keep ${handoff.from.name}` : schedule ? "Don't schedule" : browser ? "Don't allow" : "Reject and stop"}</button><button type="button" className="sp-approve-once" disabled={busy} onClick={() => void decide(true)}>{busy ? "Saving…" : handoff ? `Transfer to ${handoff.to.name}` : schedule ? "Create task" : browser ? (browser.perOrigin ? `Allow on ${site} for this run` : "Allow once") : "Approve once"}</button></footer>
+    <footer><button type="button" disabled={busy} onClick={() => void decide(false)}>{handoff ? `Keep ${handoff.from.name}` : schedule ? "Don't schedule" : browser ? "Don't allow" : "Reject and stop"}</button><button type="button" className="sp-approve-once" disabled={busy} onClick={() => void decide(true)}>{busy ? "Saving…" : handoff ? `Transfer to ${handoff.to.name}` : schedule ? "Create task" : browser ? "Allow once" : "Approve once"}</button></footer>
   </section>;
 }
 
@@ -67,11 +67,18 @@ function siteName(origin: string): string {
   try { const url = new URL(origin); return url.protocol === "https:" ? url.host : `${url.protocol}//${url.host}`; } catch { return origin; }
 }
 
-/** "click 'Place order'", "submit a form", "press Enter on 'Search'". */
-function browserVerb(browser: BrowserApprovalPreview): string {
+/** What the agent did: "clicked 'Place order'", "typed into 'Quantity' and pressed Enter", "pressed Enter on 'Search'". */
+function browserDone(browser: BrowserApprovalPreview): string {
   const name = `'${browser.element.name || browser.element.role}'`;
-  if (browser.action === "click") return `click ${name}`;
-  if (browser.form && browser.kind === "submit") return "submit a form";
-  if (browser.action === "type") return `type into ${name}${browser.key ? ` and press ${browser.key}` : ""}`;
-  return `press ${browser.key ?? "a key"}${browser.element.name ? ` on ${name}` : ""}`;
+  if (browser.action === "click") return `clicked ${name}`;
+  if (browser.action === "type") return `typed into ${name}${browser.key ? ` and pressed ${browser.key}` : ""}`;
+  return `pressed ${browser.key ?? "a key"}${browser.element.name ? ` on ${name}` : ""}`;
+}
+
+/** What the page sends: "a form (POST)", "a form (POST) in a frame", "a POST request". */
+function browserSends(browser: BrowserApprovalPreview): string {
+  const method = browser.request.method.toUpperCase();
+  if (browser.request.via === "form") return `a form (${method})`;
+  if (browser.request.via === "frame") return `a form (${method}) in a frame`;
+  return `a ${method} request`;
 }

@@ -148,6 +148,27 @@ export function pageAgent(command, args) {
     }
     return text && controls.filter(control => tagOf(control) === "input" && TEXT_INPUTS.has(control.type)).length === 1 ? form : null;
   };
+  // Values in password and other secret fields of this document, its open shadow roots and same-origin frames, taken
+  // before the agent acts: main refuses any request to an external site that carries one (browser-sessions.js).
+  const SECRET_AUTOCOMPLETE = /(?:^|\s)(?:current-password|new-password|one-time-code|cc-[a-z-]+)(?:\s|$)/i;
+  const secretValues = () => {
+    const values = new Set();
+    let walked = 0;
+    const visit = (root, depth) => {
+      const walker = (root.ownerDocument ?? root).createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+      for (let node = walker.nextNode(); node && walked < 50000 && values.size < 20; node = walker.nextNode()) {
+        walked++;
+        if (tagOf(node) === "input" && (node.type === "password" || SECRET_AUTOCOMPLETE.test(node.getAttribute("autocomplete") ?? ""))) {
+          const value = node.value;
+          if (value && value.length >= 4 && value.length <= 500) values.add(value);
+        }
+        if (node.shadowRoot) visit(node.shadowRoot, depth);
+        if (depth < 3 && (tagOf(node) === "iframe" || tagOf(node) === "frame")) { try { const inner = node.contentDocument; if (inner) visit(inner, depth + 1); } catch { /* Another origin. */ } }
+      }
+    };
+    visit(document, 0);
+    return [...values];
+  };
   const factsOf = el => {
     const tag = tagOf(el), facts = { ref: refOf(el), tag, role: roleOf(el), name: nameOf(el) };
     if (tag === "input" || tag === "button") facts.type = String(el.type).toLowerCase();
@@ -240,7 +261,7 @@ export function pageAgent(command, args) {
       const el = lookup(args.ref);
       if (!el) return { error: `ref ${clean(args.ref, 12)} is not on the current page; take a snapshot` };
       if (args.scroll) el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-      const facts = factsOf(el), result = { facts, next: S.next };
+      const facts = factsOf(el), result = { facts, next: S.next, ...(args.secrets ? { secrets: secretValues() } : {}) };
       if (!args.hitTest) return result;
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return { ...result, error: `${facts.ref} (${describe(el)}) is not visible` };
@@ -252,9 +273,9 @@ export function pageAgent(command, args) {
       return result;
     }
     case "active": {
-      const el = deepActive();
-      if (!el || el === document.body || el === document.documentElement) return { facts: { ref: "", tag: "body", role: "document", name: clean(document.title) }, next: S.next };
-      return { facts: factsOf(el), next: S.next };
+      const el = deepActive(), secrets = args.secrets ? { secrets: secretValues() } : {};
+      if (!el || el === document.body || el === document.documentElement) return { facts: { ref: "", tag: "body", role: "document", name: clean(document.title) }, next: S.next, ...secrets };
+      return { facts: factsOf(el), next: S.next, ...secrets };
     }
     case "prepareType": {
       const el = lookup(args.ref);
@@ -515,9 +536,9 @@ export function canvasStats(first, second, size, viewport, rect) {
 
 /**
  * A session's idle close (browser-sessions.js): armed when an action ends, off while one runs, and held while the
- * server waits for the user's decision on an inspected action, so an approval given after the idle time still finds
- * the page the user saw, its typed fields and cart. The clock starts again when the last hold lets go. A stopped
- * clock never fires.
+ * server waits for the user's decision on a held request, so an approval given after the idle time still finds the
+ * request waiting and the page the user saw, its typed fields and cart. The clock starts again when the last hold
+ * lets go. A stopped clock never fires.
  * @param {number} ms @param {() => void} onIdle
  * @param {{ setTimeout: (callback: () => void, ms: number) => unknown, clearTimeout: (timer: any) => void }=} timers
  */

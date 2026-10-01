@@ -11,7 +11,9 @@ import { fileURLToPath } from "node:url";
  * This is a policy over URLs and paths, not a network sandbox: a public host
  * name that resolves to 127.0.0.1 (DNS rebinding) passes as public, and pages
  * on the user's own machine may reach other loopback services. docs/BROWSER.md
- * and docs/HTTP-PERIMETER.md say so.
+ * and docs/HTTP-PERIMETER.md say so. Requests that can change something on an
+ * external site are recognised here (externalEffect) and held in main until the
+ * server decides.
  */
 
 const WINDOWS = process.platform === "win32";
@@ -290,6 +292,64 @@ export function browserRequestAllowed(details, { root, blockedOrigins = [] }) {
     }
     default: return deny(`${url.protocol.slice(0, -1) || "unknown"} URL`);
   }
+}
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/**
+ * A request that can have an effect outside this machine (docs/BROWSER.md): a method other than GET, HEAD or OPTIONS
+ * to an external host, whatever sends it (a form, a frame, fetch, XHR, a beacon). The agent browser holds every such
+ * request until the server decides; loopback servers and workspace files are the user's own.
+ * @param {{ method?: string, url: string }} details
+ */
+export function externalEffect({ method, url }) {
+  // A blob: or data: URL goes to no server, whatever page made it.
+  return !SAFE_METHODS.has(String(method ?? "GET").toUpperCase()) && /^(?:https?|wss?):/i.test(String(url)) && isExternalUrl(url);
+}
+
+/**
+ * How a held request was sent, from its resource type: a form or navigation of the page (form), of a frame (frame), a
+ * page script's fetch or XHR (script), a beacon (navigator.sendBeacon, <a ping>), a browser report, or other.
+ * Measured in Electron 44: fetch, XHR and fetch with keepalive are xhr; sendBeacon is ping.
+ * @param {string} resourceType
+ * @returns {"form" | "frame" | "script" | "beacon" | "report" | "other"}
+ */
+export function requestVia(resourceType) {
+  switch (resourceType) {
+    case "mainFrame": return "form";
+    case "subFrame": return "frame";
+    case "xhr": return "script";
+    case "ping": return "beacon";
+    case "cspReport": return "report";
+    default: return "other";
+  }
+}
+
+const MIN_SECRET = 4;
+const BASE64 = value => Buffer.from(value, "utf8").toString("base64");
+/** The ways a value appears in a body or URL: as typed, form-encoded, URI-encoded, inside JSON, in base64. */
+function secretForms(secret) {
+  const forms = new Set([secret, new URLSearchParams({ v: secret }).toString().slice(2), encodeURIComponent(secret), JSON.stringify(secret).slice(1, -1), BASE64(secret)]);
+  return [...forms].filter(form => form.length >= MIN_SECRET);
+}
+
+/**
+ * Whether a request carries a secret: a value the agent typed into a password field, or one a page's password field
+ * held, found in the body (as UTF-8 or Latin-1) or in the URL, in any of secretForms. Values shorter than 4
+ * characters are ignored: they would match by chance. A body the browser does not expose (a stream) is not seen.
+ * @param {Buffer | Uint8Array | undefined} body @param {string} url @param {Iterable<string>} secrets
+ */
+export function carriesSecret(body, url, secrets) {
+  const texts = [String(url ?? "")];
+  if (body?.length) {
+    const bytes = Buffer.from(body);
+    texts.push(bytes.toString("utf8"), bytes.toString("latin1"));
+  }
+  for (const secret of secrets) {
+    if (typeof secret !== "string" || secret.length < MIN_SECRET) continue;
+    for (const form of secretForms(secret)) if (texts.some(text => text.includes(form))) return true;
+  }
+  return false;
 }
 
 /**

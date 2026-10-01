@@ -2,7 +2,7 @@ import { BrowserWindow, session as electronSession } from "electron";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { browserRequestAllowed, displayUrl, isExternalUrl, urlScope, withDocumentSandbox } from "./browser-policy.js";
+import { browserRequestAllowed, carriesSecret, displayUrl, externalEffect, isExternalUrl, requestVia, urlScope, withDocumentSandbox } from "./browser-policy.js";
 import { CLIPBOARD_REFUSAL, NO_NATIVE_DIALOGS, actionRefusal, browserUserAgent, canvasStats, clipboardShortcut, describeTarget, fingerprint, idleClock, keyEvents, pageScript, parseKey } from "./browser-page.js";
 
 /**
@@ -16,12 +16,24 @@ import { CLIPBOARD_REFUSAL, NO_NATIVE_DIALOGS, actionRefusal, browserUserAgent, 
  * Every session is an offscreen window on its own in-memory partition: no
  * cookies, storage, sign-ins or app session token, all gone when it closes. It
  * is not a network sandbox: see electron/browser-policy.js.
+ *
+ * The approval boundary is the network, not the element: every request that can
+ * change something on an external site (externalEffect) is held here. One the
+ * agent's click, typing or key caused is returned to the server as `held`, and
+ * goes only when the server's `decide` says so; one the page sends by itself, a
+ * beacon, or one that carries a password is cancelled.
  */
 
-const ACTIONS = new Set(["open", "snapshot", "click", "type", "press", "scroll", "wait", "screenshot", "back", "close"]);
+const ACTIONS = new Set(["open", "snapshot", "click", "type", "press", "scroll", "wait", "screenshot", "back", "close", "decide"]);
 const MAX_SESSIONS = 3, IDLE_CLOSE_MS = 10 * 60 * 1000, IDLE_FRAME_MS = 2000;
 const OPEN_MS = 20_000, ACTION_MS = 10_000, CEILING_MS = 30_000;
 const CONSOLE_RING = 100, REQUEST_RING = 30, WORLD = 1001;
+// Held requests nobody holds the session for and nobody decides are cancelled after this; while the server holds the
+// session for the user's decision they wait however long the user takes.
+const DECISION_MS = 30_000, MAX_HELD = 20, MAX_SECRETS = 64;
+const CREDENTIAL = "it carries a password to an external site";
+const BACKGROUND = "the page sent it without an agent action";
+const BEACON = "a beacon or report";
 const VIEWPORT = Object.freeze({ width: 1280, height: 800 });
 // Enter on a drop-down select opens its list on Windows and Linux; on macOS it submits the form (Blink's LayoutTheme).
 const PAGE_PLATFORM = process.platform === "darwin" ? { selectEnterSubmits: true } : {};
@@ -77,7 +89,14 @@ function validate(request) {
   if (request.blockedOrigins !== undefined && (!Array.isArray(request.blockedOrigins) || request.blockedOrigins.length > 50 || request.blockedOrigins.some(value => typeof value !== "string" || value.length > 300))) {
     throw new TypeError("browser blockedOrigins must be a list of origins.");
   }
+  if (request.secret !== undefined && typeof request.secret !== "boolean") throw new TypeError("browser secret must be true or false.");
+  if (request.action === "decide" && (!Array.isArray(request.decisions) || request.decisions.length > MAX_HELD * 2
+    || request.decisions.some(item => !item || !Number.isInteger(item.id) || typeof item.allow !== "boolean"))) {
+    throw new TypeError("browser decide needs decisions: a list of { id, allow }.");
+  }
 }
+
+const sameOrigin = (a, b) => { try { return new URL(a).origin === new URL(b).origin; } catch { return false; } };
 
 // What the document sandbox (DOCUMENT_SANDBOX) makes Chromium log: a refused dialog, and its remark on the policy itself.
 const REFUSED_MODAL = /^Ignored call to '(alert|confirm|prompt|print)\(\)'\. The document is sandboxed, and the 'allow-modals' keyword is not set\.$/;
@@ -97,6 +116,14 @@ class BrowserSession {
     this.expected = null;
     // The agent's click, key or typing in progress: a new window it opens loads in this page (follow).
     this.gesture = null;
+    // The same action as far as requests go (beginActing): a request with an external effect it causes is held for the
+    // server's decision; one sent while no action runs is the page's own and is cancelled. Kept after the action as
+    // lastActing while its requests wait, so the decision continues it.
+    this.acting = null; this.lastActing = null;
+    // Held requests by their own id (pending), approved ones by Chromium's request id for their redirects (approved),
+    // values that must never reach an external site (secrets), and requests cancelled without asking (cancelled).
+    this.pending = new Map(); this.heldNext = 0; this.approved = new Map(); this.secrets = new Set();
+    this.cancelled = []; this.cancelledTotal = 0; this.decisionTimer = null;
     // Request id → URL of its previous hop, so a redirect is judged by where it came from.
     this.hops = new Map();
     this.denied = new Set();
@@ -137,7 +164,16 @@ class BrowserSession {
     ses.on("select-serial-port", (event, _ports, _contents, callback) => { event.preventDefault(); callback(""); });
     ses.on("select-usb-device", (event, _details, callback) => { event.preventDefault(); callback(); });
     ses.on("will-download", (event, item) => { event.preventDefault(); this.record("blocked", item.getURL(), "download"); });
-    ses.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !this.allow(details) }));
+    ses.webRequest.onBeforeRequest((details, callback) => {
+      if (!this.allow(details)) return callback({ cancel: true });
+      if (externalEffect(details)) return this.screen(details, callback);
+      // A GET that would carry a typed password to an external site, in its query, is refused too.
+      if (this.secrets.size && isExternalUrl(details.url) && carriesSecret(undefined, details.url, this.secrets)) {
+        this.denied.add(details.id); this.acting?.refused.push(this.refuse(details.method, details.url));
+        return callback({ cancel: true });
+      }
+      callback({});
+    });
     // Every web document gets the sandbox without allow-modals: Chromium refuses print() and other dialogs in it and in
     // every frame below it, including a frame that starts in its own process before its guard can attach.
     ses.webRequest.onHeadersReceived((details, callback) => {
@@ -148,13 +184,15 @@ class BrowserSession {
       callback({ responseHeaders });
     });
     ses.webRequest.onErrorOccurred(details => {
-      this.hops.delete(details.id);
+      this.hops.delete(details.id); this.approved.delete(details.id);
+      // A held request the page gave up (its fetch aborted, the frame went away): the decision finds it gone.
+      for (const entry of this.pending.values()) if (entry.requestId === details.id && !entry.gone) entry.gone = "the page gave it up while it waited";
       // Our own refusals are already recorded; ERR_ABORTED is a navigation or teardown, not the page's failure.
       if (this.denied.delete(details.id) || this.closed || details.error === "net::ERR_ABORTED") return;
       this.record("failed", details.url, details.error);
     });
     ses.webRequest.onCompleted(details => {
-      this.hops.delete(details.id);
+      this.hops.delete(details.id); this.approved.delete(details.id);
       if (!this.closed && details.resourceType !== "mainFrame" && details.statusCode >= 400) this.record("failed", details.url, `HTTP ${details.statusCode}`);
     });
   }
@@ -246,6 +284,110 @@ class BrowserSession {
       resolve();
     }));
     return true;
+  }
+
+  /**
+   * A request with an external effect (externalEffect), already through the request policy. A redirect of one the
+   * user approved goes on while it stays on that site. One that carries a secret is refused. One sent while no agent
+   * action runs, and every beacon or report, is cancelled and counted, never asked about. One the agent's action
+   * caused is held: its callback waits in `pending` until `decide`, a later action, the session's end or the decision
+   * time (DECISION_MS, which does not run while the server holds the session for the user's answer).
+   */
+  screen(details, callback) {
+    // The action a request belongs to is the one running when it was sent, whatever happens while it is screened.
+    const acting = this.acting;
+    let answered = false;
+    const answer = cancel => {
+      if (answered) return;
+      answered = true;
+      if (cancel) {
+        this.denied.add(details.id);
+        // A cancelled page form would commit an error page in place of the page the agent acted on (measured): the
+        // navigation is stopped first, as Esc stops it, so the page and its refs stay. Not while the server's own open
+        // or back is under way: a page's form fired at that moment must not abort the agent's navigation.
+        if (details.resourceType === "mainFrame" && !this.expected && !this.closed && !this.contents.isDestroyed()) { try { this.contents.stop(); } catch { /* Closed meanwhile. */ } }
+      }
+      try { callback(cancel ? { cancel: true } : {}); } catch { /* The request went away meanwhile. */ }
+    };
+    const work = (async () => {
+      try {
+        if (this.closed) return answer(true);
+        const method = String(details.method).toUpperCase(), via = requestVia(details.resourceType);
+        const approvedOrigin = this.approved.get(details.id);
+        if (approvedOrigin !== undefined) {
+          if (sameOrigin(approvedOrigin, details.url)) return answer(false);
+          this.approved.delete(details.id);
+        }
+        if (await this.carriesSecret(details)) { acting?.refused.push(this.refuse(method, details.url)); return answer(true); }
+        if (!acting || acting.closed || via === "beacon" || via === "report") { this.recordCancelled(method, details.url, acting && !acting.closed ? BEACON : BACKGROUND); return answer(true); }
+        if (this.pending.size >= MAX_HELD) { this.recordCancelled(method, details.url, "too many requests were waiting for a decision"); return answer(true); }
+        const entry = { id: ++this.heldNext, requestId: details.id, method, url: details.url, via, answer, at: Date.now(), gone: null };
+        this.pending.set(entry.id, entry);
+        acting.held.push(entry); acting.notify();
+      } catch { answer(true); }
+    })();
+    if (acting) { acting.screening.add(work); void work.finally(() => acting.screening.delete(work)); }
+  }
+
+  /** The body (bytes, or a Blob read back from the session) or URL carries a value from `secrets`. */
+  async carriesSecret(details) {
+    if (!this.secrets.size) return false;
+    const parts = [];
+    for (const item of details.uploadData ?? []) {
+      if (item?.bytes) parts.push(Buffer.from(item.bytes));
+      else if (item?.blobUUID) { try { parts.push(await withTimeout(this.ses.getBlobData(item.blobUUID), 1000, "blob")); } catch { /* Unreadable: the rest decides. */ } }
+    }
+    return carriesSecret(parts.length ? Buffer.concat(parts).subarray(0, 4 * 1024 * 1024) : undefined, details.url, this.secrets);
+  }
+
+  /** Values the agent typed into a password or other secret field, or a page's password fields held when it acted. */
+  addSecrets(values) {
+    for (const value of values ?? []) {
+      if (typeof value !== "string" || value.length < 4 || value.length > 500) continue;
+      this.secrets.delete(value); this.secrets.add(value);
+      if (this.secrets.size > MAX_SECRETS) this.secrets.delete(this.secrets.values().next().value);
+    }
+  }
+
+  refuse(method, url) {
+    this.record("blocked", url, CREDENTIAL);
+    return { method: String(method).toUpperCase(), url: displayUrl(url, this.root ?? undefined), reason: CREDENTIAL };
+  }
+
+  recordCancelled(method, url, reason) {
+    this.cancelledTotal++;
+    this.cancelled.push({ seq: ++this.seq, method, url: displayUrl(url, this.root ?? undefined), reason });
+    if (this.cancelled.length > REQUEST_RING) this.cancelled.shift();
+  }
+
+  /** Every held request still waiting is cancelled, with the reason; one the page already gave up is dropped. */
+  cancelPending(reason) {
+    clearTimeout(this.decisionTimer); this.decisionTimer = null;
+    for (const entry of this.pending.values()) {
+      if (!entry.gone) { this.recordCancelled(entry.method, entry.url, reason); entry.answer(true); }
+    }
+    this.pending.clear(); this.lastActing = null;
+  }
+
+  /** Held requests that nobody holds the session for are cancelled after DECISION_MS. */
+  armDecision() {
+    clearTimeout(this.decisionTimer); this.decisionTimer = null;
+    if (!this.pending.size || this.closed || this.busy || this.idleClose.held) return;
+    this.decisionTimer = setTimeout(() => { if (!this.busy && !this.idleClose.held) this.cancelPending(`no decision came within ${seconds(DECISION_MS)} s`); }, DECISION_MS);
+  }
+
+  /**
+   * The agent's click, typing or key starts (or its decision continues it): requests with an external effect it causes
+   * are held for the server. `heldOnce` settles with the first one; `screened` waits briefly for requests still being
+   * checked, which belong to this action too.
+   */
+  beginActing(before) {
+    let notify;
+    const heldOnce = new Promise(resolve => { notify = resolve; });
+    const acting = { before, held: [], refused: [], screening: new Set(), closed: false, notify: () => notify(), heldOnce,
+      screened: () => (acting.screening.size ? Promise.race([Promise.allSettled([...acting.screening]), delay(1000)]) : Promise.resolve()) };
+    this.acting = acting;
+    return acting;
   }
 
   record(kind, url, reason) {
@@ -387,8 +529,17 @@ class BrowserSession {
     this.idleClose.idle();
   }
 
-  /** The server waits for the user's decision on an inspected action: no idle close until the returned function lets go. */
-  hold() { return this.closed ? () => {} : this.idleClose.hold(); }
+  /**
+   * The server waits for the user's decision on a held request: no idle close and no decision time until the returned
+   * function lets go, however long the user takes. Held requests nobody decided then wait DECISION_MS more.
+   */
+  hold() {
+    if (this.closed) return () => {};
+    const release = this.idleClose.hold();
+    clearTimeout(this.decisionTimer); this.decisionTimer = null;
+    let released = false;
+    return () => { if (released) return; released = true; release(); this.armDecision(); };
+  }
 
   async run(request, signal, started) {
     const previous = this.queue;
@@ -407,6 +558,8 @@ class BrowserSession {
         await closeEntry(this, `its page guard failed: ${reason}`);
         return emptyReply(`The built-in browser could not start safely (${reason}); nothing was opened.`);
       }
+      // The server moved on without deciding what is held: it is cancelled before anything else happens (fail closed).
+      if (request.action !== "decide" && this.pending.size) this.cancelPending("no decision came before the next action");
       this.busy = true; this.lastUsed = Date.now(); this.wake();
       const budget = budgetFor(request), clock = new AbortController(), timer = setTimeout(() => clock.abort(), budget);
       // Work left behind by an abort or a timeout runs on, but sends no further input to the page.
@@ -429,9 +582,15 @@ class BrowserSession {
         return this.reply({ error: `${request.action} failed: ${String(error?.message ?? error).slice(0, 300)}` }, started);
       } finally { clearTimeout(timer); }
     } finally {
-      // The action is over, whatever work it left behind: a later window is the page's own popup.
+      // The action is over, whatever work it left behind: a later window is the page's own popup, and a later request
+      // with an external effect is the page's own too. What it holds waits for the server's decision.
       this.gesture = null;
-      const done = () => { this.busy = false; this.lastUsed = Date.now(); if (!this.closed) this.idle(); release(); };
+      if (this.acting) {
+        this.acting.closed = true;
+        if (this.acting.held.some(entry => this.pending.has(entry.id))) this.lastActing = this.acting;
+        this.acting = null;
+      }
+      const done = () => { this.busy = false; this.lastUsed = Date.now(); if (!this.closed) this.idle(); this.armDecision(); release(); };
       // The next action waits until an interrupted page has answered or gone.
       if (after) void after.then(done, done); else done();
     }
@@ -477,6 +636,7 @@ class BrowserSession {
       case "wait": return this.wait(request, stop);
       case "screenshot": return this.screenshot();
       case "back": return this.back();
+      case "decide": return this.decide(request);
       default: throw new TypeError(`Unknown browser action ${request.action}.`);
     }
   }
@@ -531,17 +691,53 @@ class BrowserSession {
   /** The agent's input starts: a new window it opens from now until the action ends loads in this page. */
   beginGesture() { return (this.gesture = { loading: null }); }
 
-  /** After input: the navigation it started (a followed new window too), or the DOM quiet for 150 ms (at most 1 s); then a fresh snapshot. */
-  async afterInput(before, watch, extra, gesture) {
+  /**
+   * After input: the navigation it started (a followed new window too), or the DOM quiet for 150 ms (at most 1 s); then
+   * a fresh snapshot. A request the action caused that waits for the server's decision ends the wait at once: the reply
+   * carries it as `held`, without a snapshot (a held page navigation keeps the page loading, and Electron runs no
+   * isolated script until it stops).
+   */
+  async afterInput(before, watch, extra, gesture, acting = this.acting) {
+    const held = acting ? acting.heldOnce.then(() => "held") : new Promise(() => {});
     const quiet = this.isolated("quiet", { quietMs: 150, capMs: 1000 }, 1500).then(() => false, () => true);
-    const navigating = await Promise.race([watch.started, quiet]);
+    const first = await Promise.race([watch.started, quiet, held]);
     watch.dispose();
-    if (gesture?.loading) await gesture.loading;
-    if (navigating || gesture?.loading || (!this.contents.isDestroyed() && this.contents.isLoadingMainFrame())) {
-      await this.waitLoad(8000);
-      await this.settle(150, 1500);
+    if (first !== "held") {
+      if (gesture?.loading) await Promise.race([gesture.loading, held]);
+      if (!acting?.held.length && (first || gesture?.loading || this.loadingMain())) {
+        if ((await Promise.race([this.waitLoad(8000), held])) !== "held") await Promise.race([this.settle(150, 1500), held]);
+      }
     }
-    return { ...(await this.snapshot({}, { navigated: this.navigations !== before })), ...extra };
+    // Requests still being screened (a body read back) belong to this action too.
+    await acting?.screened();
+    const outcome = { ...extra, ...(acting?.refused.length ? { refused: acting.refused.slice() } : {}) };
+    if (acting?.held.length) return { navigated: this.navigations !== before, ...outcome };
+    return { ...(await this.snapshot({}, { navigated: this.navigations !== before })), ...outcome };
+  }
+
+  loadingMain() { return !this.contents.isDestroyed() && this.contents.isLoadingMainFrame(); }
+
+  /**
+   * The server's answer for held requests: each one approved goes (its redirects too while they stay on that site),
+   * each other one is cancelled, and one the page gave up meanwhile is reported as gone. Then the agent's action goes
+   * on: what follows is waited for as after its input, and a request it causes is held again.
+   */
+  async decide(request) {
+    const answers = new Map(request.decisions.map(item => [item.id, item.allow]));
+    const before = this.lastActing?.before ?? this.navigations, decided = [];
+    const watch = this.watchNavigation(), gesture = this.beginGesture(), acting = this.beginActing(before);
+    for (const entry of [...this.pending.values()]) {
+      const allow = answers.get(entry.id) === true;
+      this.pending.delete(entry.id);
+      if (entry.gone) { decided.push({ id: entry.id, outcome: "gone", reason: entry.gone }); continue; }
+      if (allow) this.approved.set(entry.requestId, entry.url);
+      else if (!answers.has(entry.id)) this.recordCancelled(entry.method, entry.url, "no decision came for it");
+      entry.answer(!allow);
+      decided.push({ id: entry.id, outcome: allow ? "sent" : "cancelled" });
+    }
+    for (const id of answers.keys()) if (!decided.some(item => item.id === id)) decided.push({ id, outcome: "gone", reason: "it is no longer waiting in this browser session" });
+    this.lastActing = null;
+    return this.afterInput(before, watch, { decided }, gesture, acting);
   }
 
   async snapshot(request, { canvases = false, navigated = false } = {}) {
@@ -573,37 +769,48 @@ class BrowserSession {
 
   input(events) { for (const event of events) this.contents.sendInputEvent(event); }
 
-  // click, type and press refuse in the inspect phase as they do when acting (actionRefusal), so the server never asks
-  // about an action that cannot happen. `stop` is checked after every wait: left-behind work sends no input.
+  // click, type and press refuse in the inspect phase as they do when acting (actionRefusal), so the server never
+  // decides about an action that cannot happen. `stop` is checked after every wait: left-behind work sends no input.
+  // From the moment the agent's input starts (beginActing), what the page sends with an external effect is held.
   async click(request, stop) {
-    const target = await this.isolated("resolve", { ref: request.ref, scroll: true, hitTest: true }, 3000);
+    const target = await this.isolated("resolve", { ref: request.ref, scroll: true, hitTest: true, secrets: request.phase !== "inspect" }, 3000);
     if (!target?.facts) return { error: target?.error ?? `ref ${request.ref} is not on the current page; take a snapshot` };
     const facts = target.facts, element = { element: facts, fingerprint: fingerprint(facts) }, refusal = actionRefusal("click", facts, target);
     if (request.phase === "inspect") return refusal ? { ...element, error: refusal } : element;
-    if (request.expect && request.expect !== element.fingerprint) return { ...element, error: "the element changed after approval; nothing was clicked" };
+    if (request.expect && request.expect !== element.fingerprint) return { ...element, error: "the element changed after it was checked; nothing was clicked" };
     if (refusal) return { ...element, error: refusal };
     stop?.throwIfAborted();
+    this.addSecrets(target.secrets);
     const before = this.navigations, watch = this.watchNavigation(), gesture = this.beginGesture(), { x, y } = target.point;
+    this.beginActing(before);
     this.input([{ type: "mouseMove", x, y }, { type: "mouseDown", x, y, button: "left", clickCount: 1 }, { type: "mouseUp", x, y, button: "left", clickCount: 1 }]);
     return this.afterInput(before, watch, element, gesture);
   }
 
   async type(request, stop) {
-    const target = await this.isolated("resolve", { ref: request.ref, scroll: true, hitTest: false }, 3000);
+    const target = await this.isolated("resolve", { ref: request.ref, scroll: true, hitTest: false, secrets: request.phase !== "inspect" }, 3000);
     if (!target?.facts) return { error: target?.error ?? `ref ${request.ref} is not on the current page; take a snapshot` };
     const facts = target.facts, element = { element: facts, fingerprint: fingerprint(facts) };
     let key;
     if (request.key) { try { key = parseKey(request.key); } catch (error) { return { ...element, error: error.message }; } }
     const refusal = actionRefusal("type", facts, { key, text: request.text });
     if (request.phase === "inspect") return refusal ? { ...element, error: refusal } : element;
-    if (request.expect && request.expect !== element.fingerprint) return { ...element, error: "the field changed after approval; nothing was typed" };
+    if (request.expect && request.expect !== element.fingerprint) return { ...element, error: "the field changed after it was checked; nothing was typed" };
     if (refusal) return { ...element, error: refusal };
     stop?.throwIfAborted();
-    const prepared = await this.isolated("prepareType", { ref: request.ref, text: request.text }, 3000);
-    if (prepared?.error) return { ...element, error: prepared.error };
-    if (!prepared?.done && !prepared?.focused) return { ...element, error: `${describeTarget(facts)} did not take the focus; nothing was typed` };
-    stop?.throwIfAborted();
+    // A value typed into a password field (or one the server calls secret) never reaches an external site.
+    this.addSecrets(target.secrets);
+    if (request.secret || (facts.tag === "input" && facts.type === "password")) this.addSecrets([request.text]);
+    // Choosing an option or setting a date fires the page's change handlers in prepareType: that is the agent's action too.
     const before = this.navigations, watch = this.watchNavigation(), gesture = this.beginGesture();
+    this.beginActing(before);
+    const prepared = await this.isolated("prepareType", { ref: request.ref, text: request.text }, 3000);
+    if (prepared?.error || (!prepared?.done && !prepared?.focused)) {
+      const error = prepared?.error ?? `${describeTarget(facts)} did not take the focus; nothing was typed`;
+      if (!this.acting?.held.length) { watch.dispose(); return { ...element, error }; }
+      return this.afterInput(before, watch, { ...element, error }, gesture);
+    }
+    stop?.throwIfAborted();
     if (!prepared.done) {
       // insertText replaces the selected value like a paste, without the clipboard; an empty text clears it.
       if (request.text) await this.contents.insertText(request.text);
@@ -618,13 +825,15 @@ class BrowserSession {
     let key;
     try { key = parseKey(request.key); } catch (error) { return { error: error.message }; }
     if (clipboardShortcut(key)) return { error: CLIPBOARD_REFUSAL };
-    const active = await this.isolated("active", {}, 3000), facts = active?.facts ?? { ref: "", tag: "body", role: "document", name: "" };
+    const active = await this.isolated("active", { secrets: request.phase !== "inspect" }, 3000), facts = active?.facts ?? { ref: "", tag: "body", role: "document", name: "" };
     const element = { element: facts, fingerprint: fingerprint(facts) }, refusal = actionRefusal("press", facts, { key });
     if (request.phase === "inspect") return refusal ? { ...element, error: refusal } : element;
-    if (request.expect && request.expect !== element.fingerprint) return { ...element, error: "the focused element changed after approval; nothing was pressed" };
+    if (request.expect && request.expect !== element.fingerprint) return { ...element, error: "the focused element changed after it was checked; nothing was pressed" };
     if (refusal) return { ...element, error: refusal };
     stop?.throwIfAborted();
+    this.addSecrets(active?.secrets);
     const before = this.navigations, watch = this.watchNavigation(), gesture = this.beginGesture();
+    this.beginActing(before);
     this.input(keyEvents(key));
     return this.afterInput(before, watch, element, gesture);
   }
@@ -683,8 +892,12 @@ class BrowserSession {
   reply(result, started) {
     const alive = !this.closed && !this.contents.isDestroyed();
     const reply = { instance: this.instance, url: alive ? this.contents.getURL() : this.pageUrl, title: alive ? this.contents.getTitle() : "", ms: Math.round(performance.now() - started), navigated: Boolean(result.navigated),
-      ...(this.status !== undefined ? { status: this.status } : {}), console: this.console.slice(), failed: this.failed.slice(), blocked: this.blocked.slice(), seq: this.seq, notes: this.notes.splice(0) };
-    for (const field of ["error", "page", "canvases", "element", "fingerprint", "png", "width", "height", "blank", "found"]) if (result[field] !== undefined) reply[field] = result[field];
+      ...(this.status !== undefined ? { status: this.status } : {}), console: this.console.slice(), failed: this.failed.slice(), blocked: this.blocked.slice(),
+      cancelled: this.cancelled.slice(), cancelledTotal: this.cancelledTotal, seq: this.seq, notes: this.notes.splice(0) };
+    for (const field of ["error", "page", "canvases", "element", "fingerprint", "png", "width", "height", "blank", "found", "decided", "refused"]) if (result[field] !== undefined) reply[field] = result[field];
+    // What this action holds for the server's decision, whatever else happened: origin and path only, never a query.
+    const held = (this.acting?.held ?? []).filter(entry => this.pending.has(entry.id));
+    if (held.length) reply.held = held.map(entry => ({ id: entry.id, method: entry.method, url: displayUrl(entry.url, this.root ?? undefined), origin: new URL(entry.url).origin, via: entry.via }));
     // Electron loads what Chrome and Edge refuse from a double-clicked file: say so while it matters.
     if ((this.fileFetches || (this.fileScripts && this.moduleScripts)) && urlScope(reply.url, this.root ?? "") === "workspace") {
       reply.fidelity = { moduleFromFile: Boolean(this.fileScripts && this.moduleScripts), fetchFromFile: this.fileFetches > 0 };
@@ -696,6 +909,9 @@ class BrowserSession {
     if (this.closing) return this.closing;
     this.closed = true;
     clearTimeout(this.frameTimer); this.idleClose.stop();
+    // Nothing held goes out once the session is closing; a decision that comes later finds it gone.
+    this.cancelPending("the browser session closed");
+    this.secrets.clear();
     // Synchronous, so a closing main window leaves no window behind for window-all-closed.
     try { if (!this.window.isDestroyed()) this.window.destroy(); } catch { /* Already gone. */ }
     this.closing = (async () => {
