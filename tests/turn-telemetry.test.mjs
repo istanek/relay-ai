@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readAnthropicUsage, readBuild, readLlamaTimings, readOllamaDone, readOpenAiUsage, turnLogFields } from "../lib/turnTelemetry.ts";
+import { markBudget, markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readAnthropicUsage, readBuild, readLlamaTimings, readOllamaDone, readOpenAiUsage, turnLogFields } from "../lib/turnTelemetry.ts";
+import { THINKING_BUDGET_MESSAGE } from "../lib/reasoning.ts";
 
 /** A clock the test advances by hand. */
 function clock(start = 1000) {
@@ -93,7 +94,42 @@ test("the clock measures from dispatch: first token, first answer and stream end
   const never = newTurnTelemetry(time.now); markToken(never, "content"); markEnd(never);
   assert.deepEqual([never.attempts, never.streamMs, never.ttftMs], [0, null, null], "A request that was never dispatched has no timings.");
   assert.deepEqual(Object.keys(t).sort(), ["attempts", "build", "cacheWriteTokens", "cachedTokens", "decodeMs", "draftAccepted", "draftTokens", "firstContentMs", "headersMs", "loadMs", "outputTokens",
-    "prefillMs", "prefillTokens", "promptTokens", "reasoningTokens", "source", "streamMs", "ttftMs", "waitMs"], "Raw clock readings stay out of the record.");
+    "prefillMs", "prefillTokens", "promptTokens", "reasoningBudget", "reasoningTokens", "source", "streamMs", "ttftMs", "waitMs"], "Raw clock readings stay out of the record.");
+});
+
+test("llama.cpp's build in every chunk counts the thinking of a stream cut short; a thought the budget cut counts as its budget", () => {
+  // b10360 names its build in every chunk; a stream stopped before the final timings is still llama.cpp's.
+  const cut = fresh();
+  cut.source = "openai"; markDispatch(cut);
+  for (let index = 0; index < 6; index++) { readBuild(cut, "b10360-48d22e295"); markToken(cut, "reasoning", "step "); }
+  markEnd(cut);
+  assert.deepEqual([cut.source, cut.reasoningTokens], ["llama.cpp", 6]);
+  const hosted = fresh();
+  hosted.source = "openai"; markDispatch(hosted); readBuild(hosted, "fp_44709d6fcb"); markToken(hosted, "reasoning", "x"); markEnd(hosted);
+  assert.deepEqual([hosted.source, hosted.build, hosted.reasoningTokens], ["openai", "fp_44709d6fcb", null], "another fingerprint names no llama.cpp build");
+
+  // llama-server cuts the thought at exactly the budget and streams its closing message as thinking deltas after it; the
+  // message is its words, not the model's, and a delta can carry more than one token, so a cut thought counts its budget.
+  const pieces = THINKING_BUDGET_MESSAGE.split(/(?<= )/), thought = ["Let", " me", " count", " tilings"];
+  const think = (closing, deltas, budget = 4) => {
+    const t = fresh(); markDispatch(t); markBudget(t, budget, closing); readBuild(t, "b10360-48d22e295");
+    for (const delta of deltas) markToken(t, "reasoning", delta);
+    markEnd(t); return t.reasoningTokens;
+  };
+  assert.ok(pieces.length > 5);
+  assert.equal(think(THINKING_BUDGET_MESSAGE, [...thought, ...pieces]), 4, "cut at the budget: the message is not counted");
+  assert.equal(think(THINKING_BUDGET_MESSAGE, [...thought, ...pieces], 6), 6, "a cut thought of 6 tokens in 4 deltas (some carried more) counts 6");
+  assert.equal(think(THINKING_BUDGET_MESSAGE, [...thought.slice(0, 3), thought[3] + pieces[0], ...pieces.slice(1)]), 4,
+    "a delta that carries the thought's end with the message's start is still a cut");
+  assert.equal(think(THINKING_BUDGET_MESSAGE, thought, 1024), 4, "the model ended its thinking before the budget: its deltas");
+  assert.equal(think(THINKING_BUDGET_MESSAGE, [...thought, ...pieces.slice(0, 3)], 1024), 7, "stopped inside the message: the deltas, not the budget");
+  assert.equal(think(undefined, [...thought, ...pieces], null), 4 + pieces.length, "without a budget nothing is taken away");
+  // A retry without the budget forgets the message.
+  const retried = fresh();
+  markDispatch(retried); markBudget(retried, 1024, THINKING_BUDGET_MESSAGE); markDispatch(retried); markBudget(retried, undefined, undefined); readBuild(retried, "b10360-48d22e295");
+  for (const delta of [...thought, ...pieces]) markToken(retried, "reasoning", delta);
+  markEnd(retried);
+  assert.deepEqual([retried.reasoningBudget, retried.reasoningTokens], [null, 4 + pieces.length]);
 });
 
 test("turnLogFields keeps integers and drops unknown values and defaults", () => {

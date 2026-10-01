@@ -105,6 +105,19 @@ test("the speed report groups medians per model, labels workers and scheduled ru
   assert.equal(glm.status, "completed"); assert.equal(glm.rounds, 3); assert.equal(glm.ms, 10000); assert.equal(glm.toolsMs, 1000); assert.equal(typeof glm.ended, "number");
 });
 
+test("the speed report keeps a model's Reasoning levels apart, with the budget sent and the thinking per request", () => {
+  useProvider("http://127.0.0.1:1/v1");
+  const chat = createConversation("Levels").id;
+  seedRun(chat, 1000, { runSpeed: speed({ reasoningLevel: "high", reasoningBudget: null, reasoningPerRequest: 3000, reasoningMax: 6000, firstContentMs: 90000 }) });
+  seedRun(chat, 2000, { runSpeed: speed({ reasoningLevel: "low", reasoningBudget: 1024, reasoningPerRequest: 900, reasoningMax: 1045, firstContentMs: 20000 }) });
+  seedRun(chat, 3000, { runSpeed: speed({ reasoningLevel: "low", reasoningBudget: 1024, reasoningPerRequest: 700, reasoningMax: 990, firstContentMs: 16000 }) });
+  seedRun(chat, 4000, { runSpeed: speed() }); // recorded before the level was
+  const { models } = diagnosticsReport().speed;
+  assert.deepEqual(models.map(row => [row.model, row.reasoningLevel, row.runs, row.reasoningBudget, row.reasoningPerRequest, row.reasoningMax, row.firstContentMs]), [
+    ["qwen-local", null, 1, null, null, null, 2000], ["qwen-local", "low", 2, 1024, 800, 1045, 18000], ["qwen-local", "high", 1, null, 3000, 6000, 90000]],
+  "one row per level: Low's medians are not mixed with High's");
+});
+
 test("the speed report keeps the eight most recent models and the last twelve runs", () => {
   useProvider("http://127.0.0.1:1/v1");
   const chat = createConversation("Many models").id;

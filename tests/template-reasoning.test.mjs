@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { templateReasoning } from "../lib/templateReasoning.ts";
-import { reasoningLabel, resolveReasoning } from "../lib/reasoning.ts";
+import { reasoningLabel, resolveReasoning, THINKING_BUDGET } from "../lib/reasoning.ts";
 import { CODER_NEXT_TEMPLATE, GPT_OSS_TEMPLATE, LAGUNA_TEMPLATE, QWEN38_TEMPLATE } from "./fixtures/chat-templates.mjs";
 
 /**
@@ -57,4 +57,25 @@ test("Auto keeps a template's own default; On thinks; levels map to the efforts 
   assert.equal(wire(LAGUNA, "on", { legacyEnable: false }), "template=on");
   // A template that names only "none" leaves levels at its default rather than switching thinking off.
   assert.equal(wire({ switch: "on", effort: { values: ["none"] }, thinks: true }, "high"), "template=on");
+});
+
+test("a server that caps thinking per request: Low and Medium send a budget, High none, and efforts only where a template reads them", () => {
+  const { low, medium } = THINKING_BUDGET, capped = (template, choice, extra = {}) => wire(template, choice, { budget: true, ...extra });
+  // Laguna reads no effort: the levels are budgets alone, High thinks without one; Auto and Off as before.
+  assert.deepEqual(["auto", "off", "low", "medium", "high", "on"].map(choice => capped(LAGUNA, choice)),
+    ["template=off", "template=off", `template=on+budget=${low}`, `template=on+budget=${medium}`, "template=on", "template=on"]);
+  // Qwen3.8: Low and Medium keep the efforts it names; High keeps its default xhigh (it has no "high"), like On; Max is xhigh.
+  assert.deepEqual(["auto", "low", "medium", "high", "max", "on"].map(choice => capped(QWEN38, choice)),
+    ["template=on", `template=on+effort=low+budget=${low}`, `template=on+effort=medium+budget=${medium}`, "template=on", "template=on+effort=xhigh", "template=on"]);
+  // gpt-oss takes any effort: High goes out as high; a template whose server is unknown keeps sending the level.
+  assert.deepEqual(["low", "high"].map(choice => capped(GPT_OSS, choice)), [`template=on+effort=low+budget=${low}`, "template=on+effort=high"]);
+  assert.deepEqual(["low", "high"].map(choice => capped(undefined, choice)), [`template=on+effort=low+budget=${low}`, "template=on+effort=high"]);
+  // Nothing changes where no budget can apply: a template that does not think, a server that cannot cap, recovery and closing.
+  assert.equal(capped(CODER, "low"), "template=on+effort=low");
+  assert.equal(wire(LAGUNA, "low"), "template=on+effort=low", "without the capability, as before");
+  assert.equal(capped(QWEN38, "medium", { floor: "low" }), "template=off");
+  assert.equal(capped(LAGUNA, "low", { floor: "off" }), "template=off");
+  assert.equal(capped(QWEN38, "auto", { legacyEnable: false }), "template=off", "LLM_ENABLE_THINKING=false still means Off under Auto");
+  // Only llama.cpp: another family with the flag set is unchanged.
+  assert.equal(reasoningLabel(resolveReasoning({ choice: "low", legacyEnable: true, family: "ollama", model: "kimi-k3", budget: true }).wire), "effort=low");
 });

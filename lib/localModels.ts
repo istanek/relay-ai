@@ -13,6 +13,7 @@ import type { ModelMemoryMetadata } from "./modelFitTypes";
 import { isModelWeightFile } from "./modelFiles";
 import { modelImageSupport, modelPathInside, preparedProjector, type ImageSupport } from "./modelVision";
 import { hiddenExternalModels, isExternalModel, modelPathKey } from "./localModelVisibility";
+import { rememberBuild } from "./reasoning";
 import { log } from "./log";
 export { llamaBaseUrl, llamaPort } from "./localModelConnection";
 
@@ -324,6 +325,9 @@ export async function localServerState(): Promise<LocalServerState> {
       const response = await fetch(`${llamaBaseUrl().replace(/\/v1$/, "")}/props`, { redirect: "error", signal: AbortSignal.timeout(2000) });
       if (response.ok) {
         const props = await response.json();
+        // Whether this server caps thinking per request (lib/reasoning.ts): read again whenever the app checks its server,
+        // as when a model it loads is ready.
+        rememberBuild(llamaBaseUrl(), props?.build_info);
         if (typeof props?.modalities?.vision === "boolean") supportsImages = props.modalities.vision;
         contextTokens = whole(props?.default_generation_settings?.n_ctx); slots = whole(props?.total_slots);
       } else await response.body?.cancel();

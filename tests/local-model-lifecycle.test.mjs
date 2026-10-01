@@ -13,6 +13,7 @@ import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { ggufHeader, laguna, llama, qwen3next } from "./ggufFixture.mjs";
 import { localWindowFacts } from "../lib/localWindowFacts.ts";
 import { describeLocalWindow } from "../lib/localWindow.ts";
+import { knownBudget } from "../lib/reasoning.ts";
 
 const initial = { ...process.env };
 const localUrl = "http://127.0.0.1:18080/v1";
@@ -452,4 +453,13 @@ test("the window facts read the running server's n_ctx and slots, the model's tr
   await local.stopLocalServer();
   const stopped = await localWindowFacts();
   assert.deepEqual([stopped.launched, stopped.reported, stopped.model], [null, null, null], "after Stop nothing is running or remembered");
+});
+
+test("loading a model reads whether its llama-server caps thinking per request, and loading one on another build reads it again", async () => {
+  const h = setup(); h.props = { build_info: "b10360-48d22e295", default_generation_settings: { n_ctx: 32768 } };
+  assert.equal((await local.loadLocalModel(h.first)).error, null);
+  assert.equal(knownBudget(localUrl), true, "a run whose /props probe then gets no answer in time still sends Low's budget");
+  h.props = { build_info: "b9000-0", default_generation_settings: { n_ctx: 32768 } };
+  assert.equal((await local.loadLocalModel(h.second)).error, null);
+  assert.equal(knownBudget("http://localhost:18080/v1/"), false, "the same server, however its address is written");
 });

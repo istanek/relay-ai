@@ -27,14 +27,21 @@ export type TurnTelemetry = {
   prefillTokens: number | null;
   prefillMs: number | null;
   outputTokens: number | null;
+  /** Thinking tokens: the provider's count; on llama.cpp the budget when it cut the thought (exact: the server cut it at
+   * that many tokens), else the streamed thinking deltas, about one per token (a delta can carry more, so roughly). */
   reasoningTokens: number | null;
+  /** The thinking budget the answering attempt sent (llama.cpp reasoning_budget_tokens); null when none. */
+  reasoningBudget: number | null;
   decodeMs: number | null;
   loadMs: number | null;
   draftTokens: number | null;
   draftAccepted: number | null;
   build: string | null;
 };
-type Marks = { now: () => number; created: number; dispatch?: number; headers?: number; thinking?: number; content?: number; ended: boolean };
+/** thoughts: thinking deltas of the attempt that answered; llama-server streams about one per token. closing: the message
+ * it ends a thought with when the budget cuts it; tail: the end of the thinking, which shows whether it did. */
+type Marks = { now: () => number; created: number; dispatch?: number; headers?: number; thinking?: number; content?: number; thoughts: number;
+  closing?: string; tail: string; ended: boolean };
 // Raw clock readings stay out of the record, so it serializes to derived numbers only.
 const marks = new WeakMap<TurnTelemetry, Marks>();
 type Payload = Record<string, unknown>;
@@ -51,26 +58,37 @@ function put(t: TurnTelemetry, field: NumberField, value: unknown) {
 
 export function newTurnTelemetry(now: () => number = () => performance.now()): TurnTelemetry {
   const t: TurnTelemetry = { source: null, attempts: 0, waitMs: null, headersMs: null, ttftMs: null, firstContentMs: null, streamMs: null,
-    promptTokens: null, cachedTokens: null, cacheWriteTokens: null, prefillTokens: null, prefillMs: null, outputTokens: null, reasoningTokens: null,
+    promptTokens: null, cachedTokens: null, cacheWriteTokens: null, prefillTokens: null, prefillMs: null, outputTokens: null, reasoningTokens: null, reasoningBudget: null,
     decodeMs: null, loadMs: null, draftTokens: null, draftAccepted: null, build: null };
-  marks.set(t, { now, created: now(), ended: false });
+  marks.set(t, { now, created: now(), thoughts: 0, tail: "", ended: false });
   return t;
 }
 
 export function markDispatch(t: TurnTelemetry): void {
   const mark = marks.get(t);
   t.attempts += 1;
-  if (mark && !mark.ended) { mark.dispatch = mark.now(); mark.headers = undefined; }
+  if (mark && !mark.ended) { mark.dispatch = mark.now(); mark.headers = undefined; mark.thoughts = 0; mark.tail = ""; }
+}
+/** The thinking budget an attempt sends and the message that closes a thought it cuts, set before it is dispatched; a
+ * retry without them clears them. */
+export function markBudget(t: TurnTelemetry, budget: unknown, closing?: unknown): void {
+  t.reasoningBudget = num(budget);
+  const mark = marks.get(t);
+  if (mark) mark.closing = t.reasoningBudget !== null && typeof closing === "string" && closing ? closing : undefined;
 }
 export function markHeaders(t: TurnTelemetry): void {
   const mark = marks.get(t);
   if (mark?.dispatch !== undefined && !mark.ended) mark.headers = mark.now();
 }
-/** Only the first delta of each kind is timed; later calls cost one comparison. */
-export function markToken(t: TurnTelemetry, kind: "reasoning" | "content" | "tool"): void {
+/** Only the first delta of each kind is timed; later calls cost one comparison. Thinking deltas are counted, and while a
+ * budget can cut the thought, the end of its text is kept to recognise the closing message. */
+export function markToken(t: TurnTelemetry, kind: "reasoning" | "content" | "tool", text?: string): void {
   const mark = marks.get(t);
   if (!mark || mark.ended || mark.dispatch === undefined) return;
-  if (kind === "reasoning") mark.thinking ??= mark.now();
+  if (kind === "reasoning") {
+    mark.thinking ??= mark.now(); mark.thoughts += 1;
+    if (mark.closing && text) mark.tail = (mark.tail + text).slice(-mark.closing.length);
+  }
   else mark.content ??= mark.now();
 }
 /** Idempotent: the first call fixes the timings. */
@@ -79,6 +97,14 @@ export function markEnd(t: TurnTelemetry): void {
   if (!mark || mark.ended) return;
   mark.ended = true;
   if (mark.dispatch === undefined) return;
+  // llama.cpp reports no thinking count. A thought that ends with the closing message was cut by the budget at exactly
+  // that many tokens (b10360: /tokenize of every cut thought), and the message is the server's, so it counts as its
+  // budget. Otherwise the deltas: about one per token (6,331 deltas for 6,331 tokens by /tokenize), but a delta can carry
+  // more (a thought cut at 1,024 tokens came in 1,015). Elsewhere a delta often carries several tokens, so only the
+  // provider's count is kept. A request that did not think (Off, a closing answer) stays unreported, so medians describe
+  // the requests that thought.
+  const own = mark.closing && t.reasoningBudget !== null && mark.tail.endsWith(mark.closing) ? t.reasoningBudget : mark.thoughts;
+  if (t.reasoningTokens === null && t.source === "llama.cpp" && own > 0) t.reasoningTokens = own;
   const since = (at?: number) => at === undefined ? null : Math.max(0, Math.round(at - mark.dispatch!));
   const first = Math.min(mark.thinking ?? Infinity, mark.content ?? Infinity);
   t.waitMs = Math.max(0, Math.round(mark.dispatch - mark.created));
@@ -115,11 +141,13 @@ export function readLlamaTimings(t: TurnTelemetry, timings: unknown): void {
   else if (t.cachedTokens === null && t.promptTokens !== null && processed !== null) t.cachedTokens = Math.max(0, t.promptTokens - processed);
 }
 
-/** llama.cpp's system_fingerprint names its build; kept as a short id. */
+/** llama.cpp's system_fingerprint names its build ("b10360-48d22e295"); kept as a short id. b10360 sends it in every
+ * chunk, so it names the server before the final timings do: a stream cut short still counts its thinking (markEnd). */
 export function readBuild(t: TurnTelemetry, fingerprint: unknown): void {
   if (typeof fingerprint !== "string") return;
   const build = fingerprint.replace(/[^\w.+-]/g, "").slice(0, 40);
   if (build) t.build = build;
+  if (/^b\d+-\w+$/.test(build)) t.source = "llama.cpp";
 }
 
 /** Native Ollama done frame; durations are nanoseconds, prompt_eval_duration covers only uncached tokens. */
@@ -156,7 +184,7 @@ export function turnLogFields(t: TurnTelemetry): Record<string, number | string>
   if (t.source) fields.src = t.source;
   if (t.attempts !== 1) fields.attempts = t.attempts;
   for (const key of ["waitMs", "headersMs", "ttftMs", "firstContentMs", "streamMs", "promptTokens", "cachedTokens", "cacheWriteTokens", "prefillTokens", "prefillMs",
-    "outputTokens", "reasoningTokens", "decodeMs", "loadMs", "draftTokens", "draftAccepted"] as const) {
+    "outputTokens", "reasoningTokens", "reasoningBudget", "decodeMs", "loadMs", "draftTokens", "draftAccepted"] as const) {
     const value = t[key];
     if (value === null || (key === "waitMs" && value === 0)) continue;
     fields[key] = Math.round(value);

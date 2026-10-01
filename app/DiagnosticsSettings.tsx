@@ -12,21 +12,29 @@ const WINDOW_SOURCE: Record<string, string> = { setting: "Agent setting", connec
 /** null means the provider never sent the figure: a dash, never a zero. */
 const figure = (value: number | null, format: (value: number) => string) => value === null ? <span className="sp-diagnostics-missing" title="Not reported by this provider">—</span> : format(value);
 const decodeTitle = (source: string | null) => source === "server" ? "Measured by the server" : source === "client" ? "Measured in the app from the first streamed token" : undefined;
+const LEVEL: Record<string, string> = { default: "model's default", off: "thinking off", low: "Low", medium: "Medium", high: "High", max: "Max" };
+const count = (value: number) => value.toLocaleString("en-US");
+/** The Reasoning level a model's runs started with and the thinking budget they sent, after the model's connection. */
+const reasoningLabel = (row: DiagnosticsReport["speed"]["models"][number]) => row.reasoningLevel === null ? ""
+  : ` · ${LEVEL[row.reasoningLevel] ?? row.reasoningLevel}${row.reasoningBudget !== null ? `, budget ${count(row.reasoningBudget)}` : ""}`;
 
 /** Medians per model, then the latest runs; the numbers come from each run's stored speed stats. */
 function SpeedSection({ speed }: { speed: DiagnosticsReport["speed"] }) {
   if (!speed.models.length) return <p className="sp-modal-note">No measured runs yet. Speed is recorded for every run from this version on.</p>;
   return <>
-    <table className="sp-diagnostics-speed" aria-label="Speed by model"><thead><tr><th>Model</th><th>Runs</th><th>Window</th><th>First token</th><th>Answer starts</th><th>Generation</th><th>Prefill</th><th>Cache reuse</th><th>Model share of time</th></tr></thead><tbody>
-      {speed.models.map(row => <tr key={`${row.model} ${row.endpoint}`}>
-        <td>{row.model}<small> · {row.endpoint}{row.source ? ` · ${row.source}` : ""}</small></td><td>{row.runs}</td>
+    <table className="sp-diagnostics-speed" aria-label="Speed by model"><thead><tr><th>Model</th><th>Runs</th><th>Window</th><th>First token</th><th>Answer starts</th><th>Thinking</th><th>Generation</th><th>Prefill</th><th>Cache reuse</th><th>Model share of time</th></tr></thead><tbody>
+      {speed.models.map(row => <tr key={`${row.model} ${row.endpoint} ${row.reasoningLevel}`}>
+        <td>{row.model}<small> · {row.endpoint}{row.source ? ` · ${row.source}` : ""}{reasoningLabel(row)}</small></td><td>{row.runs}</td>
         <td>{figure(row.contextLimit, limit => `${limit.toLocaleString("en-US")}${row.contextSource ? ` · ${WINDOW_SOURCE[row.contextSource] ?? row.contextSource}` : ""}`)}</td>
         <td>{figure(row.ttftMs, elapsed)}</td><td>{figure(row.firstContentMs, elapsed)}</td>
+        <td title="Thinking tokens per model request that thought: the median, and the most in one request">{row.reasoningPerRequest === null
+          ? <span className="sp-diagnostics-missing" title="No thinking counted: the model did not think, or its provider does not report it">—</span>
+          : <>{count(row.reasoningPerRequest)}{row.reasoningMax !== null && <small> · max {count(row.reasoningMax)}</small>}</>}</td>
         <td title={decodeTitle(row.decodeSource)}>{figure(row.decodeTps, rate)}</td><td>{figure(row.prefillTps, rate)}</td>
         <td>{figure(row.cacheHitPct, percent)}</td><td>{figure(row.modelShare, percent)}</td>
       </tr>)}
     </tbody></table>
-    <p className="sp-modal-note">Medians over each model&apos;s recent runs, measured per model request. First token includes thinking; Answer starts is the first text or tool call. Generation is measured by the server where it reports it (llama.cpp, Ollama), otherwise in the app. Prefill needs server timings. Cache reuse is the share of prompt tokens the server reused; cloud connections may not report it.</p>
+    <p className="sp-modal-note">Medians over each model&apos;s recent runs at one Reasoning level, measured per model request. First token includes thinking; Answer starts is the first text or tool call. Thinking counts the tokens a request thought, against the budget Low and Medium send to a local llama.cpp model. Generation is measured by the server where it reports it (llama.cpp, Ollama), otherwise in the app. Prefill needs server timings. Cache reuse is the share of prompt tokens the server reused; cloud connections may not report it.</p>
     <details className="sp-diagnostics-recent"><summary>Recent runs</summary>
       <table aria-label="Recent runs"><thead><tr><th>Ended</th><th>Kind</th><th>Status</th><th>Model</th><th>Rounds</th><th>Total</th><th>First token</th><th>Generation</th><th>Cache reuse</th><th>Tools</th><th>Jev</th></tr></thead><tbody>
         {speed.recent.map(run => <tr key={run.runId}>

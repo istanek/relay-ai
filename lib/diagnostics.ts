@@ -32,9 +32,15 @@ export type DiagnosticsReport = {
   speed: { models: SpeedModel[]; recent: SpeedRun[] };
   recentLog: { ts: string; level: string; event: string; detail: string }[];
 };
-/** Medians over a model's recent runs; the window facts are its latest run's. null = not reported. */
+/** Medians over a model's recent runs at one Reasoning level; the window facts are its latest run's. null = not reported. */
 export type SpeedModel = {
   model: string; endpoint: string; source: string; runs: number;
+  /** The level the runs started with ("default": the model's own depth); null for runs recorded before it was. */
+  reasoningLevel: string | null;
+  /** The thinking budget the latest run sent (llama.cpp); null when it sent none. */
+  reasoningBudget: number | null;
+  /** Thinking tokens per request: the median over the runs' medians, and the most in one request. */
+  reasoningPerRequest: number | null; reasoningMax: number | null;
   contextLimit: number | null; contextSource: RunSpeed["contextSource"] | null; outputCeiling: number | null;
   ttftMs: number | null; firstContentMs: number | null; decodeTps: number | null; decodeSource: RunSpeed["decodeSource"]; prefillTps: number | null;
   cacheHitPct: number | null; prefixPct: number | null;
@@ -110,17 +116,22 @@ export function speedReport(): DiagnosticsReport["speed"] {
       if (stats?.speed && typeof stats.speed === "object") runs.push({ row, stats, speed: stats.speed });
     } catch { /* A damaged stats cell is not a speed finding. */ }
   }
-  // Newest first, so the eight models kept are the ones used most recently.
+  // Newest first, so the models kept are the ones used most recently; one row per model and Reasoning level, since a
+  // thinking budget changes every figure (lib/reasoning.ts).
   const groups = new Map<string, MeasuredRun[]>();
+  const level = (run: MeasuredRun) => typeof run.speed.reasoningLevel === "string" ? run.speed.reasoningLevel.slice(0, 16) : null;
   for (const run of runs) {
-    const key = JSON.stringify([short(run.stats.model), short(run.stats.endpoint)]), group = groups.get(key);
+    const key = JSON.stringify([short(run.stats.model), short(run.stats.endpoint), level(run)]), group = groups.get(key);
     if (group) group.push(run);
     else if (groups.size < SPEED_MODELS) groups.set(key, [run]);
   }
   const models = [...groups.values()].map((group): SpeedModel => {
     const [latest] = group, typical = (read: (speed: Partial<RunSpeed>) => unknown, digits = 0) => median(group.map(run => measured(read(run.speed))), digits);
+    const most = group.map(run => measured(run.speed.reasoningMax)).filter((value): value is number => value !== null);
     return {
       model: short(latest.stats.model), endpoint: short(latest.stats.endpoint), source: short(latest.speed.source), runs: group.length,
+      reasoningLevel: level(latest), reasoningBudget: measured(latest.speed.reasoningBudget), reasoningPerRequest: typical(speed => speed.reasoningPerRequest),
+      reasoningMax: most.length ? Math.max(...most) : null,
       contextLimit: measured(latest.stats.contextLimit), contextSource: CONTEXT_SOURCES.includes(latest.speed.contextSource) ? latest.speed.contextSource! : null,
       outputCeiling: measured(latest.speed.outputCeiling) || null,
       ttftMs: typical(speed => speed.ttftMs), firstContentMs: typical(speed => speed.firstContentMs),

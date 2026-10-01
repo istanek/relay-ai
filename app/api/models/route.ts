@@ -14,8 +14,8 @@ export async function GET(request?: Request) {
   const [listed, discovered] = await Promise.all([Promise.all(endpoints.map(async endpoint => {
     const result = await listModels(endpoint);
     if (endpoint.model && !result.models.includes(endpoint.model)) result.models.unshift(endpoint.model);
-    // The model menu's Reasoning control names the connection's choice, offers On/Off for the app's llama-server and
-    // says what the selected model really gets, from what the server reports about its thinking.
+    // The model menu's Reasoning control names the connection's choice, offers On/Off for the app's llama-server (Off to
+    // High where it caps thinking) and says what the selected model really gets, from what the server reports about its thinking.
     const thinking = result.models.length ? await menuThinking(endpoint, result.models) : undefined;
     return { ...result, ...(endpoint.reasoning ? { reasoning: endpoint.reasoning } : {}), ...(endpoint.id === localServer ? { localServer: true } : {}), ...legacy, ...(thinking ? { thinking } : {}) };
   })), discoverOllama(Boolean(request && new URL(request.url).searchParams.get("refresh") === "1"))]);

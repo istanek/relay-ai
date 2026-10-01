@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { fallbackThinking, knownThinking, parseThinking, reasoningFamily, reasoningFields, reasoningFor, reasoningLabel, resolveReasoning, withoutEffort } from "../lib/reasoning.ts";
+import { capsThinking, fallbackThinking, knownThinking, parseThinking, reasoningFamily, reasoningFields, reasoningFor, reasoningLabel, resolveReasoning, THINKING_BUDGET, THINKING_BUDGET_MESSAGE, withoutEffort } from "../lib/reasoning.ts";
 import { modelContext } from "../lib/modelContext.ts";
 import { completeText, resolveEndpoint } from "../lib/provider.ts";
 import { addMessage, closeDb, createConversation, listMessages } from "../lib/db.ts";
@@ -112,6 +112,21 @@ test("families follow the endpoint and the gateway's model path; metadata parsin
   assert.deepEqual(reasoningFields({ kind: "template", enable: false }, { chatTemplateKwargs: false, thinkField: true }), { think: false });
   assert.deepEqual(withoutEffort({ kind: "effort", value: "high" }), { kind: "default" });
   assert.deepEqual(withoutEffort({ kind: "template", enable: true, effort: "high" }), { kind: "template", enable: true });
+});
+
+test("a thinking budget goes out as llama-server's per-request fields, with the closing message; build_info names a server that takes it", () => {
+  const all = { chatTemplateKwargs: true, thinkField: true, thinkingBudget: true }, budgeted = { kind: "template", enable: true, effort: "low", budget: 1024 };
+  assert.deepEqual(reasoningFields(budgeted, all), { chat_template_kwargs: { enable_thinking: true }, think: true, reasoning_effort: "low",
+    reasoning_budget_tokens: 1024, reasoning_budget_message: THINKING_BUDGET_MESSAGE });
+  assert.match(THINKING_BUDGET_MESSAGE, /^\n\n.+\n$/, "it starts on its own line: llama-server appends it to a thought cut mid-sentence");
+  assert.deepEqual(reasoningFields(budgeted, { ...all, thinkingBudget: false }), { chat_template_kwargs: { enable_thinking: true }, think: true, reasoning_effort: "low" }, "a server that rejected it");
+  assert.equal(reasoningLabel(budgeted), "template=on+effort=low+budget=1024");
+  assert.deepEqual(withoutEffort(budgeted), { kind: "template", enable: true, budget: 1024 }, "a rejected effort keeps the budget");
+  assert.ok(THINKING_BUDGET.low < THINKING_BUDGET.medium);
+  // b10360 is the build the per-request field was probed on; older builds ignore it, so they keep On and Off.
+  for (const [build, caps] of [["b10360-48d22e295", true], ["b10361", true], ["b12000-abc", true], ["b10359-1", false], ["b9000", false], ["10360", false], ["unknown", false], [undefined, false], [10360, false]]) {
+    assert.equal(capsThinking(build), caps, String(build));
+  }
 });
 
 test("an ollama.com URL typed as OpenAI-compatible reads /api/show, and its levels are remembered per model", async () => {

@@ -9,8 +9,9 @@ export const isReasoningChoice = (value: unknown): value is ReasoningChoice => R
 /**
  * A model's own choice from the model menu (ui.preferences), which wins over its connection's. "on" is thinking at the
  * model's own depth whatever the connection or LLM_ENABLE_THINKING says: llama.cpp chat templates switch thinking with
- * enable_thinking, and a level means something else per template (Qwen3.8: low, medium, xhigh) or nothing, so the
- * local connection offers On and Off instead of levels.
+ * enable_thinking, and a level means something else per template (Qwen3.8: low, medium, xhigh) or nothing, so the app's
+ * llama-server offers On and Off, unless it caps thinking per request: then Low and Medium are thinking budgets and it
+ * offers Off, Low, Medium and High (lib/reasoningMenu.ts).
  */
 export type ModelReasoningChoice = ReasoningChoice | "on";
 export const isModelReasoningChoice = (value: unknown): value is ModelReasoningChoice => value === "on" || isReasoningChoice(value);
@@ -21,13 +22,36 @@ export type ReasoningFloor = "low" | "off";
 /** Ollama's /api/show `thinking`: the levels a model accepts (false: it can stop thinking) and its default. */
 export type ThinkingLevels = { values: (string | boolean)[]; default?: string | boolean };
 export type ReasoningFamily = "ollama" | "ollama-native" | "xai" | "openai" | "hosted" | "llama" | "anthropic";
-/** What goes on the wire: nothing, `reasoning_effort`, native Ollama `think`, llama.cpp template fields, or Anthropic's fixed "disabled". */
+/** What goes on the wire: nothing, `reasoning_effort`, native Ollama `think`, llama.cpp template fields (with a thinking
+ * budget in tokens where the server caps thinking per request), or Anthropic's fixed "disabled". */
 export type ReasoningWire =
   | { kind: "default" }
   | { kind: "effort"; value: string }
   | { kind: "think"; value: string | boolean }
-  | { kind: "template"; enable: boolean; effort?: string }
+  | { kind: "template"; enable: boolean; effort?: string; budget?: number }
   | { kind: "disabled" };
+
+/**
+ * The thinking budgets Low and Medium send to a llama.cpp server that caps thinking per request: llama-server ends the
+ * thinking after that many tokens and the model answers. High sends none. Measured with scripts/probe-reasoning-budget.mjs
+ * on Laguna-XS-2.1 (docs/THINKING-BUDGET.md): unbounded it thought 3,798-6,331 tokens and answered after 62-100 s; 4,096
+ * capped only the longest of those, so Medium is 2,048 (answer after 30 s) and Low 1,024 (14 s), all answers right.
+ */
+export const THINKING_BUDGET = { low: 1024, medium: 2048 } as const;
+/** What llama-server appends to the thinking when the budget runs out, before it ends it. Without one the thought stops
+ * mid-sentence and the answer ran on. On the same cut thoughts of Laguna-XS-2.1 in rounds with a tool it was right as
+ * often as the first one, "act on what I have" (14 of 20), with a somewhat shorter reply before the call (median 629
+ * against 781 tokens). Neither makes Laguna act at once: it still writes out a solution first, as without a cap
+ * (docs/THINKING-BUDGET.md). */
+export const THINKING_BUDGET_MESSAGE = "\n\nThinking budget reached. My reply is now only the tool call or the final answer, without showing any more work.\n";
+/** The first llama-server build known to take `reasoning_budget_tokens` per request (probed on b10360; older builds
+ * ignore the field, so they keep On and Off). */
+export const THINKING_BUDGET_BUILD = 10360;
+/** Whether a llama-server caps thinking per request, from its /props build_info ("b10360-48d22e295"). */
+export function capsThinking(buildInfo: unknown): boolean {
+  const build = typeof buildInfo === "string" ? /^b(\d+)\b/.exec(buildInfo.trim())?.[1] : undefined;
+  return build !== undefined && Number(build) >= THINKING_BUDGET_BUILD;
+}
 type Level = "off" | "low" | "medium" | "high" | "max";
 const RANK: Record<Level, number> = { off: 0, low: 1, medium: 2, high: 3, max: 4 };
 const ranked = (value: unknown): value is Level => typeof value === "string" && Object.hasOwn(RANK, value);
@@ -58,9 +82,14 @@ function listedLevel(level: Level, values: (string | boolean)[]): string | boole
   return options.reduce((a, b) => Math.abs(b.rank - target) < Math.abs(a.rank - target) || (Math.abs(b.rank - target) === Math.abs(a.rank - target) && b.rank < a.rank) ? b : a).value;
 }
 
-/** template: what the llama.cpp server's chat template does with thinking (lib/templateReasoning.ts), when it was read. */
+/** template: what the llama.cpp server's chat template does with thinking (lib/templateReasoning.ts), when it was read.
+ * budget: Low and Medium send this server a thinking budget (TurnConfig.thinkingBudget): the build its /props named now or
+ * last caps thinking per request (knownBudget), or it is the app's own llama-server while that is unknown. */
 export type ReasoningRequest = { choice?: ModelReasoningChoice; legacyEnable: boolean; floor?: ReasoningFloor; family: ReasoningFamily; model: string; thinking?: ThinkingLevels;
-  template?: TemplateReasoning };
+  template?: TemplateReasoning; budget?: boolean };
+/** Low, Medium and High are thinking budgets on this model: a llama.cpp server that caps thinking, and a template that thinks. */
+export const budgetLevels = (request: Pick<ReasoningRequest, "family" | "budget" | "template">): boolean =>
+  request.family === "llama" && Boolean(request.budget) && request.template?.thinks !== false;
 export type ResolvedReasoning = { level: Level | "default"; wire: ReasoningWire; note?: string };
 
 /** The choice that applies: Auto under LLM_ENABLE_THINKING=false is Off. */
@@ -117,6 +146,15 @@ export function resolveReasoning(request: ReasoningRequest): ResolvedReasoning {
   // which llama-server takes for enable_thinking false and never passes on, leaving such a template at its default.
   if (level === "off") return { level, wire: template && !template.switch && template.effort
     ? { kind: "template", enable: false, effort: template.effort.values.find(value => EFFORT_RANK[value] > 0) ?? "low" } : { kind: "template", enable: false } };
+  // With a thinking budget the levels are real on any template that thinks: Low and Medium cap the thinking, High is the
+  // model's own depth without a cap. An effort goes only to a template that reads one: Low and Medium as without a budget,
+  // High only where the template names "high" (or takes any value), so Qwen3.8 keeps its default xhigh.
+  if (budgetLevels(request) && level !== "max") {
+    const effort = template && !template.effort ? undefined : level !== "high" ? templateEffort(level, template)
+      : !template || !template.effort?.values.length || template.effort.values.includes("high") ? "high" : undefined;
+    const budget = level === "high" ? undefined : THINKING_BUDGET[level];
+    return { level, wire: { kind: "template", enable: true, ...(effort ? { effort } : {}), ...(budget ? { budget } : {}) } };
+  }
   const named = templateEffort(level, template), note = template?.effort?.values.length && named !== level ? `${level} -> ${named ?? "default"} on ${model}` : undefined;
   return { level, wire: { kind: "template", enable: true, ...(named ? { effort: named } : {}) }, ...(note ? { note } : {}) };
 }
@@ -124,7 +162,8 @@ export function resolveReasoning(request: ReasoningRequest): ResolvedReasoning {
 // The levels each model last reported, so titles and summaries outside a run can use its lowest one, and the chat template
 // each llama.cpp model last served, which they and the model menu resolve against too. On globalThis, so the model menu's
 // route sees what a run's discovery read.
-const seen = globalThis as typeof globalThis & { sparkThinkingSeen?: Map<string, ThinkingLevels>; sparkTemplateSeen?: Map<string, TemplateReasoning> };
+const seen = globalThis as typeof globalThis & { sparkThinkingSeen?: Map<string, ThinkingLevels>; sparkTemplateSeen?: Map<string, TemplateReasoning>;
+  sparkBuildSeen?: Map<string, string | null> };
 const thinkingSeen = seen.sparkThinkingSeen ??= new Map<string, ThinkingLevels>();
 export function rememberThinking(endpoint: Endpoint, model: string, thinking: ThinkingLevels | undefined): void {
   if (thinking) thinkingSeen.set(`${endpoint.baseUrl}|${model}`, thinking); else thinkingSeen.delete(`${endpoint.baseUrl}|${model}`);
@@ -135,6 +174,27 @@ export function rememberTemplate(endpoint: Pick<Endpoint, "baseUrl">, model: str
   if (template) templateSeen.set(`${endpoint.baseUrl}|${model}`, template); else templateSeen.delete(`${endpoint.baseUrl}|${model}`);
 }
 export const knownTemplate = (endpoint: Pick<Endpoint, "baseUrl">, model: string): TemplateReasoning | undefined => templateSeen.get(`${endpoint.baseUrl}|${model}`);
+// The build each llama-server's /props last named (null: none), by address; whether it caps thinking follows from it. A
+// probe without an answer in time uses the last one known instead of running Low and Medium without a cap
+// (lib/modelContext.ts), and loading a model reads it again for the app's own server (lib/localModels.ts).
+const buildSeen = seen.sparkBuildSeen ??= new Map<string, string | null>();
+/** A server by the address its /props is read from: no "/v1" or trailing slash, localhost as 127.0.0.1. */
+function serverKey(baseUrl: string): string {
+  try {
+    const url = new URL(baseUrl);
+    if (url.hostname === "localhost") url.hostname = "127.0.0.1";
+    return `${url.origin}${url.pathname.replace(/\/+$/, "").replace(/\/v1$/, "")}`;
+  } catch { return baseUrl; }
+}
+/** What a server's /props said for certain: its build_info, or none (a build without it, or a server without /props). */
+export function rememberBuild(baseUrl: string, buildInfo: unknown): void {
+  buildSeen.set(serverKey(baseUrl), typeof buildInfo === "string" && buildInfo.trim() ? buildInfo.trim().slice(0, 64) : null);
+}
+/** Whether a llama-server caps thinking per request, from the build it last named; undefined before it ever answered. */
+export function knownBudget(baseUrl: string): boolean | undefined {
+  const key = serverKey(baseUrl);
+  return buildSeen.has(key) ? capsThinking(buildSeen.get(key)) : undefined;
+}
 
 // Ollama's /api/show for these models (2026-09-24), for when it gave no answer in time: glm-5.3-flash then ran a
 // whole run at its default "max". Metadata the server reports always wins.
@@ -153,28 +213,30 @@ export function reasoningFor(cfg: TurnConfig): ResolvedReasoning {
   const thinking = cfg.thinking ?? knownThinking(cfg.endpoint, cfg.model) ?? (family === "ollama" || family === "ollama-native" ? fallbackThinking(cfg.model) : undefined);
   const choice = cfg.reasoningSource ? cfg.reasoningChoice : cfg.endpoint.reasoning;
   const template = family === "llama" ? cfg.template ?? knownTemplate(cfg.endpoint, cfg.model) : undefined;
-  return resolveReasoning({ choice, legacyEnable: cfg.enableThinking, floor: cfg.reasoningEffort, family, model: cfg.model, thinking, template });
+  return resolveReasoning({ choice, legacyEnable: cfg.enableThinking, floor: cfg.reasoningEffort, family, model: cfg.model, thinking, template, budget: cfg.thinkingBudget });
 }
 
 /** A server that rejected reasoning_effort for this model gets the same request without it. */
 export function withoutEffort(wire: ReasoningWire): ReasoningWire {
   if (wire.kind === "effort") return { kind: "default" };
-  if (wire.kind === "template" && wire.effort) return { kind: "template", enable: wire.enable };
+  if (wire.kind === "template" && wire.effort) return { kind: "template", enable: wire.enable, ...(wire.budget !== undefined ? { budget: wire.budget } : {}) };
   return wire;
 }
 
-/** The request fields for an OpenAI-compatible body; each template field respects its endpoint's fallback. */
-export function reasoningFields(wire: ReasoningWire, allowed: { chatTemplateKwargs: boolean; thinkField: boolean }): Record<string, unknown> {
+/** The request fields for an OpenAI-compatible body; each template field respects its endpoint's fallback. llama-server
+ * reads `reasoning_budget_tokens` (alias thinking_budget_tokens) per request and ends the thinking after that many tokens. */
+export function reasoningFields(wire: ReasoningWire, allowed: { chatTemplateKwargs: boolean; thinkField: boolean; thinkingBudget?: boolean }): Record<string, unknown> {
   if (wire.kind === "effort") return { reasoning_effort: wire.value };
   if (wire.kind !== "template") return {};
   return { ...(allowed.chatTemplateKwargs ? { chat_template_kwargs: { enable_thinking: wire.enable } } : {}), ...(allowed.thinkField ? { think: wire.enable } : {}),
-    ...(wire.effort ? { reasoning_effort: wire.effort } : {}) };
+    ...(wire.effort ? { reasoning_effort: wire.effort } : {}),
+    ...(wire.budget !== undefined && allowed.thinkingBudget !== false ? { reasoning_budget_tokens: wire.budget, reasoning_budget_message: THINKING_BUDGET_MESSAGE } : {}) };
 }
 
-/** For logs: default, effort=high, think=false, template=off, template=on+effort=low, disabled. */
+/** For logs: default, effort=high, think=false, template=off, template=on+effort=low+budget=1024, disabled. */
 export function reasoningLabel(wire: ReasoningWire): string {
   if (wire.kind === "effort") return `effort=${wire.value}`;
   if (wire.kind === "think") return `think=${String(wire.value)}`;
-  if (wire.kind === "template") return `template=${wire.enable ? "on" : "off"}${wire.effort ? `+effort=${wire.effort}` : ""}`;
+  if (wire.kind === "template") return `template=${wire.enable ? "on" : "off"}${wire.effort ? `+effort=${wire.effort}` : ""}${wire.budget !== undefined ? `+budget=${wire.budget}` : ""}`;
   return wire.kind;
 }

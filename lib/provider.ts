@@ -15,7 +15,7 @@ import { isTaskBudgetError } from "./taskCoordinator";
 import { assertImageInputSupported, hasImageInput, ImageInputUnsupportedError, isImageInputRejection } from "./imageInput";
 import { llamaToolSchema } from "./llamaToolSchema";
 import { InterruptedModelStreamError } from "./interruptedStream";
-import { markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readBuild, readLlamaTimings, readOpenAiUsage, type TurnTelemetry } from "./turnTelemetry";
+import { markBudget, markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readBuild, readLlamaTimings, readOpenAiUsage, type TurnTelemetry } from "./turnTelemetry";
 import type { PastReasoning } from "./modelContext";
 import type { TemplateReasoning } from "./templateReasoning";
 import { isReasoningChoice, reasoningFields, reasoningFor, reasoningLabel, withoutEffort, type ModelReasoningChoice, type ReasoningChoice, type ReasoningFloor, type ReasoningSource, type ThinkingLevels } from "./reasoning";
@@ -48,7 +48,10 @@ export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: bo
   /** The local llama.cpp server's chat template renders past reasoning, so the model's own turns can carry it (lib/reasoningEcho.ts). */
   pastReasoning?: PastReasoning;
   /** What a llama.cpp server's chat template does with thinking, from /props (lib/templateReasoning.ts). */
-  template?: TemplateReasoning };
+  template?: TemplateReasoning;
+  /** Low and Medium send a thinking budget: the llama.cpp server caps thinking per request by the build its /props named now
+   * or last (lib/reasoning.ts knownBudget), or it is the app's own server while that is unknown (lib/modelContext.ts). */
+  thinkingBudget?: boolean };
 export const envKey = (id: string, suffix: string) => `LLM_${id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${suffix}`;
 
 // Blank, unknown or Auto leaves the field out; readers treat a missing choice as Auto.
@@ -89,11 +92,13 @@ export function contextLimit(endpoint: Endpoint): number {
   return Math.min(requested, boundedNumber(process.env[envKey(endpoint.id, "CONTEXT_TOKENS")], requested, 4096, 1000000));
 }
 
-type Quirks = { chatTemplateKwargs: boolean; thinkField: boolean };
+type Quirks = { chatTemplateKwargs: boolean; thinkField: boolean; thinkingBudget: boolean };
 const quirks = new Map<string, Quirks>();
 const leadingSystemEndpoints = new Set<string>();
 const llamaGrammarEndpoints = new Set<string>();
+// An error naming the thinking budget is about it, even when it also echoes the template fields; it is checked only when sent.
 const optional = [
+  { key: "thinkingBudget" as const, rejected: /reasoning_budget/, sent: "reasoning_budget_tokens" },
   { key: "chatTemplateKwargs" as const, rejected: /chat_template_kwargs|enable_thinking/ },
   { key: "thinkField" as const, rejected: /\bthink\b/ },
 ];
@@ -103,7 +108,7 @@ const EFFORT_REJECTED = /reasoning[_ .-]?effort/;
 const effortKey = (cfg: TurnConfig) => `${cfg.endpoint.baseUrl}|${cfg.model}`;
 function quirksFor(url: string): Quirks {
   let value = quirks.get(url);
-  if (!value) { value = { chatTemplateKwargs: process.env.LLM_CHAT_TEMPLATE_KWARGS !== "0", thinkField: process.env.LLM_THINK_FIELD !== "0" }; quirks.set(url, value); }
+  if (!value) { value = { chatTemplateKwargs: process.env.LLM_CHAT_TEMPLATE_KWARGS !== "0", thinkField: process.env.LLM_THINK_FIELD !== "0", thinkingBudget: true }; quirks.set(url, value); }
   return value;
 }
 export const backendQuirks = (url: string) => ({ ...quirksFor(url) });
@@ -125,7 +130,9 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
   for (let attempt = 0; attempt < optional.length + 6; attempt += 1) {
     signal?.throwIfAborted();
     const projected = Boolean(compatibleTools?.changed) && llamaServer();
-    const reasoning = effortRejected.has(effortKey(cfg)) ? withoutEffort(resolved) : resolved;
+    const effortless = effortRejected.has(effortKey(cfg)) ? withoutEffort(resolved) : resolved;
+    // A server that rejected the thinking budget gets the request without it, and the log says so.
+    const reasoning = known.thinkingBudget || effortless.kind !== "template" ? effortless : { ...effortless, budget: undefined };
     const body: Record<string, unknown> = {
       model: cfg.model, messages: cfg.systemMessagesFirst || leadingSystemEndpoints.has(cfg.endpoint.baseUrl) ? systemMessagesFirst(messages) : messages, stream,
       ...(hosted === "openai" ? { max_completion_tokens: cfg.maxTokens } : { max_tokens: cfg.maxTokens, temperature: cfg.temperature }),
@@ -136,7 +143,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     let response: Response;
     log("debug", "provider.request", { endpoint: cfg.endpoint.id, model: cfg.model, stream, attempt, tools: toolDefinitions?.length ?? 0, projected, messages: messages.length, reasoning: reasoningLabel(reasoning), reasoningSource: cfg.reasoningSource, maxTokens: cfg.maxTokens });
     try {
-      if (telemetry) markDispatch(telemetry);
+      if (telemetry) { markDispatch(telemetry); markBudget(telemetry, body.reasoning_budget_tokens, body.reasoning_budget_message); }
       response = await taskModelFetch({ purpose: stream ? "chat" : "auxiliary", endpoint: cfg.endpoint.id, model: cfg.model }, `${cfg.endpoint.baseUrl}/chat/completions`, {
         method: "POST", redirect: "error", headers: { "content-type": "application/json", ...providerHeaders(cfg.endpoint) },
         body: JSON.stringify(body), signal,
@@ -156,7 +163,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     const systemFirstRejected = /system message must be at the beginning/i.test(text);
     // An error naming reasoning_effort is about that field, even when it also echoes the template fields.
     const effortOffender = body.reasoning_effort !== undefined && EFFORT_REJECTED.test(text.toLowerCase());
-    const offender = effortOffender ? undefined : optional.find(field => known[field.key] && field.rejected.test(text.toLowerCase()));
+    const offender = effortOffender ? undefined : optional.find(field => known[field.key] && (!field.sent || body[field.sent] !== undefined) && field.rejected.test(text.toLowerCase()));
     // The body can echo request fields, so the log keeps a classification, never the text.
     log("warn", "provider.rejected", { endpoint: cfg.endpoint.id, model: cfg.model, status: response.status, bytes: text.length,
       kind: grammarRejected ? "llama-grammar" : systemFirstRejected ? "system-first" : effortOffender ? "reasoningEffort" : offender?.key ?? (hasImageInput(messages) && isImageInputRejection(text) ? "image-input" : "other") });
@@ -247,7 +254,7 @@ async function streamCompatible(messages: Message[], cfg: TurnConfig, options: S
     }
     const thinking = delta.reasoning_content ?? delta.reasoning ?? delta.thinking;
     if (typeof thinking === "string") {
-      if (thinking) markToken(telemetry, "reasoning");
+      if (thinking) markToken(telemetry, "reasoning", thinking);
       result.reasoning += thinking; result.generatedChars += thinking.length; options.onThinking(thinking);
     }
     for (const fragment of delta.tool_calls ?? []) {

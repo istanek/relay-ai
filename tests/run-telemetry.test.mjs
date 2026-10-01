@@ -12,7 +12,9 @@ import { scrub } from "../lib/log.ts";
 import { interruptStep, queueMessage } from "../lib/steering.ts";
 import { decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
 import { newSpeedLedger, recordRound } from "../lib/runTelemetry.ts";
-import { markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry } from "../lib/turnTelemetry.ts";
+import { markBudget, markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readLlamaTimings, turnLogFields } from "../lib/turnTelemetry.ts";
+import { THINKING_BUDGET } from "../lib/reasoning.ts";
+import { LAGUNA_TEMPLATE } from "./fixtures/chat-templates.mjs";
 
 /**
  * The speed telemetry end to end: a llama.cpp-like server (chat template in
@@ -29,11 +31,13 @@ afterEach(async () => {
 
 const PROMPT = "Count the purple giraffes in the garden", ANSWER = "Green elephants dance at noon", THINKING = "Pondering the orange walrus";
 
-/** Streams one llama.cpp reply: deltas, the finish chunk, then usage + timings on a chunk without choices. */
-function stream(response, { content = "", thinking = "", calls = [], finish = calls.length ? "tool_calls" : "stop", prompt = 12000, cached = 0 } = {}) {
+/** Streams one llama.cpp reply: deltas, the finish chunk, then usage + timings on a chunk without choices. thoughts: thinking
+ * streamed one delta per token, as llama-server mostly does. */
+function stream(response, { content = "", thinking = "", thoughts = [], calls = [], finish = calls.length ? "tool_calls" : "stop", prompt = 12000, cached = 0 } = {}) {
   response.writeHead(200, { "content-type": "text/event-stream" });
   const send = value => response.write(`data: ${JSON.stringify({ model: "qwen", system_fingerprint: "b6123-8a1f2c3", ...value })}\n\n`);
   if (thinking) send({ choices: [{ delta: { reasoning_content: thinking } }] });
+  for (const thought of thoughts) send({ choices: [{ delta: { reasoning_content: thought } }] });
   if (content) send({ choices: [{ delta: { content } }] });
   calls.forEach((call, index) => send({ choices: [{ delta: { tool_calls: [{ index, id: `call_${index}`, type: "function", function: { name: call.name, arguments: JSON.stringify(call.args) } }] } }] }));
   send({ choices: [{ delta: {}, finish_reason: finish }] });
@@ -43,11 +47,13 @@ function stream(response, { content = "", thinking = "", calls = [], finish = ca
   response.end("data: [DONE]\n\n");
 }
 
-async function setup(handler, { nCtx = 32768, env = {} } = {}) {
+async function setup(handler, { nCtx = 32768, env = {}, props = {} } = {}) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   const bodies = [];
   const server = await fakeProvider(async (body, response, _count, request) => {
-    if (request.url === "/props") return response.end(JSON.stringify({ chat_template: "fixture", default_generation_settings: { n_ctx: nCtx } }));
+    if (request.url === "/props") return response.end(JSON.stringify({ chat_template: "fixture", default_generation_settings: { n_ctx: nCtx }, ...props }));
+    // Discovery asks a template that renders reasoning whether it keeps it (lib/modelContext.ts); not a model request.
+    if (request.url === "/apply-template") return response.end(JSON.stringify({ prompt: "" }));
     if (request.url === "/v1/models") return response.end(JSON.stringify({ data: [] }));
     bodies.push(body);
     await handler(body, response, bodies.length);
@@ -215,7 +221,7 @@ test("a fully populated round line stays under 650 bytes and survives the scrubb
   const t = newTurnTelemetry(() => now);
   for (let attempt = 0; attempt < 3; attempt++) { now += 12345; markDispatch(t); }
   now += 999; markHeaders(t); now += 99999; markToken(t, "reasoning"); now += 99999; markToken(t, "content"); now += 999999; markEnd(t);
-  Object.assign(t, { source: "llama.cpp", promptTokens: 999999, cachedTokens: 999999, cacheWriteTokens: 999999, prefillTokens: 999999, prefillMs: 999999, outputTokens: 65536, reasoningTokens: 65536,
+  Object.assign(t, { source: "llama.cpp", promptTokens: 999999, cachedTokens: 999999, cacheWriteTokens: 999999, prefillTokens: 999999, prefillMs: 999999, outputTokens: 65536, reasoningTokens: 65536, reasoningBudget: 65536,
     decodeMs: 9999999, loadMs: 99999, draftTokens: 65536, draftAccepted: 65536, build: "b".repeat(40) });
   const speed = newSpeedLedger(), messages = [{ role: "system", content: "s".repeat(900000) }, { role: "user", content: "u" }];
   const cfg = { endpoint: { id: "nvidia-inference-connection", label: "x", baseUrl: "http://127.0.0.1:1/v1", type: "openai", apiKey: "" }, model: "openai/openai/gpt-5.6-sol-preview-2026-09", enableThinking: true, temperature: 0.3, maxTokens: 65536, contextTokens: 1000000, systemMessagesFirst: true };
@@ -228,11 +234,76 @@ test("a fully populated round line stays under 650 bytes and survives the scrubb
   const lines = fixture.lines().filter(line => line.includes('"event":"run.round"'));
   assert.equal(lines.length, 2, "The same request is never logged twice.");
   const kept = JSON.parse(lines[0]);
-  for (const key of ["kind", "model", "src", "maxTokens", "wireChars", "sysChars", "attempts", "ttftMs", "firstContentMs", "streamMs", "promptTokens", "cachedTokens", "prefillTokens", "prefillMs", "outputTokens", "decodeMs", "thinkChars", "finish"]) {
+  for (const key of ["kind", "model", "src", "maxTokens", "wireChars", "sysChars", "attempts", "ttftMs", "firstContentMs", "streamMs", "promptTokens", "cachedTokens", "prefillTokens", "prefillMs", "outputTokens", "reasoningTokens", "reasoningBudget", "decodeMs", "thinkChars", "finish"]) {
     assert.ok(key in kept, `${key} is kept; only rare extras give way`);
   }
   for (const line of lines) {
     assert.ok(Buffer.byteLength(line) < 650, `${Buffer.byteLength(line)} bytes: ${line}`);
     assert.equal(scrub(line), line);
   }
+});
+
+test("Low on a llama-server that caps thinking: each round line names the budget sent and the thinking tokens streamed, and the run keeps both", async () => {
+  // Laguna's template thinks only when asked; b10360 takes a thinking budget per request. The first round's thought is
+  // cut: llama-server ends it at the budget with the closing message, so it counts the budget whatever deltas carried it.
+  const thoughts = count => Array.from({ length: count }, (_, index) => `step ${index} `);
+  const fixture = await setup((body, response, count) => count === 1
+    ? stream(response, { thoughts: [...thoughts(7), ...body.reasoning_budget_message.split(/(?<= )/)], calls: [{ name: "list_files", args: {} }] })
+    : stream(response, { thoughts: thoughts(3), content: ANSWER }), { props: { chat_template: LAGUNA_TEMPLATE, build_info: "b10360-48d22e295" }, env: { LLM_TEST_REASONING: "low" } });
+  const entry = start(fixture.root);
+  await executeRun(entry);
+  assert.equal(getRun(entry.run.id).status, "completed");
+  assert.deepEqual(fixture.bodies.map(body => [body.chat_template_kwargs?.enable_thinking, body.reasoning_budget_tokens, typeof body.reasoning_budget_message, body.reasoning_effort]),
+    [[true, THINKING_BUDGET.low, "string", undefined], [true, THINKING_BUDGET.low, "string", undefined]], "Laguna reads no effort, so Low is the budget alone");
+  assert.equal(fixture.events("run.capacity", entry.run.id)[0].effort, `template=on+budget=${THINKING_BUDGET.low}`);
+  const rounds = fixture.events("run.round", entry.run.id);
+  assert.deepEqual(rounds.map(row => [row.reasoningBudget, row.reasoningTokens]), [[THINKING_BUDGET.low, THINKING_BUDGET.low], [THINKING_BUDGET.low, 3]],
+    "a cut thought counts its budget (the closing message is the server's); one the model ended counts its deltas, about one per token");
+  const speed = speedOf(entry.run.id);
+  assert.deepEqual([speed.reasoningLevel, speed.reasoningBudget, speed.reasoningPerRequest, speed.reasoningMax, speed.reasoningTokens],
+    ["low", THINKING_BUDGET.low, THINKING_BUDGET.low, THINKING_BUDGET.low, THINKING_BUDGET.low + 3]);
+  const [row] = diagnosticsReport().speed.models;
+  assert.deepEqual([row.reasoningLevel, row.reasoningBudget, row.reasoningPerRequest, row.reasoningMax], ["low", THINKING_BUDGET.low, THINKING_BUDGET.low, THINKING_BUDGET.low],
+    "Diagnostics > Speed shows them per model");
+});
+
+test("an older llama-server build sends no budget, and only llama.cpp deltas count as thinking tokens", async () => {
+  const fixture = await setup((_body, response) => stream(response, { thoughts: ["a ", "b "], content: ANSWER }), { props: { chat_template: LAGUNA_TEMPLATE, build_info: "b9000-0" }, env: { LLM_TEST_REASONING: "low" } });
+  const entry = start(fixture.root);
+  await executeRun(entry);
+  assert.deepEqual([fixture.bodies[0].reasoning_budget_tokens, fixture.bodies[0].reasoning_effort], [undefined, "low"], "an older build: the level as before, without a budget");
+  assert.deepEqual(fixture.events("run.round", entry.run.id).map(row => [row.reasoningBudget, row.reasoningTokens]), [[undefined, 2]]);
+  assert.equal(speedOf(entry.run.id).reasoningBudget, null);
+  // The counter: one per thinking delta of the attempt that answered, kept only when the server named itself llama.cpp.
+  const t = newTurnTelemetry(() => 0);
+  markDispatch(t); markToken(t, "reasoning"); markDispatch(t); markBudget(t, 512);
+  for (let index = 0; index < 4; index++) markToken(t, "reasoning");
+  markToken(t, "content"); readLlamaTimings(t, { prompt_n: 10, predicted_n: 9 }); markEnd(t);
+  assert.deepEqual([t.reasoningTokens, t.reasoningBudget, turnLogFields(t).reasoningBudget], [4, 512, 512], "a retry starts the count again");
+  const hosted = newTurnTelemetry(() => 0);
+  markDispatch(hosted); markToken(hosted, "reasoning"); markEnd(hosted);
+  assert.equal(hosted.reasoningTokens, null, "elsewhere a delta can carry several tokens");
+  const none = newTurnTelemetry(() => 0);
+  markDispatch(none); markBudget(none, undefined); markToken(none, "content"); readLlamaTimings(none, { prompt_n: 10, predicted_n: 3 }); markEnd(none);
+  assert.deepEqual(["reasoningBudget" in turnLogFields(none), none.reasoningTokens], [false, null], "a request that did not think reports no thinking count");
+});
+
+test("a llama.cpp thought cut short by Send now still counts its thinking: every chunk names the build, no final timings needed", async () => {
+  let entry, sent = 0;
+  const fixture = await setup((_body, response, count) => {
+    if (count > 1) return stream(response, { content: "Short answer." });
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    const thought = () => { sent += 1; response.write(`data: ${JSON.stringify({ model: "qwen", system_fingerprint: "b10360-48d22e295", choices: [{ delta: { reasoning_content: `step ${sent} ` } }] })}\n\n`); };
+    thought();
+    const timer = setInterval(thought, 40);
+    response.on("close", () => clearInterval(timer));
+    setTimeout(() => { queueMessage(entry.run.conversation_id, entry.run.id, "Keep it short."); interruptStep(entry.run.conversation_id, entry.run.id); }, 200);
+  }, { props: { chat_template: LAGUNA_TEMPLATE, build_info: "b10360-48d22e295" }, env: { LLM_TEST_REASONING: "high" } });
+  entry = start(fixture.root);
+  await executeRun(entry);
+  assert.equal(getRun(entry.run.id).status, "completed");
+  const [interrupted] = fixture.events("run.round", entry.run.id);
+  assert.deepEqual([interrupted.outcome, interrupted.src], ["interrupted", "llama.cpp"]);
+  assert.ok(interrupted.reasoningTokens >= 1 && interrupted.reasoningTokens <= sent, `${interrupted.reasoningTokens} of ${sent} thinking deltas`);
+  assert.equal(speedOf(entry.run.id).reasoningMax, interrupted.reasoningTokens, "the run's thinking includes the interrupted request");
 });
