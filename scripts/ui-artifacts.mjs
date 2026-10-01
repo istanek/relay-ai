@@ -273,7 +273,8 @@ try {
   const offlineRow=settings.getByRole("list",{name:"Downloaded models"}).locator("li").filter({hasText:"nvidia/example-NVFP4"});
   await offlineRow.locator("small").filter({hasText:/Safetensors.*NVFP4/}).waitFor();
   assert.equal(await offlineRow.getByRole("button",{name:"Load",exact:true}).count(),0);
-  await offlineRow.getByText("Model details",{exact:true}).click();
+  await offlineRow.getByText("Needs a separate server",{exact:true}).waitFor();
+  await offlineRow.getByRole("button",{name:/^Details for/}).click();
   await offlineRow.getByText(/managed llama.cpp server loads GGUF only/).waitFor();
   await offlineRow.scrollIntoViewIfNeeded();await shot("offline-safetensors-visible.png");
   await settings.getByRole("button",{name:"Delete nvidia/example-NVFP4 from library",exact:true}).click();
@@ -282,14 +283,13 @@ try {
   await settings.getByRole("button",{name:"Delete nvidia/example-NVFP4 from library",exact:true}).click();
   await shot("offline-model-delete-confirmation.png");
   await deletion.getByRole("button",{name:"Delete model files",exact:true}).click();await deletion.waitFor({state:"hidden"});await offlineRow.waitFor({state:"detached"});
-  await settings.getByText("Transfer history (1)", {exact:true}).waitFor();
+  // Transfer history is a flat table under Advanced, not a disclosure in the way of the installed list.
   assert.equal(await settings.getByText("Earlier GGUF model",{exact:true}).isVisible(),false);
-  await settings.getByText("Transfer history (1)",{exact:true}).click();
-  await settings.getByText("Earlier GGUF model",{exact:true}).waitFor();
+  await settings.getByRole("tab",{name:"Advanced"}).click();
+  await settings.locator(".sp-transfer-history").getByText("Earlier GGUF model",{exact:true}).waitFor();
   await new Promise(resolve=>setTimeout(resolve,1700));
-  assert.equal(await settings.locator(".sp-transfer-history").evaluate(el=>el.open),true);
-  await settings.getByText("Transfer history (1)",{exact:true}).click();
-  await settings.getByText("Find & download from Hugging Face", { exact: true }).click();
+  assert.equal(await settings.locator(".sp-transfer-history tbody tr").count(),1,"the history stays through library polling");
+  await settings.getByRole("tab",{name:/^Get models/}).click();
   const formatFilter=settings.getByRole("group",{name:"Hugging Face format filter"});
   assert.equal(await formatFilter.getByRole("button",{name:"For llama.cpp · GGUF",exact:true}).getAttribute("aria-pressed"),"true");
   await formatFilter.getByRole("button",{name:"Other servers · Safetensors",exact:true}).click();
@@ -314,9 +314,11 @@ try {
   await settings.getByText(/Setting up native runtime before downloading/).waitFor();
   await shot("native-runtime-progress.png");
   await settings.getByRole("button",{name:"Cancel download",exact:true}).click();
-  await settings.getByText("Transfer history (2)",{exact:true}).waitFor();
-  assert.equal(await settings.getByRole("region",{name:"Active transfers"}).count(),0);
-  await settings.getByLabel("Model runtime").selectOption("vllm");
+  await settings.getByRole("region",{name:"Active transfers"}).waitFor({state:"detached"});
+  assert.equal(await settings.locator(".sp-transfer-history tbody tr").count(),2);
+  // Safetensors runtimes are offered under their own format.
+  await settings.getByRole("button",{name:"Other servers · Safetensors",exact:true}).click();
+  assert.equal(await settings.getByLabel("Model runtime").inputValue(),"vllm");
   await settings.getByText(/vLLM does not run natively on Windows/).waitFor();
   await settings.getByRole("textbox",{name:"Search Hugging Face"}).fill("unsloth/example");
   await settings.getByRole("button",{name:"Open repo",exact:true}).click();

@@ -13,10 +13,12 @@ const normalizedAddress = (url: string) => url.replace("localhost", "127.0.0.1")
  * running: this chat's task is working, so its model stays until it ends; the Reasoning control still works and, like
  * any change while a task runs (runActive), applies from the next message: a run keeps the choice it started with.
  */
-export default function ModelPicker({ endpoints, localServer, choice, disabled, running = false, runActive = false, onChange, onRefresh, onManage }: {
+export default function ModelPicker({ endpoints, localServer, choice, disabled, running = false, runActive = false, onChange, onRefresh, onManage, onManageLocal }: {
   endpoints: EndpointModels[] | null; choice: ModelReference | null; disabled: boolean; running?: boolean; runActive?: boolean;
   localServer?: LocalStatus | null;
   onChange: (choice: ModelReference) => void; onRefresh: () => void; onManage: () => void;
+  /** Opens Settings > Local models, offered under the Local · llama.cpp group. */
+  onManageLocal?: () => void;
 }) {
   const [open, setOpen] = useState(false), [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -115,6 +117,7 @@ export default function ModelPicker({ endpoints, localServer, choice, disabled, 
             <button type="button" className="sp-model-group-title" aria-expanded={isExpanded} aria-controls={listId} aria-label={`${isExpanded ? "Collapse" : "Expand"} ${group.label}`} title={group.error || undefined} disabled={!group.models.length} onClick={() => setExpanded(current => ({ ...current, [group.id]: !isExpanded }))}>
               <span className="sp-model-chevron" aria-hidden="true">›</span><span className="sp-model-server">{group.label}</span><small>{localStatus(group)?.loading ? "Loading…" : group.total ? `${filter ? `${group.models.length} of ${group.total}` : group.total} models` : group.error ? "Offline" : "No models"}</small>
             </button>
+            {onManageLocal && localStatus(group) && <button type="button" className="sp-model-group-manage" onClick={() => { close(); onManageLocal(); }}>Manage local models</button>}
             <div id={listId} role="listbox" aria-label={`${group.label} models`} hidden={!isExpanded}>{isExpanded && group.models.map(model => row({ endpoint: group.id, model }))}</div>
           </div>;
         })}

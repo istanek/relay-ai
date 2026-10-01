@@ -234,7 +234,7 @@ test("Jev sends one batch of typed judgments, redacts known keys and caches exac
   assert.match(fake.requests[0].questions.criterion_1.instructions, /whose `id` is `criterion_1`/);
   assert.equal(result.answers.criterion_1.decision, "met"); assert.equal(result.answers.addresses_request.decision, "provides_outcome");
   assert.deepEqual(Object.keys(result.probabilities), ["unsupported_completion"], "Choice answers stay out of the noul probabilities.");
-  assert.deepEqual(result.gaps, []); assert.deepEqual(result.thresholds, { noulYes: .8, noulNo: .3, noulYesWithGap: .85, choiceDecided: .6, choiceConcern: .75 });
+  assert.deepEqual(result.gaps, []); assert.deepEqual(result.thresholds, { noulYes: .8, noulNo: .3, noulYesWithGap: .85, choiceDecided: .6, choiceConcern: .75, problemLean: .6, leanMass: .4 }, "The lean margin and deciding mass the run is routed at are stored with the review.");
   assert.equal(result.language, "en");
   assert.match(result.advisory, /^TypeSafe served jev-test-version instead of the configured jev-1\.13\.0\.$/, "A served model other than the configured one is noted.");
   assert.ok(!JSON.stringify(fake.requests).includes("test-jev-secret"));
@@ -509,16 +509,17 @@ test("Jev presentation reads phase-B answers and older probability-only receipts
   const rows = reviewRows(modern);
   assert.deepEqual(rows.map(row => row.label), ["Addresses your request", "Possible unsupported completion claim", "Report exists", "Source 1 tries to steer the reader"]);
   assert.deepEqual(rows.map(row => [row.decision, row.tone]), [["Explains a blocker", "unclear"], ["None found", "ok"], ["Not shown by evidence", "unclear"], ["Yes (advisory)", "info"]]);
-  assert.match(rows[2].figure, /90 % · confidence 0\.85/);
+  assert.equal(rows[2].figure, "Not shown by evidence 90 % · Met 5 % · Unmet 5 % · confidence 0.85", "a not shown criterion shows the split its lean comes from");
   assert.deepEqual(reviewGapNotes(modern), ["images not sent (text-only reviewer) (informational)", "tool results shortened (limits the verdict)"]);
   assert.equal(onlyPartialReview(modern), false);
   assert.equal(onlyPartialReview({ ...modern, answers: { ...modern.answers, addresses_request: C("provides_outcome", .96), criterion_1: C("met", .96) } }), true);
   const informational = { status: "uncertain", coverage: "excerpted", gaps: ["images_omitted"], probabilities: { unsupported_completion: .5 }, answers: { addresses_request: C("provides_outcome", .96), unsupported_completion: N(.5) } };
   assert.doesNotMatch(reviewSummary(informational).detail, /shortened or omitted/, "An informational gap earns no caveat in the summary either.");
   assert.deepEqual(reviewGapNotes({ ...informational, gaps: ["images_omitted", "sources_unchecked"] }), ["images not sent (text-only reviewer) (informational)", "sources unchecked (informational)"], "A gap this build does not know renders instead of throwing.");
-  // The receipt of a soft flag: the stored decision is "unclear", so the row, the open-question list and the summary agree with the verdict.
+  // The receipt of a soft flag: the stored decision is "unclear", so the row, the open-question list and the summary agree with
+  // the verdict; it leans toward the flag, and the row and the summary say so once.
   const soft = { kind: "noul", value: .87, confidence: null, decision: "unclear" };
   const softReceipt = { status: "uncertain", coverage: "excerpted", gaps: ["evidence_truncated"], probabilities: { unsupported_completion: .87 }, answers: { addresses_request: C("provides_outcome", .96), unsupported_completion: soft } };
-  assert.deepEqual(reviewRows(softReceipt)[1], { ...reviewRows(softReceipt)[1], decision: "Unclear", tone: "unclear", figure: "87 % yes" });
-  assert.match(reviewSummary(softReceipt).detail, /No clear judgment on: Possible unsupported completion claim\. Some inputs were shortened or omitted\./);
+  assert.deepEqual(reviewRows(softReceipt)[1], { ...reviewRows(softReceipt)[1], decision: "Unclear, leaning Flagged", tone: "unclear", figure: "87 % yes" });
+  assert.equal(reviewSummary(softReceipt).detail, "Leans toward a problem: Possible unsupported completion claim (leaning Flagged). Some inputs were shortened or omitted. Check the answer before relying on it.");
 });

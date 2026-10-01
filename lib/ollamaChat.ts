@@ -7,6 +7,7 @@ import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
 import { isTaskBudgetError } from "./taskCoordinator";
 import { InterruptedModelStreamError } from "./interruptedStream";
 import { markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readOllamaDone, type TurnTelemetry } from "./turnTelemetry";
+import { cancelOnAbort } from "./sse";
 
 /** Native Ollama supports num_ctx; its OpenAI compatibility endpoint does not. */
 export async function streamOllama(messages: Message[], cfg: TurnConfig, options: StreamCallbacks): Promise<TurnResult> {
@@ -47,7 +48,8 @@ async function streamNative(messages: Message[], cfg: TurnConfig, options: Strea
   }
   if (!response?.ok || !response.body) throw new Error("Ollama returned no stream.");
   const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "", telemetry };
-  const reader = response.body.getReader(), decoder = new TextDecoder(); let buffer = "";
+  // Stop ends a silent stream too (cancelOnAbort): the pending read ends as done and the abort is thrown.
+  const reader = response.body.getReader(), detach = cancelOnAbort(reader, options.signal), decoder = new TextDecoder(); let buffer = "";
   const accept = (line: string) => {
     if (line.length > 4 * 1024 * 1024) throw new Error("Ollama stream frame too large.");
     if (!line.trim()) return;
@@ -74,9 +76,10 @@ async function streamNative(messages: Message[], cfg: TurnConfig, options: Strea
       let newline;
       while ((newline = buffer.indexOf("\n")) >= 0) { accept(buffer.slice(0, newline)); buffer = buffer.slice(newline + 1); }
       if (buffer.length > 4 * 1024 * 1024) throw new Error("Ollama stream frame too large.");
-      if (part.done) { accept(buffer); break; }
+      // A cancelled read can leave half a line; the abort is the outcome, not a parse error.
+      if (part.done) { options.signal?.throwIfAborted(); accept(buffer); break; }
     }
-  } finally { await reader.cancel().catch(() => {}); }
+  } finally { detach(); await reader.cancel().catch(() => {}); }
   options.signal?.throwIfAborted();
   if (!result.finishReason) throw new InterruptedModelStreamError({ ...result, toolCalls: [] });
   if (result.finishReason === "length" && result.toolCalls.length) throw new OutputLimitError(result, cfg.maxTokens);

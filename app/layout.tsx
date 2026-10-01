@@ -3,6 +3,7 @@ import "highlight.js/styles/github.css";
 import "./globals.css";
 import "./spark.css";
 import "./interface.css";
+import "./localModels.css";
 import "./tasks.css";
 import "./bots.css";
 import { uiPreferences } from "@/lib/uiPreferences";

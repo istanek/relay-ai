@@ -9,6 +9,7 @@ import { schedulerRunning } from "./scheduledTasks";
 import { bots } from "./bots";
 import type { RunSpeed, RunStats } from "./types";
 import { describeLocalWindow, type LocalWindowFacts, type WindowLimit } from "./localWindow";
+import { reviewSummary } from "./reviewPresentation";
 
 /**
  * What a support conversation needs first: where this app keeps its data,
@@ -20,7 +21,8 @@ import { describeLocalWindow, type LocalWindowFacts, type WindowLimit } from "./
 export type DiagnosticsReport = {
   app: { version: string; buildDir: string; development: boolean; node: string; platform: string; arch: string; pid: number; uptimeSeconds: number };
   profile: { database: string; databaseBytes: number; pages: number; journalMode: string; configFile: string; configPresent: boolean; logDirectory: string | null; logFile: string | null; workspace: string };
-  counts: { conversations: number; messages: number; runs: Record<string, number>; bots: number; tasks: { enabled: number; paused: number }; judgments: number; memories: number };
+  /** notVerified: completed runs whose answer Jev could not verify (an uncertain review that did not route to needs_review). */
+  counts: { conversations: number; messages: number; runs: Record<string, number>; notVerified: number; bots: number; tasks: { enabled: number; paused: number }; judgments: number; memories: number };
   /** contextCap: the connection's own window limit; null when it follows the Agent setting. */
   connections: { id: string; label: string; type: string; host: string; hasKey: boolean; reasoning: string; contextCap: number | null }[];
   settings: { approvalMode: string; typeSafeEnabled: boolean; typeSafeModel: string; contextTokens: number; maxOutputTokens: number; maxRunSeconds: number; defaultModel: string };
@@ -39,8 +41,9 @@ export type SpeedModel = {
   /** Percent of a run's wall time spent waiting on and streaming from the model. */
   modelShare: number | null;
 };
+/** review: the Jev badge beside the status ("Jev: not verified"), a fixed label and never its detail, which can quote the task. */
 export type SpeedRun = {
-  runId: string; ended: number | null; kind: "chat" | "worker" | "scheduled"; status: string; model: string; endpoint: string;
+  runId: string; ended: number | null; kind: "chat" | "worker" | "scheduled"; status: string; review: string | null; model: string; endpoint: string;
   rounds: number | null; ms: number | null; ttftMs: number | null; decodeTps: number | null; prefillTps: number | null; cacheHitPct: number | null;
   promptTokensMax: number | null; contextLimit: number | null; modelMs: number | null; toolsMs: number | null; prepareMs: number | null; reviewMs: number | null;
   packed: number | null; omitted: number | null; retries: number | null; cutoffs: number | null;
@@ -129,8 +132,14 @@ export function speedReport(): DiagnosticsReport["speed"] {
       })),
     };
   });
+  // Only the recent rows read their review, from the receipt the run stored when it finished.
+  const reviewOf = db().prepare("SELECT CASE WHEN json_valid(receipt) THEN json_extract(receipt, '$.semanticReview') END AS review FROM runs WHERE id=?");
+  const reviewLabel = (id: string) => {
+    try { const stored = (reviewOf.get(id) as { review: string | null } | undefined)?.review; return stored ? reviewSummary(JSON.parse(stored))?.label ?? null : null; }
+    catch { return null; }
+  };
   const recent = runs.slice(0, SPEED_RECENT).map(({ row, stats, speed }): SpeedRun => ({
-    runId: row.id, ended: measured(row.ended), kind: row.kind, status: row.status, model: short(stats.model), endpoint: short(stats.endpoint),
+    runId: row.id, ended: measured(row.ended), kind: row.kind, status: row.status, review: reviewLabel(row.id), model: short(stats.model), endpoint: short(stats.endpoint),
     rounds: measured(stats.rounds), ms: measured(stats.ms), ttftMs: measured(speed.ttftMs), decodeTps: measured(speed.decodeTps), prefillTps: measured(speed.prefillTps),
     cacheHitPct: measured(speed.cacheHitPct), promptTokensMax: measured(speed.promptTokensMax), contextLimit: measured(stats.contextLimit),
     modelMs: measured(speed.modelMs), toolsMs: measured(speed.toolsMs), prepareMs: measured(speed.prepareMs), reviewMs: measured(speed.reviewMs),
@@ -166,7 +175,10 @@ export function diagnosticsReport(local: LocalWindowFacts | null = null): Diagno
     app: { version: process.env.SPARK_APP_VERSION || "development", buildDir: process.env.SPARK_BUILD_DIR || ".next", development: process.env.NODE_ENV !== "production", node: process.version, platform: process.platform, arch: process.arch, pid: process.pid, uptimeSeconds: Math.round(process.uptime()) },
     profile: { database: path, databaseBytes, pages, journalMode, configFile, configPresent: existsSync(configFile), logDirectory: logs, logFile, workspace: workspaceRoot() },
     counts: {
-      conversations: count("SELECT count(*) AS n FROM conversations"), messages: count("SELECT count(*) AS n FROM messages"), runs, bots: bots().length,
+      conversations: count("SELECT count(*) AS n FROM conversations"), messages: count("SELECT count(*) AS n FROM messages"), runs,
+      // An uncertain review ends a run completed only when Jev did not verify it (reviewRoute), so this counts exactly those.
+      notVerified: count("SELECT count(*) AS n FROM runs WHERE status='completed' AND json_valid(receipt) AND json_extract(receipt, '$.semanticReview.status')='uncertain'"),
+      bots: bots().length,
       tasks: { enabled: count("SELECT count(*) AS n FROM scheduled_tasks WHERE enabled=1"), paused: count("SELECT count(*) AS n FROM scheduled_tasks WHERE enabled=0") },
       judgments: count("SELECT count(*) AS n FROM judgments"), memories: count("SELECT count(*) AS n FROM agent_memories"),
     },

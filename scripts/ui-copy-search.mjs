@@ -19,7 +19,7 @@ const provider = await fakeProvider((body, response, _count, request) => {
   return reply(response, { content: answer, thinking: "This reasoning must not be copied with the answer." });
 }, { metadata: true });
 const env = { ...process.env, NODE_ENV: "production", HOSTNAME: "127.0.0.1", SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path,
-  SPARK_MCP_SERVERS: "", LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_TYPE: "openai", LLM_TEST_LABEL: "Test", LLM_MODEL: "test-model", LLM_TEST_MODEL: "", OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false", REDUCER_ENDPOINT: "", REDUCER_MODEL: "", X_SEARCH_ENDPOINT: "", IMAGE_GENERATOR_ENDPOINT: "", LLM_MAX_ROUNDS: "12", LLM_CONTEXT_TOKENS: "32768" };
+  SPARK_MCP_SERVERS: "", LLAMA_MODEL_DIRS: join(temp.path, "no-models"), LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_TYPE: "openai", LLM_TEST_LABEL: "Test", LLM_MODEL: "test-model", LLM_TEST_MODEL: "", OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false", REDUCER_ENDPOINT: "", REDUCER_MODEL: "", X_SEARCH_ENDPOINT: "", IMAGE_GENERATOR_ENDPOINT: "", LLM_MAX_ROUNDS: "12", LLM_CONTEXT_TOKENS: "32768" };
 for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD/i.test(key)) delete env[key];
 async function shot(name) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -70,14 +70,17 @@ try {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("region", { name: "Settings", exact: true });
   await settings.getByRole("button", { name: "Local models", exact: true }).click();
-  await settings.getByText("Find & download from Hugging Face", { exact: true }).click();
+  // Search is always open in Get models; a result opens the review step in place, and its breadcrumb comes back.
+  await settings.getByRole("tab", { name: /^Get models/ }).click();
   const input = settings.getByRole("textbox", { name: "Search Hugging Face", exact: true }), results = settings.locator(".sp-hub-search-results");
   const search = async query => { await input.fill(query); await settings.getByRole("button", { name: "Search", exact: true }).click(); };
   await search("first"); await results.getByRole("button", { name: /example\/first-GGUF/ }).waitFor();
-  await results.locator("summary").click(); assert.equal(await results.getAttribute("open"), null); assert.equal(await results.getByRole("button", { name: /example\/first-GGUF/ }).isVisible(), false);
-  await shot("search-collapsed.png"); await results.locator("summary").click();
-  await results.getByRole("button", { name: /example\/first-GGUF/ }).click(); await results.getByRole("combobox", { name: "GGUF file" }).waitFor();
-  await results.locator("summary").click(); assert.equal(await results.getAttribute("open"), null); await results.locator("summary").click();
+  await results.getByText("Search results (1)", { exact: true }).waitFor();
+  await shot("search-results.png");
+  await results.getByRole("button", { name: /example\/first-GGUF/ }).click(); await settings.getByRole("combobox", { name: "GGUF file" }).waitFor();
+  assert.equal(await input.isVisible(), false, "the review replaces the search in place");
+  await settings.getByRole("button", { name: "Get models", exact: true }).click();
+  await results.getByRole("button", { name: /example\/first-GGUF/ }).waitFor(); assert.equal(await input.inputValue(), "first", "back keeps the search");
   await settings.getByRole("button", { name: "Clear Hugging Face search", exact: true }).click();
   assert.equal(await input.inputValue(), ""); assert.equal(await results.count(), 0); assert.equal(await input.evaluate(node => node === document.activeElement), true);
   await search("again"); await results.getByRole("button", { name: /example\/again-GGUF/ }).waitFor(); await input.fill(""); assert.equal(await results.count(), 0);
@@ -85,11 +88,13 @@ try {
   assert.equal(await results.count(), 0, "A cancelled late response cannot repopulate a cleared search");
   assert.equal(await settings.getByRole("button", { name: "Search", exact: true }).isDisabled(), true);
   await search("fresh"); await results.getByRole("button", { name: /example\/fresh-GGUF/ }).waitFor();
-  await settings.getByRole("combobox", { name: "Model runtime", exact: true }).selectOption("vllm"); assert.equal(await results.count(), 0);
+  // The format filter chooses the runtimes on offer; changing it starts a new search.
+  await settings.getByRole("button", { name: "Other servers · Safetensors", exact: true }).click();
+  assert.equal(await settings.getByRole("combobox", { name: "Model runtime", exact: true }).inputValue(), "vllm"); assert.equal(await results.count(), 0);
   await search("empty"); await results.getByText("No models found. Try another name.", { exact: true }).waitFor();
-  await settings.getByText("Find & download from Hugging Face", { exact: true }).click(); assert.equal(await input.isVisible(), false);
+  await settings.getByRole("tab", { name: /^Installed/ }).click(); assert.equal(await input.isVisible(), false);
   assert.deepEqual(errors, []);
-  console.log("PASS: exact multiline prompt and Markdown response copied without reasoning; copy failure feedback; historical chat and both themes; search/results/repo collapse, clear field/button, late response cancellation, runtime changes and empty results.");
+  console.log("PASS: exact multiline prompt and Markdown response copied without reasoning; copy failure feedback; historical chat and both themes; search results, review step and back, clear field/button, late response cancellation, format changes and empty results.");
 } catch (error) { if (app) await shot("failure.png").catch(() => {}); throw error; }
 finally {
   releaseSlow?.();

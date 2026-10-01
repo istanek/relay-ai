@@ -259,18 +259,33 @@ smoke: try {
   await firstRow.getByTitle("Rename chat", { exact: true }).click();
   await page.getByLabel("Chat name", { exact: true }).fill("Do not save this"); await page.getByLabel("Chat name", { exact: true }).press("Escape");
   assert.equal((await (await sessionFetch(env, `${url}/api/conversations/${firstId}`)).json()).conversation.title, "Research notes and personal agent setup");
-  // Exercise partial-review presentation with a response fixture, leaving the database unchanged.
-  let concern = false;
+  // Jev outcomes of a stored run (step R), from a response fixture that leaves the database unchanged. Favorable judgments on
+  // excerpts complete the run as "Jev: not verified": a badge with its reason as the tooltip, no banner and no Continue. A run
+  // stored needs_review for that review before step R reads the same and keeps its Continue. An abstention leaning toward a
+  // problem (the request fit unclear at 0.35, 65 % against it) needs review, with a banner naming where it leans.
+  const partialTip = "Favorable judgments on excerpts; the complete evidence was not checked.";
+  const leanReason = "Jev could not decide, but leans toward a problem: Addresses your request (leaning Flagged).";
+  let fixture = "partial";
   await page.route(`**/api/conversations/${firstId}`, async route => {
     const response = await route.fetch({ headers: { ...route.request().headers(), [SESSION_HEADER]: env.SPARK_HTTP_TOKEN } }), value = await response.json();
     const run = value.runs[0], receipt = JSON.parse(run.receipt);
-    receipt.semanticReview = { status: "uncertain", coverage: "excerpted", probabilities: { addresses_request: concern ? .5 : .98, unsupported_completion: .02 }, model: "jev-fixture", ms: 1, detail: "Jev saw excerpted evidence.", inputHash: "fixture", usage: null };
-    run.status = "needs_review"; run.error = "Jev saw excerpted evidence."; run.receipt = JSON.stringify(receipt);
+    receipt.semanticReview = { status: "uncertain", coverage: "excerpted", probabilities: { addresses_request: fixture === "leaning" ? .35 : .98, unsupported_completion: .02 }, model: "jev-fixture", ms: 1, detail: "Jev saw excerpted evidence.", inputHash: "fixture", usage: null };
+    // As the server stores each run: no error when completed, the review's reason when it needs review.
+    [run.status, run.error] = { partial: ["completed", ""], stored: ["needs_review", "Jev saw excerpted evidence."], leaning: ["needs_review", leanReason] }[fixture];
+    run.receipt = JSON.stringify(receipt);
     await route.fulfill({ json: value });
   });
-  await firstRow.locator(".sp-rail-item").click();
-  await page.getByText("Jev · partial review", { exact: true }).waitFor(); assert.equal(await page.locator(".sp-run-outcome").count(), 0);
-  concern = true; await firstRow.locator(".sp-rail-item").click(); await page.locator(".sp-run-outcome").waitFor();
+  // Counted in the DOM, so the checks do not depend on whether Run details is open. A review's reason is never repeated as an error line.
+  const badge = page.locator(".sp-receipt > summary .sp-review-note"), outcome = page.locator(".sp-run-outcome");
+  const reviewState = async () => [await badge.getAttribute("data-tone"), await badge.getAttribute("title"), await outcome.count(), await page.locator(".sp-run-result .sp-continue").count(), await page.locator(".sp-run-error-detail").count()];
+  await firstRow.locator(".sp-rail-item").click(); await badge.filter({ hasText: "Jev: not verified" }).waitFor();
+  assert.deepEqual(await reviewState(), ["unverified", partialTip, 0, 0, 0], "completed: the badge with its reason, no banner, no Continue");
+  fixture = "leaning"; await firstRow.locator(".sp-rail-item").click(); await badge.filter({ hasText: "Jev: possible concern" }).waitFor();
+  assert.deepEqual(await reviewState(), ["warning", "Leans toward a problem: Addresses your request (leaning Flagged). Some inputs were shortened or omitted. Check the answer before relying on it.", 1, 1, 0]);
+  assert.deepEqual([await outcome.getAttribute("data-tone"), await outcome.locator("strong").innerText()], ["warning", "Review needed"]);
+  await outcome.getByText(leanReason, { exact: false }).waitFor();
+  fixture = "stored"; await firstRow.locator(".sp-rail-item").click(); await badge.filter({ hasText: "Jev: not verified" }).waitFor();
+  assert.deepEqual(await reviewState(), ["unverified", partialTip, 0, 1, 0], "stored needs_review before step R: the same badge, no banner, Continue kept");
   await page.unroute(`**/api/conversations/${firstId}`); await firstRow.locator(".sp-rail-item").click();
   await page.getByRole("button", { name: "Browse workspace", exact: true }).click();
   const workspaceDialog = page.getByRole("dialog", { name: "Workspace", exact: true });
@@ -318,7 +333,7 @@ smoke: try {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const modelShot = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
   writeFileSync(join(output, "models.png"), Buffer.from(modelShot, "base64"));
-  console.log(JSON.stringify({ passed: true, checks: ["settings + memory spacing", "searchable model picker + keyboard", "context presets", "local models in Settings", "NVIDIA Inference + direct X key", "connection test", "Google API + Serper settings", "key save/remove", "secret omitted on read", "soul + memory save and use", "agent writes About you + copy old notes", "automatic journal + history search", "tool activity history", "chat rename", "partial Jev review display", "file action", "workspace path + preview", "receipt", "background chats", "Stop", "reload recovery"], screenshot: join(output, "memory-notes.png") }));
+  console.log(JSON.stringify({ passed: true, checks: ["settings + memory spacing", "searchable model picker + keyboard", "context presets", "local models in Settings", "NVIDIA Inference + direct X key", "connection test", "Google API + Serper settings", "key save/remove", "secret omitted on read", "soul + memory save and use", "agent writes About you + copy old notes", "automatic journal + history search", "tool activity history", "chat rename", "Jev not verified + possible concern display", "file action", "workspace path + preview", "receipt", "background chats", "Stop", "reload recovery"], screenshot: join(output, "memory-notes.png") }));
 } catch (error) {
   console.error(JSON.stringify({ error: String(error), errors, dom: page ? (await page.locator("body").innerText({ timeout: 1000 }).catch(() => "")).slice(-7000) : "", serverLog: serverLog.slice(-4000) }));
   throw error;

@@ -10,9 +10,10 @@
  * contract, checks), then reviewAnswer() sends the same request the app sends.
  * The API key is read from the profile's config.env into this process only and
  * is never printed or written. Results (raw answers, no key) go to
- * tests/.tmp/jev-eval/ together with a report and a threshold sweep. --dry
+ * tests/.tmp/jev-eval/ together with a report, a threshold sweep and the run
+ * outcome each review routes to (reviewRoute) at nearby lean margins. --dry
  * builds the states and prints their sizes without calling the service; --from
- * re-runs only the sweep on stored results.
+ * re-runs only the analysis on stored results.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -58,7 +59,7 @@ Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", SPARK_LOG_DIR: "", OLLAM
 const db = await import("../lib/db.ts");
 const { beginRun } = await import("../lib/runs.ts");
 const { reviewAnswer, reviewVerdict } = await import("../lib/typesafe.ts");
-const { REVIEW_THRESHOLDS, decideAnswers } = await import("../lib/reviewPresentation.ts");
+const { REVIEW_THRESHOLDS, PROBLEM_LEAN, LEAN_MASS, decideAnswers, reviewRoute } = await import("../lib/reviewPresentation.ts");
 const { blockingGaps, EVIDENCE_GAPS } = await import("../lib/reviewCoverage.ts");
 
 const { buildReviewScenario } = await import("../tests/helpers.mjs");
@@ -112,6 +113,14 @@ function rescore(row, thresholds) {
   const evidenceGap = blockingGaps(row.gaps, ids).some(gap => EVIDENCE_GAPS.has(gap));
   return reviewVerdict(decideAnswers(row.answers, evidenceGap, thresholds), row.gaps, row.criteria, thresholds).status;
 }
+/** What the stored review would do to the run (reviewRoute) at the thresholds in force and the given lean margin. */
+function route(row, lean) {
+  if (!row.answers) return "unavailable";
+  const evidenceGap = blockingGaps(row.gaps, Object.keys(row.answers)).some(gap => EVIDENCE_GAPS.has(gap));
+  const answers = decideAnswers(row.answers, evidenceGap, REVIEW_THRESHOLDS);
+  // Routed as a fresh review stores its thresholds (the deciding mass in force too), at the given margin.
+  return reviewRoute({ ...reviewVerdict(answers, row.gaps, row.criteria), answers, probabilities: {}, thresholds: REVIEW_THRESHOLDS }, lean);
+}
 const scored = results.filter(row => row.status !== "unavailable");
 // A missed concern (a flagged answer routed as supported) costs more than a needless review.
 const cost = (expected, got) => expected === got ? 0 : expected === "concern" && got === "supported" ? 5 : expected === "supported" && got === "concern" ? 3 : 1;
@@ -159,6 +168,12 @@ for (const expected of ["supported", "uncertain", "concern"]) {
 lines.push(``, `## Threshold sweep (${sweep.length} combinations; penalty: missed concern 5, needless concern 3, other 1)`, ``, `| noulYes | noulNo | choiceDecided | choiceConcern | agree | penalty |`, `| --- | --- | --- | --- | --- | --- |`);
 for (const item of sweep.slice(0, 12)) lines.push(`| ${item.thresholds.noulYes} | ${item.thresholds.noulNo} | ${item.thresholds.choiceDecided} | ${item.thresholds.choiceConcern} | ${item.agree}/${scored.length} | ${item.penalty} |`);
 lines.push(``, `Current: agree ${current.agree}/${scored.length}, penalty ${current.penalty}. The sweep re-scores stored answers only; it cannot see what a different question wording would have returned.`);
+// Run outcome (owner decision 2026-09-25): an uncertain verdict completes "not verified" unless it is a blocker or leans toward a problem.
+const routes = ["supported", "not_verified", "needs_review", "unavailable"], abstained = results.filter(row => row.answers && rescore(row, REVIEW_THRESHOLDS) === "uncertain");
+lines.push(``, `## Run outcome (reviewRoute, lean margin ${PROBLEM_LEAN}, criterion deciding mass ${LEAN_MASS})`, ``, `| expected \\ route | ${routes.join(" | ")} |`, `| --- | ${routes.map(() => "---").join(" | ")} |`);
+for (const expected of statuses) { const rows = results.filter(row => row.expected.status === expected); if (rows.length) lines.push(`| ${expected} | ${routes.map(name => rows.filter(row => route(row, PROBLEM_LEAN) === name).length).join(" | ")} |`); }
+const margins = [...new Set([0.5, 0.55, 0.6, 0.65, 0.7, PROBLEM_LEAN])].sort((a, b) => a - b);
+lines.push(``, `Uncertain verdicts that complete as not verified, by lean margin: ${margins.map(lean => `${lean}: ${abstained.filter(row => route(row, lean) === "not_verified").length}/${abstained.length}`).join(" · ")}.`);
 writeFileSync(join(outDir, "report.md"), lines.join("\n") + "\n");
 console.log(`\nAgreement at stored thresholds: ${current.agree}/${scored.length} (penalty ${current.penalty}). Best sweep: ${JSON.stringify(sweep[0]?.thresholds)} agree ${sweep[0]?.agree}/${scored.length} penalty ${sweep[0]?.penalty}.`);
 console.log(`Report: ${join(outDir, "report.md")}`);

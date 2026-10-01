@@ -8,7 +8,7 @@ import type { AgentRun, Attachment, RunReceipt, RunStats, ToolStageState } from 
 import type { ReviewFile } from "./CodeReview";
 import { isMarkdown, isImage, OpenHtmlButton } from "./ArtifactPreview";
 type Stage = { id: string; label: string; detail?: string; state: ToolStageState; attachments?: Attachment[] };
-import { reviewGapNotes, reviewRows, reviewSummary, runNotice } from "@/lib/reviewPresentation";
+import { isReviewReason, reviewGapNotes, reviewRows, reviewSummary, runNotice } from "@/lib/reviewPresentation";
 
 const NO_STAGES: Stage[] = [];
 
@@ -31,12 +31,12 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
     {notice && <div className="sp-run-outcome" data-tone={notice.tone} role="status"><span className="sp-outcome-icon" aria-hidden="true">{notice.tone === "error" ? "!" : notice.tone === "warning" ? "ⓘ" : "○"}</span><span><strong>{notice.title}</strong><span> · {notice.message}</span></span><button type="button" onClick={() => setOpen(value => !value)}>{open ? "Hide details" : "View details"}</button></div>}
     <details className="sp-receipt" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
       <summary>Run details{steps > 0 && ` · ${steps} step${steps === 1 ? "" : "s"}`}{review && <span className="sp-review-note" data-tone={review.tone} title={review.detail}>{review.label}</span>}</summary>
-      {stages.length > 0 && <ol className="sp-run-steps" aria-label="Tool history">{stages.map(stage => <li key={stage.id} data-state={stage.state}><span aria-hidden="true">{stage.state === "active" ? "◌" : stage.state === "queued" ? "○" : stage.state === "done" ? "✓" : "!"}</span><div><strong>{stage.label}</strong><small>{stage.state === "queued" ? "Queued · waiting for the preceding step" : stage.detail || (stage.state === "active" ? "Working…" : stage.state === "done" ? "Completed" : stage.state)}</small><StageAttachments attachments={stage.attachments} /></div></li>)}</ol>}
+      {stages.length > 0 && <ol className="sp-run-steps" aria-label="Tool history">{stages.map(stage => <li key={stage.id} data-state={stage.state}><span aria-hidden="true">{stage.state === "active" ? "◌" : stage.state === "queued" ? "○" : stage.state === "done" ? "✓" : stage.state === "unverified" ? "?" : "!"}</span><div><strong>{stage.label}</strong><small>{stage.state === "queued" ? "Queued · waiting for the preceding step" : stage.detail || (stage.state === "active" ? "Working…" : stage.state === "done" ? "Completed" : stage.state)}</small><StageAttachments attachments={stage.attachments} /></div></li>)}</ol>}
       {open && run && <WorkerResults run={run} onOpenConversation={onOpenConversation} />}
       {open && run && <TaskOversight run={run} />}
       {run?.status === "running" && <p role="status">The agent is working. Results update here as each step finishes.</p>}
       {run && run.status !== "running" && <ExportObsidianButton kind="report" runId={run.id} label="Export report to Obsidian" />}
-      {(run?.error || error) && (run?.error || error) !== receipt?.semanticReview?.detail && <p className="sp-run-error-detail">{run?.error || error}</p>}
+      {(run?.error || error) && !isReviewReason(run?.error || error, receipt?.semanticReview) && <p className="sp-run-error-detail">{run?.error || error}</p>}
       {stats && <p className="sp-stats">{stats.model} on {stats.endpoint} · {stats.completionTokens} tokens{stats.estimated && " (estimated)"}{generation !== null
         ? <> · <span title={stats.speed?.decodeSource === "server" ? "Generation rate measured by the server" : "Generation rate measured in the app"}>{generation} tok/s generation</span> · <span title="Output tokens over the whole run time, tools included">{stats.tokensPerSecond} tok/s overall</span></>
         : ` · ${stats.tokensPerSecond} tok/s`} · {(stats.ms / 1000).toFixed(1)}s</p>}

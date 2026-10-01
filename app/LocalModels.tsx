@@ -8,16 +8,34 @@ import styles from "./LocalModels.module.css";
 
 const size = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GiB` : `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
 
+/** The installed row's short image state; the group below holds the explanation and the actions. */
+export function imageChip(model: OfflineModel, supportsImages?: boolean): { label: string; tone: "accent" | "warn" | "muted"; actionable: boolean } | null {
+  if (model.format !== "gguf") return null;
+  const support = model.imageSupport;
+  if (model.loaded && supportsImages === true) return { label: "Images on", tone: "accent", actionable: false };
+  // Only a server that reports no image input is known to run without the component; one that does not report it cannot say.
+  if (support?.status === "prepared") return { label: model.loaded && supportsImages === false ? "Images: Reload to use" : "Images ready", tone: "accent", actionable: false };
+  if (support?.status === "invalid") return { label: "Images need attention", tone: "warn", actionable: true };
+  if (support?.canPrepare) return { label: "Text only · add images", tone: "muted", actionable: true };
+  if (support) return { label: "Text only", tone: "muted", actionable: false };
+  return { label: "Images not checked", tone: "muted", actionable: true };
+}
+
 /** Component preparation never changes the loaded model or starts inference. */
-export default function LocalModelImageSupport({ model, disabled = false, supportsImages, onPrepared }: {
+export default function LocalModelImageSupport({ model, disabled = false, supportsImages, onPrepared, onProgress }: {
   model: OfflineModel; disabled?: boolean; supportsImages?: boolean; onPrepared: () => void;
+  /** The share prepared so far while a component downloads, else null: the collapsed row shows it. */
+  onProgress?: (progress: number | null) => void;
 }) {
   const [busy, setBusy] = useState(false), [job, setJob] = useState<DownloadJob | null>(null);
   const [error, setError] = useState(""), [notice, setNotice] = useState("");
   const [assessment, setAssessment] = useState<ModelFit | null>(null), [accepted, setAccepted] = useState(false);
   const callback = useRef(onPrepared); callback.current = onPrepared;
+  const progress = useRef(onProgress); progress.current = onProgress;
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const share = job?.status === "downloading" ? job.downloaded / Math.max(job.total, 1) : null;
+  useEffect(() => { progress.current?.(share); }, [share]);
   useEffect(() => {
     if (job?.status !== "downloading") return;
     const controller = new AbortController(); let timer: ReturnType<typeof setTimeout>;
@@ -47,7 +65,9 @@ export default function LocalModelImageSupport({ model, disabled = false, suppor
   const ready = support?.status === "prepared";
   const label = enabled ? "Images enabled" : ready ? "Image component ready" : support?.status === "invalid" ? "Image component needs attention" : support?.status === "unavailable" ? "Image support unavailable" : "Image support not checked";
   const note = enabled ? "The running server reports image support." : ready
-    ? model.loaded ? "Reload to use the saved component. Image support is checked with the running server." : "Load this model to check image support."
+    ? !model.loaded ? "Load this model to check image support."
+      : supportsImages === false ? "Reload to use the saved component. Image support is checked with the running server."
+      : "This server does not report image support. Reload it if it started before the component was saved."
     : support?.reason || "No compatible image component has been verified for this model.";
 
   const prepare = async () => {
@@ -99,7 +119,7 @@ export default function LocalModelImageSupport({ model, disabled = false, suppor
       <button type="button" disabled={disabled || busy} onClick={() => void recheck()}>Check again</button>
     </div>}
     {preparing && <div className={styles.progress} role="status">
-      <strong>Preparing image support</strong><span>{size(job.downloaded)} / {size(job.total)}</span>
+      <strong>Preparing image support</strong><span aria-live="off">{size(job.downloaded)} / {size(job.total)}</span>
       <progress max={Math.max(job.total, 1)} value={job.downloaded} />
       <button type="button" disabled={busy} onClick={() => void cancel()}>Cancel preparation</button>
     </div>}

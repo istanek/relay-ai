@@ -8,7 +8,7 @@ import { reviewAnswer, reviewVerdict } from "../lib/typesafe.ts";
 import { EARLIER_ROWS, FEW_TOOL_ROWS, reviewEvidence } from "../lib/reviewEvidence.ts";
 import { REVIEW_LOG_BYTES, reviewLogFields } from "../lib/reviewLog.ts";
 import { GAP_ORDER, blockingGaps } from "../lib/reviewCoverage.ts";
-import { choiceDecision, noulDecision, reviewGapNotes } from "../lib/reviewPresentation.ts";
+import { LEAN_MASS, PROBLEM_LEAN, choiceDecision, negativeLeans, noulDecision, reviewGapNotes } from "../lib/reviewPresentation.ts";
 import { scrub } from "../lib/log.ts";
 import { fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 
@@ -155,7 +155,7 @@ test("review.finished: one line per review with ids and numbers only, under 650 
   assert.ok(Buffer.byteLength(line) + 1 <= REVIEW_LOG_BYTES, `${Buffer.byteLength(line)} bytes`);
   assert.doesNotMatch(line, /Kolibřík|Tajný|config\.json|Změnil|8080|Co jsi/, "no criterion label, request, answer or evidence text");
   assert.equal(fields.runId, entry.run.id); assert.equal(fields.status, "uncertain");
-  assert.deepEqual(fields.q, { addresses_request: "provides_outcome .96 .94", unsupported_completion: "no .02", criterion_1: "unclear/met .70 .55" });
+  assert.deepEqual(fields.q, { addresses_request: "provides_outcome .96 .94", unsupported_completion: "no .02", criterion_1: "unclear/met .70 .55 .70/.15/.15" });
   assert.deepEqual(fields.gaps, []); assert.equal(fields.earlierRuns, 1); assert.equal(fields.omittedTools, 0); assert.equal(fields.lang, "cs");
   assert.ok(fields.evidenceBytes > 0 && Number.isInteger(fields.ms));
   const { ts, level, event, pid, ...logged } = fields;
@@ -169,6 +169,34 @@ test("review.finished: one line per review with ids and numbers only, under 650 
   assert.equal(down.status, "unavailable"); assert.equal(down.evidenceBytes.earlierRuns, 1);
   const outage = JSON.parse(finished()[2]);
   assert.equal(outage.status, "unavailable"); assert.deepEqual(outage.q, {}); assert.equal(outage.earlierRuns, 1);
+});
+
+test("review.finished carries the split that decides a Choice's lean, so the lean margin and deciding mass re-score from the log alone", () => {
+  const split = (probabilities, confidence) => {
+    const value = Object.entries(probabilities).sort((a, b) => b[1] - a[1])[0][0];
+    return { kind: "choice", value, probabilities, confidence, decision: choiceDecision(value, probabilities, confidence) };
+  };
+  // Jev returns each Choice's probabilities in its question's option order; the log keeps that order whatever ranks first.
+  const answers = { addresses_request: split({ provides_outcome: .4, explains_blocker: .3, other: .3 }, .15), unsupported_completion: N(.45),
+    criterion_1: split({ met: .19, unmet: .4, not_shown: .41 }, .1), criterion_2: split({ met: .1, unmet: .25, not_shown: .65 }, .4),
+    criterion_3: C("not_shown", .9), criterion_4: C("met", .9) };
+  const review = { status: "uncertain", answers, gaps: [], probabilities: {}, model: "jev", coverage: "complete", detail: "", inputHash: "", usage: null, ms: 300 };
+  const { q } = reviewLogFields("mgzzzzzzzzzzzz", review);
+  assert.deepEqual(q, { addresses_request: "unclear/provides_outcome .40 .15 .40/.30/.30", unsupported_completion: "unclear .45", criterion_1: "unclear/not_shown .41 .10 .19/.40/.41",
+    criterion_2: "unclear/not_shown .65 .40 .10/.25/.65", criterion_3: "not_shown .90 .85 .05/.05/.90", criterion_4: "met .90 .85" }, "a decided answer leans by its decision, so it needs no split");
+  // Re-scoring from the line: provides/blocker/other or met/unmet/not shown, the problem side against the favorable option.
+  const leaning = Object.entries(q).filter(([, code]) => code.split(" ").length === 4).filter(([id, code]) => {
+    const [first, second, third] = code.split(" ")[3].split("/").map(Number);
+    const [problem, deciding] = id === "addresses_request" ? [second + third, first + second + third] : [second, first + second];
+    return deciding >= LEAN_MASS - 1e-9 && problem / deciding >= PROBLEM_LEAN - 1e-9;
+  }).map(([id]) => id);
+  assert.deepEqual(leaning, ["addresses_request", "criterion_1"]); assert.deepEqual(leaning, negativeLeans(review));
+  // A line over the bound keeps its criteria's splits before their other numbers: eight undecided criteria still re-score.
+  const eight = { addresses_request: answers.addresses_request, unsupported_completion: N(.45) };
+  for (let index = 1; index <= 8; index++) eight[`criterion_${index}`] = split({ met: .19, unmet: .4, not_shown: .41 }, .1);
+  const long = reviewLogFields("mgzzzzzzzzzzzz", { ...review, answers: eight, gaps: ["evidence_truncated"], evidenceBytes: { supplied: 17999, original: 12345678, omittedTools: 1234, earlierRuns: 8 }, language: "other", ms: 1234567 });
+  assert.deepEqual(long.criteria, Array(8).fill("unclear .19/.40/.41"));
+  assert.ok(Buffer.byteLength(JSON.stringify({ ts: new Date().toISOString(), level: "info", event: "review.finished", pid: 4294967295, ...long })) + 1 <= REVIEW_LOG_BYTES);
 });
 
 test("review.finished stays under 650 bytes with every question, criterion and gap, and never needs scrub()", () => {

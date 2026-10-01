@@ -1,4 +1,4 @@
-const presets = [32768, 65536, 131072, 262144, 524288, 1000000];
+export const presets = [32768, 65536, 131072, 262144, 524288, 1000000];
 export const contextLabel = (tokens: number) => tokens === 1000000 ? "1M" : `${Math.round(tokens / 1024)}k`;
 export default function ContextSelect({ value, onChange, optional = false, label = "Context window" }: {
   value: number | null; onChange: (value: number | null) => void; optional?: boolean; label?: string;

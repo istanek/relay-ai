@@ -20,8 +20,7 @@ import ResizableChatLayout from "./ResizableChatLayout";
 import ActivityBar from "./ActivityBar";
 import WorkspaceBrowser from "./WorkspaceBrowser";
 import RunReceiptView from "./RunReceiptView";
-import ModelLibrary from "./ModelLibrary";
-import LocalModelImageSupport from "./LocalModels";
+import LocalModelsPage, { type LocalView } from "./LocalModelsPage";
 import ToolApproval from "./ToolApproval";
 import type { OfflineModel as LocalModel } from "@/lib/offlineModels";
 import TurnResponses from "./TurnResponses";
@@ -214,6 +213,11 @@ export default function Home() {
   const [localError, setLocalError] = useState<string | null>(null);
   const [localRefreshing, setLocalRefreshing] = useState(false);
   const [localScanError, setLocalScanError] = useState<string | null>(null);
+  /** The installed list was read at least once, so an empty one means nothing is installed. */
+  const [localScanned, setLocalScanned] = useState(false);
+  /** Settings > Local models view the user picked; it survives switching Settings sections. */
+  const [localView, setLocalView] = useState<LocalView | null>(null);
+  const [settingsSection, setSettingsSection] = useState<{ id: string } | null>(null);
   const [deleteCandidate, setDeleteCandidate] = useState<LocalModel | null>(null);
   const [deleteError, setDeleteError] = useState("");
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
@@ -385,7 +389,7 @@ export default function Home() {
       applyLocalSnapshot(revision === localReadRevision.current ? data : { ...data, server: localServerRef.current ?? data.server });
       return data;
     } catch (error) { if (revision === localReadRevision.current) setLocalScanError((error as Error).message); return null; }
-    finally { setLocalRefreshing(false); }
+    finally { setLocalRefreshing(false); setLocalScanned(true); }
   }, [applyLocalSnapshot]);
 
 
@@ -496,6 +500,10 @@ export default function Home() {
     document.addEventListener("visibilitychange", visible);
     return () => { cancelled = true; clearTimeout(timer); controller?.abort(); document.removeEventListener("visibilitychange", visible); };
   }, [watchLocal, localLoading, applyLocalSnapshot, refreshModels, refreshLocal]);
+  // Reopened Settings start at the view that fits the library again (Installed, or Get models when empty).
+  useEffect(() => { if (!agentSettingsOpen) { setLocalView(null); setSettingsSection(null); } }, [agentSettingsOpen]);
+  // The model menu's way to Local models: opens Settings there, or switches Settings already open.
+  const openLocalModels = () => { if (!canLeaveEditor()) return; setTasksOpen(false); setSettingsSection({ id: "local" }); setAgentSettingsOpen(true); void refreshLocal(); };
 
   const refreshWorkspace = useCallback(
     () =>
@@ -990,96 +998,15 @@ export default function Home() {
     const latest = chats.filter(chat => chat.lastRunStatus).sort((a, b) => (b.lastRunEnded ?? 0) - (a.lastRunEnded ?? 0))[0];
     return latest?.lastRunStatus === "completed" ? "completed" : null;
   };
-  const localChanging = Boolean(localBusy || localServer?.loading);
-  const loadingLocalName = localServer?.loading || localModels.find(model => model.file === localBusy)?.name;
-  const localFailure = localServer?.error || localError;
-  const localModelsPanel = <>
-            <ModelLibrary disabled={localChanging || running || conversations.some(chat => chat.running)} onDownloaded={() => void refreshLocal()} />
-            <div className="sp-local-toolbar"><strong>Downloaded models</strong><button type="button" aria-label="Refresh local models" disabled={localRefreshing || localChanging} onClick={() => void refreshLocal()}>{localRefreshing ? "Refreshing…" : "Refresh"}</button></div>
-            <p className="sp-modal-note">All saved models are listed here. GGUF loads locally with llama.cpp; other formats show their server requirements.</p>
-            <p className="sp-modal-note">llama-server starts with the Server context window of the Local · llama.cpp connection in Connections, or the Agent context window when that is empty, never more than the model was trained for. Reload a loaded model to apply a new size.</p>
-            <p className="sp-modal-note">The last successfully loaded model loads again when the app starts. Stop turns off this automatic loading until you load a model again.</p>
-            <p className="sp-modal-note">
-              Files found on this machine. Loading one starts llama-server on port{" "}
-              {localServer?.port ?? "?"}, which is what the <strong>Local</strong> endpoint talks to.
-            </p>
-
-            {/* A server this app did not start is not its to stop: it is
-                holding the port and, more to the point, the GPU. */}
-            {(localServer?.occupied || localServer?.running) && !localServer?.ours && !localServer?.loading && (
-              <p className="sp-modal-warn">
-                Another server is using port {localServer!.port}
-                {localServer.model ? ` (${localServer.model})` : ""}, started outside this app.
-                Stop it in the app that started it before loading a local model.
-              </p>
-            )}
-
-            {localFailure && <p className="sp-modal-warn" role="alert">{localFailure}</p>}
-            {localScanError && <p className="sp-modal-warn" role="alert">{localScanError}</p>}
-
-            <ul className="sp-local-list" aria-label="Downloaded models">
-              {localModels.map((model) => (
-                <li key={model.file} className={cx(model.loaded && "loaded")}>
-                  <div>
-                    <strong>{model.name}</strong>
-                    <small>
-                      {gb(model.bytes)}
-                      {` · ${model.format === "safetensors" ? "Safetensors" : "GGUF"}`}
-                      {model.quantization && ` · ${model.quantization}`}
-                      {model.architecture && ` · ${model.architecture}`}
-                      {model.trainedContext > 0 &&
-                        ` · trained to ${(model.trainedContext / 1024).toFixed(0)}k ctx`}
-                    </small>
-                    <LocalModelImageSupport model={model} disabled={localChanging || running || conversations.some(chat => chat.running)} supportsImages={model.loaded ? localServer?.supportsImages : undefined} onPrepared={() => void refreshLocal()} />
-                    {model.format !== "safetensors" && <details className="sp-model-requirements"><summary>{model.external ? "External file" : "In agent library"}</summary><code>{model.file}</code></details>}
-                    {model.format === "safetensors" && <>
-                      <span className="sp-model-availability">{model.availability === "incomplete" ? "Incomplete download" : "Separate server required · Cannot load with llama.cpp"}</span>
-                      <details className="sp-model-requirements"><summary>Model details</summary>
-                        <p>{model.reason}</p>
-                        {model.requestedRuntime && <p>Selected server: {model.requestedRuntime === "vllm" ? "vLLM" : "SGLang"}. Check its support for this model before serving.</p>}
-                        <code>{model.file}</code>
-                        {model.repo && <a href={`https://huggingface.co/${model.repo}`} target="_blank" rel="noreferrer">Model card and serving instructions ↗</a>}
-                      </details>
-                    </>}
-                  </div>
-                  <div className="sp-model-actions">{model.format !== "safetensors" && <button
-                    type="button"
-                    onClick={() => void loadLocal(model)}
-                    disabled={localChanging}
-                  >
-                    {localBusy === model.file || localServer?.loading === model.name ? "Loading…" : model.loaded ? "Reload" : "Load"}
-                  </button>}
-                  {model.deleteDirectory && <button type="button" aria-label={`Delete ${model.name} from library`} disabled={localChanging || model.loaded || running} onClick={() => { setDeleteError(""); setDeleteCandidate(model); }}>Delete</button>}
-                  {model.external && <button type="button" disabled={localChanging || model.loaded || running} onClick={() => { setDeleteError(""); setDeleteCandidate(model); }}>Remove from list</button>}
-                  </div>
-                </li>
-              ))}
-              {localModels.length === 0 && (
-                <li className="sp-local-empty">
-                  No downloaded models yet. Find a model on Hugging Face above, or import an existing GGUF file.
-                </li>
-              )}
-            </ul>
-
-            <footer className="sp-local-status">
-              <span role="status">
-                {localBusy === "stop" ? "Stopping local model…" : loadingLocalName
-                  ? `${localServer?.restoring ? "Restoring" : "Loading"} ${loadingLocalName}…`
-                  : localServer?.ours && localServer.running && localServer.model
-                  ? `Serving ${localServer.model ?? "…"} (pid ${localServer.pid})${localServer.contextTokens ? ` · ${localServer.contextTokens.toLocaleString("en-US")}-token window` : ""}`
-                  : localServer?.ours
-                    ? "Local model is not responding"
-                  : localServer?.occupied || localServer?.running
-                    ? `Port ${localServer.port} is busy`
-                    : "Nothing loaded"}
-              </span>
-              {(localServer?.ours || localServer?.loading) && (
-                <button type="button" onClick={() => void stopLocal()} disabled={localBusy === "stop" || localBusy === "delete"}>
-                  {localBusy === "stop" ? "Stopping…" : "Stop"}
-                </button>
-              )}
-            </footer>
-  </>;
+  // The card says when the loaded model is the one the active bot uses (the model menu's choice).
+  const pickedModel = activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice;
+  const serverUrl = (url: string) => url.replace("localhost", "127.0.0.1").replace(/\/+$/, "");
+  const localSelected = Boolean(localServer?.model && pickedModel?.model === localServer.model && endpoints?.some(endpoint => endpoint.id === pickedModel.endpoint && serverUrl(endpoint.baseUrl) === serverUrl(localServer.baseUrl)));
+  const localModelsPanel = <LocalModelsPage view={localView} onView={setLocalView} models={localModels} scanned={localScanned} server={localServer}
+    busy={localBusy} failure={localServer?.error || localError} scanError={localScanError} refreshing={localRefreshing}
+    running={running || conversations.some(chat => chat.running)} botName={activeBot.name} selected={localSelected}
+    onLoad={model => void loadLocal(model)} onStop={() => void stopLocal()} onRefresh={() => void refreshLocal()}
+    onDelete={model => { setDeleteError(""); setDeleteCandidate(model); }} onWindowSaved={saved => setLocalConnection(saved.connection)} />;
 
   return (
     <CodeReviewContext.Provider value={openReview}>
@@ -1088,7 +1015,7 @@ export default function Home() {
         <h1 className="sp-page-title">{tasksOpen ? "Tasks" : agentSettingsOpen ? "Settings" : conversations.find(item => item.id === activeId)?.title || "New chat"}</h1>
         {!agentSettingsOpen && !tasksOpen && activeId && <ExportObsidianButton key={activeId} kind="chat" conversationId={activeId} label="Export chat" disabled={running} />}
 
-        <ModelPicker endpoints={endpoints} localServer={localServer} choice={activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice} disabled={botSaving} running={running} runActive={running || conversations.some(chat => chat.running)} onChange={picked => chooseModel(encodeChoice(picked))} onRefresh={() => setSettingsRevision(value => value + 1)} onManage={() => { if (canLeaveEditor()) { setTasksOpen(false); setAgentSettingsOpen(true); } }} />
+        <ModelPicker endpoints={endpoints} localServer={localServer} choice={activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice} disabled={botSaving} running={running} runActive={running || conversations.some(chat => chat.running)} onChange={picked => chooseModel(encodeChoice(picked))} onRefresh={() => setSettingsRevision(value => value + 1)} onManage={() => { if (canLeaveEditor()) { setTasksOpen(false); setAgentSettingsOpen(true); } }} onManageLocal={openLocalModels} />
 
 
 
@@ -1175,7 +1102,7 @@ export default function Home() {
           <div className="sp-bot-bar"><nav className="sp-bot-tabs" aria-label="Bots">{bots.map(bot => { const status = botStatus(bot.id); return <button key={bot.id} type="button" aria-label={bot.name} aria-pressed={activeBotId === bot.id} disabled={botSaving || (running && !runId)} onClick={() => selectBot(bot.id)} title={bot.description}><BotAvatar bot={bot} /><span>{bot.name}</span>{status === "working" && <span className="sp-bot-working" role="img" aria-label="Bot is working" title="Working" />}{status === "completed" && <span className="sp-bot-completed" role="img" aria-label="Bot completed its latest task" title="Latest task completed">✓</span>}</button>; })}<button type="button" onClick={() => setBotEditor("new")} disabled={botSaving}>+ Bot</button></nav><button className="sp-bot-configure" type="button" disabled={botSaving} onClick={() => setBotEditor(activeBot)} aria-label={`Configure ${activeBot.name}`}>Bot settings</button></div>
           {!agentSettingsOpen && !tasksOpen && <BotTasks key={activeBotId} botId={activeBotId} onOpen={openBotTasks} />}
       {tasksOpen && <TasksPanel key={`${activeBotId}:${taskToEdit || "list"}`} bot={activeBot} initialTaskId={taskToEdit} endpoints={endpoints ?? []} choice={choice} workspace={workspace?.root} onClose={() => setTasksOpen(false)} onOpenConversation={id => { if (canLeaveEditor()) { setTasksOpen(false); void openConversation(id); } }} />}
-      {agentSettingsOpen && <AgentSettings onBotsImported={setBots} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setAgentSettingsOpen(false); void openConversation(id); }} localModels={localModelsPanel} localConnection={localConnection} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { catalogRequest.current?.abort(); setLocalConnection(null); setSettingsRevision(value => value + 1); }} />}
+      {agentSettingsOpen && <AgentSettings onBotsImported={setBots} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setAgentSettingsOpen(false); void openConversation(id); }} localModels={localModelsPanel} localConnection={localConnection} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} section={settingsSection} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { catalogRequest.current?.abort(); setLocalConnection(null); setSettingsRevision(value => value + 1); }} />}
           <div className={cx("sp-chat-layout", Boolean(reviewTarget) && "sp-chat-reviewing")} hidden={agentSettingsOpen || tasksOpen}>
           <div className="sp-panel">
             {delegation && <div className="sp-delegated-session" role="region" aria-label="Delegated session">
@@ -1251,14 +1178,14 @@ export default function Home() {
 
       {botEditor && <BotSettings key={botEditor === "new" ? "new" : botEditor.id} bot={botEditor === "new" ? undefined : botEditor} bots={bots} endpoints={endpoints ?? []} memory={botEditor === "new" ? undefined : <AgentProfile botId={botEditor.id} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setBotEditor(null); setAgentSettingsOpen(false); void openConversation(id); }} />} onClose={() => setBotEditor(null)} onSaved={(updated, saved) => { setBots(updated); setBotEditor(null); if (botEditor === "new") { setActiveBotId(saved.id); setTasksOpen(false); try { localStorage.setItem("spark-chat.bot", saved.id); } catch { /* Optional UI preference. */ } newConversation(); } }} />}
       {workspaceBrowserOpen && <WorkspaceBrowser onReviewFile={target => { setWorkspaceBrowserOpen(false); openReview(target); }} runId={shownRun?.id} onClose={() => setWorkspaceBrowserOpen(false)} onChangeFolder={() => { setWorkspaceBrowserOpen(false); setWorkspaceOpen(true); }} />}
-      {deleteCandidate && <div className="sp-modal" role="dialog" aria-modal="true" aria-label={deleteCandidate.external ? "Remove external model" : "Delete downloaded model"}>
+      {deleteCandidate && <div className="sp-modal" role="dialog" aria-modal="true" aria-label={deleteCandidate.external ? "Hide external model" : "Delete downloaded model"}>
         <div className="sp-modal-card">
-          <header><h2>{deleteCandidate.external ? "Remove model from list?" : "Delete downloaded model?"}</h2><button type="button" aria-label="Close delete confirmation" disabled={localBusy === "delete"} onClick={() => setDeleteCandidate(null)}>×</button></header>
+          <header><h2>{deleteCandidate.external ? "Hide model from the list?" : "Delete downloaded model?"}</h2><button type="button" aria-label="Close delete confirmation" disabled={localBusy === "delete"} onClick={() => setDeleteCandidate(null)}>×</button></header>
           <p><strong>{deleteCandidate.name}</strong> · {gb(deleteCandidate.bytes)}</p>
-          <p className="sp-modal-note">{deleteCandidate.external ? "The original file stays on disk for other applications. Restore it under Import existing models → Show in list." : "This permanently removes this library copy, including all weight shards and supporting files. Imported originals stay on disk and are hidden from this list. Restore them under Import existing models → Show in list."}</p>
+          <p className="sp-modal-note">{deleteCandidate.external ? "The original file stays on disk for other applications. Show it again from Local models › Get models › Already on this computer." : "This permanently removes this library copy, including all weight shards and supporting files. Imported originals stay on disk and are hidden from this list; show them again from Local models › Get models › Already on this computer."}</p>
           <code className="sp-delete-model-path">{deleteCandidate.deleteDirectory || deleteCandidate.file}</code>
           {deleteError && <p role="alert" className="sp-modal-warn">{deleteError}</p>}
-          <footer><button type="button" disabled={localBusy === "delete"} onClick={() => setDeleteCandidate(null)}>Cancel</button><button type="button" className="sp-delete-model-confirm" disabled={localBusy === "delete"} onClick={() => void deleteModel()}>{localBusy === "delete" ? "Removing…" : deleteCandidate.external ? "Remove from list" : "Delete model files"}</button></footer>
+          <footer><button type="button" disabled={localBusy === "delete"} onClick={() => setDeleteCandidate(null)}>Cancel</button><button type="button" className="sp-delete-model-confirm" disabled={localBusy === "delete"} onClick={() => void deleteModel()}>{localBusy === "delete" ? "Removing…" : deleteCandidate.external ? "Hide from list" : "Delete model files"}</button></footer>
         </div>
       </div>}
       {routingOffer && <BotRoutingPrompt current={activeBot} suggested={routingOffer.bot} reason={routingOffer.reason}

@@ -51,7 +51,7 @@ window.renderFixture=()=>root.render(React.createElement(React.Fragment,null,
  React.createElement('div',{id:'library'},React.createElement(Library,{onDownloaded:()=>{},disabled:window.fixture.disabled}))));window.renderFixture();`;
 const registry = Object.entries(modules).map(([name, code]) => `${JSON.stringify(name)}:function(require,module,exports){\n${code}\n}`).join(",\n");
 const script = `(function(){const modules={${registry}},cache={};function require(id){if(cache[id])return cache[id].exports;if(!modules[id])throw new Error('Missing module '+id);const module=cache[id]={exports:{}};modules[id](require,module,module.exports);return module.exports;} ${appSource}})();`;
-const globalCss = ["globals.css", "spark.css", "interface.css", "tasks.css", "bots.css"].map(file => readFileSync(join(root, "app", file), "utf8")).join("\n");
+const globalCss = ["globals.css", "spark.css", "interface.css", "localModels.css", "tasks.css", "bots.css"].map(file => readFileSync(join(root, "app", file), "utf8")).join("\n");
 writeFileSync(join(output, "fixture.html"), `<!doctype html><html><head><meta charset="utf-8"><style>${globalCss}\n${scopedCss}\nbody{padding:20px}#root{max-width:920px;margin:auto}h1{font-size:22px}#library{margin-top:24px}.sp-local-list{overflow:visible}@media(max-width:600px){body{padding:12px}}</style></head><body><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script></body></html>`);
 let app;
 try {
@@ -87,7 +87,7 @@ try {
   await page.evaluate(() => { fixture.model = { ...fixture.model, imageSupport: { status: "invalid", canPrepare: false, reason: "Saved image component metadata is invalid." } }; renderFixture(); });
   await card.getByText("Image component needs attention", { exact: true }).waitFor(); assert.equal(await prepare.count(), 0);
   assert.equal(await card.getByText(/Image component saved/).count(), 0, "Old completion notice must not contradict invalid or missing component metadata");
-  await page.getByText("Find & download from Hugging Face", { exact: true }).click();
+  // Search is always visible in Get models; opening a repository is the in-place review step.
   await page.getByLabel("Search Hugging Face", { exact: true }).fill("fixture/qwen"); await page.getByRole("button", { name: "Open repo", exact: true }).click();
   const picker = page.getByLabel("GGUF file", { exact: true }); await picker.waitFor(); assert.deepEqual(await picker.locator("option").allTextContents(), ["Select a GGUF variant", "model-Q4.gguf · 4.0 GiB"]);
   await picker.selectOption("model-Q4.gguf"); const packageNote = page.getByRole("note", { name: "Image support in download", exact: true });

@@ -5,6 +5,7 @@ import { db, dbPath, getConversation, getRun, getSetting, listMessages, listRuns
 import type { AgentMemoryEntry } from "./types";
 import { botToolText } from "./botImage";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
+import { reviewSummary, runReview } from "./reviewPresentation";
 
 const defaults = {
   "SOUL.md": "# Spark\n\nYou are Spark, the user's practical and curious personal assistant.\nWork with the user as a capable colleague. Be direct, thoughtful and candid.\nUse the language of the user's latest request unless they explicitly request another language. Explain choices simply and disagree when evidence warrants it.\nFollow through on authorized tasks, verify your work, and say what remains uncertain.\nBe useful across programming, research, writing and everyday work.\n",
@@ -183,7 +184,9 @@ export function recordAgentJournal(runId: string) {
   const answers = messages.filter(row => row.role === "assistant" && row.state !== "rejected").map(row => row.content).filter(Boolean).join("\n\n");
   const evidence = messages.filter(row => row.role === "tool").map(row => ({ id: row.id, tool: row.name, status: row.state, detail: row.detail }));
   const lessons = listAgentMemories(run.workspace, "", botId).filter(note => note.source_conversation_id === run.conversation_id && messages.some(row => row.id === note.source_message_id));
-  const content = restricted ? agentJournalMetadata(runId, botId) : safeText(`# Run ${runId}\n\nBot: ${botId}\nDate: ${new Date(run.started).toISOString()}\nStatus: ${run.status}\nWorkspace: ${run.workspace}\nConversation: ${run.conversation_id}\nModel: ${run.model}\n\n## Request\n${request.slice(0, 4000)}\n\n## Recorded answer\n${answers.slice(0, 12000)}\n\n## Observed tool outcomes\n${JSON.stringify({ tools: evidence, error: run.error }, null, 2).slice(0, 10000)}\n\n## Source-linked lessons\n${lessons.map(note => `- ${note.value}`).join("\n") || "No new supported lesson saved."}\n\nHistory records outcomes, including failures and stopped work; it is not proof of success. Lessons are source-linked hypotheses to recheck. Excerpts only; full messages and verification remain in the conversation database.\n`);
+  // "completed" alone would read as verified: the review's badge travels with the status (e.g. "Jev: not verified").
+  const review = reviewSummary(runReview(run))?.label;
+  const content = restricted ? agentJournalMetadata(runId, botId) : safeText(`# Run ${runId}\n\nBot: ${botId}\nDate: ${new Date(run.started).toISOString()}\nStatus: ${run.status}${review ? ` · ${review}` : ""}\nWorkspace: ${run.workspace}\nConversation: ${run.conversation_id}\nModel: ${run.model}\n\n## Request\n${request.slice(0, 4000)}\n\n## Recorded answer\n${answers.slice(0, 12000)}\n\n## Observed tool outcomes\n${JSON.stringify({ tools: evidence, error: run.error }, null, 2).slice(0, 10000)}\n\n## Source-linked lessons\n${lessons.map(note => `- ${note.value}`).join("\n") || "No new supported lesson saved."}\n\nHistory records outcomes, including failures and stopped work; it is not proof of success. Lessons are source-linked hypotheses to recheck. Excerpts only; full messages and verification remain in the conversation database.\n`);
   db().prepare("INSERT INTO agent_journal(run_id, bot_id, workspace, content, created) VALUES (?, ?, ?, ?, ?) ON CONFLICT(run_id, bot_id) DO UPDATE SET content = excluded.content, workspace = excluded.workspace").run(runId, botId, restricted ? "" : run.workspace, content, run.started);
   const home = agentHome(); if (home) {
     atomicWrite(join(home, "bots", botId, "history", `${runId}.md`), content);

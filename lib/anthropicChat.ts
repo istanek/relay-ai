@@ -88,7 +88,7 @@ async function streamMessages(messages: Message[], cfg: TurnConfig, options: Str
   const blocks = new Map<number, PartialBlock>();
   let stopped = false, started = false, toolCount = 0;
   const appendText = (text: string) => { if (text) markToken(telemetry, "content"); result.content += text; result.generatedChars += text.length; options.onDelta(text); };
-  for await (const payload of sseData(response.body!)) {
+  for await (const payload of sseData(response.body!, options.signal)) {
     options.signal?.throwIfAborted();
     if (payload.length > 4 * 1024 * 1024) throw new Error("Anthropic stream frame too large.");
     const event = JSON.parse(payload);
