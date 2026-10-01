@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { closeDb, createConversation, insertRun } from "../lib/db.ts";
 import { ensureLocalModelConnection } from "../lib/localModelConnection.ts";
 import { connectionSettings } from "../lib/connections.ts";
-import { POST as saveWindow } from "../app/api/local-models/window/route.ts";
+import { GET as readWindow, POST as saveWindow } from "../app/api/local-models/window/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 // Settings > Local models saves the server window on its own; Save settings must find the same result.
@@ -68,9 +68,27 @@ test("the window is validated like Save settings, and refused while an agent run
 
 test("before any model was loaded, saving the window creates the local connection Load would create", async () => {
   const file = setup();
+  // Local models reads whether that connection exists, and says the first change adds it.
+  const before = await (await readWindow()).json();
+  assert.equal(before.connection, false); assert.equal(before.window.setting, null);
   const response = await post({ contextTokens: 65536 });
   assert.equal(response.status, 200);
   const { connection } = await response.json();
   assert.equal(connection.label, "Local · llama.cpp"); assert.equal(connection.baseUrl, "http://127.0.0.1:18080/v1"); assert.equal(connection.contextTokens, 65536);
   assert.match(config(file), /^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=65536$/m);
+  const after = await (await readWindow()).json();
+  assert.equal(after.connection, true); assert.equal(after.window.setting, 65536);
+});
+
+test("a first window change with Connections full says so, not that a model is loaded", async () => {
+  const file = setup();
+  const ids = Array.from({ length: 16 }, (_, index) => `full${index}`);
+  process.env.LLM_ENDPOINTS = ids.join(",");
+  for (const id of ids) process.env[`LLM_${id.toUpperCase()}_URL`] = `https://cloud${id}.example/v1`;
+  const response = await post({ contextTokens: 65536 });
+  assert.equal(response.status, 409);
+  const { error } = await response.json();
+  assert.match(error, /Connections already has 16 entries/); assert.doesNotMatch(error, /model is loaded/);
+  assert.equal((await (await readWindow()).json()).connection, false, "nothing was added");
+  assert.throws(() => config(file), "nothing was written");
 });
