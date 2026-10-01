@@ -458,6 +458,13 @@ Třetí nezávislá kontrola (2026-10-01):
   (`exportObsidian({ kind: "report" })` do dočasného trezoru) a ověří řádek „Status: **completed** · Jev: not
   verified“ i sekci „Semantic review“ s odznakem a důvodem; u běhu, jehož posudek neproběhl, „Jev: unavailable“
   a pod důvodem odznaku i surovou hlášku služby.
+- `scripts/jev-eval.mjs` směruje uložené výsledky s prahy v platnosti (i s `LEAN_MASS`), jak říká nadpis sekce
+  „Run outcome“; dřív by po přeladění hmoty použil `UNRECORDED_LEAN_MASS`.
+- Ověřeno: 775/775 testů, typecheck, replay default/16k/32k proti f8a9c1d beze změny (jen ±1 token z textu času),
+  `scripts/jev-eval.mjs --from` nad uloženými výsledky fáze C beze změny (40 výhrad needs_review, 28 podložených
+  completed, 4 z 12 zdržení „Jev: not verified“); Electron `scripts/ui-jev-review.mjs` (nově kritérium s
+  „neukázáno“ nahoře: banner, odznak s tooltipem, krok „!“ s důvodem, řádek „Unclear, leaning Unmet“ s rozložením
+  v tmavém motivu) a `scripts/ui-steering.mjs` na `.next-check`.
 
 ## Mimochodem: databáze profilu (opraveno 2026-09-23 dopoledne)
 
