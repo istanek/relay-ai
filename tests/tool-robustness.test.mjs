@@ -5,14 +5,18 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, finishRun, getAgentState, getRun, listMessages } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, db, deleteConversation, finishRun, getAgentState, getRun, listMessages } from "../lib/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeTool, tools } from "../lib/tools.ts";
 import { executeRun } from "../lib/execution.ts";
 import { runChat } from "../lib/llm.ts";
 import { classifyFailure } from "../lib/failures.ts";
 import { acquireWorkspaceWriter, operationsForRun, releaseWorkspaceWriter, runToolOperation, waitForWorkspaceWriter } from "../lib/toolOperations.ts";
-import { stopBackgroundCommands } from "../lib/backgroundCommands.ts";
+import { BACKGROUND_PER_RUN, startBackgroundCommand, stopBackgroundCommands } from "../lib/backgroundCommands.ts";
+import { isRepeatedActionLoop } from "../lib/runLoopDispatch.ts";
+import { buildReceipt } from "../lib/receipts.ts";
+import { runWorkspaceCommand } from "../lib/workspace.ts";
+import { plainStderr } from "../lib/windowsJob.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
 import { decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
 import { INTERRUPTED_BY_USER, interruptStep, queueMessage } from "../lib/steering.ts";
@@ -115,6 +119,27 @@ test("a second chat waits for the workspace writer, shows the wait with the hold
   assert.ok(Date.now() - started >= 1300);
   assert.match(details[0], /^Waiting for “Holder chat” to finish changing files in this workspace · 0 s$/);
   assert.ok(details.length >= 2, "the wait line is renewed about every second");
+});
+
+test("while the other chat is in its first run, still \"New chat\", the waiting line names it by the start of its first message", async () => {
+  const root = setup();
+  process.env.AGENT_WRITER_WAIT_MS = "300";
+  const request = "Build the landing page for the spring campaign, with a hero image and three feature cards.";
+  const holder = running(root, "New chat"), waiter = running(root, "Waiting chat");
+  addMessage(holder.conv.id, "user", request, { runId: holder.entry.run.id });
+  await executeTool("write_file", { path: "first.txt", content: "first" }, holder.context);
+  const details = [], line = "Waiting for “Build the landing page for the spring campaign, with a hero…” to finish changing files in this workspace · 0 s";
+  await assert.rejects(executeTool("write_file", { path: "second.txt", content: "second" }, { ...waiter.context, progress: detail => details.push(detail) }), /Workspace busy: another chat/);
+  assert.equal(details[0], line);
+  // A chat without a message to name it by is "another chat", never "New chat".
+  const nameless = running(root, "New chat");
+  await assert.rejects(executeTool("write_file", { path: "third.txt", content: "third" }, { ...nameless.context, progress: detail => details.push(detail) }), /Workspace busy/);
+  assert.equal(details.at(-1), line, "the holder is still the first chat");
+  finishRun(holder.entry.run.id, "completed"); releaseWorkspaceWriter(holder.entry.run.id);
+  await executeTool("write_file", { path: "third.txt", content: "third" }, nameless.context);
+  const late = [];
+  await assert.rejects(executeTool("write_file", { path: "fourth.txt", content: "fourth" }, { ...waiter.context, progress: detail => late.push(detail) }), /Workspace busy/);
+  assert.equal(late[0], "Waiting for another chat to finish changing files in this workspace · 0 s");
 });
 
 test("after the bounded wait the action fails as workspace_busy: no chat title for the model, and an instruction not to repeat it", async () => {
@@ -259,8 +284,9 @@ test("background commands get the && rewrite, report an early exit like any comm
   assert.equal(started.result.running, true); assert.match(started.result.stdout, /first[\s\S]*listening on port 4321/);
   assert.equal(typeof started.holdOperation, "function");
   const again = await executeTool("run_command", { command: ready, background: true }, context);
-  assert.equal(again.result.alreadyRunning, true); assert.equal(again.result.pid, started.result.pid);
-  assert.match(again.detail, /already running in the background/);
+  assert.equal(again.result.poll, true); assert.equal(again.result.running, true); assert.equal(again.result.pid, started.result.pid);
+  assert.equal(again.result.stdout, "", "the repeat shows only output since the first report");
+  assert.match(again.detail, /still running in the background \(pid \d+\)$/);
   assert.equal(operationsForRun(entry.run.id).length, 1, "the repeat started nothing");
   const failing = windows ? "cmd /c exit 3 && Write-Output never" : "sh -c 'exit 3' && echo never";
   const exited = await executeTool("run_command", { command: failing, background: true }, context);
@@ -332,8 +358,180 @@ process.stdin.on("end", () => process.exit(0)); process.stdin.resume();`);
   assert.equal(await stillBeating(dir.path, false), true);
 });
 
-test("run_command describes background in one sentence, with a plain boolean the llama.cpp projection keeps", () => {
-  const command = tools.find(tool => tool.function.name === "run_command").function;
-  assert.deepEqual(command.parameters.properties.background, { type: "boolean" });
-  assert.match(command.description, /\. background keeps a server or watcher running until this run ends and returns its pid and first output\.$/);
+test("after an app killed during a background command, the restarted app settles its operation: other chats write, the chat can be deleted", { timeout: 120000 }, async () => {
+  const dir = tempWorkspace(); cleanups.push(() => removeLater(dir));
+  const dbFile = join(dir.path, "crash.db"), fixture = join(dir.path, "owner.mjs"), repo = pathToFileURL(resolve(".")).href + "/";
+  const env = { AGENT_WORKSPACE: dir.path, SPARK_AGENT_HOME: join(dir.path, "agent"), SPARK_CHAT_DB: dbFile };
+  writeFileSync(fixture, `const { useProvider } = await import(${JSON.stringify(repo + "tests/helpers.mjs")});
+useProvider("http://127.0.0.1:1/v1", ${JSON.stringify(env)});
+const { createConversation } = await import(${JSON.stringify(repo + "lib/db.ts")});
+const { beginRun } = await import(${JSON.stringify(repo + "lib/runs.ts")});
+const { executeTool } = await import(${JSON.stringify(repo + "lib/tools.ts")});
+const conv = createConversation("Owner"), entry = beginRun(conv.id, ${JSON.stringify(dir.path)}, "test", "test-model");
+const started = await executeTool("run_command", { command: ${JSON.stringify(serverFixture(dir.path))}, background: true }, { conversationId: conv.id, runId: entry.run.id, workspace: ${JSON.stringify(dir.path)}, signal: entry.controller.signal });
+console.log(JSON.stringify({ running: started.result.running, pid: started.result.pid, conversationId: conv.id, runId: entry.run.id }));
+process.stdin.resume();`);
+  const owner = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", "--import", "./tests/register.mjs", fixture], { cwd: resolve("."), windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, SPARK_CHAT_DB: dbFile } });
+  const closed = new Promise(done => owner.once("close", done));
+  cleanups.push(async () => { owner.kill("SIGKILL"); await closed; });
+  let stdout = "", stderr = "";
+  owner.stdout.on("data", data => { stdout += data; }); owner.stderr.on("data", data => { stderr += data; });
+  const line = () => stdout.split("\n").find(text => text.includes("\"running\""));
+  await until(() => Boolean(line()), "the owner started its background command", 60000).catch(error => { throw new Error(`${error.message}\n${stderr}`); });
+  const started = JSON.parse(line());
+  await until(() => existsSync(join(dir.path, "grand.pid")), "the grandchild started");
+  const tree = pids(dir.path);
+  // Killed without any chance to clean up: no exit hook, no run end.
+  owner.kill("SIGKILL"); await closed;
+  // The restarted app opens the same database; opening it recovers the dead owner's run.
+  useProvider("http://127.0.0.1:1/v1", env);
+  const operation = () => db().prepare("SELECT state, detail FROM tool_operations WHERE run_id=?").get(started.runId);
+  if (!windows) {
+    // A hard kill leaves the process group running outside Windows: its operation is not settled while it runs.
+    assert.equal(operation().state, "executing");
+    try { process.kill(-started.pid, "SIGKILL"); } catch { /* Already gone. */ }
+    for (const pid of tree) await until(() => gone(pid), "the process group was ended by hand");
+    closeDb();
+  }
+  for (const pid of tree) await until(() => gone(pid), "the Windows job ended the tree with its app");
+  assert.equal(getRun(started.runId).status, "interrupted");
+  assert.deepEqual({ ...operation() }, { state: "completed", detail: "Background process ended with the app that ran it." });
+  const later = createConversation("Later chat"), next = beginRun(later.id, dir.path, "test", "test-model");
+  try {
+    await executeTool("write_file", { path: "later.txt", content: "later" }, { conversationId: later.id, runId: next.run.id, workspace: dir.path, signal: next.controller.signal });
+    assert.equal(readFileSync(join(dir.path, "later.txt"), "utf8"), "later", "another chat writes at once");
+    deleteConversation(started.conversationId);
+    assert.equal(getRun(started.runId), null, "the interrupted chat can be deleted");
+  } finally {
+    // The database file is closed before its folder is removed.
+    finishRun(next.run.id, "completed"); releaseWorkspaceWriter(next.run.id); next.dispose(); closeDb();
+  }
+});
+
+test("a fifth background command is refused before anything is recorded; one refused or stopped after its operation was recorded fails it definitively", { timeout: 90000 }, async () => {
+  const root = setup();
+  const { entry, context } = running(root);
+  const server = port => windows ? `Write-Output 'listening on port ${port}'; Start-Sleep -Seconds 60` : `echo 'listening on port ${port}'; sleep 60`;
+  for (let index = 0; index < BACKGROUND_PER_RUN; index++) assert.equal((await executeTool("run_command", { command: server(4100 + index), background: true }, context)).result.running, true);
+  let refusal = "";
+  await assert.rejects(executeTool("run_command", { command: server(4999), background: true }, context), error => { refusal = error.message; return true; });
+  assert.match(refusal, /^At most 4 background commands can run at once in one run; this one was not started\. Repeat a running one's exact call to read its output/);
+  assert.deepEqual(operationsForRun(entry.run.id).map(operation => operation.state), Array(BACKGROUND_PER_RUN).fill("executing"), "the refused command recorded nothing");
+  // lib/backgroundCommands.ts checks again once the call runs; there, too, nothing has started.
+  await assert.rejects(runToolOperation("run_command", { command: server(4998), background: true }, entry.run.id, root, () => startBackgroundCommand(server(4998), root, entry.run.id)), /At most 4/);
+  const stopped = AbortSignal.abort(new Error("Stopped by the user."));
+  await assert.rejects(runToolOperation("run_command", { command: server(4997), background: true }, entry.run.id, root, () => startBackgroundCommand(server(4997), root, entry.run.id, stopped)), /^Error: Stopped by the user\.$/);
+  await assert.rejects(runToolOperation("run_command", { command: "Write-Output never" }, entry.run.id, root, async () => ({ result: await runWorkspaceCommand("Write-Output never", 5000, root, stopped) })), /Stopped by the user/);
+  assert.deepEqual(operationsForRun(entry.run.id).slice(BACKGROUND_PER_RUN).map(operation => [operation.state, operation.detail]), Array(3).fill(["failed", "Action failed before it started; nothing ran."]));
+  await stopBackgroundCommands(entry.run.id);
+  finishRun(entry.run.id, "completed");
+  assert.equal(releaseWorkspaceWriter(entry.run.id), true, "the run's end released the workspace");
+  const other = running(root, "Other chat");
+  await executeTool("write_file", { path: "other.txt", content: "other" }, other.context);
+});
+
+test("PowerShell's CLIXML stderr becomes the text a console shows: no header or progress records, readable errors and warnings", () => {
+  const records = '<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T><T>System.Object</T></TN><MS><I64 N="SourceId">1</I64><PR N="Record"><AV>Preparing modules for first use.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj>'
+    + '<S S="warning">careful &lt;&amp;&gt; "now"</S><Obj S="information" RefId="1"><TN RefId="1"><T>System.Management.Automation.InformationRecord</T></TN><ToString>host</ToString><Props><S N="MessageData">host</S></Props></Obj>'
+    + "<S S=\"Error\">Get-Item : Cannot find path 'C:\\x\\nope' because it does not exist._x000D__x000A_</S><S S=\"Error\">    + FullyQualifiedErrorId : PathNotFound_x000D__x000A_</S><S S=\"Error\">snake_x005F_x0041_case_x000D__x000A_</S></Objs>";
+  assert.equal(plainStderr(`#< CLIXML\r\n#< CLIXML\r\nnative error\n${records}`),
+    "native error\nWARNING: careful <&> \"now\"\nGet-Item : Cannot find path 'C:\\x\\nope' because it does not exist.\r\n    + FullyQualifiedErrorId : PathNotFound\r\nsnake_x0041_case\r\n");
+  assert.equal(plainStderr("plain text without records\n"), "plain text without records\n");
+});
+
+test("a command's stderr carries no CLIXML: a PowerShell error reads as text", { skip: !windows, timeout: 60000 }, async () => {
+  const root = setup();
+  const result = await runWorkspaceCommand("Write-Error 'boom'; Write-Output after; Get-Item missing-file", 30000, root);
+  assert.equal(result.stdout.trim(), "after");
+  assert.doesNotMatch(result.stderr, /CLIXML|<Objs|_x000D_|Preparing modules/);
+  // PowerShell wraps a long error line at its console width, so the path and the words around it may be split.
+  assert.match(result.stderr, /: boom\r?\n/); assert.match(result.stderr, /Get-Item : Cannot find path [^]*missing-file'[^]*does not\s+exist\./);
+});
+
+test("a slow server: the call comes back with its ready line, not at PowerShell's header; output after the first report is read by repeating the call", { timeout: 90000 }, async () => {
+  const root = setup();
+  const { context } = running(root);
+  const script = (name, banner) => {
+    const file = join(root, name);
+    writeFileSync(file, `${banner ? "console.log('> app@1.0.0 dev');" : ""} setTimeout(() => console.log("Server listening on http://localhost:4321"), ${banner ? 3500 : 4000}); setInterval(() => {}, 1000);`);
+    return node(file);
+  };
+  const slow = await executeTool("run_command", { command: script("slow.cjs"), background: true }, context);
+  assert.equal(slow.result.running, true); assert.equal(slow.result.stderr, "", "no CLIXML header or progress record");
+  assert.match(slow.result.stdout, /^Server listening on http:\/\/localhost:4321\s*$/);
+  assert.ok(slow.result.ms >= 4000 && slow.result.ms < 9000, `back half a second after the ready line, not two seconds after the start (${slow.result.ms} ms)`);
+  // A banner, two quiet seconds, then the ready line: the call is back before it, and repeating the call reads it.
+  const bannered = script("banner.cjs", true);
+  const first = await executeTool("run_command", { command: bannered, background: true }, context);
+  assert.match(first.result.stdout, /^> app@1\.0\.0 dev\s*$/); assert.match(first.result.note, /Repeat this exact call to read its newer output\.$/);
+  let later;
+  for (let poll = 0; poll < 5 && !/listening/.test(later?.result.stdout ?? ""); poll++) {
+    later = await executeTool("run_command", { command: bannered, background: true }, context);
+    assert.equal(later.result.poll, true); assert.equal(later.result.pid, first.result.pid); assert.doesNotMatch(later.result.stdout, /app@1\.0\.0/, "only output newer than the last report");
+  }
+  assert.match(later.result.stdout, /^Server listening on http:\/\/localhost:4321\s*$/);
+  assert.match(later.result.note, /^Still running in the background, not started again/);
+});
+
+test("a repeated call reports a process that ended since its last report once; the same call after that starts it again, through its approval", { timeout: 90000 }, async () => {
+  const root = setup();
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "ask" });
+  const { conv, entry, context } = running(root);
+  const file = join(root, "short.cjs");
+  writeFileSync(file, `console.log("working"); setTimeout(() => { console.error("bye"); process.exit(3); }, 3000);`);
+  const command = node(file), call = () => executeTool("run_command", { command, background: true }, context);
+  const approve = async () => { const approval = await pending(conv.id); decideApproval(approval.id, entry.run.id, true); };
+  const firstCall = call(); await approve();
+  const first = await firstCall;
+  assert.equal(first.result.running, true, "back two quiet seconds after its first line");
+  await until(() => operationsForRun(entry.run.id)[0]?.state === "completed", "the process ended by itself");
+  const ended = await call();
+  assert.equal(pendingApprovals(conv.id).length, 0, "reading its end is no new action");
+  // Windows PowerShell ends with 1 after a failed native command, as it does for a foreground one.
+  assert.equal(ended.result.poll, true); assert.equal(ended.result.running, false); assert.equal(ended.result.exitCode, windows ? 1 : 3);
+  assert.match(ended.result.stderr, /bye/); assert.equal(ended.result.stdout, "");
+  assert.match(ended.result.note, /^It has ended/); assert.match(ended.detail, new RegExp(`ended in the background \\(exit ${ended.result.exitCode}\\) \\(pid \\d+\\)$`));
+  // Its end was reported: the same call starts it anew, which is a new action with its own approval.
+  const againCall = call(); await approve();
+  const again = await againCall;
+  assert.equal(again.result.poll, undefined); assert.notEqual(again.result.pid, first.result.pid);
+  assert.equal(operationsForRun(entry.run.id).length, 2);
+});
+
+test("repeating a background call that only reads output is not a loop: the identical-calls guard leaves it, and still stops a repeated start", { timeout: 60000 }, async () => {
+  const root = setup();
+  const { entry, context } = running(root);
+  const command = windows ? "Write-Output 'listening on port 4321'; Start-Sleep -Seconds 60" : "echo 'listening on port 4321'; sleep 60";
+  const batch = [{ id: "c1", type: "function", function: { name: "run_command", arguments: JSON.stringify({ command, background: true }) } }];
+  const repeat = { previousActions: "", repeated: 0 };
+  assert.equal(isRepeatedActionLoop(repeat, batch, entry.run.id), false);
+  await executeTool("run_command", { command, background: true }, context);
+  for (let round = 0; round < 4; round++) assert.equal(isRepeatedActionLoop(repeat, batch, entry.run.id), false, `poll ${round + 1}`);
+  const foreground = [{ id: "c2", type: "function", function: { name: "run_command", arguments: JSON.stringify({ command: "Write-Output again" }) } }];
+  assert.deepEqual([1, 2, 3].map(() => isRepeatedActionLoop(repeat, foreground, entry.run.id)), [false, false, true], "a repeated foreground command is still a loop");
+  await stopBackgroundCommands(entry.run.id);
+  const fresh = { previousActions: "", repeated: 0 };
+  assert.deepEqual([1, 2, 3].map(() => isRepeatedActionLoop(fresh, batch, entry.run.id)), [false, false, true], "after the run stopped it, the same call would start it again");
+});
+
+test("a run_command call that failed before it ran, or was stopped, is a failure in the receipt and never a command without one", () => {
+  const root = setup();
+  const { conv, entry } = running(root);
+  const tool = (content, state, extra = {}) => addMessage(conv.id, "tool", JSON.stringify(content), { name: "run_command", runId: entry.run.id, state, detail: content.error ?? "ok", ...extra });
+  tool({ error: "run_command.background must be true or false; received a string.", cancelled: false, class: "invalid_arguments", recovery: "Correct the arguments." }, "error");
+  tool({ error: "Stopped by the user.", cancelled: true, class: "cancelled", recovery: "Inspect the last action." }, "stopped");
+  tool({ command: "npm run dev", background: true, running: true, pid: 7, exitCode: null, timedOut: false, cancelled: false, stdout: "ready", stderr: "" }, "done");
+  tool({ command: "npm run dev", background: true, poll: true, running: true, pid: 7, exitCode: null, timedOut: false, cancelled: false, stdout: "", stderr: "" }, "done");
+  tool({ command: "npm test", exitCode: 1, timedOut: false, cancelled: false, stdout: "", stderr: "1 failing" }, "error", { detail: "npm test - exit 1" });
+  const receipt = buildReceipt(entry.run.id);
+  assert.deepEqual(receipt.commands, [{ command: "npm run dev", exitCode: null, timedOut: false, cancelled: false, background: true }, { command: "npm test", exitCode: 1, timedOut: false, cancelled: false }]);
+  assert.deepEqual(receipt.failures.map(failure => failure.class), ["invalid_arguments", "cancelled", "verification"]);
+});
+
+test("run_command describes background in one sentence, with a plain boolean the llama.cpp projection keeps, and no more bytes than before it", () => {
+  const command = tools.find(tool => tool.function.name === "run_command");
+  assert.deepEqual(command.function.parameters.properties.background, { type: "boolean" });
+  assert.match(command.function.description, /\. background keeps a server or watcher running until this run ends; returns pid and first output\.$/);
+  // Every byte is in each request of a 16k window (tests/prefix-stability.test.mjs): 615 before background existed.
+  assert.ok(Buffer.byteLength(JSON.stringify(command)) <= 615, `${Buffer.byteLength(JSON.stringify(command))} bytes`);
 });

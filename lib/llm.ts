@@ -150,8 +150,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   // not pay them from (requiredInputReserve), and that limit is rounded down to 1 KiB anyway; noteRound measures what is
   // left. No note is needed while the told limit still fits. extra: a shortfall measured after an earlier attempt.
   const roomAfter = (facts: string, pressure: number, extra: number) => room - extra - (facts ? Math.ceil(Math.ceil(Buffer.byteLength(JSON.stringify(facts)) / 3) / pressure) : 0);
-  const limitFor = (told: number | undefined, facts: string, pressure: number, extra: number) =>
-    limitToTell(told, budget.outputCeiling, Math.max(128, roomAfter(facts, pressure, extra)));
+  const limitFor = (told: number | undefined, facts: string, pressure: number, extra: number, cap: number) =>
+    limitToTell(told, budget.outputCeiling, Math.max(128, Math.min(cap, roomAfter(facts, pressure, extra))));
   // A request can be prepared again before it is sent: another pass, the closing answer, a retry after a context
   // rejection. The model never read what the earlier preparation wrote, so it is taken back and every preparation starts
   // from what sent requests told: one request never adds two limit lines, and a retry charges its note at its pressure.
@@ -164,17 +164,17 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     takeBackDraft(); statements = copied(draft.statements); draft.sent = false;
   };
   /** The first request tells the run's facts in its block, and the response limit when the head's does not fit. */
-  const tellInBlock = (requestIndex: number, pressure: number, extra: number) => {
+  const tellInBlock = (requestIndex: number, pressure: number, extra: number, cap: number) => {
     setBlock(null);
     preparedConfig(requestIndex, pressure);
-    const limit = limitFor(baseline.limit, "", pressure, extra);
+    const limit = limitFor(baseline.limit, "", pressure, extra, cap);
     statements = [{ told: limit === null ? { ...baseline } : { ...baseline, limit } }];
     if (limit !== null) setBlock(limit);
     return preparedConfig(requestIndex, pressure);
   };
   /** A later request tells what changed since the previous one in a note on the run's last rendered row before this
    * round's steering rows. omitted: the rows it is expected to compact away; what they told counts as untold. */
-  const tellInNote = (requestIndex: number, steering: ReadonlySet<string>, pressure: number, omitted: ReadonlySet<string>, extra: number) => {
+  const tellInNote = (requestIndex: number, steering: ReadonlySet<string>, pressure: number, omitted: ReadonlySet<string>, extra: number, cap: number) => {
     const told = visibleTold(statements, omitted);
     const config = preparedConfig(requestIndex, pressure);
     const now: NoteState = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progress.instruction().trim(), repair: verdict.repairNote,
@@ -186,7 +186,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       const brief = now.repair ? runtimeNote(told, { ...told, repair: BRIEF_REPAIR }) : null;
       facts = brief?.text && roomAfter(brief.text, pressure, extra) >= 128 ? brief : { ...facts, text: "", facts: {} };
     }
-    const limit = limitFor(told.limit, facts.text, pressure, extra);
+    const limit = limitFor(told.limit, facts.text, pressure, extra, cap);
     const note = [facts.text, limit === null ? "" : limitNote(limit)].filter(Boolean).join("\n\n");
     const quiet = () => {
       if (!Object.keys(facts.silent).length) return;
@@ -203,14 +203,17 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     return preparedConfig(requestIndex, pressure);
   };
   /** The config for one request, after telling the model what changed since its previous request. The cost of a note's
-   * facts is estimated before it is written; should max_tokens fall short of the stated limit, a smaller one is told. */
+   * facts is estimated before it is written; should max_tokens fall short of the stated limit, a smaller one is told. The
+   * limit line itself takes room above 1 KiB, so a limit rounded down from the room before it was written can still exceed
+   * the max_tokens after it (6,144 stated and 6,135 sent at 32k with a deep workspace path): the next attempt states at
+   * most this attempt's max_tokens, and its line is no longer. */
   const noteRound = (requestIndex: number, first: boolean, steering: ReadonlySet<string>, pressure: number, omitted: ReadonlySet<string>): TurnConfig => {
-    for (let attempt = 1, extra = 0; ; attempt += 1) {
+    for (let attempt = 1, extra = 0, cap = Infinity; ; attempt += 1) {
       startDraft(requestIndex);
-      const config = first ? tellInBlock(requestIndex, pressure, extra) : tellInNote(requestIndex, steering, pressure, omitted, extra);
+      const config = first ? tellInBlock(requestIndex, pressure, extra, cap) : tellInNote(requestIndex, steering, pressure, omitted, extra, cap);
       const shortfall = (visibleTold(statements, omitted).limit ?? budget.outputCeiling) - cfg.maxTokens;
       if (shortfall <= 0 || attempt === 3) return config;
-      extra += shortfall;
+      extra += shortfall; cap = Math.min(cap, cfg.maxTokens);
     }
   };
   // The rows the previous request compacted away: the first guess for this one.
@@ -437,7 +440,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         break;
       }
 
-      const looping = isRepeatedActionLoop(repeat, turn.toolCalls);
+      const looping = isRepeatedActionLoop(repeat, turn.toolCalls, options.runId);
       // The handoff callback is created per call so it sees the messages as sent, including a context retry.
       // The round's tools run under the step signal: "Send now" stops the running tool and gives the rest an interrupted result.
       const stepCtx = { ...ctx, signal: step.signal };

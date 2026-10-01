@@ -337,21 +337,49 @@ export function db(): DatabaseSync {
   return handle;
 }
 
+/** Whether a process (or with group, a process group) with this id exists; EPERM means it does, owned by someone else. */
+function processExists(pid: number, group = false): boolean {
+  if (pid <= 0) return false;
+  try { process.kill(group ? -pid : pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+}
+
 /** Also called by the scheduler: another owner can die after this DB was opened. */
 export function recoverInterruptedRuns(handle: DatabaseSync = db()) {
   // A second process may open the same database. Recover only owners which died.
   const unfinished = handle.prepare("SELECT id, owner_pid FROM runs WHERE status = 'running'").all() as { id: string; owner_pid: number }[];
   for (const run of unfinished) {
-    let alive = run.owner_pid > 0;
-    if (alive) {
-      try { process.kill(run.owner_pid, 0); } catch (error) { alive = (error as NodeJS.ErrnoException).code === "EPERM"; }
-    }
-    if (!alive) taskTransaction(handle, () => {
+    if (!processExists(run.owner_pid)) taskTransaction(handle, () => {
       const reason = "The app stopped during this run. Check the last action before continuing.";
       const changed = handle.prepare("UPDATE runs SET status = 'interrupted', ended = ?, error = ? WHERE id = ? AND status = 'running' AND owner_pid = ?")
         .run(Date.now(), reason, run.id, run.owner_pid);
       if (changed.changes) finishTaskAttempt(handle, run.id, "interrupted", reason);
     });
+  }
+  settleOrphanedBackgroundCommands(handle);
+}
+
+/** run_command background (lib/backgroundCommands.ts) keeps its operation executing with this detail, and the pid,
+ * until its run stops the process. */
+export const BACKGROUND_OPERATION = "Background process running";
+
+/**
+ * A background command's operation is settled when its run stops the process. When the app that ran it died first (a
+ * crash, Task Manager, power loss), nothing would ever settle it, and it reserved the workspace for every chat with no
+ * way to undo that. On Windows the process tree ended with that app: it runs in a kill-on-close job that its launcher
+ * ends when the app's pipe closes (lib/windowsJob.ts). Elsewhere the operation is settled once its process group is gone.
+ * A foreground command cut off by a crash keeps its unknown outcome: what it did before it ended is not known.
+ */
+function settleOrphanedBackgroundCommands(handle: DatabaseSync) {
+  if (!handle.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_operations'").get()) return;
+  const held = handle.prepare(`SELECT o.id, o.detail, r.owner_pid FROM tool_operations o JOIN runs r ON r.id = o.run_id
+    WHERE o.state = 'executing' AND o.tool = 'run_command' AND o.detail LIKE ? AND r.status <> 'running'`).all(`${BACKGROUND_OPERATION}%`) as { id: string; detail: string; owner_pid: number }[];
+  for (const operation of held) {
+    // This app's own process is still stopping it (lib/backgroundCommands.ts settles it), or another live app owns it.
+    if (operation.owner_pid === process.pid || processExists(operation.owner_pid)) continue;
+    const pid = Number(/\(pid (\d+)\)/.exec(operation.detail)?.[1] ?? 0);
+    if (process.platform !== "win32" && (!pid || processExists(pid, true))) continue;
+    handle.prepare("UPDATE tool_operations SET state = 'completed', ended = ?, detail = ? WHERE id = ? AND state = 'executing'")
+      .run(Date.now(), "Background process ended with the app that ran it.", operation.id);
   }
 }
 

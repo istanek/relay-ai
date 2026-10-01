@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { sep } from "node:path";
-import { db, getConversation, getRun } from "./db";
+import { BACKGROUND_OPERATION, db, getConversation, getRun } from "./db";
+import { ActionNotStarted } from "./failures";
 import { boundedNumber } from "./limits";
 import { log } from "./log";
 import { ensureWorkspace } from "./workspace";
@@ -66,11 +67,21 @@ export function acquireWorkspaceWriter(runId: string, root: string) {
   } catch (error) { store.exec("ROLLBACK TO workspace_writer; RELEASE workspace_writer"); throw error; }
 }
 
+/** How the waiting line names another chat: its title, or while its first run has not named it yet (every new chat is
+ * "New chat"), the start of its first message, which the chat route also falls back to. */
+function chatName(conversationId: string): string {
+  const title = getConversation(conversationId)?.title.trim() ?? "";
+  if (title && title !== "New chat") return title;
+  const first = db().prepare("SELECT content FROM messages WHERE conversation_id=? AND role='user' AND trim(content)<>'' ORDER BY rowid LIMIT 1").get(conversationId) as { content: string } | undefined;
+  return first?.content.replace(/\s+/g, " ").trim() ?? "";
+}
+
 function busy(ownerRunId: string, runId: string): WorkspaceBusyError {
   const owner = getRun(ownerRunId), sameChat = Boolean(owner) && owner!.conversation_id === getRun(runId)?.conversation_id;
   const who = sameChat ? "an earlier run in this chat" : "another chat";
-  const title = owner && !sameChat ? getConversation(owner.conversation_id)?.title ?? "" : "";
-  const details = { runId: ownerRunId, who, title: title.length > 60 ? `${title.slice(0, 59)}…` : title };
+  const title = owner && !sameChat ? chatName(owner.conversation_id) : "";
+  // Cut on a code point: a lone high surrogate before the ellipsis would render as U+FFFD.
+  const details = { runId: ownerRunId, who, title: title.length > 60 ? `${title.slice(0, 59).replace(/[\uD800-\uDBFF]$/, "")}…` : title };
   if (owner?.status === "running") return new WorkspaceBusyError(`Workspace busy: ${who} has reserved this workspace and is still changing files, so this action was not run. Do not repeat it right away.`, { ...details, waitable: true });
   return new WorkspaceBusyError(`Workspace busy: ${who} reserved this workspace because one of its actions has an unknown outcome, so this action was not run. Do not repeat it; tell the user that action must be reviewed first.`, { ...details, waitable: false });
 }
@@ -141,7 +152,9 @@ export async function runToolOperation<T extends { result: unknown; holdOperatio
   try {
     const outcome = await perform();
     if (outcome.holdOperation) {
-      store.prepare("UPDATE tool_operations SET detail=? WHERE id=?").run("Background process running; it is stopped when its run ends.", id);
+      // The marker and pid let lib/db.ts settle the operation after the app that ran the process died.
+      const pid = (outcome.result as { pid?: unknown } | null)?.pid;
+      store.prepare("UPDATE tool_operations SET detail=? WHERE id=?").run(`${BACKGROUND_OPERATION}${typeof pid === "number" ? ` (pid ${pid})` : ""}; it is stopped when its run ends.`, id);
       outcome.holdOperation(id);
       return outcome;
     }
@@ -150,10 +163,11 @@ export async function runToolOperation<T extends { result: unknown; holdOperatio
     store.prepare("UPDATE tool_operations SET state=?,ended=?,detail=? WHERE id=?").run(unknown ? "outcome_unknown" : "completed", Date.now(), unknown ? "Process termination was not confirmed; writer ownership retained." : "Action returned; consult its recorded result for success or failure.", id);
     return outcome;
   } catch (error) {
-    // File primitives perform bounded atomic local actions; their errors are definitive.
-    // Network/shell failures may occur after dispatch and must not be replayed blindly.
-    const definitive = name === "write_file" || name === "edit_file";
-    store.prepare("UPDATE tool_operations SET state=?,ended=?,detail=? WHERE id=?").run(definitive ? "failed" : "outcome_unknown", Date.now(), definitive ? "Local action failed; read the file before retrying." : "Action interrupted or failed after intent was recorded. Its outcome needs review.", id);
+    // File primitives perform bounded atomic local actions; their errors are definitive, and so is an action that failed
+    // before it started anything. Network/shell failures may occur after dispatch and must not be replayed blindly.
+    const before = error instanceof ActionNotStarted, definitive = before || name === "write_file" || name === "edit_file";
+    store.prepare("UPDATE tool_operations SET state=?,ended=?,detail=? WHERE id=?").run(definitive ? "failed" : "outcome_unknown", Date.now(),
+      before ? "Action failed before it started; nothing ran." : definitive ? "Local action failed; read the file before retrying." : "Action interrupted or failed after intent was recorded. Its outcome needs review.", id);
     throw error;
   }
 }

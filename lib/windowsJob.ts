@@ -155,6 +155,40 @@ export type WindowsCommandResult = {
 
 type CommandWatch = { onStart?: (pid: number) => void; onOutput?: (stream: "stdout" | "stderr", text: string) => void; onSpawn?: (killNow: () => void) => void };
 
+/** PowerShell's own streams in a CLIXML record, and how the console would print them; progress and information are left
+ * out (Write-Host and Write-Information also reach stdout as text). */
+const CLIXML_STREAMS: Record<string, string> = { error: "", warning: "WARNING: ", verbose: "VERBOSE: ", debug: "DEBUG: " };
+const XML_ENTITIES: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: "\"", apos: "'" };
+const codePoint = (entity: string, raw: string) => {
+  const value = entity[1] === "x" ? parseInt(entity.slice(2), 16) : Number(entity.slice(1));
+  return value <= 0x10ffff ? String.fromCodePoint(value) : raw;
+};
+const fromXml = (text: string) => text
+  .replace(/&(lt|gt|amp|quot|apos|#\d{1,7}|#x[0-9a-fA-F]{1,6});/g, (raw, entity: string) => XML_ENTITIES[entity] ?? codePoint(entity, raw))
+  // The serializer's own escapes, after the XML ones: _x000D__x000A_ is a line break, _x005F_ an underscore before an x.
+  .replace(/_x([0-9A-Fa-f]{4})_/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+
+/**
+ * Windows PowerShell started with -EncodedCommand (the launcher and every command) writes its own streams to a
+ * redirected stderr as CLIXML: a "#< CLIXML" line at start, and <Objs> records at exit, a progress record ("Preparing
+ * modules for first use.") on every run and error text with _x000D__x000A_ for line breaks. That was about 1.3 KB of
+ * every command result, errors the model had to decode, and the first "output" a background command waited for. The
+ * records become the text the console would print; native programs' stderr passes through unchanged.
+ */
+export function plainStderr(text: string): string {
+  if (!text.includes("CLIXML") && !text.includes("<Objs")) return text;
+  return text.replace(/^#< CLIXML\r?\n?/gm, "").replace(/<Objs\b[^>]*>([\s\S]*?)<\/Objs>/g, (_, body: string) => {
+    let plain = "";
+    for (const [, stream, value] of body.matchAll(/<S S="(\w+)">([^<]*)<\/S>/g)) {
+      const prefix = CLIXML_STREAMS[stream.toLowerCase()];
+      if (prefix === undefined) continue;
+      // An error record is a line fragment with its own line break; the others are one message each.
+      plain += prefix ? `${prefix}${fromXml(value)}\n` : fromXml(value);
+    }
+    return plain;
+  });
+}
+
 /**
  * Lifetime containment, not a security sandbox: brokered/system-service work is outside this job.
  * The command never outlives this process: the launcher ends the job when its stdin closes, and the job is
@@ -198,13 +232,14 @@ $json=ConvertTo-Json -InputObject $result -Compress
         // A command may finish stderr without a newline; only consume our marker.
         const marker = line.indexOf(prefix);
         if (marker >= 0) {
-          append("stderr", line.slice(0, marker));
+          append("stderr", plainStderr(line.slice(0, marker)));
           const rest = line.slice(marker + prefix.length), started = /^pid:(\d+)\r?\n?/.exec(rest);
-          if (started) { watch.onStart?.(Number(started[1])); append("stderr", rest.slice(started[0].length)); }
+          if (started) { watch.onStart?.(Number(started[1])); append("stderr", plainStderr(rest.slice(started[0].length))); }
           else try { proof = JSON.parse(Buffer.from(rest.trim(), "base64").toString("utf8")); } catch { append("stderr", "Invalid Windows job completion proof.\n"); }
-        } else append("stderr", line);
+        } else append("stderr", plainStderr(line));
       }
-      if (stderrTail.length > 65536) { append("stderr", stderrTail.slice(0, -4096)); stderrTail = stderrTail.slice(-4096); }
+      // A CLIXML record has no line break of its own: it may grow to 1 MiB before it is passed on undecoded.
+      if (stderrTail.length > 65536 && (stderrTail.length > 1 << 20 || !stderrTail.includes("<Objs"))) { append("stderr", stderrTail.slice(0, -4096)); stderrTail = stderrTail.slice(-4096); }
     };
     child.stdout.on("data", (chunk: Buffer) => append("stdout", decoders.stdout.write(chunk)));
     child.stderr.on("data", (chunk: Buffer) => stderr(decoders.stderr.write(chunk)));

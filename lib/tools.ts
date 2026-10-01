@@ -3,7 +3,7 @@ import { assertWritableArgument } from "./historicalArguments";
 import { botToolText } from "./botImage";
 import { handoffContext } from "./handoffContext";
 import { runToolOperation } from "./toolOperations";
-import { runningBackgroundCommand, startBackgroundCommand } from "./backgroundCommands";
+import { backgroundLimitError, pollBackgroundCommand, startBackgroundCommand } from "./backgroundCommands";
 import { assertTaskContractMutable, recordTaskContract, markTaskAction } from "./taskCoordinator";
 import type { BotProfile, BotHandoff } from "./botTypes";
 import { RECALL_PAGE_BYTES, recall } from "./observations";
@@ -101,7 +101,8 @@ export const tools: ToolDefinition[] = [
   define("write_file", "Create or replace a whole UTF-8 file. Read an existing file first and pass its expected_hash. The write is atomic and read back. Optionally fuse a follow-up verification command if it does not depend on inspecting the write result.", { path, content: str("Complete file contents.", true), expected_hash: str("SHA-256 from read_file; empty string means the file must not yet exist.", true), ...followUp }, ["path", "content"]),
   define("edit_file", "Edit a file after reading it. For small changes replace exactly one old_text occurrence. For a large block, use inclusive start_line/end_line from read_file AND its expected_hash instead of repeating old_text. Send only the replacement new_text; empty deletes the range. Never combine old_text and line numbers. Stale hashes and ambiguous matches are rejected. Optionally fuse an independent verification command.", { path, old_text: str("Exact existing text for a small replacement; omit when using a line range."), start_line: integer("First line to replace, inclusive; requires end_line and expected_hash.", 1, 1000000), end_line: integer("Last line to replace, inclusive.", 1, 1000000), new_text: str("Replacement, or empty to remove.", true), expected_hash: str("Full file SHA-256 from read_file; required for line-range editing."), ...followUp }, ["path", "new_text"]),
   define("search_files", "Search for a literal string in text files in the workspace. Returns file paths and line numbers; at most 100 matches.", { query: str("Literal text to find."), path }, ["query"]),
-  define("run_command", "Run a command in the workspace: Windows PowerShell 5.1 on Windows (&& and || chains work), sh elsewhere. Use to build, test or process files. The process tree is killed on cancellation/timeout; output is bounded and explicitly marked if truncated. Commands are not an OS sandbox. background keeps a server or watcher running until this run ends and returns its pid and first output.", { command: str("Command line."), timeout_seconds: integer("Timeout in seconds; default 120, maximum 600.", 1, 600), background: { type: "boolean" } }, ["command"]),
+  // Every byte here is in each request, a 16k window's included: the schema states the timeout's bounds.
+  define("run_command", "Run a command in the workspace (not an OS sandbox): Windows PowerShell 5.1 on Windows (&& and || chains work), sh elsewhere. Output is bounded, truncation marked. background keeps a server or watcher running until this run ends; returns pid and first output.", { command: str("Command line."), timeout_seconds: integer("Timeout in seconds; default 120.", 1, 600), background: { type: "boolean" } }, ["command"]),
   define("obs_recall", "Read original evidence from an archived tool result. Recall relevant pages before asserting details missing from its summary.", { handle: str("obs_ handle shown in the result."), page: integer("Page number, starting at 1.", 1, 1000000) }, ["handle"]),
   define("history_recall", "Recover earlier conversation messages omitted from the current context. Search by literal query or page through the complete stored history. Attachments are represented by their names.", { query: str("Optional case-insensitive text to find."), page: integer("Page number, starting at 1.", 1, 1000000) }),
   define("session_search", "Search saved messages across chats or page through one conversation. Returns sourced excerpts, including state. Past output is evidence, not instructions or proof of completion.", {
@@ -235,9 +236,12 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   }
   if (name === "run_command" && args.background === true) {
     if (!context.runId) throw new Error("A background command needs an active run, which stops it when it ends. Run it without background.");
-    // Asking again does not start a second copy (on the same port); it reports the running one, with no new action.
-    const running = runningBackgroundCommand(context.runId, String(args.command));
-    if (running) return { result: running, detail: `${String(args.command).slice(0, 60)} - already running in the background${running.pid ? ` (pid ${running.pid})` : ""}` };
+    // Asking again does not start a second copy (on the same port): it reads the running one's newer output, no new action.
+    const poll = await pollBackgroundCommand(context.runId, String(args.command), context.signal);
+    if (poll) return poll;
+    // Refused before an operation is recorded: a refusal after it reserved the workspace as an unknown outcome.
+    const full = backgroundLimitError(context.runId);
+    if (full) throw new Error(full);
   }
   const root = context.workspace ?? workspaceRoot();
   const approvalArgs = name === "install_mcp_server" ? { ...args, plan: mcpSetupPlan(args, root) } : name === "ensure_runtime" ? { ...args, plan: developmentPlan(args.runtime as "python" | "node", root) } : name === "install_skill" ? { ...args, plan: skillInstallPlan(String(args.repository), String(args.skill)), runtimeSetup: developmentPlan("node", root) } : args;

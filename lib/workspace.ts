@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { homedir } from "node:os";
 import { getSetting, setSetting } from "./db";
+import { notStarted } from "./failures";
 import { boundedNumber } from "./limits";
 import { developmentEnvironment } from "./runtimePaths";
 import { runWindowsCommand } from "./windowsJob";
@@ -187,8 +188,8 @@ export type CommandWatch = {
 
 /** The same containment and && rewrite as runWorkspaceCommand, with the caller's own time bound. */
 export function startWorkspaceCommand(command: string, timeoutMs: number, root: string, signal?: AbortSignal, watch: CommandWatch = {}): Promise<CommandResult> {
-  signal?.throwIfAborted();
-  ensureWorkspace(root);
+  // Nothing runs yet: a Stop or a missing folder here leaves no outcome to review (lib/toolOperations.ts).
+  try { signal?.throwIfAborted(); ensureWorkspace(root); } catch (error) { throw notStarted(error); }
   const started = Date.now(), env = { ...developmentEnvironment(root), ...watch.env };
   if (process.platform === "win32") {
     // Windows PowerShell 5.1 has no && or ||; the result still reports the command as the model wrote it.

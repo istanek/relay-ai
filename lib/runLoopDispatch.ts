@@ -2,6 +2,7 @@ import { addAttachment, addMessage, getObservation } from "./db";
 import { archiveIfLarge, withHandle } from "./observations";
 import { STAGE_ICONS, STAGE_LABELS, executeTool } from "./tools";
 import { classifyFailure } from "./failures";
+import { isBackgroundPoll } from "./backgroundCommands";
 import { botIdentity, type BotHandoff } from "./botTypes";
 import { SUMMARY_TIME_REASON } from "./runBudget";
 import { log } from "./log";
@@ -37,12 +38,21 @@ export function observeProgress(ctx: RunContext, verdict: LoopVerdict, name: str
   if (measured.stop) verdict.stagnating = true;
 }
 
-/** Repeated inspections need measured ranges/content rather than exact argument equality; only a third identical batch of actions counts as looping. */
-export function isRepeatedActionLoop(repeat: RepeatGuard, toolCalls: ToolCall[]): boolean {
+/** Repeated inspections need measured ranges/content rather than exact argument equality; only a third identical batch of actions counts as looping.
+ * Repeating a background command this run still reports on reads its newer output (lib/backgroundCommands.ts): an
+ * inspection too, which the measured-progress guard still stops when no new output comes. */
+export function isRepeatedActionLoop(repeat: RepeatGuard, toolCalls: ToolCall[], runId?: string): boolean {
   const signature = JSON.stringify(toolCalls.map(call => call.function));
   repeat.repeated = signature === repeat.previousActions ? repeat.repeated + 1 : 1;
   repeat.previousActions = signature;
-  return repeat.repeated >= 3 && !toolCalls.every(call => INSPECTION_TOOLS.has(call.function.name));
+  return repeat.repeated >= 3 && !toolCalls.every(call => INSPECTION_TOOLS.has(call.function.name) || isPoll(call, runId));
+}
+function isPoll(call: ToolCall, runId?: string): boolean {
+  if (call.function.name !== "run_command" || !runId) return false;
+  try {
+    const args = JSON.parse(call.function.arguments || "{}");
+    return args?.background === true && typeof args.command === "string" && isBackgroundPoll(runId, args.command);
+  } catch { return false; }
 }
 
 export type DispatchDeps = { ctx: RunContext; speaker: Speaker; verdict: LoopVerdict; ledger: RunLedger; requestIndex: number; looping: boolean; handoff: (id: string, reason: string) => Promise<BotHandoff> };

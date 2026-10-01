@@ -236,8 +236,9 @@ browser check.
 
 One run at a time changes files in a workspace (`lib/toolOperations.ts`). A
 second chat's action waits for that run, polling every second for up to a
-minute; its tool row shows which chat it waits for, and Stop or Send now end the
-wait. If the other run still holds the workspace, the action fails with the
+minute; its tool row shows which chat it waits for (by its title, or while that
+chat is still "New chat", by the start of its first message), and Stop or Send
+now end the wait. If the other run still holds the workspace, the action fails with the
 failure class `workspace_busy`, whose message names no other chat and tells the
 model not to repeat the action right away. A run that has finished but keeps the
 workspace for an action with an unknown outcome fails the other chat at once.
