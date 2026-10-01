@@ -406,6 +406,14 @@ Druhá nezávislá kontrola (2026-10-01):
   nevypisuje podruhé jako chybový řádek (`isReviewReason`, i u starších běhů s detailem posudku). Uložený posudek
   (`semanticReview.detail`) ani výsledek nástroje, který vidí model, se nemění. Test: běh, záznam, `run.finished`,
   deník a worker s náklonem.
+- **Předávací zpráva prvního pokusu neplatí.** Navržený zápis do HANDOFF z prvního pokusu kroku R (náklon od sudé
+  šance 0,5, Choice podle nejpravděpodobnější volby, krok Jeva s ✓, 766 testů) popisuje stav před 46f5a12. Platí
+  tento dokument: `PROBLEM_LEAN` 0,60 (provizorní, k potvrzení vlastníkem), Choice podle podílu strany problému,
+  krok Jeva „?“ / „Not verified“, výhrada → oprava → zdržení nebo částečný posudek = completed (k potvrzení vlastníkem).
+- Ověřeno: 773/773 testů, typecheck, replay default/16k/32k proti 46f5a12 beze změny (jen ±1 token z textu času),
+  `scripts/jev-eval.mjs --from` nad uloženými výsledky fáze C beze změny; Electron `scripts/ui-jev-review.mjs` (nově
+  výhrada → oprava → částečný posudek živě i po znovuotevření, důvod náklonu u kroku a ve staženém záznamu, žádný
+  zvláštní chybový řádek) a `scripts/ui-steering.mjs` na `.next-check`.
 
 ## Mimochodem: databáze profilu (opraveno 2026-09-23 dopoledne)
 
