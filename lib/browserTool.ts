@@ -5,6 +5,7 @@ import { saveBrowserScreenshot } from "./artifacts";
 import { blockedOriginsFor, classifyAction, decide, decideRequest, normalizeTarget, requestLabel, requestReason } from "./browserPolicy";
 import { BROWSER_ACTIONS, type BrowserAction, type BrowserApprovalPreview, type BrowserBridge, type BrowserReply, type BrowserRequest, type BrowserScope, type CancelledEntry, type CanvasFigure, type ConsoleEntry, type ElementFacts, type HeldRequest, type PageSnapshot, type RefusedRequest, type RequestEntry, type SnapshotElement } from "./browserTypes";
 import { botIdentity } from "./botTypes";
+import { browserAvailable, browserBridge } from "./browserGuidance";
 import { publishCodeProgress } from "./codeProgress";
 import { getSetting } from "./db";
 import { harnessSettings } from "./harnessSettings";
@@ -57,16 +58,11 @@ export const browserToolDefinition: ToolDefinition = { type: "function", functio
     ms: integer("wait: milliseconds; default 5000 when waiting for text.", 100, 10000),
   }, required: ["action"] } } };
 
-type Shared = typeof globalThis & { __sparkChatBrowser?: BrowserBridge; sparkBrowserRuns?: Map<string, RunState> };
+type Shared = typeof globalThis & { sparkBrowserRuns?: Map<string, RunState> };
 const shared = globalThis as Shared;
 
-/** The main process's bridge, when this server runs inside the desktop app. */
-export function browserBridge(): BrowserBridge | undefined {
-  const bridge = shared.__sparkChatBrowser;
-  return bridge?.version === 1 ? bridge : undefined;
-}
-/** Static per process: main installs the bridge before the server starts, so the catalog never changes within a process. */
-export const browserAvailable = (): boolean => Boolean(browserBridge());
+// The bridge lookup lives with the agent guidance, which lib/skills.ts reads without this module's imports.
+export { browserAvailable, browserBridge };
 
 /**
  * What the server remembers about a session: the page it showed last (lines,
