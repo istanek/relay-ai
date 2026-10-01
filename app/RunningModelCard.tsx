@@ -8,9 +8,11 @@ import type { LocalServerView, LocalSpeed } from "./LocalModelsPage";
 const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 const tokens = (value: number) => value.toLocaleString("en-US");
 const elapsed = (ms: number) => ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
-/** The saved window alone: a model's maximum, memory and server belong to that model, not to the next Load. */
-const savedWindow = (facts: LocalWindowFacts): LocalWindowFacts => ({ setting: facts.setting, legacy: facts.legacy, agent: facts.agent,
-  model: null, trained: null, launched: null, reported: null, slots: null, memory: null, checkpointMinStep: null, kind: null });
+/** The saved window alone (with LLAMA_MAX_CTX as written, when it was raised): a model's maximum, memory, checkpoints and
+ * server belong to that model, not to the next Load. */
+const savedWindow = (facts: LocalWindowFacts): LocalWindowFacts => ({ setting: facts.setting, legacy: facts.legacy,
+  ...(facts.legacyRequested !== undefined ? { legacyRequested: facts.legacyRequested } : {}), agent: facts.agent,
+  model: null, trained: null, launched: null, reported: null, slots: null, memory: null, checkpointMinStep: null, ctxCheckpoints: null, checkpointBytes: null, kind: null });
 
 /**
  * The one answer to "what is running now", above the installed list: the state and the model in
@@ -56,7 +58,7 @@ export default function RunningModelCard({ server, models, busy, failure, facts,
   else if (state === "busy") status = `Port ${server!.port} is busy`;
   else status = models.length ? "Nothing loaded · choose Load on an installed model" : "Nothing loaded · get a model to start";
   const stats: { text: string; warn?: boolean }[] = [];
-  if (view?.memoryBytes != null && shown?.memory) stats.push({ text: `Memory ≈ ${gib(view.memoryBytes)} of the ${gib(shown.memory.budget)} budget at ${tokens(view.launch.tokens)} tokens (estimate)`, warn: view.memoryAbove });
+  if (view?.memoryBytes != null && shown?.memory) stats.push({ text: `Memory ≈ ${gib(view.memoryBytes)} of the ${gib(shown.memory.budget)} budget at ${tokens(view.launch.tokens)} tokens (estimate)`, warn: view.memoryAbove || view.memoryFull });
   // Measured, as Settings > Diagnostics shows it: medians of the model's recent runs.
   const measured = speed ? [speed.decodeTps !== null && `${speed.decodeTps.toLocaleString("en-US")} tok/s`, speed.ttftMs !== null && `first token ${elapsed(speed.ttftMs)}`].filter(Boolean) : [];
   if (serving && speed && measured.length) stats.push({ text: `${measured.join(" · ")} · median of ${speed.runs} ${speed.runs === 1 ? "run" : "runs"}` });

@@ -31,7 +31,9 @@ const models = [
     reason: "These Safetensors weights are stored on this device. The managed llama.cpp server loads GGUF only. Use a separate inference server that supports this model's architecture and quantization, or download a GGUF variant for native Windows use." },
 ];
 const server = { running: true, occupied: true, ours: true, pid: 18244, port: 8080, model: models[0].name, baseUrl: "http://127.0.0.1:8080/v1", loading: null, error: null, restoring: false, supportsImages: false, contextTokens: 32768, slots: 1, launchedContext: 32768 };
-let facts = { setting: 32768, legacy: null, agent: 32768, model: models[0].name, trained: 262144, launched: 32768, reported: 32768, slots: 1, memory: { baseBytes: 40.6 * GiB, perToken: 24576, budget: 89.6 * GiB }, checkpointMinStep: null, kind: "hybrid" };
+// As lib/localWindowFacts.ts reads Qwen3-Coder-Next: 8 prompt checkpoints per slot of 75 MiB each (its recurrent state).
+let facts = { setting: 32768, legacy: null, agent: 32768, model: models[0].name, trained: 262144, launched: 32768, reported: 32768, slots: 1, memory: { baseBytes: 40.6 * GiB, perToken: 24576, budget: 89.6 * GiB },
+  checkpointMinStep: 1024, ctxCheckpoints: 8, checkpointBytes: 79036416, kind: "hybrid" };
 const connection = { id: "local_llama", label: "Local · llama.cpp", baseUrl: server.baseUrl, type: "openai", model: "", contextTokens: 32768, keyConfigured: false, reasoning: "auto", localServer: true };
 const hardware = { checkedAt: Date.now(), platform: "win32", arch: "arm64", cpu: "Fixture ARM CPU", ramTotal: 128 * GiB, ramAvailable: 71 * GiB, diskFree: 1400 * GiB, gpus: [{ name: "NVIDIA RTX Spark N1X (fixture)", total: 16 * GiB, free: 14 * GiB, unified: true }], notes: ["CPU and GPU share system memory. RAM and GPU memory are counted once; the GPU allocation limit is not measured."] };
 const fit = (bytes, extra = {}) => ({ status: "caution", title: "May fit, with limitations", reasons: ["The estimate reserves 30% of unified memory for the system. This is a planning allowance, not a measured GPU allocation limit.", "Context-cache memory could not be estimated reliably for this model/runtime. The displayed minimum excludes that cache; actual use can be higher."],
@@ -144,7 +146,8 @@ try {
     // A save that never answers: the control gives up on its own; the request is dropped here once released.
     if (holdWindow) { await holdWindow; return route.abort().catch(() => {}); }
     const { contextTokens } = route.request().postDataJSON();
-    facts = { ...facts, setting: contextTokens, legacy: null }; connectionExists = true;
+    // Saving keeps LLAMA_MAX_CTX a copy of the window for older versions of the app (lib/connections.ts); empty clears it.
+    facts = { ...facts, setting: contextTokens, legacy: contextTokens }; connectionExists = true;
     return route.fulfill({ json: { connection: { ...connection, contextTokens }, window: facts } });
   });
   await page.route("**/api/local-models/speed*", route => route.fulfill({ json: { speed: new URL(route.request().url()).searchParams.get("model") === models[0].name ? measuredSpeed : null } }));
@@ -235,6 +238,13 @@ try {
   assert.equal(windowSaves, 1); assert.match(await card.getByRole("button", { name: "Reload", exact: true }).getAttribute("class"), /sp-lm-primary/);
   await card.getByRole("definition").first().waitFor();
   assert.equal(await card.getByRole("button", { name: "Hide limits" }).getAttribute("aria-expanded"), "true");
+  // The table reads what the window rows read elsewhere: LLAMA_MAX_CTX as the saved window's copy, the running server's
+  // --ctx-size against the next launch's, and what the prompt checkpoints take.
+  const limitRows = await card.getByLabel("Local server window", { exact: true }).innerText();
+  assert.match(limitRows, /LLAMA_MAX_CTX\s+131,072 · a copy of the connection's window for older versions of the app/, limitRows);
+  assert.match(limitRows, /Server starts with\s+131,072 tokens · running with 32,768 until the model is loaded again/, limitRows);
+  assert.match(limitRows, /Prompt checkpoints\s+every 1,024 tokens, at most 8 per slot · about 75 MiB each, 603 MiB per busy slot \(hybrid model\)/, limitRows);
+  assert.doesNotMatch(limitRows, /up to about 0 tokens/);
   assert.equal(await footer.getByRole("button", { name: "Save settings" }).count(), 0, "a saved window is not an unsaved draft edit");
   await capture("installed-window-light-1440.png");
   await card.getByRole("button", { name: "Hide limits" }).click();
@@ -479,6 +489,19 @@ try {
   models[0].imageSupport = imageSupport; server.supportsImages = false; await refresh();
   await card.getByText("Images on").waitFor({ state: "detached" });
   console.log("Images: Reload to turn on images only while the server reports no image input passed.");
+
+  // Four slots without a unified cache split the window: the line names the --ctx-size the server was started with, as
+  // the table does, never n_ctx per slot, and says that the agent gets a share of it.
+  Object.assign(server, { slots: 4, contextTokens: 8192 }); facts = { ...facts, reported: 8192, slots: 4 };
+  await refresh();
+  await summaryLine.filter({ hasText: /^Runs with 32,768 tokens, set by the Server context window · model maximum 262,144 · memory fits about [\d,]+ · the agent uses 8,192, split across 4 slots/ }).waitFor();
+  // The table may be hidden here: its text then has no line breaks, and the limiting row carries its mark.
+  assert.match(await card.getByLabel("Local server window", { exact: true }).textContent(), /Server reports\s*(?:limits)?\s*8,192 per slot · 4 slots split the 32,768 it was started with/i);
+  Object.assign(server, { slots: 1, contextTokens: 32768 }); facts = { ...facts, reported: 32768, slots: 1 };
+  await refresh();
+  await page.waitForFunction(() => !document.querySelector(".sp-lm-now .sp-lm-window-summary")?.textContent.includes("the agent uses"));
+  await summaryLine.filter({ hasText: /^Runs with 32,768 tokens, set by the Server context window · model maximum 262,144 · memory fits about/ }).waitFor();
+  console.log("Split slots: the window line compares like with like and names the agent's share passed.");
 
   // Nothing runs: the card shows the saved window for the next Load, not the last model's maximum or memory, and says
   // that the first change adds the Local · llama.cpp connection while there is none.

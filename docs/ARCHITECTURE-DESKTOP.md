@@ -459,10 +459,12 @@ GPU layers (`LLAMA_NGL`, default 99), `--jinja`, and a context size: the local
 connection's Server context window, else `LLAMA_MAX_CTX` while that is empty
 (raised to the smallest window the agent's tools and a short reply need,
 `minimumLocalWindow()`), else the Agent context window, never above readable
-GGUF trained-context metadata (`launchContext()`). Saving settings writes
-`LLAMA_MAX_CTX` as a copy of the connection's window (empty when the field is),
-because older versions of the app start the model from it alone; this version
-never lets the copy decide. Hybrid, sliding-window and recurrent GGUFs
+GGUF trained-context metadata (`launchContext()`). The window saves on its own
+as soon as it changes (Settings > Local models or the Local · llama.cpp
+connection, `app/api/local-models/window/route.ts`), through the same
+connection values as Save settings; both write `LLAMA_MAX_CTX` as a copy of the
+connection's window (empty when the field is), because older versions of the
+app start the model from it alone; this version never lets the copy decide. Hybrid, sliding-window and recurrent GGUFs
 (`full_attention_interval`, `attention.sliding_window` or `ssm.*` keys) also get
 `--checkpoint-min-step 1024` and `--ctx-checkpoints 8` (`--swa-checkpoints` on
 builds that know only that spelling) when the binary's `--help`, read once per

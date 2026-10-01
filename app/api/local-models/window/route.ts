@@ -2,12 +2,11 @@ import { connectionConfigValues, connectionSettings } from "@/lib/connections";
 import { saveConfigValues } from "@/lib/credentials";
 import { db } from "@/lib/db";
 import { sameOriginJson } from "@/lib/http";
-import { ensureLocalModelConnection, legacyWindow, llamaBaseUrl, localServerConnection } from "@/lib/localModelConnection";
+import { ensureLocalModelConnection, legacyRequested, llamaBaseUrl, localServerConnection } from "@/lib/localModelConnection";
 import { localWindowFacts } from "@/lib/localWindowFacts";
+import { minimumLocalWindow } from "@/lib/localWindowMinimum";
 import { log } from "@/lib/log";
-import { systemPrompt } from "@/lib/prompts";
 import { readConfig } from "@/lib/provider";
-import { tools } from "@/lib/tools";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,8 +21,8 @@ export async function GET() {
 /**
  * The local connection's Server context window, saved on its own as soon as it changes (Settings >
  * Local models and the Local · llama.cpp card), so it never waits in the Connections draft. It goes
- * through the same connection values as Save settings, which also retire LLAMA_MAX_CTX. The window
- * applies the next time a model loads.
+ * through the same connection values as Save settings, which also keep LLAMA_MAX_CTX a copy of the
+ * window for older versions of the app. The window applies the next time a model loads.
  */
 export async function POST(request: Request) {
   if (!sameOriginJson(request)) return failed(403, "Expected same-origin JSON.");
@@ -33,8 +32,7 @@ export async function POST(request: Request) {
     return failed(400, "The server context window must be 4,096–1,000,000 tokens, or empty to follow Agent > Context window.");
   }
   // The floor Save settings applies to this field: the agent's tools and a short reply must fit.
-  const reserved = Math.ceil((Buffer.byteLength(JSON.stringify(tools)) + Buffer.byteLength(systemPrompt("[workspace]"))) / 3) + 2048;
-  const minimum = Math.ceil((reserved + 1024) / 1000) * 1000;
+  const minimum = minimumLocalWindow();
   if (value !== null && value < minimum) return failed(400, `The local server window needs at least ${minimum.toLocaleString("en-US")} tokens for the agent's tools and a short reply.`);
   // A running agent sizes its context from this connection, as Save settings refuses too.
   if (db().prepare("SELECT id FROM runs WHERE status = 'running' LIMIT 1").get()) return failed(409, "Wait for running chats to finish before changing the server window.");
@@ -52,9 +50,10 @@ export async function POST(request: Request) {
   try {
     const current = connectionSettings();
     const values = connectionConfigValues({ ...current, endpoints: current.endpoints.map(endpoint => endpoint.id === id ? { ...endpoint, contextTokens: value as number | null } : endpoint) });
-    const legacy = values.LLAMA_MAX_CTX === "" ? legacyWindow() : null;
+    const previous = legacyRequested(), mirrored = values.LLAMA_MAX_CTX;
     saveConfigValues(values);
-    if (legacy !== null) log("info", "config.llama_max_ctx_removed", { previous: legacy, window: value });
+    // As Save settings logs it: only this key's own value, when the copy changes.
+    if (mirrored !== undefined && mirrored !== String(previous ?? "")) log("info", "config.llama_max_ctx_mirrored", { previous, window: Number(mirrored) || null });
     // The window is saved from here on: a failure to read its facts back must not report the save as failed, and a slow
     // hardware reading must not keep the answer past the control's timeout (it reads the facts again when they are missing).
     let timer: ReturnType<typeof setTimeout> | undefined;

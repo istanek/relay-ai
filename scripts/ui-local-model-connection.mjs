@@ -105,10 +105,16 @@ try {
   assert.match(rows,/Memory estimate\s+(about \d+\.\d GiB at 65,536 tokens, (within|above) the \d+\.\d GiB planning budget|not available for this model or runtime)/,rows);
   assert.match(rows,/Server reports\s+65,536 per slot · 4 slots share it/,rows);
   assert.doesNotMatch(rows,/up to about 0 tokens/);
+  // The note says what the field then does: a change saves the window on the connection at once, and LLAMA_MAX_CTX
+  // becomes its copy for older versions of the app, which start the model from it alone.
+  await localCard.getByText("Changing the window saves it on this connection at once (Save settings keeps this value there too); LLAMA_MAX_CTX then copies it for older versions of the app.",{exact:false}).waitFor();
   await windowField.selectOption("131072");
+  await localCard.getByText("Saved · used the next time a model loads",{exact:true}).waitFor();
+  const windowConfig = readFileSync(env.SPARK_CHAT_CONFIG_FILE,"utf8");
+  assert.match(windowConfig,/^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=131072$/m);
+  assert.match(windowConfig,/^LLAMA_MAX_CTX=131072$/m,"the copy is written with the window, before any Save settings");
+  assert.equal(await localCard.getByText(/comes from LLAMA_MAX_CTX/).count(),0,"the window is the connection's own now");
   await localCard.getByText("running with 65,536 until the model is loaded again",{exact:false}).waitFor();
-  // Saving keeps LLAMA_MAX_CTX as a copy for older versions, which start the model from it alone.
-  await localCard.getByText("saving settings copies it to LLAMA_MAX_CTX (65,536 now), which older versions of the app read",{exact:false}).waitFor();
   assert.match(await limits.innerText(),/65,536 tokens · limited by the running server/);
   await localCard.scrollIntoViewIfNeeded();
   await app.evaluate(async ({BrowserWindow})=>{await BrowserWindow.getAllWindows()[0].webContents.capturePage();});
@@ -151,7 +157,8 @@ try {
   await page.waitForTimeout(300); releaseWindow();
   const raced = await racing; assert.equal(raced.status(),200);
   assert.equal(raced.request().postDataJSON().connections.endpoints.find(endpoint=>endpoint.id==="local_llama").contextTokens,65536,"the saved window, not the draft's 131,072");
-  assert.match(readFileSync(env.SPARK_CHAT_CONFIG_FILE,"utf8"),/^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=65536$/m);
+  const racedConfig = readFileSync(env.SPARK_CHAT_CONFIG_FILE,"utf8");
+  assert.match(racedConfig,/^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=65536$/m); assert.match(racedConfig,/^LLAMA_MAX_CTX=65536$/m,"Save settings keeps the copy of the saved window");
   await page.unroute("**/api/local-models/window");
   await page.getByRole("button",{name:"Settings",exact:true}).click();
   await page.getByRole("button",{name:"Local models",exact:true}).click();
@@ -196,7 +203,7 @@ try {
   assert.ok(catalogRequests<=3,"runtime polling must not scan all providers on every tick");
   assert.deepEqual(errors,[]);
   const architecture = await app.evaluate(() => process.arch);
-  console.log(`PASS: ${architecture} Electron; isolated GGUF load and picker selection, the model menu opening Settings > Local models (open or closed, focus moving into it), saved connection/draft, immediate window save kept by a quick Save settings, late runtime exit detected by polling, durable error after reopening, loading state/buttons, startup restoration preserves cloud choice, bounded catalog refresh. No live inference or model downloads.`);
+  console.log(`PASS: ${architecture} Electron; isolated GGUF load and picker selection, the model menu opening Settings > Local models (open or closed, focus moving into it), saved connection/draft, immediate window save with its LLAMA_MAX_CTX copy and checkpoint rows, kept by a quick Save settings, late runtime exit detected by polling, durable error after reopening, loading state/buttons, startup restoration preserves cloud choice, bounded catalog refresh. No live inference or model downloads.`);
 } catch(error) { console.error(log.slice(-2000)); if(page) console.error((await page.locator("body").innerText()).slice(-3500)); throw error; }
 finally {
   if(base) await sessionFetch(env, base+"/api/local-models",{method:"DELETE",signal:AbortSignal.timeout(5000)}).catch(()=>{});

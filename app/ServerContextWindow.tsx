@@ -35,14 +35,18 @@ export const windowSavesSettled = () => queue;
  */
 export function windowSummary(facts: LocalWindowFacts, next = false): { text: string; warn: boolean; reload: boolean } {
   const view = describeLocalWindow(facts), parts: string[] = [];
-  parts.push(view.reloadNeeded && view.running !== null ? `Running with ${tokens(view.running)} · Reload to start with ${tokens(view.launch.tokens)}`
+  // Like with like, as the table: the --ctx-size the server was started with, never n_ctx per slot, against the next launch's.
+  const shown = facts.launched ?? view.launch.tokens;
+  parts.push(view.reloadNeeded ? `Running with ${tokens(shown)} · Reload to start with ${tokens(view.launch.tokens)}`
     : `${view.running !== null ? "Runs" : next ? "The next Load starts" : "Starts"} with ${tokens(view.launch.tokens)} tokens, set by ${WINDOW_LIMIT_LABEL[view.launch.limit]}`);
   if (facts.trained && view.launch.limit !== "trained") parts.push(`model maximum ${tokens(facts.trained)}`);
-  if (view.memoryFit === 0) parts.push("the model alone is above the memory budget");
+  // memoryFit 0: not even 1,024 tokens of cache fit beside the model, which may or may not fit on its own.
+  if (view.memoryFit === 0) parts.push(view.memoryFull ? "the model alone is above the memory budget" : "memory leaves almost nothing for the context");
   else if (view.memoryFit !== null) parts.push(`memory fits about ${tokens(view.memoryFit)}`);
   else if (facts.model && !facts.memory) parts.push("memory not estimated for this model");
-  if (view.window !== (view.running ?? view.launch.tokens)) parts.push(`the agent uses ${tokens(view.window)}`);
-  return { text: parts.join(" · "), warn: view.memoryAbove, reload: view.reloadNeeded };
+  // Slots without a unified cache split the window: each request gets its share.
+  if (view.window !== shown) parts.push(`the agent uses ${tokens(view.window)}${view.splitSlots ? `, split across ${facts.slots} slots` : ""}`);
+  return { text: parts.join(" · "), warn: view.memoryAbove || view.memoryFull, reload: view.reloadNeeded };
 }
 
 /**

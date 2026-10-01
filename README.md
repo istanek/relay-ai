@@ -97,7 +97,9 @@ with. The window saves as soon as it changes, here or on the Local · llama.cpp
 connection, and applies at the next Load; Reload is highlighted while the
 running server still has the old one. The window is kept on that connection:
 changing it before the first Load adds the connection, as the first Load
-would, and the model menu lists it as unavailable until a model loads.
+would, and the model menu lists it as unavailable until a model loads. Each
+save also writes `LLAMA_MAX_CTX` in config.env as a copy of the window, which
+older versions of the app start the model with.
 Each installed model has one action (**Load**, or **Running**) and **Details**
 with image support, the file and Delete. **Get models** shows transfers and
 their results, two recommendations, Hugging Face search and GGUF files already

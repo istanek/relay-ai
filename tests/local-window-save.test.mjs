@@ -1,6 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeDb, createConversation, insertRun } from "../lib/db.ts";
 import { ensureLocalModelConnection } from "../lib/localModelConnection.ts";
@@ -21,14 +21,21 @@ function setup() {
   for (const key of Object.keys(process.env)) if (/^(LLM_|LLAMA_|SPARK_)/.test(key)) delete process.env[key];
   useProvider("https://cloud.example/v1");
   Object.assign(process.env, { SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"),
-    SPARK_AGENT_HOME: join(temp.path, "agent"), LLAMA_MODEL_DIRS: join(temp.path, "external"), LLAMA_PORT: "18080", LLM_TEST_KEY: "cloud-secret" });
+    SPARK_AGENT_HOME: join(temp.path, "agent"), LLAMA_MODEL_DIRS: join(temp.path, "external"), LLAMA_PORT: "18080", LLM_TEST_KEY: "cloud-secret",
+    SPARK_LOG_DIR: join(temp.path, "logs") });
   return process.env.SPARK_CHAT_CONFIG_FILE;
 }
+/** config.llama_max_ctx_mirrored, as Save settings logs it: only LLAMA_MAX_CTX's own values. */
+const mirrorLog = () => {
+  const file = join(temp.path, "logs", "spark-chat.log");
+  return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(entry => entry.event === "config.llama_max_ctx_mirrored")
+    .map(({ previous, window }) => ({ previous, window })) : [];
+};
 const post = (body, headers = {}) => saveWindow(new Request("http://localhost/api/local-models/window", { method: "POST",
   headers: { "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) }));
 const config = path => readFileSync(path, "utf8");
 
-test("a changed window is saved at once with the local connection and retires LLAMA_MAX_CTX, as Save settings does", async () => {
+test("a changed window is saved at once with the local connection, LLAMA_MAX_CTX its copy, as Save settings does", async () => {
   const file = setup();
   ensureLocalModelConnection("http://127.0.0.1:18080/v1");
   process.env.LLAMA_MAX_CTX = "65536";
@@ -37,9 +44,11 @@ test("a changed window is saved at once with the local connection and retires LL
   assert.equal(response.status, 200);
   const data = await response.json();
   assert.equal(data.connection.id, "local_llama"); assert.equal(data.connection.contextTokens, 131072); assert.equal(data.connection.contextFrom, undefined);
-  assert.deepEqual([data.window.setting, data.window.legacy], [131072, null], "the facts returned describe the saved state");
+  // The connection decides the launch; LLAMA_MAX_CTX follows it at once for older versions, which start the model from it alone.
+  assert.deepEqual([data.window.setting, data.window.legacy], [131072, 131072], "the facts returned describe the saved state");
   const saved = config(file);
-  assert.match(saved, /^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=131072$/m); assert.match(saved, /^LLAMA_MAX_CTX=$/m);
+  assert.match(saved, /^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=131072$/m); assert.match(saved, /^LLAMA_MAX_CTX=131072$/m);
+  assert.deepEqual(mirrorLog(), [{ previous: 65536, window: 131072 }], "only this key's own values are logged");
   // Other connections, their keys and the endpoint list are kept.
   assert.match(saved, /^LLM_ENDPOINTS=test,local_llama$/m); assert.match(saved, /^LLM_TEST_KEY=cloud-secret$/m); assert.match(saved, /^LLM_TEST_URL=https:\/\/cloud\.example\/v1$/m);
   assert.equal(JSON.stringify(data).includes("cloud-secret"), false, "no key in the response");
@@ -47,6 +56,8 @@ test("a changed window is saved at once with the local connection and retires LL
   const cleared = await post({ contextTokens: null });
   assert.equal(cleared.status, 200); assert.equal((await cleared.json()).connection.contextTokens, null);
   assert.match(config(file), /^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=$/m, "empty follows Agent > Context window");
+  assert.match(config(file), /^LLAMA_MAX_CTX=$/m, "and clears the copy, so an older version follows the Agent setting too");
+  assert.deepEqual(mirrorLog().at(-1), { previous: 131072, window: null });
 });
 
 test("the window is validated like Save settings, and refused while an agent runs", async () => {
