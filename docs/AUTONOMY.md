@@ -204,6 +204,43 @@ error privacy and cancellation. The expanded UI check passed for acceptance,
 rejection, stale drafts and clear/question/error states; TypeScript and production
 preview build/bundle passed. No live user schedules or paid inference were used.
 
+## The built-in browser in Auto and Ask mode
+
+In the desktop app the agent has a `browser` tool: a private page on the app's
+own Chromium, in an empty session without cookies, sign-ins or the app's token
+([BROWSER.md](BROWSER.md)). Spark and Mia, which have no tool list, see it, and
+so does every bot whose list has `run_command`, since that bot could already
+drive a browser through the shell. A profile stored before the tool existed
+gets it once, at its first start with this version (`bot_tools_browser_v1`);
+Elon, without `run_command`, does not. Delegated workers never get it.
+
+Auto mode does not skip the browser's approvals, and Ask mode adds none; both
+follow the same rules:
+
+- Reading, following links, scrolling, waiting and screenshots run without a
+  pause, and so do clicks, typing and keys that send nothing with an external
+  effect, on any page.
+- A request that could change something on an external site (any method but
+  GET, HEAD or OPTIONS to a host that is not loopback) and that the agent's
+  click, typing or key caused is held, and the run pauses with "Approval
+  required even in Auto mode". Nothing has been sent at that point. "Don't
+  allow" cancels the request and the run goes on: it is an answer, not a stop.
+  The same request from the same control is not asked about again in that run.
+- Refused without asking: a request that carries a password typed into the
+  browser or held in a page's password field; typing a password, card number,
+  PIN or one-time code on an external site; a redirect that would carry such a
+  request on to an external site, except an approved one within its own site.
+- Requests a page sends on its own, beacons and requests left undecided are
+  cancelled and counted.
+
+The browser starts no process, so the Auto-mode command guard
+(`lib/commandSafety.ts`, below) does not apply to it. A bot that reaches for a
+browser CLI is steered to the tool (a note on browser skills, one hint per run
+after a browser command line), but the skill and the command are never
+blocked. This is a policy over URLs, elements and request methods in an
+account-less session, not a network sandbox; see "What this is not" in
+BROWSER.md.
+
 ## Execution and reliability
 
 The first release adds one-time and repeating local tasks with saved prompts,

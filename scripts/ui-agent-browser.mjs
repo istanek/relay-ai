@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { fakeProvider, reply } from "../tests/helpers.mjs";
 
@@ -23,6 +24,13 @@ import { fakeProvider, reply } from "../tests/helpers.mjs";
  * without a card; the approved order is sent exactly once. No browser window is
  * left after any run.
  *
+ * The agent guidance, bots and capabilities line (spec B7-B9): a profile stored
+ * before the browser tool gives Forge (run_command) the browser once and leaves
+ * Scout alone, shown in Bot settings; /api/capabilities names the browser; with
+ * the agent-browser skill enabled, the prompt's head notes it, and of two
+ * browser-like commands in one run the first result carries the hint while both
+ * run.
+ *
  * Isolated profile, database, configuration, agent home and workspace under
  * tests/.tmp; loopback fixtures and a fake OpenAI-compatible provider on
  * ephemeral ports. The "external" shop is a --host-resolver-rules name mapped
@@ -35,6 +43,18 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 assert.equal(existsSync(join(root, ".env.local")), false, "Do not load developer provider config");
 const output = join(root, "tests/.tmp", `ui-agent-browser-${Date.now()}`), workspace = join(output, "workspace");
 mkdirSync(workspace, { recursive: true });
+
+// ---- A profile an older version stored, before the browser tool: Forge's list has run_command, Scout's has not ----
+// The app's first read gives Forge the browser once (lib/bots.ts, bot_tools_browser_v1) and leaves Scout as it was.
+const LEGACY_TEAM = [["spark", "Spark", "S", "#a78bfa"], ["researcher", "Scout", "R", "#38bdf8", ["web_search", "fetch_page", "read_file"]],
+  ["coder", "Forge", "F", "#fb923c", ["list_files", "read_file", "write_file", "edit_file", "run_command"]], ["reviewer", "Sage", "V", "#4ade80"]]
+  .map(([id, name, avatar, color, tools]) => ({ id, name, avatar, color, description: `${name}, a fixture bot.`, instructions: `Work as ${name}.`, handoffs: true, endpoint: "", model: "",
+    teammates: ["spark", "researcher", "coder", "reviewer"].filter(other => other !== id), ...(tools ? { tools } : {}) }));
+mkdirSync(join(output, "profile"), { recursive: true });
+const seed = new DatabaseSync(join(output, "profile", "spark-chat.db"));
+seed.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+seed.prepare("INSERT INTO settings (key, value) VALUES ('bot_profiles', ?)").run(JSON.stringify(LEGACY_TEAM));
+seed.close();
 
 // ---- Fixture pages: a loopback dev app and an "external" shop on the same loopback server --------------------
 const SHOP_HOST = "shop.spark-test.example", SHOP = `http://${SHOP_HOST}/shop/item.html`, BYPASS = `http://${SHOP_HOST}/shop/bypass.html`;
@@ -192,16 +212,26 @@ function bypassStep(results) {
       return { content: `Bypass shop done. Declined: ${results.filter(result => result.declined).length}. Like: ${(results[7].sent ?? []).join(", ") || "not sent"}.` };
   }
 }
+// The guidance: the head as the model reads it, then two browser-like command lines that only print themselves.
+function guidanceStep(results, messages) {
+  switch (results.length) {
+    case 0: observed.guidanceHead = String(messages[0]?.content ?? ""); return { calls: [{ name: "run_command", args: { command: "Write-Output 'agent-browser open index.html'" } }] };
+    case 1: return { calls: [{ name: "run_command", args: { command: "Write-Output 'msedge --headless --screenshot=page.png page.html'" } }] };
+    default:
+      observed.guidance = results;
+      return { content: `Guidance checked. First hint: ${results[0].hint ? "yes" : "no"}. Second hint: ${results[1].hint ? "yes" : "no"}.` };
+  }
+}
 const provider = await fakeProvider(async (body, response, _count, request) => {
   if (request.method === "GET") return response.end(JSON.stringify(request.url.endsWith("/props") ? { modalities: { vision: true } } : { data: [{ id: "fixture-model" }] }));
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Browser fixture" }, finish_reason: "stop" }] }));
   requests.push(body);
   const messages = body.messages ?? [];
-  const start = messages.findLastIndex(message => message.role === "user" && typeof message.content === "string" && /Check the local app|Order the desk lamp|Steer the browser|Try the bypass shop/.test(message.content));
+  const start = messages.findLastIndex(message => message.role === "user" && typeof message.content === "string" && /Check the local app|Order the desk lamp|Steer the browser|Try the bypass shop|Check the browser guidance/.test(message.content));
   const prompt = messages[start]?.content ?? "";
   const results = messages.slice(start + 1).filter(message => message.role === "tool").map(message => { try { return JSON.parse(message.content); } catch { return { raw: String(message.content) }; } });
   if (!body.tools?.some(tool => tool.function.name === "browser")) { failures.push("the browser tool was not offered"); return reply(response, { content: "The browser tool was not offered." }); }
-  try { return reply(response, prompt.includes("Check the local app") ? localStep(results) : prompt.includes("Order the desk lamp") ? shopStep(results) : prompt.includes("Steer the browser") ? steerStep(results) : prompt.includes("Try the bypass shop") ? bypassStep(results) : { content: "Unknown prompt." }); }
+  try { return reply(response, prompt.includes("Check the local app") ? localStep(results) : prompt.includes("Order the desk lamp") ? shopStep(results) : prompt.includes("Steer the browser") ? steerStep(results) : prompt.includes("Try the bypass shop") ? bypassStep(results) : prompt.includes("Check the browser guidance") ? guidanceStep(results, messages) : { content: "Unknown prompt." }); }
   catch (error) { failures.push(String(error?.message ?? error)); return reply(response, { content: `Fixture failure: ${error.message}` }); }
 }, { metadata: true });
 
@@ -243,6 +273,19 @@ try {
   const send = async text => { await box.fill(text); await page.getByRole("button", { name: "Send message", exact: true }).click(); };
   const idle = () => page.getByRole("button", { name: "Send message", exact: true }).waitFor({ timeout: 90000 });
   assert.equal(await app.evaluate(() => globalThis.__sparkChatBrowser?.version), 1, "main installs the bridge");
+
+  // (0) The stored team predates the browser: Forge's list had run_command and got the browser, Scout's had not. The
+  // capabilities line names the browser.
+  step("migrated bots and the capabilities line");
+  const api = path => page.evaluate(async path => (await fetch(path, { cache: "no-store" })).json(), path);
+  const team = Object.fromEntries((await api("/api/bots")).bots.map(bot => [bot.id, bot]));
+  assert.deepEqual(team.coder.tools, [...LEGACY_TEAM[2].tools, "browser"], "Forge got the browser once");
+  assert.deepEqual(team.researcher.tools, LEGACY_TEAM[1].tools, "Scout, without run_command, did not");
+  assert.equal(team.spark.tools, undefined);
+  const capability = (await api("/api/capabilities")).capabilities.find(item => item.id === "browser");
+  assert.deepEqual(capability, { id: "browser", icon: "globe", label: "Browser", note: "built-in · private session", ready: true });
+  proof.checks.bots = { forge: team.coder.tools, scout: team.researcher.tools };
+  proof.checks.capability = capability;
 
   // (1) Auto mode on a loopback dev app: open, type + Enter, click, a filtered snapshot, a screenshot, console errors.
   step("local app run");
@@ -378,6 +421,34 @@ try {
   assert.deepEqual(await windows(), ["app"], "no browser window after the run");
   proof.checks.bypassRun = { cards: bypassTexts, posts: [...posts] };
 
+  // Agent guidance, still in Auto mode: with the repository's agent-browser skill and a plain one enabled, the head
+  // notes the browser skill only; of two browser-like command lines in one run, the first result carries the hint; both run.
+  step("guidance run: the skills note and the run_command hint");
+  const addSkill = content => page.evaluate(async content => { const response = await fetch("/api/integrations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "add-skill", content }) }); return { status: response.status, body: await response.json() }; }, content);
+  const added = [await addSkill(readFileSync(join(root, "skills/agent-browser/SKILL.md"), "utf8")), await addSkill("---\nname: writing\ndescription: Write clear project notes.\n---\n\nKeep it short.\n")];
+  assert.deepEqual(added.map(item => item.status), [200, 200], JSON.stringify(added.map(item => item.body.error)));
+  assert.ok(added[1].body.skills.every(skill => skill.enabled), JSON.stringify(added[1].body.skills.map(skill => [skill.name, skill.compatibility?.status])));
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await box.waitFor();
+  await send("Check the browser guidance.");
+  const guided = page.getByText(/^Guidance checked\./);
+  await guided.waitFor({ timeout: 90000 });
+  await idle();
+  assert.equal(await guided.innerText(), "Guidance checked. First hint: yes. Second hint: no.");
+  const listed = JSON.parse(/Available skills \(user-enabled local instructions\): (\[.*?\])\. When a skill matches/s.exec(observed.guidanceHead)?.[1] ?? "[]");
+  const browserSkill = listed.find(skill => skill.name === "agent-browser"), plainSkill = listed.find(skill => skill.name === "writing");
+  assert.equal(browserSkill?.note, "If you have the browser tool, use it to view, test and click pages instead of this skill, unless the user asks for this skill.", observed.guidanceHead.slice(0, 200));
+  assert.match(browserSkill.description, /Use only when the user asks for agent-browser or their installed Chrome; the app's built-in browser tool covers viewing, testing and clicking pages\./);
+  assert.ok(plainSkill && !("note" in plainSkill), JSON.stringify(plainSkill));
+  const [hinted, unhinted] = observed.guidance;
+  assert.equal(hinted.exitCode, 0); assert.match(hinted.stdout, /agent-browser open index\.html/, "the command ran");
+  assert.match(hinted.hint ?? "", /^The built-in browser tool does this in one call: browser \{"action":"open","url":"<file>\.html"\} returns console errors/);
+  assert.equal(unhinted.exitCode, 0); assert.match(unhinted.stdout, /msedge --headless/); assert.equal(unhinted.hint, undefined, "once per run");
+  await page.locator(".sp-receipt > summary").last().click();
+  const guidanceStages = await page.getByRole("list", { name: "Tool history" }).last().locator("li").evaluateAll(items => items.map(item => ({ label: item.querySelector("strong")?.textContent, state: item.dataset.state })));
+  assert.deepEqual(guidanceStages.filter(stage => stage.label === "Running a command").map(stage => stage.state), ["done", "done"], JSON.stringify(guidanceStages));
+  proof.checks.guidance = { note: browserSkill.note, hint: hinted.hint, secondHint: unhinted.hint ?? null };
+
   // (2) Ask mode on an "external" shop: the approval card, a decline that is an answer, controls that send nothing run,
   // and an order allowed once and sent exactly once.
   step("switch to Ask mode");
@@ -439,11 +510,30 @@ try {
   await page.locator(".sp-receipt > summary").last().click();
   await capture("shop-run-dark.png");
   proof.checks.shopRun = { orders: [...orders], declined: declined.error, windowsAfterRun: await windows() };
+
+  // Bot settings shows the migrated lists: Forge's Browser group is ticked, Scout's is not.
+  step("bot settings: the Browser group");
+  const botDialog = page.getByRole("dialog", { name: "Bot settings", exact: true });
+  const browserGroup = async name => {
+    await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name, exact: true }).click();
+    await page.getByRole("button", { name: `Configure ${name}`, exact: true }).click();
+    const group = botDialog.getByRole("checkbox", { name: /^Browser\b/ });
+    await group.waitFor();
+    await group.scrollIntoViewIfNeeded(); // so the capture shows the tool groups
+    return group.isChecked();
+  };
+  assert.equal(await browserGroup("Forge"), true, "Forge's list has the browser");
+  await capture("bot-tools-dark.png");
+  await botDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await botDialog.waitFor({ state: "hidden" });
+  assert.equal(await browserGroup("Scout"), false, "Scout's has not");
+  await botDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  proof.checks.botSettings = { forgeBrowser: true, scoutBrowser: false };
   assert.deepEqual(failures, []); assert.deepEqual(errors, []);
   assert.ok(siteHits.every(hit => hit.includes("127.0.0.1") || hit.includes(SHOP_HOST)), "only the loopback fixture was reached");
   proof.siteHits = siteHits.length; proof.modelRequests = requests.length;
   proof.passed = true;
-  console.log(`PASS agent browser tool: Auto mode on a loopback app (open, type + Enter, click, filtered snapshot, screenshot as evidence and in the receipt, the run's own notes in the panel at its end, a new-tab link followed with its query, console error and failed request), Send now during a wait keeps the page, verify4's bypasses in Auto mode (label, frame, closed shadow root, Enter, CR, a script's POST) each asked before anything left and two POSTs to one address on one counted card, Ask mode on an external shop (Allow once / Don't allow card, decline continues, controls that send nothing run, order sent once), no window left after any run. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
+  console.log(`PASS agent browser tool: Auto mode on a loopback app (open, type + Enter, click, filtered snapshot, screenshot as evidence and in the receipt, the run's own notes in the panel at its end, a new-tab link followed with its query, console error and failed request), Send now during a wait keeps the page, verify4's bypasses in Auto mode (label, frame, closed shadow root, Enter, CR, a script's POST) each asked before anything left and two POSTs to one address on one counted card, Ask mode on an external shop (Allow once / Don't allow card, decline continues, controls that send nothing run, order sent once), no window left after any run; a stored team migrated (Forge with run_command got the browser, Scout did not, shown in Bot settings), the capabilities line, the skills note in the head and one run_command hint per run. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
 } catch (error) { proof.error = String(error?.stack ?? error); proof.failures = failures; throw error; }
 finally {
   if (app) await app.close().catch(error => console.error(String(error)));

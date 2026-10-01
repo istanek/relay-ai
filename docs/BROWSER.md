@@ -1,15 +1,15 @@
 # Built-in browser
 
-Status 2026-10-01, branch `feature/agent-browser`: steps B1–B6 of the browser
+Status 2026-10-01, branch `feature/agent-browser`: steps B1–B9 of the browser
 plan are in. That is the shared request policy (`electron/browser-policy.js`),
 the HTML verifier built on it, the main-process sessions
 (`electron/browser-sessions.js`, bridge `globalThis.__sparkChatBrowser`), the
-server policy (`lib/browserPolicy.ts`), and the model-facing `browser` tool
-(`lib/browserTool.ts`), its wiring and its approval card. Still to come: the
-agent guidance (the skills note and the `run_command` hint, B7), the bundled
-bots' toolsets and their migration (B8), the capabilities line (B9) and the live
-view (B10). Until B8, bots with an explicit tool list (Picaso, Einstein, Elon)
-do not see the tool; Spark and Mia, which have no list, do.
+server policy (`lib/browserPolicy.ts`), the model-facing `browser` tool
+(`lib/browserTool.ts`), its wiring and its approval card, the agent guidance
+(the skills note and the `run_command` hint), the bots' toolsets with their
+one-time migration, and the capabilities line (see [Agent guidance, bots and
+the capabilities line](#agent-guidance-bots-and-the-capabilities-line)). Still
+to come: the live view (B10).
 
 The approval boundary is the network, not the element (decided after four
 verifications each found another element the classifier misread: controls a
@@ -388,7 +388,8 @@ without main.
   desktop app…". Its own tool group, **Browser**, keeps the existing groups
   unchanged. The stage label is "Using the browser" with a globe icon.
 - **Who may use it.** Delegated workers never (it is not in
-  `lib/workerPolicy.ts`); a bot's allow-list applies as for every tool.
+  `lib/workerPolicy.ts`); a bot's allow-list applies as for every tool, and a
+  list with `run_command` includes it (see [Bots](#bots)).
 - **Sessions.** The key is the run id, so handoffs inside a run share one
   session; without a run it is `conv:<conversationId>`. `lib/execution.ts`
   closes the run's session when the run ends, however it ends (completed,
@@ -524,6 +525,101 @@ without main.
 - **Binding.** The approval is bound like every other one (`lib/toolApprovals.ts`):
   a changed bot, model or connection before the decision invalidates it, stops
   the run, and the held request is cancelled.
+
+## Agent guidance, bots and the capabilities line
+
+Agents kept reaching for the agent-browser CLI skill and Edge or Chrome command
+lines, and nothing told them the app had a faster path. The guidance below is
+fixed text (`lib/browserGuidance.ts`), and none of it blocks anything: the
+skill stays registered and enabled, and the command runs. There is no change to
+`lib/prompts.ts` or to bot instructions.
+
+- **The tool description** already says to use it instead of browser CLIs,
+  browser skills or Edge/Chrome commands.
+- **A note on browser skills.** In the prompt's list of enabled skills, every
+  skill whose name or description says `browser`, `chrome`, `chromium`,
+  `playwright`, `puppeteer`, `selenium` or `headless` carries `"note": "If you
+  have the browser tool, use it to view, test and click pages instead of this
+  skill, unless the user asks for this skill."` Only when the bridge exists, so
+  `npm run dev` and node tests send exactly what they did. Availability never
+  changes within a process and the text is fixed, so the prompt's head stays
+  byte-identical for prompt caches. The wording holds for a bot whose list lacks
+  the tool (the skill list is shared by all bots) and for a skill that only
+  mentions a browser: it puts the tool in the skill's place for pages only.
+- **The skill itself.** `skills/agent-browser/SKILL.md` says in its description
+  and first paragraph to use it only when the user asks for agent-browser or
+  their installed Chrome. The registry may point to another copy of the skill;
+  the note covers that one.
+- **One hint per run.** The first `run_command` in a run whose command line
+  drives or opens a browser (`agent-browser`, Edge or Chrome with `--headless`,
+  `--screenshot` or `--dump-dom`, Playwright, Puppeteer, Selenium, or an `.html`
+  file or a browser opened with `Start-Process`, `start`, `Invoke-Item`, `ii`,
+  `explorer` or `open`) gets a `hint` field after the command's own fields: "The
+  built-in browser tool does this in one call: browser
+  {"action":"open","url":"<file>.html"} returns console errors, failed requests
+  and a canvas check; use action screenshot for an image." Only when the speaker
+  has the tool (`availableTools`), and once per run (keyed by the run's progress
+  tracker), however the command ended. The command has already run when the
+  hint is added (`lib/runLoopDispatch.ts`). Each hint writes a `browser.hint`
+  log line with the run id only, never the command line (it can carry
+  credentials), so the log shows how often a model still reached for one.
+
+### Bots
+
+A bot's tool list is an allow-list; a bot without one sees every tool.
+
+- **The rule.** A bot whose list has `run_command` could already drive any
+  browser through the shell, as the agent-browser skill does, so it gets
+  `browser` too: the faster channel for the same thing, whose requests to
+  external sites always ask. A list without `run_command` is left as it is.
+- **The bundled team.** `lib/defaultBots.ts` is generated from an export and not
+  edited by hand; `bundledBots()` applies the rule when the team loads. Picaso
+  and Einstein get the browser, Elon (no `run_command`) does not, and Spark and
+  Mia, without a list, see it anyway. The presets the tests use have no lists.
+- **Stored profiles.** `bots()` applies the rule once, at this version's first
+  read of a profile, under the settings flag `bot_tools_browser_v1`, whose value
+  lists the bots that got it (`[]` when none did, a fresh profile included). It
+  only adds: no other field and no other list changes. The lists and the flag
+  are written in one statement, so they land together, also inside the import
+  transaction of `lib/botTransfer.ts`. From then on the lists are the user's: a
+  bot the user takes the Browser group from keeps that choice. The log line
+  `bots.migrated` counts the bots that got it.
+- **Release notes.** The migration changes what Picaso, Einstein and every
+  stored bot with `run_command` send in the desktop app: the tool's schema in
+  every request (see [What it costs](#what-it-costs-on-small-windows)).
+
+### Capabilities
+
+`/api/capabilities` lists **Browser**: "built-in · private session" with the
+bridge, "desktop app only" without (`ready` follows).
+
+### What it costs on small windows
+
+Measured on 2026-10-01 with `scripts/prefix-replay.mjs` (its scripted two-run
+coding conversation: 14 requests by Spark, who sees every tool), once as node
+runs it and once with a stand-in bridge preloaded, so that the catalog is the
+desktop app's. These are replay figures, not live runs:
+
+| | 16k window | 32k window |
+|---|---|---|
+| Tool catalog in every request | +1,434 bytes for cloud providers, +1,368 on llama.cpp (projected schema); the app budgets 478 estimated tokens for it on both | the same |
+| Response limit (`max_tokens`) | 3,766 → 3,288 on the first request; 2,756 → 2,597 once history is compacted | 478 to 531 lower on every request below the 16,384 ceiling, e.g. 12,087 → 11,609 |
+| History kept by each compaction step | 5,514 → 5,195 estimated tokens; still 10 steps | budget 16,462 → 16,118; still 1 step |
+| Prompt re-processed over the conversation | 60.4 → 59.2 KB on llama.cpp (less history), reuse 94% → 95% | 78.6 → 80.1 KB, reuse 93% |
+| Runs | all completed | all completed |
+
+- So a bot that sees the tool gives about 3% of a 16k window to its schema:
+  two thirds from the history it keeps and one third from its response limit
+  once compaction runs, all from the response limit before that. Spark and
+  Mia have paid this since the tool came (B4); the bot migration adds Picaso,
+  Einstein and stored bots with `run_command`.
+- The note adds 136 bytes (about 46 estimated tokens) to the head per enabled
+  browser-like skill, in the desktop app only. The agent-browser skill's
+  longer description adds 109 bytes (about 37) wherever it is enabled. The hint
+  adds 207 bytes, once per run, after a browser-like command only.
+- Without a bridge the replay's figures did not change: the default, 16k and
+  32k runs match the previous commit's, except for the ±1-token differences in
+  compaction sizes that two runs of the same commit also show.
 
 ## Request policy
 
@@ -797,6 +893,26 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
       look, is refused on an external site and runs on the user's own page.
   - `tests/chat-turns.test.mjs`: a finished run opens its own document in the
     review panel, never the screenshot it took last.
+  - `tests/browser-guidance.test.mjs` (agent guidance, bots, capabilities):
+    - the repository's agent-browser skill and a Playwright one carry the note,
+      a plain skill does not, only with a bridge; the skill list and the
+      prompt's head are byte-identical across calls and differ from the
+      bridgeless ones by the note alone;
+    - through the run loop's dispatcher, with real commands that only print
+      themselves: the first browser-like command of a run carries the hint
+      after its own fields and ran (exit 0, its output), a second one in the
+      same run and an ordinary one carry none, a new run gets it again, and
+      each hint's log line holds the run id only; no hint without a bridge or
+      for a bot whose list lacks the browser;
+    - the bundled team: Picaso and Einstein get the browser, Elon does not,
+      Spark and Mia keep no list, the generated file is unchanged, and the
+      catalog still needs the bridge;
+    - a stored profile: only lists with `run_command` get it, nothing else
+      changes, the flag names them, a second read changes nothing, and a list
+      the user saves without it keeps it out; a fresh profile is marked on its
+      first read; inside a caller's transaction the migration rolls back with
+      it and runs again on the next read;
+    - `/api/capabilities` with and without the bridge.
 - **`scripts/ui-browser.mjs`** runs against the actual `electron/main.js` and the
   built standalone server. It uses an isolated profile and workspace, loopback
   fixtures only, and fixture CDN and external host names mapped to loopback with
@@ -903,7 +1019,16 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   - in Ask mode on the shop: the card with Allow once and Don't allow (light
     and dark, surviving a reload), a decline the run continues from, controls
     that send nothing running without a card, and the allowed order sent
-    exactly once while the declined one never reached the server.
+    exactly once while the declined one never reached the server;
+  - the guidance, bots and capabilities line on a profile seeded as an older
+    version stored it: Forge, whose list has `run_command`, has the browser
+    at the first start (`/api/bots`, and its Browser group ticked in Bot
+    settings) while Scout's list is unchanged; `/api/capabilities` says
+    "built-in · private session"; with the repository's agent-browser skill
+    and a plain one added through the integrations API, the head the model
+    receives notes the browser skill only, and of two browser-like command
+    lines in one Auto-mode run the first result carries the hint while both
+    run and end done.
 - **`scripts/browser-hold-probe.mjs`**, a bare Electron probe of the
   `webRequest` mechanics the boundary rests on (loopback only; run it with
   `node_modules/electron/dist/electron.exe`, `HOLD_MS` shortens the hold): a

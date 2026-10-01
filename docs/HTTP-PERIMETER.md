@@ -16,7 +16,13 @@ no token in a URL, config file, renderer preload or environment inherited by too
 native request hook strips any supplied `x-spark-desktop-session` header and adds
 the real value only for the exact app origin and an authorized app frame. Requests
 to other origins lose that header, including redirected requests. Hidden page
-readers and verifiers use independent sessions. The renderer uses ordinary fetch,
+readers and verifiers use independent sessions. So does the agent's built-in
+browser ([BROWSER.md](BROWSER.md)): each of its sessions is a separate in-memory
+partition whose webContents are never registered, so no request from it carries
+the header, and its request policy refuses the app origin outright, in every
+scheme and on every loopback name for the app's port. The model reaches it only
+through the `browser` tool; `/api/capabilities` only says whether it exists, and
+no route exposes it. The renderer uses ordinary fetch,
 multipart uploads, images, downloads and fetch-based SSE; it does not read the
 token. A compromised app renderer can still invoke app APIs, so this boundary is
 not a claim to solve XSS or a privileged same-user process attack.
