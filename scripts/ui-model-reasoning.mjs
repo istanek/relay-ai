@@ -3,20 +3,26 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { LAGUNA_TEMPLATE } from "../tests/fixtures/chat-templates.mjs";
 
 /**
  * The model menu's Reasoning control (app/ModelPicker.tsx). For a model on the app's local llama.cpp connection it
  * offers Connection setting, On and Off: Off is saved with the UI preferences, the collapsed menu says "thinking off",
  * and the next request asks the template for enable_thinking false; back to Connection setting, it thinks again. A
  * change while a task runs applies from the next message. Tab reaches the control, arrow keys still move among the
- * models, Escape closes the menu. An Ollama connection offers levels; Claude is disabled with the Settings note.
+ * models, Escape closes the menu. The marker says what the model really gets: when the server's chat template thinks only
+ * when asked (Laguna-XS-2.1), Auto keeps thinking off and the menu says so, and On asks it to think. An Ollama connection
+ * offers levels; glm-5.3-flash cannot turn thinking off, so Off shows its lowest level with the Settings note. Claude is
+ * disabled with the Settings note.
  * Light and dark captures. Mock providers, its own temporary profile and workspace; no real model or key.
  *
  *   SPARK_PLAYWRIGHT_MODULE=<playwright/index.mjs> SPARK_BUILD_DIR=.next-check node scripts/ui-model-reasoning.mjs
  */
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
-const LOCAL = "qwen-thinking-fixture";
+const LOCAL = "qwen-thinking-fixture", QWEN3_LIKE = "{% if enable_thinking is defined and enable_thinking is false %}<think></think>{% endif %}";
+// The chat template the fake llama-server reports; switched to Laguna's to check what Auto then means.
+let template = QWEN3_LIKE;
 let app, release = () => {};
 const errors = [], chats = [], output = join(root, "tests/.tmp/ui-model-reasoning");
 
@@ -24,7 +30,7 @@ const errors = [], chats = [], output = join(root, "tests/.tmp/ui-model-reasonin
 const typed = body => body.messages.filter(message => message.role === "user" && typeof message.content === "string" && !message.content.startsWith("[")).at(-1)?.content ?? "";
 // The app's llama-server: LLAMA_PORT points here, so this connection is the local one. Its /props names a chat template.
 const llama = await fakeProvider(async (body, response, _count, request) => {
-  if (request.url === "/props") return response.end(JSON.stringify({ chat_template: "{% if enable_thinking is defined and enable_thinking is false %}<think></think>{% endif %}", default_generation_settings: { n_ctx: 32768 }, total_slots: 4, model_alias: LOCAL }));
+  if (request.url === "/props") return response.end(JSON.stringify({ chat_template: template, default_generation_settings: { n_ctx: 32768 }, total_slots: 4, model_alias: LOCAL }));
   if (request.method === "GET") return response.end(JSON.stringify({ data: [{ id: LOCAL }] }));
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Reasoning fixture" }, finish_reason: "stop" }] }));
   const text = typed(body), round = chats.filter(item => item.text === text).length + 1;
@@ -38,7 +44,7 @@ const llama = await fakeProvider(async (body, response, _count, request) => {
 }, { metadata: true });
 // An Ollama connection (levels) and a Claude connection (disabled); neither gets a chat request here.
 const ollama = await fakeProvider(async (_body, response, _count, request) => {
-  if (request.method === "GET") return response.end(JSON.stringify({ data: [{ id: "cloud-fixture" }] }));
+  if (request.method === "GET") return response.end(JSON.stringify({ data: [{ id: "cloud-fixture" }, { id: "glm-5.3-flash" }] }));
   response.writeHead(404); response.end("No inference in this check.");
 }, { metadata: true });
 const claude = await fakeProvider(async (_body, response, _count, request) => {
@@ -190,6 +196,32 @@ try {
   assert.equal(await marker.count(), 0, "On is the model's default depth");
   requests = await send("With On.");
   assert.deepEqual(requests.map(item => [item.enable, item.effort]), [[true, undefined]]);
+
+  // The server now serves a template that thinks only when asked (Laguna-XS-2.1). After a refresh the menu reads it: under
+  // the connection's Auto the model is not asked to think, and the marker and a note say so; On asks it to think.
+  template = LAGUNA_TEMPLATE;
+  await choose("");
+  const refreshed = page.waitForResponse(response => response.url().endsWith("/api/models"));
+  await menu.getByRole("button", { name: "Refresh", exact: true }).click();
+  await refreshed;
+  const lagunaNote = "This model thinks only when asked, so Auto keeps thinking off. Choose On to think.";
+  await menu.getByText(lagunaNote, { exact: true }).waitFor();
+  await menu.locator(".sp-model-reasoning").scrollIntoViewIfNeeded();
+  await capture("menu-laguna-auto-light.png");
+  await closeMenu();
+  assert.equal((await marker.innerText()).trim(), "· thinking off", "Auto keeps the template's own default");
+  requests = await send("Laguna by default.");
+  assert.deepEqual(requests.map(item => [item.enable, item.think]), [[false, false]], "not forced to think");
+  await choose("on");
+  await closeMenu();
+  assert.equal((await marker.innerText()).trim(), "· thinking on");
+  requests = await send("Laguna asked.");
+  assert.deepEqual(requests.map(item => item.enable), [true]);
+  template = QWEN3_LIKE;
+  await openMenu();
+  const restored = page.waitForResponse(response => response.url().endsWith("/api/models"));
+  await menu.getByRole("button", { name: "Refresh", exact: true }).click();
+  await restored;
   await choose("off");
   await closeMenu();
 
@@ -202,6 +234,16 @@ try {
   await closeMenu();
   assert.equal(await marker.count(), 0);
   assert.deepEqual((await saved()).map(item => [item.model, item.reasoning]), [[LOCAL, "off"], ["cloud-fixture", "auto"]], "each model keeps its own choice");
+
+  // glm-5.3-flash cannot turn thinking off: Off is its lowest level, and the menu says so, as Settings does.
+  await pick("glm-5.3-flash");
+  assert.equal((await marker.innerText()).trim(), "· high reasoning", "the connection's High");
+  await choose("off");
+  await menu.getByText("This model cannot turn thinking off; Off uses its lowest level, low.", { exact: true }).waitFor();
+  await menu.locator(".sp-model-reasoning").scrollIntoViewIfNeeded();
+  await capture("menu-glm-off-light.png");
+  await closeMenu();
+  assert.equal((await marker.innerText()).trim(), "· low reasoning", "what glm really gets, not \"thinking off\"");
 
   // Claude: disabled, with the note Settings shows.
   await pick("claude-fixture");
@@ -228,8 +270,9 @@ try {
   await closeMenu();
   assert.deepEqual(errors, []);
   writeFileSync(join(output, "proof.json"), JSON.stringify({ localOptions: ["Connection setting (Auto)", "On", "Off"], offSaved: true, marker: "thinking off", offWire: false,
-    reloaded: true, backToConnection: true, runKeptChoice: true, nextMessageChanged: true, onWire: true, ollamaLevels: true, claudeDisabled: true, keyboard: true, darkTheme: true, errors }, null, 2));
-  console.log("Model reasoning UI passed: On/Off for the local llama.cpp model, Off saved, marked and sent as enable_thinking false, reload, back to the connection's setting, a change during a run applies from the next message, keyboard, Ollama levels, Claude disabled, light and dark.");
+    reloaded: true, backToConnection: true, runKeptChoice: true, nextMessageChanged: true, onWire: true, lagunaAuto: { marker: "thinking off", wire: false, note: lagunaNote }, lagunaOn: { marker: "thinking on", wire: true },
+    glmOff: { marker: "low reasoning", note: true }, ollamaLevels: true, claudeDisabled: true, keyboard: true, darkTheme: true, errors }, null, 2));
+  console.log("Model reasoning UI passed: On/Off for the local llama.cpp model, Off saved, marked and sent as enable_thinking false, reload, back to the connection's setting, a change during a run applies from the next message, keyboard, Laguna's template kept off under Auto with the note and asked to think by On, Ollama levels, glm Off shown as low reasoning with the note, Claude disabled, light and dark.");
 } finally {
   release();
   await app?.close().catch(() => {});

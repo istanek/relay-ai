@@ -1,12 +1,16 @@
 import type { Endpoint } from "./provider";
 import { providerHeaders, hostedProtocol, isOllamaEndpoint } from "./providerProtocol";
-import { parseThinking, rememberThinking, type ThinkingLevels } from "./reasoning";
+import { fallbackThinking, knownTemplate, knownThinking, parseThinking, rememberTemplate, rememberThinking, type ThinkingLevels } from "./reasoning";
+import { templateReasoning, type TemplateReasoning } from "./templateReasoning";
+import type { ModelThinking } from "./reasoningMenu";
 
 /** A llama.cpp chat template that renders a past turn's reasoning: "run" at least in the current tool loop, "all" also
  * across user messages (lib/reasoningEcho.ts). */
 export type PastReasoning = "run" | "all";
-/** pastReasoning: only for a llama.cpp server on this machine or network. */
-export type ModelContext = { limit: number; maxOutputTokens?: number; ollamaContext?: number; supportsThinking?: boolean; supportsImages?: boolean; systemMessagesFirst?: boolean; thinking?: ThinkingLevels; pastReasoning?: PastReasoning };
+/** pastReasoning: only for a llama.cpp server on this machine or network. template: what a llama.cpp server's chat template
+ * does with thinking (lib/templateReasoning.ts). */
+export type ModelContext = { limit: number; maxOutputTokens?: number; ollamaContext?: number; supportsThinking?: boolean; supportsImages?: boolean; systemMessagesFirst?: boolean; thinking?: ThinkingLevels; pastReasoning?: PastReasoning;
+  template?: TemplateReasoning };
 const positive = (value: unknown): number | undefined => typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
 /** A chat template that renders past reasoning: llama.cpp hands it the turn's reasoning_content (as `thinking` to gpt-oss). */
 export const rendersReasoning = (template: unknown): boolean => typeof template === "string" && /reasoning_content|message\.(?:reasoning|thinking)\b/.test(template);
@@ -32,7 +36,8 @@ export function isLocalHost(hostname: string): boolean {
 type Facts =
   | { kind: "anthropic"; maxInput?: number; maxOutput?: number }
   | { kind: "ollama"; showed: boolean; limits: number[]; supportsImages?: boolean; thinking?: ThinkingLevels; native: boolean; supportsThinking: boolean; running?: number }
-  | { kind: "openai"; served?: number; listed?: number; supportsImages?: boolean; systemFirst: boolean; pastReasoning?: PastReasoning };
+  /** template: parsed from /props; templateRead: /props answered for certain (a template, or none), so it replaces what was known. */
+  | { kind: "openai"; served?: number; listed?: number; supportsImages?: boolean; systemFirst: boolean; pastReasoning?: PastReasoning; template?: TemplateReasoning; templateRead: boolean };
 type Probe = { facts: Facts; complete: boolean };
 type Reply = { ok: boolean; status: number; data: any } | null;
 
@@ -45,7 +50,7 @@ async function probe(endpoint: Endpoint, model: string, timeoutMs: number, calle
   const headers = providerHeaders(endpoint);
   const root = endpoint.baseUrl.replace(/\/v1$/, "");
   const replies: Reply[] = [];
-  const read = async (url: string, body?: unknown) => {
+  const answer = async (url: string, body?: unknown): Promise<Reply> => {
     let reply: Reply = null;
     try {
       const response = await fetch(url, { method: body ? "POST" : "GET", redirect: "error", headers: { ...headers, ...(body ? { "content-type": "application/json" } : {}) },
@@ -54,9 +59,11 @@ async function probe(endpoint: Endpoint, model: string, timeoutMs: number, calle
       if (!response.ok) await response.body?.cancel().catch(() => {});
     } catch { caller?.throwIfAborted(); }
     replies.push(reply);
-    return reply?.data ?? null;
+    return reply;
   };
-  const complete = () => replies.every(reply => reply && (reply.ok || reply.status === 404 || reply.status === 405));
+  const read = async (url: string, body?: unknown) => (await answer(url, body))?.data ?? null;
+  const definite = (reply: Reply) => Boolean(reply && (reply.ok || reply.status === 404 || reply.status === 405));
+  const complete = () => replies.every(definite);
   if (endpoint.type === "anthropic") {
     const data = await read(`${endpoint.baseUrl}/models/${encodeURIComponent(model)}`);
     return { facts: { kind: "anthropic", maxInput: positive(data?.max_input_tokens), maxOutput: positive(data?.max_tokens) }, complete: complete() };
@@ -75,7 +82,8 @@ async function probe(endpoint: Endpoint, model: string, timeoutMs: number, calle
     }
     return { facts, complete: complete() };
   }
-  const [props, models] = await Promise.all([hostedProtocol(endpoint) ? null : read(`${root}/props`), read(`${endpoint.baseUrl}/models`)]);
+  const [propsReply, models] = await Promise.all([hostedProtocol(endpoint) ? null : answer(`${root}/props`), read(`${endpoint.baseUrl}/models`)]);
+  const props = propsReply?.data ?? null, template = templateReasoning(props?.chat_template);
   const entry = models?.data?.find?.((item: { id: string }) => item.id === model);
   // Only a local template that renders reasoning is asked; a server without /apply-template (older builds) gets "run".
   let pastReasoning: PastReasoning | undefined;
@@ -84,14 +92,19 @@ async function probe(endpoint: Endpoint, model: string, timeoutMs: number, calle
     pastReasoning = typeof rendered?.prompt === "string" && rendered.prompt.includes(REASONING_PROBE_MARK) ? "all" : "run";
   }
   return { complete: complete(), facts: { kind: "openai", systemFirst: typeof props?.chat_template === "string" && Boolean(props.chat_template), ...(pastReasoning ? { pastReasoning } : {}),
+    ...(template ? { template } : {}), templateRead: definite(propsReply),
     supportsImages: typeof props?.modalities?.vision === "boolean" && (!props.model_alias || props.model_alias === model) ? props.modalities.vision : undefined,
     served: positive(props?.default_generation_settings?.n_ctx), listed: positive(entry?.context_length) ?? positive(entry?.max_model_len) ?? positive(entry?.meta?.n_ctx_train) } };
 }
 
 function fromFacts(endpoint: Endpoint, model: string, facts: Facts, requested: number): ModelContext {
   if (facts.kind === "anthropic") return { limit: Math.min(requested, facts.maxInput ?? requested), maxOutputTokens: facts.maxOutput };
-  if (facts.kind === "openai") return { systemMessagesFirst: facts.systemFirst, supportsImages: facts.supportsImages, limit: Math.min(requested, facts.served ?? requested, facts.listed ?? requested),
-    ...(facts.pastReasoning ? { pastReasoning: facts.pastReasoning } : {}) };
+  if (facts.kind === "openai") {
+    // A server that did not answer this time keeps what an earlier answer told about its template.
+    if (facts.templateRead) rememberTemplate(endpoint, model, facts.template);
+    return { systemMessagesFirst: facts.systemFirst, supportsImages: facts.supportsImages, limit: Math.min(requested, facts.served ?? requested, facts.listed ?? requested),
+      ...(facts.pastReasoning ? { pastReasoning: facts.pastReasoning } : {}), ...(facts.template ? { template: facts.template } : {}) };
+  }
   if (facts.showed) rememberThinking(endpoint, model, facts.thinking);
   const levels = facts.thinking ? { thinking: facts.thinking } : {};
   if (facts.limits.length) {
@@ -148,6 +161,33 @@ export async function modelContext(endpoint: Endpoint, model: string, requested:
     cache.pending.set(key, pending = started);
   }
   return fromFacts(endpoint, model, await untilAborted(pending, signal), requested);
+}
+
+/**
+ * What the model menu needs to say what each model of a connection really gets (lib/reasoningMenu.ts): Ollama's levels a
+ * run read, or the built-in ones, and the chat template of a llama.cpp server on this machine or network, read from /props
+ * as discovery reads it, for the model it serves. No cloud request: the menu asks every minute.
+ */
+export async function menuThinking(endpoint: Endpoint, models: string[]): Promise<Record<string, ModelThinking> | undefined> {
+  const facts: Record<string, ModelThinking> = {};
+  if (endpoint.type === "anthropic") return undefined;
+  if (isOllamaEndpoint(endpoint)) {
+    for (const model of models) { const levels = knownThinking(endpoint, model) ?? fallbackThinking(model); if (levels) facts[model] = { levels }; }
+  } else if (!hostedProtocol(endpoint)) {
+    for (const model of models) { const template = knownTemplate(endpoint, model); if (template) facts[model] = { template }; }
+    const root = endpoint.baseUrl.replace(/\/v1$/, "");
+    if (isLocalHost(new URL(root).hostname)) {
+      try {
+        const response = await fetch(`${root}/props`, { headers: providerHeaders(endpoint), redirect: "error", signal: AbortSignal.timeout(2000) });
+        const props = response.ok ? await response.json() : null;
+        if (!response.ok) await response.body?.cancel().catch(() => {});
+        const template = templateReasoning(props?.chat_template);
+        const served = typeof props?.model_alias === "string" && models.includes(props.model_alias) ? props.model_alias : models.length === 1 ? models[0] : undefined;
+        if (template && served) { facts[served] = { template }; rememberTemplate(endpoint, served, template); }
+      } catch { /* The menu keeps what discovery knew. */ }
+    }
+  }
+  return Object.keys(facts).length ? facts : undefined;
 }
 
 /** Recover only explicitly reported context capacities, never an arbitrary token count in an error. */

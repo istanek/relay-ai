@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { join, resolve } from "node:path";
 import { addObservation, getObservation, getAgentState, listAttachments, listMessages, listRuns, markObservationsPacked, newestMessageId, restoreCompaction, runContextBlocks, saveCompaction, saveObservationSummary, saveReasoningFrom, type CompactionRecord } from "./db";
 import { excerpt } from "./limits";
 import { project, splitHandle } from "./observations";
@@ -110,12 +111,24 @@ function envelopeOverhead(message: Message): number {
 }
 const overheadOf = (units: Unit[]) => units.reduce((sum, unit) => sum + unit.overhead, 0);
 
+/** Two spellings of one folder; Windows paths ignore case. */
+const folderKey = (path: string) => process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path);
+const sameFolder = (a: string, b: string) => folderKey(a) === folderKey(b);
+
 /** The history as stored: an observation or a recorded argument is packed when a compaction step packed it. mode "full":
  * everything in full, as it would be after restoreCompaction. echo: which of the model's own turns carry their reasoning
- * back to a local llama.cpp thinking template (lib/reasoningEcho.ts). */
-function messageUnits(conversationId: string, current?: RunContextRef, mode: "stored" | "full" = "stored", echo?: ReasoningEcho): Unit[] {
+ * back to a local llama.cpp thinking template (lib/reasoningEcho.ts). workspace: the request's own, against which a saved
+ * attachment's path is told. */
+function messageUnits(conversationId: string, current?: RunContextRef, mode: "stored" | "full" = "stored", echo?: ReasoningEcho, workspace?: string): Unit[] {
   const rows = listMessages(conversationId);
   const attachments = listAttachments(rows.filter(row => row.role === "user" || row.role === "tool").map(row => row.id));
+  // A saved attachment is told relative to the workspace its run saved it in, so after the default workspace changes an
+  // older message still points at its file there, as a full path; in the same workspace it reads exactly as before.
+  const roots = new Map(listRuns(conversationId).map(run => [run.id, run.workspace]));
+  const savedAt = (runId: string | null | undefined, path: string) => {
+    const root = runId ? roots.get(runId) : undefined;
+    return root && workspace && !sameFolder(root, workspace) ? join(root, ...path.split("/")) : path;
+  };
   const results = new Map(rows.filter(row => row.role === "tool").map(row => [row.tool_call_id, row]));
   const echoed = echo ? echoedTurns(rows, echo, echo.scope === "all" ? listRuns(conversationId) : []) : new Map<string, "current" | "earlier">();
   const units: Unit[] = [];
@@ -151,12 +164,12 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
       const files = attachments.filter(item => item.message_id === row.id);
       // A saved original is named where the model already reads about the attachment; a row without one (older
       // messages, the setting off, a failed save) renders exactly as before, so an existing prefix does not change.
-      const text = [row.content, ...files.filter(file => file.kind === "document").map(file => `\n--- attached: ${file.name}${file.workspace_path ? ` (saved as ${file.workspace_path})` : ""} ---\n${file.text}`)].join("\n");
+      const text = [row.content, ...files.filter(file => file.kind === "document").map(file => `\n--- attached: ${file.name}${file.workspace_path ? ` (saved as ${savedAt(row.run_id, file.workspace_path)})` : ""} ---\n${file.text}`)].join("\n");
       const images = files.filter(file => file.kind === "image" && file.data);
       // A note on a user row (an earlier steering message that the round's note follows) comes after it, in its unit.
       units.push(unitOf({ ids: [row.id], key: row.id, user: true, packed: 0, ...(earlier.length ? { block: "earlier" as const } : {}), messages: [...earlier.map(envelope), { role: "user", content: images.length ? [
         { type: "text", text }, ...images.flatMap(file => [
-          { type: "text" as const, text: `Image attachment: ${file.name} (attachment_id: ${file.id}${file.workspace_path ? `, saved as ${file.workspace_path}` : ""})` },
+          { type: "text" as const, text: `Image attachment: ${file.name} (attachment_id: ${file.id}${file.workspace_path ? `, saved as ${savedAt(row.run_id, file.workspace_path)}` : ""})` },
           { type: "image_url" as const, image_url: { url: file.data } },
         ]),
       ] : text }, ...(row.runtime_note ? [note(row.runtime_note)] : [])] }));
@@ -256,7 +269,7 @@ function indispensable(units: Unit[]): (unit: Unit) => boolean {
 
 /** echo: the reasoning policy the request renders with; dropped: its step changed which turns carry reasoning. */
 type Plan = { units: Unit[]; kept: (unit: Unit) => boolean; selected: Unit[]; omitted: Unit[]; fresh: Unit[]; packs: Unit[];
-  forced: boolean; restore: boolean; compacted: boolean; overflow: boolean; wire: ReturnType<typeof contextWire>; echo?: ReasoningEcho; dropped: boolean;
+  forced: boolean; restore: boolean; compacted: boolean; overflow: boolean; wire: ReturnType<typeof contextWire>; workspace: string; echo?: ReasoningEcho; dropped: boolean;
   /** The stored memory and task the request shows, unless it rebuilds the memory. */
   memory: string; task: string; rebuild: boolean; refit: boolean;
   /** Token estimates: the budget, the step's target, the stored state as rendered, the plan without the memory message, that message. */
@@ -278,13 +291,13 @@ function planContext(conversationId: string, cfg: TurnConfig, workspace: string,
   const sized = { limit, historyBudget: compactionBudget(limit, toolTokens, cfg.outputReserve ?? cfg.maxTokens) };
   const echoAt = (from: string, omitted: Iterable<string>) => reasoningEcho(cfg, sized, bot?.id, from, omitted);
   let echo = echoAt(state.reasoningFrom, state.omittedIds);
-  let units = messageUnits(conversationId, cfg.runContext, "stored", echo);
+  let units = messageUnits(conversationId, cfg.runContext, "stored", echo, workspace);
   let omittedKeys = new Set(state.omittedIds), memory = state.memory, task = state.compaction?.task ?? "", restore = false;
   // History compacted for a smaller window (or before this version, which kept no record) comes back whole at a run's
   // first request when it fits well below the threshold: a larger model, or a raised window, gets the whole history. It is
   // processed again from its start, so no earlier run's turn keeps its reasoning (lib/reasoningEcho.ts).
   if (cfg.restoreHistory && (state.compaction ? state.compaction.limit < limit : omittedKeys.size > 0)) {
-    const whole = echo && echoAt(newestMessageId(conversationId), []), full = messageUnits(conversationId, cfg.runContext, "full", whole);
+    const whole = echo && echoAt(newestMessageId(conversationId), []), full = messageUnits(conversationId, cfg.runContext, "full", whole, workspace);
     if (estimateTokens(wire(full)) <= COMPACT_LOW * budget) { units = full; omittedKeys = new Set(); memory = ""; task = ""; restore = true; echo = whole; }
   }
   const layout = (all: Unit[]) => {
@@ -296,7 +309,7 @@ function planContext(conversationId: string, cfg: TurnConfig, workspace: string,
   const stored = omitted.length ? compactedMessage(memory, task) : undefined;
   const storedTokens = stored ? estimateTokens([stored]) : 0;
   const before = base + storedTokens;
-  const plan: Plan = { units, kept, selected, omitted, fresh: [], packs: [], forced: false, restore, compacted: restore, overflow: false, wire, echo, dropped: false,
+  const plan: Plan = { units, kept, selected, omitted, fresh: [], packs: [], forced: false, restore, compacted: restore, overflow: false, wire, workspace, echo, dropped: false,
     memory: stored ? memory : "", task: stored ? task : "", rebuild: false, refit: false, budget, goal: budget, before, base, memoryTokens: storedTokens };
   if (before <= COMPACT_HIGH * budget && before - margin <= ceiling) return plan;
 
@@ -307,7 +320,7 @@ function planContext(conversationId: string, cfg: TurnConfig, workspace: string,
   // the current run's newest (lib/reasoningEcho.ts).
   const shown = new Map(units.map(unit => [unit.key, unit.reasoning]));
   const horizon = (sent: Unit[]) => stepHorizon(conversationId, echo!, new Set(sent.flatMap(unit => unit.ids)));
-  if (!restore && echo) ({ kept, selected, omitted, margin, base } = layout(units = messageUnits(conversationId, cfg.runContext, "stored", echoAt(horizon(selected), omittedKeys))));
+  if (!restore && echo) ({ kept, selected, omitted, margin, base } = layout(units = messageUnits(conversationId, cfg.runContext, "stored", echoAt(horizon(selected), omittedKeys), workspace)));
   const goal = Math.floor(COMPACT_LOW * budget);
   let work = [...selected];
   const packs: Unit[] = [], fresh: Unit[] = [];
@@ -341,7 +354,7 @@ function planContext(conversationId: string, cfg: TurnConfig, workspace: string,
   let dropped = false;
   if (!restore && echo) {
     echo = echoAt(horizon(work), [...omittedKeys, ...fresh.flatMap(keysOf)])!;
-    const next = new Map(messageUnits(conversationId, cfg.runContext, "stored", echo).map(unit => [unit.key, unit]));
+    const next = new Map(messageUnits(conversationId, cfg.runContext, "stored", echo, workspace).map(unit => [unit.key, unit]));
     const packed = new Set(packs.map(unit => unit.key));
     work = work.map(unit => {
       const again = next.get(unit.key) ?? unit, packing = packed.has(unit.key) ? again.pack?.() : undefined;
@@ -422,7 +435,7 @@ async function compact(conversationId: string, requestIndex: number, cfg: TurnCo
   }
   // The history as later requests render it from the stored state.
   const omittedKeys = new Set(plan.omitted.flatMap(keysOf)), fresh = plan.fresh;
-  const units = messageUnits(conversationId, cfg.runContext, "stored", plan.echo), isKept = indispensable(units);
+  const units = messageUnits(conversationId, cfg.runContext, "stored", plan.echo, plan.workspace), isKept = indispensable(units);
   const selected = units.filter(unit => isKept(unit) || !keysOf(unit).some(key => omittedKeys.has(key)));
   const state = getAgentState(conversationId);
   // A second step in one request (a refit after a note is told again) keeps the first one's account of the memory.

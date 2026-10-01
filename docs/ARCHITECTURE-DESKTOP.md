@@ -166,16 +166,24 @@ upload route keeps each original byte for byte under the agent home's
 storing the user message, copies each sent original into `attachments/` at the
 root of the run's workspace through `resolveInside` (the file tools'
 confinement), then deletes the pending copy. A removed attachment is never sent,
-so it is never written; unsent originals are swept after a day. Names are
-basenames with Windows-invalid characters and device names replaced, trailing
-dots/spaces removed and a 100-character cap; a different file is never
-overwritten (`-2`, `-3` …) and identical bytes reuse the existing file. The
-attachment row stores `workspace_path` (or `save_error`), and the model reads it
-on the line it already gets: `Image attachment: hero.png (attachment_id: …,
-saved as attachments/hero.png)` or `--- attached: brief.pdf (saved as
-attachments/brief.pdf) ---`. Rows without a path render exactly as before. A
-failed save does not stop the message. Settings > Agent > Save chat attachments
-into the workspace turns this off (`harness.settings.saveAttachments`).
+so it is never written; unsent originals are swept after a day, at app start
+(`instrumentation.ts`), every hour and on the next upload. Names are basenames
+with Windows-invalid characters, invisible direction and zero-width marks and
+device names replaced, trailing dots/spaces removed and a 100-character cap; a
+different file is never overwritten (`-2`, `-3` …). A file in `attachments/`
+that already holds the same bytes (sha256) is reused under its own name, so a
+screenshot pasted twice, with two clipboard names, is one file. The attachment
+row stores `workspace_path` (or `save_error`), and the model reads it on the
+line it already gets: `Image attachment: hero.png (attachment_id: …, saved as
+attachments/hero.png)` or `--- attached: brief.pdf (saved as
+attachments/brief.pdf) ---`. The path is relative to the workspace of the run
+that saved it; a request in another workspace (the default workspace changed)
+gets the full path there instead. Rows without a path render exactly as
+before. A failed save does not stop the message. Settings > Agent > Save chat
+attachments into the workspace turns this off (`harness.settings.saveAttachments`);
+the setting when the message is sent decides, so the upload keeps the original
+either way, and a message sent with it off drops the original. With it on, an
+attachment that came without a kept original says so on its chip.
 
 The response is `text/event-stream`. `executeRun()` owns the execution; request
 abort/cancel only prevents further enqueues to that observer. **Closing a panel,

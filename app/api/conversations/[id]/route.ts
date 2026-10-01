@@ -31,10 +31,14 @@ export async function GET(_request: Request, context: Context) {
   if (!activeRun(id)) repairInterruptedCalls(id);
   const rows = listMessages(id);
   const attachments = listAttachments(rows.map((row) => row.id));
+  // A saved original is in the workspace of the run that saved it, which a later change of workspace does not move.
+  const runOf = new Map(rows.map(row => [row.id, row.run_id]));
+  const savedIn = new Map(listRuns(id).map(run => [run.id, run.workspace]));
 
   const byMessage = new Map<string, Attachment[]>();
   for (const row of attachments) {
     const list = byMessage.get(row.message_id) ?? [];
+    const root = savedIn.get(runOf.get(row.message_id) ?? "");
     list.push({
       id: row.id,
       name: row.name,
@@ -43,7 +47,7 @@ export async function GET(_request: Request, context: Context) {
       text: row.text,
       data: row.data,
       note: "",
-      ...(row.workspace_path ? { path: row.workspace_path } : {}),
+      ...(row.workspace_path ? { path: row.workspace_path, ...(root ? { savedIn: root } : {}) } : {}),
       ...(row.save_error ? { saveError: row.save_error } : {}),
     });
     byMessage.set(row.message_id, list);

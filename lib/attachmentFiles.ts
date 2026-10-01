@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { agentHome } from "./agentMemory";
 import { resolveInside } from "./workspace";
+import { log } from "./log";
 
 /**
  * Chat attachments as workspace files. The upload route keeps each original, byte for byte, until its message is
@@ -12,8 +13,8 @@ import { resolveInside } from "./workspace";
  * attachment is never sent, so it is never written; its pending original goes with the next sweep.
  */
 export const ATTACHMENTS_FOLDER = "attachments";
-const MAX_NAME_CHARS = 100, MAX_CANDIDATES = 999;
-const PENDING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const MAX_NAME_CHARS = 100, MAX_CANDIDATES = 999, MAX_SCANNED = 5000;
+const PENDING_MAX_AGE_MS = 24 * 60 * 60 * 1000, SWEEP_EVERY_MS = 60 * 60 * 1000;
 const UPLOAD_ID = /^[a-f0-9]{32}$/, PENDING_FILE = /^[a-f0-9]{32}\.(?:bin|json)$/;
 /** An extension is a short dot-free, space-free tail; "v2.0 final" is not one. */
 const EXTENSION = /^\.[^.\s]{1,16}$/u;
@@ -23,10 +24,12 @@ const MIME_EXTENSIONS: Record<string, string> = {
   "text/plain": ".txt", "text/markdown": ".md", "text/csv": ".csv", "application/json": ".json",
 };
 // Characters Windows refuses in a name, control characters, and the invisible direction and zero-width marks that
-// can disguise an extension (gnp.exe shown as exe.png).
-const UNSAFE = /[<>:"/\\|?*\u0000-\u001f\u007f​-‏‪-‮⁦-⁩﻿]/g;
+// can disguise an extension (gnp.exe shown as exe.png): zero-width space to right-to-left mark, the embeddings and
+// overrides, the isolates and the byte order mark. Escaped, so the source shows what it filters.
+const UNSAFE = /[<>:"/\\|?*\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 // Windows opens these as devices whatever follows the first dot (Windows 10), so "NUL.png" would swallow the bytes.
-const RESERVED = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$|clock\$)$/i;
+// \u00b9\u00b2\u00b3: the superscript digits Windows also accepts after COM and LPT.
+const RESERVED = /^(?:con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$|clock\$)$/i;
 
 const digest = (data: Buffer) => createHash("sha256").update(data).digest("hex");
 const codeOf = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code;
@@ -79,10 +82,32 @@ export function candidateName(name: string, index: number): string {
 export type SavedAttachment = { path: string; reused: boolean };
 
 /**
+ * A file in attachments/ that already holds these bytes, whatever its name: the same screenshot pasted twice arrives
+ * under two clipboard names. The name it would be saved under comes first, then the others in name order, so the same
+ * file is chosen each time. Only plain files inside the workspace whose names this module could have written count,
+ * so a path the model is told is always a safe one; the first MAX_SCANNED entries are looked at, and only those of the
+ * same size are read.
+ */
+async function sameBytes(folder: string, workspace: string, name: string, size: number, sha256: string): Promise<string | undefined> {
+  const entries = (await readdir(folder, { withFileTypes: true }).catch(() => [])).slice(0, MAX_SCANNED);
+  const names = entries.filter(entry => entry.isFile() && safeAttachmentName(entry.name) === entry.name).map(entry => entry.name)
+    .sort((a, b) => Number(b === name) - Number(a === name) || (a < b ? -1 : a > b ? 1 : 0));
+  for (const candidate of names) {
+    const path = `${ATTACHMENTS_FOLDER}/${candidate}`;
+    let target: string;
+    try { target = resolveInside(path, workspace); } catch { continue; }
+    const info = await lstat(target).catch(() => null);
+    if (info?.isFile() && info.size === size && digest(await readFile(target)) === sha256) return path;
+  }
+  return undefined;
+}
+
+/**
  * Writes `data` as attachments/<name> in `workspace` through the file tools' confinement (resolveInside: lexical and
- * real-path checks, so a junction or symlink cannot lead the write out of the workspace). A name held by a different
- * file, a folder or a link is left alone and the next suffix is tried; a file with the same bytes is reused. The
- * file is created exclusively, so nothing that exists is ever overwritten, and a half-written copy is removed.
+ * real-path checks, so a junction or symlink cannot lead the write out of the workspace). A file that already holds
+ * the same bytes is reused under its own name. A name held by a different file, a folder or a link is left alone and
+ * the next suffix is tried. The file is created exclusively, so nothing that exists is ever overwritten, and a
+ * half-written copy is removed.
  */
 export async function saveAttachmentFile(workspace: string, name: string, data: Buffer, sha256 = digest(data)): Promise<SavedAttachment> {
   const folder = resolveInside(ATTACHMENTS_FOLDER, workspace);
@@ -90,6 +115,8 @@ export async function saveAttachmentFile(workspace: string, name: string, data: 
   // Checked again now that it exists: a link there must still lead inside the workspace.
   resolveInside(ATTACHMENTS_FOLDER, workspace);
   if (!(await stat(folder)).isDirectory()) throw Object.assign(new Error("attachments is not a folder."), { code: "ENOTDIR" });
+  const existing = await sameBytes(folder, workspace, name, data.length, sha256);
+  if (existing) return { path: existing, reused: true };
   for (let index = 1; index <= MAX_CANDIDATES; index++) {
     const path = `${ATTACHMENTS_FOLDER}/${candidateName(name, index)}`;
     let target: string;
@@ -191,7 +218,20 @@ export async function sweepPendingUploads(now = Date.now(), maxAge = PENDING_MAX
   return removed;
 }
 
+/**
+ * Sweeps now and then every hour (instrumentation.ts calls it at app start), so an unsent original goes after a day even
+ * when nothing else is uploaded. One timer per process, which does not keep the app alive. Resolves with this sweep's count.
+ */
+export function startPendingUploadSweep(): Promise<number> {
+  const shared = globalThis as typeof globalThis & { sparkUploadSweep?: ReturnType<typeof setInterval> };
+  const sweep = () => sweepPendingUploads().then(removed => { if (removed) log("info", "attachments.swept", { removed }); return removed; }, () => 0);
+  if (!shared.sparkUploadSweep) { shared.sparkUploadSweep = setInterval(() => void sweep(), SWEEP_EVERY_MS); shared.sparkUploadSweep.unref?.(); }
+  return sweep();
+}
+
 export type AttachmentFileResult = { path?: string; reused?: boolean; error?: string };
+/** The chip's reason when an attachment came without a kept original (the upload could not keep it) while saving is on. */
+export const ORIGINAL_NOT_KEPT = "The original file was not kept when it was attached. Attach it again to save it in the workspace.";
 
 /**
  * Saves the original of each pending upload into the workspace, once per upload (a scanned PDF's pages share one).

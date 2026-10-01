@@ -1,6 +1,7 @@
 /** One line of the conversation, in the shape the OpenAI chat API expects. */
 import type { BotIdentity, BotHandoff } from "./botTypes";
 import type { ReasoningChoice } from "./reasoning";
+import type { ModelThinking } from "./reasoningMenu";
 export type ChatRole = "system" | "user" | "assistant" | "tool";
 
 /**
@@ -24,6 +25,8 @@ export type Attachment = {
   upload?: string;
   /** Where the original was saved in the workspace, e.g. attachments/hero.png. */
   path?: string;
+  /** The workspace it was saved in, which a later change of the default workspace does not move. */
+  savedIn?: string;
   /** Why saving the original into the workspace failed; the attachment was still sent. */
   saveError?: string;
 };
@@ -232,6 +235,10 @@ export type EndpointModels = {
   reasoning?: ReasoningChoice;
   /** The connection to the llama-server this app starts. */
   localServer?: boolean;
+  /** LLM_ENABLE_THINKING=false: Auto means Off on every connection. */
+  thinkingOff?: boolean;
+  /** What the server reports about each model's thinking, where known, so the model menu can say what a model really gets. */
+  thinking?: Record<string, ModelThinking>;
 };
 
 /** Everything the UI can receive over the SSE channel. */

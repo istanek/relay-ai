@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -10,9 +10,12 @@ import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
  * Chat attachments as workspace files (lib/attachmentFiles.ts) in the real app. A picture chosen in the file picker
  * and a pasted screenshot are saved byte for byte in attachments/ when the message is sent; an attachment removed
  * before sending is never written; the model is told the saved paths and its view_image call on one of them works;
- * the sent chips show the path (full location in the tooltip), also after reopening the chat. The Agent setting
- * turned off writes nothing, and a failed save shows a short note while the message still goes out. Light and dark
- * captures of the app's own window. Mock provider, its own temporary profile and workspaces; no real model or key.
+ * the sent chips show the path (full location in the tooltip), also after reopening the chat. The same screenshot
+ * pasted again reuses its file. The Agent setting turned off writes nothing; switched on before sending, the file is
+ * saved after all. A failed save shows a short note while the message still goes out. After the default workspace
+ * changes, the older message still names its file where it was saved. An original nobody sent a day ago is gone once
+ * the app has started. Light and dark captures of the app's own window. Mock provider, its own temporary profile and
+ * workspaces; no real model or key.
  *
  *   SPARK_PLAYWRIGHT_MODULE=<playwright/index.mjs> SPARK_BUILD_DIR=.next-check node --experimental-strip-types --no-warnings --import ./tests/register.mjs scripts/ui-attachment-files.mjs
  */
@@ -43,7 +46,14 @@ try {
   const hero = await sharp({ create: { width: 64, height: 40, channels: 3, background: "#3265c8" } }).png().toBuffer();
   const shot = await sharp({ create: { width: 48, height: 30, channels: 3, background: "#2f9e62" } }).png().toBuffer();
   const other = await sharp({ create: { width: 30, height: 30, channels: 3, background: "#c83232" } }).png().toBuffer();
+  const switched = await sharp({ create: { width: 36, height: 24, channels: 3, background: "#9e2f8a" } }).png().toBuffer();
   mkdirSync(blocked, { recursive: true }); writeFileSync(join(blocked, "attachments"), "a file where the folder would go");
+  // Originals nobody sent, left in the profile: one from two days ago, which the app's start removes, and a fresh one.
+  const pending = join(temp.path, "agent", "tmp", "uploads"), stale = "a".repeat(32), fresh = "b".repeat(32);
+  mkdirSync(pending, { recursive: true });
+  for (const id of [stale, fresh]) for (const extension of ["bin", "json"]) writeFileSync(join(pending, `${id}.${extension}`), extension === "bin" ? "draft" : "{}");
+  const twoDaysAgo = (Date.now() - 48 * 3600 * 1000) / 1000;
+  for (const extension of ["bin", "json"]) utimesSync(join(pending, `${stale}.${extension}`), twoDaysAgo, twoDaysAgo);
   const env = { ...process.env };
   for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete env[name];
   Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: process.env.SPARK_BUILD_DIR || ".next-preview", SPARK_CHAT_PROFILE: join(temp.path, "profile"), SPARK_DEFAULT_TEAM: "presets",
@@ -58,6 +68,9 @@ try {
   await page.emulateMedia({ reducedMotion: "reduce" });
   const box = page.getByRole("textbox", { name: "Message", exact: true });
   await box.waitFor();
+  for (let i = 0; i < 100 && existsSync(join(pending, `${stale}.bin`)); i++) await page.waitForTimeout(100);
+  assert.ok(!existsSync(join(pending, `${stale}.bin`)) && !existsSync(join(pending, `${stale}.json`)), "the app's start swept the day-old original");
+  assert.ok(existsSync(join(pending, `${fresh}.bin`)), "a newer one still waits for its message");
   mkdirSync(output, { recursive: true });
   // A hidden window paints only on demand: a never-acknowledged screencast keeps frames flowing, so a new chip's pop-in
   // animation finishes before a capture instead of being caught at its first, faded frame.
@@ -101,11 +114,12 @@ try {
   await attach("hero.png", hero);
   await attach("removed.png", other);
   await page.getByRole("button", { name: "Remove removed.png", exact: true }).click();
-  await page.evaluate(async base64 => {
-    const bytes = Uint8Array.from(atob(base64), character => character.charCodeAt(0)), clipboard = new DataTransfer();
-    clipboard.items.add(new File([bytes], "image.png", { type: "image/png" }));
+  const paste = bytes => page.evaluate(async base64 => {
+    const data = Uint8Array.from(atob(base64), character => character.charCodeAt(0)), clipboard = new DataTransfer();
+    clipboard.items.add(new File([data], "image.png", { type: "image/png" }));
     document.querySelector("textarea.sp-input").dispatchEvent(new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true }));
-  }, shot.toString("base64"));
+  }, bytes.toString("base64"));
+  await paste(shot);
   const pastedRemove = page.getByRole("button", { name: /^Remove screenshot-\d{4}-\d{2}-\d{2}-\d{4}\.png$/ });
   await pastedRemove.waitFor();
   const pasted = (await pastedRemove.getAttribute("aria-label")).slice("Remove ".length);
@@ -139,6 +153,16 @@ try {
   await openChat(pageChat);
   await sentChip("hero.png").locator(".sp-chip-path").waitFor();
   assert.equal((await sentChip("hero.png").locator(".sp-chip-path").innerText()).trim(), "attachments/hero.png");
+  // The same screenshot pasted again, under a clipboard name of its own: the saved file is reused, not copied.
+  await paste(shot);
+  const againRemove = page.getByRole("button", { name: /^Remove screenshot-\d{4}-\d{2}-\d{2}-\d{4}\.png$/ });
+  await againRemove.waitFor();
+  const again = (await againRemove.getAttribute("aria-label")).slice("Remove ".length);
+  await send("The same screenshot again.");
+  await page.getByText("Noted: The same screenshot again.", { exact: true }).waitFor();
+  await settled();
+  assert.equal((await sentChip(again).locator(".sp-chip-path").innerText()).trim(), `attachments/${pasted}`);
+  assert.deepEqual(readdirSync(join(workspace, "attachments")).sort(), ["hero.png", pasted].sort(), "no second copy");
 
   // Settings > Agent: the switch is on by default; turned off, a sent attachment is not written and no path is told.
   const openAgentSettings = async () => {
@@ -165,8 +189,17 @@ try {
   assert.ok(!existsSync(join(workspace, "attachments", "off.png")), "nothing is written with the setting off");
   assert.equal(await sentChip("off.png").locator(".sp-chip-path").count(), 0);
   assert.ok(!JSON.stringify(wire.at(-1).messages).includes("saved as"), "no path is told with the setting off");
+  // Attached while saving is off, switched on before sending: the setting when the message is sent decides.
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await attach("switched.png", switched);
   toggle = await openAgentSettings();
   await toggle.check(); await saveSettings();
+  await page.getByRole("button", { name: "Remove switched.png", exact: true }).waitFor();
+  await send("Save this one after all.");
+  await page.getByText("Noted: Save this one after all.", { exact: true }).waitFor();
+  await settled();
+  assert.deepEqual(readFileSync(join(workspace, "attachments", "switched.png")), switched);
+  assert.equal((await sentChip("switched.png").locator(".sp-chip-path").innerText()).trim(), "attachments/switched.png");
 
   // A workspace where attachments is a file: the message goes out with its picture and the chip says it was not saved.
   const moved = await page.evaluate(async folder => (await fetch("/api/workspace", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ folder }) })).status, blocked);
@@ -184,6 +217,20 @@ try {
   assert.equal(readFileSync(join(blocked, "attachments"), "utf8"), "a file where the folder would go");
   assert.ok(await contrast(note) >= 4.5, "the note reads in the light appearance");
   await capture("not-saved-light.png");
+  // The default workspace is now another folder. Back in the first chat, the next request names the pasted screenshot where
+  // it was saved, as a full path (the first message, with two pictures, is compacted at this window), and the chips still
+  // show their files there.
+  await openChat(pageChat);
+  await sentChip("hero.png").locator(".sp-chip-path").waitFor();
+  await send("Where is the screenshot now?");
+  await page.getByText("Noted: Where is the screenshot now?", { exact: true }).waitFor();
+  await settled();
+  const where = wire.findLast(body => typed(body) === "Where is the screenshot now?");
+  const againUser = where?.messages.find(message => message.role === "user" && Array.isArray(message.content) && message.content[0].text.startsWith("The same screenshot again."));
+  assert.ok(againUser?.content.some(part => part.type === "text" && part.text.endsWith(`saved as ${join(workspace, "attachments", pasted)})`)), JSON.stringify(againUser?.content.map(part => part.text ?? part.type)));
+  assert.equal(await sentChip("hero.png").getAttribute("title"), `Saved in the workspace: ${join(workspace, "attachments", "hero.png")}`);
+  assert.equal(await sentChip(again).getAttribute("title"), `Saved in the workspace: ${join(workspace, "attachments", pasted)}`);
+  assert.ok(!existsSync(join(blocked, "attachments", "hero.png")));
 
   // Dark: the same chips, readable.
   assert.equal(await page.evaluate(async () => (await fetch("/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "dark" }) })).status), 200);
@@ -196,12 +243,14 @@ try {
   await openChat(pageChat);
   await sentChip("hero.png").locator(".sp-chip-path").waitFor();
   assert.ok(await contrast(sentChip("hero.png").locator(".sp-chip-path")) >= 4.5, "the path reads in the dark appearance");
+  await sentChip("hero.png").scrollIntoViewIfNeeded();
   await capture("sent-dark.png");
 
   assert.deepEqual(errors, []);
   writeFileSync(join(output, "proof.json"), JSON.stringify({ saved: ["attachments/hero.png", `attachments/${pasted}`], removedNotWritten: true, pastedName: pasted, toldPaths: true,
-    viewImage: true, chipPath: true, tooltip: true, reopened: true, settingOff: true, failedSaveNote: true, dark: true, errors }, null, 2));
-  console.log(`Attachment files UI passed: picked and pasted (${pasted}) pictures saved byte for byte in attachments/, the removed one not written, the model told the paths and view_image read the file, chips show the path after sending and reopening, the Agent switch off writes nothing, a failed save shows a note while the message goes out, light and dark.`);
+    viewImage: true, chipPath: true, tooltip: true, reopened: true, pastedAgainReused: true, settingOff: true, switchedOnBeforeSend: true, failedSaveNote: true, olderMessageKeepsWorkspace: true,
+    staleSweptAtStart: true, dark: true, errors }, null, 2));
+  console.log(`Attachment files UI passed: a day-old unsent original swept at start, picked and pasted (${pasted}) pictures saved byte for byte in attachments/, the removed one not written, the model told the paths and view_image read the file, chips show the path after sending and reopening, the same screenshot pasted again reuses its file, the Agent switch off writes nothing and on before sending saves after all, a failed save shows a note while the message goes out, an older message keeps its workspace, light and dark.`);
 } finally {
   await app?.close().catch(() => {});
   await provider.close();

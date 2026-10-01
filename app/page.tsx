@@ -113,7 +113,7 @@ function AttachmentChips({ items, onRemove, root }: { items: Attachment[]; onRem
   return (
     <ul className="sp-chips">
       {items.map((item) => (
-        <li key={item.id} className="sp-chip" title={item.path ? `Saved in the workspace: ${savedLocation(item.path, root)}`
+        <li key={item.id} className="sp-chip" title={item.path ? `Saved in the workspace: ${savedLocation(item.path, item.savedIn ?? root)}`
           : item.saveError ? `Not saved in the workspace. ${item.saveError} The attachment was still sent.` : undefined}>
           <Glyph name={item.kind === "image" ? "photo" : "docs"} />
           <span>{item.name}</span>

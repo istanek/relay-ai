@@ -2,12 +2,14 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import sharp from "sharp";
 import { addAttachment, addMessage, closeDb, createConversation, db, listAttachments, listMessages } from "../lib/db.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
-import { candidateName, clipboardName, discardPendingUploads, pendingUploadsDir, readPendingUpload, safeAttachmentName, saveAttachmentFile, saveFailure, saveUploads, stashUpload, sweepPendingUploads, uploadName } from "../lib/attachmentFiles.ts";
+import { candidateName, clipboardName, discardPendingUploads, ORIGINAL_NOT_KEPT, pendingUploadsDir, readPendingUpload, safeAttachmentName, saveAttachmentFile, saveFailure, saveUploads, stashUpload, sweepPendingUploads, uploadName } from "../lib/attachmentFiles.ts";
+import { setWorkspaceRoot } from "../lib/workspace.ts";
+import { stopScheduler } from "../lib/scheduledTasks.ts";
 import { prepareMessages } from "../lib/context.ts";
 import { resolveEndpoint } from "../lib/provider.ts";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/chatView.ts";
@@ -101,10 +103,23 @@ test("saving never overwrites a different file, reuses identical bytes and canno
   assert.deepEqual(await saveAttachmentFile(root, "hero.png", second), { path: "attachments/hero-2.png", reused: true });
   assert.deepEqual(readFileSync(join(root, "attachments", "hero.png")), first, "the first file is untouched");
   assert.deepEqual(readdirSync(join(root, "attachments")).sort(), ["hero-2.png", "hero-3.png", "hero.png"]);
+  // The same bytes under another name reuse the file: a screenshot pasted twice arrives under two clipboard names.
+  assert.deepEqual(await saveAttachmentFile(root, "screenshot-2026-09-29-2315.png", first), { path: "attachments/hero.png", reused: true });
+  assert.deepEqual(await saveAttachmentFile(root, "notes.txt", third), { path: "attachments/hero-3.png", reused: true }, "whatever the name and extension");
+  // Two files with the same bytes: the name it would be saved under first, then name order, so the choice is stable.
+  writeFileSync(join(root, "attachments", "copy.png"), first);
+  assert.deepEqual(await saveAttachmentFile(root, "copy.png", first), { path: "attachments/copy.png", reused: true });
+  assert.deepEqual(await saveAttachmentFile(root, "other.png", first), { path: "attachments/copy.png", reused: true });
+  // A name this module would never write (here with a right-to-left override) is never told to the model, even with the same bytes.
+  const disguised = `badge${String.fromCharCode(0x202e)}gnp.exe`, badge = Buffer.from("badge");
+  writeFileSync(join(root, "attachments", disguised), badge);
+  assert.deepEqual(await saveAttachmentFile(root, "badge.png", badge), { path: "attachments/badge.png", reused: false });
+  assert.deepEqual(readdirSync(join(root, "attachments")).sort(), ["badge.png", disguised, "copy.png", "hero-2.png", "hero-3.png", "hero.png"].sort());
   // A folder and a link out of the workspace hold their names; the next free name is used and nothing leaks out.
+  const logo = Buffer.from("logo picture");
   mkdirSync(join(root, "attachments", "logo.png"));
   symlinkSync(outside, join(root, "attachments", "logo-2.png"), process.platform === "win32" ? "junction" : "dir");
-  assert.deepEqual(await saveAttachmentFile(root, "logo.png", first), { path: "attachments/logo-3.png", reused: false });
+  assert.deepEqual(await saveAttachmentFile(root, "logo.png", logo), { path: "attachments/logo-3.png", reused: false });
   assert.deepEqual(readdirSync(outside), []);
   // attachments/ itself is a junction out of the workspace: nothing is written anywhere.
   const linked = temp(); symlinkSync(outside, join(linked, "attachments"), process.platform === "win32" ? "junction" : "dir");
@@ -193,28 +208,52 @@ test("a sent PNG and PDF land byte-identical in attachments/, the model is told 
   assert.deepEqual(readFileSync(join(workspace, "attachments", "hero.png")), png);
 });
 
-test("with the setting off nothing is kept or written and the model is told no path", async () => {
+test("the setting when the message is sent decides: off writes nothing and drops the original, on saves it however it was switched", async () => {
   const { workspace, fake } = await setup();
-  const png = await picture();
-  saveHarnessSettings({ ...harnessSettings(), saveAttachments: false });
-  const uploaded = await uploadFiles([{ name: "hero.png", type: "image/png", bytes: png }]);
-  assert.equal(uploaded.attachments[0].upload, undefined);
-  assert.ok(!existsSync(pendingUploadsDir()) || readdirSync(pendingUploadsDir()).length === 0, "no original is kept");
+  const [png, late, toggled, dropped] = await Promise.all(["#3265c8", "#c83232", "#2f9e62", "#9e2f8a"].map(picture));
+  const setting = saveAttachments => saveHarnessSettings({ ...harnessSettings(), saveAttachments });
+  const chats = () => fake.requests.filter(body => body.stream);
   const conversation = createConversation("New chat");
+  // Off when attached and when sent: nothing is written, the model is told no path, and the original does not stay.
+  setting(false);
+  const uploaded = await uploadFiles([{ name: "hero.png", type: "image/png", bytes: png }]);
+  assert.ok(uploaded.attachments[0].upload, "the original waits for the message, whose sending decides");
   const events = await send(conversation.id, "Look at this.", uploaded.attachments);
   assert.ok(!existsSync(join(workspace, "attachments")));
   assert.ok(!events.some(event => event.type === "attachment_files"));
-  const user = fake.requests.find(body => body.stream).messages.find(message => message.role === "user" && Array.isArray(message.content));
+  assert.equal(await readPendingUpload(uploaded.attachments[0].upload), null);
+  assert.deepEqual(readdirSync(pendingUploadsDir()), [], "nothing is kept after the message is sent");
+  const user = chats()[0].messages.find(message => message.role === "user" && Array.isArray(message.content));
   assert.equal(user.content[1].text, `Image attachment: hero.png (attachment_id: ${userAttachments(conversation.id)[0].id})`);
-  // Turned off between upload and send: the kept original is dropped, not written.
-  saveHarnessSettings({ ...harnessSettings(), saveAttachments: true });
-  const later = await uploadFiles([{ name: "late.png", type: "image/png", bytes: png }]);
-  assert.ok(later.attachments[0].upload);
-  saveHarnessSettings({ ...harnessSettings(), saveAttachments: false });
-  await send(conversation.id, "And this one.", later.attachments);
-  assert.ok(!existsSync(join(workspace, "attachments")));
-  assert.equal(await readPendingUpload(later.attachments[0].upload), null);
-  assert.ok(!JSON.stringify(fake.requests).includes("saved as"));
+  // Attached while off, switched on before sending: saved.
+  const afterOn = await uploadFiles([{ name: "late.png", type: "image/png", bytes: late }]);
+  setting(true);
+  assert.deepEqual((await send(conversation.id, "Now save it.", afterOn.attachments))[0], { type: "attachment_files", files: [{ id: afterOn.attachments[0].id, path: "attachments/late.png" }] });
+  assert.deepEqual(readFileSync(join(workspace, "attachments", "late.png")), late);
+  // Switched off and on again between upload and send: saved.
+  const twice = await uploadFiles([{ name: "toggled.png", type: "image/png", bytes: toggled }]);
+  setting(false); setting(true);
+  assert.deepEqual((await send(conversation.id, "Toggled.", twice.attachments))[0].files.map(file => file.path), ["attachments/toggled.png"]);
+  // Attached while on, switched off before sending: not written, and the original goes.
+  const beforeOff = await uploadFiles([{ name: "dropped.png", type: "image/png", bytes: dropped }]);
+  setting(false);
+  assert.ok(!(await send(conversation.id, "Not this one.", beforeOff.attachments)).some(event => event.type === "attachment_files"));
+  assert.equal(await readPendingUpload(beforeOff.attachments[0].upload), null);
+  assert.deepEqual(readdirSync(join(workspace, "attachments")).sort(), ["late.png", "toggled.png"]);
+  const last = chats().at(-1).messages.findLast(message => message.role === "user" && Array.isArray(message.content));
+  assert.equal(last.content[1].text, `Image attachment: dropped.png (attachment_id: ${userAttachments(conversation.id).find(row => row.name === "dropped.png").id})`, "no saved path is told");
+  // An original the upload could not keep (here a file where the pending folder would go): silent while saving is off, and
+  // once it is on, the chip says why the attachment was not saved while the message still goes out.
+  rmSync(pendingUploadsDir(), { recursive: true }); writeFileSync(pendingUploadsDir(), "not a folder");
+  const unkept = await uploadFiles([{ name: "unkept.png", type: "image/png", bytes: png }]);
+  assert.deepEqual([unkept.attachments[0].upload, unkept.failures], [undefined, []], "with saving off no failure is reported");
+  setting(true);
+  const noted = await send(conversation.id, "Without an original.", unkept.attachments);
+  assert.deepEqual(noted[0], { type: "attachment_files", files: [{ id: unkept.attachments[0].id, error: ORIGINAL_NOT_KEPT }] });
+  assert.ok(noted.some(event => event.type === "run" && event.run.status === "completed"));
+  assert.equal(userAttachments(conversation.id).find(row => row.name === "unkept.png").save_error, ORIGINAL_NOT_KEPT);
+  const reported = await uploadFiles([{ name: "reported.png", type: "image/png", bytes: png }]);
+  assert.match(reported.failures.join(" "), /^reported\.png can be sent, but not saved in the workspace: /, "with saving on the upload says so at once");
 });
 
 test("hostile and pasted names stay inside attachments/", async () => {
@@ -233,15 +272,19 @@ test("hostile and pasted names stay inside attachments/", async () => {
   assert.deepEqual(readdirSync(base).sort(), ["agent", "workspace"]);
   assert.ok(!existsSync(join(dirname(base), "x.png")) && !existsSync(join(dirname(base), "y.png")));
   // A pasted screenshot arrives as image.png and is saved under a readable name.
-  const pasted = await uploadFiles([{ name: "image.png", type: "image/png", bytes: files[0].bytes }], "clipboard");
+  const shot = await picture("#123456");
+  const pasted = await uploadFiles([{ name: "image.png", type: "image/png", bytes: shot }], "clipboard");
   assert.match(pasted.attachments[0].name, /^screenshot-\d{4}-\d{2}-\d{2}-\d{4}\.png$/);
   const saved = await send(conversation.id, "Pasted.", pasted.attachments);
   assert.deepEqual(saved[0].files[0].path, `attachments/${pasted.attachments[0].name}`);
-  assert.deepEqual(readFileSync(join(workspace, "attachments", pasted.attachments[0].name)), files[0].bytes);
+  assert.deepEqual(readFileSync(join(workspace, "attachments", pasted.attachments[0].name)), shot);
+  // Pasted again with the bytes of a file already saved under another name: that file, not a copy.
+  const repeated = await uploadFiles([{ name: "image.png", type: "image/png", bytes: files[0].bytes }], "clipboard");
+  assert.deepEqual((await send(conversation.id, "Pasted again.", repeated.attachments))[0].files.map(file => file.path), ["attachments/x.png"]);
   // An id the upload route did not issue reads nothing and writes nothing.
   const before = readdirSync(join(workspace, "attachments")).sort();
   const forged = await send(conversation.id, "Forged.", [{ ...pasted.attachments[0], id: "forged", upload: "../../../secret" }, { ...pasted.attachments[0], id: "unknown", upload: "0".repeat(32) }]);
-  assert.deepEqual(forged[0].files, [{ id: "unknown", error: "The original file is no longer on this computer. Attach it again to save it in the workspace." }]);
+  assert.deepEqual(forged[0].files, [{ id: "forged", error: ORIGINAL_NOT_KEPT }, { id: "unknown", error: "The original file is no longer on this computer. Attach it again to save it in the workspace." }]);
   assert.deepEqual(readdirSync(join(workspace, "attachments")).sort(), before);
 });
 
@@ -335,4 +378,64 @@ test("the chat view puts the saved path, or the reason it was not saved, on the 
   assert.equal(kept, chips[2], "an unmatched chip is untouched");
   assert.equal(stream({ type: "attachment_files" }), state, "a frame without its payload is dropped");
   assert.equal(stream({ type: "attachment_files", files: [{ id: "other", path: "attachments/other.png" }] }), state, "no matching chip, no new state");
+});
+
+test("unsent originals go after a day when the app starts, without waiting for another upload", async () => {
+  const base = temp();
+  useProvider("http://127.0.0.1:9/v1", { SPARK_AGENT_HOME: join(base, "agent"), NEXT_RUNTIME: "nodejs" });
+  delete process.env.NEXT_PHASE;
+  const bytes = Buffer.from("a draft's picture");
+  const recent = await stashUpload("recent.png", "image/png", bytes), old = await stashUpload("old.png", "image/png", bytes);
+  const dayAgo = (Date.now() - 25 * 3600 * 1000) / 1000;
+  for (const extension of ["bin", "json"]) utimesSync(join(pendingUploadsDir(), `${old}.${extension}`), dayAgo, dayAgo);
+  cleanups.push(() => { stopScheduler(); clearInterval(globalThis.sparkUploadSweep); delete globalThis.sparkUploadSweep; delete globalThis.sparkTaskStopped; });
+  const { register } = await import("../instrumentation.ts");
+  await register();
+  for (let i = 0; i < 300 && await readPendingUpload(old); i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(await readPendingUpload(old), null, "the start of the app removed the day-old original");
+  assert.ok(await readPendingUpload(recent), "a newer one still waits for its message");
+  assert.ok(globalThis.sparkUploadSweep, "and the sweep comes back every hour while the app runs");
+});
+
+test("the file-name filter is written with escapes, so its source shows every character it removes", () => {
+  const source = readFileSync(new URL("../lib/attachmentFiles.ts", import.meta.url), "utf8");
+  // Only visible characters outside ASCII: the ellipsis in a comment. The direction and zero-width marks are escapes.
+  assert.deepEqual([...new Set(source.match(/[^\x00-\x7f]/g))], ["…"]);
+  for (const range of ["200b-", "200f", "202a-", "202e", "2066-", "2069", "feff", "00b9", "00b2", "00b3"]) assert.ok(source.includes(String.fromCharCode(92) + "u" + range), range);
+  // The filter still removes each of them.
+  for (const code of [0x200b, 0x200d, 0x200f, 0x202a, 0x202e, 0x2066, 0x2069, 0xfeff]) assert.equal(safeAttachmentName(`x${String.fromCharCode(code)}y.png`), "x_y.png", code.toString(16));
+  for (const code of [0xb9, 0xb2, 0xb3]) assert.equal(safeAttachmentName(`COM${String.fromCharCode(code)}.txt`), `COM${String.fromCharCode(code)}_.txt`, code.toString(16));
+});
+
+test("the same picture pasted twice reuses its file, and an older message keeps pointing at the workspace it was saved in", async () => {
+  const { workspace, base, fake } = await setup();
+  const png = await picture(), notes = Buffer.from("Meeting notes\n");
+  const chats = () => fake.requests.filter(body => body.stream);
+  const conversation = createConversation("New chat");
+  const first = await uploadFiles([{ name: "image.png", type: "image/png", bytes: png }, { name: "notes.txt", type: "text/plain", bytes: notes }], "clipboard");
+  const pasted = first.attachments[0].name;
+  await send(conversation.id, "Here they are.", first.attachments);
+  // Pasted again later: another clipboard name, the same bytes, the same file.
+  const again = await uploadFiles([{ name: "screenshot-2030-01-01-0000.png", type: "image/png", bytes: png }]);
+  assert.deepEqual((await send(conversation.id, "Same one again.", again.attachments))[0].files.map(file => file.path), [`attachments/${pasted}`]);
+  assert.deepEqual(readdirSync(join(workspace, "attachments")).sort(), ["notes.txt", pasted].sort());
+  const rows = userAttachments(conversation.id), image = rows.find(row => row.name === pasted), text = rows.find(row => row.name === "notes.txt");
+  const told = () => {
+    const firstUser = chats().at(-1).messages.find(message => message.role === "user" && Array.isArray(message.content) && message.content[0].text.startsWith("Here they are."));
+    return [firstUser.content[0].text.split("\n")[2], firstUser.content[1].text];
+  };
+  assert.deepEqual(told(), [`--- attached: notes.txt (saved as attachments/notes.txt) ---`, `Image attachment: ${pasted} (attachment_id: ${image.id}, saved as attachments/${pasted})`]);
+  // The default workspace changes: the next run works elsewhere, and the older message names its files where they are.
+  const other = join(base, "second-workspace");
+  setWorkspaceRoot(other);
+  await send(conversation.id, "Continue in the new folder.", []);
+  assert.deepEqual(told(), [`--- attached: notes.txt (saved as ${join(workspace, "attachments", "notes.txt")}) ---`, `Image attachment: ${pasted} (attachment_id: ${image.id}, saved as ${join(workspace, "attachments", pasted)})`]);
+  assert.ok(!existsSync(join(other, "attachments")), "nothing was copied into the new workspace");
+  // The chips name the workspace each file was saved in; back in the first workspace the request reads exactly as before.
+  const shown = (await snapshot(conversation.id)).messages.filter(message => message.role === "user" && message.attachments).flatMap(message => message.attachments);
+  assert.deepEqual([...new Set(shown.map(item => item.savedIn))], [workspace]);
+  setWorkspaceRoot(workspace);
+  await send(conversation.id, "Back home.", []);
+  assert.deepEqual(told(), [`--- attached: notes.txt (saved as attachments/notes.txt) ---`, `Image attachment: ${pasted} (attachment_id: ${image.id}, saved as attachments/${pasted})`]);
+  assert.equal(text.workspace_path, "attachments/notes.txt");
 });

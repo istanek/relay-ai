@@ -1,5 +1,6 @@
 import type { Endpoint, TurnConfig } from "./provider";
 import { hostedProtocol, isOllamaEndpoint } from "./providerProtocol";
+import { EFFORT_RANK, type TemplateReasoning } from "./templateReasoning";
 
 /** The per-connection "Reasoning" setting, saved as LLM_<ID>_REASONING; blank means Auto. */
 export const REASONING_CHOICES = ["auto", "off", "low", "medium", "high", "max"] as const;
@@ -38,7 +39,7 @@ export function parseThinking(value: unknown): ThinkingLevels | undefined {
   return { values, ...(typeof preset === "string" || typeof preset === "boolean" ? { default: preset } : {}) };
 }
 
-export function reasoningFamily(endpoint: Endpoint, model: string, native = false): ReasoningFamily {
+export function reasoningFamily(endpoint: Pick<Endpoint, "type" | "baseUrl">, model: string, native = false): ReasoningFamily {
   if (endpoint.type === "anthropic") return "anthropic";
   if (isOllamaEndpoint(endpoint)) return native ? "ollama-native" : "ollama";
   const hosted = hostedProtocol(endpoint);
@@ -57,21 +58,38 @@ function listedLevel(level: Level, values: (string | boolean)[]): string | boole
   return options.reduce((a, b) => Math.abs(b.rank - target) < Math.abs(a.rank - target) || (Math.abs(b.rank - target) === Math.abs(a.rank - target) && b.rank < a.rank) ? b : a).value;
 }
 
-export type ReasoningRequest = { choice?: ModelReasoningChoice; legacyEnable: boolean; floor?: ReasoningFloor; family: ReasoningFamily; model: string; thinking?: ThinkingLevels };
+/** template: what the llama.cpp server's chat template does with thinking (lib/templateReasoning.ts), when it was read. */
+export type ReasoningRequest = { choice?: ModelReasoningChoice; legacyEnable: boolean; floor?: ReasoningFloor; family: ReasoningFamily; model: string; thinking?: ThinkingLevels;
+  template?: TemplateReasoning };
 export type ResolvedReasoning = { level: Level | "default"; wire: ReasoningWire; note?: string };
+
+/** The choice that applies: Auto under LLM_ENABLE_THINKING=false is Off. */
+export const effectiveChoice = (request: Pick<ReasoningRequest, "choice" | "legacyEnable">): ModelReasoningChoice =>
+  request.choice && request.choice !== "auto" ? request.choice : request.legacyEnable ? "auto" : "off";
+
+/** The effort a llama.cpp template gets for a level: one it names, the nearest (ties lower), or the level itself when it
+ * names none. Qwen3.8 names low, medium and xhigh and fails on anything else. */
+function templateEffort(level: Exclude<Level, "off">, template?: TemplateReasoning): string | undefined {
+  const named = template?.effort?.values.filter(value => EFFORT_RANK[value] > 0) ?? [];
+  if (!named.length) return template?.effort?.values.length ? undefined : level === "max" ? "high" : level;
+  return named.reduce((a, b) => Math.abs(EFFORT_RANK[b] - RANK[level]) < Math.abs(EFFORT_RANK[a] - RANK[level]) ? b : a);
+}
 
 /**
  * Auto keeps each model's own depth, except that an Ollama model whose default is
  * "max" runs at "high": glm and kimi otherwise spend whole responses thinking.
- * Off never sends "none" or false to a model that cannot stop thinking; it gets
- * its lowest level. Without metadata, Auto sends exactly what it sent before
- * this setting existed. On is the model's own depth, never switched off by the
- * legacy flag. A floor only lowers: Off stays Off.
+ * On llama.cpp, Auto keeps the chat template's own default: a template that thinks
+ * only when asked (Laguna) gets enable_thinking false, since llama-server would
+ * otherwise switch it on. Off never sends "none" or false to a model that cannot
+ * stop thinking; it gets its lowest level. Without metadata, Auto sends exactly
+ * what it sent before this setting existed. On is the model's own depth, never
+ * switched off by the legacy flag, and thinks on a template that does not by
+ * default. A floor only lowers: Off stays Off.
  */
 export function resolveReasoning(request: ReasoningRequest): ResolvedReasoning {
-  const { family, model, thinking } = request;
+  const { family, model, thinking, template } = request;
   if (family === "anthropic") return { level: "off", wire: { kind: "disabled" } };
-  const choice = request.choice && request.choice !== "auto" ? request.choice : request.legacyEnable ? "auto" : "off";
+  const choice = effectiveChoice(request);
   // A hosted API with no known reasoning parameter only gets a level the user picked.
   if (family === "hosted" && (choice === "auto" || choice === "off")) return { level: "default", wire: { kind: "default" } };
   const ollama = family === "ollama" || family === "ollama-native";
@@ -91,19 +109,32 @@ export function resolveReasoning(request: ReasoningRequest): ResolvedReasoning {
     const note = listed === level || (listed === false && level === "off") ? undefined : `${level} -> ${String(listed)} on ${model}`;
     return { level, wire: send(listed), ...(note ? { note } : {}) };
   }
-  if (level === "default") return { level, wire: family === "llama" ? { kind: "template", enable: true } : { kind: "default" } };
+  if (level === "default") return { level, wire: family === "llama" ? { kind: "template", enable: choice === "on" || template?.switch !== "off" } : { kind: "default" } };
   if (family === "xai") return { level, wire: effort(level === "off" ? "low" : level === "max" ? /grok-4\.[6-9]/i.test(model) ? "xhigh" : "high" : level) };
   if (family === "openai") return { level, wire: effort(level === "off" ? "none" : level === "max" ? "xhigh" : level) };
   if (family === "hosted") return { level, wire: level === "off" ? { kind: "default" } : effort(level === "max" ? "high" : level) };
-  return { level, wire: level === "off" ? { kind: "template", enable: false } : { kind: "template", enable: true, effort: level === "max" ? "high" : level } };
+  // A template without a switch that reads an effort (gpt-oss) cannot stop thinking: Off is its lowest effort. Not "none",
+  // which llama-server takes for enable_thinking false and never passes on, leaving such a template at its default.
+  if (level === "off") return { level, wire: template && !template.switch && template.effort
+    ? { kind: "template", enable: false, effort: template.effort.values.find(value => EFFORT_RANK[value] > 0) ?? "low" } : { kind: "template", enable: false } };
+  const named = templateEffort(level, template), note = template?.effort?.values.length && named !== level ? `${level} -> ${named ?? "default"} on ${model}` : undefined;
+  return { level, wire: { kind: "template", enable: true, ...(named ? { effort: named } : {}) }, ...(note ? { note } : {}) };
 }
 
-// The levels each model last reported, so titles and summaries outside a run can use its lowest one.
-const thinkingSeen = new Map<string, ThinkingLevels>();
+// The levels each model last reported, so titles and summaries outside a run can use its lowest one, and the chat template
+// each llama.cpp model last served, which they and the model menu resolve against too. On globalThis, so the model menu's
+// route sees what a run's discovery read.
+const seen = globalThis as typeof globalThis & { sparkThinkingSeen?: Map<string, ThinkingLevels>; sparkTemplateSeen?: Map<string, TemplateReasoning> };
+const thinkingSeen = seen.sparkThinkingSeen ??= new Map<string, ThinkingLevels>();
 export function rememberThinking(endpoint: Endpoint, model: string, thinking: ThinkingLevels | undefined): void {
   if (thinking) thinkingSeen.set(`${endpoint.baseUrl}|${model}`, thinking); else thinkingSeen.delete(`${endpoint.baseUrl}|${model}`);
 }
 export const knownThinking = (endpoint: Endpoint, model: string): ThinkingLevels | undefined => thinkingSeen.get(`${endpoint.baseUrl}|${model}`);
+const templateSeen = seen.sparkTemplateSeen ??= new Map<string, TemplateReasoning>();
+export function rememberTemplate(endpoint: Pick<Endpoint, "baseUrl">, model: string, template: TemplateReasoning | undefined): void {
+  if (template) templateSeen.set(`${endpoint.baseUrl}|${model}`, template); else templateSeen.delete(`${endpoint.baseUrl}|${model}`);
+}
+export const knownTemplate = (endpoint: Pick<Endpoint, "baseUrl">, model: string): TemplateReasoning | undefined => templateSeen.get(`${endpoint.baseUrl}|${model}`);
 
 // Ollama's /api/show for these models (2026-09-24), for when it gave no answer in time: glm-5.3-flash then ran a
 // whole run at its default "max". Metadata the server reports always wins.
@@ -121,7 +152,8 @@ export function reasoningFor(cfg: TurnConfig): ResolvedReasoning {
   const family = reasoningFamily(cfg.endpoint, cfg.model, Boolean(cfg.ollamaContext));
   const thinking = cfg.thinking ?? knownThinking(cfg.endpoint, cfg.model) ?? (family === "ollama" || family === "ollama-native" ? fallbackThinking(cfg.model) : undefined);
   const choice = cfg.reasoningSource ? cfg.reasoningChoice : cfg.endpoint.reasoning;
-  return resolveReasoning({ choice, legacyEnable: cfg.enableThinking, floor: cfg.reasoningEffort, family, model: cfg.model, thinking });
+  const template = family === "llama" ? cfg.template ?? knownTemplate(cfg.endpoint, cfg.model) : undefined;
+  return resolveReasoning({ choice, legacyEnable: cfg.enableThinking, floor: cfg.reasoningEffort, family, model: cfg.model, thinking, template });
 }
 
 /** A server that rejected reasoning_effort for this model gets the same request without it. */

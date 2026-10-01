@@ -17,6 +17,7 @@ import { llamaToolSchema } from "./llamaToolSchema";
 import { InterruptedModelStreamError } from "./interruptedStream";
 import { markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readBuild, readLlamaTimings, readOpenAiUsage, type TurnTelemetry } from "./turnTelemetry";
 import type { PastReasoning } from "./modelContext";
+import type { TemplateReasoning } from "./templateReasoning";
 import { isReasoningChoice, reasoningFields, reasoningFor, reasoningLabel, withoutEffort, type ModelReasoningChoice, type ReasoningChoice, type ReasoningFloor, type ReasoningSource, type ThinkingLevels } from "./reasoning";
 
 export type EndpointType = "ollama" | "openai" | "anthropic";
@@ -45,7 +46,9 @@ export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: bo
   /** The levels the model lists (Ollama /api/show), when it reports them. */
   thinking?: ThinkingLevels;
   /** The local llama.cpp server's chat template renders past reasoning, so the model's own turns can carry it (lib/reasoningEcho.ts). */
-  pastReasoning?: PastReasoning };
+  pastReasoning?: PastReasoning;
+  /** What a llama.cpp server's chat template does with thinking, from /props (lib/templateReasoning.ts). */
+  template?: TemplateReasoning };
 export const envKey = (id: string, suffix: string) => `LLM_${id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${suffix}`;
 
 // Blank, unknown or Auto leaves the field out; readers treat a missing choice as Auto.
@@ -172,7 +175,8 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
       log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "system-first" });
       continue;
     }
-    if ((response.status === 400 || response.status === 422) && effortOffender) {
+    // A chat template that fails on an effort it does not name (Qwen3.8) makes llama-server answer 500.
+    if ([400, 422, 500].includes(response.status) && effortOffender) {
       effortRejected.add(effortKey(cfg));
       log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "reasoningEffort" });
       continue;
