@@ -113,6 +113,12 @@ try {
   fixture = "failed"; await row.click(); await page.locator('.sp-run-outcome[data-tone="error"]').waitFor();
   assert.equal(await page.locator(".sp-run-outcome").count(), 1);
   assert.equal(await page.locator(".sp-error").count(), 0);
+  // A real run error, unlike Jev's reason, is spelled out in Run details: once, under the banner's general message.
+  await page.getByRole("button", { name: "View details" }).click();
+  const runError = page.locator(".sp-receipt[open] .sp-run-error-detail");
+  await runError.waitFor();
+  assert.deepEqual([await runError.count(), (await runError.textContent()).trim(), await page.getByText("Test provider disconnected.", { exact: true }).count()], [1, "Test provider disconnected.", 1]);
+  await page.getByRole("button", { name: "Hide details" }).click();
   fixture = "leaning"; await row.click(); await page.locator('.sp-run-outcome[data-tone="warning"]').waitFor();
 
   assert.equal(await page.locator(".sp-connected, .sp-tools").count(), 0);
@@ -173,7 +179,7 @@ try {
   assert.ok(await settings.locator(".sp-settings-card").evaluate(node => node.scrollWidth <= node.clientWidth));
   await shot("design-narrow.png");
   assert.deepEqual(errors, []);
-  console.log("Design: light/dark/system appearance, persisted pins per connection, collapsed settings with retained edits, hidden capability strip, outcome hierarchy (a Jev abstention only a badge with its tooltip, a lean one warning banner, a failure one error banner), draft preservation and narrow layout passed. App-only screenshots saved.");
+  console.log("Design: light/dark/system appearance, persisted pins per connection, collapsed settings with retained edits, hidden capability strip, outcome hierarchy (a Jev abstention only a badge with its tooltip, a lean one warning banner, a failure one error banner with its run error in Run details), draft preservation and narrow layout passed. App-only screenshots saved.");
 } catch (error) {
   console.error({ error: String(error), errors }); throw error;
 } finally {
