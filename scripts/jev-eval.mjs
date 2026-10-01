@@ -72,7 +72,7 @@ let results;
 if (from) {
   results = JSON.parse(readFileSync(from, "utf8")).results;
 } else {
-  if (!dry && !loadKey()) { console.error("No TYPESAFE_API_KEY in the environment or the profile config.env."); process.exit(2); }
+  if (!dry && !loadKey()) { console.error("No TYPESAFE_API_KEY in the environment or the profile config.env. The desktop app encrypts saved keys (lib/secretStore.ts): set TYPESAFE_API_KEY in the environment for a live run."); process.exit(2); }
   results = [];
   for (const scenario of scenarios) for (let round = 0; round < repeat; round++) {
     const { conv, entry } = build(scenario);

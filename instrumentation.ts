@@ -1,6 +1,9 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs" && process.env.NEXT_PHASE !== "phase-production-build") {
     const { log } = await import("./lib/log");
+    // Keys first: plain ones move out of config.env and the encrypted ones are decrypted into memory before a scheduled
+    // task or a model can need one (lib/secretStore.ts). A failure there leaves the keys main.js loaded; it never stops the server.
+    try { (await import("./lib/secretStore")).loadSecrets(); } catch { log("warn", "secrets.load_failed"); }
     const { startScheduler } = await import("./lib/scheduledTasks");
     const { restoreLocalModel } = await import("./lib/localModels");
     log("info", "server.started", { node: process.version, platform: process.platform, arch: process.arch, buildDir: process.env.SPARK_BUILD_DIR || ".next", development: process.env.NODE_ENV === "development" });

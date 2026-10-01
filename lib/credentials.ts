@@ -1,6 +1,5 @@
-import { readFileSync, mkdirSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { configPath, replaceFile, storeSecrets } from "./secretStore";
 
 export const typeSafeKeyConfigured = () => Boolean(process.env.TYPESAFE_API_KEY?.trim());
 
@@ -21,7 +20,10 @@ export function saveConfigValues(values: Record<string, string>) {
   for (const [name, value] of Object.entries(values)) {
     if (!/^[A-Z][A-Z0-9_]*$/.test(name) || /[\r\n\0#$'"`\\]/.test(value)) throw new Error("Configuration contains unsupported characters.");
   }
-  const path = process.env.SPARK_CHAT_CONFIG_FILE || join(process.cwd(), ".env.local");
+  const path = configPath();
+  // Keys go into the OS-encrypted store first when the desktop app has one (lib/secretStore.ts); config.env then keeps
+  // no value for them, only the blank a removal writes. Without the store they stay here as plain text, as before.
+  const stored = storeSecrets(values);
   let previous = "";
   try { previous = readFileSync(/* turbopackIgnore: true */ path, "utf8"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   const lines = previous.split(/\r?\n/).filter(line => {
@@ -29,10 +31,7 @@ export function saveConfigValues(values: Record<string, string>) {
     return !name || !Object.hasOwn(values, name);
   });
   while (lines.at(-1) === "") lines.pop();
-  for (const [name, value] of Object.entries(values)) lines.push(`${name}=${value}`);
-  mkdirSync(dirname(path), { recursive: true });
-  const temp = join(dirname(path), `.config-${randomUUID()}.tmp`);
-  try { writeFileSync(temp, lines.join("\n") + "\n", { encoding: "utf8", flag: "wx", mode: 0o600 }); renameSync(temp, path); }
-  finally { try { unlinkSync(temp); } catch { /* Already renamed. */ } }
+  for (const [name, value] of Object.entries(values)) if (!value || !stored?.has(name)) lines.push(`${name}=${value}`);
+  replaceFile(path, lines.join("\n") + "\n");
   Object.assign(process.env, values);
 }

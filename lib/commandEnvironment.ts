@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { storedSecretNames } from "./secretStore";
 
 /**
  * The environment of every process a model controls: run_command and background commands (lib/workspace.ts), the
  * development runtimes (lib/developmentRuntime.ts) and stdio MCP servers (lib/mcpRuntime.ts). No key the app holds is
  * one `$env:` away from a command, a package's install script or a prompt-injected one-liner. It is not a sandbox:
- * such a process runs as the user and can still read any file the user can, config.env included.
+ * such a process runs as the user, can read any file the user can and can ask the OS to decrypt the key store that
+ * keeps the keys out of config.env (lib/secretStore.ts); lib/commandSafety.ts asks the owner before such a command.
  *
  * The base is the environment the app was launched with. electron/main.js records it before it loads config.env and
  * before the server sets PORT, NODE_ENV and Next.js's private config, so nothing the app sets while running reaches a
@@ -49,6 +51,8 @@ function configuredNames(): Set<string> {
       names.add(fold(name)).add(fold(name.replace(/^export\s+/, "")));
     }
   }
+  // A key the encrypted store holds (lib/secretStore.ts) counts like the config.env name it was.
+  for (const name of storedSecretNames()) names.add(fold(name));
   return names;
 }
 

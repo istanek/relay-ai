@@ -45,7 +45,7 @@ export default function BotTransfer({ endpoints, onImported }: { endpoints: Endp
     }}>{busy === "Exporting…" ? "Exporting…" : "Export bots and tasks"}</button>
     <details className={styles.contents}><summary>What is in the export?</summary><dl>
       <dt>Included</dt><dd>Bot personalities, avatars, model choices, teammates, task instructions and workspace paths.</dd>
-      <dt>Not included</dt><dd>API keys, chats, personal memory, downloaded models, local files and installed skills.</dd>
+      <dt>Not included</dt><dd>API keys (an import lists the connections whose key must be entered again), chats, personal memory, downloaded models, local files and installed skills.</dd>
       <dt>App settings</dt><dd>Services are listed for compatibility checks. Each computer keeps its own settings.</dd>
     </dl></details>
     </section>

@@ -31,7 +31,7 @@ export function parseBotBundle(input: unknown): BotBundle {
   unique(tasks.map(task => task.id));
   const connections = arr(b.connections, 140).map(value => {
     const c = obj(value); if (!["openai", "ollama", "anthropic", "unknown"].some(type => c.type === type)) fail();
-    return { id: id(c.id), label: str(c.label, 200), type: c.type as BotBundle["connections"][number]["type"] };
+    return { id: id(c.id), label: str(c.label, 200), type: c.type as BotBundle["connections"][number]["type"], ...(c.keyRequired === undefined ? {} : { keyRequired: bool(c.keyRequired) }) };
   });
   unique(connections.map(c => c.id));
   const defaultChoice = b.defaultChoice === null ? null : { endpoint: id(obj(b.defaultChoice).endpoint), model: str(obj(b.defaultChoice).model, 300) };

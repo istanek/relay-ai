@@ -1,8 +1,8 @@
 import type { CommandRisk } from "./types";
 
 /**
- * Commands that end other processes, delete outside the workspace, or change
- * the machine wait for a human even in Auto mode. Observed 2026-09-22: while
+ * Commands that end other processes, delete outside the workspace, change the
+ * machine or reach for the app's saved keys wait for a human even in Auto mode. Observed 2026-09-22: while
  * debugging a browser check, a bot in Auto mode ran `Stop-Process -Force`
  * against every Chrome process outside Program Files. This is a review
  * heuristic over the command text: not an OS sandbox, and not a classifier of
@@ -39,6 +39,11 @@ const RULES: { kind: CommandRisk["kind"]; pattern: RegExp; reason: string; outsi
     pattern: rule(String.raw`\bgit\s+push\b[^\n|]*(?:\s(?:--force(?:-with-lease)?|-f)(?=\s|$)|\s\+\S+)|\bgit\s+reset\s+--hard\b|\bgit\s+clean\b[^\n|]*(?:\s-[a-z]*[fx]\b|\s--force\b)`) },
   { kind: "deletion-outside-workspace", reason: "Recursively deletes a location outside the working folder.", outsideOnly: true,
     pattern: rule(String.raw`(?<![\w-])rimraf(?=\s|$)|(?<![\w-])(?:rm|rmdir)\s(?:[^\n|]*?\s)?-(?:[a-z]*r[a-z]*\b|-recursive\b)|(?<![\w-])(?:remove-item|ri|del|erase|rd|rmdir)\b[^\n|]*?(?:\s-recurse\b|\s\/s\b)`) },
+  // The keys are encrypted at rest (lib/secretStore.ts), but DPAPI decrypts for any process of the same user: a command
+  // that names the key files or asks the OS to decrypt is where that protection ends, so it waits for the owner. A path
+  // counts anywhere in the command, a decryption by its API names. Wildcards or obfuscated names get past this text check.
+  { kind: "key-store-access", reason: "Reaches for the app's saved keys: config.env, the encrypted key store (config.secrets.json) or the operating system's decryption (DPAPI, safeStorage, Keychain). Encryption at rest does not stop a program running as you, so approve only if you asked for this.",
+    pattern: rule(String.raw`(?<![\w-])config\.(?:env|secrets)(?![\w-])|\bProtectedData\b|\bUnprotect\b|CryptUnprotectData|\bwin32crypt\b|\bdpapi\b|\bsafeStorage\s*\.\s*decrypt|\bos_crypt\b|\bencrypted_key\b|\bfind-generic-password\b|\bdump-keychain\b`) },
 ];
 
 /** The first rule a command trips, or null when Auto mode may run it. */

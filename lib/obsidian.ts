@@ -99,7 +99,7 @@ export function exportObsidian(input: { kind: "chat" | "report" | "file"; conver
   } else if (input.kind === "file") {
     const root = run?.workspace || workspaceRoot();
     if (input.root !== root) throw new Error("The working folder changed. Reopen the file before exporting.");
-    if (!input.file || isAbsolute(input.file) || /(^|[\\/])(\.env[^\\/]*|config\.env|credentials[^\\/]*|[^\\/]+\.(pem|key|p12|db|sqlite))$/i.test(input.file)) throw new Error("Choose a workspace document, image or code file.");
+    if (!input.file || isAbsolute(input.file) || /(^|[\\/])(\.env[^\\/]*|config\.env|config\.secrets[^\\/]*|credentials[^\\/]*|[^\\/]+\.(pem|key|p12|db|sqlite))$/i.test(input.file)) throw new Error("Choose a workspace document, image or code file.");
     const path = resolveInside(input.file, root), stat = statSync(path), ext = extname(path).toLowerCase();
     if (!stat.isFile() || stat.size > 20 * 1024 * 1024) throw new Error("Exports are limited to 20 MiB per file.");
     const bytes = readFileSync(path), digest = createHash("sha256").update(bytes).digest("hex");

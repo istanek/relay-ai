@@ -3,7 +3,8 @@ export type PortableTask = { id: string; bot_id: string; name: string; prompt: s
 export type BotBundle = {
   format: "spark-bot-config"; version: 1; exportedAt: string; redacted: boolean;
   bots: BotProfile[]; tasks: PortableTask[];
-  connections: { id: string; label: string; type: "openai" | "ollama" | "anthropic" | "unknown" }[];
+  /** keyRequired: the source connection had an API key, which never travels in an export; older exports omit it. */
+  connections: { id: string; label: string; type: "openai" | "ollama" | "anthropic" | "unknown"; keyRequired?: boolean }[];
   defaultChoice: { endpoint: string; model: string } | null;
   requirements: { skills: string[]; mcpServers: string[]; searchProvider: string; images: boolean; approvalMode: "auto" | "ask" };
 };

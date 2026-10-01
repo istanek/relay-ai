@@ -24,6 +24,15 @@ Choose a working folder at the bottom of the sidebar. New installations use
 `Spark Workspace` in the current user's home directory. No developer credentials,
 chat history, personal memory, models or external skills are distributed.
 
+Keys you save (connections, Jev, search, Hugging Face, MCP servers) are encrypted
+with the operating system's key store (DPAPI on Windows, Keychain on macOS) in
+`config.secrets.json` in your profile; `config.env` keeps none. This protects a
+copied profile or backup and the file read as text, not against another program
+running as you, which can ask the OS to decrypt them; a model's command that
+reaches for these files or that decryption asks for your approval even in Auto
+mode. Keys do not move with a copied profile, and version 1.0.6 and older cannot
+read them: enter them again there. Settings → Diagnostics says how keys are kept.
+
 Model providers and optional integrations require their own access. Local model
 setup is available for Windows x64/ARM64; other systems can use an existing local
 or remote inference server. Managed Node/Python development runtimes currently

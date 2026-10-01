@@ -13,6 +13,8 @@ data/
 .env*
 !.env.example
 **/config.env
+# The desktop profile's encrypted keys (lib/secretStore.ts): they decrypt for the same OS user.
+**/config.secrets*.json
 *.db
 *.db-*
 *.sqlite*

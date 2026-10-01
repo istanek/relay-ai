@@ -35,7 +35,8 @@ main-process bridges. OAuth decrypt/encrypt is not exposed to renderer IPC.
 | Location | Authoritative contents | Selection and lifetime |
 | --- | --- | --- |
 | Profile SQLite database | Conversations, raw model/tool history, attachments, runs, task state, schedules, notes, journals, settings | `SPARK_CHAT_DB`; installed desktop default is `userData/spark-chat.db`. Plain server fallback is `cwd/data/spark-chat.db`. |
-| Profile `config.env` | Model/search/image/TypeSafe connection configuration and keys; encoded MCP configuration | Electron defaults `SPARK_CHAT_CONFIG_FILE` to the profile file. Generic server default for writes is `.env.local`. |
+| Profile `config.env` | Model/search/image/TypeSafe connection configuration; no key values in the desktop app (only the blank a removal writes) | Electron defaults `SPARK_CHAT_CONFIG_FILE` to the profile file. Generic server default for writes is `.env.local`, where keys stay plain text. |
+| Profile `config.secrets.json` | Saved keys (`LLM_<ID>_KEY`, `TYPESAFE_API_KEY`, `SEARCH_*_KEY`, `HF_TOKEN`, the whole `SPARK_MCP_SERVERS` configuration) as one Electron `safeStorage` ciphertext (DPAPI on Windows, Keychain on macOS) | Beside the profile `config.env`, desktop app only; see "Keys at rest" below. Bound to this OS user and the profile's `Local State` key: it does not decrypt on another computer, and 1.0.6 and older cannot read it. |
 | Agent home | Shared `SOUL.md`/`USER.md`, generated memory mirrors, per-bot journal mirrors, skills, private helper-runtime directories; `tmp/uploads` holds attachment originals between upload and send | `SPARK_AGENT_HOME`, otherwise `agent` beside the database. In-memory database mode has no agent directory. Pending uploads are deleted when sent (whatever the save setting), or after a day: swept at app start, hourly and on the next upload. |
 | Selected workspace | User artifacts, code and generated output files; sent chat attachments in `attachments/` | SQLite `workspace.root`, then `AGENT_WORKSPACE`, then `~/Spark Workspace`. A run captures its workspace path. |
 | Optional Obsidian vault | Explicit exports and opt-in task-completion snapshots | User-selected existing canonical folder, saved as `obsidian.vault`. It is independent of the database and workspace. |
@@ -114,12 +115,71 @@ model/search configuration path. API responses expose configured flags rather
 than raw keys. Endpoint IDs map to environment variables; endpoint URL/type,
 model, key and context override are independent of a bot's personality.
 
-`saveConfigValues()` validates names/values, writes a temporary file with mode
-0600, renames it, then updates `process.env`. Blanks intentionally override
-fallback values. At native startup inherited environment values win, then the
-profile `config.env`, then development `.env.local` when unpackaged. This is
-plain-text environment-style storage, **not OS-vault encryption**. File mode is
-not a claim of a separate Windows security principal or fully configured ACL.
+`saveConfigValues()` validates names/values, hands key values to the encrypted
+store first (below), writes a temporary file with mode 0600, renames it, then
+updates `process.env`. Blanks intentionally override fallback values. At native
+startup inherited environment values win, then the profile `config.env` together
+with its encrypted store, then development `.env.local` when unpackaged. File
+mode is not a claim of a separate Windows security principal or fully
+configured ACL.
+
+### Keys at rest
+
+[`lib/secretStore.ts`](../lib/secretStore.ts) keeps saved keys out of
+`config.env` (owner decision 2026-10-01):
+
+- **What counts as a key:** a config name ending in `_KEY`, `_TOKEN`,
+  `_SECRET`, `_PASSWORD` or `_CREDENTIAL(S)` outside the app's internal
+  `SPARK_*` names, plus `SPARK_MCP_SERVERS`, whose base64 JSON carries MCP
+  tokens and env values. `LLM_<ID>_CONTEXT_TOKENS` does not count.
+- **Where:** `config.secrets.json` beside the profile `config.env`:
+  `{format, version, cipher, data}` where `data` is one `safeStorage`
+  ciphertext of the name/value map, through the same main-process bridge as the
+  Google vault (`__sparkChatSecureStorage`, also published as
+  `__sparkChatGoogleSecureStorage`). Every write decrypts its own ciphertext
+  before anything drops a plain copy.
+- **Reading:** `instrumentation.ts` calls `loadSecrets()` once per server start,
+  before the scheduler and model restore. It decrypts the store into
+  `process.env`, where `lib/provider.ts`, search, Jev, Hugging Face and MCP
+  have always read keys, in memory only. A launch variable still outranks a
+  stored key; a stored key outranks `.env.local`. Next.js calls `register()`
+  twice in one standalone server; the second call does nothing.
+- **Migration:** at the first start of this build, plain key lines in the
+  profile `config.env` (the first value of a name, as `electron/main.js` reads
+  it) move into the store and leave the file; every other byte stays, CRLF,
+  BOM, comments and blanks included. A blank `NAME=` stays (it keeps a fallback
+  file from resurrecting a removed key) and removes that name from the store,
+  which is how a removal by an older version is honoured. The log records
+  `secrets.migrated` with the count and names only. A second start moves
+  nothing and writes nothing.
+- **Fallback:** without the bridge (`next dev`, the standalone server the UI
+  scripts start, tests), when `safeStorage` is unavailable or an encryption
+  fails, keys stay plain text in `config.env` exactly as before and no key is
+  dropped; the next start that can encrypt moves them. `.env.local` and a
+  `SPARK_CHAT_CONFIG_FILE` other than the profile's own `config.env` are plain
+  inputs, never migrated or rewritten. Diagnostics shows one sentence
+  (`keys.note`) saying which case applies; the log says it once per start.
+- **Another computer or user:** a store that does not decrypt is reported in
+  Diagnostics, its keys are absent, and the first key entered again renames the
+  old file to `config.secrets.unreadable-<time>-<id>.json` instead of
+  overwriting it. Copying the profile therefore does not carry usable keys;
+  1.0.6 and older read only `config.env` and see no keys after migration.
+- **What it protects against, and what not:** a copy of the profile or of a
+  backup, and reading `config.env` as text (a model's `Get-Content`). DPAPI is
+  per user, not per app: any process running as the same Windows user can
+  decrypt the store (and read the app's memory). It is not a sandbox.
+  [`lib/commandSafety.ts`](../lib/commandSafety.ts) therefore pauses a model's
+  command even in Auto mode when it names `config.env` or
+  `config.secrets*`, or calls DPAPI/Keychain decryption (`ProtectedData`,
+  `Unprotect`, `CryptUnprotectData`, `win32crypt`, `dpapi`,
+  `safeStorage.decrypt…`, `os_crypt`/`encrypted_key`,
+  `find-generic-password`). That is a text heuristic: wildcards or obfuscated
+  names pass it.
+- **Leaving the process:** the log, Diagnostics, downloaded receipts and bot
+  exports remove every known key by value
+  ([`lib/secretValues.ts`](../lib/secretValues.ts)) on top of the pattern
+  scrub. A bot export carries `keyRequired` per connection, never a key, and
+  the import lists each connection whose key must be entered again.
 
 `connectionConfigValues()` validates the whole connection draft before writing.
 Changing an endpoint origin while retaining its saved key requires re-entering
@@ -128,7 +188,7 @@ checks context/output capacity and validates auxiliary reducer/TypeSafe
 configuration. Config-file persistence and SQLite harness-settings persistence
 are sequential, not one cross-resource transaction.
 
-Google credentials use a separate path:
+Google credentials use a separate store over the same bridge:
 
 - [`lib/googleCredentialStore.ts`](../lib/googleCredentialStore.ts) stores
   encrypted JSON ciphertext in `settings` under
@@ -510,7 +570,7 @@ demonstrated exploits:
 | Bot to bot | Notes/history selection, teammate checks, read-only workers, Google grant intersections | Shared OS process/files/tools and owner Settings APIs. Arbitrary commands/MCP are more powerful than built-in file-path gates. |
 | Workspace file tools | `resolveInside()` checks lexical and real paths; atomic writes, hashes and size limits | `run_command` is not an OS filesystem/network sandbox. Prompt restrictions cannot substitute for one. |
 | Sensitive Google content | Explicit service/bot grant checks, provenance propagation, blocked auxiliary learning/review, metadata-only automatic backup | Main provider receives authorized tool output; explicit owner exports retain visible text; arbitrary external tools have no universal provenance tracking. |
-| Secrets at rest | Native safeStorage for Google credentials; keys omitted from UI summaries | Ordinary transcript and config secrets are not all encrypted; MCP base64 is only encoding. Redaction is partial by design. |
+| Secrets at rest | Native safeStorage for Google credentials and, in the desktop app, for every saved key and the MCP configuration (`config.secrets.json`); `config.env` holds no key; keys omitted from UI summaries, exports and Diagnostics | DPAPI/Keychain protect against copies and reading files as text, not against a process running as the same user. Without the bridge or when encryption fails, keys stay plain text in `config.env`. Transcripts are not encrypted. Redaction is by known value and pattern, partial by design. |
 | History and deletion | Cascades for conversations/runs, preserved notes with detached sources | Google settings keys can remain orphaned; files/Obsidian snapshots remain; no complete retention/secure-erasure policy. |
 | Learned knowledge | Per-bot scope, bounded supported quotes, provenance and deduplication | An exact quote does not validate a lesson's inference. No model training, measured learning-quality evaluation or confidence-calibration loop. |
 | Backup | Opt-in, bounded destinations, nonfatal failures, content-addressed snapshots | No cross-resource atomic DB/files/vault transaction, durable retry or synchronized deletions. |

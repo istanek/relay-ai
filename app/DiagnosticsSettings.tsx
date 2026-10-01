@@ -71,6 +71,7 @@ export default function DiagnosticsSettings() {
       <dl>
         <dt>Database</dt><dd>{report.profile.database}<small> · {megabytes(report.profile.databaseBytes)}, {report.profile.pages} pages, {report.profile.journalMode}</small></dd>
         <dt>Configuration</dt><dd>{report.profile.configFile}<small> · {report.profile.configPresent ? "present" : "not created yet"}</small></dd>
+        <dt>Keys</dt><dd>{report.keys.note}</dd>
         <dt>Log</dt><dd>{report.profile.logFile ?? "logging is off"}</dd>
         <dt>Workspace</dt><dd>{report.profile.workspace}</dd>
       </dl>

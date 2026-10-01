@@ -9,6 +9,8 @@ import { schedulerRunning } from "./scheduledTasks";
 import { bots } from "./bots";
 import type { RunSpeed, RunStats } from "./types";
 import { describeLocalWindow, type LocalWindowFacts, type WindowLimit } from "./localWindow";
+import { configPath, protectionNote, secretProtection } from "./secretStore";
+import { knownSecretValues } from "./secretValues";
 
 /**
  * What a support conversation needs first: where this app keeps its data,
@@ -20,6 +22,8 @@ import { describeLocalWindow, type LocalWindowFacts, type WindowLimit } from "./
 export type DiagnosticsReport = {
   app: { version: string; buildDir: string; development: boolean; node: string; platform: string; arch: string; pid: number; uptimeSeconds: number };
   profile: { database: string; databaseBytes: number; pages: number; journalMode: string; configFile: string; configPresent: boolean; logDirectory: string | null; logFile: string | null; workspace: string };
+  /** How saved keys are kept (lib/secretStore.ts): names and counts only, said once in note. */
+  keys: { protection: "os" | "plaintext"; store: string | null; saved: number; movedAtStart: number; unreadable: boolean; note: string };
   counts: { conversations: number; messages: number; runs: Record<string, number>; bots: number; tasks: { enabled: number; paused: number }; judgments: number; memories: number };
   /** contextCap: the connection's own window limit; null when it follows the Agent setting. */
   connections: { id: string; label: string; type: string; host: string; hasKey: boolean; reasoning: string; contextCap: number | null }[];
@@ -139,9 +143,9 @@ export function speedReport(): DiagnosticsReport["speed"] {
   return { models, recent };
 }
 
-/** Known credential values (environment and connection keys) are removed wherever they appear, on top of the pattern-based scrub. */
+/** Known credential values (environment, decrypted store, MCP and connection keys) are removed wherever they appear, on top of the pattern-based scrub. */
 function maskKnownSecrets<T>(report: T, config: ReturnType<typeof readConfig>): T {
-  const secrets = [...Object.entries(process.env).filter(([name, value]) => /KEY|TOKEN|SECRET|PASSWORD/i.test(name) && value && value.length >= 8).map(([, value]) => value!),
+  const secrets = [...knownSecretValues(),
     ...config.endpoints.map(endpoint => endpoint.apiKey).filter(value => value && value !== "not-needed" && value.length >= 8)];
   let text = JSON.stringify(report);
   for (const secret of new Set(secrets)) text = text.replaceAll(JSON.stringify(secret).slice(1, -1), "[redacted]");
@@ -161,10 +165,11 @@ export function diagnosticsReport(local: LocalWindowFacts | null = null): Diagno
   for (const row of handle.prepare("SELECT status, count(*) AS n FROM runs GROUP BY status").all() as { status: string; n: number }[]) runs[row.status] = row.n;
   const config = readConfig(), settings = harnessSettings();
   const logs = logDirectory(), logFile = logs ? join(logs, "spark-chat.log") : null;
-  const configFile = process.env.SPARK_CHAT_CONFIG_FILE || join(process.cwd(), ".env.local");
+  const configFile = configPath(), keys = secretProtection();
   return maskKnownSecrets(scrub({
     app: { version: process.env.SPARK_APP_VERSION || "development", buildDir: process.env.SPARK_BUILD_DIR || ".next", development: process.env.NODE_ENV !== "production", node: process.version, platform: process.platform, arch: process.arch, pid: process.pid, uptimeSeconds: Math.round(process.uptime()) },
     profile: { database: path, databaseBytes, pages, journalMode, configFile, configPresent: existsSync(configFile), logDirectory: logs, logFile, workspace: workspaceRoot() },
+    keys: { protection: keys.protection, store: keys.store, saved: keys.names.length, movedAtStart: keys.migrated.length, unreadable: keys.unreadable, note: protectionNote(keys) },
     counts: {
       conversations: count("SELECT count(*) AS n FROM conversations"), messages: count("SELECT count(*) AS n FROM messages"), runs, bots: bots().length,
       tasks: { enabled: count("SELECT count(*) AS n FROM scheduled_tasks WHERE enabled=1"), paused: count("SELECT count(*) AS n FROM scheduled_tasks WHERE enabled=0") },

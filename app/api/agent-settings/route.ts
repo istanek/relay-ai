@@ -9,9 +9,10 @@ import { typeSafeKeyConfigured, saveConfigValues, validateApiKey } from "@/lib/c
 import { connectionSettings, connectionConfigValues } from "@/lib/connections";
 import { db } from "@/lib/db";
 import { sameOriginJson } from "@/lib/http";
+import { secretProtection } from "@/lib/secretStore";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export async function GET() { return Response.json({ settings: harnessSettings(), connections: connectionSettings(), typeSafeKeyConfigured: typeSafeKeyConfigured() }, { headers: { "cache-control": "no-store" } }); }
+export async function GET() { return Response.json({ settings: harnessSettings(), connections: connectionSettings(), typeSafeKeyConfigured: typeSafeKeyConfigured(), keyProtection: secretProtection().protection }, { headers: { "cache-control": "no-store" } }); }
 export async function POST(request: Request) {
   try {
     if (!sameOriginJson(request)) return Response.json({ error: "Settings require a same-origin JSON request." }, { status: 403 });
@@ -59,6 +60,6 @@ export async function POST(request: Request) {
     // A connection's URL, key or type may have changed what its models report.
     if (body.connections !== undefined) clearModelContextCache();
     saveHarnessSettings(settings);
-    return Response.json({ settings, connections: connectionSettings(), typeSafeKeyConfigured: typeSafeKeyConfigured() }, { headers: { "cache-control": "no-store" } });
+    return Response.json({ settings, connections: connectionSettings(), typeSafeKeyConfigured: typeSafeKeyConfigured(), keyProtection: secretProtection().protection }, { headers: { "cache-control": "no-store" } });
   } catch (error) { return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 }); }
 }

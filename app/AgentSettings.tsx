@@ -60,6 +60,8 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
   const [typeSafeKey, setTypeSafeKey] = useState("");
   const [removeTypeSafeKey, setRemoveTypeSafeKey] = useState(false);
   const [keyConfigured, setKeyConfigured] = useState(false);
+  // "os": saved keys are encrypted with the operating system's key store (lib/secretStore.ts).
+  const [keyProtection, setKeyProtection] = useState<"os" | "plaintext">("plaintext");
   const [testResults, setTestResults] = useState<Record<string, string>>({});
   const [testing, setTesting] = useState("");
   const card = useRef<HTMLDivElement>(null);
@@ -70,7 +72,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
     card.current?.focus();
     fetch("/api/agent-settings", { signal: controller.signal }).then(async response => {
       const data = await response.json(); if (!response.ok) throw new Error(data.error);
-      setSettings(data.settings); setConnections(data.connections); setKeyConfigured(data.typeSafeKeyConfigured);
+      setSettings(data.settings); setConnections(data.connections); setKeyConfigured(data.typeSafeKeyConfigured); setKeyProtection(data.keyProtection === "os" ? "os" : "plaintext");
     }).catch(error => { if (!controller.signal.aborted) setError(error.message); });
     return () => { controller.abort(); testController.current?.abort(); previous?.focus(); };
   }, []);
@@ -185,7 +187,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
           <p className="sp-modal-note">{ui.saving ? "Saving…" : "Applies to the whole app, including chats, settings and code."}</p>
         </div>}
         {tab === "connections" && <div className="sp-agent-fields">
-          <div className="sp-connections-intro"><p className="sp-modal-note">Manage where your models run. Keys stay on this device.</p>
+          <div className="sp-connections-intro"><p className="sp-modal-note">Manage where your models run. Keys stay on this device{keyProtection === "os" ? ", encrypted with the operating system’s key store" : ""}.</p>
             <label className="sp-add-connection"><span>Add connection</span><select aria-label="Add connection" value="" disabled={connections.endpoints.length >= 16} onChange={event => addConnection(event.target.value)}><option value="">+ Add</option>{Object.entries(presets).map(([id, preset]) => <option value={id} key={id}>{preset.label}</option>)}</select></label>
           </div>
           {connections.endpoints.map(endpoint => {
@@ -279,7 +281,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
           <p className="sp-modal-note">Agents keep working when you switch chats or reload the page. Keep the application server running. Stop cancels the selected chat's run.</p>
         </div>}
       </fieldset> : <p>Loading settings…</p>}
-      <footer>{["identity", "appearance", "mcp", "skills", "obsidian", "transfer", "diagnostics", "about"].includes(tab) ? <><span>{tab === "about" ? "" : tab === "diagnostics" ? "Read-only. Copy the report when asking for help." : tab === "appearance" ? "Appearance is saved automatically." : tab === "transfer" ? "Review compatibility before importing." : "Each section has its own Save control."}</span><button type="button" onClick={onClose}>Done</button></> : <><span>Keys are stored in the app's local configuration.</span><button type="button" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button></>}</footer>
+      <footer>{["identity", "appearance", "mcp", "skills", "obsidian", "transfer", "diagnostics", "about"].includes(tab) ? <><span>{tab === "about" ? "" : tab === "diagnostics" ? "Read-only. Copy the report when asking for help." : tab === "appearance" ? "Appearance is saved automatically." : tab === "transfer" ? "Review compatibility before importing." : "Each section has its own Save control."}</span><button type="button" onClick={onClose}>Done</button></> : <><span>{keyProtection === "os" ? "Keys are stored encrypted in this profile, never in an export." : "Keys are stored in the app's local configuration."}</span><button type="button" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button></>}</footer>
       </div>
     </div>
   </section>;
