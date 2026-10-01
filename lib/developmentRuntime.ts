@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, renameSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { agentHome } from "./agentMemory";
+import { commandEnvironment } from "./commandEnvironment";
 import { setSetting } from "./db";
 import { assertNativePE, extractRuntimeZip, nativeArchitecture, saveVerifiedRuntime } from "./nativeRuntime";
 import { developmentEnvironment, findDevelopmentExecutable, managedExecutable, type DevelopmentRuntime } from "./runtimePaths";
@@ -38,7 +39,7 @@ export function developmentStatus() {
 export function runDevelopmentHelper(exe: string, args: string[], signal: AbortSignal, root?: string, timeout = 120000, environment?: NodeJS.ProcessEnv): Promise<string> {
   signal.throwIfAborted();
   return new Promise((resolveRun, reject) => {
-    const env = environment ? { ...environment } : root ? developmentEnvironment(root) : { ...process.env };
+    const env = environment ? { ...environment } : root ? developmentEnvironment(root) : commandEnvironment();
     // App-host variables must not turn a downloaded Node executable into Electron.
     delete env.ELECTRON_RUN_AS_NODE; delete env.PYTHONHOME; delete env.PYTHONPATH;
     const child = spawn(exe, args, { windowsHide: true, cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });

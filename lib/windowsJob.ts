@@ -128,7 +128,8 @@ const powershell = () => join(process.env.SystemRoot || "C:\\Windows", "System32
 const encoded = (script: string) => ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")];
 let hostPromise: Promise<string> | undefined;
 
-function commandHost(): Promise<string> {
+/** Compiled with the environment of the first command that needs it (lib/commandEnvironment.ts): it needs no key. */
+function commandHost(env: NodeJS.ProcessEnv): Promise<string> {
   return hostPromise ??= new Promise((done, fail) => {
     const directory = mkdtempSync(join(tmpdir(), "spark-command-job-"));
     process.once("exit", () => { try { rmSync(directory, { recursive: true, force: true }); } catch { /* A closing launcher may still hold its DLL. */ } });
@@ -136,7 +137,7 @@ function commandHost(): Promise<string> {
     writeFileSync(source, HOST_SOURCE, { encoding: "utf8", mode: 0o600 });
     const compiler = spawn(powershell(), encoded("$ErrorActionPreference='Stop'; Add-Type -Path $env:SPARK_JOB_SOURCE -OutputAssembly $env:SPARK_JOB_ASSEMBLY"), {
       windowsHide: true, stdio: ["ignore", "ignore", "pipe"],
-      env: { ...process.env, SPARK_JOB_SOURCE: source, SPARK_JOB_ASSEMBLY: assembly },
+      env: { ...env, SPARK_JOB_SOURCE: source, SPARK_JOB_ASSEMBLY: assembly },
     });
     let errors = "";
     compiler.stderr.on("data", chunk => { errors = (errors + chunk.toString()).slice(-3000); });
@@ -197,7 +198,7 @@ export function plainStderr(text: string): string {
 export async function runWindowsCommand(command: string, timeoutMs: number, root: string, env: NodeJS.ProcessEnv, signal?: AbortSignal, watch: CommandWatch = {}): Promise<WindowsCommandResult> {
   const empty: WindowsCommandResult = { exitCode: null, timedOut: false, cancelled: false, stdout: "", stderr: "", outputTruncated: false, terminationError: "" };
   let assembly: string;
-  try { assembly = await commandHost(); }
+  try { assembly = await commandHost(env); }
   catch (error) { return { ...empty, stderr: String(error), terminationProof: { kind: "windows-job", empty: true, primaryPid: 0, started: false } }; }
   if (signal?.aborted) return { ...empty, cancelled: true, terminationProof: { kind: "windows-job", empty: true, primaryPid: 0, started: false } };
   const nonce = randomBytes(24).toString("hex"), prefix = `__SPARK_JOB_${nonce}:`;

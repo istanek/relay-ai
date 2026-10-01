@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, writ
 import { delimiter, dirname, join, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { addSkill, listSkills, skillsHome } from "./skills";
+import { commandEnvironment } from "./commandEnvironment";
 import { ensureDevelopmentRuntime, runDevelopmentHelper } from "./developmentRuntime";
 
 export const SKILLS_CLI_VERSION = "1.7.0";
@@ -69,7 +70,7 @@ export async function downloadSkillArchive(source: string, skill: string, stage:
   if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error("Repository archive does not identify its source commit.");
   const archive = join(stage, "repository.zip"), folder = join(stage, "source", skill); mkdirSync(stage, { recursive: true }); writeFileSync(archive, bytes, { flag: "wx" });
   await runDevelopmentHelper(join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(selectedArchiveScript, "utf16le").toString("base64")], signal, undefined, 120000,
-    { ...process.env, SPARK_SKILL_ARCHIVE: archive, SPARK_SKILL_TARGET: folder, SPARK_SKILL_NAME: skill });
+    { ...commandEnvironment(), SPARK_SKILL_ARCHIVE: archive, SPARK_SKILL_TARGET: folder, SPARK_SKILL_NAME: skill });
   return { folder, revision };
 }
 export async function downloadSkillSource(source: string, skill: string, stage: string, signal: AbortSignal) {

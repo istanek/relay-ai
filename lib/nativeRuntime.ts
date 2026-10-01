@@ -5,6 +5,7 @@ import { open, unlink } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { agentHome } from "./agentMemory";
+import { commandEnvironment } from "./commandEnvironment";
 import { getSetting, setSetting } from "./db";
 
 type Asset = { name: string; size: number; digest: string; browser_download_url: string };
@@ -125,8 +126,9 @@ try {
   }
 } finally { $archive.Dispose() }
 `;
+/** Unpacking needs no key, so this PowerShell, which also unpacks the development runtimes, gets a model command's environment (lib/commandEnvironment.ts). */
 export async function extractRuntimeZip(archive: string, stage: string, signal: AbortSignal) {
-  await command(powerShell(), ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(extractScript, "utf16le").toString("base64")], signal, { ...process.env, SPARK_RUNTIME_ARCHIVE: archive, SPARK_RUNTIME_STAGE: stage }, 120000);
+  await command(powerShell(), ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(extractScript, "utf16le").toString("base64")], signal, { ...commandEnvironment(), SPARK_RUNTIME_ARCHIVE: archive, SPARK_RUNTIME_STAGE: stage }, 120000);
 }
 export function assertNativePE(path: string, arch: string) {
   const bytes = readFileSync(/* turbopackIgnore: true */ path), offset = bytes.length >= 64 ? bytes.readUInt32LE(60) : -1;
