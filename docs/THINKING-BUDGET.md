@@ -63,7 +63,14 @@ measurements the budgets and the closing message were chosen from.
   short (Stop, Send now, a dropped stream) counts the thinking it streamed, without
   the final timings. The run's `stats.speed` keeps `reasoningLevel`, `reasoningBudget`,
   `reasoningPerRequest` (median) and `reasoningMax`; Diagnostics > Speed shows one row
-  per model and level with the budget and the thinking per request.
+  per model and level with the budget and the thinking per request. The level is the
+  run's own before any floor (`recordedLevel` in `lib/reasoning.ts`): `default` under
+  Auto and `on` under On, which differ on a template that thinks only when asked.
+  The running model's card in Settings > Local models (`GET /api/local-models/speed`,
+  `modelSpeed` in `lib/diagnostics.ts`) reads the same medians at the level the
+  model's next run starts at (its model-menu choice, else the connection's, under
+  LLM_ENABLE_THINKING); while none ran at it, all its recent runs, and the card says
+  which ("median of 5 runs across Reasoning levels · none yet at Low reasoning").
 
 ## How per-request support was established
 

@@ -6,6 +6,7 @@ import ModelLibrary, { type LibrarySummary } from "./ModelLibrary";
 import RunningModelCard from "./RunningModelCard";
 import InstalledModels from "./InstalledModels";
 import type { WindowSaved } from "./ServerContextWindow";
+import type { ModelSpeed } from "@/lib/diagnostics";
 
 export type LocalView = "installed" | "get" | "advanced";
 /** Where focus goes when a view opens: its tab (arrow keys), or the view itself when the control that opened it is hidden with the old view. */
@@ -15,8 +16,9 @@ export type LocalServerView = {
   running: boolean; occupied?: boolean; ours: boolean; pid: number | null; port: number; model: string | null; baseUrl: string;
   loading: string | null; error: string | null; restoring?: boolean; supportsImages?: boolean; contextTokens?: number; slots?: number; launchedContext?: number;
 };
-/** The running model's measured speed (app/api/local-models/speed); null before its first measured run. */
-export type LocalSpeed = { runs: number; decodeTps: number | null; ttftMs: number | null };
+/** The running model's measured speed at the Reasoning level its next run starts at, or across its runs while none ran at
+ * it (app/api/local-models/speed, lib/diagnostics.ts modelSpeed); null before its first measured run. */
+export type LocalSpeed = ModelSpeed;
 const VIEWS: [LocalView, string][] = [["installed", "Installed"], ["get", "Get models"], ["advanced", "Advanced"]];
 
 /**

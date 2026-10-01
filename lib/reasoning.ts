@@ -209,12 +209,27 @@ export const fallbackThinking = (model: string): ThinkingLevels | undefined => M
 /** The run's Reasoning choice (the model's own, else its connection's: lib/modelReasoning.ts), capped by the run's floor,
  * for the model's listed levels. A config no run resolved (titles, summaries, lessons) uses the connection's choice. */
 export function reasoningFor(cfg: TurnConfig): ResolvedReasoning {
+  return resolveReasoning(reasoningRequest(cfg));
+}
+function reasoningRequest(cfg: TurnConfig): ReasoningRequest {
   const family = reasoningFamily(cfg.endpoint, cfg.model, Boolean(cfg.ollamaContext));
   const thinking = cfg.thinking ?? knownThinking(cfg.endpoint, cfg.model) ?? (family === "ollama" || family === "ollama-native" ? fallbackThinking(cfg.model) : undefined);
   const choice = cfg.reasoningSource ? cfg.reasoningChoice : cfg.endpoint.reasoning;
   const template = family === "llama" ? cfg.template ?? knownTemplate(cfg.endpoint, cfg.model) : undefined;
-  return resolveReasoning({ choice, legacyEnable: cfg.enableThinking, floor: cfg.reasoningEffort, family, model: cfg.model, thinking, template, budget: cfg.thinkingBudget });
+  return { choice, legacyEnable: cfg.enableThinking, floor: cfg.reasoningEffort, family, model: cfg.model, thinking, template, budget: cfg.thinkingBudget };
 }
+
+/**
+ * The level a run is recorded at (RunSpeed.reasoningLevel), which Diagnostics > Speed and the Local models card group its
+ * speed by: the resolved level before any floor, with On apart from Auto. Both are the model's own depth ("default"), but
+ * on a template that thinks only when asked (Laguna) Auto does not think and On does.
+ */
+export function recordedLevel(request: ReasoningRequest): string {
+  const { level } = resolveReasoning({ ...request, floor: undefined });
+  return level === "default" && effectiveChoice(request) === "on" ? "on" : level;
+}
+/** recordedLevel for a run's config. */
+export const recordedLevelFor = (cfg: TurnConfig): string => recordedLevel(reasoningRequest(cfg));
 
 /** A server that rejected reasoning_effort for this model gets the same request without it. */
 export function withoutEffort(wire: ReasoningWire): ReasoningWire {

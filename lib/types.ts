@@ -101,7 +101,8 @@ export type RunSpeed = {
   decodeTps: number | null;
   decodeSource: "server" | "client" | null;
   reasoningTokens: number | null;
-  /** The run's Reasoning level as it started (lib/reasoning.ts: "default" is a model's own depth), absent in older runs. */
+  /** The run's Reasoning level as it started (lib/reasoning.ts recordedLevel: "default" is a model's own depth under Auto,
+   * "on" under On), absent in older runs. */
   reasoningLevel?: string;
   /** The largest thinking budget its requests sent (llama.cpp), null when none did; absent in older runs. */
   reasoningBudget?: number | null;

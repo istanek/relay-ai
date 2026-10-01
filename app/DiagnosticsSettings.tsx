@@ -12,7 +12,7 @@ const WINDOW_SOURCE: Record<string, string> = { setting: "Agent setting", connec
 /** null means the provider never sent the figure: a dash, never a zero. */
 const figure = (value: number | null, format: (value: number) => string) => value === null ? <span className="sp-diagnostics-missing" title="Not reported by this provider">—</span> : format(value);
 const decodeTitle = (source: string | null) => source === "server" ? "Measured by the server" : source === "client" ? "Measured in the app from the first streamed token" : undefined;
-const LEVEL: Record<string, string> = { default: "model's default", off: "thinking off", low: "Low", medium: "Medium", high: "High", max: "Max" };
+const LEVEL: Record<string, string> = { default: "model's default", on: "thinking on", off: "thinking off", low: "Low", medium: "Medium", high: "High", max: "Max" };
 const count = (value: number) => value.toLocaleString("en-US");
 /** The Reasoning level a model's runs started with and the thinking budget they sent, after the model's connection. */
 const reasoningLabel = (row: DiagnosticsReport["speed"]["models"][number]) => row.reasoningLevel === null ? ""

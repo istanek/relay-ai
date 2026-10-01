@@ -4,7 +4,7 @@ import { harnessSettings } from "./harnessSettings";
 import { systemMessagesFirst } from "./messageOrder";
 import { isWorker } from "./workerPolicy";
 import { turnLogFields, type TurnTelemetry } from "./turnTelemetry";
-import { reasoningFor, reasoningLabel } from "./reasoning";
+import { reasoningFor, reasoningLabel, recordedLevelFor } from "./reasoning";
 import { echoScope } from "./reasoningEcho";
 import type { PrepareShape } from "./context";
 import type { RunSpeed, RunStats } from "./types";
@@ -55,8 +55,9 @@ export function logCapacity(speed: SpeedLedger | undefined, runId: string | unde
     const setting = harnessSettings().contextTokens, connection = contextLimit(cfg.endpoint), ctx = cfg.contextTokens ?? connection;
     const ctxSource = facts.reported ? "reported" : ctx < connection ? "server" : connection < setting ? "connection" : "setting";
     speed.contextSource = ctxSource; speed.outputCeiling = facts.outputCeiling;
-    // Diagnostics groups a model's runs by the level they started with, so Low and High are not one median.
-    speed.reasoningLevel ??= cfg.ollamaContext && !cfg.supportsThinking ? "default" : reasoningFor({ ...cfg, reasoningEffort: undefined }).level;
+    // Diagnostics and the Local models card group a model's runs by the level they started with, so Low and High (or
+    // Auto and On) are not one median.
+    speed.reasoningLevel ??= cfg.ollamaContext && !cfg.supportsThinking ? "default" : recordedLevelFor(cfg);
     log("info", "run.capacity", compact({ runId, endpoint: cfg.endpoint.id, model: cfg.model, setting, cap: connection < setting ? connection : null, ctx, ctxSource,
       outputSetting: facts.outputSetting, outputCeiling: facts.outputCeiling, outputReserve: facts.outputReserve, modelMaxOutput: facts.modelMaxOutput, thinking: cfg.enableThinking,
       effort: cfg.ollamaContext && !cfg.supportsThinking ? "default" : reasoningLabel(reasoningFor(cfg).wire), reasoningSource: cfg.reasoningSource,

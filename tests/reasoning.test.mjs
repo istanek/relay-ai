@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { capsThinking, fallbackThinking, knownThinking, parseThinking, reasoningFamily, reasoningFields, reasoningFor, reasoningLabel, resolveReasoning, THINKING_BUDGET, THINKING_BUDGET_MESSAGE, withoutEffort } from "../lib/reasoning.ts";
+import { capsThinking, fallbackThinking, knownThinking, parseThinking, reasoningFamily, reasoningFields, reasoningFor, reasoningLabel, recordedLevel, recordedLevelFor, resolveReasoning, THINKING_BUDGET, THINKING_BUDGET_MESSAGE, withoutEffort } from "../lib/reasoning.ts";
 import { modelContext } from "../lib/modelContext.ts";
 import { completeText, resolveEndpoint } from "../lib/provider.ts";
 import { addMessage, closeDb, createConversation, listMessages } from "../lib/db.ts";
@@ -58,6 +58,20 @@ test("LLM_ENABLE_THINKING=false still means Off under Auto, and a picked level w
   assert.equal(legacy("llama", "Qwen3-Coder-Next"), "template=off");
   assert.equal(legacy("hosted", "gpt-4.1"), "default");
   assert.equal(legacy("ollama", "kimi-k3", KIMI, "high"), "effort=high");
+});
+
+test("a run is recorded at its level before any floor, with On apart from Auto (Diagnostics > Speed groups by it)", () => {
+  const level = (choice, extra = {}) => recordedLevel({ choice, legacyEnable: true, family: "llama", model: "laguna", ...extra });
+  assert.deepEqual(["auto", "on", "off", "low", "medium", "high", "max"].map(choice => level(choice)), ["default", "on", "off", "low", "medium", "high", "max"]);
+  assert.equal(level(undefined), "default");
+  assert.equal(level("auto", { legacyEnable: false }), "off", "LLM_ENABLE_THINKING=false makes Auto Off");
+  assert.equal(level("on", { legacyEnable: false }), "on", "On thinks whatever the legacy flag says");
+  assert.equal(level("high", { floor: "off" }), "high", "a recovery floor is not the run's level");
+  assert.equal(recordedLevel({ choice: "auto", legacyEnable: true, family: "ollama", model: "glm-5.3-flash", thinking: GLM }), "high", "Auto runs a max default at High");
+  const endpoint = { id: "local", label: "Local", baseUrl: "http://127.0.0.1:8080/v1", type: "openai", apiKey: "", reasoning: "low" };
+  const cfg = { endpoint, model: "laguna", enableThinking: true, temperature: 0, maxTokens: 100 };
+  assert.equal(recordedLevelFor(cfg), "low", "a config no run resolved uses the connection's choice");
+  assert.equal(recordedLevelFor({ ...cfg, reasoningSource: "model", reasoningChoice: "on", reasoningEffort: "off" }), "on", "the model's own choice wins");
 });
 
 test("a floor only lowers: recovery and closing cap at low, auxiliary text at the lowest level, Off stays Off", () => {

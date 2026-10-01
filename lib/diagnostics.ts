@@ -96,19 +96,15 @@ function median(values: (number | null)[], digits = 0): number | null {
   return Number(value.toFixed(digits));
 }
 
-/**
- * Where recent runs spent their time, from RunStats.speed (lib/runTelemetry.ts).
- * Runs recorded before speed telemetry are skipped. The kind comes from the
- * worker and schedule link tables, so a worker's run never counts as chat.
- */
-export function speedReport(): DiagnosticsReport["speed"] {
+/** The newest runs with stored speed stats, newest first; runs recorded before speed telemetry are skipped. */
+function measuredRuns(): MeasuredRun[] | null {
   let rows: SpeedRow[];
   try {
     rows = db().prepare(`SELECT r.id, r.status, r.ended, r.stats,
       CASE WHEN d.run_id IS NOT NULL THEN 'worker' WHEN s.run_id IS NOT NULL THEN 'scheduled' ELSE 'chat' END AS kind
       FROM runs r LEFT JOIN delegated_runs d ON d.run_id=r.id LEFT JOIN scheduled_task_runs s ON s.run_id=r.id
       WHERE r.stats != '' ORDER BY r.started DESC, r.rowid DESC LIMIT ?`).all(SPEED_SCAN) as SpeedRow[];
-  } catch { return { models: [], recent: [] }; }
+  } catch { return null; }
   const runs: MeasuredRun[] = [];
   for (const row of rows) {
     try {
@@ -116,33 +112,63 @@ export function speedReport(): DiagnosticsReport["speed"] {
       if (stats?.speed && typeof stats.speed === "object") runs.push({ row, stats, speed: stats.speed });
     } catch { /* A damaged stats cell is not a speed finding. */ }
   }
+  return runs;
+}
+/** The Reasoning level a run started with (lib/runTelemetry.ts); null for runs recorded before it was. */
+const runLevel = (run: MeasuredRun) => typeof run.speed.reasoningLevel === "string" ? run.speed.reasoningLevel.slice(0, 16) : null;
+/** Medians over a group of runs, newest first; the window facts and the level are the latest run's. */
+function summarize(group: MeasuredRun[]): SpeedModel {
+  const [latest] = group, typical = (read: (speed: Partial<RunSpeed>) => unknown, digits = 0) => median(group.map(run => measured(read(run.speed))), digits);
+  const most = group.map(run => measured(run.speed.reasoningMax)).filter((value): value is number => value !== null);
+  return {
+    model: short(latest.stats.model), endpoint: short(latest.stats.endpoint), source: short(latest.speed.source), runs: group.length,
+    reasoningLevel: runLevel(latest), reasoningBudget: measured(latest.speed.reasoningBudget), reasoningPerRequest: typical(speed => speed.reasoningPerRequest),
+    reasoningMax: most.length ? Math.max(...most) : null,
+    contextLimit: measured(latest.stats.contextLimit), contextSource: CONTEXT_SOURCES.includes(latest.speed.contextSource) ? latest.speed.contextSource! : null,
+    outputCeiling: measured(latest.speed.outputCeiling) || null,
+    ttftMs: typical(speed => speed.ttftMs), firstContentMs: typical(speed => speed.firstContentMs),
+    decodeTps: typical(speed => speed.decodeTps, 1), decodeSource: group.map(run => run.speed.decodeSource).find(source => source === "server" || source === "client") ?? null,
+    prefillTps: typical(speed => speed.prefillTps, 1), cacheHitPct: typical(speed => speed.cacheHitPct), prefixPct: typical(speed => speed.prefixPct),
+    modelShare: median(group.map(run => {
+      const model = measured(run.speed.modelMs), total = measured(run.stats.ms);
+      return model !== null && total ? Math.min(100, 100 * model / total) : null;
+    })),
+  };
+}
+
+/**
+ * One model's measured speed through one connection, for Settings > Local models: the medians of its recent runs that
+ * started at `next`, the Reasoning level its next run starts at (lib/reasoning.ts recordedLevel), since a thinking budget
+ * changes every figure. While none did, the medians of all its recent runs, saying which: `level` names the level they
+ * all started at, else null, with `mixed` when they started at several (or some before levels were recorded) and
+ * without it when none recorded one. null: none measured.
+ */
+export type ModelSpeed = { runs: number; decodeTps: number | null; ttftMs: number | null; level: string | null; mixed: boolean; next: string };
+export function modelSpeed(model: string, endpoint: string, next: string): ModelSpeed | null {
+  const own = (measuredRuns() ?? []).filter(run => short(run.stats.model) === model && short(run.stats.endpoint) === endpoint);
+  const atNext = own.filter(run => runLevel(run) === next), group = atNext.length ? atNext : own;
+  if (!group.length) return null;
+  const levels = new Set(group.map(runLevel)), { runs, decodeTps, ttftMs } = summarize(group);
+  return { runs, decodeTps, ttftMs, level: levels.size === 1 ? [...levels][0] : null, mixed: levels.size > 1, next };
+}
+
+/**
+ * Where recent runs spent their time, from RunStats.speed (lib/runTelemetry.ts).
+ * Runs recorded before speed telemetry are skipped. The kind comes from the
+ * worker and schedule link tables, so a worker's run never counts as chat.
+ */
+export function speedReport(): DiagnosticsReport["speed"] {
+  const runs = measuredRuns();
+  if (!runs) return { models: [], recent: [] };
   // Newest first, so the models kept are the ones used most recently; one row per model and Reasoning level, since a
   // thinking budget changes every figure (lib/reasoning.ts).
   const groups = new Map<string, MeasuredRun[]>();
-  const level = (run: MeasuredRun) => typeof run.speed.reasoningLevel === "string" ? run.speed.reasoningLevel.slice(0, 16) : null;
   for (const run of runs) {
-    const key = JSON.stringify([short(run.stats.model), short(run.stats.endpoint), level(run)]), group = groups.get(key);
+    const key = JSON.stringify([short(run.stats.model), short(run.stats.endpoint), runLevel(run)]), group = groups.get(key);
     if (group) group.push(run);
     else if (groups.size < SPEED_MODELS) groups.set(key, [run]);
   }
-  const models = [...groups.values()].map((group): SpeedModel => {
-    const [latest] = group, typical = (read: (speed: Partial<RunSpeed>) => unknown, digits = 0) => median(group.map(run => measured(read(run.speed))), digits);
-    const most = group.map(run => measured(run.speed.reasoningMax)).filter((value): value is number => value !== null);
-    return {
-      model: short(latest.stats.model), endpoint: short(latest.stats.endpoint), source: short(latest.speed.source), runs: group.length,
-      reasoningLevel: level(latest), reasoningBudget: measured(latest.speed.reasoningBudget), reasoningPerRequest: typical(speed => speed.reasoningPerRequest),
-      reasoningMax: most.length ? Math.max(...most) : null,
-      contextLimit: measured(latest.stats.contextLimit), contextSource: CONTEXT_SOURCES.includes(latest.speed.contextSource) ? latest.speed.contextSource! : null,
-      outputCeiling: measured(latest.speed.outputCeiling) || null,
-      ttftMs: typical(speed => speed.ttftMs), firstContentMs: typical(speed => speed.firstContentMs),
-      decodeTps: typical(speed => speed.decodeTps, 1), decodeSource: group.map(run => run.speed.decodeSource).find(source => source === "server" || source === "client") ?? null,
-      prefillTps: typical(speed => speed.prefillTps, 1), cacheHitPct: typical(speed => speed.cacheHitPct), prefixPct: typical(speed => speed.prefixPct),
-      modelShare: median(group.map(run => {
-        const model = measured(run.speed.modelMs), total = measured(run.stats.ms);
-        return model !== null && total ? Math.min(100, 100 * model / total) : null;
-      })),
-    };
-  });
+  const models = [...groups.values()].map(summarize);
   // Only the recent rows read their review, from the receipt the run stored when it finished.
   const reviewOf = db().prepare("SELECT CASE WHEN json_valid(receipt) THEN json_extract(receipt, '$.semanticReview') END AS review FROM runs WHERE id=?");
   const reviewLabel = (id: string) => {

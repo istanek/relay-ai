@@ -64,8 +64,8 @@ const results = [["unsloth/Qwen3-Coder-Next-GGUF", 412380], ["unsloth/Qwen3-Code
 let app, serverProcess, page, log = "", windowSaves = 0, loads = 0, recommendationRequests = 0, fitChecks = 0, factsReads = 0;
 // Fixture switches: whether the Local · llama.cpp connection exists yet, a chat that runs, and a window save that never answers.
 let connectionExists = true, chatRunning = false, holdWindow = null, captures = 0;
-// The running model's measured speed (Diagnostics medians); null before its first measured run.
-let measuredSpeed = { runs: 12, decodeTps: 38.2, ttftMs: 870 };
+// The running model's measured speed (Diagnostics medians at the Reasoning level its next run starts at); null before its first measured run.
+let measuredSpeed = { runs: 12, decodeTps: 38.2, ttftMs: 870, level: "low", mixed: false, next: "low" };
 const errors = [];
 const provider = await fakeProvider((_body, response, _n, request) => { assert.equal(request.method, "GET", "This check must not run inference"); response.end(JSON.stringify({ data: [{ id: "test-model" }] })); }, { metadata: true });
 async function capture(name) {
@@ -190,7 +190,7 @@ try {
   await card.getByText(/Runs with 32,768 tokens, set by the Server context window · model maximum 262,144 · memory fits about/).waitFor();
   assert.deepEqual(await windowSelect.locator("option").allTextContents(), ["Agent setting (32k)", "32k", "64k", "128k", "256k · model maximum", "512k · model stops at 256k", "1M · model stops at 256k"]);
   await card.getByText(/Memory ≈ 41\.\d GiB of the 89\.6 GiB budget at 32,768 tokens/).waitFor();
-  await card.getByText("38.2 tok/s · first token 870 ms · median of 12 runs", { exact: true }).waitFor();
+  await card.getByText("38.2 tok/s · first token 870 ms · median of 12 runs at Low reasoning", { exact: true }).waitFor();
   assert.equal(await card.getByText(/Changing it adds the Local · llama\.cpp connection/).count(), 0, "the connection exists");
   const footer = page.locator(".sp-settings-card > footer");
   assert.match(await footer.innerText(), /Model changes apply immediately\.\s*Done/); assert.equal(await footer.getByRole("button", { name: "Save settings" }).count(), 0);

@@ -97,3 +97,18 @@ export function connectionReasoningOptions(connection: Pick<ReasoningConnection,
   return { options: all.filter(option => option.value !== "max" || saved === "max"),
     note: `Low and Medium stop the local model's thinking after ${tokens(THINKING_BUDGET.low)} and ${tokens(THINKING_BUDGET.medium)} tokens, then it answers; High thinks as long as the model wants. Auto keeps the model's own default. Recovery after an output limit and closing summaries switch thinking off. The model menu can override this setting for each model.` };
 }
+
+// The Reasoning level a run started at (lib/reasoning.ts recordedLevel), as the Local models card names it.
+const RECORDED: Record<string, string> = { default: "the model's default reasoning", on: "thinking on", off: "thinking off", low: "Low reasoning",
+  medium: "Medium reasoning", high: "High reasoning", max: "Max reasoning" };
+const atLevel = (level: string) => level === "on" || level === "off" ? `with ${RECORDED[level]}` : `at ${RECORDED[level] ?? `${level} reasoning`}`;
+/**
+ * What the Local models card's speed medians are (lib/diagnostics.ts modelSpeed): "median of 3 runs at Low reasoning";
+ * while none ran at the level the next run starts at, the level of the runs it has, or that they mix levels, and that
+ * level. A thinking budget changes every figure, so the card never shows one level's speed as another's.
+ */
+export function speedBasis(speed: { runs: number; level: string | null; mixed: boolean; next: string }): string {
+  const runs = `median of ${speed.runs} ${speed.runs === 1 ? "run" : "runs"}`;
+  if (speed.level === null && !speed.mixed) return `${runs} before Reasoning levels were recorded`;
+  return `${runs} ${speed.level === null ? "across Reasoning levels" : atLevel(speed.level)}${speed.level === speed.next ? "" : ` · none yet ${atLevel(speed.next)}`}`;
+}
