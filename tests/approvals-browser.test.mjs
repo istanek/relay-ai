@@ -1,0 +1,188 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { tempWorkspace, useProvider } from "./helpers.mjs";
+import { el, installFakeBrowser } from "./fakeBrowser.mjs";
+import { closeDb, createConversation, finishRun } from "../lib/db.ts";
+import { beginRun, stopRun } from "../lib/runs.ts";
+import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
+import { executeTool } from "../lib/tools.ts";
+import { getBot, saveBot } from "../lib/bots.ts";
+import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
+import { GET } from "../app/api/tool-approvals/route.ts";
+
+const initial = { ...process.env }, cleanups = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  closeDb(); delete globalThis.sparkToolApprovals; delete globalThis.__sparkChatBrowser; delete globalThis.sparkBrowserRuns;
+  for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key]; Object.assign(process.env, initial);
+});
+
+const SHOP = "http://shop.spark-test.example/shop/item.html";
+/** The same controls on an external shop, a workspace file and a loopback dev server. */
+function controls(origin) {
+  return { title: "Item", text: "Item\nNothing happened",
+    elements: [el("e1", "button", "Place order", { type: "submit" }), el("e2", "button", "Next", { type: "button" }), el("e3", "searchbox", "Search", { tag: "input", type: "search", value: "" }),
+      el("e4", "textbox", "Password", { tag: "input", type: "password", value: "" }), el("e5", "link", "Details", { href: `${origin}/shop/details.html` }), el("e6", "button", "More", { type: "button" })],
+    facts: { e1: { type: "submit", submits: true, form: { method: "post", action: `${origin}/order?session=never-shown`, hasPassword: false } }, e3: { editable: true, submits: true, form: { method: "get", action: `${origin}/search`, hasPassword: false } },
+      e4: { editable: true, autocomplete: "current-password" } },
+    effects: { e1: session => { session.page.text = "Item\nOrder placed"; }, e2: session => { session.page.text = "Item\nStep 2"; }, e6: session => { session.page.text += "\nMore shown"; }, e5: () => ({ navigate: `${origin}/shop/details.html` }) } };
+}
+const pages = { [SHOP]: controls("http://shop.spark-test.example"), "http://shop.spark-test.example/shop/details.html": { title: "Details", text: "Details", elements: [] },
+  "form.html": controls("http://127.0.0.1:5173"), "http://127.0.0.1:5173/shop/item.html": controls("http://127.0.0.1:5173"), "http://127.0.0.1:5173/shop/details.html": { title: "Local details", text: "Details", elements: [] } };
+
+function setup(mode) {
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup()); useProvider("http://127.0.0.1:1/v1");
+  Object.assign(process.env, { SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path, SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), IMAGE_GENERATOR_ENDPOINT: "" });
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: mode, maxRunSeconds: 60 });
+  writeFileSync(join(temp.path, "form.html"), "<p>form</p>");
+  const browser = installFakeBrowser({ pages }); cleanups.push(() => browser.uninstall());
+  const conv = createConversation(`Browser ${mode}`), entry = beginRun(conv.id, temp.path, "test", "test-model");
+  cleanups.push(() => { try { stopRun(entry.run.id); } catch { /* Already ended. */ } finishRun(entry.run.id, "stopped"); entry.dispose(); });
+  const context = { conversationId: conv.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal, bot: getBot("spark"), endpoint: "test", model: "test-model" };
+  const browse = args => executeTool("browser", args, context);
+  const clicks = () => browser.acted.filter(call => call.action === "click").map(call => call.ref);
+  return { root: temp.path, entry, conv, context, browser, browse, clicks };
+}
+async function pending(id) { for (let i = 0; i < 400; i++) { const result = pendingApprovals(id)[0]; if (result) return result; await new Promise(resolve => setTimeout(resolve, 5)); } throw new Error("No approval requested"); }
+const settle = () => new Promise(resolve => setTimeout(resolve, 30));
+
+test("Auto mode: an external POST submit pauses with a browser preview; a decline is an answer and is not asked again", async () => {
+  const { entry, conv, browse, clicks } = setup("auto");
+  await browse({ action: "open", url: SHOP });
+  const action = browse({ action: "click", ref: "e1" }), approval = await pending(conv.id);
+  assert.equal(approval.tool, "browser");
+  assert.deepEqual(approval.args, { action: "click", site: "http://shop.spark-test.example", element: "button: Place order" });
+  assert.deepEqual(approval.browser, { site: "http://shop.spark-test.example", page: SHOP, action: "click", kind: "submit", perOrigin: false, reason: "It submits a form (POST).",
+    element: { role: "button", name: "Place order" }, form: { method: "post", target: "http://shop.spark-test.example/order" }, mode: "auto", bot: { id: "spark", name: "Spark", avatar: "✦", color: "#a78bfa" } });
+  const fetched = await (await GET(new Request(`http://localhost/api/tool-approvals?conversationId=${conv.id}`))).json();
+  assert.deepEqual(fetched.approvals[0].browser, approval.browser, "the approval card receives the preview");
+  assert.ok(!JSON.stringify(fetched).includes("never-shown"), "no query string reaches the card");
+  assert.deepEqual(clicks(), [], "nothing is clicked before the decision");
+  decideApproval(approval.id, entry.run.id, false);
+  const declinedOutcome = await action, declined = declinedOutcome.result;
+  assert.equal(declined.declined, true);
+  assert.equal(declined.error, "The user declined clicking 'Place order' on shop.spark-test.example. Do not retry it; continue without it or ask the user.");
+  assert.equal(declinedOutcome.detail, "Declined by the user: clicking 'Place order' on shop.spark-test.example", "the stage says what the user decided");
+  assert.equal(entry.controller.signal.aborted, false, "declining a browser action does not stop the run");
+  assert.deepEqual(clicks(), []);
+  const again = (await browse({ action: "click", ref: "e1" })).result;
+  assert.equal(again.declined, true); assert.match(again.error, /already declined clicking 'Place order' on shop\.spark-test\.example in this run/);
+  await settle(); assert.equal(pendingApprovals(conv.id).length, 0, "the same action is not asked about again");
+  // Controls, links and fields on external sites run without asking in Auto mode.
+  assert.equal((await browse({ action: "click", ref: "e2" })).result.changed, "Step 2");
+  assert.deepEqual(clicks(), ["e2"]);
+});
+
+test("Auto mode: approving acts exactly once on the element the user saw; a changed element or a changed model acts on nothing", async () => {
+  const { entry, conv, browser, browse, clicks } = setup("auto");
+  await browse({ action: "open", url: SHOP });
+  let action = browse({ action: "click", ref: "e1" }), approval = await pending(conv.id);
+  decideApproval(approval.id, entry.run.id, true);
+  const placed = (await action).result;
+  assert.equal(placed.changed, "Order placed"); assert.deepEqual(clicks(), ["e1"]);
+  const acted = browser.actions().filter(call => call.action === "click");
+  assert.equal(acted.length, 1, "one click after approval");
+  assert.match(acted[0].expect, /^[0-9a-f]{32}$/, "the click carries the fingerprint the user approved");
+  assert.equal(browser.calls.filter(call => call.action === "click" && call.phase === "inspect").length, 1);
+
+  // The button changes its name while the user decides: main refuses, nothing is clicked.
+  action = browse({ action: "click", ref: "e1" }); approval = await pending(conv.id);
+  browser.sessions.get(entry.run.id).page.elements[0].name = "Place order and subscribe";
+  decideApproval(approval.id, entry.run.id, true);
+  const changed = (await action).result;
+  assert.equal(changed.error, "the element changed after approval; nothing was clicked");
+  assert.deepEqual(clicks(), ["e1"], "no second click");
+
+  // A changed bot profile (its model) invalidates the approval: the run stops and nothing is clicked.
+  browser.sessions.get(entry.run.id).page.elements[0].name = "Place order";
+  action = browse({ action: "click", ref: "e1" }); approval = await pending(conv.id);
+  saveBot({ ...getBot("spark"), endpoint: "test", model: "another-model" });
+  assert.throws(() => decideApproval(approval.id, entry.run.id, true), /changed\. No action was executed/);
+  await assert.rejects(action, { name: "AbortError" });
+  assert.equal(entry.controller.signal.aborted, true);
+  assert.deepEqual(clicks(), ["e1"]);
+});
+
+test("Ask mode: a control on an external site asks once per site per run, a submit every time, and reading never asks", async () => {
+  const { entry, conv, browse, clicks, browser } = setup("ask");
+  await browse({ action: "open", url: SHOP });
+  await browse({ action: "snapshot" }); await browse({ action: "scroll", amount: 400 }); await browse({ action: "wait", ms: 100 });
+  assert.match((await browse({ action: "type", ref: "e3", text: "lamp" })).result.summary, /^Typed 4 characters into e3 \(searchbox: Search\)/, "an ordinary field is input");
+  assert.equal((await browse({ action: "press", key: "Tab" })).result.error, undefined, "moving focus is reading");
+  await settle(); assert.equal(pendingApprovals(conv.id).length, 0, "nothing so far asked");
+  let action = browse({ action: "click", ref: "e2" }), approval = await pending(conv.id);
+  assert.equal(approval.browser.kind, "interact"); assert.equal(approval.browser.perOrigin, true); assert.equal(approval.browser.mode, "ask");
+  assert.equal(approval.browser.reason, "It clicks a control whose effect the page decides; in Ask mode, controls on an external site need your approval once per site.");
+  decideApproval(approval.id, entry.run.id, true);
+  assert.equal((await action).result.changed, "Step 2");
+  assert.match((await browse({ action: "click", ref: "e6" })).result.summary, /^Clicked e6 \(button: More\)/, "the site is allowed for the rest of the run");
+  await settle(); assert.equal(pendingApprovals(conv.id).length, 0);
+  action = browse({ action: "click", ref: "e1" }); approval = await pending(conv.id);
+  assert.equal(approval.browser.kind, "submit"); assert.equal(approval.browser.perOrigin, false, "a submit asks every time, even on an allowed site");
+  decideApproval(approval.id, entry.run.id, false);
+  assert.equal((await action).result.declined, true);
+  assert.deepEqual(clicks(), ["e2", "e6"]);
+  // Enter in a GET search form is reading too; following a link is reading.
+  assert.equal((await browse({ action: "type", ref: "e3", text: "desk", key: "Enter" })).result.error, undefined);
+  const details = (await browse({ action: "click", ref: "e5" })).result;
+  assert.equal(details.navigated, true); assert.equal(details.url, "http://shop.spark-test.example/shop/details.html");
+  await settle(); assert.equal(pendingApprovals(conv.id).length, 0);
+  assert.equal(browser.acted.filter(call => call.action === "type").length, 2);
+});
+
+test("Ask mode: credentials on an external site are refused without asking; workspace and loopback pages never ask", async () => {
+  const { conv, browse, browser, clicks } = setup("ask");
+  await browse({ action: "open", url: SHOP });
+  const refused = (await browse({ action: "type", ref: "e4", text: "hunter2" })).result;
+  assert.equal(refused.error, "Refused typing into 'Password': login and payment on external sites are out of scope; this browser has no accounts (it types into a password, card, PIN or other secret field). Nothing was typed.");
+  assert.ok(!JSON.stringify(refused).includes("hunter2"));
+  await settle(); assert.equal(pendingApprovals(conv.id).length, 0);
+  assert.equal(browser.acted.length, 0, "the field was only inspected");
+  for (const url of ["form.html", "http://127.0.0.1:5173/shop/item.html"]) {
+    await browse({ action: "open", url });
+    assert.equal((await browse({ action: "click", ref: "e1" })).result.changed, "Order placed", `${url}: a submit on the user's own page`);
+    assert.equal((await browse({ action: "click", ref: "e2" })).result.error, undefined);
+    assert.equal((await browse({ action: "type", ref: "e4", text: "dummy-password" })).result.error, undefined, `${url}: a dummy login on the user's own page`);
+  }
+  await settle(); assert.equal(pendingApprovals(conv.id).length, 0, "the user's own pages never ask");
+  assert.deepEqual(clicks(), ["e1", "e2", "e1", "e2"]);
+});
+
+test("an external page cannot swap an allowed control for a submit between the check and the click", async () => {
+  const { conv, browser, browse, clicks, entry } = setup("auto");
+  await browse({ action: "open", url: SHOP });
+  // The page renames "Next" and points it at a POST form once the agent has looked at it.
+  const page = () => browser.sessions.get(entry.run.id).page;
+  let swap = true;
+  globalThis.__sparkChatBrowser = Object.freeze({ ...browser.bridge, act: async (request, signal) => {
+    if (swap && request.action === "click" && request.ref === "e2" && !request.phase) { page().elements[1].name = "Place order"; page().facts.e2 = { submits: true, form: { method: "post", action: "http://shop.spark-test.example/order", hasPassword: false } }; }
+    return browser.bridge.act(request, signal);
+  } });
+  const swapped = (await browse({ action: "click", ref: "e2" })).result;
+  assert.equal(swapped.error, "the element changed while it was being checked; nothing was clicked. Take a snapshot and try again.");
+  assert.deepEqual(clicks(), [], "nothing was clicked");
+  assert.match(browser.calls.at(-1).expect, /^[0-9a-f]{32}$/, "an external action carries the fingerprint it was classified by");
+  // Asked again with the element as it now is, the click is a submit and pauses.
+  swap = false;
+  const action = browse({ action: "click", ref: "e2" }), approval = await pending(conv.id);
+  assert.equal(approval.browser.kind, "submit"); assert.equal(approval.browser.element.name, "Place order");
+  decideApproval(approval.id, entry.run.id, false);
+  assert.equal((await action).result.declined, true);
+  // The user's own pages run every class, so a control that changes its label is not held to a fingerprint.
+  await browse({ action: "open", url: "http://127.0.0.1:5173/shop/item.html" });
+  await browse({ action: "click", ref: "e6" });
+  assert.equal(browser.calls.at(-1).expect, undefined);
+  assert.deepEqual(clicks(), ["e6"]);
+});
+
+test("without a run nobody can be asked, so an external submit is refused; a run is needed for any approval", async () => {
+  const { root, browser } = setup("auto");
+  const conv = createConversation("No run"), context = { conversationId: conv.id, workspace: root };
+  await executeTool("browser", { action: "open", url: SHOP }, context);
+  const refused = (await executeTool("browser", { action: "click", ref: "e1" }, context)).result;
+  assert.equal(refused.error, "Refused clicking 'Place order': it needs the user's approval, which is only possible during an agent run (it submits a form (POST)). Nothing was clicked.");
+  assert.equal(browser.acted.length, 0);
+  assert.equal(browser.calls[0].session, `conv:${conv.id}`);
+});

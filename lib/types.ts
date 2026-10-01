@@ -1,5 +1,6 @@
 /** One line of the conversation, in the shape the OpenAI chat API expects. */
 import type { BotIdentity, BotHandoff } from "./botTypes";
+import type { BrowserApprovalPreview } from "./browserTypes";
 import type { ReasoningChoice } from "./reasoning";
 export type ChatRole = "system" | "user" | "assistant" | "tool";
 
@@ -123,7 +124,9 @@ export type HarnessSettings = { maxRounds: number; maxRunSeconds: number; contex
 export type CommandRisk = { kind: "process-termination" | "deletion-outside-workspace" | "system-power" | "disk-or-registry" | "history-destroying-git"; match: string; reason: string };
 /** What the user confirms before a bot's schedule_task creates the task: the owner, the timing and the complete prompt. */
 export type ScheduledTaskPreview = { bot: BotIdentity; requestedBy: BotIdentity; name: string; prompt: string; timing: string; firstRun: number; model: string; endpoint: string };
-export type ToolApprovalRequest = { id: string; conversationId: string; runId: string; tool: string; workspace: string; args: Record<string, unknown>; created: number; handoff?: { from: BotIdentity; to: BotIdentity; reason: string }; schedule?: ScheduledTaskPreview; risk?: CommandRisk };
+export type ToolApprovalRequest = { id: string; conversationId: string; runId: string; tool: string; workspace: string; args: Record<string, unknown>; created: number; handoff?: { from: BotIdentity; to: BotIdentity; reason: string }; schedule?: ScheduledTaskPreview; risk?: CommandRisk;
+  /** The built-in browser acting on an external site (lib/browserTool.ts); declining it is an answer, not a stop. */
+  browser?: BrowserApprovalPreview };
 export type CodeProgress = { id: string; runId: string; root: string; path: string; content: string; phase: "generating" | "saved" | "not-saved"; operation: "write" | "edit"; sha256?: string };
 /** What the review panel shows: a workspace file, a pasted snippet or a draft still being generated. */
 export type ReviewFile = { kind: "file"; path: string; root: string; runId?: string; sha256?: string };

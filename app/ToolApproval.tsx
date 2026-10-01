@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import type { ToolApprovalRequest } from "@/lib/types";
+import type { BrowserApprovalPreview } from "@/lib/browserTypes";
 import { STAGE_LABELS } from "@/lib/toolMetadata";
 import BotAvatar from "./BotAvatar";
 
@@ -36,20 +37,41 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
   if (!request) return null;
   const handoff = request.tool === "handoff_to_bot" ? request.handoff : undefined;
   const schedule = request.tool === "schedule_task" ? request.schedule : undefined;
-  const title = handoff ? "Transfer this task?" : schedule ? (schedule.timing === "Once" ? "Schedule this task?" : "Schedule this recurring task?") : request.risk ? "Approval required even in Auto mode" : "Approval required";
-  const subtitle = handoff ? `${handoff.from.name} → ${handoff.to.name}` : schedule ? (schedule.requestedBy.id === schedule.bot.id ? `${schedule.bot.name}'s Tasks` : `${schedule.requestedBy.name} → ${schedule.bot.name}'s Tasks`) : STAGE_LABELS[request.tool] || request.tool;
+  const browser = request.tool === "browser" ? request.browser : undefined;
+  const site = browser ? siteName(browser.site) : "";
+  const title = handoff ? "Transfer this task?" : schedule ? (schedule.timing === "Once" ? "Schedule this task?" : "Schedule this recurring task?") : browser ? (browser.mode === "auto" ? "Approval required even in Auto mode" : "Allow this browser action?") : request.risk ? "Approval required even in Auto mode" : "Approval required";
+  const subtitle = handoff ? `${handoff.from.name} → ${handoff.to.name}` : schedule ? (schedule.requestedBy.id === schedule.bot.id ? `${schedule.bot.name}'s Tasks` : `${schedule.requestedBy.name} → ${schedule.bot.name}'s Tasks`) : browser ? `${STAGE_LABELS.browser} · external site` : STAGE_LABELS[request.tool] || request.tool;
   return <section className="sp-tool-approval" aria-label="Approval required">
     <header><strong>{title}</strong><span>{subtitle}</span></header>
     {handoff ? <><div className="sp-routing-bot"><BotAvatar bot={handoff.to} /><div><strong>{handoff.to.name}</strong><p>{handoff.reason}</p></div></div><p>Confirm to open this task with {handoff.to.name}, including its original request and history. Keeping {handoff.from.name} lets the current agent continue.</p></>
     : schedule ? <><div className="sp-routing-bot"><BotAvatar bot={schedule.bot} /><div><strong>{schedule.name}</strong><p>{schedule.timing} · first run {new Date(schedule.firstRun).toLocaleString()} · {schedule.model}</p></div></div>
       <p>Confirm to add this task to {schedule.bot.name}&apos;s Tasks. Each run opens a fresh chat with {schedule.bot.name}; pause, edit or delete it there. Declining lets the agent continue without a schedule.</p>
       <details open key={request.id}><summary>Task instructions</summary><div className="sp-approval-arguments"><pre>{schedule.prompt}</pre></div></details></>
+    : browser ? <><p>{browser.bot.name} wants to {browserVerb(browser)} on <strong>{site}</strong> (external site).</p>
+      <p role="note"><strong>Why this pauses:</strong> {browser.reason}</p>
+      <small>Page: {browser.page}{browser.form ? ` · form sends ${browser.form.method.toUpperCase()} to ${browser.form.target}` : ""}</small>
+      {browser.text !== undefined && <details open key={request.id}><summary>Text to enter</summary><div className="sp-approval-arguments"><pre>{browser.text}</pre></div></details>}
+      <p>Declining lets the agent continue without this action. The browser has no accounts or saved sign-ins.</p></>
     : <><p>The agent is waiting. Review this action before it runs.</p>
     {request.risk && <p role="note"><strong>Why this pauses:</strong> {request.risk.reason} Matched <code>{request.risk.match}</code>.</p>}<small>Workspace: {request.workspace}</small>
     <details open key={request.id}><summary>Action details</summary><div className="sp-approval-arguments">
       {Object.entries(request.args).map(([key, value]) => <div key={key}><strong>{key.replaceAll("_", " ")}</strong><pre>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</pre></div>)}
     </div></details></>}
     {error && <p role="alert">{error}</p>}
-    <footer><button type="button" disabled={busy} onClick={() => void decide(false)}>{handoff ? `Keep ${handoff.from.name}` : schedule ? "Don't schedule" : "Reject and stop"}</button><button type="button" className="sp-approve-once" disabled={busy} onClick={() => void decide(true)}>{busy ? "Saving…" : handoff ? `Transfer to ${handoff.to.name}` : schedule ? "Create task" : "Approve once"}</button></footer>
+    <footer><button type="button" disabled={busy} onClick={() => void decide(false)}>{handoff ? `Keep ${handoff.from.name}` : schedule ? "Don't schedule" : browser ? "Don't allow" : "Reject and stop"}</button><button type="button" className="sp-approve-once" disabled={busy} onClick={() => void decide(true)}>{busy ? "Saving…" : handoff ? `Transfer to ${handoff.to.name}` : schedule ? "Create task" : browser ? (browser.perOrigin ? `Allow on ${site} for this run` : "Allow once") : "Approve once"}</button></footer>
   </section>;
+}
+
+/** The site as people read it: the host name, with the scheme only when it is not https. */
+function siteName(origin: string): string {
+  try { const url = new URL(origin); return url.protocol === "https:" ? url.host : `${url.protocol}//${url.host}`; } catch { return origin; }
+}
+
+/** "click 'Place order'", "submit a form", "press Enter on 'Search'". */
+function browserVerb(browser: BrowserApprovalPreview): string {
+  const name = `'${browser.element.name || browser.element.role}'`;
+  if (browser.action === "click") return `click ${name}`;
+  if (browser.form && browser.kind === "submit") return "submit a form";
+  if (browser.action === "type") return `type into ${name}${browser.key ? ` and press ${browser.key}` : ""}`;
+  return `press ${browser.key ?? "a key"}${browser.element.name ? ` on ${name}` : ""}`;
 }

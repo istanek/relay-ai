@@ -129,6 +129,8 @@ export type ConsoleEntry = { seq: number; level: "error" | "warning" | "info" | 
 export type RequestEntry = { seq: number; url: string; reason: string };
 
 export type BrowserReply = {
+  /** The session this reply came from; a new value means a fresh session (sequence numbers and refs start again). */
+  instance?: string;
   /** The page's current URL, in full: the server shortens it for the model. */
   url: string;
   title: string;
@@ -172,3 +174,29 @@ export type BrowserBridge = Readonly<{
   close(session: string): Promise<void>;
   closeAll(): Promise<void>;
 }>;
+
+/**
+ * What the user confirms before the browser acts on an external site
+ * (ToolApprovalRequest.browser, app/ToolApproval.tsx). URLs are origin and path,
+ * never a query string; typed text is at most 200 characters and never a secret,
+ * because typing into secret fields on external sites is refused before asking.
+ */
+export type BrowserApprovalPreview = {
+  /** The page's origin. */
+  site: string;
+  /** Origin and path of the page. */
+  page: string;
+  action: "click" | "type" | "press";
+  kind: "interact" | "submit";
+  /** Approving allows controls on this site for the rest of the run (Ask mode, interact). */
+  perOrigin: boolean;
+  reason: string;
+  element: { role: string; name: string };
+  text?: string;
+  key?: string;
+  form?: { method: string; target: string };
+  /** The approval mode that asked: Auto mode asks only for submits. */
+  mode: "auto" | "ask";
+  /** The bot that wants to act, without its picture. */
+  bot: { id: string; name: string; avatar: string; color: string };
+};

@@ -100,6 +100,8 @@ const SANDBOX_REMARK = /^An iframe which has both allow-scripts and allow-same-o
 class BrowserSession {
   constructor(key) {
     this.key = key;
+    // Sequence numbers and refs start again in a new session: the server tells sessions apart by this.
+    this.instance = randomUUID();
     this.root = null;
     this.blockedOrigins = [];
     this.console = []; this.failed = []; this.blocked = []; this.seq = 0; this.notes = [];
@@ -640,7 +642,7 @@ class BrowserSession {
 
   reply(result, started) {
     const alive = !this.closed && !this.contents.isDestroyed();
-    const reply = { url: alive ? this.contents.getURL() : this.pageUrl, title: alive ? this.contents.getTitle() : "", ms: Math.round(performance.now() - started), navigated: Boolean(result.navigated),
+    const reply = { instance: this.instance, url: alive ? this.contents.getURL() : this.pageUrl, title: alive ? this.contents.getTitle() : "", ms: Math.round(performance.now() - started), navigated: Boolean(result.navigated),
       ...(this.status !== undefined ? { status: this.status } : {}), console: this.console.slice(), failed: this.failed.slice(), blocked: this.blocked.slice(), seq: this.seq, notes: this.notes.splice(0) };
     for (const field of ["error", "page", "canvases", "element", "fingerprint", "png", "width", "height", "blank", "found"]) if (result[field] !== undefined) reply[field] = result[field];
     // Electron loads what Chrome and Edge refuse from a double-clicked file: say so while it matters.

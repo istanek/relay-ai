@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync, statSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, extname } from "node:path";
 import { displayPath, resolveInside } from "./workspace";
 
@@ -27,6 +27,32 @@ export function saveImageArtifact(bytes: Buffer, root: string) {
   if (readImageArtifact(path, root).sha256 !== sha256) throw new Error("Image changed immediately after saving.");
   return { path: displayPath(target, root), bytes: bytes.length, sha256, verified: true, replaced: false };
 }
+/**
+ * The built-in browser's screenshot, named by its content: the same picture
+ * gets the same path, so a repeated capture is not new evidence to the run's
+ * progress guard and leaves no second file. A different file already under that
+ * name (edited by hand) is never overwritten: a longer name is used instead.
+ */
+export function saveBrowserScreenshot(bytes: Buffer, root: string) {
+  if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) throw new Error("The screenshot is empty or larger than 24 MiB.");
+  if (imageType(bytes).mime !== "image/png") throw new Error("The browser returned a screenshot that is not a PNG.");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  for (const name of [sha256.slice(0, 10), sha256.slice(0, 20), `${sha256.slice(0, 10)}-${randomUUID().slice(0, 8)}`]) {
+    const path = `screenshots/browser-${name}.png`, target = resolveInside(path, root);
+    if (existsSync(target)) {
+      let same = false;
+      try { same = readImageArtifact(path, root).sha256 === sha256; } catch { /* A folder, a huge or unreadable file: not ours. */ }
+      if (same) return { path, bytes: bytes.length, sha256, verified: true, replaced: false, reused: true };
+      continue;
+    }
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, bytes, { flag: "wx" });
+    if (readImageArtifact(path, root).sha256 !== sha256) throw new Error("The screenshot changed immediately after saving.");
+    return { path, bytes: bytes.length, sha256, verified: true, replaced: false, reused: false };
+  }
+  throw new Error("Could not find a free name for the screenshot in screenshots/.");
+}
+
 export function htmlArtifactPath(path: string, root: string) {
   const target = resolveInside(path, root);
   if (![".html", ".htm"].includes(extname(target).toLowerCase()) || !statSync(target).isFile()) throw new Error("Only HTML files in this workspace can be opened in the browser.");

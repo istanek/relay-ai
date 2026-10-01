@@ -7,6 +7,7 @@ import { pauseRunForApproval, stopRun } from "./runs";
 import type { ToolContext } from "./tools";
 import type { ScheduledTaskPreview, ToolApprovalRequest } from "./types";
 import type { BotHandoff } from "./botTypes";
+import type { BrowserApprovalPreview } from "./browserTypes";
 import { taskContext } from "./taskCoordinator";
 import { appendTaskEvent, taskTransaction } from "./taskSchema";
 import { getBot } from "./bots";
@@ -96,8 +97,8 @@ export function decideApproval(id: string, runId: string, approved: boolean) {
   // Consume the exact pending request once; callers cannot edit its arguments.
   pending().delete(id);
   log("info", "approval.decided", { runId, tool: entry.request.tool, approved, risk: entry.request.risk?.kind ?? null });
-  // Declining a transfer or a schedule is an answer the agent continues from; declining an action stops the run.
-  if (!approved && !entry.request.handoff && !entry.request.schedule) stopRun(runId);
+  // Declining a transfer, a schedule or a browser action is an answer the agent continues from; declining an action stops the run.
+  if (!approved && !entry.request.handoff && !entry.request.schedule && !entry.request.browser) stopRun(runId);
   entry.decide(approved);
 }
 
@@ -121,6 +122,17 @@ export async function approveScheduledTask(schedule: ScheduledTaskPreview, conte
   if (!context.runId) throw new Error("Scheduling a task requires an active run and user confirmation.");
   return askConsent({ id: randomUUID(), runId: context.runId, conversationId: context.conversationId,
     tool: "schedule_task", workspace, args: { bot_id: schedule.bot.id, name: schedule.name, timing: schedule.timing, prompt: schedule.prompt }, schedule: structuredClone(schedule), created: Date.now() }, context);
+}
+
+/**
+ * The built-in browser acting on an external site where lib/browserPolicy.ts says the user decides: a submit in
+ * either mode, a control in Ask mode. The browser asks only after deciding; a decline is an answer, not a stop.
+ */
+export async function approveBrowserAction(preview: BrowserApprovalPreview, context: ToolContext, workspace: string): Promise<boolean> {
+  if (!context.runId) throw new Error("A browser action on an external site needs the user's approval, which is only possible during an agent run.");
+  return askConsent({ id: randomUUID(), runId: context.runId, conversationId: context.conversationId, tool: "browser", workspace,
+    args: { action: preview.action, site: preview.site, element: `${preview.element.role}${preview.element.name ? `: ${preview.element.name}` : ""}`, ...(preview.text !== undefined ? { text: preview.text } : {}) },
+    browser: structuredClone(preview), created: Date.now() }, context);
 }
 
 /** Consent questions: the run pauses, the user answers once, and either answer is returned to the caller. */

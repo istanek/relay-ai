@@ -14,6 +14,7 @@ import { bindRunToTask, isTaskBudgetError } from "./taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
 import { describeError, log } from "./log";
 import { runFinishedFields } from "./runTelemetry";
+import { closeBrowserSession } from "./browserTool";
 
 /** Shared lifecycle for interactive chats, scheduled tasks and delegated work. */
 export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit = () => {}, options: {
@@ -82,6 +83,8 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
       }
       emit({ type: "done" });
     } finally {
+      // The run's browser session ends with it, however the run ended; nothing else may hold its offscreen window.
+      try { await closeBrowserSession(run.id); } catch { /* Main closes an idle session after 10 minutes anyway. */ }
       try { const { releaseWorkspaceWriter } = await import("./toolOperations"); releaseWorkspaceWriter(run.id); }
       finally { dispose(); }
     }

@@ -22,7 +22,10 @@ export async function POST(request: Request) {
     for (const [key, [min, max]] of Object.entries(ranges)) {
       if (!Number.isInteger(body[key]) || body[key] < min || body[key] > max) throw new Error(`${key} must be from ${min} to ${max}.`);
     }
-    const reservedInput = Math.ceil((Buffer.byteLength(JSON.stringify(tools)) + Buffer.byteLength(systemPrompt("[workspace]"))) / 3) + 2048;
+    // Without the desktop-only browser schema (about 480 tokens): the floor is the same in every build, and a 16,384-token
+    // local window keeps its short reply instead of being refused by the round-up below. Runs budget the tools they send.
+    const floorTools = tools.filter(tool => tool.function.name !== "browser");
+    const reservedInput = Math.ceil((Buffer.byteLength(JSON.stringify(floorTools)) + Buffer.byteLength(systemPrompt("[workspace]"))) / 3) + 2048;
     const minimumContext = Math.ceil((body.maxOutputTokens + reservedInput) / 1000) * 1000;
     if (body.contextTokens < minimumContext) throw new Error(`Use at least ${minimumContext.toLocaleString("en-US")} context tokens for this output limit and the current tools, or lower the output limit.`);
     const reducerEndpoint = String(body.reducerEndpoint ?? "");
