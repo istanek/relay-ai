@@ -349,8 +349,11 @@ Oprava po nezávislé kontrole (2026-10-01):
   (u podložených odpovědí ≤ 0,25, u tvrzení, která tato otázka označila, ≥ 0,85).
 - **Choice se kloní celou stranou problému, ne nejpravděpodobnější volbou.** U „řeší požadavek“
   se sčítá „vysvětluje překážku“ a „neřeší požadavek“ proti „dodává výsledek“, takže 0,40 / 0,30
-  / 0,30 je 60 % proti výsledku a needs_review, i když nejpravděpodobnější volba je příznivá
-  (typické částečné dodání s překážkou). U kritéria se „nesplněno“ váží proti „splněno“;
+  / 0,30 je 60 % proti výsledku a při tehdejším řezu 0,60 needs_review, i když nejpravděpodobnější
+  volba je příznivá (typické částečné dodání s překážkou). Needs_review to bylo jen při starém řezu
+  0,60: od 2026-10-01 (řez 0,70, viz „Rozhodnutí vlastníka 2026-10-01“) tentýž nový posudek dokončí
+  běh jako „Jev: not verified“; posudek uložený s 0,60 se dál čte jako needs_review. U kritéria se
+  „nesplněno“ váží proti „splněno“;
   „neukázáno důkazy“ nerozhoduje ani jedním směrem. (Tato oprava k tomu přidala výjimku: kritérium,
   jehož nejpravděpodobnější volbou je „neukázáno“, se nekloní vůbec. Třetí kontrola níže ji nahradila
   spojitou podmínkou `LEAN_MASS`.) Stejný odstup jako u noulu: 55 % proti výsledku (0,45 / 0,35 / 0,20) se

@@ -77,6 +77,12 @@ settings, or anything the app set while running. PATH, proxies and the user's
 own variables stay because the shell is the user's shell, not a sandbox: a
 command still runs as the user and can read config.env from disk.
 
+Processes only the user starts keep their own environment: the app's local
+llama-server, the hardware probes, and measurement scripts run by hand such as
+`scripts/probe-reasoning-budget.mjs`, which starts a llama-server on an ephemeral
+loopback port from the shell it was started in and stops only that child. No model
+can start them.
+
 ## Native HTML verifier
 
 The main process installs:
