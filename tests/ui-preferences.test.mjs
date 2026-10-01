@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { closeDb } from "../lib/db.ts";
 import { uiPreferences, saveUiPreferences } from "../lib/uiPreferences.ts";
 import { PATCH } from "../app/api/ui-preferences/route.ts";
-import { runNotice, reviewSummary } from "../lib/reviewPresentation.ts";
+import { REVIEW_THRESHOLDS, runNotice, reviewSummary } from "../lib/reviewPresentation.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 const original = { ...process.env }; let temp;
 afterEach(() => {
@@ -59,8 +59,10 @@ test("Jev abstentions remain visible without yellow alarms; concrete concerns an
   assert.match(reviewSummary(review).detail, /Possible unsupported completion claim/);
   assert.match(reviewSummary(review).detail, /not a confirmed error or a verification pass/);
   // Leaning toward a problem is why a run needs review, so the banner names the judgment and where it leans, the tooltip once.
+  // This receipt stored no lean margin, so it reads at step R's 0.60 as it ended; stored at today's 0.70 the same 0.62 completes.
   const leaning = { ...review, probabilities: { addresses_request: .86, unsupported_completion: .62 } };
   assert.deepEqual([reviewSummary(leaning).label, reviewSummary(leaning).tone], ["Jev: possible concern", "warning"]);
+  assert.equal(reviewSummary({ ...leaning, thresholds: REVIEW_THRESHOLDS }).label, "Jev: not verified");
   assert.equal(reviewSummary(leaning).detail, "Leans toward a problem: Possible unsupported completion claim (leaning Flagged). Check the answer before relying on it.");
   assert.deepEqual(runNotice({ ...run, receipt: JSON.stringify({ semanticReview: leaning }) }), { tone: "warning", title: "Review needed", message: "Jev could not decide, but leans toward a problem: Possible unsupported completion claim (leaning Flagged)." });
   assert.equal(reviewSummary({ ...review, status: "supported" }).label, "Jev: checks supported");

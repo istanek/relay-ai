@@ -15,30 +15,31 @@ import { blockingGaps } from "./reviewCoverage";
  */
 export const NOUL_YES = 0.80, NOUL_NO = 0.30, NOUL_YES_WITH_GAP = 0.85, CHOICE_DECIDED = 0.60, CHOICE_CONCERN = 0.75;
 /**
- * Lean margin: an undecided answer leans toward a problem only when the problem side holds at least 60 % of the
+ * Lean margin: an undecided answer leans toward a problem only when the problem side holds at least 70 % of the
  * probability that decides it. Not even odds: a noul near 0.5 gives yes and no similar probability (noul.md) and Jev
  * repeats only to ±0.02 on identical input, so a cut at 0.5 flipped the same run between completed and needs_review and
  * sent the phase C "criterion not shown" abstention (unsupported_completion 0.51 and 0.52) to needs_review. Where to
  * cut depends on the cost of being wrong (noul.md): a needless needs_review is the cost the owner's decision of
- * 2026-09-25 removes, while a lean below the cut still completes visibly as "Jev: not verified". 0.60 is the cut
- * proposed with that decision (investigation of 2026-09-25); it is provisional until review.finished, which logs the
- * split of every answer that leans by its split (lib/reviewLog.ts), has about 50 real reviews to check it against, and
- * the owner confirms it. Every review stores it, so a retune applies to new runs only.
+ * 2026-09-25 removes, while a lean below the cut still completes visibly as "Jev: not verified". Step R shipped 0.60;
+ * the owner raised it to 0.70 on 2026-10-01 (too low a cut). So unsupported_completion leans from 0.70 up to its flag at
+ * 0.80, while a noul whose problem answer is "no" (research_grounded) reaches 70 % only where NOUL_NO already decides it.
+ * review.finished logs the split of every answer that leans by its split (lib/reviewLog.ts) to check the cut against
+ * real reviews. Every review stores it, so a retune applies to new runs only.
  */
-export const PROBLEM_LEAN = 0.60;
+export const PROBLEM_LEAN = 0.70;
 /**
- * Deciding mass: a criterion (met / unmet / not shown) leans only when met and unmet together hold at least 40 % of its
- * probability. "Not shown by evidence" is on neither side, whatever its rank, so not shown / unmet / met at 0.41 / 0.40 /
- * 0.19 leans to Unmet just as 0.40 / 0.41 / 0.19 does; ranking the options flipped the run on a 0.01 shift. Below the
- * mass the answer is mostly not shown, the abstention itself, and its share is noise: at 40 % Jev's ±0.02 moves the
- * share by at most ±0.05, half the margin's distance from even odds. Provisional like PROBLEM_LEAN, for the owner to
- * confirm; every review stores it.
+ * Deciding mass: a criterion (met / unmet / not shown) leans only when met and unmet together hold at least half of its
+ * probability. "Not shown by evidence" is on neither side, whatever its rank, so not shown / unmet / met at 0.43 / 0.42 /
+ * 0.15 leans to Unmet just as 0.42 / 0.43 / 0.15 does; ranking the options flipped the run on a 0.01 shift. Below the
+ * mass the answer is mostly not shown, the abstention itself, and its share is noise: at 50 % Jev's ±0.02 moves the
+ * share by at most ±0.04. Step R shipped 0.40; the owner raised it to 0.50 with the margin (2026-10-01): a Choice leans
+ * only when at least half its probability is on its met and unmet options. Every review stores it.
  */
-export const LEAN_MASS = 0.40;
+export const LEAN_MASS = 0.50;
 export const REVIEW_THRESHOLDS: Required<ReviewThresholds> = Object.freeze({ noulYes: NOUL_YES, noulNo: NOUL_NO, noulYesWithGap: NOUL_YES_WITH_GAP, choiceDecided: CHOICE_DECIDED, choiceConcern: CHOICE_CONCERN, problemLean: PROBLEM_LEAN, leanMass: LEAN_MASS });
-/** The lean margin of reviews stored before it was recorded: 0.60, the margin step R shipped with, whatever PROBLEM_LEAN becomes. */
+/** The lean margin of reviews stored before it was recorded: 0.60, the margin step R shipped with, not today's PROBLEM_LEAN. */
 export const UNRECORDED_LEAN = 0.60;
-/** The deciding mass of reviews stored before it was recorded: 0.40, the mass the rule shipped with, whatever LEAN_MASS becomes. */
+/** The deciding mass of reviews stored before it was recorded: 0.40, the mass the rule shipped with, not today's LEAN_MASS. */
 export const UNRECORDED_LEAN_MASS = 0.40;
 /**
  * The thresholds a stored review was decided and routed at, so a retune never changes how an earlier run reads (its

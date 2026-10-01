@@ -78,7 +78,8 @@ try {
   const chat = (await (await sessionFetch(env, url + "/api/conversations")).json()).conversations[0];
   // Outcome hierarchy (step R): a Jev abstention completes the run with only its badge, a lean toward a problem needs review
   // under one warning banner, a failure gets one error banner. The request fit unclear at 0.50 is an abstention; at 0.35
-  // (65 % against it) it leans. Each run and its Jev step are stored as the server stores them.
+  // (65 % against it) it leans, since this receipt (probabilities only, no stored margin) reads at step R's 0.60 as it
+  // ended, not at today's 0.70. Each run and its Jev step are stored as the server stores them.
   const leanReason = "Jev could not decide, but leans toward a problem: Addresses your request (leaning Flagged).";
   let fixture = "not-verified";
   await page.route("**/api/conversations/" + chat.id, async route => {

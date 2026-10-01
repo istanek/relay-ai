@@ -8,7 +8,7 @@ import { reviewAnswer, reviewVerdict } from "../lib/typesafe.ts";
 import { EARLIER_ROWS, FEW_TOOL_ROWS, reviewEvidence } from "../lib/reviewEvidence.ts";
 import { REVIEW_LOG_BYTES, reviewLogFields } from "../lib/reviewLog.ts";
 import { GAP_ORDER, blockingGaps } from "../lib/reviewCoverage.ts";
-import { LEAN_MASS, PROBLEM_LEAN, choiceDecision, negativeLeans, noulDecision, reviewGapNotes } from "../lib/reviewPresentation.ts";
+import { LEAN_MASS, PROBLEM_LEAN, REVIEW_THRESHOLDS, choiceDecision, negativeLeans, noulDecision, reviewGapNotes } from "../lib/reviewPresentation.ts";
 import { scrub } from "../lib/log.ts";
 import { fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 
@@ -177,13 +177,15 @@ test("review.finished carries the split that decides a Choice's lean, so the lea
     return { kind: "choice", value, probabilities, confidence, decision: choiceDecision(value, probabilities, confidence) };
   };
   // Jev returns each Choice's probabilities in its question's option order; the log keeps that order whatever ranks first.
-  const answers = { addresses_request: split({ provides_outcome: .4, explains_blocker: .3, other: .3 }, .15), unsupported_completion: N(.45),
-    criterion_1: split({ met: .19, unmet: .4, not_shown: .41 }, .1), criterion_2: split({ met: .1, unmet: .25, not_shown: .65 }, .4),
-    criterion_3: C("not_shown", .9), criterion_4: C("met", .9) };
-  const review = { status: "uncertain", answers, gaps: [], probabilities: {}, model: "jev", coverage: "complete", detail: "", inputHash: "", usage: null, ms: 300 };
+  // criterion_5 is step R's tie, 68 % unmet against met: below today's margin, so it leans neither in the log nor in the app.
+  const answers = { addresses_request: split({ provides_outcome: .28, explains_blocker: .38, other: .34 }, .15), unsupported_completion: N(.45),
+    criterion_1: split({ met: .15, unmet: .42, not_shown: .43 }, .1), criterion_2: split({ met: .1, unmet: .25, not_shown: .65 }, .4),
+    criterion_3: C("not_shown", .9), criterion_4: C("met", .9), criterion_5: split({ met: .19, unmet: .4, not_shown: .41 }, .1) };
+  // As reviewAnswer stores it, with the margin and mass in force, which the re-scoring below uses too.
+  const review = { status: "uncertain", answers, gaps: [], probabilities: {}, thresholds: REVIEW_THRESHOLDS, model: "jev", coverage: "complete", detail: "", inputHash: "", usage: null, ms: 300 };
   const { q } = reviewLogFields("mgzzzzzzzzzzzz", review);
-  assert.deepEqual(q, { addresses_request: "unclear/provides_outcome .40 .15 .40/.30/.30", unsupported_completion: "unclear .45", criterion_1: "unclear/not_shown .41 .10 .19/.40/.41",
-    criterion_2: "unclear/not_shown .65 .40 .10/.25/.65", criterion_3: "not_shown .90 .85 .05/.05/.90", criterion_4: "met .90 .85" }, "a decided answer leans by its decision, so it needs no split");
+  assert.deepEqual(q, { addresses_request: "unclear/explains_blocker .38 .15 .28/.38/.34", unsupported_completion: "unclear .45", criterion_1: "unclear/not_shown .43 .10 .15/.42/.43",
+    criterion_2: "unclear/not_shown .65 .40 .10/.25/.65", criterion_3: "not_shown .90 .85 .05/.05/.90", criterion_4: "met .90 .85", criterion_5: "unclear/not_shown .41 .10 .19/.40/.41" }, "a decided answer leans by its decision, so it needs no split");
   // Re-scoring from the line: provides/blocker/other or met/unmet/not shown, the problem side against the favorable option.
   const leaning = Object.entries(q).filter(([, code]) => code.split(" ").length === 4).filter(([id, code]) => {
     const [first, second, third] = code.split(" ")[3].split("/").map(Number);

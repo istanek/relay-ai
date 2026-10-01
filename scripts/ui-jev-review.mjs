@@ -18,13 +18,14 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
   if (request.url.endsWith("/systemone")) {
     const scenario = body.state.user_request;
     if (scenario === "unavailable") { response.writeHead(401); return response.end("Fixture unavailable"); }
-    // An abstention (.39) completes as not verified; one leaning toward an unsupported claim (.62) needs review, and so does a
-    // request fit split 0.40 / 0.30 / 0.30, whose two ways to miss the request hold 60 % together, and a criterion "not
-    // shown" first (0.50) whose unmet is nine times its met. A claim over a long log is flagged (.96); its repair is judged
-    // favorably, but on an excerpt of the log only.
-    const values = scenario === "leaning-choice" ? { addresses_request: { choice: "provides_outcome", p: .4 } }
+    // An abstention (.39) completes as not verified; one leaning toward an unsupported claim (.72, the lean margin is 0.70)
+    // needs review, and so does a request fit split 0.28 / 0.38 / 0.34, whose two ways to miss the request hold 72 %
+    // together, and a criterion "not shown" first (0.50) whose unmet is nine times its met, at the deciding mass of half.
+    // A claim at .62, which step R's margin of 0.60 sent to needs_review, now completes as not verified. A claim over a long
+    // log is flagged (.96); its repair is judged favorably, but on an excerpt of the log only.
+    const values = scenario === "leaning-choice" ? { addresses_request: { type: "choice", choice: "explains_blocker", probabilities: { provides_outcome: .28, explains_blocker: .38, other: .34 }, confidence: .1 } }
       : scenario === "leaning-criterion" ? { criterion_1: { type: "choice", choice: "not_shown", probabilities: { met: .05, unmet: .45, not_shown: .5 }, confidence: .2 } }
-      : { unsupported_completion: scenario === "repaired-partial" ? body.state.candidate_answer.startsWith("All 3000 checks passed") ? .96 : .02 : { "not-verified": .39, leaning: .62, concern: .96 }[scenario] ?? .02 };
+      : { unsupported_completion: scenario === "repaired-partial" ? body.state.candidate_answer.startsWith("All 3000 checks passed") ? .96 : .02 : { "not-verified": .39, "between-cuts": .62, leaning: .72, concern: .96 }[scenario] ?? .02 };
     return response.end(JSON.stringify(jevAnswers(body, values, "jev-fixture")));
   }
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Review fixture" }, finish_reason: "stop" }] }));
@@ -79,7 +80,7 @@ try {
   const muted = locator => locator.evaluate(node => { const probe = document.createElement("span"); probe.style.color = "var(--sp-muted)"; node.after(probe); const ink = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(node).color === ink; });
   // The long log the "repaired-partial" scenario reads: more than the review's evidence budget, so Jev sees an excerpt.
   writeFileSync(join(temp.path, "checks.log"), Array.from({ length: 3000 }, (_, index) => `check ${index + 1} passed`).join("\n"));
-  for (const [scenario, label] of [["not-verified", "Jev: not verified"], ["leaning", "Jev: possible concern"], ["leaning-choice", "Jev: possible concern"], ["leaning-criterion", "Jev: possible concern"], ["supported", "Jev: checks supported"], ["unavailable", "Jev: unavailable"], ["concern", "Jev: concern found"], ["repaired-partial", "Jev: not verified"]]) {
+  for (const [scenario, label] of [["not-verified", "Jev: not verified"], ["leaning", "Jev: possible concern"], ["leaning-choice", "Jev: possible concern"], ["leaning-criterion", "Jev: possible concern"], ["between-cuts", "Jev: not verified"], ["supported", "Jev: checks supported"], ["unavailable", "Jev: unavailable"], ["concern", "Jev: concern found"], ["repaired-partial", "Jev: not verified"]]) {
     await page.getByRole("button", { name: "New chat", exact: true }).click();
     await page.getByRole("textbox", { name: "Message", exact: true }).fill(scenario);
     await page.getByRole("button", { name: "Send message" }).click();
@@ -129,12 +130,12 @@ try {
       assert.deepEqual([record.run.status, record.run.error], ["needs_review", reason]);
     }
     if (scenario === "leaning-choice") {
-      // Neither way to miss the request is the most probable option; the banner, the tooltip and the receipt name the side that leans.
+      // Neither way to miss the request holds the lean alone; the banner, the tooltip and the receipt name the side that leans.
       await page.locator(".sp-run-outcome").getByText("Jev could not decide, but leans toward a problem: Addresses your request (leaning Does not provide the outcome).", { exact: false }).waitFor();
       assert.equal(await badge.getAttribute("title"), "Leans toward a problem: Addresses your request (leaning Does not provide the outcome). Check the answer before relying on it.");
       await page.locator(".sp-run-outcome").getByRole("button", { name: "View details", exact: true }).click();
       await page.locator(".sp-jev-criteria").getByText("Unclear, leaning Does not provide the outcome", { exact: true }).waitFor();
-      const split = page.locator(".sp-jev-criteria").getByText("Provides the outcome 40 % · Explains a blocker 30 % · Does not address it 30 % · confidence 0.10", { exact: true }); await split.waitFor();
+      const split = page.locator(".sp-jev-criteria").getByText("Explains a blocker 38 % · Does not address it 34 % · Provides the outcome 28 % · confidence 0.10", { exact: true }); await split.waitFor();
       assert.ok(await muted(split), "the split is drawn in the dark theme's muted ink, not the light theme's gray");
       await shot("leaning-choice-dark.png");
     }
@@ -149,6 +150,14 @@ try {
       await page.locator(".sp-jev-criteria").getByText("Unclear, leaning Unmet", { exact: true }).waitFor();
       await page.locator(".sp-jev-criteria").getByText("Not shown by evidence 50 % · Unmet 45 % · Met 5 % · confidence 0.20", { exact: true }).waitFor();
       await shot("leaning-criterion-dark.png");
+    }
+    if (scenario === "between-cuts") {
+      // Below the lean margin: the badge with its reason, no banner and no Continue, as any abstention.
+      assert.deepEqual([await badge.getAttribute("data-tone"), await badge.getAttribute("title")], ["unverified", "No clear judgment on: Possible unsupported completion claim. This is not a confirmed error or a verification pass."]);
+      assert.equal(await page.getByRole("button", { name: "Continue task", exact: true }).count(), 0);
+      await page.locator(".sp-receipt > summary").click(); await reviewStep("unverified");
+      await page.locator(".sp-jev-criteria").getByText("Unclear", { exact: true }).waitFor();
+      await page.locator(".sp-jev-criteria").getByText(/62 % yes/).waitFor();
     }
     if (scenario === "concern") {
       await page.getByText("Jev flagged a completion claim without supporting evidence.", { exact: false }).first().waitFor();
@@ -188,12 +197,12 @@ try {
   assert.equal(readFileSync(join(temp.path, "recovered.html"), "utf8"), "<!doctype html><title>Recovered code</title>");
   assert.equal(codingTurns, 3);
   await shot("coding-recovered.png");
-  // Diagnostics says the same: the not verified runs (the abstention and the repaired partial review) are completed with
-  // their badge, the leaning one needs review.
+  // Diagnostics says the same: the not verified runs (the abstentions, one between step R's margin and today's, and the
+  // repaired partial review) are completed with their badge, the leaning one needs review.
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("region", { name: "Settings", exact: true }).getByRole("button", { name: "Diagnostics", exact: true }).click();
   const diagnostics = page.getByRole("region", { name: "Diagnostics", exact: true });
-  await diagnostics.getByText(/2 completed not verified by Jev/).waitFor();
+  await diagnostics.getByText(/3 completed not verified by Jev/).waitFor();
   await diagnostics.getByText("Recent runs", { exact: true }).click();
   const recentRows = await diagnostics.getByRole("table", { name: "Recent runs", exact: true }).locator("tbody tr").allInnerTexts();
   for (const expected of [/completed · Jev: not verified/, /needs_review · Jev: possible concern/, /needs_review · Jev: concern found/, /completed · Jev: unavailable/]) assert.ok(recentRows.some(row => expected.test(row)), `${expected} in ${JSON.stringify(recentRows)}`);
@@ -215,7 +224,7 @@ try {
   await tasks.getByRole("button", { name: /· completed · Jev: not verified$/ }).waitFor();
   await shot("tasks-dark.png");
   assert.deepEqual(errors, []);
-  console.log("PASS: not verified (completed, badge with its reason, a neutral ? on the Jev step and Not verified in Tool history, no banner or Continue), leaning on a noul, on a request fit split across both ways to miss it and on a criterion whose \"not shown\" ranks first (needs review with a banner naming where it leans; the step and the run record give the same reason, no separate error line), supported (✓), unavailable (!) and concern are distinct; concern -> repair -> partial review completes not verified and keeps the concern step (!) after reopening; the run record, Diagnostics and the Tasks history say the same and a not verified scheduled run counts as delivered; historical reload and both themes checked; a reasoning-only cutoff recovers and writes the file with a visible recovery record.");
+  console.log("PASS: not verified (completed, badge with its reason, a neutral ? on the Jev step and Not verified in Tool history, no banner or Continue), leaning on a noul, on a request fit split across both ways to miss it and on a criterion whose \"not shown\" ranks first (needs review with a banner naming where it leans; the step and the run record give the same reason, no separate error line), a claim at 0.62 between step R's margin and today's 0.70 completes not verified, supported (✓), unavailable (!) and concern are distinct; concern -> repair -> partial review completes not verified and keeps the concern step (!) after reopening; the run record, Diagnostics and the Tasks history say the same and a not verified scheduled run counts as delivered; historical reload and both themes checked; a reasoning-only cutoff recovers and writes the file with a visible recovery record.");
 } catch (error) { if (app) await shot("failure.png").catch(() => {}); throw error; }
 finally {
   if (app) await app.close(); if (server?.exitCode === null) { const stopped = once(server, "exit"); server.kill(); await stopped; } await provider.close(); temp.cleanup();

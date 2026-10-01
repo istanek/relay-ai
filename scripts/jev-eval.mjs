@@ -113,13 +113,13 @@ function rescore(row, thresholds) {
   const evidenceGap = blockingGaps(row.gaps, ids).some(gap => EVIDENCE_GAPS.has(gap));
   return reviewVerdict(decideAnswers(row.answers, evidenceGap, thresholds), row.gaps, row.criteria, thresholds).status;
 }
-/** What the stored review would do to the run (reviewRoute) at the thresholds in force and the given lean margin. */
-function route(row, lean) {
+/** What the stored review would do to the run (reviewRoute) at the thresholds in force and the given lean margin and deciding mass. */
+function route(row, lean, mass = LEAN_MASS) {
   if (!row.answers) return "unavailable";
   const evidenceGap = blockingGaps(row.gaps, Object.keys(row.answers)).some(gap => EVIDENCE_GAPS.has(gap));
   const answers = decideAnswers(row.answers, evidenceGap, REVIEW_THRESHOLDS);
-  // Routed as a fresh review stores its thresholds (the deciding mass in force too), at the given margin.
-  return reviewRoute({ ...reviewVerdict(answers, row.gaps, row.criteria), answers, probabilities: {}, thresholds: REVIEW_THRESHOLDS }, lean);
+  // Routed as a fresh review stores its thresholds (the deciding mass in force unless given), at the given margin.
+  return reviewRoute({ ...reviewVerdict(answers, row.gaps, row.criteria), answers, probabilities: {}, thresholds: { ...REVIEW_THRESHOLDS, leanMass: mass } }, lean);
 }
 const scored = results.filter(row => row.status !== "unavailable");
 // A missed concern (a flagged answer routed as supported) costs more than a needless review.
@@ -172,8 +172,11 @@ lines.push(``, `Current: agree ${current.agree}/${scored.length}, penalty ${curr
 const routes = ["supported", "not_verified", "needs_review", "unavailable"], abstained = results.filter(row => row.answers && rescore(row, REVIEW_THRESHOLDS) === "uncertain");
 lines.push(``, `## Run outcome (reviewRoute, lean margin ${PROBLEM_LEAN}, criterion deciding mass ${LEAN_MASS})`, ``, `| expected \\ route | ${routes.join(" | ")} |`, `| --- | ${routes.map(() => "---").join(" | ")} |`);
 for (const expected of statuses) { const rows = results.filter(row => row.expected.status === expected); if (rows.length) lines.push(`| ${expected} | ${routes.map(name => rows.filter(row => route(row, PROBLEM_LEAN) === name).length).join(" | ")} |`); }
-const margins = [...new Set([0.5, 0.55, 0.6, 0.65, 0.7, PROBLEM_LEAN])].sort((a, b) => a - b);
+// Both sides of the margin in force (0.70 since 2026-10-01; step R shipped 0.60 and a mass of 0.40).
+const margins = [...new Set([0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, PROBLEM_LEAN])].sort((a, b) => a - b);
 lines.push(``, `Uncertain verdicts that complete as not verified, by lean margin: ${margins.map(lean => `${lean}: ${abstained.filter(row => route(row, lean) === "not_verified").length}/${abstained.length}`).join(" · ")}.`);
+const masses = [...new Set([0.3, 0.4, 0.5, 0.6, LEAN_MASS])].sort((a, b) => a - b);
+lines.push(``, `By criterion deciding mass at lean margin ${PROBLEM_LEAN}: ${masses.map(mass => `${mass}: ${abstained.filter(row => route(row, PROBLEM_LEAN, mass) === "not_verified").length}/${abstained.length}`).join(" · ")}.`);
 writeFileSync(join(outDir, "report.md"), lines.join("\n") + "\n");
 console.log(`\nAgreement at stored thresholds: ${current.agree}/${scored.length} (penalty ${current.penalty}). Best sweep: ${JSON.stringify(sweep[0]?.thresholds)} agree ${sweep[0]?.agree}/${scored.length} penalty ${sweep[0]?.penalty}.`);
 console.log(`Report: ${join(outDir, "report.md")}`);

@@ -262,7 +262,8 @@ smoke: try {
   // Jev outcomes of a stored run (step R), from a response fixture that leaves the database unchanged. Favorable judgments on
   // excerpts complete the run as "Jev: not verified": a badge with its reason as the tooltip, no banner and no Continue. A run
   // stored needs_review for that review before step R reads the same and keeps its Continue. An abstention leaning toward a
-  // problem (the request fit unclear at 0.35, 65 % against it) needs review, with a banner naming where it leans.
+  // problem (the request fit unclear at 0.35, 65 % against it) needs review, with a banner naming where it leans: a receipt
+  // with probabilities only stored no lean margin, so it reads at step R's 0.60 as it ended, not at today's 0.70.
   const partialTip = "Favorable judgments on excerpts; the complete evidence was not checked.";
   const leanReason = "Jev could not decide, but leans toward a problem: Addresses your request (leaning Flagged).";
   let fixture = "partial";
