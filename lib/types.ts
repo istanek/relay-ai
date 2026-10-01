@@ -169,7 +169,8 @@ export type CoverageGap = "answer_truncated" | "request_truncated" | "evidence_t
 export type ReviewAnswer =
   | { kind: "noul"; value: number; confidence: null; decision: "yes" | "no" | "unclear" }
   | { kind: "choice"; value: string; probabilities: Record<string, number>; confidence: number; decision: string };
-export type ReviewThresholds = { noulYes: number; noulNo: number; noulYesWithGap: number; choiceDecided: number; choiceConcern: number };
+/** problemLean: the lean margin the run was routed at (reviewRoute); absent on reviews stored before 2026-10-01, which read at 0.60. */
+export type ReviewThresholds = { noulYes: number; noulNo: number; noulYesWithGap: number; choiceDecided: number; choiceConcern: number; problemLean?: number };
 /** Code-facing provenance of state.evidence, same order and length; stored next to the judgment, never sent to the reviewer. */
 export type EvidenceIndexEntry = { tool: string; message_id: string; tool_call_id: string | null; created: number; state: string; original_bytes: number; original_sha256: string; supplied_bytes: number; excerpted: boolean; action_excerpted: boolean; earlier_run?: boolean };
 export type SemanticReview = {
@@ -182,7 +183,7 @@ export type SemanticReview = {
   answers?: Record<string, ReviewAnswer>;
   /** Phase B: canonical ordered list of what the review did not see whole; `coverage` is "excerpted" iff this is non-empty. */
   gaps?: CoverageGap[];
-  /** Phase B: the thresholds the stored decisions were taken at, so receipts stay interpretable after they are retuned. */
+  /** Phase B: the thresholds the stored decisions were taken at, and since 2026-10-01 the run was routed at, so receipts stay interpretable after they are retuned. */
   thresholds?: ReviewThresholds;
   evidenceIndex?: EvidenceIndexEntry[];
   /** Phase B: recorded for measurement (the reviewer is English-primary); never used in the verdict. */

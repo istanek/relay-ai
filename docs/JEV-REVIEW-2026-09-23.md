@@ -384,6 +384,18 @@ Druhá nezávislá kontrola (2026-10-01):
   a důvod, se kterými byly uloženy. Testy: `toTurns` s výhradou a částečným posudkem, se starými stavy
   (`error`, `done`) i s během rozděleným zprávou poslanou za běhu; end to end přes `GET /api/conversations/[id]`
   pro výhradu → opravu → zdržení i výhradu → opravu → částečný posudek (`warning`, `unverified`).
+- **Okraj náklonu se ukládá s posudkem.** `REVIEW_THRESHOLDS` nese i `problemLean` (dnes `PROBLEM_LEAN` = 0,60),
+  takže ho každý nový posudek uloží v `thresholds` vedle ostatních prahů. Směrování i vše, co se z uloženého
+  posudku zobrazuje (odznak s tooltipem, banner, řádky účtenky a z nich Diagnostika, stažený záznam, Tasks
+  a workeři), čte posudek při jeho vlastních prazích (`storedThresholds`): okraj náklonu a u voleb i práh slabého
+  rozhodnutí (`choiceConcern`, ve fázi B 0,80). Dřív se bral aktuální stav konstant, takže po přeladění by se
+  completed běh s 0,58 při okraji 0,55 ukázal jako „Jev: possible concern“ a „Unclear, leaning Flagged“ bez banneru
+  a Continue, a needs_review běh s 0,62 při 0,65 jako „Jev: not verified“ s Continue a bez banneru. Posudky uložené
+  dřív (bez `problemLean`) se čtou při 0,60 (`UNRECORDED_LEAN`), ne při budoucí hodnotě konstanty; posudky
+  z doby před fází B (bez prahů) jako dosud při dnešních. `scripts/jev-eval.mjs` dál přepočítává při zadaném okraji
+  (report nad uloženými výsledky fáze C beze změny, jen řádek s prahy nese `problemLean`). Test: posudky uložené
+  při 0,55 a 0,65 (směrování, odznak, banner a řádek podle vlastního okraje, u volby i která cesta mimo výsledek
+  se jmenuje), posudek fáze B s `choiceConcern` 0,80 a posudek bez `problemLean`.
 
 ## Mimochodem: databáze profilu (opraveno 2026-09-23 dopoledne)
 

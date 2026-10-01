@@ -11,7 +11,7 @@ import { bots, getBot } from "../lib/bots.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { evaluateFinalAnswer } from "../lib/runLoopCompletion.ts";
 import { reviewVerdict } from "../lib/typesafe.ts";
-import { PROBLEM_LEAN, choiceDecision, decideAnswer, noulDecision, reviewRoute, reviewRows, reviewSummary, runNotice, runReview } from "../lib/reviewPresentation.ts";
+import { PROBLEM_LEAN, REVIEW_THRESHOLDS, UNRECORDED_LEAN, choiceDecision, decideAnswer, noulDecision, reviewRoute, reviewRows, reviewSummary, runNotice, runReview } from "../lib/reviewPresentation.ts";
 import { changeTask, createTask, scheduledTasks, settleTasks, stopScheduler, taskHistory, tickTasks } from "../lib/scheduledTasks.ts";
 import { delegateTasks } from "../lib/delegation.ts";
 import { diagnosticsReport } from "../lib/diagnostics.ts";
@@ -210,6 +210,35 @@ test("a lean names where each answer leans, in the receipt's own words, and the 
   const near = stored({ addresses_request: split({ other: .55, provides_outcome: .45, explains_blocker: 0 }, .1) });
   assert.deepEqual(row(near, "addresses_request"), ["Unclear", "Does not address it 55 % · Provides the outcome 45 % · confidence 0.10"]);
   assert.equal(shown(near).detail, "No clear judgment on: Addresses your request. This is not a confirmed error or a verification pass.");
+});
+
+test("a stored review keeps the margin it was routed at: retuning PROBLEM_LEAN never changes how an earlier run reads", async () => {
+  // A fresh review stores the lean margin in force with its thresholds, and the run is routed at it.
+  const { jev } = await setup((_body, response) => reply(response, { content: "The report is written." }), { unsupported_completion: .62 });
+  const { run } = await task("Write the report.");
+  assert.equal(jev.requests.length, 1); assert.equal(run.status, "needs_review");
+  assert.deepEqual(runReview(run).thresholds, REVIEW_THRESHOLDS); assert.equal(REVIEW_THRESHOLDS.problemLean, PROBLEM_LEAN);
+  // Reviews routed at another margin read at their own: route, badge, banner and receipt row agree with how each run ended.
+  const at = (problemLean, answers) => ({ ...stored(answers), thresholds: { ...REVIEW_THRESHOLDS, problemLean } });
+  const read = review => [reviewRoute(review), reviewSummary(review).label, shown(review).banner, reviewRows(review).find(item => item.id === "unsupported_completion").decision];
+  assert.deepEqual(read(at(.55, { unsupported_completion: N(.58) })), ["needs_review", "Jev: possible concern", "Jev could not decide, but leans toward a problem: Possible unsupported completion claim (leaning Flagged).", "Unclear, leaning Flagged"]);
+  assert.deepEqual(read(at(.65, { unsupported_completion: N(.62) })), ["not_verified", "Jev: not verified", null, "Unclear"]);
+  // The request fit names its likelier way to miss only when that one alone holds the stored margin.
+  const fit = split({ other: .62, provides_outcome: .3, explains_blocker: .08 }, .3);
+  assert.match(shown(at(.6, { addresses_request: fit })).banner, /\(leaning Does not address it\)\.$/);
+  assert.match(shown(at(.65, { addresses_request: fit })).banner, /\(leaning Does not provide the outcome\)\.$/);
+  // A review stored with phase B's thresholds keeps its choice margin too: a 0.77 "does not address it" was no concern there.
+  const phaseB = { noulYes: .85, noulNo: .15, noulYesWithGap: .9, choiceDecided: .6, choiceConcern: .8 }, answers = { addresses_request: C("other", (2 * .77 + 1) / 3), unsupported_completion: N(.02) };
+  const older = { ...reviewVerdict(answers, [], {}, phaseB), answers, probabilities: {}, gaps: [], coverage: "complete", thresholds: phaseB };
+  assert.equal(older.status, "uncertain");
+  assert.equal(reviewRows(older)[0].decision, "Does not address it (low confidence)");
+  assert.equal(shown(older).banner, "Jev could not decide, but leans toward a problem: Addresses your request (Does not address it, low confidence).");
+  // A review stored before the margin was recorded reads at 0.60, the margin step R shipped with, not at whatever PROBLEM_LEAN becomes.
+  assert.equal(UNRECORDED_LEAN, .6);
+  const unrecorded = value => ({ ...stored({ unsupported_completion: N(value) }), thresholds: phaseB });
+  assert.deepEqual([reviewRoute(unrecorded(.6)), reviewRoute(unrecorded(.59)), reviewRoute(stored({ unsupported_completion: N(.6) }))], ["needs_review", "not_verified", "needs_review"]);
+  // An explicit margin still re-scores a stored review (scripts/jev-eval.mjs).
+  assert.equal(reviewRoute(at(.65, { unsupported_completion: N(.62) }), .6), "needs_review");
 });
 
 test("regression: the recorded phase C \"criterion not shown\" abstention completes, not verified and without a banner", async () => {
