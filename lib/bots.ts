@@ -3,6 +3,7 @@ import { BOT_PRESETS, DEFAULT_BOT, botIdentity, type BotProfile } from "./botTyp
 import { resolveEndpoint } from "./provider";
 import { validBotImage } from "./botImage";
 import { ALL_TOOL_NAMES } from "./toolMetadata";
+import { log } from "./log";
 import bundled from "./defaultBots";
 
 /**
@@ -25,11 +26,31 @@ export function bundledBots(input: unknown = process.env.SPARK_DEFAULT_TEAM === 
     && (bot.avatarImage === undefined || validBotImage(bot.avatarImage))
     && (bot.tools === undefined || (Array.isArray(bot.tools) && bot.tools.every((name: unknown) => typeof name === "string" && ALL_TOOL_NAMES.has(name)))));
   if (!valid) return structuredClone(BOT_PRESETS);
-  return (input as BotProfile[]).map(bot => ({ id: bot.id, name: bot.name, avatar: bot.avatar, color: bot.color, description: bot.description, instructions: bot.instructions, handoffs: bot.handoffs, endpoint: bot.endpoint, model: bot.model, teammates: [...bot.teammates], ...(bot.avatarImage ? { avatarImage: bot.avatarImage } : {}), ...(bot.tools ? { tools: [...bot.tools] } : {}) }));
+  return (input as BotProfile[]).map(bot => ({ id: bot.id, name: bot.name, avatar: bot.avatar, color: bot.color, description: bot.description, instructions: bot.instructions, handoffs: bot.handoffs, endpoint: bot.endpoint, model: bot.model, teammates: [...bot.teammates], ...(bot.avatarImage ? { avatarImage: bot.avatarImage } : {}), ...(bot.tools ? { tools: withBrowser([...bot.tools]) } : {}) }));
 }
+/**
+ * The built-in browser tool came after these lists (docs/BROWSER.md). A bot allowed run_command could already drive any
+ * browser through the shell, as the agent-browser skill does, so it gets the browser too: the faster channel for the
+ * same thing, whose requests to external sites always ask. A bot without run_command keeps its list.
+ */
+const withBrowser = (tools: string[]) => tools.includes("run_command") && !tools.includes("browser") ? [...tools, "browser"] : tools;
+/** Set by this version's first read of a profile, a fresh one too; its value lists the bots the migration gave the browser. */
+const BROWSER_TOOLS_V1 = "bot_tools_browser_v1";
 export function bots(): BotProfile[] {
-  const stored = db().prepare("SELECT value FROM settings WHERE key='bot_profiles'").get() as { value: string } | undefined;
-  return stored ? JSON.parse(stored.value) : bundledBots();
+  const rows = db().prepare("SELECT key, value FROM settings WHERE key IN ('bot_profiles', ?)").all(BROWSER_TOOLS_V1) as { key: string; value: string }[];
+  const stored = rows.find(row => row.key === "bot_profiles");
+  const profiles: BotProfile[] = stored ? JSON.parse(stored.value) : bundledBots();
+  return rows.some(row => row.key === BROWSER_TOOLS_V1) ? profiles : addBrowserTool(profiles, Boolean(stored));
+}
+/** Lists stored before the browser tool get it once, additively; a bot the user takes it from later keeps that choice. */
+function addBrowserTool(profiles: BotProfile[], stored: boolean): BotProfile[] {
+  const migrated = stored ? profiles.map(bot => Array.isArray(bot.tools) ? { ...bot, tools: withBrowser(bot.tools) } : bot) : profiles;
+  const added = migrated.filter((bot, index) => bot.tools !== profiles[index].tools).map(bot => bot.id);
+  // One statement, so the lists and the flag land together, inside a caller's transaction too (lib/botTransfer.ts).
+  if (added.length) db().prepare("INSERT INTO settings(key,value) VALUES('bot_profiles',?),(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(migrated), BROWSER_TOOLS_V1, JSON.stringify(added));
+  else db().prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING").run(BROWSER_TOOLS_V1, "[]");
+  if (added.length) log("info", "bots.migrated", { migration: BROWSER_TOOLS_V1, bots: added.length });
+  return added.length ? migrated : profiles;
 }
 export function getBot(id = DEFAULT_BOT.id): BotProfile {
   const bot = bots().find(item => item.id === id);

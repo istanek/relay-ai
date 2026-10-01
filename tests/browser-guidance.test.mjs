@@ -4,11 +4,13 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { installFakeBrowser } from "./fakeBrowser.mjs";
-import { closeDb, createConversation, finishRun, listMessages } from "../lib/db.ts";
+import { closeDb, createConversation, db, finishRun, getSetting, listMessages, setSetting } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
-import { bots, getBot } from "../lib/bots.ts";
+import { bots, bundledBots, getBot, saveBot } from "../lib/bots.ts";
 import { BOT_PRESETS } from "../lib/botTypes.ts";
+import file from "../lib/defaultBots.ts";
+import { availableTools } from "../lib/tools.ts";
 import { addSkill, listSkills, skillInstructions, updateSkill } from "../lib/skills.ts";
 import { systemPrompt } from "../lib/prompts.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
@@ -17,9 +19,10 @@ import { dispatchToolCall } from "../lib/runLoopDispatch.ts";
 import { BROWSER_COMMAND_HINT, BROWSER_SKILL_NOTE, isBrowserCommand } from "../lib/browserGuidance.ts";
 
 /**
- * Spec B7 (docs/BROWSER.md, "Agent guidance, bots and the capabilities line"): browser-like skills point to the
- * built-in browser tool in the prompt's head only when the bridge exists, and a browser-like run_command gets one hint
- * per run when its speaker has the tool (and still runs). Node tests have no bridge unless one installs the fake.
+ * Spec B7-B8 (docs/BROWSER.md, "Agent guidance, bots and the capabilities line"): browser-like skills point to the
+ * built-in browser tool in the prompt's head only when the bridge exists, a browser-like run_command gets one hint per
+ * run when its speaker has the tool (and still runs), and bots with run_command get the tool (bundled team at load,
+ * stored profiles once under a flag). Node tests have no bridge unless one installs the fake.
  */
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -34,6 +37,7 @@ function setup() {
   return temp.path;
 }
 const bridge = () => { const fake = installFakeBrowser(); cleanups.push(() => fake.uninstall()); return fake; };
+const names = list => list.map(tool => tool.function.name);
 const byId = list => Object.fromEntries(list.map(bot => [bot.id, bot]));
 const skillsIn = text => JSON.parse(/Available skills \(user-enabled local instructions\): (\[.*?\])\. When a skill matches/s.exec(text)?.[1] ?? "[]");
 
@@ -119,4 +123,68 @@ test("no hint without the bridge or for a speaker whose list lacks the browser, 
   assert.equal(result.result.exitCode, 0); assert.equal(result.result.hint, undefined, "the speaker cannot call the browser");
   for (const command of ["npm run build", "Get-ChildItem *.html", "git commit -m 'chrome tab fix'", "Start-Process notepad notes.txt"]) assert.equal(isBrowserCommand(command), false, command);
   for (const command of ["agent-browser snapshot", "& 'C:/Program Files/Google/Chrome/Application/chrome.exe' --headless=new --dump-dom file:///C:/x/a.html", "Invoke-Item .\\index.html", "Start-Process msedge index.html", "npx playwright test"]) assert.equal(isBrowserCommand(command), true, command);
+});
+
+// ---- B8: bots ----------------------------------------------------------------------------------------------------
+
+test("the bundled team gives the browser to the specialists with run_command, not to Elon; Spark and Mia keep every tool", () => {
+  setup(); process.env.SPARK_DEFAULT_TEAM = "bundled";
+  const team = byId(bundledBots());
+  assert.deepEqual(team.coder.tools, [...file.find(bot => bot.id === "coder").tools, "browser"], "Picaso");
+  assert.deepEqual(team.reviewer.tools, [...file.find(bot => bot.id === "reviewer").tools, "browser"], "Einstein");
+  assert.deepEqual(team.researcher.tools, file.find(bot => bot.id === "researcher").tools, "Elon has no run_command");
+  assert.equal(team.spark.tools, undefined); assert.equal(Object.values(team).find(bot => bot.name === "Mia").tools, undefined);
+  assert.ok(!file.find(bot => bot.id === "coder").tools.includes("browser"), "the generated file stays as exported; the rule applies when it loads");
+  assert.deepEqual(byId(bots()).coder.tools, team.coder.tools, "a fresh profile sees the same");
+  process.env.SPARK_DEFAULT_TEAM = "presets";
+  assert.deepEqual(bundledBots(), BOT_PRESETS, "the presets have no lists");
+  // The allow-list is a permission; the catalog still needs the bridge, so node tests and npm run dev send what they did.
+  process.env.SPARK_DEFAULT_TEAM = "bundled";
+  assert.ok(!names(availableTools(team.coder)).includes("browser"));
+  bridge();
+  assert.ok(names(availableTools(team.coder)).includes("browser") && names(availableTools(team.reviewer)).includes("browser"));
+  assert.ok(!names(availableTools(team.researcher)).includes("browser"));
+});
+
+const preset = id => structuredClone(BOT_PRESETS.find(bot => bot.id === id));
+const legacy = () => [preset("spark"), { ...preset("coder"), tools: ["read_file", "write_file", "run_command"] }, { ...preset("researcher"), tools: ["web_search", "fetch_page"] },
+  { ...preset("reviewer"), tools: ["read_file", "run_command", "browser"] }];
+
+test("a profile stored before the browser gets it once: only lists with run_command, additively, and a later removal stays", () => {
+  setup();
+  const before = legacy();
+  setSetting("bot_profiles", JSON.stringify(before));
+  assert.equal(getSetting("bot_tools_browser_v1"), null);
+  const migrated = byId(bots());
+  assert.deepEqual(migrated.coder.tools, ["read_file", "write_file", "run_command", "browser"]);
+  assert.deepEqual(migrated.researcher.tools, ["web_search", "fetch_page"], "no run_command: unchanged");
+  assert.deepEqual(migrated.reviewer.tools, ["read_file", "run_command", "browser"], "already there: not doubled");
+  assert.equal(migrated.spark.tools, undefined, "no list: every tool already");
+  for (const bot of before) { const { tools: _old, ...rest } = bot, { tools: _new, ...after } = migrated[bot.id]; assert.deepEqual(after, rest, `${bot.id}: nothing else changed`); }
+  assert.deepEqual(JSON.parse(getSetting("bot_profiles")), Object.values(migrated), "stored, not only returned");
+  assert.deepEqual(JSON.parse(getSetting("bot_tools_browser_v1")), ["coder"], "the flag names the bots that got it");
+  const stored = getSetting("bot_profiles");
+  bots(); getBot("coder");
+  assert.equal(getSetting("bot_profiles"), stored, "idempotent under its flag");
+  saveBot({ ...getBot("coder"), tools: ["read_file", "write_file", "run_command"] });
+  assert.deepEqual(getBot("coder").tools, ["read_file", "write_file", "run_command"], "the user's later choice stays");
+});
+
+test("a fresh profile is marked on its first read, so a list the user saves without the browser keeps it out", () => {
+  setup();
+  bots();
+  assert.equal(getSetting("bot_tools_browser_v1"), "[]");
+  saveBot({ ...getBot("coder"), tools: ["read_file", "run_command"] });
+  assert.deepEqual(getBot("coder").tools, ["read_file", "run_command"]);
+});
+
+test("the migration writes inside a caller's transaction and goes back with it", () => {
+  setup();
+  setSetting("bot_profiles", JSON.stringify(legacy()));
+  db().exec("BEGIN IMMEDIATE"); // as lib/botTransfer.ts imports bots
+  try { assert.ok(getBot("coder").tools.includes("browser")); } finally { db().exec("ROLLBACK"); }
+  assert.equal(getSetting("bot_tools_browser_v1"), null);
+  assert.ok(!JSON.parse(getSetting("bot_profiles")).find(bot => bot.id === "coder").tools.includes("browser"));
+  assert.ok(getBot("coder").tools.includes("browser"), "the next read migrates again");
+  assert.deepEqual(JSON.parse(getSetting("bot_tools_browser_v1")), ["coder"]);
 });
