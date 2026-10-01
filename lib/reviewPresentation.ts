@@ -21,8 +21,9 @@ export const NOUL_YES = 0.80, NOUL_NO = 0.30, NOUL_YES_WITH_GAP = 0.85, CHOICE_D
  * sent the phase C "criterion not shown" abstention (unsupported_completion 0.51 and 0.52) to needs_review. Where to
  * cut depends on the cost of being wrong (noul.md): a needless needs_review is the cost the owner's decision of
  * 2026-09-25 removes, while a lean below the cut still completes visibly as "Jev: not verified". 0.60 is the cut
- * proposed with that decision (investigation of 2026-09-25); it is provisional until review.finished has about 50 real
- * reviews to check it against, and the owner confirms it. Every review stores it, so a retune applies to new runs only.
+ * proposed with that decision (investigation of 2026-09-25); it is provisional until review.finished, which logs the
+ * split of every answer that leans by its split (lib/reviewLog.ts), has about 50 real reviews to check it against, and
+ * the owner confirms it. Every review stores it, so a retune applies to new runs only.
  */
 export const PROBLEM_LEAN = 0.60;
 /**

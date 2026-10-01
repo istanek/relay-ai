@@ -250,7 +250,8 @@ aktuálního běhu (jeden běh neměl žádné), takže tvrzení nemělo přípu
   dřívějšího běhu podpoří tvrzení o té dřívější akci, ne tvrzení, že proběhla znovu) jen tehdy,
   když takové záznamy posílá; ostatní posudky se ptají přesně tak, jak to měřila fáze C.
 - **Řádek `review.finished`** (`lib/reviewLog.ts`): runId, stav, za každou otázku rozhodnutí
-  a zaokrouhlená pravděpodobnost/confidence podle id otázky, id mezer, velikosti důkazů, počet
+  a zaokrouhlená pravděpodobnost/confidence podle id otázky (u volby, o jejímž náklonu rozhoduje
+  rozložení, od 1. 10. i celé rozložení, viz třetí kontrolu níže), id mezer, velikosti důkazů, počet
   vynechaných nástrojů a počet důkazů z dřívějších běhů, jazyk a ms. Nikdy text kritérií,
   odpovědi ani důkazů; nejvýš 650 bajtů na řádek, `scrub()` ho nemění. Loguje se i výsledek
   z mezipaměti (`cached`) a výpadek (`unavailable`).
@@ -301,8 +302,9 @@ aktuálního buildu, takže stav přestával cokoli znamenat.
   žádnou stranu: kritérium (i rozhodnuté „neukázáno“) se kloní podle „nesplněno“ proti „splněno“
   bez ohledu na pořadí voleb, a jen když ty dvě drží aspoň `LEAN_MASS` = 0,40; převážně neukázané
   kritérium je samo zdržení. Poradní otázky se nepočítají. Původní verze kroku brala sudou
-  šanci 0,5 a u Choice jen nejpravděpodobnější volbu; `review.finished` nese hodnoty, takže jde
-  přepočítat.
+  šanci 0,5 a u Choice jen nejpravděpodobnější volbu. Přepočítat náklon jde z `review.finished`
+  jen u noulů a u řádků zapsaných od třetí kontroly níže, které nesou rozložení volby; dřívější
+  řádky mají u nerozhodnuté volby jen nejpravděpodobnější volbu, tam je potřeba tabulka `judgments`.
 - **Částečný posudek** (příznivá rozhodnutí jen nad výňatky) teď také dokončí běh s odznakem
   „Jev: not verified“ (dřív needs_review s poznámkou „partial review“).
 - **UI.** Na tahu ve shrnutí Run details odznak „Jev: not verified“ jako rámeček (světlý i tmavý
@@ -333,7 +335,8 @@ Oprava po nezávislé kontrole (2026-10-01):
   ta cena, kterou rozhodnutí vlastníka odstraňuje, a náklon pod řezem pořád skončí viditelně jako
   „Jev: not verified“. `PROBLEM_LEAN` = 0,60 je řez navržený s tím rozhodnutím (rozbor z 25. 9.);
   je to **směrovací nastavení, které má potvrdit vlastník**, a je provizorní, dokud
-  `review.finished` nenasbírá asi 50 skutečných posudků. Kontrola na uložených výsledcích fáze C
+  `review.finished` nenasbírá asi 50 skutečných posudků (u voleb až řádky s rozložením, viz třetí
+  kontrolu níže). Kontrola na uložených výsledcích fáze C
   (`node scripts/jev-eval.mjs --from tests/.tmp/jev-eval/results.json`, nová sekce reportu
   „Run outcome“): všech 40 výhrad zůstává needs_review, 28 podložených completed; z 12 posudků
   `uncertain` je 8 vysvětlených překážek (needs_review podle pravidla vlastníka) a zbylé 4
@@ -441,6 +444,16 @@ Třetí nezávislá kontrola (2026-10-01):
   end přes `executeRun` (needs_review, banner, důvod, krok „!“, řádek „Unclear, leaning Unmet“), převážně
   neukázané kritérium end to end completed; hrany hmoty 0,40 / 0,39, rozhodnuté „neukázáno“, texty banneru,
   tooltipu a řádků, uložená hmota 0,40 / 0,50 a posudek bez ní.
+- **`review.finished` nese rozložení, ze kterého se náklon počítá.** U nerozhodnuté volby se dřív logovalo jen
+  `unclear/<nejpravděpodobnější volba> p conf`, takže podíl strany problému z logu spočítat nešlo (`unclear/other
+  .55` mohlo znamenat podíl 0,56 i 0,70, u kritéria vůbec) a tvrzení „náklon jde přepočítat z review.finished“
+  neplatilo. Teď volba, o jejímž náklonu rozhoduje rozložení (nerozhodnutá, nebo „neukázáno“), přidá celé rozložení
+  v pořadí voleb své otázky (`provides_outcome/explains_blocker/other`, `met/unmet/not_shown`), například
+  `unclear/not_shown .41 .10 .19/.40/.41`; rozhodnutá volba se kloní svým rozhodnutím, takže rozložení nepotřebuje.
+  Řádek přes 650 bajtů nejdřív zkrátí kritéria na rozhodnutí s rozložením (`unclear .19/.40/.41`) a teprve potom
+  na holá rozhodnutí, takže i osm nerozhodnutých kritérií jde přepočítat; nejdelší výzkumný řádek (šest zdrojů,
+  osm kritérií, všechny mezery) končí jako dřív. Řádky zapsané před touto opravou rozložení nemají (viz výše). Test:
+  `review-followup` přepočítá okraj i hmotu jen z řádku a porovná je s `negativeLeans`.
 
 ## Mimochodem: databáze profilu (opraveno 2026-09-23 dopoledne)
 
