@@ -9,8 +9,9 @@ export const isReasoningChoice = (value: unknown): value is ReasoningChoice => R
 /**
  * A model's own choice from the model menu (ui.preferences), which wins over its connection's. "on" is thinking at the
  * model's own depth whatever the connection or LLM_ENABLE_THINKING says: llama.cpp chat templates switch thinking with
- * enable_thinking, and a level means something else per template (Qwen3.8: low, medium, xhigh) or nothing, so the
- * local connection offers On and Off instead of levels.
+ * enable_thinking, and a level means something else per template (Qwen3.8: low, medium, xhigh) or nothing, so the app's
+ * llama-server offers On and Off, unless it caps thinking per request: then Low and Medium are thinking budgets and it
+ * offers Off, Low, Medium and High (lib/reasoningMenu.ts).
  */
 export type ModelReasoningChoice = ReasoningChoice | "on";
 export const isModelReasoningChoice = (value: unknown): value is ModelReasoningChoice => value === "on" || isReasoningChoice(value);
@@ -37,10 +38,12 @@ export type ReasoningWire =
  * capped only the longest of those, so Medium is 2,048 (answer after 30 s) and Low 1,024 (14 s), all answers right.
  */
 export const THINKING_BUDGET = { low: 1024, medium: 2048 } as const;
-/** What llama-server appends to the thinking when the budget runs out, before it ends it. Without it the thought stops
- * mid-sentence and the answer ran on (Laguna-XS-2.1 after 1,024 tokens: 118-254 answer tokens, with it 68-71, all right).
- * It names acting, so a round that needs a tool still calls it. */
-export const THINKING_BUDGET_MESSAGE = "\n\nI have reached my thinking budget, so I will stop here and act on what I have.\n";
+/** What llama-server appends to the thinking when the budget runs out, before it ends it. Without one the thought stops
+ * mid-sentence and the answer ran on. It asks for the action itself: after "act on what I have", Laguna-XS-2.1 asked for
+ * its working derived a cut problem again in the reply, as with thinking off, and called the tool with a wrong number in 3
+ * of 3 rounds; after this one its reply was the write-up it gives without a cap, the number right in 6 of 6 tool rounds
+ * (docs/THINKING-BUDGET.md). */
+export const THINKING_BUDGET_MESSAGE = "\n\nThinking budget reached. My reply is now only the tool call or the final answer, without showing any more work.\n";
 /** The first llama-server build known to take `reasoning_budget_tokens` per request (probed on b10360; older builds
  * ignore the field, so they keep On and Off). */
 export const THINKING_BUDGET_BUILD = 10360;
@@ -158,7 +161,8 @@ export function resolveReasoning(request: ReasoningRequest): ResolvedReasoning {
 // The levels each model last reported, so titles and summaries outside a run can use its lowest one, and the chat template
 // each llama.cpp model last served, which they and the model menu resolve against too. On globalThis, so the model menu's
 // route sees what a run's discovery read.
-const seen = globalThis as typeof globalThis & { sparkThinkingSeen?: Map<string, ThinkingLevels>; sparkTemplateSeen?: Map<string, TemplateReasoning> };
+const seen = globalThis as typeof globalThis & { sparkThinkingSeen?: Map<string, ThinkingLevels>; sparkTemplateSeen?: Map<string, TemplateReasoning>;
+  sparkBuildSeen?: Map<string, string | null> };
 const thinkingSeen = seen.sparkThinkingSeen ??= new Map<string, ThinkingLevels>();
 export function rememberThinking(endpoint: Endpoint, model: string, thinking: ThinkingLevels | undefined): void {
   if (thinking) thinkingSeen.set(`${endpoint.baseUrl}|${model}`, thinking); else thinkingSeen.delete(`${endpoint.baseUrl}|${model}`);
@@ -169,6 +173,27 @@ export function rememberTemplate(endpoint: Pick<Endpoint, "baseUrl">, model: str
   if (template) templateSeen.set(`${endpoint.baseUrl}|${model}`, template); else templateSeen.delete(`${endpoint.baseUrl}|${model}`);
 }
 export const knownTemplate = (endpoint: Pick<Endpoint, "baseUrl">, model: string): TemplateReasoning | undefined => templateSeen.get(`${endpoint.baseUrl}|${model}`);
+// The build each llama-server's /props last named (null: none), by address; whether it caps thinking follows from it. A
+// probe without an answer in time uses the last one known instead of running Low and Medium without a cap
+// (lib/modelContext.ts), and loading a model reads it again for the app's own server (lib/localModels.ts).
+const buildSeen = seen.sparkBuildSeen ??= new Map<string, string | null>();
+/** A server by the address its /props is read from: no "/v1" or trailing slash, localhost as 127.0.0.1. */
+function serverKey(baseUrl: string): string {
+  try {
+    const url = new URL(baseUrl);
+    if (url.hostname === "localhost") url.hostname = "127.0.0.1";
+    return `${url.origin}${url.pathname.replace(/\/+$/, "").replace(/\/v1$/, "")}`;
+  } catch { return baseUrl; }
+}
+/** What a server's /props said for certain: its build_info, or none (a build without it, or a server without /props). */
+export function rememberBuild(baseUrl: string, buildInfo: unknown): void {
+  buildSeen.set(serverKey(baseUrl), typeof buildInfo === "string" && buildInfo.trim() ? buildInfo.trim().slice(0, 64) : null);
+}
+/** Whether a llama-server caps thinking per request, from the build it last named; undefined before it ever answered. */
+export function knownBudget(baseUrl: string): boolean | undefined {
+  const key = serverKey(baseUrl);
+  return buildSeen.has(key) ? capsThinking(buildSeen.get(key)) : undefined;
+}
 
 // Ollama's /api/show for these models (2026-09-24), for when it gave no answer in time: glm-5.3-flash then ran a
 // whole run at its default "max". Metadata the server reports always wins.

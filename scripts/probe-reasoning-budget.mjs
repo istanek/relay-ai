@@ -5,12 +5,16 @@
 //   measure: time to the first answer token and thinking length at Off, each budget and High for one fixed prompt,
 //   app:     the same for the app's own Off, Low, Medium and High as lib/reasoning.ts sends them to the served model and
 //            its chat template (efforts included); run it with --experimental-strip-types --import ./tests/register.mjs.
+//   tool:    the app's Low in rounds that have a tool (record_answer, answer 571), once per closing message: the app's,
+//            the one it replaced and --message if given; how much the model still works out in its visible reply after
+//            the cut, and whether it calls the tool with the right number. --refs adds Off and High once per prompt;
+//            --messages=app,given picks among previous, app and given. Also with the strip-types flags.
 // It stops only the server it started, by that child's own PID, and never touches another process. No key is
 // read or sent. Results: tests/.tmp/reasoning-budget/probe-<time>.json, with the server's log beside it.
 //
 //   node scripts/probe-reasoning-budget.mjs --model=C:/models/Laguna-XS-2.1-Q4_K_M.gguf [--server=C:/llama/llama-server.exe]
 //   node scripts/probe-reasoning-budget.mjs --url=http://127.0.0.1:8080/v1          # a server that already runs
-//   options: --phase=detect|measure|all|app (all)  --ctx=16384  --repeat=2  --budgets=512,1024,2048,4096
+//   options: --phase=detect|measure|all|app|tool (all)  --ctx=16384  --repeat=2  --budgets=512,1024,2048,4096
 //            --max=12000 (max_tokens)  --temperature=0.3  --field=reasoning_budget_tokens
 //            --message[="…"]  also measure each budget with this closing message (reasoning_budget_message)
 import { spawn } from "node:child_process";
@@ -31,6 +35,18 @@ const PROMPT = [
   { role: "system", content: "You are a careful assistant. Think the problem through, then give a short final answer." },
   { role: "user", content: "In how many different ways can a 3 by 8 rectangle be tiled with 1 by 2 dominoes? Give the number and one sentence on how you got it." },
 ];
+// Rounds that should end in a tool call (3 x 10: 571): the independent check's prompt, which asks for the working, and
+// one that asks only for the call.
+const TOOL_ANSWER = /^\s*\{\s*"value"\s*:\s*571\s*\}\s*$/;
+const TOOLS = [{ type: "function", function: { name: "record_answer", description: "Record the final numeric answer.",
+  parameters: { type: "object", properties: { value: { type: "integer", description: "The answer" } }, required: ["value"] } } }];
+const TOOL_SYSTEM = { role: "system", content: "You are a careful assistant. You must report every final answer by calling the record_answer tool." };
+const TOOL_PROMPTS = {
+  "work it out": [TOOL_SYSTEM, { role: "user", content: "In how many ways can a 3 by 10 rectangle be tiled with 1 by 2 dominoes? Work it out, then call record_answer with the number." }],
+  "call only": [TOOL_SYSTEM, { role: "user", content: "In how many ways can a 3 by 10 rectangle be tiled with 1 by 2 dominoes? Call record_answer with the number." }],
+};
+// The closing message the app sent first: after it Laguna, asked for its working, derived a cut problem again in its reply.
+const PREVIOUS_MESSAGE = "\n\nI have reached my thinking budget, so I will stop here and act on what I have.\n";
 // Request fields that might carry a per-request budget: the names llama-server's binary contains, a template kwarg
 // and Anthropic's shape on the OpenAI-compatible route.
 const CANDIDATES = {
@@ -41,8 +57,9 @@ const CANDIDATES = {
   "thinking.budget_tokens": n => ({ thinking: { type: "enabled", budget_tokens: n } }),
 };
 const ON = { chat_template_kwargs: { enable_thinking: true } }, OFF = { chat_template_kwargs: { enable_thinking: false } };
-// What llama-server appends to the thinking when the budget runs out, before it ends the thinking (the app's own text).
-const MESSAGE = typeof args.message === "string" ? args.message : "\n\nI have reached my thinking budget, so I will stop here and act on what I have.\n";
+// What llama-server appends to the thinking when the budget runs out, before it ends the thinking: by default the one the
+// budgets were measured with; the app's own text is lib/reasoning.ts THINKING_BUDGET_MESSAGE, which the tool phase reads.
+const MESSAGE = typeof args.message === "string" ? args.message : PREVIOUS_MESSAGE;
 
 const freePort = () => new Promise((resolve, reject) => {
   const probe = createServer(); probe.once("error", reject);
@@ -87,11 +104,13 @@ async function tokenCount(base, text) {
   } catch { return null; }
 }
 
-/** One streamed request: the app's wire, plus `extra`. Times count from dispatch. */
-async function once(base, label, extra, seed) {
-  const body = { model: "local", messages: PROMPT, stream: true, stream_options: { include_usage: true }, max_tokens: MAX, temperature: TEMPERATURE, seed, ...extra };
+/** One streamed request: the app's wire, plus `extra`. Times count from dispatch. `tools`: offered, and the reply's calls
+ * are kept with the time of their first fragment; text before it is what the model still wrote after its thinking. */
+async function once(base, label, extra, seed, { messages = PROMPT, tools, answer = ANSWER } = {}) {
+  const body = { model: "local", messages, stream: true, stream_options: { include_usage: true }, max_tokens: MAX, temperature: TEMPERATURE, seed, ...(tools ? { tools } : {}), ...extra };
   const started = performance.now();
-  let first = 0, firstAnswer = 0, reasoning = "", content = "", chunks = 0, finish = "", timings = null, usage = null;
+  let first = 0, firstAnswer = 0, firstTool = 0, reasoning = "", content = "", chunks = 0, finish = "", timings = null, usage = null, fingerprints = 0, parsedChunks = 0;
+  const calls = [];
   const response = await fetch(`${base}/chat/completions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(20 * 60_000) });
   if (!response.ok) return { label, seed, status: response.status, error: (await response.text()).replace(/\s+/g, " ").slice(0, 300) };
   const reader = response.body.getReader(), decoder = new TextDecoder(); let buffer = "";
@@ -104,23 +123,34 @@ async function once(base, label, extra, seed) {
       if (!line.startsWith("data:")) continue;
       const data = line.slice(5).trim(); if (data === "[DONE]") continue;
       let parsed; try { parsed = JSON.parse(data); } catch { continue; }
+      parsedChunks += 1; if (typeof parsed.system_fingerprint === "string") fingerprints += 1;
       if (parsed.timings) timings = parsed.timings; if (parsed.usage) usage = parsed.usage;
       const choice = parsed.choices?.[0]; if (choice?.finish_reason) finish = choice.finish_reason;
       const delta = choice?.delta ?? {}, thought = delta.reasoning_content ?? delta.reasoning;
       if (typeof thought === "string" && thought) { first ||= performance.now(); reasoning += thought; chunks += 1; }
       if ((typeof delta.content === "string" && delta.content) || delta.tool_calls) { first ||= performance.now(); firstAnswer ||= performance.now(); content += delta.content ?? ""; }
+      for (const fragment of delta.tool_calls ?? []) {
+        firstTool ||= performance.now();
+        const call = calls[fragment.index ?? 0] ??= { name: "", arguments: "" };
+        call.name += fragment.function?.name ?? ""; call.arguments += fragment.function?.arguments ?? "";
+      }
     }
   }
   const ms = performance.now() - started;
   return { label, seed, status: 200, finish, ttftMs: first ? Math.round(first - started) : null, firstAnswerMs: firstAnswer ? Math.round(firstAnswer - started) : null, totalMs: Math.round(ms),
     reasoningChars: reasoning.length, reasoningChunks: chunks, reasoningTokens: await tokenCount(base, reasoning), answerChars: content.length,
-    correct: ANSWER.test(content), outputTokens: usage?.completion_tokens ?? timings?.predicted_n ?? null, promptTokens: usage?.prompt_tokens ?? null,
-    decodeTps: timings?.predicted_per_second ? Number(timings.predicted_per_second.toFixed(1)) : null, reasoningTail: reasoning.slice(-160), answer: content.slice(0, 240) };
+    correct: tools ? calls.length === 1 && calls[0].name === "record_answer" && answer.test(calls[0].arguments) : answer.test(content),
+    outputTokens: usage?.completion_tokens ?? timings?.predicted_n ?? null, promptTokens: usage?.prompt_tokens ?? null,
+    decodeTps: timings?.predicted_per_second ? Number(timings.predicted_per_second.toFixed(1)) : null, reasoningTail: reasoning.slice(-160), answer: content.slice(0, 240),
+    // Whether every chunk names the build (lib/turnTelemetry.ts counts thinking deltas from it when no timings arrive).
+    fingerprintedChunks: `${fingerprints}/${parsedChunks}`,
+    ...(tools ? { textTokens: await tokenCount(base, content), toolMs: firstTool ? Math.round(firstTool - started) : null, calls: calls.map(call => `${call.name}(${call.arguments})`) } : {}) };
 }
 
 const show = r => console.log([r.label.padEnd(44), String(r.seed).padStart(2), String(r.status).padEnd(4), (r.finish ?? "").padEnd(7),
   `first=${r.ttftMs ?? "-"}ms`, `answer=${r.firstAnswerMs ?? "-"}ms`, `total=${r.totalMs ?? "-"}ms`, `think=${r.reasoningTokens ?? "-"}tok/${r.reasoningChunks ?? "-"}chunks/${r.reasoningChars ?? "-"}ch`,
-  `out=${r.outputTokens ?? "-"}`, `${r.decodeTps ?? "-"}tok/s`, r.correct === undefined ? "" : r.correct ? "correct" : "WRONG", r.error ? `ERR ${r.error}` : ""].join("  "));
+  `out=${r.outputTokens ?? "-"}`, `${r.decodeTps ?? "-"}tok/s`, ...(r.calls ? [`text=${r.textTokens ?? "-"}tok`, `tool=${r.toolMs ?? "-"}ms`, r.calls.join(" ") || "no call"] : []),
+  r.correct === undefined ? "" : r.correct ? "correct" : "WRONG", r.error ? `ERR ${r.error}` : ""].join("  "));
 
 const results = { started: new Date(stamp).toISOString(), model: args.model ?? args.url, ctx: CTX, max: MAX, temperature: TEMPERATURE, detect: [], measure: [] };
 const out = join(folder, `probe-${stamp}.json`);
@@ -153,6 +183,32 @@ try {
       const wire = resolveReasoning({ ...facts, choice }).wire;
       const r = await once(base, `${choice} (${reasoningLabel(wire)})`, reasoningFields(wire, { chatTemplateKwargs: true, thinkField: true }), seed);
       show(r); results.measure.push(r); save();
+    }
+  }
+  if (PHASE === "tool") {
+    // The app's Low for the served model, with each closing message in turn; --refs adds its Off and High once per prompt
+    // (what the model writes before the call when no budget cuts it), and the plain prompt checks the answer after a cut.
+    const { capsThinking, reasoningFields, reasoningLabel, resolveReasoning, THINKING_BUDGET_MESSAGE } = await import("../lib/reasoning.ts");
+    const { templateReasoning } = await import("../lib/templateReasoning.ts");
+    const props = await (await fetch(`${base.replace(/\/v1$/, "")}/props`)).json();
+    const wireFor = choice => resolveReasoning({ family: "llama", model: "local", legacyEnable: true, template: templateReasoning(props.chat_template), budget: capsThinking(props.build_info), choice }).wire;
+    const all = { chatTemplateKwargs: true, thinkField: true }, wire = wireFor("low");
+    if (wire.kind !== "template" || wire.budget === undefined) throw new Error(`Low sends no thinking budget to this server (${reasoningLabel(wire)}).`);
+    const every = { previous: PREVIOUS_MESSAGE, app: THINKING_BUDGET_MESSAGE, ...(typeof args.message === "string" ? { given: args.message } : {}) };
+    const names = typeof args.messages === "string" ? args.messages.split(",") : Object.keys(every);
+    const closing = Object.fromEntries(Object.entries(every).filter(([name]) => names.includes(name)));
+    results.messages = closing;
+    if (args.refs) for (const choice of ["off", "high"]) for (const [prompt, messages] of Object.entries(TOOL_PROMPTS)) {
+      const r = await once(base, `${choice} + tool, ${prompt}`, reasoningFields(wireFor(choice), all), 1, { messages, tools: TOOLS, answer: TOOL_ANSWER });
+      show(r); results.measure.push({ ...r, prompt, message: choice }); save();
+    }
+    const fields = message => ({ ...reasoningFields(wire, all), reasoning_budget_message: message });
+    for (let seed = 1; seed <= REPEAT; seed += 1) for (const [prompt, messages] of Object.entries(TOOL_PROMPTS)) for (const [name, message] of Object.entries(closing)) {
+      const r = await once(base, `low + tool, ${prompt}, ${name}`, fields(message), seed, { messages, tools: TOOLS, answer: TOOL_ANSWER });
+      show(r); results.measure.push({ ...r, prompt, message: name }); save();
+    }
+    for (const [name, message] of Object.entries(closing)) {
+      const r = await once(base, `low, no tool, ${name}`, fields(message), 1); show(r); results.measure.push({ ...r, prompt: "no tool", message: name }); save();
     }
   }
 } catch (error) {

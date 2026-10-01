@@ -244,10 +244,11 @@ test("a fully populated round line stays under 650 bytes and survives the scrubb
 });
 
 test("Low on a llama-server that caps thinking: each round line names the budget sent and the thinking tokens streamed, and the run keeps both", async () => {
-  // Laguna's template thinks only when asked; b10360 takes a thinking budget per request.
+  // Laguna's template thinks only when asked; b10360 takes a thinking budget per request. The first round's thought is
+  // cut: llama-server ends it with the closing message, one delta per token.
   const thoughts = count => Array.from({ length: count }, (_, index) => `step ${index} `);
-  const fixture = await setup((_body, response, count) => count === 1
-    ? stream(response, { thoughts: thoughts(7), calls: [{ name: "list_files", args: {} }] })
+  const fixture = await setup((body, response, count) => count === 1
+    ? stream(response, { thoughts: [...thoughts(7), ...body.reasoning_budget_message.split(/(?<= )/)], calls: [{ name: "list_files", args: {} }] })
     : stream(response, { thoughts: thoughts(3), content: ANSWER }), { props: { chat_template: LAGUNA_TEMPLATE, build_info: "b10360-48d22e295" }, env: { LLM_TEST_REASONING: "low" } });
   const entry = start(fixture.root);
   await executeRun(entry);
@@ -256,7 +257,8 @@ test("Low on a llama-server that caps thinking: each round line names the budget
     [[true, THINKING_BUDGET.low, "string", undefined], [true, THINKING_BUDGET.low, "string", undefined]], "Laguna reads no effort, so Low is the budget alone");
   assert.equal(fixture.events("run.capacity", entry.run.id)[0].effort, `template=on+budget=${THINKING_BUDGET.low}`);
   const rounds = fixture.events("run.round", entry.run.id);
-  assert.deepEqual(rounds.map(row => [row.reasoningBudget, row.reasoningTokens]), [[THINKING_BUDGET.low, 7], [THINKING_BUDGET.low, 3]], "llama.cpp streams one delta per thinking token");
+  assert.deepEqual(rounds.map(row => [row.reasoningBudget, row.reasoningTokens]), [[THINKING_BUDGET.low, 7], [THINKING_BUDGET.low, 3]],
+    "llama.cpp streams one delta per thinking token; the closing message after a cut is the server's, not counted");
   const speed = speedOf(entry.run.id);
   assert.deepEqual([speed.reasoningLevel, speed.reasoningBudget, speed.reasoningPerRequest, speed.reasoningMax, speed.reasoningTokens], ["low", THINKING_BUDGET.low, 7, 7, 10]);
   const [row] = diagnosticsReport().speed.models;
@@ -282,4 +284,24 @@ test("an older llama-server build sends no budget, and only llama.cpp deltas cou
   const none = newTurnTelemetry(() => 0);
   markDispatch(none); markBudget(none, undefined); markToken(none, "content"); readLlamaTimings(none, { prompt_n: 10, predicted_n: 3 }); markEnd(none);
   assert.deepEqual(["reasoningBudget" in turnLogFields(none), none.reasoningTokens], [false, null], "a request that did not think reports no thinking count");
+});
+
+test("a llama.cpp thought cut short by Send now still counts its thinking: every chunk names the build, no final timings needed", async () => {
+  let entry, sent = 0;
+  const fixture = await setup((_body, response, count) => {
+    if (count > 1) return stream(response, { content: "Short answer." });
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    const thought = () => { sent += 1; response.write(`data: ${JSON.stringify({ model: "qwen", system_fingerprint: "b10360-48d22e295", choices: [{ delta: { reasoning_content: `step ${sent} ` } }] })}\n\n`); };
+    thought();
+    const timer = setInterval(thought, 40);
+    response.on("close", () => clearInterval(timer));
+    setTimeout(() => { queueMessage(entry.run.conversation_id, entry.run.id, "Keep it short."); interruptStep(entry.run.conversation_id, entry.run.id); }, 200);
+  }, { props: { chat_template: LAGUNA_TEMPLATE, build_info: "b10360-48d22e295" }, env: { LLM_TEST_REASONING: "high" } });
+  entry = start(fixture.root);
+  await executeRun(entry);
+  assert.equal(getRun(entry.run.id).status, "completed");
+  const [interrupted] = fixture.events("run.round", entry.run.id);
+  assert.deepEqual([interrupted.outcome, interrupted.src], ["interrupted", "llama.cpp"]);
+  assert.ok(interrupted.reasoningTokens >= 1 && interrupted.reasoningTokens <= sent, `${interrupted.reasoningTokens} of ${sent} thinking deltas`);
+  assert.equal(speedOf(entry.run.id).reasoningMax, interrupted.reasoningTokens, "the run's thinking includes the interrupted request");
 });

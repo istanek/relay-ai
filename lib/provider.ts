@@ -49,7 +49,8 @@ export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: bo
   pastReasoning?: PastReasoning;
   /** What a llama.cpp server's chat template does with thinking, from /props (lib/templateReasoning.ts). */
   template?: TemplateReasoning;
-  /** The llama.cpp server caps thinking per request (/props build_info, lib/reasoning.ts capsThinking): Low and Medium send a budget. */
+  /** Low and Medium send a thinking budget: the llama.cpp server caps thinking per request by the build its /props named now
+   * or last (lib/reasoning.ts knownBudget), or it is the app's own server while that is unknown (lib/modelContext.ts). */
   thinkingBudget?: boolean };
 export const envKey = (id: string, suffix: string) => `LLM_${id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${suffix}`;
 
@@ -142,7 +143,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     let response: Response;
     log("debug", "provider.request", { endpoint: cfg.endpoint.id, model: cfg.model, stream, attempt, tools: toolDefinitions?.length ?? 0, projected, messages: messages.length, reasoning: reasoningLabel(reasoning), reasoningSource: cfg.reasoningSource, maxTokens: cfg.maxTokens });
     try {
-      if (telemetry) { markDispatch(telemetry); markBudget(telemetry, body.reasoning_budget_tokens); }
+      if (telemetry) { markDispatch(telemetry); markBudget(telemetry, body.reasoning_budget_tokens, body.reasoning_budget_message); }
       response = await taskModelFetch({ purpose: stream ? "chat" : "auxiliary", endpoint: cfg.endpoint.id, model: cfg.model }, `${cfg.endpoint.baseUrl}/chat/completions`, {
         method: "POST", redirect: "error", headers: { "content-type": "application/json", ...providerHeaders(cfg.endpoint) },
         body: JSON.stringify(body), signal,
@@ -253,7 +254,7 @@ async function streamCompatible(messages: Message[], cfg: TurnConfig, options: S
     }
     const thinking = delta.reasoning_content ?? delta.reasoning ?? delta.thinking;
     if (typeof thinking === "string") {
-      if (thinking) markToken(telemetry, "reasoning");
+      if (thinking) markToken(telemetry, "reasoning", thinking);
       result.reasoning += thinking; result.generatedChars += thinking.length; options.onThinking(thinking);
     }
     for (const fragment of delta.tool_calls ?? []) {

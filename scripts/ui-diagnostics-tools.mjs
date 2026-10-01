@@ -34,8 +34,9 @@ async function seedSpeedRuns(database) {
     return id;
   };
   const now = Date.now(), chat = store.createConversation("Speed fixture").id;
-  // The local run thought at Low: a 1,024-token budget, 1,045 thinking tokens per request with the closing message.
-  const parent = run(chat, now - 60000, "fixture-local", speed({ reasoningLevel: "low", reasoningBudget: 1024, reasoningPerRequest: 1045, reasoningMax: 1045 }));
+  // The local run thought at Low: a 1,024-token budget, a median request thought 536 tokens and the longest was cut at the
+  // budget (its closing message is the server's and not counted).
+  const parent = run(chat, now - 60000, "fixture-local", speed({ reasoningLevel: "low", reasoningBudget: 1024, reasoningPerRequest: 536, reasoningMax: 1024 }));
   // A visible turn, so the chat's receipt shows the generation rate beside the whole-run figure.
   store.addMessage(chat, "user", "Fixture question", { runId: parent });
   store.addMessage(chat, "assistant", "Fixture answer.", { runId: parent });
@@ -100,7 +101,7 @@ try {
   assert.equal(await cloud.getByTitle("Not reported by this provider", { exact: true }).count(), 2, "prefill and cache reuse are dashes for the cloud model");
   assert.equal(await speedTable.locator("tr", { hasText: "fixture-local" }).getByTitle("Not reported by this provider", { exact: true }).count(), 0);
   // The thinking budget a level sent and the thinking it produced, per model and level.
-  assert.match(await speedTable.locator("tr", { hasText: "fixture-local" }).innerText(), /Low, budget 1,024[\s\S]*1,045 · max 1,045/);
+  assert.match(await speedTable.locator("tr", { hasText: "fixture-local" }).innerText(), /Low, budget 1,024[\s\S]*536 · max 1,024/);
   assert.equal(await cloud.getByTitle("No thinking counted: the model did not think, or its provider does not report it", { exact: true }).count(), 1);
   assert.equal(await cloud.getByTitle("Measured in the app from the first streamed token", { exact: true }).count(), 1);
   await diagnostics.getByText("Recent runs", { exact: true }).click();

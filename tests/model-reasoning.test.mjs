@@ -43,12 +43,15 @@ function database() {
 }
 
 /** A llama.cpp-style server: /props names a chat template, so the app treats it as llama.cpp; streamed chat bodies are kept.
- * `template`: the chat template /props reports for the model it serves (`served`); `build`: its build_info. */
+ * `template`: the chat template /props reports for the model it serves (`served`); `build`: its build_info, or a function
+ * returning it now, where null means /props does not answer (503). */
 async function llamaServer(handler = (_body, response) => reply(response, { content: "Done." }), env = {}, { template = "{% if enable_thinking is defined and enable_thinking is false %}<think></think>{% endif %}", served = "qwen-thinking", build } = {}) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   const bodies = [];
   const server = await fakeProvider(async (body, response, _count, request) => {
-    if (request.url === "/props") return response.end(JSON.stringify({ chat_template: template, default_generation_settings: { n_ctx: 32768 }, total_slots: 4, model_alias: served, ...(build ? { build_info: build } : {}) }));
+    const named = typeof build === "function" ? build() : build;
+    if (request.url === "/props" && named === null) { response.writeHead(503); return response.end("Loading model"); }
+    if (request.url === "/props") return response.end(JSON.stringify({ chat_template: template, default_generation_settings: { n_ctx: 32768 }, total_slots: 4, model_alias: served, ...(named ? { build_info: named } : {}) }));
     if (request.url === "/v1/models") return response.end(JSON.stringify({ data: [{ id: served }] }));
     if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "A title" }, finish_reason: "stop" }] }));
     bodies.push(body);
@@ -384,6 +387,43 @@ test("a server that rejects the thinking budget gets the request again without i
   assert.deepEqual(fixture.events("provider.fallback").map(line => line.kind), ["thinkingBudget"]);
   entry = start(fixture.root, { model: "Laguna-XS-2.1" }); await executeRun(entry);
   assert.deepEqual([fixture.bodies.length, fixture.bodies.at(-1).reasoning_budget_tokens, thinking(fixture.bodies.at(-1))], [3, undefined, true], "remembered for the server; thinking stays on");
+});
+
+test("whether a llama-server caps thinking is remembered per server until its next answer; the app's own server gets the budget while it is unknown", async () => {
+  // /props names `build` while it is a string and does not answer (503) while it is null, as a busy server may not in time.
+  let build = "b10360-48d22e295";
+  const low = { LLM_TEST_REASONING: "low" }, laguna = { template: LAGUNA_TEMPLATE, served: "Laguna-XS-2.1" };
+  const fixture = await llamaServer(undefined, low, { ...laguna, build: () => build });
+  const run = async () => {
+    const entry = start(fixture.root, { model: "Laguna-XS-2.1" }); await executeRun(entry);
+    assert.equal(getRun(entry.run.id).status, "completed");
+    return [fixture.bodies.at(-1).reasoning_budget_tokens ?? null, fixture.events("run.capacity", entry.run.id)[0].effort];
+  };
+  const menu = async () => (await (await models(new Request("http://localhost/api/models"))).json()).endpoints.find(item => item.id === "test").thinking?.["Laguna-XS-2.1"];
+  const capped = [THINKING_BUDGET.low, `template=on+budget=${THINKING_BUDGET.low}`], uncapped = [null, "template=on+effort=low"];
+  assert.deepEqual(await run(), capped);
+  build = null;
+  assert.deepEqual(await run(), capped, "no answer in time: the build it named last still caps Low");
+  assert.deepEqual(await menu(), { template: templateReasoning(LAGUNA_TEMPLATE), budget: true }, "and the menu keeps offering the levels");
+  build = "b9000-0";
+  assert.deepEqual(await run(), uncapped, "an older build at the same address replaces it");
+  build = null;
+  assert.deepEqual(await run(), uncapped);
+  assert.equal((await menu()).budget, undefined);
+
+  // A server that never answered: the app's own llama-server gets the budget, and since this one rejects the field, the
+  // request again without it; a llama-server elsewhere runs Low without a cap, as before.
+  const own = await llamaServer((body, response) => {
+    if (body.reasoning_budget_tokens !== undefined) { response.writeHead(400, { "content-type": "application/json" }); return response.end(JSON.stringify({ error: { message: "Unknown field: reasoning_budget_tokens" } })); }
+    reply(response, { content: "Done." });
+  }, low, { ...laguna, build: () => null });
+  let entry = start(own.root, { model: "Laguna-XS-2.1" }); await executeRun(entry);
+  assert.equal(getRun(entry.run.id).status, "completed");
+  assert.deepEqual(own.bodies.map(body => body.reasoning_budget_tokens ?? null), [THINKING_BUDGET.low, null]);
+  assert.deepEqual(own.events("provider.fallback").map(line => line.kind), ["thinkingBudget"]);
+  const elsewhere = await llamaServer(undefined, { ...low, LLAMA_PORT: "1" }, { ...laguna, build: () => null });
+  entry = start(elsewhere.root, { model: "Laguna-XS-2.1" }); await executeRun(entry);
+  assert.deepEqual([getRun(entry.run.id).status, elsewhere.bodies[0].reasoning_budget_tokens, elsewhere.bodies[0].reasoning_effort], ["completed", undefined, "low"]);
 });
 
 test("a run keeps the choice it started with; a change applies from the next run", async () => {

@@ -13,10 +13,12 @@ function normalizedUrl(value: string) {
   return url.href.replace(/\/+$/, "");
 }
 const sameServer = (a: string, b: string) => { try { return normalizedUrl(a) === normalizedUrl(b); } catch { return false; } };
+/** Whether an address is the llama-server this app starts (LLAMA_PORT on loopback). */
+export const isLocalServerUrl = (baseUrl: string): boolean => sameServer(baseUrl, llamaBaseUrl());
 
 /** The connection that talks to the llama-server this app starts, if one exists. */
 export function localServerConnection(endpoints: Endpoint[] = readConfig().endpoints): Endpoint | undefined {
-  return endpoints.find(endpoint => endpoint.type === "openai" && sameServer(endpoint.baseUrl, llamaBaseUrl()));
+  return endpoints.find(endpoint => endpoint.type === "openai" && isLocalServerUrl(endpoint.baseUrl));
 }
 
 /** LLAMA_MAX_CTX from config.env as written, in the connection's range: it set the launch window before the local
