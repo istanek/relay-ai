@@ -57,6 +57,8 @@ try {
   await page.waitForFunction(()=>document.querySelector(".sp-model-current strong")?.textContent === "local-fixture");
   const loaded = await (await sessionFetch(env, base+"/api/local-models")).json();
   assert.equal(loaded.server.model,"local-fixture"); assert.equal(loaded.server.ours,true);
+  // The running card reads the model's measured speed through the real route: nothing has run on it yet.
+  await page.getByRole("region",{name:"Running model",exact:true}).getByText("Speed is measured from the first chat",{exact:true}).waitFor();
   assert.deepEqual([loaded.server.launchedContext,loaded.server.contextTokens,loaded.server.slots],[65536,65536,4],"LLAMA_MAX_CTX set the first launch");
   await page.getByRole("button",{name:"Model",exact:true}).click();
   await page.getByLabel("Search models",{exact:true}).fill("local-fixture");
@@ -70,6 +72,13 @@ try {
   await page.getByRole("option",{name:"local-fixture",exact:true}).click();
   await page.getByRole("button",{name:"Connections",exact:true}).click();
   assert.equal(await page.getByLabel("Name",{exact:true}).inputValue(),"Kept draft");
+  // The model menu's Local · llama.cpp group opens Settings > Local models, here switching Settings that is already open.
+  const manageLocal = () => page.getByRole("group",{name:"Local · llama.cpp",exact:true}).getByRole("button",{name:"Manage local models",exact:true});
+  await page.getByRole("button",{name:"Model",exact:true}).click(); await manageLocal().click();
+  await page.getByRole("heading",{name:"Local models",level:2}).waitFor();
+  assert.equal(await page.getByRole("tab",{name:/^Installed/}).getAttribute("aria-selected"),"true");
+  await page.getByRole("button",{name:"Connections",exact:true}).click();
+  assert.equal(await page.getByLabel("Name",{exact:true}).inputValue(),"Kept draft","Settings already open keeps its draft");
   await page.getByRole("button",{name:/Local · llama.cpp/}).waitFor();
   // The local connection's field is the server window: shown from LLAMA_MAX_CTX, with what limits the agent's window.
   const localCard = page.getByRole("region",{name:"Local · llama.cpp",exact:true});
@@ -101,8 +110,9 @@ try {
   const catalog = await (await sessionFetch(env, base+"/api/models")).json();
   assert.deepEqual(catalog.endpoints.find(endpoint=>endpoint.id==="local_llama").models,["local-fixture"]);
   assert.deepEqual(catalog.savedChoice,{endpoint:"local_llama",model:"local-fixture"});
-  await page.getByRole("button",{name:"Settings",exact:true}).click();
-  await page.getByRole("button",{name:"Local models",exact:true}).click();
+  // With Settings closed the same link opens it on Local models.
+  await page.getByRole("button",{name:"Model",exact:true}).click(); await manageLocal().click();
+  await page.getByRole("heading",{name:"Local models",level:2}).waitFor();
   await page.locator(".sp-local-status").filter({hasText:"Serving local-fixture"}).filter({hasText:"65,536-token window"}).waitFor();
   // Reload applies the saved window.
   await page.getByRole("button",{name:"Reload",exact:true}).click();
@@ -114,7 +124,7 @@ try {
   const savedCard = page.getByRole("region",{name:"Local · llama.cpp",exact:true});
   await savedCard.getByRole("button",{name:/Local · llama.cpp/}).click();
   let releaseWindow; const windowHeld = new Promise(resolve=>{releaseWindow=resolve;});
-  await page.route("**/api/local-models/window",async route=>{await windowHeld; await route.continue();});
+  await page.route("**/api/local-models/window",async route=>{if(route.request().method()==="POST") await windowHeld; await route.continue();});
   await savedCard.getByRole("combobox",{name:"Server context window",exact:true}).selectOption("65536");
   const racing = page.waitForResponse(response=>response.url().endsWith("/api/agent-settings") && response.request().method()==="POST");
   await page.getByRole("button",{name:"Save settings",exact:true}).click();
@@ -166,7 +176,7 @@ try {
   assert.ok(catalogRequests<=3,"runtime polling must not scan all providers on every tick");
   assert.deepEqual(errors,[]);
   const architecture = await app.evaluate(() => process.arch);
-  console.log(`PASS: ${architecture} Electron; isolated GGUF load and picker selection, saved connection/draft, immediate window save kept by a quick Save settings, late runtime exit detected by polling, durable error after reopening, loading state/buttons, startup restoration preserves cloud choice, bounded catalog refresh. No live inference or model downloads.`);
+  console.log(`PASS: ${architecture} Electron; isolated GGUF load and picker selection, the model menu opening Settings > Local models (open or closed), saved connection/draft, immediate window save kept by a quick Save settings, late runtime exit detected by polling, durable error after reopening, loading state/buttons, startup restoration preserves cloud choice, bounded catalog refresh. No live inference or model downloads.`);
 } catch(error) { console.error(log.slice(-2000)); if(page) console.error((await page.locator("body").innerText()).slice(-3500)); throw error; }
 finally {
   if(base) await sessionFetch(env, base+"/api/local-models",{method:"DELETE",signal:AbortSignal.timeout(5000)}).catch(()=>{});

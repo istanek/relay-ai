@@ -13,7 +13,8 @@ export function imageChip(model: OfflineModel, supportsImages?: boolean): { labe
   if (model.format !== "gguf") return null;
   const support = model.imageSupport;
   if (model.loaded && supportsImages === true) return { label: "Images on", tone: "accent", actionable: false };
-  if (support?.status === "prepared") return { label: model.loaded ? "Images: Reload to use" : "Images ready", tone: "accent", actionable: false };
+  // Only a server that reports no image input is known to run without the component; one that does not report it cannot say.
+  if (support?.status === "prepared") return { label: model.loaded && supportsImages === false ? "Images: Reload to use" : "Images ready", tone: "accent", actionable: false };
   if (support?.status === "invalid") return { label: "Images need attention", tone: "warn", actionable: true };
   if (support?.canPrepare) return { label: "Text only · add images", tone: "muted", actionable: true };
   if (support) return { label: "Text only", tone: "muted", actionable: false };
@@ -64,7 +65,9 @@ export default function LocalModelImageSupport({ model, disabled = false, suppor
   const ready = support?.status === "prepared";
   const label = enabled ? "Images enabled" : ready ? "Image component ready" : support?.status === "invalid" ? "Image component needs attention" : support?.status === "unavailable" ? "Image support unavailable" : "Image support not checked";
   const note = enabled ? "The running server reports image support." : ready
-    ? model.loaded ? "Reload to use the saved component. Image support is checked with the running server." : "Load this model to check image support."
+    ? !model.loaded ? "Load this model to check image support."
+      : supportsImages === false ? "Reload to use the saved component. Image support is checked with the running server."
+      : "This server does not report image support. Reload it if it started before the component was saved."
     : support?.reason || "No compatible image component has been verified for this model.";
 
   const prepare = async () => {
@@ -116,7 +119,7 @@ export default function LocalModelImageSupport({ model, disabled = false, suppor
       <button type="button" disabled={disabled || busy} onClick={() => void recheck()}>Check again</button>
     </div>}
     {preparing && <div className={styles.progress} role="status">
-      <strong>Preparing image support</strong><span>{size(job.downloaded)} / {size(job.total)}</span>
+      <strong>Preparing image support</strong><span aria-live="off">{size(job.downloaded)} / {size(job.total)}</span>
       <progress max={Math.max(job.total, 1)} value={job.downloaded} />
       <button type="button" disabled={busy} onClick={() => void cancel()}>Cancel preparation</button>
     </div>}

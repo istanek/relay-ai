@@ -49,10 +49,13 @@ function KeyField({ label, configured, value = "", removed = false, required = f
   </div>;
 }
 
-export default function AgentSettings({ endpoints, onClose, onSaved, localModels, localConnection, onModelsOpen, workspace, onOpenConversation, onBotsImported }: { endpoints: EndpointModels[]; onClose: () => void; onSaved: () => void; localModels: ReactNode; localConnection?: Connection | null; onModelsOpen: () => void; workspace?: string; onOpenConversation: (id: string) => void; onBotsImported: (bots: BotProfile[]) => void }) {
+export default function AgentSettings({ endpoints, onClose, onSaved, localModels, localConnection, onModelsOpen, workspace, onOpenConversation, onBotsImported, section }: { endpoints: EndpointModels[]; onClose: () => void; onSaved: () => void; localModels: ReactNode; localConnection?: Connection | null; onModelsOpen: () => void; workspace?: string; onOpenConversation: (id: string) => void; onBotsImported: (bots: BotProfile[]) => void;
+  /** A section to show, such as "local" from the model menu: a new object each time, so Settings already open switches too. */
+  section?: { id: string } | null }) {
   const [settings, setSettings] = useState<HarnessSettings | null>(null);
   const [connections, setConnections] = useState<ConnectionSettings | null>(null);
-  const [tab, setTab] = useState("connections");
+  const [tab, setTab] = useState(section?.id ?? "connections");
+  useEffect(() => { if (section) setTab(section.id); }, [section]);
   const [expandedConnection, setExpandedConnection] = useState<string | null>(null);
   const ui = useUiPreferences();
   const sections = [["connections", "Connections"], ["local", "Local models"], ["images", "Image generator"], ["services", "Jev, X & search"], ["agent", "Agent"], ["transfer", "Bots & tasks transfer"], ["identity", "Identity & memory"], ["mcp", "Accounts and MCP"], ["skills", "Skills"], ["obsidian", "Obsidian"], ["appearance", "Appearance"], ["diagnostics", "Diagnostics"], ["about", "About"]];

@@ -9,8 +9,12 @@
 .sp-lm a { color: var(--sp-accent); text-decoration: none; }
 .sp-lm a:hover { text-decoration: underline; }
 .sp-lm input, .sp-lm select { min-width: 0; max-width: 100%; }
-.sp-lm-panel { scroll-margin-top: 72px; }
 .sp-lm-panel:focus { outline: 0; }
+/*
+ * The Settings scroller while it holds this page: room at its left and top edges for focus rings (the review step
+ * sits flush with them), and a size container, so the row of views sticks only where the scroller has room for it.
+ */
+.sp-settings-body:has(> .sp-lm) { margin: -6px 0 0 -6px; padding-left: 6px; container: sp-lm-scroller / size; }
 
 /* Controls: one outlined button, a filled accent for the step that moves on, quiet and link variants. */
 .sp-lm button { cursor: pointer; padding: 7px 12px; border: 1px solid var(--sp-line-strong); border-radius: 8px; background: var(--sp-surface); color: var(--sp-ink); font-size: 12px; line-height: 1.4; }
@@ -38,7 +42,7 @@
 .sp-lm .sp-modal-warn { margin: 0; }
 
 /* The sticky row of views. At rest it is part of the pane (on the light wallpaper too); it frosts once content passes under it. */
-.sp-lm-nav { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 0 0 12px; margin-bottom: 16px; border-bottom: 1px solid var(--sp-line);
+.sp-lm-nav { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px 0 12px; margin-bottom: 16px; border-bottom: 1px solid var(--sp-line);
   background: color-mix(in srgb, var(--sp-surface) 90%, transparent); backdrop-filter: blur(16px) saturate(1.15); }
 @supports (animation-timeline: scroll()) {
   .sp-lm-nav { background: transparent; animation: sp-lm-stuck linear both; animation-timeline: scroll(nearest block); animation-range: 0 24px; }
@@ -49,6 +53,8 @@
 .sp-lm .sp-lm-tabs [role=tab] { display: inline-flex; align-items: center; gap: 2px; border: 0; border-radius: 7px; padding: 7px 14px; background: none; color: var(--sp-muted); white-space: nowrap; }
 .sp-lm .sp-lm-tabs [role=tab]:hover { color: var(--sp-ink); }
 .sp-lm .sp-lm-tabs [role=tab][aria-selected=true] { background: var(--sp-selected); color: var(--sp-accent); font-weight: 600; }
+/* The row of tabs scrolls sideways when narrow, which would cut a ring drawn outside a tab. */
+.sp-lm .sp-lm-tabs [role=tab]:focus-visible { outline-offset: -2px; }
 .sp-lm-tabs [role=tab] .sp-lm-count { margin-left: 6px; }
 .sp-lm-tabs [aria-selected=true] .sp-lm-count { background: color-mix(in srgb, var(--sp-accent) 18%, transparent); color: var(--sp-accent); }
 .sp-lm-tab-progress { display: inline-flex; align-items: center; gap: 5px; margin-left: 7px; font-size: 10px; font-weight: 600; color: var(--sp-accent); font-variant-numeric: tabular-nums; }
@@ -63,7 +69,7 @@
 .sp-lm-section-head > button { margin-left: auto; }
 
 /* Now running: three lines while all is well (state and model, the window, the estimates). */
-.sp-lm-now { display: grid; gap: 10px; padding: 14px 18px 14px 16px; border: 1px solid var(--sp-line-strong); border-radius: 12px; background: var(--sp-surface); box-shadow: inset 3px 0 0 var(--sp-line-strong); }
+.sp-lm-now { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 14px 18px 14px 16px; border: 1px solid var(--sp-line-strong); border-radius: 12px; background: var(--sp-surface); box-shadow: inset 3px 0 0 var(--sp-line-strong); }
 .sp-lm-now.is-running { border-color: color-mix(in srgb, var(--sp-accent) 40%, var(--sp-line-strong)); box-shadow: inset 3px 0 0 var(--sp-accent); }
 .sp-lm-now.is-loading, .sp-lm-now.is-stopping { box-shadow: inset 3px 0 0 var(--sp-accent); }
 .sp-lm-now.is-unresponsive, .sp-lm-now.is-busy { box-shadow: inset 3px 0 0 var(--sp-warning); }
@@ -82,7 +88,7 @@
 .sp-lm-now-stats { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; color: var(--sp-muted); font-size: 11.5px; }
 .sp-lm-now-stats .is-warning { color: var(--sp-warning); }
 .sp-lm-window { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding-top: 10px; border-top: 1px solid var(--sp-line); }
-.sp-lm-window-control { display: inline-flex; align-items: center; gap: 10px; color: var(--sp-ink); font-size: 12px; font-weight: 500; }
+.sp-lm-window-control { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; color: var(--sp-ink); font-size: 12px; font-weight: 500; }
 .sp-lm-window-control select { padding: 5px 8px; border: 1px solid var(--sp-line-strong); border-radius: 7px; background: var(--sp-surface); color: var(--sp-ink); font-size: 12px; font-weight: 600; }
 .sp-lm-window-summary { flex: 1 1 280px; margin: 0; color: var(--sp-muted); font-size: 12px; line-height: 1.55; }
 .sp-lm-window-summary.is-warning { color: var(--sp-warning); }
@@ -151,15 +157,20 @@
 .sp-lm .sp-recommendation-main > p { margin: 0; color: var(--sp-muted); font-size: 12px; line-height: 1.5; }
 .sp-lm .sp-recommendation-title h4 { font-size: 15px; }
 .sp-lm .sp-recommendation-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px 14px; font-size: 12px; }
-.sp-fit-badge.has-info::after { content: "i"; display: inline-grid; place-items: center; width: 13px; height: 13px; margin-left: 6px; border: 1px solid currentColor; border-radius: 50%; font-size: 9px; font-weight: 700; opacity: .8; vertical-align: 1px; }
+.sp-fit-badge.has-info::after { content: "i" / ""; display: inline-grid; place-items: center; width: 13px; height: 13px; margin-left: 6px; border: 1px solid currentColor; border-radius: 50%; font-size: 9px; font-weight: 700; opacity: .8; vertical-align: 1px; }
 .sp-fit-badge.has-info { cursor: help; }
-.sp-lm-search-panel { display: grid; gap: 12px; padding: 14px 16px; border: 1px solid var(--sp-line); border-radius: 12px; background: var(--sp-surface); }
+/* An ⓘ opens its explanation in place, under the chips (a title alone is out of reach of keyboards and screen readers). */
+.sp-lm .sp-model-badges button.sp-fit-badge { padding: 4px 8px; border-radius: 5px; font-size: 11px; line-height: inherit; }
+.sp-lm button.sp-lm-info { display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border-radius: 50%; color: var(--sp-muted); font-size: 11px; font-weight: 700; line-height: 1; }
+.sp-lm-info-note { margin: 0; color: var(--sp-muted); font-size: 11.5px; line-height: 1.5; }
+ul.sp-lm-info-note { margin-top: 8px; padding-left: 18px; }
+.sp-lm-search-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 14px 16px; border: 1px solid var(--sp-line); border-radius: 12px; background: var(--sp-surface); }
 .sp-lm-search-panel > .sp-modal-note { margin: 0; color: var(--sp-muted); }
 .sp-lm-search-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 .sp-lm .sp-hub-format-filter { display: inline-flex; flex-wrap: wrap; gap: 2px; margin: 0; padding: 3px; border: 1px solid var(--sp-line); border-radius: 9px; background: var(--sp-inset); }
 .sp-lm .sp-hub-format-filter button { padding: 5px 11px; border: 0; border-radius: 6px; background: none; color: var(--sp-muted); font-size: 11.5px; }
 .sp-lm .sp-hub-format-filter button[aria-pressed=true] { background: var(--sp-selected); color: var(--sp-accent); font-weight: 600; }
-.sp-lm-inline-field { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: var(--sp-muted); font-size: 11.5px; }
+.sp-lm-inline-field { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; color: var(--sp-muted); font-size: 11.5px; }
 .sp-lm-inline-field select { padding: 6px 8px; border: 1px solid var(--sp-line-strong); border-radius: 7px; background: var(--sp-surface); color: var(--sp-ink); font-size: 12px; }
 .sp-lm .sp-library-search { display: flex; flex-wrap: wrap; gap: 8px; }
 .sp-lm .sp-library-search input { flex: 1 1 220px; padding: 9px 12px; border: 1px solid var(--sp-line-strong); border-radius: 8px; background: var(--sp-surface); font-size: 13px; }
@@ -250,6 +261,11 @@
 .sp-footer-actions > button.is-primary { border-color: var(--sp-ink); background: var(--sp-ink); color: var(--sp-surface); }
 .sp-footer-actions > button:disabled { opacity: .5; cursor: default; }
 
+/* A short scroller (the smallest windows) lets the row of views scroll away rather than give it most of its height. */
+@container sp-lm-scroller (max-height: 319px) { .sp-lm-nav { position: static; } }
+/* While the row sticks, a control focused from below stops under it, not behind it; Review scrolls its step to the same place. */
+@container sp-lm-scroller (min-height: 320px) { .sp-lm-panel, .sp-lm-panel * { scroll-margin-top: 76px; } }
+
 @keyframes sp-lm-pulse { 50% { opacity: .35; } }
 @keyframes sp-lm-sweep { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .sp-lm-tab-progress i, .sp-lm-state i, .sp-lm progress:indeterminate { animation: none !important; } }
@@ -284,3 +300,7 @@
   .sp-lm-history td, .sp-lm-history td:first-child { width: auto; padding: 1px 0; border: 0; }
   .sp-lm-history td:nth-child(n+2) { display: inline-block; margin-right: 12px; color: var(--sp-muted); }
 }
+
+/* The model menu's way into Local models, under the Local · llama.cpp group and aligned with its name. */
+.sp-model-group-manage { display: block; margin: -6px 0 8px 31px; padding: 2px 0; border: 0; background: none; color: var(--sp-accent); font: inherit; font-size: 10.5px; cursor: pointer; }
+.sp-model-group-manage:hover { text-decoration: underline; }

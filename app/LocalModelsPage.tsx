@@ -8,11 +8,15 @@ import InstalledModels from "./InstalledModels";
 import type { WindowSaved } from "./ServerContextWindow";
 
 export type LocalView = "installed" | "get" | "advanced";
+/** Where focus goes when a view opens: its tab (arrow keys), or the view itself when the control that opened it is hidden with the old view. */
+export type ViewFocus = "tab" | "panel";
 /** The local server status as Home polls it (app/api/local-models). */
 export type LocalServerView = {
   running: boolean; occupied?: boolean; ours: boolean; pid: number | null; port: number; model: string | null; baseUrl: string;
   loading: string | null; error: string | null; restoring?: boolean; supportsImages?: boolean; contextTokens?: number; slots?: number; launchedContext?: number;
 };
+/** The running model's measured speed (app/api/local-models/speed); null before its first measured run. */
+export type LocalSpeed = { runs: number; decodeTps: number | null; ttftMs: number | null };
 const VIEWS: [LocalView, string][] = [["installed", "Installed"], ["get", "Get models"], ["advanced", "Advanced"]];
 
 /**
@@ -30,6 +34,7 @@ export default function LocalModelsPage({ view, onView, models, scanned, server,
   onWindowSaved: (saved: WindowSaved) => void;
 }) {
   const [facts, setFacts] = useState<LocalWindowFacts | null>(null), [factsError, setFactsError] = useState(""), [factsRevision, setFactsRevision] = useState(0);
+  const [connected, setConnected] = useState<boolean | null>(null), [speed, setSpeed] = useState<LocalSpeed | null | undefined>(undefined);
   const [summary, setSummary] = useState<LibrarySummary>({ active: false, progress: null, external: 0 }), [help, setHelp] = useState(false);
   const tabs = useRef<Partial<Record<LocalView, HTMLButtonElement | null>>>({});
   const current: LocalView = view ?? (!scanned || models.length || server?.ours || server?.loading ? "installed" : "get");
@@ -39,31 +44,44 @@ export default function LocalModelsPage({ view, onView, models, scanned, server,
   const serverKey = JSON.stringify([server?.ours, server?.running, server?.model, server?.loading, server?.launchedContext, server?.contextTokens]);
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/local-models?window=1", { cache: "no-store", signal: controller.signal }).then(async response => {
+    fetch("/api/local-models/window", { cache: "no-store", signal: controller.signal }).then(async response => {
       const data = await response.json();
       if (!response.ok || !data.window) throw new Error(data.error || "Could not read the server context window.");
-      setFacts(data.window); setFactsError("");
+      setFacts(data.window); setFactsError(""); setConnected(typeof data.connection === "boolean" ? data.connection : null);
     }).catch(caught => { if (!controller.signal.aborted) setFactsError((caught as Error).message); });
     return () => controller.abort();
   }, [serverKey, factsRevision]);
+  // Measured once per model that starts serving; the page opens again after the chats that change it.
+  const servingModel = server?.ours && server.running && !server.loading ? server.model : null;
+  useEffect(() => {
+    setSpeed(undefined);
+    if (!servingModel) return;
+    const controller = new AbortController();
+    fetch(`/api/local-models/speed?${new URLSearchParams({ model: servingModel })}`, { cache: "no-store", signal: controller.signal })
+      .then(response => response.ok ? response.json() : null).then(data => { if (data && !controller.signal.aborted) setSpeed(data.speed ?? null); }).catch(() => {});
+    return () => controller.abort();
+  }, [servingModel]);
   const windowSaved = (saved: WindowSaved) => {
     // A save that could not read the facts back still saved: read them again rather than show the old window.
     if (saved.window) setFacts(saved.window); else setFactsRevision(value => value + 1);
-    onWindowSaved(saved);
+    setConnected(true); onWindowSaved(saved);
   };
   const root = useRef<HTMLDivElement>(null);
-  const show = (next: LocalView, focusTab = false) => {
+  const show = (next: LocalView, focus?: ViewFocus) => {
     if (next !== current) {
       // Another view starts at its top, under the row of views, not at the scroll offset of the last one.
       const body = root.current?.closest(".sp-settings-body");
       if (body && body.scrollTop > 0) body.scrollTop = 0;
     }
-    onView(next); if (focusTab) tabs.current[next]?.focus();
+    onView(next);
+    if (focus === "tab") tabs.current[next]?.focus();
+    // The control that opened another view is hidden with its own: focus moves into the view it opened, not to the page.
+    else if (focus === "panel") requestAnimationFrame(() => document.getElementById(`sp-lm-panel-${next}`)?.focus({ preventScroll: true }));
   };
   const onKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const next = event.key === "ArrowRight" ? index + 1 : event.key === "ArrowLeft" ? index - 1 : event.key === "Home" ? 0 : event.key === "End" ? VIEWS.length - 1 : null;
     if (next === null) return;
-    event.preventDefault(); show(VIEWS[(next + VIEWS.length) % VIEWS.length][0], true);
+    event.preventDefault(); show(VIEWS[(next + VIEWS.length) % VIEWS.length][0], "tab");
   };
   const openFound = () => { show("get"); requestAnimationFrame(() => document.getElementById("sp-lm-found-title")?.focus()); };
   return <div className="sp-lm" ref={root}>
@@ -84,21 +102,21 @@ export default function LocalModelsPage({ view, onView, models, scanned, server,
       <li>GGUF models run in this app. Safetensors need a separate server, such as vLLM.</li>
     </ul></div>
     <section className="sp-lm-panel" role="tabpanel" id="sp-lm-panel-installed" aria-labelledby="sp-lm-tab-installed" tabIndex={-1} hidden={current !== "installed"}>
-      <RunningModelCard server={server} models={models} busy={busy} failure={failure} facts={facts} factsError={factsError} blocked={blocked} botName={botName} selected={selected}
-        onReload={onLoad} onStop={onStop} onWindowSaved={windowSaved} />
+      <RunningModelCard server={server} models={models} busy={busy} failure={failure} facts={facts} factsError={factsError} blocked={blocked} botName={botName} selected={selected} connected={connected} speed={speed}
+        onReload={onLoad} onStop={onStop} onWindowSaved={windowSaved} onWindowFailed={() => setFactsRevision(value => value + 1)} />
       <div className="sp-lm-section-head">
         <h3>Installed {scanned && <span className="sp-lm-count">{models.length}</span>}</h3>
         <p>One model runs at a time. Load switches to it.</p>
         <div className="sp-lm-head-actions">
           <button type="button" className="sp-lm-quiet" aria-label="Refresh local models" disabled={refreshing || changing} onClick={onRefresh}><span aria-hidden="true">↻ </span>{refreshing ? "Refreshing…" : "Refresh"}</button>
-          <button type="button" className="sp-lm-link" onClick={() => show("get")}>+ Get models</button>
+          <button type="button" className="sp-lm-link" onClick={() => show("get", "panel")}>+ Get models</button>
         </div>
       </div>
       {scanError && <p className="sp-modal-warn" role="alert">{scanError}</p>}
       {models.length ? <InstalledModels models={models} serverImages={server?.supportsImages} busy={busy} serverLoading={server?.loading ?? null} changing={changing} blocked={blocked}
         libraryDisabled={changing || running} facts={facts} onLoad={onLoad} onDelete={onDelete} onPrepared={onRefresh} />
         : scanned && !scanError && <div className="sp-lm-empty"><strong>No models installed yet</strong><p>Download a recommended model or any GGUF from Hugging Face. Nothing downloads until you review it.</p>
-          <div><button type="button" className="sp-lm-primary" onClick={() => show("get")}>Get models</button>
+          <div><button type="button" className="sp-lm-primary" onClick={() => show("get", "panel")}>Get models</button>
             {summary.external > 0 && <button type="button" className="sp-lm-link" onClick={openFound}>or copy {summary.external === 1 ? "the GGUF file" : `${summary.external} GGUF files`} already on this computer</button>}</div></div>}
     </section>
     <ModelLibrary view={current} onView={show} disabled={changing || running} onDownloaded={onRefresh} installed={models} onLoad={onLoad}

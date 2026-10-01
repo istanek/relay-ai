@@ -217,6 +217,7 @@ export default function Home() {
   const [localScanned, setLocalScanned] = useState(false);
   /** Settings > Local models view the user picked; it survives switching Settings sections. */
   const [localView, setLocalView] = useState<LocalView | null>(null);
+  const [settingsSection, setSettingsSection] = useState<{ id: string } | null>(null);
   const [deleteCandidate, setDeleteCandidate] = useState<LocalModel | null>(null);
   const [deleteError, setDeleteError] = useState("");
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
@@ -500,7 +501,9 @@ export default function Home() {
     return () => { cancelled = true; clearTimeout(timer); controller?.abort(); document.removeEventListener("visibilitychange", visible); };
   }, [watchLocal, localLoading, applyLocalSnapshot, refreshModels, refreshLocal]);
   // Reopened Settings start at the view that fits the library again (Installed, or Get models when empty).
-  useEffect(() => { if (!agentSettingsOpen) setLocalView(null); }, [agentSettingsOpen]);
+  useEffect(() => { if (!agentSettingsOpen) { setLocalView(null); setSettingsSection(null); } }, [agentSettingsOpen]);
+  // The model menu's way to Local models: opens Settings there, or switches Settings already open.
+  const openLocalModels = () => { if (!canLeaveEditor()) return; setTasksOpen(false); setSettingsSection({ id: "local" }); setAgentSettingsOpen(true); void refreshLocal(); };
 
   const refreshWorkspace = useCallback(
     () =>
@@ -1012,7 +1015,7 @@ export default function Home() {
         <h1 className="sp-page-title">{tasksOpen ? "Tasks" : agentSettingsOpen ? "Settings" : conversations.find(item => item.id === activeId)?.title || "New chat"}</h1>
         {!agentSettingsOpen && !tasksOpen && activeId && <ExportObsidianButton key={activeId} kind="chat" conversationId={activeId} label="Export chat" disabled={running} />}
 
-        <ModelPicker endpoints={endpoints} localServer={localServer} choice={activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice} disabled={botSaving} running={running} runActive={running || conversations.some(chat => chat.running)} onChange={picked => chooseModel(encodeChoice(picked))} onRefresh={() => setSettingsRevision(value => value + 1)} onManage={() => { if (canLeaveEditor()) { setTasksOpen(false); setAgentSettingsOpen(true); } }} />
+        <ModelPicker endpoints={endpoints} localServer={localServer} choice={activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice} disabled={botSaving} running={running} runActive={running || conversations.some(chat => chat.running)} onChange={picked => chooseModel(encodeChoice(picked))} onRefresh={() => setSettingsRevision(value => value + 1)} onManage={() => { if (canLeaveEditor()) { setTasksOpen(false); setAgentSettingsOpen(true); } }} onManageLocal={openLocalModels} />
 
 
 
@@ -1099,7 +1102,7 @@ export default function Home() {
           <div className="sp-bot-bar"><nav className="sp-bot-tabs" aria-label="Bots">{bots.map(bot => { const status = botStatus(bot.id); return <button key={bot.id} type="button" aria-label={bot.name} aria-pressed={activeBotId === bot.id} disabled={botSaving || (running && !runId)} onClick={() => selectBot(bot.id)} title={bot.description}><BotAvatar bot={bot} /><span>{bot.name}</span>{status === "working" && <span className="sp-bot-working" role="img" aria-label="Bot is working" title="Working" />}{status === "completed" && <span className="sp-bot-completed" role="img" aria-label="Bot completed its latest task" title="Latest task completed">✓</span>}</button>; })}<button type="button" onClick={() => setBotEditor("new")} disabled={botSaving}>+ Bot</button></nav><button className="sp-bot-configure" type="button" disabled={botSaving} onClick={() => setBotEditor(activeBot)} aria-label={`Configure ${activeBot.name}`}>Bot settings</button></div>
           {!agentSettingsOpen && !tasksOpen && <BotTasks key={activeBotId} botId={activeBotId} onOpen={openBotTasks} />}
       {tasksOpen && <TasksPanel key={`${activeBotId}:${taskToEdit || "list"}`} bot={activeBot} initialTaskId={taskToEdit} endpoints={endpoints ?? []} choice={choice} workspace={workspace?.root} onClose={() => setTasksOpen(false)} onOpenConversation={id => { if (canLeaveEditor()) { setTasksOpen(false); void openConversation(id); } }} />}
-      {agentSettingsOpen && <AgentSettings onBotsImported={setBots} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setAgentSettingsOpen(false); void openConversation(id); }} localModels={localModelsPanel} localConnection={localConnection} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { catalogRequest.current?.abort(); setLocalConnection(null); setSettingsRevision(value => value + 1); }} />}
+      {agentSettingsOpen && <AgentSettings onBotsImported={setBots} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setAgentSettingsOpen(false); void openConversation(id); }} localModels={localModelsPanel} localConnection={localConnection} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} section={settingsSection} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { catalogRequest.current?.abort(); setLocalConnection(null); setSettingsRevision(value => value + 1); }} />}
           <div className={cx("sp-chat-layout", Boolean(reviewTarget) && "sp-chat-reviewing")} hidden={agentSettingsOpen || tasksOpen}>
           <div className="sp-panel">
             {delegation && <div className="sp-delegated-session" role="region" aria-label="Delegated session">

@@ -21,7 +21,8 @@ export default function ModelFitCheck({ repo, revision, format, file, fit, onRes
   // The four figures the decision rests on; the hardware itself is listed once, with the recommendations.
   return <section className={`sp-model-fit ${fit?.status || "unknown"}`} aria-label="Hardware compatibility">
     <header><strong>{busy ? "Checking this computer and model…" : fit?.title || "Compatibility check unavailable"}</strong>
-      {!busy && fit?.kvBytes === null && <span className="sp-lm-chip is-warn" title="The memory for the conversation context could not be estimated for this model or runtime; actual use can be higher.">Context memory unverified</span>}
+      {/* Its explanation is one of the reasons listed below, in view for every reader rather than in a title. */}
+      {!busy && fit?.kvBytes === null && <span className="sp-lm-chip is-warn">Context memory unverified</span>}
       <button type="button" disabled={busy} onClick={() => { callback.current(null); setBusy(true); setRefresh(n => n + 1); }}>Refresh check</button></header>
     {error && <p role="alert">{error} Retry the check before downloading.</p>}
     {fit && <>

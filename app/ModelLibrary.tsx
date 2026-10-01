@@ -41,8 +41,8 @@ const statusLabel = (status: DownloadJob["status"]) => status === "completed" ? 
  */
 export default function ModelLibrary({ onDownloaded, disabled = false, view = "get", onView, installed = [], onLoad, loadBlocked = "", onSummary, windowTokens = null }: {
   onDownloaded: () => void; disabled?: boolean;
-  /** The Local models view shown; standalone the library shows Get models. */
-  view?: View; onView?: (view: View) => void;
+  /** The Local models view shown; standalone the library shows Get models. "panel" moves focus into a view the clicked control leaves. */
+  view?: View; onView?: (view: View, focus?: "panel") => void;
   installed?: OfflineModel[]; onLoad?: (model: OfflineModel) => void;
   /** Why a finished download cannot be loaded now, or "". */
   loadBlocked?: string; onSummary?: (summary: LibrarySummary) => void;
@@ -195,9 +195,10 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
   const downloading = new Map(activeJobs.filter(job => job.kind !== "image-support" && job.file).map(job => [fileName(job.file).toLowerCase(), job.total ? job.downloaded / job.total : null]));
   const installedRepo = (repo: string) => installed.some(model => model.repo === repo || normal(model.file).includes(`/${repo.toLowerCase()}/`));
   const readyModel = (outcome: Outcome) => outcome.destination ? installed.find(model => model.format !== "safetensors" && normal(model.file).startsWith(`${normal(outcome.destination)}/`)) : undefined;
-  const dismiss = (id: string) => setOutcomes(current => current.filter(item => item.id !== id));
+  // Dismissing removes the focused button, so focus stays in Get models rather than falling to the page.
+  const dismiss = (id: string, refocus = false) => { setOutcomes(current => current.filter(item => item.id !== id)); if (refocus) requestAnimationFrame(() => panel.current?.focus({ preventScroll: true })); };
   // Shown in the Get models strip and in the Runtime card; a failed Cancel reports in the view it was clicked in.
-  const installStatus = (at: Place) => install && install.phase !== "idle" && <div className="sp-runtime-requirement" role="status" aria-label="Runtime installation"><strong>{install.message}</strong>{installing && <><progress {...(install.total && install.phase === "downloading" ? { max: install.total, value: install.downloaded } : {})} />{install.total > 0 && <small>{sizes(install.downloaded)} / {sizes(install.total)}</small>}<button type="button" onClick={() => void post({ action: "cancel-runtime" }, at)}>Cancel setup</button></>}</div>;
+  const installStatus = (at: Place) => install && install.phase !== "idle" && <div className="sp-runtime-requirement" role="status" aria-label="Runtime installation"><strong>{install.message}</strong>{installing && <><progress {...(install.total && install.phase === "downloading" ? { max: install.total, value: install.downloaded } : {})} />{install.total > 0 && <small aria-live="off">{sizes(install.downloaded)} / {sizes(install.total)}</small>}<button type="button" onClick={() => void post({ action: "cancel-runtime" }, at)}>Cancel setup</button></>}</div>;
   // A failed action reports beside its controls; a library that cannot be read reports at the top of both views.
   const errorAt = (place: Place) => error && (error.at === place || (error.at === "all" && place !== "review")) && <p className="sp-modal-warn" role="alert">{error.text}</p>;
   const reason = !manifest ? "" : gguf && !file ? "Choose a GGUF file." : !assessment ? "Checking memory and disk space…" : assessment.diskEnough === false ? "Not enough disk space for this download."
@@ -220,14 +221,15 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
     })}</section>}
     {outcomes.map(outcome => {
       const model = outcome.status === "completed" ? readyModel(outcome) : undefined, name = model?.name || fileName(outcome.file || outcome.repo);
+      const headline = outcome.status === "completed" ? `${name} is ready` : `${outcome.repo} did not finish`;
       return <div className={outcome.status === "completed" ? "sp-lm-outcome" : "sp-lm-outcome is-failed"} key={outcome.id} role="status">
-        <div><strong>{outcome.status === "completed" ? `${name} is ready` : `${outcome.repo} did not finish`}</strong>
+        <div><strong>{headline}</strong>
           <small>{outcome.status === "completed" ? model ? "Installed · loads with llama.cpp in this app" : "Installed" : outcome.error || statusLabel(outcome.status)}</small></div>
         {outcome.status === "completed" ? model && onLoad
-          ? <button type="button" className="sp-lm-primary" disabled={Boolean(loadBlocked)} title={loadBlocked || undefined} onClick={() => { dismiss(outcome.id); onLoad(model); onView?.("installed"); }}>Load now</button>
-          : onView && <button type="button" onClick={() => { dismiss(outcome.id); onView("installed"); }}>Show in Installed</button>
+          ? <button type="button" className="sp-lm-primary" disabled={Boolean(loadBlocked)} title={loadBlocked || undefined} onClick={() => { dismiss(outcome.id); onLoad(model); onView?.("installed", "panel"); }}>Load now</button>
+          : onView && <button type="button" onClick={() => { dismiss(outcome.id); onView("installed", "panel"); }}>Show in Installed</button>
           : fromHub(outcome.repo) && <button type="button" disabled={mutating} onClick={() => { dismiss(outcome.id); retry(outcome); }}>Try again</button>}
-        <button type="button" className="sp-lm-dismiss" aria-label="Dismiss" onClick={() => dismiss(outcome.id)}>×</button>
+        <button type="button" className="sp-lm-dismiss" aria-label={`Dismiss: ${headline}`} onClick={() => dismiss(outcome.id, true)}>×</button>
       </div>;
     })}
   </div>;
@@ -238,7 +240,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
       {errorAt("get")}
       <div className="sp-lm-browse" hidden={Boolean(review)}>
         {/* Reviewing reads only; the review's Download stays gated while another transfer or runtime setup runs. */}
-        {getOpened && <ModelRecommendations disabled={mutating} onChoose={chooseRecommendation} installedFiles={installedFiles} downloading={downloading} onShowInstalled={onView && (() => onView("installed"))} windowEpoch={windowEpoch} />}
+        {getOpened && <ModelRecommendations disabled={mutating} onChoose={chooseRecommendation} installedFiles={installedFiles} downloading={downloading} onShowInstalled={onView && (() => onView("installed", "panel"))} windowEpoch={windowEpoch} />}
         <section className="sp-lm-search">
           <div className="sp-lm-section-head"><h3>Search Hugging Face</h3><p>Any public model repository. Nothing downloads until you review it.</p></div>
           <div className="sp-lm-search-panel">
@@ -303,7 +305,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
             {filesOnly ? <li><div>No server is prepared<small>Start a compatible server for these files yourself.</small></div></li>
               : managedRuntime ? <li className={settings?.runtimeInstalled ? "is-done" : undefined}><div>{settings?.runtimeInstalled ? "llama.cpp runtime is ready" : canPrepare ? "llama.cpp installs first" : "Choose a llama-server first"}
                 <small>{settings?.runtimeInstalled ? `${host} · already installed` : canPrepare ? `The official build for ${host}, before the model files. NVIDIA GPUs use a CUDA build; other devices use CPU.` : "Set its path under Advanced."}</small>
-                {!canPrepare && onView && <button type="button" className="sp-lm-link" onClick={() => onView("advanced")}>Open Advanced</button>}</div></li>
+                {!canPrepare && onView && <button type="button" className="sp-lm-link" onClick={() => onView("advanced", "panel")}>Open Advanced</button>}</div></li>
               : <li><div>{selected.label.split(" · ")[0]} runs separately<small>{selected.note}</small><button type="button" className="sp-lm-link" onClick={() => selectRuntime("llama")}>Use native llama.cpp</button></div></li>}
             <li><div>Files download to the model library<small>{assessment ? `${sizes(assessment.downloadBytes)} · ` : ""}progress shows at the top of Get models</small></div></li>
             <li><div>{managedRuntime && gguf && !filesOnly ? "Load it from Installed" : "Add its server in Connections"}<small>{managedRuntime && gguf && !filesOnly ? assessment ? `Starts with your ${assessment.contextTokens.toLocaleString("en-US")}-token window` : "Starts with your server context window" : "Then choose its model in the model menu."}</small></div></li>
