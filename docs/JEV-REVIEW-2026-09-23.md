@@ -454,6 +454,10 @@ Třetí nezávislá kontrola (2026-10-01):
   na holá rozhodnutí, takže i osm nerozhodnutých kritérií jde přepočítat; nejdelší výzkumný řádek (šest zdrojů,
   osm kritérií, všechny mezery) končí jako dřív. Řádky zapsané před touto opravou rozložení nemají (viz výše). Test:
   `review-followup` přepočítá okraj i hmotu jen z řádku a porovná je s `negativeLeans`.
+- **Obsidian report má test.** Test exportů v `tests/run-outcome.test.mjs` vyexportuje report neověřeného běhu
+  (`exportObsidian({ kind: "report" })` do dočasného trezoru) a ověří řádek „Status: **completed** · Jev: not
+  verified“ i sekci „Semantic review“ s odznakem a důvodem; u běhu, jehož posudek neproběhl, „Jev: unavailable“
+  a pod důvodem odznaku i surovou hlášku služby.
 
 ## Mimochodem: databáze profilu (opraveno 2026-09-23 dopoledne)
 

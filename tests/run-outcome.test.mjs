@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, db, finishRun, getRun, listMessages } from "../lib/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
@@ -15,6 +15,7 @@ import { LEAN_MASS, PROBLEM_LEAN, REVIEW_THRESHOLDS, UNRECORDED_LEAN, UNRECORDED
 import { changeTask, createTask, scheduledTasks, settleTasks, stopScheduler, taskHistory, tickTasks } from "../lib/scheduledTasks.ts";
 import { delegateTasks } from "../lib/delegation.ts";
 import { diagnosticsReport } from "../lib/diagnostics.ts";
+import { exportObsidian, saveObsidianVault } from "../lib/obsidian.ts";
 import { toTurns } from "../lib/chatTurns.ts";
 import { GET as runRecord } from "../app/api/runs/[id]/receipt/route.ts";
 import { GET as conversationRoute } from "../app/api/conversations/[id]/route.ts";
@@ -431,8 +432,8 @@ test("scheduled: a completed run Jev could not verify counts as delivered, as ne
   assert.deepEqual([saved.consecutive_failures, saved.enabled, saved.last_error, saved.active_run], [0, 1, "", null], "Delivered: the failure count resets and the schedule stays on.");
 });
 
-test("exports: Diagnostics, the run record download and the history journal say Jev: not verified", async () => {
-  await setup((_body, response) => reply(response, { content: "Here is the summary." }), { unsupported_completion: .39 });
+test("exports: Diagnostics, the run record download, the history journal and the Obsidian report say Jev: not verified", async () => {
+  const { temp } = await setup((_body, response) => reply(response, { content: "Here is the summary." }), { unsupported_completion: .39 });
   const { run } = await task("Summarize the plan.");
   const report = diagnosticsReport();
   assert.equal(report.counts.runs.completed, 1); assert.equal(report.counts.notVerified, 1);
@@ -441,6 +442,17 @@ test("exports: Diagnostics, the run record download and the history journal say 
   assert.equal(record.run.status, "completed"); assert.equal(record.run.review.label, "Jev: not verified");
   assert.match(record.run.review.detail, /^No clear judgment on: Possible unsupported completion claim\./);
   assert.match(db().prepare("SELECT content FROM agent_journal WHERE run_id=?").get(run.id).content, /\nStatus: completed · Jev: not verified\n/);
+  // The Obsidian report: the badge on its Status line, and the badge with its reason under Semantic review.
+  const vault = join(temp.path, "vault"); mkdirSync(vault); saveObsidianVault(vault);
+  const note = readFileSync(join(vault, exportObsidian({ kind: "report", runId: run.id }).path), "utf8");
+  assert.match(note, /\nStatus: \*\*completed\*\* · Jev: not verified\n/);
+  assert.match(note, /\n## Semantic review\n\nJev: not verified\n\nNo clear judgment on: Possible unsupported completion claim\. This is not a confirmed error or a verification pass\.\n/);
+  // A review that did not run says so, and keeps the service's own reason under its badge.
+  delete process.env.TYPESAFE_API_KEY;
+  const down = await task("Summarize the plan.");
+  const outage = readFileSync(join(vault, exportObsidian({ kind: "report", runId: down.run.id }).path), "utf8");
+  assert.match(outage, /\nStatus: \*\*completed\*\* · Jev: unavailable\n/);
+  assert.match(outage, /\n## Semantic review\n\nJev: unavailable\n\nThe review did not run successfully\. The answer has not been checked by Jev\.\n\nTypeSafe API key is not configured\.\n/);
 });
 
 test("a delegating parent is told that its worker's answer was not verified", async () => {
