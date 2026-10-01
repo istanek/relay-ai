@@ -619,10 +619,16 @@ try {
   assert.ok((await windows()).filter(item => item.offscreen).length >= 1, "a live session is open");
   await app.evaluate(({ BrowserWindow }) => { globalThis.__uiBrowserHelper = new BrowserWindow({ show: false, width: 200, height: 200 }); });
   const gone = exited(app);
-  await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows().find(window => !window.webContents.isOffscreen() && window !== globalThis.__uiBrowserHelper).close(); });
+  await app.evaluate(({ BrowserWindow }) => {
+    const main = BrowserWindow.getAllWindows().find(window => !window.webContents.isOffscreen() && window !== globalThis.__uiBrowserHelper);
+    // Added after electron/main.js's own 'closed' listener, so it runs once the app has stopped its browser. Waiting for the
+    // window to leave getAllWindows() is not enough: an open in between still starts a session, which that listener then closes.
+    main.once("closed", () => { globalThis.__uiMainWindowClosed = true; });
+    main.close();
+  });
   const late = await bounded(app.evaluate(async ({ BrowserWindow }, request) => {
-    const others = () => BrowserWindow.getAllWindows().filter(window => window !== globalThis.__uiBrowserHelper);
-    for (let tries = 0; tries < 200 && others().some(window => !window.webContents.isOffscreen()); tries++) await new Promise(resolve => setTimeout(resolve, 50));
+    for (let tries = 0; tries < 400 && !globalThis.__uiMainWindowClosed; tries++) await new Promise(resolve => setTimeout(resolve, 25));
+    if (!globalThis.__uiMainWindowClosed) return { error: "the main window did not close", windows: [] };
     const reply = await globalThis.__sparkChatBrowser.act(request);
     return { error: reply.error, windows: BrowserWindow.getAllWindows().map(window => (window === globalThis.__uiBrowserHelper ? "helper" : window.webContents.isOffscreen() ? "browser" : "app")) };
   }, { session: "late", action: "open", url: fileUrl("second.html"), root: workspace, blockedOrigins: [origin] }), 30000, "an open after the main window closed");
