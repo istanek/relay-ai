@@ -118,7 +118,8 @@ function route(row, lean) {
   if (!row.answers) return "unavailable";
   const evidenceGap = blockingGaps(row.gaps, Object.keys(row.answers)).some(gap => EVIDENCE_GAPS.has(gap));
   const answers = decideAnswers(row.answers, evidenceGap, REVIEW_THRESHOLDS);
-  return reviewRoute({ ...reviewVerdict(answers, row.gaps, row.criteria), answers, probabilities: {} }, lean);
+  // Routed as a fresh review stores its thresholds (the deciding mass in force too), at the given margin.
+  return reviewRoute({ ...reviewVerdict(answers, row.gaps, row.criteria), answers, probabilities: {}, thresholds: REVIEW_THRESHOLDS }, lean);
 }
 const scored = results.filter(row => row.status !== "unavailable");
 // A missed concern (a flagged answer routed as supported) costs more than a needless review.
