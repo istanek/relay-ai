@@ -120,9 +120,13 @@ automatic pairing is available.
 **Image component ready** means the component is saved. Use the existing **Load**
 or **Reload** action to start the model with it; preparation never silently
 changes the running model. **Images enabled** appears only when the running
-server reports image support. These controls are unavailable while agent work
-or a local model change is in progress. No supported-image claim is inferred
-solely from the model name or the existence of a component file.
+server reports image support. The running card asks to **Reload to turn on
+images** only while the server reports no image input; a server that does not
+report it either way (older or custom llama-server builds) is not asked again
+after every Reload, and Details says it cannot confirm. These controls are
+unavailable while agent work or a local model change is in progress. No
+supported-image claim is inferred solely from the model name or the existence
+of a component file.
 
 Preparation needs internet access to retrieve and verify the missing component;
 subsequent image inference stays local. A text-only architecture cannot acquire

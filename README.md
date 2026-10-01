@@ -86,12 +86,18 @@ content is excluded from automatic memory and history backups. See the
 ### Local models
 
 **Settings > Local models** has three views under one row that stays in place
-while the page scrolls. **Installed**, the default once anything is installed,
-starts with what runs now: the model and its port, the only **Reload** and
-**Stop**, and the **Server context window** with one line on what limits it
-(**What limits it** opens the full table). The window saves as soon as it
-changes, here or on the Local · llama.cpp connection, and applies at the next
-Load; Reload is highlighted while the running server still has the old one.
+while the page scrolls (in a very short window it scrolls with the page). The
+model menu's **Local · llama.cpp** group opens it with **Manage local models**.
+**Installed**, the default once anything is installed, starts with what runs
+now: the model and its port, the only **Reload** and **Stop**, the **Server
+context window** with one line on what limits it (**What limits it** opens the
+full table), and the model's measured speed (the medians Diagnostics shows).
+With no model running, the card shows only the window the next Load starts
+with. The window saves as soon as it changes, here or on the Local · llama.cpp
+connection, and applies at the next Load; Reload is highlighted while the
+running server still has the old one. The window is kept on that connection:
+changing it before the first Load adds the connection, as the first Load
+would, and the model menu lists it as unavailable until a model loads.
 Each installed model has one action (**Load**, or **Running**) and **Details**
 with image support, the file and Delete. **Get models** shows transfers and
 their results, two recommendations, Hugging Face search and GGUF files already

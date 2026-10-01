@@ -737,7 +737,7 @@ packages must be built and tested on a Mac.
 | Checks, approvals and uncertain actions | `lib/artifactVerification.ts`, `lib/verification.ts`, `lib/toolApprovals.ts`, `lib/commandSafety.ts`, `lib/toolOperations.ts`, `lib/execution.ts` |
 | Google and mail projection | `lib/googleWorkspace.ts`, `lib/googleCredentialStore.ts`, `lib/googleWorkspaceTools.ts`, `lib/googleWorkspacePolicy.ts`, `lib/googleObservation.ts`, `app/AccountsSettings.tsx` |
 | Local models and image preparation | `lib/modelLibrary.ts`, `lib/modelVision.ts`, `lib/modelFiles.ts`, `lib/localModels.ts`, `lib/offlineModels.ts`, `lib/imageInput.ts`, `lib/imageEvidence.ts`, `app/LocalModels.tsx` |
-| Settings > Local models page | `app/LocalModelsPage.tsx` (views, facts), `app/RunningModelCard.tsx`, `app/InstalledModels.tsx`, `app/ModelLibrary.tsx` (Get models, review, Advanced), `app/ServerContextWindow.tsx` (immediate save via `app/api/local-models/window/route.ts`), `app/localModels.css` |
+| Settings > Local models page | `app/LocalModelsPage.tsx` (views, facts), `app/RunningModelCard.tsx`, `app/InstalledModels.tsx`, `app/ModelLibrary.tsx` (Get models, review, Advanced), `app/ServerContextWindow.tsx` (immediate save via `app/api/local-models/window/route.ts`, which also reads the facts and whether the local connection exists), `app/api/local-models/speed/route.ts` (the running model's Diagnostics speed medians), `app/localModels.css` |
 | HTTP and Windows commands | `proxy.ts`, `lib/httpPerimeter.ts`, `lib/windowsJob.ts`, `lib/workspace.ts`, `electron/html-verifier.js` |
 | Durable history and memory | `lib/db.ts`, `lib/agentMemory.ts`, `lib/observations.ts`, `lib/historicalArguments.ts` |
 | Diagnostics | `lib/log.ts` (JSON lines under `<profile>/logs/`), `scripts/llama-grammar-check.mjs`, `scripts/jev-judgments-report.mjs` (stored Jev decisions, read-only, for threshold labelling) |
@@ -752,7 +752,8 @@ context estimate can precede the request that failed to prepare. Do not infer
 GPU exhaustion or an architecture mismatch from a generic failure label.
 
 Useful isolated scripts include `ui-local-models-page.mjs` (every Local models
-view, light/dark at 1440 and 1024 wide), `ui-model-images.mjs`, `ui-run-activity.mjs`,
+view, light/dark at 1440 and 1024 wide, the running card in each server state,
+focus rings and focus after view switches, 720×520 and 380 wide), `ui-model-images.mjs`, `ui-run-activity.mjs`,
 `ui-local-launcher.mjs`, `ui-http-perimeter.mjs` and `ui-packaged.mjs`. Read their
 inputs before running. Live model/mail scripts are opt-in and require configured
 services; do not copy private credentials or proof data into test fixtures.
