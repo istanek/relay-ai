@@ -96,7 +96,8 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
     try {
       const worker = JSON.parse(entry.run.bot_snapshot!) as BotProfile;
       context.emit?.({ type: "stage", id: entry.run.id, label: `${worker.avatar} ${worker.name}: ${task.title}`, detail: `Delegated by ${sender.name}`, state: "active", icon: "list" });
-      const result = await asWorker(() => executeRun(entry, () => {}, { maxRounds: 8 }));
+      // A worker is part of its parent's task: a Reasoning change made while the task runs applies from the next message.
+      const result = await asWorker(() => executeRun(entry, () => {}, { maxRounds: 8, modelReasoning: context.modelReasoning }));
       inheritGoogleSources(result.run.conversation_id, context.conversationId, sender.id);
       context.emit?.({ type: "stage", id: entry.run.id, label: task.title, detail: `Worker ${result.run.status}`, state: result.run.status === "completed" ? "done" : "warning", icon: "list" });
       return { title: task.title, bot: botIdentity(worker, false), runId: result.run.id, conversationId: result.run.conversation_id,

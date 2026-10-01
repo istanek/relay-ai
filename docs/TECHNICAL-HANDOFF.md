@@ -735,7 +735,7 @@ packages must be built and tested on a Mac.
 | Checks, approvals and uncertain actions | `lib/artifactVerification.ts`, `lib/verification.ts`, `lib/toolApprovals.ts`, `lib/commandSafety.ts`, `lib/toolOperations.ts`, `lib/execution.ts` |
 | Google and mail projection | `lib/googleWorkspace.ts`, `lib/googleCredentialStore.ts`, `lib/googleWorkspaceTools.ts`, `lib/googleWorkspacePolicy.ts`, `lib/googleObservation.ts`, `app/AccountsSettings.tsx` |
 | Local models and image preparation | `lib/modelLibrary.ts`, `lib/modelVision.ts`, `lib/modelFiles.ts`, `lib/localModels.ts`, `lib/offlineModels.ts`, `lib/imageInput.ts`, `lib/imageEvidence.ts`, `app/LocalModels.tsx` |
-| HTTP and Windows commands | `proxy.ts`, `lib/httpPerimeter.ts`, `lib/windowsJob.ts`, `lib/workspace.ts`, `electron/html-verifier.js` |
+| HTTP and Windows commands | `proxy.ts`, `lib/httpPerimeter.ts`, `lib/windowsJob.ts`, `lib/workspace.ts`, `lib/powershellChains.ts`, `lib/backgroundCommands.ts`, `electron/html-verifier.js` |
 | Durable history and memory | `lib/db.ts`, `lib/agentMemory.ts`, `lib/observations.ts`, `lib/historicalArguments.ts` |
 | Diagnostics | `lib/log.ts` (JSON lines under `<profile>/logs/`), `scripts/llama-grammar-check.mjs`, `scripts/jev-judgments-report.mjs` (stored Jev decisions, read-only, for threshold labelling) |
 | Packaging/audits | `scripts/release.mjs`, `scripts/bundle.mjs`, `scripts/release-audit.mjs`, `scripts/audit-release-architecture.mjs`, `scripts/audit-source.mjs` |

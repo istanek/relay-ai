@@ -79,6 +79,9 @@ async function shutdown() {
   await stopModelDownloads();
   const deadline = Date.now() + 10000;
   while (active().size && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+  // A run that did not end in time still loses its background processes before the app goes.
+  const { stopAllBackgroundCommands } = await import("./backgroundCommands");
+  await stopAllBackgroundCommands();
   const { disconnectMcp } = await import("./mcpServers");
   await disconnectMcp();
 }

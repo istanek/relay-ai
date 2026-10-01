@@ -17,7 +17,7 @@ if (process.env.SPARK_TEST_LLAMA_SERVER === "1") {
     } else { response.writeHead(404); response.end("No inference in this fixture."); }
   }).listen(Number(value("--port")), "127.0.0.1");
 } else {
-  const spawn = childProcess.spawn;
+  const spawn = childProcess.spawn, execFile = childProcess.execFile;
   childProcess.spawn = (command, args, options) => {
     if (command === process.execPath && args?.includes("--model")) {
       return spawn(process.execPath, [fileURLToPath(import.meta.url), ...args], {
@@ -25,6 +25,15 @@ if (process.env.SPARK_TEST_LLAMA_SERVER === "1") {
       });
     }
     return spawn(command, args, options);
+  };
+  // The mock llama-server's --help: b10360's lines for the prompt-checkpoint flags the app checks before passing them.
+  childProcess.execFile = (command, args, ...rest) => {
+    if (command === process.execPath && args?.[0] === "--help") {
+      rest.at(-1)(null, "-cms,  --checkpoint-min-step N          minimum spacing between context checkpoints in tokens (default: 8192)\n"
+        + "-ctxcp, --ctx-checkpoints, --swa-checkpoints N\n    max number of context checkpoints to create per slot (default:\n    32)\n", "");
+      return;
+    }
+    return execFile(command, args, ...rest);
   };
   syncBuiltinESMExports();
 }

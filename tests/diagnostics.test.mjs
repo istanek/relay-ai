@@ -126,8 +126,9 @@ test("the report explains the local server window: what sets it, what limits it 
   cleanups.push(() => { delete globalThis.sparkHardwareProbe; delete globalThis.sparkChatLlama; });
   const local = (await (await GET()).json()).localServer;
   const { memory, ...rest } = local;
+  // Before a load: the checkpoints the app will ask for, each a copy of the 75 MiB recurrent state.
   assert.deepEqual(rest, { setting: null, legacy: 32768, agent: 262144, model: "coder-fixture", trained: 262144, launched: null, reported: null, slots: null,
-    checkpointMinStep: null, kind: "hybrid", window: 32768, launch: 32768, limits: ["legacy"], memoryFit: local.memoryFit, reloadNeeded: false });
+    checkpointMinStep: null, ctxCheckpoints: 8, checkpointBytes: 36 * (3 * 8192 + 128 * 4096) * 4, kind: "hybrid", window: 32768, launch: 32768, limits: ["legacy"], memoryFit: local.memoryFit, reloadNeeded: false });
   assert.equal(memory.perToken, 24576); assert.equal(memory.budget, 64 * GiB * .7); assert.ok(local.memoryFit > 32768);
   assert.equal(diagnosticsReport().localServer, null, "the synchronous report leaves the section out");
 });

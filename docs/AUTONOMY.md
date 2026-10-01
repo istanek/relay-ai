@@ -234,6 +234,23 @@ workspace is not classified as recursive. The change followed a real Auto-mode
 run on 2026-09-22 that stopped the user's Chrome processes while debugging a
 browser check.
 
+One run at a time changes files in a workspace (`lib/toolOperations.ts`). A
+second chat's action waits for that run, polling every second for up to a
+minute; its tool row shows which chat it waits for (by its title, or while that
+chat is still "New chat", by the start of its first message), and Stop or Send
+now end the wait. If the other run still holds the workspace, the action fails with the
+failure class `workspace_busy`, whose message names no other chat and tells the
+model not to repeat the action right away. A run that has finished but keeps the
+workspace for an action with an unknown outcome fails the other chat at once.
+Before this, the conflict failed immediately and a model retried the same write
+until the identical-calls guard ended its run (2026-09-25). Small models also
+send empty strings for defaults: an empty optional path of `list_files`,
+`search_files` or `read_skill` means the default, and a contract check with an
+empty target is dropped with a note instead of rejecting the contract. A path
+that names what to read or change is never guessed. `run_command` with
+`background` keeps a dev server running until the run ends
+(docs/COMMAND-LIFETIME.md).
+
 Delegation uses separate durable conversations/runs, at most three parallel
 workers per batch and six workers per parent run. Workers research/read/review;
 the parent applies edits and runs commands after gathering their results. This

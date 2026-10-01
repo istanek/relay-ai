@@ -82,6 +82,10 @@ export type AttachmentRow = {
   text: string;
   /** data: URL, for images. */
   data: string;
+  /** Where the original was saved in the run's workspace (lib/attachmentFiles.ts), e.g. attachments/hero.png; '' when not saved. */
+  workspace_path: string;
+  /** Why saving the original into the workspace failed; the attachment was still sent. */
+  save_error: string;
 };
 
 /**
@@ -263,6 +267,14 @@ export function db(): DatabaseSync {
   // and the step's memory, omitted rows and numbers stay until the next step.
   addColumn(handle, "observations", "packed_at", "INTEGER");
   addColumn(handle, "agent_state", "compaction", "TEXT NOT NULL DEFAULT ''");
+  // Chat attachments saved as workspace files: the path the model is told, or why saving failed. Older rows keep ''
+  // and render exactly as before, so an existing conversation's prompt does not change.
+  addColumn(handle, "attachments", "workspace_path", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "attachments", "save_error", "TEXT NOT NULL DEFAULT ''");
+  // Reasoning sent back to a local thinking template (lib/reasoningEcho.ts): only turns written after this message row
+  // carry theirs. A compaction step moves it past every earlier run's turn, a restore or a cold local server to the newest
+  // row; '' is every turn.
+  addColumn(handle, "agent_state", "reasoning_from", "TEXT NOT NULL DEFAULT ''");
 
   // Preserve existing notes and run IDs while adding independent bot ownership.
   // Unattributed legacy notes belong to Spark; they must not leak to other bots.
@@ -325,21 +337,49 @@ export function db(): DatabaseSync {
   return handle;
 }
 
+/** Whether a process (or with group, a process group) with this id exists; EPERM means it does, owned by someone else. */
+function processExists(pid: number, group = false): boolean {
+  if (pid <= 0) return false;
+  try { process.kill(group ? -pid : pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+}
+
 /** Also called by the scheduler: another owner can die after this DB was opened. */
 export function recoverInterruptedRuns(handle: DatabaseSync = db()) {
   // A second process may open the same database. Recover only owners which died.
   const unfinished = handle.prepare("SELECT id, owner_pid FROM runs WHERE status = 'running'").all() as { id: string; owner_pid: number }[];
   for (const run of unfinished) {
-    let alive = run.owner_pid > 0;
-    if (alive) {
-      try { process.kill(run.owner_pid, 0); } catch (error) { alive = (error as NodeJS.ErrnoException).code === "EPERM"; }
-    }
-    if (!alive) taskTransaction(handle, () => {
+    if (!processExists(run.owner_pid)) taskTransaction(handle, () => {
       const reason = "The app stopped during this run. Check the last action before continuing.";
       const changed = handle.prepare("UPDATE runs SET status = 'interrupted', ended = ?, error = ? WHERE id = ? AND status = 'running' AND owner_pid = ?")
         .run(Date.now(), reason, run.id, run.owner_pid);
       if (changed.changes) finishTaskAttempt(handle, run.id, "interrupted", reason);
     });
+  }
+  settleOrphanedBackgroundCommands(handle);
+}
+
+/** run_command background (lib/backgroundCommands.ts) keeps its operation executing with this detail, and the pid,
+ * until its run stops the process. */
+export const BACKGROUND_OPERATION = "Background process running";
+
+/**
+ * A background command's operation is settled when its run stops the process. When the app that ran it died first (a
+ * crash, Task Manager, power loss), nothing would ever settle it, and it reserved the workspace for every chat with no
+ * way to undo that. On Windows the process tree ended with that app: it runs in a kill-on-close job that its launcher
+ * ends when the app's pipe closes (lib/windowsJob.ts). Elsewhere the operation is settled once its process group is gone.
+ * A foreground command cut off by a crash keeps its unknown outcome: what it did before it ended is not known.
+ */
+function settleOrphanedBackgroundCommands(handle: DatabaseSync) {
+  if (!handle.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_operations'").get()) return;
+  const held = handle.prepare(`SELECT o.id, o.detail, r.owner_pid FROM tool_operations o JOIN runs r ON r.id = o.run_id
+    WHERE o.state = 'executing' AND o.tool = 'run_command' AND o.detail LIKE ? AND r.status <> 'running'`).all(`${BACKGROUND_OPERATION}%`) as { id: string; detail: string; owner_pid: number }[];
+  for (const operation of held) {
+    // This app's own process is still stopping it (lib/backgroundCommands.ts settles it), or another live app owns it.
+    if (operation.owner_pid === process.pid || processExists(operation.owner_pid)) continue;
+    const pid = Number(/\(pid (\d+)\)/.exec(operation.detail)?.[1] ?? 0);
+    if (process.platform !== "win32" && (!pid || processExists(pid, true))) continue;
+    handle.prepare("UPDATE tool_operations SET state = 'completed', ended = ?, detail = ? WHERE id = ? AND state = 'executing'")
+      .run(Date.now(), "Background process ended with the app that ran it.", operation.id);
   }
 }
 
@@ -601,11 +641,11 @@ export function listObservations(conversationId: string): ObservationRow[] {
 
 export function addAttachment(
   messageId: string,
-  attachment: Omit<AttachmentRow, "id" | "message_id">,
+  attachment: Omit<AttachmentRow, "id" | "message_id" | "workspace_path" | "save_error"> & Partial<Pick<AttachmentRow, "workspace_path" | "save_error">>,
 ) {
   db()
     .prepare(
-      "INSERT INTO attachments (id, message_id, name, mime, kind, text, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO attachments (id, message_id, name, mime, kind, text, data, workspace_path, save_error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .run(
       newId(),
@@ -615,6 +655,8 @@ export function addAttachment(
       attachment.kind,
       attachment.text,
       attachment.data,
+      attachment.workspace_path ?? "",
+      attachment.save_error ?? "",
     );
 }
 
@@ -699,13 +741,24 @@ export function finishRun(id: string, status: RunStatus, error = "", stats?: Run
   });
 }
 
-export function getAgentState(conversationId: string): { plan: PlanStep[]; memory: string; omittedIds: string[]; contract: TaskContract | null; verification: Verification | null; compaction: CompactionRecord | null } {
+export function getAgentState(conversationId: string): { plan: PlanStep[]; memory: string; omittedIds: string[]; contract: TaskContract | null; verification: Verification | null; compaction: CompactionRecord | null; reasoningFrom: string } {
   const row = db().prepare("SELECT * FROM agent_state WHERE conversation_id = ?").get(conversationId) as
-    { plan: string; memory: string; omitted_ids: string; contract: string; verification: string; compaction: string } | undefined;
+    { plan: string; memory: string; omitted_ids: string; contract: string; verification: string; compaction: string; reasoning_from: string } | undefined;
   return row ? { plan: JSON.parse(row.plan), memory: row.memory, omittedIds: JSON.parse(row.omitted_ids),
     contract: row.contract ? JSON.parse(row.contract) : null, verification: row.verification ? JSON.parse(row.verification) : null,
-    compaction: row.compaction ? JSON.parse(row.compaction) : null }
-    : { plan: [], memory: "", omittedIds: [], contract: null, verification: null, compaction: null };
+    compaction: row.compaction ? JSON.parse(row.compaction) : null, reasoningFrom: row.reasoning_from ?? "" }
+    : { plan: [], memory: "", omittedIds: [], contract: null, verification: null, compaction: null, reasoningFrom: "" };
+}
+
+/** Only turns written after this row send their reasoning back to a local thinking template (lib/reasoningEcho.ts). */
+export function saveReasoningFrom(conversationId: string, messageId: string) {
+  db().prepare(`INSERT INTO agent_state (conversation_id, reasoning_from) VALUES (?, ?)
+    ON CONFLICT(conversation_id) DO UPDATE SET reasoning_from = excluded.reasoning_from`).run(conversationId, messageId);
+}
+
+/** The conversation's newest message row, '' when it has none. */
+export function newestMessageId(conversationId: string): string {
+  return (db().prepare("SELECT id FROM messages WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1").get(conversationId) as { id: string } | undefined)?.id ?? "";
 }
 
 export function savePlan(conversationId: string, steps: PlanStep[]) {

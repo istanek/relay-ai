@@ -23,11 +23,12 @@ const { sseData } = await import("../lib/sse.ts");
 const { prepareMessages } = await import("../lib/context.ts");
 const { resolveEndpoint } = await import("../lib/provider.ts");
 const { OUTPUT_RECOVERY_HINT, limitToTell, statedOutputTokens } = await import("../lib/outputBudget.ts");
-const { NOTE_LABEL, RUN_CONTEXT_LABEL, noteTarget, runContextBlock } = await import("../lib/runContext.ts");
+const { NOTE_LABEL, RUN_CONTEXT_LABEL, limitNote, noteTarget, runContextBlock } = await import("../lib/runContext.ts");
 const { forgetAgentMemory, listAgentMemories, putAgentMemory } = await import("../lib/agentMemory.ts");
 const { getBot, saveBot } = await import("../lib/bots.ts");
 const { delegateTasks } = await import("../lib/delegation.ts");
 const { WORKER_INSTRUCTION } = await import("../lib/workerPolicy.ts");
+const { saveUiPreferences } = await import("../lib/uiPreferences.ts");
 const { POST: chat } = await import("../app/api/chat/route.ts");
 
 const original = { ...process.env }, cleanups = [];
@@ -49,9 +50,18 @@ async function send(conversationId, content) {
   for await (const _ of sseData(response.body)) { /* wait for the durable run */ }
 }
 
-async function scriptedConversation({ llama, env = {}, runs, between, ctx = 262144, steer = true, reject }) {
+/** The workspace folder, by default the test folder's own (about 60 characters). Its path is in the head and in every
+ * list_files result, so the 16k and 32k edge cases also run at `length` characters, as deep as a project folder under
+ * OneDrive often is: their response room must not depend on where the checkout lives. */
+function workspaceFolder(temp, length) {
+  const plain = join(temp.path, "workspace");
+  return length ? join(temp.path, "w".repeat(Math.max(1, length - plain.length - 1)), "workspace") : plain;
+}
+const LONG_PATH = 150;
+
+async function scriptedConversation({ llama, env = {}, runs, between, ctx = 262144, steer = true, reject, path }) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
-  const workspace = join(temp.path, "workspace");
+  const workspace = workspaceFolder(temp, path);
   mkdirSync(workspace, { recursive: true }); writeFileSync(join(workspace, "notes.txt"), NOTES);
   let conversationId = "";
   clock.reset();
@@ -135,6 +145,16 @@ test("llama.cpp: every request of both runs repeats the previous request and onl
   assertScriptedRuns(await scriptedConversation({ llama: true }), true);
 });
 
+test("switching the model's Reasoning between runs keeps the head and every request append-only; only the template switch changes", async () => {
+  // The model menu saves Off for this model after the first run; the follow-up resolves it when it starts.
+  const result = await scriptedConversation({ llama: true, between: () => { saveUiPreferences({ modelReasoning: [{ endpoint: "test", model: "test-model", reasoning: "off" }] }); } });
+  assertScriptedRuns(result, true);
+  const requests = result.captured.filter(entry => entry.body.tools?.length);
+  const enabled = run => requests.filter(entry => entry.run === run).map(entry => entry.body.chat_template_kwargs?.enable_thinking);
+  assert.equal(enabled(1)[0], true, "the first run thinks (the connection's Auto)");
+  assert.ok(enabled(2).length >= 2 && enabled(2).every(value => value === false), "the follow-up runs with thinking off");
+});
+
 test("cloud: every request of both runs repeats the previous history; only the trailing system messages may change", async () => {
   const result = await scriptedConversation({ llama: false }), { captured } = result;
   assertScriptedRuns(result, false);
@@ -163,8 +183,9 @@ test("the remaining-requests note appears once per value from five down, appende
 // requests. The compacted memory is the first history message, so the head never changes and a compaction step keeps
 // the head and the tools as the prefix. A note that told the limit is often in the history that goes, so the limit is
 // told again in the same request, on a row it keeps.
-for (const [llama, steer] of [[true, true], [false, true], [true, false]]) test(`16k ${llama ? "llama.cpp" : "cloud"}${steer ? " with a steering message" : ""}: every request, compacting ones included, states a limit no larger than max_tokens`, async () => {
-  const { captured, statuses } = await scriptedConversation({ llama, ctx: 16384, steer });
+const deep = path => path ? `, workspace path of ${path} characters` : "";
+for (const [llama, steer, path] of [[true, true], [false, true], [true, false], [true, true, LONG_PATH]]) test(`16k ${llama ? "llama.cpp" : "cloud"}${steer ? " with a steering message" : ""}${deep(path)}: every request, compacting ones included, states a limit no larger than max_tokens`, async () => {
+  const { captured, statuses } = await scriptedConversation({ llama, ctx: 16384, steer, path });
   assert.deepEqual(statuses, ["completed", "completed"]);
   assertStatedLimits(captured);
   const compacting = captured.filter(entry => isCompactedMemory(entry.body.messages[1]));
@@ -189,8 +210,8 @@ for (const [llama, steer] of [[true, true], [false, true], [true, false]]) test(
 // limit lines of the block and notes use the context margin, so it gets what it got before them (about 450-490 tokens
 // here, depending on the workspace path; 26 when they took the response's room).
 for (const [reject, retried, small] of [[[1, 10, 14], ["list_files", "run_command", "final answer 4 KB"], false], [[12], ["final answer 4 KB"], true]])
-  for (const llama of [true, false]) test(`16k ${llama ? "llama.cpp" : "cloud"}, context rejections at ${reject.join(", ")}: every retry states a limit no larger than max_tokens, and the run completes`, async () => {
-    const { captured, statuses } = await scriptedConversation({ llama, ctx: 16384, reject });
+  for (const [llama, path] of [[true], [false], [true, LONG_PATH], [false, LONG_PATH]]) test(`16k ${llama ? "llama.cpp" : "cloud"}, context rejections at ${reject.join(", ")}${deep(path)}: every retry states a limit no larger than max_tokens, and the run completes`, async () => {
+    const { captured, statuses } = await scriptedConversation({ llama, ctx: 16384, reject, path });
     assert.deepEqual(statuses, ["completed", "completed"]);
     assertStatedLimits(captured);
     const rejected = captured.flatMap((entry, index) => entry.step === "rejected (context)" ? [[entry, captured[index + 1]]] : []);
@@ -200,16 +221,20 @@ for (const [reject, retried, small] of [[[1, 10, 14], ["list_files", "run_comman
       const retry = rejected.at(-1)[1].body;
       assert.ok(retry.max_tokens >= 400, `the retry leaves ${retry.max_tokens} tokens`);
       assert.equal(statedLimit(retry.messages), retry.max_tokens, "below 1 KiB the limit is stated exactly");
+      // The retry shortens the stored memory to give its response room, down to nothing, but older units stay omitted, so
+      // the envelope that points to history_recall stays (it used to vanish with an empty memory and task).
+      assert.ok(isCompactedMemory(retry.messages[1]), "the retry keeps the compacted envelope");
     }
     for (const entry of captured) for (const message of entry.body.messages.filter(isNote))
       assert.ok((text(message.content).match(/Response limit/g) ?? []).length <= 1, `request ${entry.run}.${entry.round} (${entry.step}): one limit line per note`);
   });
 
 /** One run whose first message carries `paste` KiB of pasted rows: list_files, read_file of a `read` KiB file (a steering
- * message is queued while that request is served when `steer`), update_plan, a final answer. */
-async function pastedRun({ ctx, paste, read, steer = false, llama = true }) {
+ * message is queued while that request is served when `steer`), update_plan, a final answer. `trim`: estimated tokens
+ * the paste is made shorter by (3 bytes of JSON a token, as the app estimates). */
+async function pastedRun({ ctx, paste, read, steer = false, llama = true, path, trim = 0 }) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
-  const workspace = join(temp.path, "workspace");
+  const workspace = workspaceFolder(temp, path);
   mkdirSync(workspace, { recursive: true });
   const rows = (kib, from) => { let text = ""; for (let i = from; Buffer.byteLength(text) < kib * 1024; i++) text += `Row ${String(i).padStart(5, "0")}: measurement ${(i * 7919) % 10007} units, status ok.\n`; return text; };
   writeFileSync(join(workspace, "big.txt"), rows(read, 0));
@@ -225,7 +250,12 @@ async function pastedRun({ ctx, paste, read, steer = false, llama = true }) {
   useProvider(provider.url, { LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200",
     AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_LOG_DIR: "", SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "" });
   conversationId = createConversation("Pasted context").id;
-  const request = "Read big.txt and tell me what it holds. Context pasted below.\n" + rows(paste, 90000).slice(0, paste * 1024);
+  let request = "Read big.txt and tell me what it holds. Context pasted below.\n" + rows(paste, 90000).slice(0, paste * 1024);
+  if (trim) {
+    let cut = 0;
+    while (Buffer.byteLength(JSON.stringify(request.slice(request.length - cut))) - 2 < 3 * trim) cut++;
+    request = request.slice(0, request.length - cut);
+  }
   await send(conversationId, request);
   return { captured: provider.captured, request, statuses: listRuns(conversationId).map(run => run.status) };
 }
@@ -233,8 +263,8 @@ async function pastedRun({ ctx, paste, read, steer = false, llama = true }) {
 // The run's first message is compacted like any earlier message once a steering message is the latest request; only
 // the run block before it stays indispensable. Before blocks the numbers were the same: 16,384 at 32k, and at 16k
 // 2,125 and 1,973 after the steering message (while the first message stayed: 1,024 at 4-7 KiB, 229 and 2 at 10 KiB).
-for (const [ctx, paste, least] of [[32768, 40, 16384], [16384, 10, 1900]]) test(`${ctx / 1024}k: a ${paste} KiB first message compacts after a steering message, and the response gets its room back`, async () => {
-  const { captured, request, statuses } = await pastedRun({ ctx, paste, read: 4, steer: true });
+for (const [ctx, paste, least, path] of [[32768, 40, 16384], [16384, 10, 1900], [32768, 40, 16384, LONG_PATH], [16384, 10, 1900, LONG_PATH]]) test(`${ctx / 1024}k: a ${paste} KiB first message compacts after a steering message${deep(path)}, and the response gets its room back`, async () => {
+  const { captured, request, statuses } = await pastedRun({ ctx, paste, read: 4, steer: true, path });
   assert.deepEqual(statuses, ["completed"]);
   assertStatedLimits(captured);
   const steered = captured.filter(entry => entry.body.messages.some(message => message.role === "user" && message.content === "Please also count the rows."));
@@ -249,13 +279,32 @@ for (const [ctx, paste, least] of [[32768, 40, 16384], [16384, 10, 1900]]) test(
 
 // At the edge of a 16k window a pasted first message leaves a few hundred tokens: every request still gets at least 128
 // (161 in the third before run blocks; 9 when their labels and limit lines took the response's room) and states no more.
-test("16k: an 8 KiB pasted first message completes with at least 128 tokens for every response", async () => {
-  const { captured, statuses } = await pastedRun({ ctx: 16384, paste: 8, read: 2 });
+for (const path of [undefined, LONG_PATH]) test(`16k: an 8 KiB pasted first message${deep(path)} completes with at least 128 tokens for every response`, async () => {
+  const { captured, statuses } = await pastedRun({ ctx: 16384, paste: 8, read: 2, path });
   assert.deepEqual(statuses, ["completed"]);
   assert.equal(captured.length, 4);
   assertStatedLimits(captured);
   for (const entry of captured) assert.ok(entry.body.max_tokens >= 128, `${entry.step}: max_tokens ${entry.body.max_tokens}`);
   assert.ok(captured[2].body.max_tokens < 1024, "the third request is at the edge");
+});
+
+// The limit line itself takes room above 1 KiB. A limit rounded down from the room before the line was written, with that
+// room less than the line's cost above a KiB, exceeded max_tokens once the line was in (6,144 stated and 6,135 sent at 32k
+// with a deep workspace path), and noteRound's two retries took off too little to fall to the KiB below whenever the room
+// was more than two thirds of a line above it. A first run measures the room; the second puts it in that band.
+test("32k: a first request whose room is just above a KiB states the KiB below, which fits once its own limit line is in", async () => {
+  const probe = (await pastedRun({ ctx: 32768, paste: 40, read: 4 })).captured[0].body, told = statedLimit(probe.messages);
+  assert.ok(told <= probe.max_tokens && told < 16384, "the first request states a limit");
+  // The line's cost in the estimate (the blank line before it included), and the room before it was written.
+  const line = Math.ceil((Buffer.byteLength(limitNote(told)) + 4) / 3), room = probe.max_tokens + line;
+  // A shorter paste leaves more room: the next KiB up, plus five sixths of a line.
+  const above = Math.round(5 * line / 6), target = (Math.floor(room / 1024) + 1) * 1024 + above;
+  const { captured, statuses } = await pastedRun({ ctx: 32768, paste: 40, read: 4, trim: target - room });
+  assert.deepEqual(statuses, ["completed"]);
+  assertStatedLimits(captured);
+  const sent = captured[0].body, measured = (sent.max_tokens + line) % 1024;
+  assert.ok(measured >= Math.ceil(2 * line / 3) && measured < line, `the room was ${measured} tokens above a KiB, where the retries fell short`);
+  assert.equal(statedLimit(sent.messages), sent.max_tokens - sent.max_tokens % 1024, "the KiB below the final max_tokens");
 });
 
 test("a note never goes before a steering message that was already sent; it follows that message", async () => {

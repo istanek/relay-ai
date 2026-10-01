@@ -3,18 +3,20 @@ import { validateApiKey } from "./credentials";
 import type { ConnectionSettings } from "./types";
 import { imageGenerationPath } from "./imageGeneration";
 import { isReasoningChoice, type ReasoningChoice } from "./reasoning";
-import { legacyWindow, localServerConnection } from "./localModelConnection";
+import { legacyRequested, legacyWindow, localServerConnection } from "./localModelConnection";
 
 const hasKey = (key?: string) => Boolean(key && key !== "not-needed");
 export function connectionSettings(): ConnectionSettings {
-  const endpoints = readConfig().endpoints, local = localServerConnection(endpoints)?.id, legacy = legacyWindow();
+  const endpoints = readConfig().endpoints, local = localServerConnection(endpoints)?.id, legacy = legacyWindow(), requested = legacyRequested();
   return {
     endpoints: endpoints.map(({ apiKey, ...endpoint }) => {
       const contextTokens = Number(process.env[envKey(endpoint.id, "CONTEXT_TOKENS")]) || null;
-      // The local connection's field sets the window llama-server starts with. Until it holds a value, LLAMA_MAX_CTX does, so the field shows it.
+      // The local connection's field sets the window llama-server starts with. Until it holds a value, LLAMA_MAX_CTX does, so the field shows it,
+      // raised to the smallest window the agent works in, so saving any setting stores a window the save accepts.
       const fromLegacy = endpoint.id === local && !contextTokens && legacy !== null;
       return { ...endpoint, model: endpoint.model || "", contextTokens: fromLegacy ? legacy : contextTokens, keyConfigured: hasKey(apiKey), reasoning: endpoint.reasoning ?? "auto",
-        ...(endpoint.id === local ? { localServer: true } : {}), ...(fromLegacy ? { contextFrom: "LLAMA_MAX_CTX" as const } : {}) };
+        ...(endpoint.id === local ? { localServer: true } : {}), ...(fromLegacy ? { contextFrom: "LLAMA_MAX_CTX" as const } : {}),
+        ...(fromLegacy && requested !== null && requested !== legacy ? { contextRequested: requested } : {}) };
     }),
     defaultModel: readConfig().defaultModel,
     ollamaDiscovery: process.env.OLLAMA_LAN_DISCOVERY !== "false",
@@ -94,9 +96,13 @@ export function connectionConfigValues(value: unknown): Record<string, string> {
       [envKey(endpoint.id, "REASONING")]: endpoint.reasoning === "auto" ? "" : endpoint.reasoning });
   }
   values.LLM_ENDPOINTS = endpoints.map(endpoint => endpoint.id).join(",");
-  // The local connection's window, which the field showed from LLAMA_MAX_CTX while it was empty, is now saved with the
-  // connection; a leftover LLAMA_MAX_CTX would silently override it. Blank, so a fallback file cannot bring it back.
-  if (localServerConnection(endpoints) && legacyWindow() !== null) values.LLAMA_MAX_CTX = "";
+  // The local connection's window, which the field showed from LLAMA_MAX_CTX while it was empty, is saved with the
+  // connection, and this version reads it there first (lib/localWindow.ts). LLAMA_MAX_CTX stays an exact copy for older
+  // versions (main before 3722db3, the installed 1.0.6), which start the local model from it alone and without it would
+  // use the whole Agent window; an empty field, which follows the Agent setting there too, clears it. Always written,
+  // so a fallback file cannot bring back another value.
+  const local = localServerConnection(endpoints);
+  if (local) { const window = endpoints.find(endpoint => endpoint.id === local.id)!.contextTokens; values.LLAMA_MAX_CTX = window === null ? "" : String(window); }
   values.LLM_MODEL = configText(draft.defaultModel, "Default model");
   values.OLLAMA_LAN_DISCOVERY = draft.ollamaDiscovery === false ? "false" : "true";
   // The single-endpoint form has now been migrated, including its key.

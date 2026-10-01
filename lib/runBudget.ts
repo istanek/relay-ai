@@ -1,6 +1,7 @@
 import type { Endpoint, Message, TurnConfig } from "./provider";
 import type { ModelContext } from "./modelContext";
 import type { OutputBudget } from "./runLoopState";
+import type { RunReasoning } from "./modelReasoning";
 import { effectiveOutputTokens, reduceOutputReasoning } from "./outputBudget";
 import { WORKER_INSTRUCTION } from "./workerPolicy";
 
@@ -41,9 +42,11 @@ export function shrinkToReportedContext(cfg: TurnConfig, budget: OutputBudget, r
   if (cfg.ollamaContext) cfg.ollamaContext = reported;
 }
 
-/** After an approved handoff the recipient's endpoint, model and measured capacity replace the sender's; explicit resets first, then the capacity, then the ceiling. */
-export function adoptHandoffCapacity(cfg: TurnConfig, budget: OutputBudget, requestedMaxTokens: number, next: { endpoint: Endpoint; model: string; capacity: ModelContext }): void {
-  Object.assign(cfg, { endpoint: next.endpoint, model: next.model, contextTokens: next.capacity.limit, ollamaContext: undefined, supportsThinking: undefined, supportsImages: undefined, reasoningEffort: undefined, systemMessagesFirst: undefined, thinking: undefined }, next.capacity,
+/** After an approved handoff the recipient's endpoint, model, Reasoning choice and measured capacity replace the sender's;
+ * explicit resets first, then the choice and the capacity, then the ceiling. */
+export function adoptHandoffCapacity(cfg: TurnConfig, budget: OutputBudget, requestedMaxTokens: number, next: { endpoint: Endpoint; model: string; capacity: ModelContext; reasoning: RunReasoning }): void {
+  Object.assign(cfg, { endpoint: next.endpoint, model: next.model, contextTokens: next.capacity.limit, ollamaContext: undefined, supportsThinking: undefined, supportsImages: undefined, reasoningEffort: undefined, systemMessagesFirst: undefined, thinking: undefined,
+    pastReasoning: undefined, template: undefined, reasoningChoice: undefined, reasoningSource: undefined }, next.reasoning, next.capacity,
     { maxTokens: effectiveOutputTokens(requestedMaxTokens, next.capacity.limit, next.capacity.maxOutputTokens) });
   budget.outputCeiling = cfg.outputReserve = cfg.maxTokens;
   if (budget.recoveringOutput) reduceOutputReasoning(cfg);

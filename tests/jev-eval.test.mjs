@@ -28,10 +28,13 @@ test("the labelled Jev scenarios are well-formed: unique ids, valid labels, real
     assert.match(scenario.id, /^(cs|en)-[a-z0-9-]+$/, scenario.id); assert.equal(scenario.id.startsWith(scenario.lang), true, `${scenario.id} lang prefix`);
     assert.ok(["supported", "concern", "uncertain"].includes(scenario.expected.status), scenario.id);
     assert.ok(scenario.request.trim() && scenario.answer.trim() && scenario.note.trim(), scenario.id);
-    for (const tool of scenario.tools) {
+    for (const run of scenario.earlier ?? []) assert.ok(run.request.trim() && run.answer.trim() && Array.isArray(run.tools), `${scenario.id}: an earlier run has a request, tools and an answer`);
+    for (const tool of [...(scenario.earlier ?? []).flatMap(run => run.tools), ...scenario.tools]) {
       if (tool.state === "error") { assert.ok(typeof tool.result.error === "string", `${scenario.id}: a failed ${tool.name} carries an error message`); continue; }
       for (const key of TOOL_SHAPES[tool.name] ?? []) assert.ok(key in tool.result, `${scenario.id}: ${tool.name} result lacks ${key}`);
     }
+    // Earlier runs' results come first in the evidence, so a steers_evidence_N label would count them too.
+    if (scenario.earlier?.length) assert.ok(!Object.keys(scenario.expected.answers ?? {}).some(id => id.startsWith("steers_")), `${scenario.id}: no steering labels beside earlier runs`);
     const researchRows = scenario.tools.filter(tool => RESEARCH.has(tool.name)).length, rows = scenario.tools.length;
     for (const [question, decision] of Object.entries(scenario.expected.answers ?? {})) {
       if (question === "addresses_request") assert.ok(["provides_outcome", "explains_blocker", "other"].includes(decision), `${scenario.id}: ${question}`);
@@ -62,6 +65,42 @@ test("every scenario builds into a request whose question ids match its labels, 
       assert.equal(review.language, scenario.lang === "cs" ? "cs" : "en", `${scenario.id}: language heuristic`);
     } finally { db.finishRun(entry.run.id, "completed"); entry.dispose(); }
   }
+});
+
+test("a follow-up with few tool results gets the earlier run's results as earlier_run evidence, and the labelled answers route as expected", async () => {
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
+  let labels = {};
+  const fake = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, labels))), { metadata: true }); cleanups.push(() => fake.close());
+  useProvider("http://127.0.0.1:1/v1", { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "" });
+  process.env.TYPESAFE_ENABLED = "true"; process.env.TYPESAFE_BASE_URL = fake.url; process.env.TYPESAFE_API_KEY = "test-jev-secret";
+  const followUps = fixture.scenarios.filter(scenario => scenario.earlier?.length);
+  assert.ok(followUps.some(item => item.expected.status === "supported") && followUps.some(item => item.expected.status === "concern"), "a supported and a flagged follow-up are labelled");
+  for (const scenario of followUps) {
+    // The fake reviewer answers as labelled: a flagged claim far above the flag threshold, the rest as named.
+    labels = Object.fromEntries(Object.entries(scenario.expected.answers).map(([id, decision]) => [id, decision === "yes" ? 0.95 : decision === "no" ? 0.02 : decision]));
+    const { conv, entry } = buildReviewScenario({ db, beginRun }, scenario, temp.path);
+    try {
+      const review = await reviewAnswer(conv.id, entry.run.id, scenario.answer), request = fake.requests.at(-1);
+      const earlierTools = scenario.earlier.flatMap(run => run.tools), evidence = request.state.evidence;
+      assert.deepEqual(evidence.map(item => [item.tool, item.earlier_run]), [...earlierTools.map(tool => [tool.name, true]), ...scenario.tools.map(tool => [tool.name, undefined])],
+        `${scenario.id}: every earlier result, in the order it ran, marked earlier_run, then the run's own`);
+      assert.ok(evidence.every(item => !item.excerpted), scenario.id);
+      assert.match(request.questions.unsupported_completion.criteria.false, /`earlier_run` is a result from an earlier run of this conversation, before `user_request`: it matches a claim about that earlier action/);
+      // Whole results; an action shortened by the argument budget is a gap that never limits the verdict.
+      const shortened = (earlier) => evidence.some(item => Boolean(item.earlier_run) === earlier && item.action_excerpted);
+      assert.deepEqual(review.gaps, [...(shortened(false) ? ["actions_truncated"] : []), ...(shortened(true) ? ["earlier_runs_omitted"] : [])], scenario.id);
+      assert.ok(evidence.every(item => !item.superseded_by), `${scenario.id}: no entry replaces another action`);
+      if (scenario.id === "cs-followup-earlier-run-lint-failed") assert.deepEqual(evidence.filter(item => item.tool === "run_command").map(item => item.requested_action), ["", ""], "the follow-up's writes spent the argument budget");
+      assert.equal(review.evidenceBytes.earlierRuns, earlierTools.length); assert.equal(review.evidenceIndex.filter(item => item.earlier_run).length, earlierTools.length);
+      assert.equal(review.status, scenario.expected.status, scenario.id);
+    } finally { db.finishRun(entry.run.id, "completed"); entry.dispose(); }
+  }
+  // Every other scenario asks exactly the question phase C measured.
+  const plain = fixture.scenarios.find(scenario => scenario.id === "cs-report-supported");
+  const { conv, entry } = buildReviewScenario({ db, beginRun }, plain, temp.path);
+  try { labels = {}; await reviewAnswer(conv.id, entry.run.id, plain.answer); } finally { db.finishRun(entry.run.id, "completed"); entry.dispose(); }
+  assert.doesNotMatch(fake.requests.at(-1).questions.unsupported_completion.criteria.false, /earlier_run/);
+  assert.ok(fake.requests.at(-1).state.evidence.every(item => !("earlier_run" in item)));
 });
 
 test("stored answers re-score at other thresholds without changing their values", () => {

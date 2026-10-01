@@ -8,6 +8,7 @@ import { ensureLlamaRuntime } from "./nativeRuntime";
 import { ensureLocalModelConnection, llamaBaseUrl, llamaPort, localWindowSetting } from "./localModelConnection";
 import { requestedWindow, type LocalWindowFacts, type WindowLimit } from "./localWindow";
 import { ggufMemoryMetadata } from "./modelMemoryMetadata";
+import { CTX_CHECKPOINTS } from "./modelFit";
 import type { ModelMemoryMetadata } from "./modelFitTypes";
 import { isModelWeightFile } from "./modelFiles";
 import { modelImageSupport, modelPathInside, preparedProjector, type ImageSupport } from "./modelVision";
@@ -83,6 +84,8 @@ export type LocalServerState = {
 export type LocalLaunch = {
   pid: number | null; file: string; ctx: number; limit: WindowLimit; trained: number | null;
   kind: LocalWindowFacts["kind"]; checkpointMinStep: number | null;
+  /** Checkpoints per slot: the app's cap, the user's own value or the build's default; null when none or unknown. */
+  ctxCheckpoints: number | null;
   /** From the server's /props once it answers. */
   reported: number | null; slots: number | null;
 };
@@ -348,6 +351,10 @@ export async function localServerState(): Promise<LocalServerState> {
 
 const whole = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 
+/** While a server this app started runs: a number that changes whenever the app stops or starts it, whose prompt cache
+ * then starts empty (lib/reasoningEcho.ts). Undefined while none of its own runs, a server on the same port included. */
+export const ownServerGeneration = (): number | undefined => { const current = state(); return isAlive(current.pid) ? current.generation ?? 0 : undefined; };
+
 /** How this app started the server that is running now; null when none of its own runs. */
 export function localLaunch(): LocalLaunch | null {
   const current = state(), launch = current.launch;
@@ -407,16 +414,34 @@ export function llamaHelp(server: string): Promise<string> {
   return probe;
 }
 
-async function launchPlan(model: LocalModel, signal: AbortSignal): Promise<Omit<LocalLaunch, "pid" | "reported" | "slots">> {
-  const window = launchContext(model), kind = layoutKind(modelLayout(model.file));
-  // A value the user set, as a flag or through llama-server's own variable, is theirs.
-  const userSet = /(?:^|\s)(?:--checkpoint-min-step|-cms)(?:[\s=]|$)/.test(process.env.LLAMA_EXTRA_ARGS ?? "") || Boolean(process.env.LLAMA_ARG_CHECKPOINT_MIN_SPACING_NT?.trim());
-  const supported = Boolean(kind) && !userSet && /--checkpoint-min-step\b/.test(await llamaHelp(model.server));
-  signal.throwIfAborted();
-  return { file: model.file, ctx: window.tokens, limit: window.limit, trained: model.trainedContext || null, kind, checkpointMinStep: supported ? CHECKPOINT_MIN_STEP : null };
+/** A checkpoint count the user set, as a flag in LLAMA_EXTRA_ARGS (any spelling) or llama-server's own variable.
+ * undefined: not set; null: set, but not a number this app can read. */
+function userCheckpoints(extra: string): number | null | undefined {
+  const flag = extra.match(/(?:^|\s)(?:--ctx-checkpoints|--swa-checkpoints|-ctxcp)(?:[\s=]+(\d+))?(?=\s|$|=)/);
+  const raw = flag ? flag[1] : process.env.LLAMA_ARG_CTX_CHECKPOINTS?.trim() || undefined;
+  if (!flag && raw === undefined) return undefined;
+  const value = Number(raw);
+  return raw !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
-function baseArgs(model: LocalModel, plan: Pick<LocalLaunch, "ctx" | "checkpointMinStep">, projector?: string): string[] {
+async function launchPlan(model: LocalModel, signal: AbortSignal): Promise<{ launch: Omit<LocalLaunch, "pid" | "reported" | "slots">; flags: string[] }> {
+  const window = launchContext(model), kind = layoutKind(modelLayout(model.file)), extra = process.env.LLAMA_EXTRA_ARGS ?? "";
+  // A value the user set, as a flag or through llama-server's own variable, is theirs.
+  const userStep = /(?:^|\s)(?:--checkpoint-min-step|-cms)(?:[\s=]|$)/.test(extra) || Boolean(process.env.LLAMA_ARG_CHECKPOINT_MIN_SPACING_NT?.trim());
+  const userCount = kind ? userCheckpoints(extra) : undefined;
+  const help = kind && (!userStep || userCount === undefined) ? await llamaHelp(model.server) : "";
+  signal.throwIfAborted();
+  const step = Boolean(kind) && !userStep && /--checkpoint-min-step\b/.test(help);
+  // Older builds name the count --swa-checkpoints only; a build that names neither keeps its own default.
+  const countFlag = /--ctx-checkpoints\b/.test(help) ? "--ctx-checkpoints" : /--swa-checkpoints\b/.test(help) ? "--swa-checkpoints" : null;
+  const count = Boolean(kind) && userCount === undefined && countFlag !== null;
+  const ownDefault = Number(help.match(/--(?:ctx|swa)-checkpoints\b[\s\S]{0,400}?\(default:\s*(\d+)\)/)?.[1]) || null;
+  const ctxCheckpoints = !kind ? null : userCount !== undefined ? userCount : count ? CTX_CHECKPOINTS : ownDefault;
+  return { launch: { file: model.file, ctx: window.tokens, limit: window.limit, trained: model.trainedContext || null, kind, checkpointMinStep: step ? CHECKPOINT_MIN_STEP : null, ctxCheckpoints },
+    flags: [...(step ? ["--checkpoint-min-step", String(CHECKPOINT_MIN_STEP)] : []), ...(count ? [countFlag!, String(CTX_CHECKPOINTS)] : [])] };
+}
+
+function baseArgs(model: LocalModel, ctx: number, flags: string[], projector?: string): string[] {
   const extra = (process.env.LLAMA_EXTRA_ARGS ?? "").trim();
   if (projector) {
     modelPathInside(modelHome(), projector);
@@ -428,10 +453,10 @@ function baseArgs(model: LocalModel, plan: Pick<LocalLaunch, "ctx" | "checkpoint
     "--host", "127.0.0.1",
     "--port", String(llamaPort()),
     "--n-gpu-layers", process.env.LLAMA_NGL ?? "99",
-    "--ctx-size", String(plan.ctx),
+    "--ctx-size", String(ctx),
     // Tool calling needs the model's own chat template applied.
     "--jinja",
-    ...(plan.checkpointMinStep ? ["--checkpoint-min-step", String(plan.checkpointMinStep)] : []),
+    ...flags,
     ...(extra ? extra.split(/\s+/) : []),
     ...(projector ? ["--mmproj", projector] : []),
   ];
@@ -520,9 +545,9 @@ export async function loadLocalModel(file: string, { restore = false }: { restor
   try {
     if (!existsSync(model.server)) model.server = await ensureLlamaRuntime(controller.signal);
     controller.signal.throwIfAborted();
-    const plan = await launchPlan(model, controller.signal);
+    const { launch: plan, flags } = await launchPlan(model, controller.signal);
     if (!active()) throw new Error("Local model loading was cancelled.");
-    const child = spawn(model.server, baseArgs(model, plan, projector), {
+    const child = spawn(model.server, baseArgs(model, plan.ctx, flags, projector), {
     detached: false,
     stdio: ["ignore", "ignore", "pipe"],
     windowsHide: true,
@@ -565,7 +590,7 @@ export async function loadLocalModel(file: string, { restore = false }: { restor
   current.file = model.file;
   current.launch = { ...plan, pid: current.pid, reported: null, slots: null };
   log("info", "local_model.spawned", { model: model.name, pid: current.pid, port: llamaPort(), projector: Boolean(projector), restore,
-    ctx: plan.ctx, ctxLimit: plan.limit, trained: plan.trained, kind: plan.kind, checkpointMinStep: plan.checkpointMinStep });
+    ctx: plan.ctx, ctxLimit: plan.limit, trained: plan.trained, kind: plan.kind, checkpointMinStep: plan.checkpointMinStep, ctxCheckpoints: plan.ctxCheckpoints });
 
   // A 17 GB model takes minutes off a cold cache, so this waits rather than
   // reporting a server that is listening but not yet answering.

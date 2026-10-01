@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
+import { ggufHeader, qwen3next } from "../tests/ggufFixture.mjs";
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
@@ -32,7 +33,8 @@ try {
     // The owner's situation: an old LLAMA_MAX_CTX decides the launch window until the connection holds one.
     LLM_CONTEXT_TOKENS:"131072", LLAMA_MAX_CTX:"65536" });
   mkdirSync(join(env.SPARK_AGENT_HOME,"models"),{recursive:true});
-  writeFileSync(join(env.SPARK_AGENT_HOME,"models/local-fixture.gguf"),"GGUF fixture");
+  // Qwen3-Coder-Next's layout (a hybrid): the launch asks for prompt checkpoints and the window rows count their memory.
+  writeFileSync(join(env.SPARK_AGENT_HOME,"models/local-fixture.gguf"),ggufHeader(qwen3next()));
   Object.assign(env, standaloneSession(base).env);
   server = spawn(process.execPath,["--import",pathToFileURL(join(root,"tests/fixtures/local-model-runtime.mjs")).href,
     join(root,process.env.SPARK_BUILD_DIR || ".next-preview","standalone/server.js")],{cwd:temp.path,env,windowsHide:true,stdio:["ignore","pipe","pipe"]});
@@ -58,6 +60,9 @@ try {
   const loaded = await (await sessionFetch(env, base+"/api/local-models")).json();
   assert.equal(loaded.server.model,"local-fixture"); assert.equal(loaded.server.ours,true);
   assert.deepEqual([loaded.server.launchedContext,loaded.server.contextTokens,loaded.server.slots],[65536,65536,4],"LLAMA_MAX_CTX set the first launch");
+  // The mock build lists both checkpoint flags (tests/fixtures/local-model-runtime.mjs): spacing 1,024, at most 8 per slot.
+  const launchFacts = (await (await sessionFetch(env, base+"/api/local-models?window=1")).json()).window;
+  assert.deepEqual([launchFacts.kind,launchFacts.checkpointMinStep,launchFacts.ctxCheckpoints,launchFacts.checkpointBytes],["hybrid",1024,8,79036416],JSON.stringify(launchFacts));
   await page.getByRole("button",{name:"Model",exact:true}).click();
   await page.getByLabel("Search models",{exact:true}).fill("local-fixture");
   await page.getByRole("option",{name:"local-fixture",exact:true}).waitFor();
@@ -80,8 +85,15 @@ try {
   const limits = localCard.getByRole("definition").first();
   await limits.filter({hasText:"65,536 tokens"}).waitFor();
   assert.match(await limits.innerText(),/limited by the Server context window/);
+  const rows = await localCard.getByLabel("Local server window",{exact:true}).innerText();
+  assert.match(rows,/Prompt checkpoints\s+every 1,024 tokens, at most 8 per slot · about 75 MiB each, 603 MiB per busy slot \(hybrid model\)/,rows);
+  assert.match(rows,/Memory estimate\s+(about \d+\.\d GiB at 65,536 tokens, (within|above) the \d+\.\d GiB planning budget|not available for this model or runtime)/,rows);
+  assert.match(rows,/Server reports\s+65,536 per slot · 4 slots share it/,rows);
+  assert.doesNotMatch(rows,/up to about 0 tokens/);
   await windowField.selectOption("131072");
   await localCard.getByText("running with 65,536 until the model is loaded again",{exact:false}).waitFor();
+  // Saving keeps LLAMA_MAX_CTX as a copy for older versions, which start the model from it alone.
+  await localCard.getByText("saving settings copies it to LLAMA_MAX_CTX (65,536 now), which older versions of the app read",{exact:false}).waitFor();
   assert.match(await limits.innerText(),/65,536 tokens · limited by the running server/);
   await localCard.scrollIntoViewIfNeeded();
   await app.evaluate(async ({BrowserWindow})=>{await BrowserWindow.getAllWindows()[0].webContents.capturePage();});
@@ -95,7 +107,8 @@ try {
   assert.equal(settings.connections.endpoints.find(endpoint=>endpoint.id==="test").label,"Kept draft");
   assert.equal(settings.connections.endpoints.find(endpoint=>endpoint.id==="local_llama").baseUrl,loaded.server.baseUrl);
   const savedConfig = readFileSync(env.SPARK_CHAT_CONFIG_FILE,"utf8");
-  assert.match(savedConfig,/^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=131072$/m); assert.match(savedConfig,/^LLAMA_MAX_CTX=$/m,"the old setting is removed");
+  assert.match(savedConfig,/^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=131072$/m);
+  assert.match(savedConfig,/^LLAMA_MAX_CTX=131072$/m,"a copy of the saved window, which an older version starts the model with");
   await page.reload();
   await page.waitForFunction(()=>document.querySelector(".sp-model-current strong")?.textContent === "local-fixture");
   const catalog = await (await sessionFetch(env, base+"/api/models")).json();

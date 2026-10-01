@@ -47,10 +47,10 @@ export function outputBudgetInstruction(tokens: number): string {
   return `Response budget: ${tokens.toLocaleString("en-US")} tokens total, shared by reasoning, prose and tool arguments. When creating or editing code, reserve most of this budget for one complete file mutation per response and keep reasoning brief. Aim for no more than about ${argumentChars.toLocaleString("en-US")} characters of serialized JSON arguments per mutation; this is a conservative guide, not an exact token count. Inspect existing files first. Create a small working file first, then add functionality with separate complete edit_file calls using the returned file hash and stable, unique insertion anchors. For a requested single HTML file, keep CSS and JavaScript in that same file and add them incrementally. Preserve all requested functionality across steps; a smaller first write is not a finished deliverable. Never attempt a large application or repeat the whole growing file in one response. Verify the completed result after the incremental edits.`;
 }
 
-/** Run-local recovery only; never changes the user's saved generation settings or the connection's Reasoning choice. */
+/** Run-local recovery only; never changes the user's saved generation settings or a Reasoning choice (connection or model). */
 export function reduceOutputReasoning(cfg: TurnConfig): string {
   if (cfg.endpoint.type === "anthropic") return "";
-  // A cap, not a level: Off stays Off, and an explicit High on this connection drops to low for the rest of the run.
+  // A cap, not a level: Off stays Off, and an explicit High for this connection or model drops to low for the rest of the run.
   cfg.reasoningEffort = "low";
   const family = reasoningFamily(cfg.endpoint, cfg.model);
   if (isOllamaEndpoint(cfg.endpoint) || family === "xai" || family === "openai") return " and lower reasoning effort";

@@ -13,6 +13,8 @@ export type ModelMemoryMetadata = {
   slidingWindow?: number;
   /** The file has ssm.* keys: a recurrent state that llama.cpp cannot roll back to an earlier position. */
   recurrent?: boolean;
+  /** Its sizes (ssm.conv_kernel, state_size, group_count, inner_size): the state llama.cpp keeps per sequence and copies into each prompt checkpoint. */
+  ssmConvKernel?: number; ssmStateSize?: number; ssmGroupCount?: number; ssmInnerSize?: number;
 };
 export type ModelFit = {
   status: "fits" | "caution" | "not-recommended" | "unknown";

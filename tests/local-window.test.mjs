@@ -25,6 +25,10 @@ test("what limits the agent's window on the local connection", () => {
     [facts({ trained: 8192 }), 8192, ["trained"], false],
     [facts({ setting: 131072, agent: 131072 }), 131072, ["setting", "agent"], false],
     [facts({ trained: null, model: null }), 262144, ["agent"], false],
+    // Four slots without unified KV split --ctx-size: each request gets a quarter. The server runs what a load would start
+    // now, so no reload helps; the server's own window limits the agent.
+    [facts({ legacy: 32768, launched: 32768, reported: 8192, slots: 4 }), 8192, ["server"], false],
+    [facts({ setting: 65536, launched: 32768, reported: 8192, slots: 4 }), 8192, ["server"], true],
   ];
   for (const [input, window, limits, reload] of cases) {
     const view = describeLocalWindow(input);
@@ -32,6 +36,8 @@ test("what limits the agent's window on the local connection", () => {
   }
   assert.equal(describeLocalWindow(facts({ agent: 32768, setting: 131072 })).launch.tokens, 131072);
   assert.deepEqual(describeLocalWindow(facts({ trained: 8192, setting: 131072 })).launch, { tokens: 8192, limit: "trained" });
+  assert.equal(describeLocalWindow(facts({ legacy: 32768, launched: 32768, reported: 8192, slots: 4 })).splitSlots, true);
+  assert.equal(describeLocalWindow(facts({ legacy: 32768, launched: 32768, reported: 32768, slots: 4 })).splitSlots, false, "unified KV: the slots share it");
 });
 
 test("the memory estimate names the largest window within the planning budget", () => {
@@ -41,6 +47,8 @@ test("the memory estimate names the largest window within the planning budget", 
   assert.equal(memoryWindow({ ...memory, budget: 40 * GiB }, 262144), 0, "the model alone is above the budget");
   assert.equal(memoryWindow(null, 262144), null);
   const view = describeLocalWindow(facts({ setting: 131072, memory }));
-  assert.equal(view.memoryAbove, true); assert.equal(view.memoryBytes, 41 * GiB + 24576 * 131072);
+  assert.equal(view.memoryAbove, true); assert.equal(view.memoryBytes, 41 * GiB + 24576 * 131072); assert.equal(view.memoryFull, false);
   assert.equal(describeLocalWindow(facts({ setting: 65536, memory })).memoryAbove, false);
+  assert.deepEqual([describeLocalWindow(facts({ memory: { ...memory, budget: 40 * GiB } })).memoryFit, describeLocalWindow(facts({ memory: { ...memory, budget: 40 * GiB } })).memoryFull], [0, true]);
+  assert.equal(describeLocalWindow(facts({ memory: { ...memory, budget: 41 * GiB + 1000 } })).memoryFull, false, "below 1,024 tokens of room, but not above the budget");
 });

@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { getSetting } from "./db";
 import { layoutKind, localLaunch, modelLayout } from "./localModels";
 import { localWindowSetting } from "./localModelConnection";
-import { contextMemory, memoryPlan, runtimeOverhead } from "./modelFit";
+import { checkpointBytes, contextMemory, CTX_CHECKPOINTS, memoryPlan, runtimeOverhead } from "./modelFit";
 import { modelHardware } from "./modelHardware";
 import { modelHome } from "./modelLibrary";
 import type { ModelMemoryMetadata } from "./modelFitTypes";
@@ -37,15 +37,20 @@ function modelFacts(file: string) {
 export async function localWindowFacts(): Promise<LocalWindowFacts> {
   const launch = localLaunch(), file = launch?.file ?? (getSetting("models.lastLoadedFile") || null);
   const facts: LocalWindowFacts = { ...localWindowSetting(), model: null, trained: null, launched: launch?.ctx ?? null, reported: launch?.reported ?? null,
-    slots: launch?.slots ?? null, memory: null, checkpointMinStep: launch?.checkpointMinStep ?? null, kind: launch?.kind ?? null };
+    slots: launch?.slots ?? null, memory: null, checkpointMinStep: launch?.checkpointMinStep ?? null, ctxCheckpoints: launch?.ctxCheckpoints ?? null,
+    checkpointBytes: null, kind: launch?.kind ?? null };
   if (!file) return facts;
   let model: ReturnType<typeof modelFacts>;
   try { model = modelFacts(file); } catch { return facts; }
-  const layout = contextMemory(model.layout);
+  const kind = facts.kind ?? layoutKind(model.layout);
+  // Before a load, the checkpoints the app will ask for (lib/localModels.ts); after it, what the launch recorded.
+  const checkpoints = !kind ? null : launch ? launch.ctxCheckpoints : CTX_CHECKPOINTS;
+  const layout = contextMemory(model.layout, { slots: launch?.slots ?? undefined, checkpoints: checkpoints ?? undefined });
   // Custom runtime options (cache types, parallel slots) change the cache; the download check calls that unknown too.
   if (layout && !process.env.LLAMA_EXTRA_ARGS?.trim()) {
     const plan = memoryPlan(await modelHardware(modelHome()), process.env.LLAMA_NGL === "0");
     if (plan.capacity) facts.memory = { baseBytes: model.bytes + runtimeOverhead(model.bytes) + layout.fixed, perToken: layout.perToken, budget: plan.capacity };
   }
-  return { ...facts, model: basename(file, ".gguf"), trained: model.layout.context ?? null, kind: facts.kind ?? layoutKind(model.layout) };
+  return { ...facts, model: basename(file, ".gguf"), trained: model.layout.context ?? null, kind, ctxCheckpoints: checkpoints,
+    checkpointBytes: kind ? checkpointBytes(model.layout) : null };
 }

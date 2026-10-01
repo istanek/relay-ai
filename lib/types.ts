@@ -1,6 +1,7 @@
 /** One line of the conversation, in the shape the OpenAI chat API expects. */
 import type { BotIdentity, BotHandoff } from "./botTypes";
 import type { ReasoningChoice } from "./reasoning";
+import type { ModelThinking } from "./reasoningMenu";
 export type ChatRole = "system" | "user" | "assistant" | "tool";
 
 /**
@@ -20,6 +21,14 @@ export type Attachment = {
   data: string;
   /** Short line for the UI: "4 pages", "scanned, read as 2 images". */
   note: string;
+  /** The original the server keeps until the message is sent (lib/attachmentFiles.ts); the pages of a scan share one. */
+  upload?: string;
+  /** Where the original was saved in the workspace, e.g. attachments/hero.png. */
+  path?: string;
+  /** The workspace it was saved in, which a later change of the default workspace does not move. */
+  savedIn?: string;
+  /** Why saving the original into the workspace failed; the attachment was still sent. */
+  saveError?: string;
 };
 
 export type ChatMessage = {
@@ -110,7 +119,9 @@ export type RunSpeed = {
 
 export type RunStatus = "running" | "completed" | "stopped" | "failed" | "interrupted" | "budget_exhausted" | "needs_review";
 export type PlanStep = { step: string; status: "pending" | "in_progress" | "completed" };
-export type HarnessSettings = { maxRounds: number; maxRunSeconds: number; contextTokens: number; maxOutputTokens: number; reducerEndpoint: string; reducerModel: string; typeSafeEnabled: boolean; typeSafeModel: string; approvalMode: "auto" | "ask" };
+export type HarnessSettings = { maxRounds: number; maxRunSeconds: number; contextTokens: number; maxOutputTokens: number; reducerEndpoint: string; reducerModel: string; typeSafeEnabled: boolean; typeSafeModel: string; approvalMode: "auto" | "ask";
+  /** Copy chat attachments into the workspace's attachments/ folder when a message is sent (lib/attachmentFiles.ts). */
+  saveAttachments: boolean };
 /** Why Auto mode paused for a command anyway; see lib/commandSafety.ts. */
 export type CommandRisk = { kind: "process-termination" | "deletion-outside-workspace" | "system-power" | "disk-or-registry" | "history-destroying-git"; match: string; reason: string };
 /** What the user confirms before a bot's schedule_task creates the task: the owner, the timing and the complete prompt. */
@@ -128,7 +139,9 @@ export type ConnectionSettings = {
     /** The connection to the llama-server this app starts: its context field sets that server's window. */
     localServer?: boolean;
     /** contextTokens is LLAMA_MAX_CTX from config.env, shown until a window is saved on the connection. */
-    contextFrom?: "LLAMA_MAX_CTX" }[];
+    contextFrom?: "LLAMA_MAX_CTX";
+    /** LLAMA_MAX_CTX as written, when it was below the smallest window the agent works in and contextTokens raised it. */
+    contextRequested?: number }[];
   defaultModel: string;
   ollamaDiscovery?: boolean;
   searchProvider: "duckduckgo" | "brave" | "searxng" | "google" | "google-cse" | "ollama";
@@ -155,17 +168,18 @@ export type ConnectionSettings = {
   imageAlwaysUse?: boolean;
 };
 /** What the reviewer did not see whole; lib/reviewCoverage.ts says which gaps can change a status. */
-export type CoverageGap = "answer_truncated" | "request_truncated" | "evidence_truncated" | "tools_omitted" | "criteria_omitted" | "actions_truncated" | "context_trimmed" | "context_omitted" | "attachment_truncated" | "images_omitted";
+export type CoverageGap = "answer_truncated" | "request_truncated" | "evidence_truncated" | "tools_omitted" | "criteria_omitted" | "actions_truncated" | "context_trimmed" | "context_omitted" | "earlier_runs_omitted" | "attachment_truncated" | "images_omitted";
 /** One typed answer per review question with the decision taken at the stored thresholds; a noul carries no confidence, a choice does. */
 export type ReviewAnswer =
   | { kind: "noul"; value: number; confidence: null; decision: "yes" | "no" | "unclear" }
   | { kind: "choice"; value: string; probabilities: Record<string, number>; confidence: number; decision: string };
 export type ReviewThresholds = { noulYes: number; noulNo: number; noulYesWithGap: number; choiceDecided: number; choiceConcern: number };
 /** Code-facing provenance of state.evidence, same order and length; stored next to the judgment, never sent to the reviewer. */
-export type EvidenceIndexEntry = { tool: string; message_id: string; tool_call_id: string | null; created: number; state: string; original_bytes: number; original_sha256: string; supplied_bytes: number; excerpted: boolean; action_excerpted: boolean };
+export type EvidenceIndexEntry = { tool: string; message_id: string; tool_call_id: string | null; created: number; state: string; original_bytes: number; original_sha256: string; supplied_bytes: number; excerpted: boolean; action_excerpted: boolean; earlier_run?: boolean };
 export type SemanticReview = {
   criteria?: Record<string, string>;
-  evidenceBytes?: { supplied: number; original: number; omittedTools: number };
+  /** earlierRuns / earlierOmitted: results of the conversation's earlier runs supplied to a follow-up, and left out (lib/reviewEvidence.ts). */
+  evidenceBytes?: { supplied: number; original: number; omittedTools: number; earlierRuns?: number; earlierOmitted?: number };
   /** Code-computed notes that never change the status: stale research presented as current, a source that steers the reader, a served model other than the configured one. */
   advisory?: string;
   /** Phase B: typed answers with decisions. Absent on receipts written before; read them through reviewAnswers(). */
@@ -191,7 +205,8 @@ export type RunReceipt = {
   status: RunStatus; objective: string; userRequest: string; workspace: string;
   error?: string;
   changes: { path: string; sha256: string; operation: string }[];
-  commands: { command: string; exitCode: number | null; timedOut: boolean; cancelled: boolean }[];
+  /** background: left running by run_command (its run stops it), so the tool result has no exit code. */
+  commands: { command: string; exitCode: number | null; timedOut: boolean; cancelled: boolean; background?: boolean }[];
   sources: { url: string; title: string }[];
   failures: { tool: string; class: string; detail: string }[];
   contract: TaskContract | null; verification: Verification | null; semanticReview: SemanticReview | null; stats: RunStats | null;
@@ -219,6 +234,14 @@ export type EndpointModels = {
   baseUrl: string;
   models: string[];
   error: string | null;
+  /** The connection's Reasoning choice; absent means Auto (a network-discovered Ollama server has no setting). */
+  reasoning?: ReasoningChoice;
+  /** The connection to the llama-server this app starts. */
+  localServer?: boolean;
+  /** LLM_ENABLE_THINKING=false: Auto means Off on every connection. */
+  thinkingOff?: boolean;
+  /** What the server reports about each model's thinking, where known, so the model menu can say what a model really gets. */
+  thinking?: Record<string, ModelThinking>;
 };
 
 /** Everything the UI can receive over the SSE channel. */
@@ -254,6 +277,8 @@ export type StreamEvent =
   | { type: "error"; message: string }
   // A message the user typed while the agent worked, delivered at the start of a round (lib/steering.ts).
   | { type: "user_message"; messageId: string; queueId: string; content: string }
+  // Where the sent attachments' originals were saved in the workspace, by the ids the composer sent them with.
+  | { type: "attachment_files"; files: { id: string; path?: string; error?: string }[] }
   | { type: "done" };
 
 export type Emit = (event: StreamEvent) => void;

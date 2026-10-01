@@ -5,8 +5,26 @@ import { botToolText } from "./botImage";
 import { reviewGaps } from "./reviewCoverage";
 import type { CoverageGap, EvidenceIndexEntry } from "./types";
 type Row = { id: string; name: string; content: string; created: number; state: string; role: string; tool_calls?: string; tool_call_id?: string };
-/** What Jev sees per tool result: a stable label to refer to, the action and its outcome. Provenance stays in the index next to the judgment. */
-export type StateEvidenceItem = { id: string; tool: string; state: string; requested_action: string | null; action_excerpted: boolean; result: string; excerpted: boolean; superseded_by?: string };
+/** What Jev sees per tool result: a stable label to refer to, the action and its outcome. Provenance stays in the index next
+ * to the judgment. earlier_run: a result from an earlier run of the conversation, present only on those entries. */
+export type StateEvidenceItem = { id: string; tool: string; state: string; requested_action: string | null; action_excerpted: boolean; result: string; excerpted: boolean; superseded_by?: string; earlier_run?: true };
+
+/**
+ * A follow-up often answers from what an earlier run did ("what did you change?"), and its own run has few tool results or
+ * none, so the claim had no admissible evidence (the investigation of the owner's runs: 4 of 6 abstentions were follow-ups).
+ * When this run has at most FEW_TOOL_ROWS results, the newest EARLIER_ROWS results of earlier runs share what this run's
+ * results leave of the budget, marked earlier_run; what does not fit whole (a result, or the action that produced it) is
+ * the informational gap earlier_runs_omitted.
+ */
+export const FEW_TOOL_ROWS = 3, EARLIER_ROWS = 8;
+/** Rows the harness writes around a run's own actions (the lessons after it, recovery from a cut-off or interrupted
+ * response). No answer claims them as work, so an earlier run's would only take a follow-up's few slots. */
+const EARLIER_SKIPPED: ReadonlySet<string> = new Set(["learn_run", "recover_output", "recover_stream"]);
+/** Two calls are the same action only when all their arguments are equal (as parsed JSON, so spacing does not count), never
+ * because the excerpts Jev sees are: once the argument budget is spent every call's requested_action is "". */
+function actionKey(args: string): string {
+  try { return JSON.stringify(JSON.parse(args)); } catch { return args; }
+}
 
 /** Lines that decide a command's outcome; they survive an excerpt even from the middle of a long log. */
 const SALIENT = /\b(?:fail(?:ed|ure|s|ing)?|error|exception|traceback|not ok|fatal|denied|panic|timed? ?out|exit(?:ed)?(?: with)?(?: code)? [1-9]\d*|assert(?:ion)?)\b|✗|✖/i;
@@ -43,10 +61,30 @@ export function evidenceExcerpt(text: string, budget: number): string {
   return Buffer.byteLength(result) <= budget ? result : excerpt(text, budget);
 }
 
-/** Share a bounded budget across observations instead of clipping every source at 1.8 KB. */
-export function reviewEvidence(rows: Row[], budget = 18000, redact: (text: string) => string = text => text): { evidence: StateEvidenceItem[]; index: EvidenceIndexEntry[]; gaps: CoverageGap[]; suppliedBytes: number; originalBytes: number; omittedTools: number } {
+/** Water filling keeps short results whole and redistributes their unused space; `left` is what no result needed. */
+function waterFill(sizes: number[], budget: number): { allocated: number[]; left: number } {
+  const allocated = sizes.map(() => 0); let left = budget;
+  for (;;) {
+    const pending = sizes.map((bytes, index) => ({ index, bytes })).filter(item => item.bytes > allocated[item.index]);
+    if (!pending.length || left < pending.length) break;
+    const share = Math.floor(left / pending.length);
+    for (const item of pending) { const extra = Math.min(share, item.bytes - allocated[item.index]); allocated[item.index] += extra; left -= extra; }
+  }
+  return { allocated, left };
+}
+
+export type PreparedEvidence = { evidence: StateEvidenceItem[]; index: EvidenceIndexEntry[]; gaps: CoverageGap[]; suppliedBytes: number; originalBytes: number; omittedTools: number;
+  /** Earlier runs' results supplied, and those considered but left out. */
+  earlierRuns: number; earlierOmitted: number };
+
+/**
+ * Share a bounded budget across observations instead of clipping every source at 1.8 KB. rows: this run's; earlierRows:
+ * the conversation's earlier runs' (tool calls and results), used only when this run has at most FEW_TOOL_ROWS results.
+ * suppliedBytes counts every result sent; originalBytes and omittedTools are this run's, as before earlier runs came in.
+ */
+export function reviewEvidence(rows: Row[], budget = 18000, redact: (text: string) => string = text => text, earlierRows: Row[] = []): PreparedEvidence {
   const calls = new Map<string, { name: string; arguments: string }>();
-  for (const row of rows) {
+  for (const row of [...earlierRows, ...rows]) {
     if (row.role !== "assistant" || !row.tool_calls) continue;
     try {
       const parsed = JSON.parse(row.tool_calls);
@@ -55,40 +93,54 @@ export function reviewEvidence(rows: Row[], budget = 18000, redact: (text: strin
       }
     } catch { /* Legacy records may not retain valid arguments. Never infer them. */ }
   }
-  const all = rows.filter(row => row.role === "tool" && row.name !== "review_answer");
-  const selected = all.slice(-24).map(row => ({ row, original: splitHandle(row.content).content, result: redact(botToolText(row.name, splitHandle(row.content).content)) }));
-  const allocated = selected.map(() => 0); let remaining = budget;
-  // Water filling keeps short results whole and redistributes their unused space.
-  for (;;) {
-    const pending = selected.map((item, index) => ({ index, bytes: Buffer.byteLength(item.result) })).filter(item => item.bytes > allocated[item.index]);
-    if (!pending.length || remaining < pending.length) break;
-    const share = Math.floor(remaining / pending.length);
-    for (const item of pending) { const extra = Math.min(share, item.bytes - allocated[item.index]); allocated[item.index] += extra; remaining -= extra; }
-  }
-  let suppliedBytes = 0, truncated = false, actionsTruncated = false, argumentBudget = 6000;
-  const evidence: StateEvidenceItem[] = [], index: EvidenceIndexEntry[] = [];
-  selected.forEach(({ row, original, result }, position) => {
-    // excerpt() adds a marker; reserve its bytes to keep the actual payload bounded.
-    const whole = allocated[position] >= Buffer.byteLength(result);
-    const text = whole ? result : allocated[position] > 100 ? evidenceExcerpt(result, allocated[position] - 80) : "[Evidence omitted: review input budget]";
-    if (!whole) truncated = true;
-    suppliedBytes += Buffer.byteLength(text);
-    const call = calls.get(row.tool_call_id || "");
+  const results = (list: Row[]) => list.filter(row => row.role === "tool" && row.name !== "review_answer");
+  const prepare = (row: Row) => ({ row, original: splitHandle(row.content).content, result: redact(botToolText(row.name, splitHandle(row.content).content)) });
+  const all = results(rows), selected = all.slice(-24).map(prepare);
+  const current = waterFill(selected.map(item => Buffer.byteLength(item.result)), budget);
+  // Earlier runs' newest results share what this run's results leave, in the slots they leave. One too small to excerpt
+  // is left out rather than sent as a placeholder: the gap says so, and it never limits the verdict.
+  const earlierAll = all.length <= FEW_TOOL_ROWS ? results(earlierRows).filter(row => !EARLIER_SKIPPED.has(row.name)) : [], slots = Math.min(EARLIER_ROWS, 24 - selected.length);
+  const candidates = (slots > 0 ? earlierAll.slice(-slots) : []).map(prepare);
+  const shares = waterFill(candidates.map(item => Buffer.byteLength(item.result)), current.left).allocated;
+  const items = [...candidates.map((item, position) => ({ ...item, allocated: shares[position], earlier: true }))
+    .filter(item => item.allocated >= Buffer.byteLength(item.result) || item.allocated > 100),
+    ...selected.map((item, position) => ({ ...item, allocated: current.allocated[position], earlier: false }))];
+  let suppliedBytes = 0, truncated = false, actionsTruncated = false, earlierShortened = false, argumentBudget = 6000;
+  // This run's requested actions get the argument budget first, in the order they ran; earlier runs' get what is left,
+  // the newest first, since a follow-up usually recounts how the previous run ended.
+  const positions = items.map((item, position) => ({ item, position }));
+  const byBudget = [...positions.filter(({ item }) => !item.earlier), ...positions.filter(({ item }) => item.earlier).reverse()];
+  const actions = new Map(byBudget.map(({ item, position }) => {
+    const call = calls.get(item.row.tool_call_id || "");
     // Associate by call ID AND tool name; assistant requests are intent, not proof.
-    const args = call?.name === row.name ? redact(call.arguments) : null;
+    const paired = call?.name === item.row.name ? call : undefined, args = paired ? redact(paired.arguments) : null;
     const requestedAction = args === null ? null : argumentBudget > 100 ? excerpt(args, Math.min(2400, argumentBudget)) : "";
     argumentBudget -= Buffer.byteLength(requestedAction || "");
-    const actionExcerpted = args !== requestedAction;
-    if (actionExcerpted) actionsTruncated = true;
-    evidence.push({ id: `evidence_${position + 1}`, tool: row.name, state: row.state, requested_action: requestedAction, action_excerpted: actionExcerpted, result: text, excerpted: !whole });
-    index.push({ tool: row.name, message_id: row.id, tool_call_id: row.tool_call_id || null, created: row.created, state: row.state, original_bytes: Buffer.byteLength(original), original_sha256: createHash("sha256").update(original).digest("hex"), supplied_bytes: Buffer.byteLength(text), excerpted: !whole, action_excerpted: actionExcerpted });
+    return [position, { requestedAction, actionExcerpted: args !== requestedAction, key: paired ? actionKey(paired.arguments) : null }];
+  }));
+  const evidence: StateEvidenceItem[] = [], index: EvidenceIndexEntry[] = [];
+  items.forEach(({ row, original, result, allocated, earlier }, position) => {
+    // excerpt() adds a marker; reserve its bytes to keep the actual payload bounded.
+    const whole = allocated >= Buffer.byteLength(result);
+    const text = whole ? result : allocated > 100 ? evidenceExcerpt(result, allocated - 80) : "[Evidence omitted: review input budget]";
+    const { requestedAction, actionExcerpted } = actions.get(position)!;
+    // An earlier run's shortened result or action is the informational gap, never one of this run's evidence gaps.
+    if (!whole) { if (earlier) earlierShortened = true; else truncated = true; }
+    if (actionExcerpted) { if (earlier) earlierShortened = true; else actionsTruncated = true; }
+    suppliedBytes += Buffer.byteLength(text);
+    evidence.push({ id: `evidence_${position + 1}`, tool: row.name, state: row.state, requested_action: requestedAction, action_excerpted: actionExcerpted, result: text, excerpted: !whole, ...(earlier ? { earlier_run: true as const } : {}) });
+    index.push({ tool: row.name, message_id: row.id, tool_call_id: row.tool_call_id || null, created: row.created, state: row.state, original_bytes: Buffer.byteLength(original), original_sha256: createHash("sha256").update(original).digest("hex"), supplied_bytes: Buffer.byteLength(text), excerpted: !whole, action_excerpted: actionExcerpted, ...(earlier ? { earlier_run: true } : {}) });
   });
-  // A retried action supersedes its earlier attempt; the reviewer is told which entry replaces which instead of being asked to order the list.
+  // A retried action supersedes its earlier attempt; the reviewer is told which entry replaces which instead of being asked
+  // to order the list. Only the same tool with the same arguments is a retry: a failed lint is not replaced by a passing test.
   evidence.forEach((item, position) => {
-    if (item.requested_action === null) return;
-    const later = evidence.slice(position + 1).reverse().find(candidate => candidate.tool === item.tool && candidate.requested_action === item.requested_action);
-    if (later) item.superseded_by = later.id;
+    const key = actions.get(position)!.key;
+    if (key === null) return;
+    for (let later = evidence.length - 1; later > position; later--) {
+      if (evidence[later].tool === item.tool && actions.get(later)!.key === key) { item.superseded_by = evidence[later].id; break; }
+    }
   });
-  return { evidence, index, gaps: reviewGaps({ tools_omitted: selected.length !== all.length, evidence_truncated: truncated, actions_truncated: actionsTruncated }), suppliedBytes,
-    originalBytes: all.reduce((sum, row) => sum + Buffer.byteLength(splitHandle(row.content).content), 0), omittedTools: all.length - selected.length };
+  const earlierRuns = evidence.filter(item => item.earlier_run).length, earlierOmitted = earlierAll.length - earlierRuns;
+  return { evidence, index, gaps: reviewGaps({ tools_omitted: selected.length !== all.length, evidence_truncated: truncated, actions_truncated: actionsTruncated, earlier_runs_omitted: earlierOmitted > 0 || earlierShortened }),
+    suppliedBytes, originalBytes: all.reduce((sum, row) => sum + Buffer.byteLength(splitHandle(row.content).content), 0), omittedTools: all.length - selected.length, earlierRuns, earlierOmitted };
 }

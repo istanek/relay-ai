@@ -5,6 +5,7 @@ import { systemMessagesFirst } from "./messageOrder";
 import { isWorker } from "./workerPolicy";
 import { turnLogFields, type TurnTelemetry } from "./turnTelemetry";
 import { reasoningFor, reasoningLabel } from "./reasoning";
+import { echoScope } from "./reasoningEcho";
 import type { PrepareShape } from "./context";
 import type { RunSpeed, RunStats } from "./types";
 
@@ -43,7 +44,8 @@ export function addTime(speed: SpeedLedger | undefined, field: "toolsMs" | "revi
   if (speed) speed[field] += performance.now() - started;
 }
 
-export type CapacityFacts = { outputSetting: number; outputCeiling: number; outputReserve?: number; modelMaxOutput?: number; discoveryMs?: number; reported?: boolean };
+/** coldStart: the run found the app's own local server started since the conversation's last run on it (lib/reasoningEcho.ts). */
+export type CapacityFacts = { outputSetting: number; outputCeiling: number; outputReserve?: number; modelMaxOutput?: number; discoveryMs?: number; reported?: boolean; coldStart?: boolean };
 /** ctxSource names the bound that won: the Agent setting, a connection cap, the server's report, or a context rejection. */
 export function logCapacity(speed: SpeedLedger | undefined, runId: string | undefined, cfg: TurnConfig, facts: CapacityFacts): void {
   if (!speed) return;
@@ -53,7 +55,11 @@ export function logCapacity(speed: SpeedLedger | undefined, runId: string | unde
     speed.contextSource = ctxSource; speed.outputCeiling = facts.outputCeiling;
     log("info", "run.capacity", compact({ runId, endpoint: cfg.endpoint.id, model: cfg.model, setting, cap: connection < setting ? connection : null, ctx, ctxSource,
       outputSetting: facts.outputSetting, outputCeiling: facts.outputCeiling, outputReserve: facts.outputReserve, modelMaxOutput: facts.modelMaxOutput, thinking: cfg.enableThinking,
-      effort: cfg.ollamaContext && !cfg.supportsThinking ? "default" : reasoningLabel(reasoningFor(cfg).wire), numCtx: cfg.ollamaContext, discoveryMs: whole(facts.discoveryMs), build: builds.get(cfg.endpoint.baseUrl), worker: isWorker() || null }));
+      effort: cfg.ollamaContext && !cfg.supportsThinking ? "default" : reasoningLabel(reasoningFor(cfg).wire), reasoningSource: cfg.reasoningSource,
+      numCtx: cfg.ollamaContext, discoveryMs: whole(facts.discoveryMs), build: builds.get(cfg.endpoint.baseUrl), worker: isWorker() || null,
+      // Whether the local template renders past reasoning ("run", "all"), and which turns the run sends back with theirs
+      // (lib/reasoningEcho.ts), so the run.round cache figures can be compared with it on and off.
+      pastReasoning: cfg.pastReasoning, echo: cfg.pastReasoning ? echoScope(cfg) ?? "none" : undefined, coldStart: facts.coldStart ? 1 : undefined }));
   } catch { /* Telemetry never affects the run. */ }
 }
 

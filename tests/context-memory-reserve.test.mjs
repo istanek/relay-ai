@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { addAttachment, addMessage, appendRuntimeNote, closeDb, createConversation, getAgentState, listAttachments, listMessages, restoreRuntimeNote } from "../lib/db.ts";
 import { limitNote, runContextBlock } from "../lib/runContext.ts";
-import { estimateTokens, prepareMessages, requiredInputReserve } from "../lib/context.ts";
+import { COMPACTED_ENVELOPE_TOKENS, estimateTokens, prepareMessages, requiredInputReserve } from "../lib/context.ts";
 import { plannedOutputReserve } from "../lib/contextPolicy.ts";
 import { resolveEndpoint } from "../lib/provider.ts";
 import { availableTools } from "../lib/tools.ts";
@@ -44,22 +44,26 @@ async function fixture() {
 }
 
 // 12,000 spare tokens leave more than the response's planned reserve (lib/contextPolicy.ts), so there a memory fits too.
+// The old turn is omitted, so the compacted envelope is sent as well, with or without a memory: it tells the model that
+// history_recall brings omitted messages back. Mandatory input includes it.
 for (const pressure of [1, 0.65]) for (const spare of [0, 500, 1200, 12000]) {
   test(`four complete visual results survive with ${spare} extra tokens at pressure ${pressure}`, async () => {
-    const f = await fixture();
-    const contextTokens = f.toolTokens + 1024 + 128 + Math.ceil((f.requiredTokens + spare) / pressure);
+    const f = await fixture(), required = f.requiredTokens + COMPACTED_ENVELOPE_TOKENS;
+    const contextTokens = f.toolTokens + 1024 + 128 + Math.ceil((required + spare) / pressure);
     const cfg = { ...f.cfg, contextTokens, maxTokens: 16384 };
     const reserve = requiredInputReserve(f.conversation.id, 2, cfg, f.root, pressure);
     assert.ok(reserve + 128 <= contextTokens, "Optional historical memory must leave room for a minimum response");
     cfg.maxTokens = Math.max(128, Math.min(cfg.maxTokens, contextTokens - reserve));
-    const withoutMemory = contextTokens - f.toolTokens - 1024 - Math.ceil(f.requiredTokens / pressure);
+    const withoutMemory = contextTokens - f.toolTokens - 1024 - Math.ceil(required / pressure);
     const planned = plannedOutputReserve(contextTokens, 16384, f.toolTokens);
     assert.ok(cfg.maxTokens >= Math.min(1024, withoutMemory), "Optional memory must not consume the available useful response allowance");
     assert.ok(cfg.maxTokens >= Math.min(planned, withoutMemory), `Optional memory never takes the response's planned reserve of ${planned} tokens`);
     const budget = Math.floor((contextTokens - cfg.maxTokens - f.toolTokens - 1024) * pressure);
     const prepared = await prepareMessages(f.conversation.id, 2, cfg, f.root, undefined, undefined, pressure);
-    assert.ok(estimateTokens(prepared.messages) <= budget);
-    assert.ok(prepared.estimatedTokens + cfg.maxTokens + 1024 <= contextTokens);
+    // A response of at most 1 KiB keeps its room: the envelope's framing then uses the margin, as a run block's label does.
+    const framing = cfg.maxTokens <= 1024 ? COMPACTED_ENVELOPE_TOKENS : 0;
+    assert.ok(estimateTokens(prepared.messages) <= budget + framing);
+    assert.ok(prepared.estimatedTokens + cfg.maxTokens + 1024 <= contextTokens + framing);
     assert.ok(prepared.messages.some(message => message.role === "user" && message.content === f.request));
     const group = prepared.messages.findIndex(message => message.tool_calls?.length);
     assert.deepEqual(prepared.messages[group].tool_calls, f.calls);
@@ -73,9 +77,12 @@ for (const pressure of [1, 0.65]) for (const spare of [0, 500, 1200, 12000]) {
       "Every image and its identifying text remains byte-for-byte intact after all four tool results");
     assert.equal(envelope.content.filter(part => part.type === "image_url").length, 4);
     const state = getAgentState(f.conversation.id);
+    const compacted = prepared.messages[1].content;
+    assert.ok(compacted.startsWith("[Earlier conversation, compacted by the app") && compacted.includes("history_recall"), "the envelope is never dropped while older units are omitted");
     if (spare <= 1200) {
       assert.ok(withoutMemory <= planned);
       assert.equal(state.memory, "", "Near the boundary, mandatory input and the response's planned reserve take precedence over historical memory");
+      assert.ok(!compacted.includes("<conversation_memory>"));
     } else assert.ok(state.memory && Buffer.byteLength(state.memory) < 4400, "Memory fits only the space left after the planned reserve");
     assert.deepEqual(listMessages(f.conversation.id), f.rows);
     assert.deepEqual(listAttachments(f.rows.map(row => row.id)), f.attachments);

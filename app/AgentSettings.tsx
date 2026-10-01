@@ -15,6 +15,7 @@ import DiagnosticsSettings from "./DiagnosticsSettings";
 import { LocalWindowNote } from "./LocalWindowLimits";
 import type { BotProfile } from "@/lib/botTypes";
 import type { ReasoningChoice } from "@/lib/reasoning";
+import { ANTHROPIC_REASONING_NOTE } from "@/lib/reasoningMenu";
 
 type Connection = ConnectionSettings["endpoints"][number];
 const reasoningOptions: [ReasoningChoice, string][] = [["auto", "Auto (recommended)"], ["off", "Off (fastest)"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["max", "Max (slowest)"]];
@@ -202,11 +203,11 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
                 </div>
                 <KeyField label="API key" configured={endpoint.keyConfigured} value={endpoint.apiKey} removed={endpoint.removeKey} onChange={(apiKey, removeKey) => updateConnection(endpoint.id, { apiKey, removeKey })} />
                 {/* The local connection's field decides the window llama-server starts with; elsewhere it only lowers the Agent setting. */}
-                <ContextSelect label={endpoint.localServer ? "Server context window" : "Server context cap (optional)"} value={endpoint.contextTokens} optional onChange={contextTokens => updateConnection(endpoint.id, { contextTokens, contextFrom: undefined })} />
+                <ContextSelect label={endpoint.localServer ? "Server context window" : "Server context cap (optional)"} value={endpoint.contextTokens} optional onChange={contextTokens => updateConnection(endpoint.id, { contextTokens, contextFrom: undefined, contextRequested: undefined })} />
                 {endpoint.localServer && <LocalWindowNote connection={endpoint} agent={settings.contextTokens} />}
                 <label className="sp-agent-field"><span>Reasoning</span><select aria-label="Reasoning" value={endpoint.type === "anthropic" ? "off" : endpoint.reasoning || "auto"} disabled={endpoint.type === "anthropic"} onChange={event => updateConnection(endpoint.id, { reasoning: event.target.value as ReasoningChoice })}>
                   {reasoningOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-                <p className="sp-modal-note">{endpoint.type === "anthropic" ? "Extended thinking for Claude is not supported in this app yet." : "Auto keeps each model's own depth, but Ollama models that default to Max run at High. A level a model lacks uses its nearest one; some models cannot turn thinking off. Recovery after an output limit and closing summaries use low reasoning."}</p>
+                <p className="sp-modal-note">{endpoint.type === "anthropic" ? ANTHROPIC_REASONING_NOTE : "Auto keeps each model's own depth, but Ollama models that default to Max run at High. A level a model lacks uses its nearest one; some models cannot turn thinking off. Recovery after an output limit and closing summaries use low reasoning. The model menu can override this setting for each model."}</p>
                 <details className="sp-advanced" open={!endpoint.baseUrl || undefined}><summary>Advanced options</summary>
                   <label className="sp-agent-field"><span>Base URL</span><input type="url" placeholder="https://server.example/v1" value={endpoint.baseUrl} onChange={event => updateConnection(endpoint.id, { baseUrl: event.target.value })} /></label>
                   <label className="sp-agent-field"><span>Model ID (optional)</span><input value={endpoint.model} placeholder="Auto-discover available models" onChange={event => updateConnection(endpoint.id, { model: event.target.value })} /></label>
@@ -259,6 +260,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
           <p className="sp-modal-note">Ready to use with the defaults. Choose a model in the top-right corner and describe your task. The agent chooses its tools and works in the selected workspace.</p>
           <label className="sp-agent-field"><span>Coding approvals</span><select value={settings.approvalMode || "auto"} onChange={event => setSettings({ ...settings, approvalMode: event.target.value as HarnessSettings["approvalMode"] })}><option value="auto">Auto approval</option><option value="ask">Ask for approval</option></select></label>
           <p className="sp-modal-note">Ask pauses before file writes, edits, commands, runtime setup and MCP calls. You see the action and choose Approve once or Reject and stop. Reading files does not need approval. Auto runs these actions directly with your account permissions.</p>
+          <label className="sp-check-field"><input type="checkbox" checked={settings.saveAttachments !== false} onChange={event => setSettings({ ...settings, saveAttachments: event.target.checked })} /><span>Save chat attachments into the workspace (attachments/)<small>A file you attach is copied unchanged into the chat&apos;s workspace when you send the message, so the agent can open it with its file tools and commands. An existing file is never overwritten. When off, attachments are only read into the conversation.</small></span></label>
           <DevelopmentSettings />
           <ContextSelect value={settings.contextTokens} onChange={contextTokens => setSettings({ ...settings, contextTokens: contextTokens || 32768 })} />
           <p className="sp-modal-note">32k is a practical starting point. Larger windows hold more history and need more memory. The agent uses the smaller of your choice and the capacity reported by the model or loaded server. Optional connection caps can lower it further. Servers that do not report a limit use this value until they report one in an error. The local llama.cpp server starts with its connection&apos;s Server context window, or this value when that is empty.</p>

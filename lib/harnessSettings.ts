@@ -17,6 +17,8 @@ export function harnessSettings(): HarnessSettings {
     // Pinned: the review thresholds and question wording were written against this version (models.md advises pinning once thresholds are tuned).
     typeSafeModel: String(saved.typeSafeModel ?? process.env.TYPESAFE_MODEL ?? "jev-1.13.0"),
     approvalMode: saved.approvalMode === "ask" ? "ask" : "auto",
+    // On unless turned off: the agent's tools can only open what is in the workspace.
+    saveAttachments: typeof saved.saveAttachments === "boolean" ? saved.saveAttachments : process.env.AGENT_SAVE_ATTACHMENTS !== "false",
   };
 }
 

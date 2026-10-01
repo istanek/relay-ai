@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { closeDb, createConversation, addMessage, addAttachment, listMessages, finishRun, getJudgment, saveContract } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
@@ -18,6 +18,7 @@ import { POST as testConnection } from "../app/api/agent-settings/test/route.ts"
 import { GET as getModels } from "../app/api/models/route.ts";
 import { fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 import { contextFor } from "../lib/localModels.ts";
+import { minimumLocalWindow } from "../lib/localWindowMinimum.ts";
 import { clearModelContextCache, modelContext } from "../lib/modelContext.ts";
 import { choiceDecision, noulDecision, onlyPartialReview, reviewGapNotes, reviewRows, reviewSummary } from "../lib/reviewPresentation.ts";
 import { evidenceCoverage, reviewGaps } from "../lib/reviewCoverage.ts";
@@ -117,33 +118,70 @@ test("a connection's Reasoning choice saves, reloads, validates and is cleared w
   assert.match(disk(), /^LLM_TEST_REASONING=$/m, "a removed connection leaves no Reasoning choice behind");
 });
 
-test("the local connection's window: shown from LLAMA_MAX_CTX until saved, then kept on the connection, LLAMA_MAX_CTX removed and logged", async () => {
+const mirrorLog = root => {
+  const file = join(root, "logs", "spark-chat.log");
+  return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(entry => entry.event === "config.llama_max_ctx_mirrored")
+    .map(({ ts: _ts, level: _level, pid: _pid, event: _event, ...fields }) => fields) : [];
+};
+const localWindowEnv = (root, legacy) => Object.assign(process.env, { LLAMA_PORT: "18093", LLM_ENDPOINTS: "test,local_llama", LLM_LOCAL_LLAMA_URL: "http://127.0.0.1:18093/v1", LLM_LOCAL_LLAMA_TYPE: "openai",
+  LLM_LOCAL_LLAMA_LABEL: "Local · llama.cpp", LLAMA_MAX_CTX: legacy, LLM_TEST_KEY: "cloud-secret-value", SPARK_LOG_DIR: join(root, "logs") });
+
+test("the local connection's window: shown from LLAMA_MAX_CTX until saved, then kept on the connection, with LLAMA_MAX_CTX its copy for older versions", async () => {
   const root = setup(), config = process.env.SPARK_CHAT_CONFIG_FILE;
-  Object.assign(process.env, { LLAMA_PORT: "18093", LLM_ENDPOINTS: "test,local_llama", LLM_LOCAL_LLAMA_URL: "http://127.0.0.1:18093/v1", LLM_LOCAL_LLAMA_TYPE: "openai",
-    LLM_LOCAL_LLAMA_LABEL: "Local · llama.cpp", LLAMA_MAX_CTX: "32768", LLM_TEST_KEY: "cloud-secret-value", SPARK_LOG_DIR: join(root, "logs") });
+  localWindowEnv(root, "32768");
   writeFileSync(config, "UNRELATED=keep-me\nLLAMA_MAX_CTX=32768\nLLM_TEST_KEY=cloud-secret-value\n");
   const payload = await (await getSettings()).json(), [cloud, local] = payload.connections.endpoints;
   assert.deepEqual([cloud.contextTokens, cloud.localServer, cloud.contextFrom], [null, undefined, undefined]);
-  assert.deepEqual([local.contextTokens, local.localServer, local.contextFrom], [32768, true, "LLAMA_MAX_CTX"], "the field shows what the launch uses");
+  assert.deepEqual([local.contextTokens, local.localServer, local.contextFrom, local.contextRequested], [32768, true, "LLAMA_MAX_CTX", undefined], "the field shows what the launch uses");
   const save = async () => { const response = await saveSettings(request({ ...payload.settings, maxOutputTokens: 16384, connections: payload.connections })); return { status: response.status, body: await response.json() }; };
   assert.equal((await save()).status, 200);
-  const disk = readFileSync(config, "utf8");
-  assert.match(disk, /^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=32768$/m); assert.match(disk, /^LLAMA_MAX_CTX=$/m, "blank, so a fallback file cannot bring it back");
-  assert.match(disk, /^UNRELATED=keep-me$/m); assert.equal(process.env.LLAMA_MAX_CTX, "");
-  const removed = readFileSync(join(root, "logs", "spark-chat.log"), "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(entry => entry.event === "config.llama_max_ctx_removed");
-  assert.equal(removed.length, 1);
-  const { ts: _ts, level: _level, pid: _pid, event: _event, ...fields } = removed[0];
-  assert.deepEqual(fields, { previous: 32768, window: 32768 }, "only this key's own value is logged");
+  const disk = () => readFileSync(config, "utf8");
+  assert.match(disk(), /^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=32768$/m); assert.match(disk(), /^LLAMA_MAX_CTX=32768$/m, "an older version still starts the model with this window");
+  assert.match(disk(), /^UNRELATED=keep-me$/m); assert.deepEqual(mirrorLog(root), [], "the copy did not change");
   const reloaded = (await (await getSettings()).json()).connections.endpoints[1];
   assert.deepEqual([reloaded.contextTokens, reloaded.contextFrom], [32768, undefined]);
-  assert.equal((await save()).status, 200); assert.equal(readFileSync(join(root, "logs", "spark-chat.log"), "utf8").match(/llama_max_ctx_removed/g).length, 1, "removed once");
-  // The launch follows the saved window. It only needs the tools and a short reply, unlike another connection's cap.
+  // The launch follows the saved window, and the copy follows it. It only needs the tools and a short reply, unlike another connection's cap.
   payload.connections.endpoints[1] = { ...reloaded, contextTokens: 16384 };
   assert.equal((await save()).status, 200); assert.equal(contextFor({ trainedContext: 262144 }), 16384);
+  assert.match(disk(), /^LLAMA_MAX_CTX=16384$/m); assert.equal(process.env.LLAMA_MAX_CTX, "16384");
+  assert.deepEqual(mirrorLog(root), [{ previous: 32768, window: 16384 }], "only this key's own value is logged");
+  // This version reads the connection first: a different LLAMA_MAX_CTX written by hand decides nothing, and the next save copies the window over it.
+  process.env.LLAMA_MAX_CTX = "65536";
+  assert.equal(contextFor({ trainedContext: 262144 }), 16384, "the field is the source of truth");
+  assert.equal((await save()).status, 200); assert.match(disk(), /^LLAMA_MAX_CTX=16384$/m);
+  assert.deepEqual(mirrorLog(root).at(-1), { previous: 65536, window: 16384 });
+  // An empty field follows the Agent setting, in an older version too.
+  payload.connections.endpoints[1] = { ...payload.connections.endpoints[1], contextTokens: null };
+  assert.equal((await save()).status, 200); assert.match(disk(), /^LLAMA_MAX_CTX=$/m); assert.match(disk(), /^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=$/m);
+  assert.deepEqual(mirrorLog(root).at(-1), { previous: 16384, window: null });
+  payload.connections.endpoints[1].contextTokens = 16384;
   payload.connections.endpoints[0].contextTokens = 16384;
   const cloudCap = await save(); assert.equal(cloudCap.status, 400); assert.match(cloudCap.body.error, /Each connection needs at least 31,000/);
   payload.connections.endpoints[0].contextTokens = null; payload.connections.endpoints[1].contextTokens = 8192;
   const tooSmall = await save(); assert.equal(tooSmall.status, 400); assert.match(tooSmall.body.error, /local server window needs at least 16,000/);
+});
+
+test("an LLAMA_MAX_CTX below the smallest local window is raised to it, so the field, the launch and every settings save agree", async () => {
+  const root = setup(), config = process.env.SPARK_CHAT_CONFIG_FILE;
+  localWindowEnv(root, "8192");
+  writeFileSync(config, "LLAMA_MAX_CTX=8192\n");
+  assert.equal(minimumLocalWindow(), 16000, "the agent's tools, its system prompt and a short reply");
+  assert.equal(contextFor({ trainedContext: 262144 }), 16000, "the launch is not left too small for any request");
+  assert.equal(contextFor({ trainedContext: 8192 }), 8192, "never above what the model was trained for");
+  const payload = await (await getSettings()).json(), local = payload.connections.endpoints[1];
+  assert.deepEqual([local.contextTokens, local.contextFrom, local.contextRequested], [16000, "LLAMA_MAX_CTX", 8192], "shown raised, with the value as written");
+  // Before, the field showed 8,192 and every save failed: "The local server window needs at least 16,000 tokens".
+  const saved = await saveSettings(request({ ...payload.settings, approvalMode: "ask", connections: payload.connections }));
+  assert.equal(saved.status, 200, await saved.clone().text());
+  assert.match(readFileSync(config, "utf8"), /^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=16000$/m); assert.match(readFileSync(config, "utf8"), /^LLAMA_MAX_CTX=16000$/m);
+  assert.deepEqual(mirrorLog(root), [{ previous: 8192, window: 16000 }]);
+  const after = (await (await getSettings()).json()).connections.endpoints[1];
+  assert.deepEqual([after.contextTokens, after.contextFrom, after.contextRequested], [16000, undefined, undefined]);
+  // Without a local connection there is nothing to copy: LLAMA_MAX_CTX keeps deciding the launch, untouched.
+  writeFileSync(config, "LLAMA_MAX_CTX=65536\n"); process.env.LLAMA_MAX_CTX = "65536";
+  const cloudOnly = { ...payload.connections, endpoints: [payload.connections.endpoints[0]] };
+  assert.equal((await saveSettings(request({ ...payload.settings, connections: cloudOnly }))).status, 200);
+  assert.match(readFileSync(config, "utf8"), /^LLAMA_MAX_CTX=65536$/m);
 });
 
 test("saving connections forgets cached cloud model facts; saving other settings keeps them", async () => {

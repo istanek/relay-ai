@@ -1,16 +1,61 @@
 import type { HardwareSnapshot, ModelFit, ModelMemoryMetadata } from "./modelFitTypes";
 const GiB = 1024 ** 3;
 const size = (n: number) => `${(n / GiB).toFixed(1)} GiB`;
+const mib = (n: number) => `${Math.round(n / 1024 ** 2)} MiB`;
 // Conventional full-attention decoder caches. MLA and sliding-window models intentionally
 // remain unknown rather than receiving a false green badge.
 const fullAttention = new Set(["llama", "qwen2", "qwen3", "gptneox", "gpt2", "falcon", "mistral"]);
 // Hybrids whose GGUF names the interval: only every Nth layer keeps a key/value cache, the rest a fixed recurrent state.
 const hybridAttention = new Set(["qwen3next", "qwen35", "qwen35moe"]);
-/** A planning allowance for a hybrid model's recurrent state (llama.cpp keeps one per slot, plus checkpoints). */
+/** A planning allowance for a hybrid model's recurrent state and prompt checkpoints when its GGUF lacks the ssm.* sizes. */
 export const RECURRENT_STATE_BYTES = 512 * 1024 ** 2;
+/** llama-server's automatic slot count (-np auto, b10360), which this app starts it with: each slot keeps its own recurrent state. */
+export const SERVER_SLOTS = 4;
+/**
+ * Prompt checkpoints per slot the app asks llama-server for (lib/localModels.ts); b10360 keeps up to 32. Each copies the
+ * state a hybrid, recurrent or sliding-window model cannot roll back (75 MiB for Qwen3-Coder-Next, 150 MiB for
+ * Qwen3.8-27B), in memory the planning budget shares. Rounds only append to the prompt, so a restore needs the newest
+ * checkpoints; 32 would hold gigabytes nobody restores.
+ */
+export const CTX_CHECKPOINTS = 8;
+/** llama-server's default ubatch: a sliding-window cache keeps the window plus one ubatch of positions. */
+const UBATCH = 512;
+const whole = (...values: (number | undefined)[]) => values.every(n => Number.isSafeInteger(n) && n! > 0);
 
-/** Context memory as F16 key/value bytes per token plus a fixed part; null when the layout is not known. */
-export function contextMemory(metadata: ModelMemoryMetadata): { perToken: number; fixed: number; attentionLayers: number } | null {
+/** The state llama.cpp keeps per sequence for the recurrent layers (all of a recurrent model's, a hybrid's between its
+ * full-attention ones): per layer a convolution window and the SSM state, in F32. null without the ssm.* sizes. */
+export function recurrentStateBytes(metadata: ModelMemoryMetadata): number | null {
+  const { layers, fullAttentionInterval: interval, ssmConvKernel: kernel, ssmStateSize: state, ssmInnerSize: inner, ssmGroupCount: groups = 0 } = metadata;
+  if (!metadata.recurrent || !whole(layers, kernel, state, inner) || !Number.isSafeInteger(groups) || groups < 0) return null;
+  if (layers! > 1000 || kernel! > 64 || state! > 4096 || inner! > 1048576 || groups > 4096) return null;
+  const recurrentLayers = interval && Number.isSafeInteger(interval) && interval > 0 ? layers! - Math.floor(layers! / interval) : layers!;
+  return recurrentLayers * ((kernel! - 1) * (inner! + 2 * groups * state!) + state! * inner!) * 4;
+}
+
+/**
+ * What llama-server copies into one prompt checkpoint: the state it cannot roll back. For a hybrid or recurrent model
+ * the recurrent state of one sequence; for a sliding-window model the window cache (the window plus one ubatch, F16 keys
+ * and values), counted for every layer because the metadata does not say which layers slide, so an upper bound.
+ * null when unknown.
+ */
+export function checkpointBytes(metadata: ModelMemoryMetadata): number | null {
+  const recurrent = recurrentStateBytes(metadata);
+  if (recurrent !== null) return recurrent;
+  const { layers, kvHeads, keyLength, valueLength, slidingWindow } = metadata;
+  if (!whole(slidingWindow, layers, kvHeads, keyLength, valueLength) || layers! > 1000 || kvHeads! > 1024 || keyLength! > 4096 || valueLength! > 4096 || slidingWindow! > 1000000) return null;
+  return layers! * (slidingWindow! + UBATCH) * kvHeads! * (keyLength! + valueLength!) * 2;
+}
+
+/** A hybrid's recurrent state: per sequence, for every server slot, plus the checkpoints of one busy slot. */
+export type RecurrentPlan = { bytes: number; slots: number; checkpoints: number };
+
+/**
+ * Context memory as F16 key/value bytes per token plus a fixed part; null when the layout is not known. A hybrid's fixed
+ * part is its recurrent state for every slot (llama.cpp allocates them all at load) and the prompt checkpoints of one
+ * busy slot: a conversation. Each further busy slot, a delegated worker running at the same time, adds as many; idle
+ * slots move theirs to llama-server's prompt cache (--cache-ram). Without the ssm.* sizes, an allowance.
+ */
+export function contextMemory(metadata: ModelMemoryMetadata, server: { slots?: number; checkpoints?: number } = {}): { perToken: number; fixed: number; attentionLayers: number; recurrent?: RecurrentPlan } | null {
   const { layers, embedding, heads, kvHeads, keyLength, valueLength, fullAttentionInterval: interval } = metadata;
   const hybrid = hybridAttention.has(metadata.architecture || "") && Number.isSafeInteger(interval) && interval! > 0;
   if (!(hybrid || fullAttention.has(metadata.architecture || "")) || !layers || !embedding || !heads || !kvHeads) return null;
@@ -20,7 +65,12 @@ export function contextMemory(metadata: ModelMemoryMetadata): { perToken: number
   const attentionLayers = hybrid ? Math.floor(layers / interval!) : layers;
   if (attentionLayers < 1) return null;
   // F16 key + value cache, one context. Runtime overrides/batching are not assumed.
-  return { perToken: attentionLayers * kvHeads * (key + value) * 2, fixed: hybrid ? RECURRENT_STATE_BYTES : 0, attentionLayers };
+  const perToken = attentionLayers * kvHeads * (key + value) * 2;
+  if (!hybrid) return { perToken, fixed: 0, attentionLayers };
+  const bytes = recurrentStateBytes(metadata);
+  if (bytes === null) return { perToken, fixed: RECURRENT_STATE_BYTES, attentionLayers };
+  const slots = Math.max(1, server.slots ?? SERVER_SLOTS), checkpoints = Math.max(0, server.checkpoints ?? CTX_CHECKPOINTS);
+  return { perToken, fixed: bytes * (slots + checkpoints), attentionLayers, recurrent: { bytes, slots, checkpoints } };
 }
 export function estimateKv(metadata: ModelMemoryMetadata, context: number): number | null {
   if (!Number.isSafeInteger(context) || context <= 0 || context > 1000000) return null;
@@ -66,7 +116,10 @@ export function assessModelFit(input: { hardware: HardwareSnapshot; weightBytes:
     reason("The estimate reserves 30% of unified memory for the system. This is a planning allowance, not a measured GPU allocation limit.");
     if (plan.carveOut) reason(`It includes the GPU's dedicated ${size(plan.carveOut)}, which the operating system does not count as RAM.`);
   } else if (input.cpuOnly) reason("The app is configured for CPU inference. A memory fit does not imply acceptable response speed.");
-  if (kvBytes !== null && contextMemory(metadata)?.fixed) reason(`Hybrid model: the context cache is counted for its ${contextMemory(metadata)!.attentionLayers} full-attention layers, plus ${size(RECURRENT_STATE_BYTES)} for the recurrent state.`);
+  const layout = contextMemory(metadata), recurrent = layout?.recurrent;
+  if (kvBytes !== null && layout?.fixed) reason(recurrent
+    ? `Hybrid model: the context cache is counted for its ${layout.attentionLayers} full-attention layers, plus ${size(recurrent.bytes * recurrent.slots)} of recurrent state for the server's ${recurrent.slots} slots and ${size(recurrent.bytes * recurrent.checkpoints)} for up to ${recurrent.checkpoints} prompt checkpoints of a conversation (${mib(recurrent.bytes)} each). Each delegated worker running at the same time can add as much again.`
+    : `Hybrid model: the context cache is counted for its ${layout.attentionLayers} full-attention layers, plus ${size(RECURRENT_STATE_BYTES)} for the recurrent state and prompt checkpoints.`);
   result.memoryBudget = capacity;
   if (!Number.isSafeInteger(weights) || weights <= 0) reason("Weight size is unavailable or invalid.");
   else if (capacity !== null && (estimatedBytes ?? minimum) > capacity) {

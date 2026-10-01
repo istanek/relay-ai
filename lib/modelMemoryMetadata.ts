@@ -19,15 +19,13 @@ export function ggufMemoryMetadata(buffer: Buffer): ModelMemoryMetadata {
     const values = new Map<string, number>(), recurrent = new Set<string>();
     for (let i = 0; i < count; i++) {
       const key = str(), type = u32();
+      // Any ssm.* key means the model keeps a recurrent state; four of them give its size.
+      if (/^[^.]+\.ssm\./.test(key)) recurrent.add(key.slice(0, key.indexOf(".")));
       if (key === "general.architecture" && type === 8) result.architecture = str().slice(0, 100);
-      else if (/\.(?:block_count|embedding_length|context_length|full_attention_interval|attention\.(?:head_count|head_count_kv|key_length|value_length|sliding_window))$/.test(key) && [4, 5, 10, 11].includes(type)) {
+      else if (/\.(?:block_count|embedding_length|context_length|full_attention_interval|attention\.(?:head_count|head_count_kv|key_length|value_length|sliding_window)|ssm\.(?:conv_kernel|state_size|group_count|inner_size))$/.test(key) && [4, 5, 10, 11].includes(type)) {
         const value = type === 4 ? u32() : type === 5 ? buffer.readInt32LE(take(4)) : type === 10 ? u64() : Number(buffer.readBigInt64LE(take(8)));
         if (Number.isSafeInteger(value) && value > 0) values.set(key, value);
-      } else {
-        // Only the presence of ssm.* keys matters: the model keeps a recurrent state.
-        if (/^[^.]+\.ssm\./.test(key)) recurrent.add(key.slice(0, key.indexOf(".")));
-        skip(type);
-      }
+      } else skip(type);
       // Stop before tokenizer tables once the common metadata needed for a cache is present.
       const a = result.architecture;
       if (a) {
@@ -39,6 +37,10 @@ export function ggufMemoryMetadata(buffer: Buffer): ModelMemoryMetadata {
         if (interval) result.fullAttentionInterval = interval;
         if (window) result.slidingWindow = window;
         if (recurrent.has(a)) result.recurrent = true;
+        for (const [field, name] of [["ssmConvKernel", "conv_kernel"], ["ssmStateSize", "state_size"], ["ssmGroupCount", "group_count"], ["ssmInnerSize", "inner_size"]] as const) {
+          const value = values.get(`${a}.ssm.${name}`);
+          if (value) result[field] = value;
+        }
       }
     }
   } catch { /* Preserve fields read before a bounded/truncated prefix ended. */ }

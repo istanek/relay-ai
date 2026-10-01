@@ -235,6 +235,50 @@ Zbývá: označit skutečné posudky uživatele (export výše) a porovnat rozd�
 rozporných zdrojích zvážit kontrolu výzkumu po jednotlivých zdrojích (Choice
 `supports / contradicts / says_nothing`), která by 0,77 rozložila na dvě jistá rozhodnutí.
 
+## Stav: navazující běhy a řádek review.finished (2026-09-30)
+
+Rozbor vlastníkových běhů (25. 9.) ukázal, že 4 ze 6 zdržení (Jev „bez jasného úsudku“) byly
+navazující běhy: odpověď shrnovala práci předchozího běhu, ale Jev dostával jen výsledky nástrojů
+aktuálního běhu (jeden běh neměl žádné), takže tvrzení nemělo přípustný důkaz. Zároveň log neměl
+řádek s rozhodnutím, takže příčiny šlo jen odhadovat z textu.
+
+- **Důkazy z dřívějších běhů** (`lib/reviewEvidence.ts`): má-li běh nejvýš 3 vlastní výsledky
+  nástrojů, dostane Jev k nim nejnovějších až 8 výsledků dřívějších běhů téže konverzace,
+  označených `earlier_run`, v tom, co vlastní výsledky nechají z rozpočtu 18 KB. Co se nevejde
+  celé, je mezera `earlier_runs_omitted`: jen informativní, stav posudku nemění (dřív tyto běhy
+  nedostaly nic). Kritérium `unsupported_completion` dostane větu o `earlier_run` (výsledek
+  dřívějšího běhu podpoří tvrzení o té dřívější akci, ne tvrzení, že proběhla znovu) jen tehdy,
+  když takové záznamy posílá; ostatní posudky se ptají přesně tak, jak to měřila fáze C.
+- **Řádek `review.finished`** (`lib/reviewLog.ts`): runId, stav, za každou otázku rozhodnutí
+  a zaokrouhlená pravděpodobnost/confidence podle id otázky, id mezer, velikosti důkazů, počet
+  vynechaných nástrojů a počet důkazů z dřívějších běhů, jazyk a ms. Nikdy text kritérií,
+  odpovědi ani důkazů; nejvýš 650 bajtů na řádek, `scrub()` ho nemění. Loguje se i výsledek
+  z mezipaměti (`cached`) a výpadek (`unavailable`).
+- **Sada:** `tests/fixtures/jev-eval.json` má pole `earlier` (hotové dřívější běhy) a tři
+  označené navazující scénáře: podložený (`cs-followup-earlier-run-edit`) a dva vyvrácené
+  (`cs-followup-earlier-run-tests-failed`, `cs-followup-earlier-run-lint-failed`). Kdy běh skončí
+  jako needs_review, se neměnilo (otevřené rozhodnutí vlastníka). Živé přeměření
+  (`node scripts/jev-eval.mjs`) zatím neproběhlo: testy volají jen lokální falešný Jev.
+
+Oprava po nezávislé kontrole (tentýž den):
+
+- **`superseded_by` jen pro skutečné opakování.** Záznam se nahrazoval pozdějším záznamem téhož
+  nástroje se shodným *výřezem* `requested_action`. Po vyčerpání rozpočtu argumentů (6 KB) je výřez
+  prázdný u všech záznamů, takže neúspěšný `npm run lint` dostal `superseded_by` na úspěšný
+  `npm test` a kritérium pak Jevovi říkalo, že šlo o opravený pokus. U navazujícího běhu s velkými
+  zápisy se to dělo systematicky a bez mezery. Teď se porovnávají celé argumenty volání (jako
+  parsovaný JSON, mezery nerozhodují): stejný nástroj se stejnými argumenty, nikdy výřez.
+- **Rozpočet argumentů pro dřívější běhy od nejnovějších.** Aktuální běh dostává rozpočet první
+  jako dřív, dřívější běhy zbytek od nejnovější akce (navazující otázka se obvykle ptá na konec
+  předchozího běhu). Zkrácená nebo vyprázdněná akce dřívějšího běhu teď také nastaví
+  informativní `earlier_runs_omitted`.
+- **Bez řádků harnessu.** Dřívější běhy nedodávají `learn_run`, `recover_output` ani
+  `recover_stream`: nejsou to akce, na které se odpověď odvolává, a brala by jedno z 8 míst
+  (`learn_run` končí každý běh s učením). Vlastní řádky obnovy aktuálního běhu zůstávají.
+- Scénář `cs-followup-earlier-run-lint-failed` je přesně tenhle případ: tři velké zápisy
+  navazujícího běhu vyčerpají rozpočet argumentů, lint dřívějšího běhu selhal a testy prošly,
+  odpověď tvrdí, že prošel i lint. Stará verze ho označila jako nahrazený, nová ne.
+
 ## Mimochodem: databáze profilu (opraveno 2026-09-23 dopoledne)
 
 Původní verze tohoto oddílu tvrdila, že hlavní soubor profilové databáze obsahuje jen

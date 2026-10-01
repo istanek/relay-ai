@@ -14,10 +14,10 @@ afterEach(() => {
 });
 function setup() { temp = tempWorkspace(); useProvider("http://127.0.0.1:1/v1", { SPARK_CHAT_DB: join(temp.path, "preferences.db") }); }
 test("theme, pins and sidebar width survive database reopen and independent preference changes", () => {
-  setup(); assert.deepEqual(uiPreferences(), { theme: "light", pinnedModels: [], sidebarWidth: 224 });
+  setup(); assert.deepEqual(uiPreferences(), { theme: "light", pinnedModels: [], sidebarWidth: 224, modelReasoning: [] });
   const pins = [{ endpoint: "one", model: "same" }, { endpoint: "two", model: "same" }];
   saveUiPreferences({ pinnedModels: [...pins, pins[0]] }); saveUiPreferences({ theme: "dark" }); saveUiPreferences({ sidebarWidth: 360 }); closeDb();
-  assert.deepEqual(uiPreferences(), { theme: "dark", pinnedModels: pins, sidebarWidth: 360 });
+  assert.deepEqual(uiPreferences(), { theme: "dark", pinnedModels: pins, sidebarWidth: 360, modelReasoning: [] });
   saveUiPreferences({ pinnedModels: [pins[1]] }); assert.equal(uiPreferences().theme, "dark");
   saveUiPreferences({ theme: "black" }); assert.equal(uiPreferences().theme, "black", "the black appearance is a saved choice like the others");
   saveUiPreferences({ theme: "system" }); assert.deepEqual(uiPreferences().pinnedModels, [pins[1]]);

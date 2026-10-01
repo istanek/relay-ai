@@ -6,21 +6,28 @@
 export type LocalWindowFacts = {
   /** The local connection's saved window (LLM_<ID>_CONTEXT_TOKENS); null follows the Agent setting. */
   setting: number | null;
-  /** LLAMA_MAX_CTX from config.env. It applies only while the connection has no saved window. */
+  /** LLAMA_MAX_CTX from config.env, never below the smallest window the agent works in. It decides the launch only
+   * while the connection has no saved window; saving settings keeps it equal to that window for older versions. */
   legacy: number | null;
+  /** LLAMA_MAX_CTX as written, when it was below that smallest window and raised to it. */
+  legacyRequested?: number;
   /** Agent > Context window. */
   agent: number;
   /** The loaded model, else the last one loaded, and the context it was trained for. */
   model: string | null;
   trained: number | null;
-  /** The running server this app started: its --ctx-size, and n_ctx and slots from its /props. */
+  /** The running server this app started: its --ctx-size, and n_ctx per slot and the slot count from its /props. */
   launched: number | null;
   reported: number | null;
   slots: number | null;
-  /** Memory the model needs beside its context cache, the cache per token and the planning budget. null: unknown layout. */
+  /** Memory the model needs beside its context cache (with a hybrid's recurrent state and prompt checkpoints), the
+   * cache per token and the planning budget. null: unknown layout. */
   memory: { baseBytes: number; perToken: number; budget: number } | null;
-  /** Prompt checkpoints the app asked for (hybrid and sliding-window models), and why. */
+  /** Prompt checkpoints (hybrid and sliding-window models): the spacing the app asked for, the count per slot, and what
+   * one copies (an upper bound for a sliding-window model). null: none or unknown. */
   checkpointMinStep?: number | null;
+  ctxCheckpoints?: number | null;
+  checkpointBytes?: number | null;
   kind?: "hybrid" | "sliding-window" | "recurrent" | null;
 };
 export type WindowLimit = "trained" | "setting" | "legacy" | "agent" | "server";
@@ -47,7 +54,8 @@ export function describeLocalWindow(facts: LocalWindowFacts) {
   const requested = requestedWindow(facts);
   const launch: { tokens: number; limit: WindowLimit } = facts.trained && facts.trained < requested.tokens
     ? { tokens: facts.trained, limit: "trained" } : { tokens: requested.tokens, limit: requested.source };
-  // A running server holds what it was started with until the model is loaded again.
+  // A running server holds what it was started with until the model is loaded again. A request gets its window per
+  // slot (n_ctx), which with several slots and no unified KV is a share of the --ctx-size it was started with.
   const running = facts.reported ?? facts.launched;
   // The agent's window: the Agent setting, the connection's window as a cap (lib/provider.ts contextLimit), and the server's.
   const window = Math.min(facts.agent, facts.setting ?? facts.agent, running ?? launch.tokens);
@@ -60,8 +68,13 @@ export function describeLocalWindow(facts: LocalWindowFacts) {
   const memoryFit = memoryWindow(facts.memory, facts.trained);
   return {
     requested, launch, running, window, limits, memoryFit,
-    reloadNeeded: running !== null && running !== launch.tokens,
+    // Like with like: the --ctx-size the server was started with against the one a load would use now.
+    reloadNeeded: facts.launched !== null && facts.launched !== launch.tokens,
+    // The slots split the window instead of sharing it (no unified KV): n_ctx per slot is about --ctx-size / slots.
+    splitSlots: facts.launched !== null && facts.reported !== null && (facts.slots ?? 1) > 1 && facts.reported * facts.slots! <= facts.launched * 1.05,
     memoryBytes: facts.memory ? facts.memory.baseBytes + facts.memory.perToken * launch.tokens : null,
     memoryAbove: memoryFit !== null && launch.tokens > memoryFit,
+    /** The model alone, before any context cache, takes the whole planning budget. */
+    memoryFull: Boolean(facts.memory && facts.memory.baseBytes >= facts.memory.budget),
   };
 }

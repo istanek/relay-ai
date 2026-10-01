@@ -19,6 +19,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
     try { return JSON.parse(run?.receipt || "null") as RunReceipt | null; } catch { return null; /* Retain the outcome even without a valid receipt. */ }
   }, [run?.receipt]);
   const sources = useMemo(() => Array.from(new Map((receipt?.sources ?? []).map(source => [source.url, source])).values()), [receipt]);
+  const commands = useMemo(() => (receipt?.commands ?? []).filter(command => typeof command?.command === "string"), [receipt]);
   const verification = receipt?.verification, notice = runNotice(run, error), review = reviewSummary(receipt?.semanticReview);
   // tokensPerSecond divides by the whole run, tools and review included; the model's own rate is shown beside it when measured.
   const generation = typeof stats?.speed?.decodeTps === "number" ? stats.speed.decodeTps : null;
@@ -51,7 +52,8 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
       {!!receipt.contract.risks.length && <p>Open risks: {receipt.contract.risks.join("; ")}</p>}
     </div>}
     {receipt.changes.length > 0 && <ul>{receipt.changes.map((change, index) => <li key={index}><code>{change.path}</code> · SHA-256 {change.sha256.slice(0, 12)}</li>)}</ul>}
-    {receipt.commands.length > 0 && <ul>{receipt.commands.map((command, index) => <li key={index}><code>{command.command.slice(0, 300)}</code> · exit {command.exitCode ?? "unknown"}{command.timedOut ? " · timed out" : ""}{command.cancelled ? " · cancelled" : ""}</li>)}</ul>}
+    {/* Receipts written before lib/receipts.ts skipped a failed call's error row hold entries without a command. */}
+    {commands.length > 0 && <ul>{commands.map((command, index) => <li key={index}><code>{command.command.slice(0, 300)}</code> · {command.background ? "ran in the background" : `exit ${command.exitCode ?? "unknown"}`}{command.timedOut ? " · timed out" : ""}{command.cancelled ? " · cancelled" : ""}</li>)}</ul>}
     {verification && <ul>{verification.results.map((result, index) => <li key={index}>{result.passed ? "✓" : "✗"} {result.check.description}: {result.detail}</li>)}</ul>}
     {receipt.semanticReview && <div className="sp-jev-review">
       <strong>{review?.label}</strong><p>{review?.detail}</p>

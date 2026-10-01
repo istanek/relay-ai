@@ -21,10 +21,35 @@
 // equal "current" at large windows; a gap means a new volatile value in the
 // head. The follow-up line shows how much of the previous run's last request
 // the next run's first request reuses. Add --ctx=16384 for a small window.
+// --switch-reasoning saves Off for the model in the model menu between the runs (lib/modelReasoning.ts) and reports
+// each run's enable_thinking and whether the follow-up's head is byte-identical; the rendering here does not model
+// what a chat template itself does with enable_thinking (its generation prompt).
+//
+// --thinking adds a thinking model on llama.cpp: every scripted reply streams reasoning, and a slot replay puts the
+// previous prompt and the generated text in the server's cache, rendered by three kinds of thinking template (every turn
+// shows its reasoning while the request thinks, like Laguna; every turn always, like Qwen3.8; only the turns after the
+// last user message, like Qwen3). Each is run with reasoning_content not sent back (the app's default), sent back for the
+// current run only (SPARK_REASONING_ECHO=run) and for every run the template keeps, earlier runs' within a bound ("all";
+// lib/reasoningEcho.ts), for a full-attention model and for a hybrid model that resumes only from context checkpoints
+// (--checkpoint-min-step 1024, which the app sets for hybrid and sliding-window models, and the default 8192). llama-server
+// b10360 also saves a checkpoint a few tokens before the end of every prompt, so for a turn left out once the attention
+// figure is the closer one. Warm: one slot keeps the conversation from request to request; every request after the first.
+// Cold: the same requests, but each follow-up run starts on an empty slot the app does not see (another task cleared it
+// and the RAM prompt cache did not keep its state, over --cache-ram; a server it did not start restarting), so its first
+// request is processed from scratch. Seen: the same, but the
+// app sees it (its own local server restarted with the app or reloaded before every follow-up) and sends no earlier run's
+// reasoning then (lib/reasoningEcho.ts); only a variant that sends earlier reasoning changes. Prompts: the size of every
+// request's prompt together, what a server without a prompt cache would process.
+// --followups=N plays N follow-up runs instead of one (the later ones each read the script, run it and write a report),
+// --reasoning-scale=X multiplies every reply's reasoning (0.4-1.8 KB at 1), --styles= picks the templates.
+// --bounds=8,none,prev adds variants of "all" with another bound on earlier runs' reasoning: N KB, none (every earlier
+// turn until the horizon moves), or the what-if that only the previous run's turns keep theirs where a follow-up starts
+// (prev; the horizon moves then, which the app does not do). scripts/reasoning-long-run.mjs measures one long run.
 //
 //   node --experimental-strip-types --no-warnings --import ./tests/register.mjs scripts/prefix-replay.mjs
-//     [--endpoint=llama,cloud] [--ctx=32768,262144] [--clock=fixed,tick61]
-//     [--no-cutoff] [--no-steer] [--no-followup] [--quiet] [--snippets] [--json=<file under tests/.tmp/speed-design>]
+//     [--endpoint=llama,cloud] [--ctx=32768,262144] [--clock=fixed,tick61] [--thinking] [--followups=1] [--reasoning-scale=1]
+//     [--styles=preserve,all,turn] [--bounds=16,none,prev] [--no-cutoff] [--no-steer] [--no-followup] [--switch-reasoning] [--quiet]
+//     [--snippets] [--json=<file under tests/.tmp/speed-design>]
 //
 // Nothing here touches a real profile: SPARK_CHAT_DB is :memory:, logging is
 // off, the workspace and agent home are fresh folders under
@@ -35,7 +60,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FIRST_REQUEST, FOLLOWUP_REQUEST, FOLLOWUP_STEPS, NOTES, STEER_MESSAGE, commonPrefix, firstRunSteps, installReplayClock, isCompactedMemory, render, scriptedProvider, text } from "../tests/prefixReplayKit.mjs";
+import { FIRST_REQUEST, FOLLOWUP_REQUEST, FOLLOWUP_STEPS, NOTES, STEER_MESSAGE, commonPrefix, firstRunSteps, installReplayClock, isCompactedMemory, laterFollowUp, render, scriptedProvider, slotReplay, text, withReasoning } from "../tests/prefixReplayKit.mjs";
 
 // ---------------------------------------------------------------- fake clock
 // Installed before any app module is imported. "fixed" runs at real speed from
@@ -55,7 +80,12 @@ const ENDPOINTS = list(option("endpoint", "llama,cloud"));
 const CONTEXTS = list(option("ctx", "32768,262144")).map(Number);
 const CLOCKS = list(option("clock", "fixed,tick61"));
 const WITH_CUTOFF = !option("no-cutoff", false), WITH_STEER = !option("no-steer", false), WITH_FOLLOWUP = !option("no-followup", false);
-const QUIET = Boolean(option("quiet", false)), SNIPPETS = Boolean(option("snippets", false));
+const SWITCH_REASONING = Boolean(option("switch-reasoning", false));
+const QUIET = Boolean(option("quiet", false)), SNIPPETS = Boolean(option("snippets", false)), THINKING = Boolean(option("thinking", false));
+const FOLLOWUPS = WITH_FOLLOWUP ? Math.max(1, Math.floor(Number(option("followups", 1))) || 1) : 0;
+const REASONING_SCALE = Math.max(0.1, Number(option("reasoning-scale", 1)) || 1);
+const STYLES = list(option("styles", "preserve,all,turn")).filter(style => ["preserve", "all", "turn"].includes(style));
+const BOUNDS = option("bounds", false) ? list(option("bounds", "")).filter(bound => bound === "prev" || bound === "none" || Number(bound) >= 0) : [];
 const JSON_OUT = option("json", "");
 
 const repo = resolve(fileURLToPath(new URL("../", import.meta.url)));
@@ -69,11 +99,12 @@ for (const key of Object.keys(process.env)) if (/^LLM_|^REDUCER_|^TYPESAFE_|^X_S
 Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", SPARK_LOG_DIR: "", SPARK_DEFAULT_TEAM: "presets", AGENT_AUTO_LEARN: "false", TYPESAFE_ENABLED: "false", OLLAMA_LAN_DISCOVERY: "false" });
 
 const { useProvider } = await import("../tests/helpers.mjs");
-const { closeDb, createConversation, listRuns } = await import("../lib/db.ts");
+const { closeDb, createConversation, getAgentState, listMessages, listRuns, saveReasoningFrom } = await import("../lib/db.ts");
 const { activeRun } = await import("../lib/runs.ts");
 const { queueMessage } = await import("../lib/steering.ts");
 const { systemMessagesFirst } = await import("../lib/messageOrder.ts");
 const { sseData } = await import("../lib/sse.ts");
+const { saveUiPreferences } = await import("../lib/uiPreferences.ts");
 const { POST: chat } = await import("../app/api/chat/route.ts");
 
 // ---------------------------------------------------------------- divergence analysis
@@ -227,7 +258,19 @@ function freezePerRun(body, entry, memo) {
 }
 
 // ---------------------------------------------------------------- one scenario
-async function scenario(endpoint, ctx, clockMode) {
+/** The what-if --bounds=prev, before a follow-up starts: the horizon (lib/reasoningEcho.ts) moves so that only the previous
+ *  run's turns keep their reasoning; never back. */
+function previousRunOnly(conversationId) {
+  const rows = listMessages(conversationId), from = getAgentState(conversationId).reasoningFrom;
+  const stored = from ? rows.findIndex(row => row.id === from) : -1, at = rows.findIndex(row => row.run_id === rows.at(-1)?.run_id) - 1;
+  if (at > stored) saveReasoningFrom(conversationId, rows[at].id);
+}
+/** SPARK_REASONING_ECHO_EARLIER_KB for a --bounds variant: N KB, none or prev without a bound, '' the app's own. */
+const earlierKb = (bound) => bound === "none" || bound === "prev" ? "1000000" : bound ? String(Number(bound)) : "";
+
+/** restart: the fake server is the app's own local server, and the app restarts with it before every follow-up.
+ *  bound: a --bounds what-if. */
+async function scenario(endpoint, ctx, clockMode, thinking, echo = "off", { restart = false, bound = "" } = {}) {
   const temp = mkdtempSync(join(scratch, "replay-"));
   const workspace = join(temp, "workspace"), agentHome = join(temp, "agent");
   mkdirSync(workspace, { recursive: true }); mkdirSync(agentHome, { recursive: true });
@@ -235,11 +278,20 @@ async function scenario(endpoint, ctx, clockMode) {
   let convId = "";
   const steer = WITH_STEER ? () => queueMessage(convId, activeRun(convId).id, STEER_MESSAGE) : undefined;
   clock.reset();
-  const provider = await scriptedProvider({ runs: [firstRunSteps({ cutoff: WITH_CUTOFF, steer }), FOLLOWUP_STEPS], llama: endpoint === "llama", ctx,
+  // A thinking model streams reasoning before every reply; /props and /apply-template show its template (tests/prefixReplayKit.mjs).
+  const later = Array.from({ length: Math.max(0, FOLLOWUPS - 1) }, (_, index) => laterFollowUp(index + 3));
+  const steps = [firstRunSteps({ cutoff: WITH_CUTOFF, steer }), FOLLOWUP_STEPS, ...later.map(run => run.steps)].map(run => thinking ? withReasoning(run, { scale: REASONING_SCALE }) : run);
+  const provider = await scriptedProvider({ runs: steps, llama: endpoint === "llama", ctx, style: thinking || undefined,
     afterReply: clockMode === "tick61" ? () => clock.advance(61000) : undefined });
   try {
     // The scenario's own log (numbers and ids only), read for its context.compacted lines and removed with the folder.
-    useProvider(provider.url, { LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200", AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: agentHome, SPARK_LOG_DIR: join(temp, "logs") });
+    // restart: the app's own local server (lib/localModels.ts) is the fake one, on LLAMA_PORT; this process stands in for
+    // its pid. A new app process remembers no conversation on it (lib/reasoningEcho.ts).
+    delete process.env.LLAMA_PORT;
+    useProvider(provider.url, { LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200", AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: agentHome, SPARK_LOG_DIR: join(temp, "logs"),
+      SPARK_REASONING_ECHO: echo, SPARK_REASONING_ECHO_EARLIER_KB: earlierKb(bound), ...(restart ? { LLAMA_PORT: new URL(provider.url).port } : {}) });
+    if (restart) globalThis.sparkChatLlama = { pid: process.pid, file: "replay.gguf", loading: null, error: null };
+    const restartApp = () => { if (restart) delete globalThis.sparkReasoningServed; };
     const conversation = createConversation("Prefix replay");
     convId = conversation.id;
     const send = async (content) => {
@@ -247,16 +299,20 @@ async function scenario(endpoint, ctx, clockMode) {
       if (!response.body) throw new Error(`chat route answered ${response.status}: ${await response.text()}`);
       for await (const _ of sseData(response.body)) { /* drain */ }
     };
-    await send(FIRST_REQUEST);
+    const followUp = () => { provider.nextRun(); restartApp(); if (bound === "prev") previousRunOnly(conversation.id); };
+    restartApp(); await send(FIRST_REQUEST);
     const runs = [listRuns(conversation.id).at(-1)];
-    if (WITH_FOLLOWUP) { provider.nextRun(); await send(FOLLOWUP_REQUEST); runs.push(listRuns(conversation.id).at(-1)); }
+    // The model menu's Reasoning for this model, changed between the runs: the follow-up resolves it when it starts.
+    if (WITH_FOLLOWUP && SWITCH_REASONING) saveUiPreferences({ modelReasoning: [{ endpoint: "test", model: "test-model", reasoning: "off" }] });
+    if (WITH_FOLLOWUP) { followUp(); await send(FOLLOWUP_REQUEST); runs.push(listRuns(conversation.id).at(-1)); }
+    for (const run of later) { followUp(); await send(run.request); runs.push(listRuns(conversation.id).at(-1)); }
     const logFile = join(temp, "logs", "spark-chat.log");
     const compactions = (existsSync(logFile) ? readFileSync(logFile, "utf8").split("\n") : []).filter(Boolean).map(line => JSON.parse(line))
       .filter(line => line.event === "context.compacted").map(({ request, beforeTokens, afterTokens, budget, packed, omittedUnits, reduced }) => ({ request, beforeTokens, afterTokens, budget, packed, omittedUnits, reduced }));
     return { captured: provider.captured, auxiliary: provider.auxiliary(), compactions, runs: runs.map(run => ({ status: run.status, error: run.error.slice(0, 160) })) };
   } finally {
     await provider.close();
-    closeDb(); delete globalThis.sparkSteering;
+    closeDb(); delete globalThis.sparkSteering; delete globalThis.sparkChatLlama; delete globalThis.sparkReasoningServed; delete process.env.LLAMA_PORT;
     const rel = relative(scratch, temp);
     if (rel.startsWith("replay-") && !rel.includes("..")) rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
@@ -325,7 +381,10 @@ for (const endpoint of ENDPOINTS) for (const ctx of CONTEXTS) for (const clockMo
   const designed = analyse(captured, order, body => simulate(body, endpoint === "llama", memo, ctx >= 131072));
   const catalog = Buffer.byteLength(JSON.stringify(captured[0]?.body.tools ?? []));
   const head = Buffer.byteLength(text(captured[0]?.body.messages[0]?.content));
-  results.push({ name, endpoint, ctx, clockMode, runs, compactions, auxiliary, readFile: readFileKept(captured), catalogBytes: catalog, firstSystemBytes: head, rows, hoisted, designed,
+  const firstOf = run => captured.find(entry => entry.run === run && entry.body.tools?.length);
+  const reasoning = { run1: firstOf(1)?.body.chat_template_kwargs?.enable_thinking ?? null, run2: firstOf(2)?.body.chat_template_kwargs?.enable_thinking ?? null,
+    sameHead: Boolean(firstOf(1) && firstOf(2)) && text(firstOf(1).body.messages[0].content) === text(firstOf(2).body.messages[0].content) };
+  results.push({ name, endpoint, ctx, clockMode, runs, compactions, auxiliary, readFile: readFileKept(captured), catalogBytes: catalog, firstSystemBytes: head, reasoning, rows, hoisted, designed,
     frozen, totals: totals(rows), hoistedTotals: hoisted && totals(hoisted), inPlaceTotals: inPlace && totals(inPlace), designedTotals: totals(designed),
     frozenTotals: totals(frozen), frozenInPlaceTotals: frozenInPlace && totals(frozenInPlace),
     designedInPlaceTotals: designedInPlace && totals(designedInPlace) });
@@ -360,6 +419,10 @@ if (WITH_FOLLOWUP) {
     console.log(`  ${result.name.padEnd(40)} ${kb(row.prefix)} of ${kb(before.bytes)} KB previous = ${pct(row.prefix, before.bytes)} of it; ${pct(row.prefix, row.bytes)} of the new request`);
   }
 }
+if (WITH_FOLLOWUP && SWITCH_REASONING) {
+  console.log("\n=== Reasoning switched to Off between the runs: enable_thinking in each run's first request, and the follow-up's head against the first run's");
+  for (const result of results) console.log(`  ${result.name.padEnd(40)} run 1 ${String(result.reasoning.run1).padEnd(5)}  run 2 ${String(result.reasoning.run2).padEnd(5)}  head ${result.reasoning.sameHead ? "byte-identical" : "CHANGED"}`);
+}
 // Step 5 (compaction with hysteresis): history is rewritten only by a compaction step, so a warm request that re-processes
 // more than half of the prompt must be one; at a large window the 20 KB read_file stays in full for the whole run.
 // The conversation's request counter starts at 1 and the scenario has no retries, so request k is captured row k.
@@ -387,4 +450,49 @@ for (const result of results) {
   console.log(`\n=== Every divergence source, ${result.name}: requests where it changed, and what it alone would re-process (KB, share of all warm bytes)`);
   for (const [key, item] of [...ranked].sort((a, b) => b[1].invalidates - a[1].invalidates)) console.log(`  ${String(item.count).padStart(3)}x ${kb(item.invalidates)} ${pct(item.invalidates, warm)}  ${key}`);
 }
-if (JSON_OUT) { writeFileSync(JSON_OUT, JSON.stringify(results, null, 1)); console.log(`\nDetails: ${JSON_OUT}`); }
+// ---------------------------------------------------------------- thinking models on llama.cpp
+// The slot replay (tests/prefixReplayKit.mjs) keeps the generated text in the cache, so an assistant turn rendered without
+// the reasoning the model wrote differs from the cache where the previous prompt ended. Each echo setting is a run of the
+// app of its own, so its compaction steps count the reasoning it sends.
+const thinking = [];
+if (THINKING) {
+  const warm = (rows, key) => rows.slice(1).reduce((n, row) => n + row[key], 0);
+  const sum = (rows, key) => rows.reduce((n, row) => n + row[key], 0);
+  const LABELS = { off: "not sent", run: "this run", all: "all runs" };
+  const label = (echo, bound) => `${LABELS[echo]}${bound === "prev" ? "+prev" : bound === "none" ? " no bound" : bound ? ` ${bound}KB` : ""}`;
+  console.log(`\n=== Thinking model on llama.cpp: slot replay, the cache holds the previous prompt and the generated text (reasoning ${(0.4 * REASONING_SCALE).toFixed(1)}-${(1.8 * REASONING_SCALE).toFixed(1)} KB per reply; ${FOLLOWUPS + 1} runs)`);
+  console.log("    templates: all = every turn while thinking (Laguna), preserve = every turn always (Qwen3.8), turn = after the last user message (Qwen3).");
+  console.log("    reasoning_content (SPARK_REASONING_ECHO, lib/reasoningEcho.ts): not sent (the app's default), this run only (run), every run the template");
+  console.log("    keeps with earlier runs' within 16 KB (all; for turn the same as run); all N KB / all no bound: another bound on earlier runs' reasoning;");
+  console.log("    all+prev: what-if, only the previous run's turns keep theirs where a follow-up starts (--bounds).");
+  console.log("    turns: assistant turns sent with reasoning / all sent. exact: warm requests extending the whole cache. KB processed; hybrid resumes only");
+  console.log("    from context checkpoints (--checkpoint-min-step 1024 as the app starts hybrid models, 8192 the server default). warm: one slot keeps");
+  console.log("    the conversation, requests after the first. cold: the same requests, each follow-up's first processed from scratch (a cold start the app");
+  console.log("    does not see). seen: the same, the app sees it (its own server restarted before every follow-up). prompts: every request's prompt");
+  console.log("    together. r0: the first requests of runs 2 and on, warm. steps: compaction steps.");
+  console.log("  template ctx     reasoning      turns  exact | warm KB attn / 1024 / 8192 | cold KB attn / 1024 | seen KB attn / 1024 | prompts KB | r0 KB attn / 1024 | steps");
+  for (const style of STYLES) for (const ctx of CONTEXTS) for (const [echo, bound] of style === "turn" ? [["off"], ["run"]] : [["off"], ["run"], ["all"], ...BOUNDS.map(bound => ["all", bound])]) {
+    const { captured, runs, compactions } = await scenario("llama", ctx, CLOCKS[0], style, echo, { bound });
+    const turns = captured.reduce((n, entry) => n + entry.body.messages.filter(message => message.role === "assistant" && message.reasoning_content).length, 0);
+    const all = captured.reduce((n, entry) => n + entry.body.messages.filter(message => message.role === "assistant").length, 0);
+    const rows = slotReplay(captured, style, { minStep: 1024 }), coarse = slotReplay(captured, style, { minStep: 8192 }), cold = slotReplay(captured, style, { minStep: 1024, cold: true });
+    const firsts = rows.filter((row, index) => row.run > 1 && rows[index - 1]?.run !== row.run);
+    const follow = { attention: firsts.reduce((n, row) => n + row.attention, 0), hybrid: firsts.reduce((n, row) => n + row.hybrid, 0) };
+    // Only a variant that sends an earlier run's reasoning changes when the app sees the restart.
+    const earlier = captured.some(entry => entry.run > 1 && entry.body.messages.some(message => message.reasoning_content && !captured.some(other => other.run === entry.run && other.reply?.thinking === message.reasoning_content)));
+    const seenRows = earlier ? slotReplay((await scenario("llama", ctx, CLOCKS[0], style, echo, { restart: true, bound })).captured, style, { minStep: 1024, cold: true }) : cold;
+    const item = { style, ctx, echo, bound: bound ?? null, runs, turns, assistantTurns: all, exact: rows.slice(1).filter(row => row.exact).length, warm: rows.length - 1,
+      attention: warm(rows, "attention"), hybrid: warm(rows, "hybrid"), hybrid8192: warm(coarse, "hybrid"), coldAttention: warm(cold, "attention"), coldHybrid: warm(cold, "hybrid"),
+      seenAttention: warm(seenRows, "attention"), seenHybrid: warm(seenRows, "hybrid"), prompts: sum(rows, "bytes"),
+      followAttention: follow.attention, followHybrid: follow.hybrid, compactions: compactions.length, rows };
+    thinking.push(item);
+    console.log(`  ${style.padEnd(8)} ${String(ctx).padEnd(6)} ${label(echo, bound).padEnd(11)} ${`${turns}/${all}`.padStart(8)} ${`${item.exact}/${item.warm}`.padStart(6)} | ${kb(item.attention)} /${kb(item.hybrid)} /${kb(item.hybrid8192)} | ${kb(item.coldAttention)} /${kb(item.coldHybrid)} | ${earlier ? `${kb(item.seenAttention)} /${kb(item.seenHybrid)}` : `${"-".padStart(6)} /${"-".padStart(6)}`} |   ${kb(item.prompts)} | ${kb(item.followAttention)} /${kb(item.followHybrid)} | ${String(item.compactions).padStart(3)}`);
+    if (!QUIET && echo !== "off") {
+      console.log(`      req run.rnd  step                              KB  exact  attn KB  hybrid KB`);
+      rows.forEach((row, index) => console.log(`      ${String(index + 1).padStart(3)} ${`${row.run}.${row.round}`.padEnd(7)} ${row.step.slice(0, 32).padEnd(33)} ${kb(row.bytes)}  ${row.exact ? "yes" : " - "}  ${kb(row.attention)}   ${kb(row.hybrid)}`));
+    }
+    if (runs.some(run => run.status !== "completed")) console.log(`      runs: ${runs.map(run => `${run.status}${run.error ? ` (${run.error})` : ""}`).join(", ")}`);
+  }
+}
+
+if (JSON_OUT) { writeFileSync(JSON_OUT, JSON.stringify(THINKING ? { results, thinking } : results, null, 1)); console.log(`\nDetails: ${JSON_OUT}`); }

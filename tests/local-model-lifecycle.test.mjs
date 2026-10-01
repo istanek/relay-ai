@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeDb, getSetting, setSetting } from "../lib/db.ts";
 import * as local from "../lib/localModels.ts";
@@ -389,6 +389,38 @@ test("hybrid and sliding-window models start with --checkpoint-min-step 1024 whe
   await local.loadLocalModel(hybrid); assert.equal(arg(h.children.at(-1), "--checkpoint-min-step"), undefined, "llama-server reads the user's variable itself");
 });
 
+// b10360's own lines for the checkpoint count, its default wrapped onto the next line.
+const HELP_B10360 = HELP + "-ctxcp, --ctx-checkpoints, --swa-checkpoints N\n                                        max number of context checkpoints to create per slot (default:\n"
+  + "                                        32)[(more info)](https://github.com/ggml-org/llama.cpp/pull/15293)\n                                        (env: LLAMA_ARG_CTX_CHECKPOINTS)\n";
+test("hybrid and sliding-window models keep at most 8 prompt checkpoints per slot when the build lists the flag; a user's count is theirs and logged", async () => {
+  const h = setup(); h.help = HELP_B10360; process.env.SPARK_LOG_DIR = join(temp.path, "logs");
+  const hybrid = modelFile("coder-fixture.gguf", qwen3next()), swa = modelFile("laguna-fixture.gguf", laguna()), plain = modelFile("plain-fixture.gguf", llama(32768));
+  await local.loadLocalModel(hybrid); assert.equal(arg(h.children.at(-1), "--ctx-checkpoints"), "8");
+  assert.deepEqual(h.children.at(-1).args.slice(h.children.at(-1).args.indexOf("--jinja") + 1), ["--checkpoint-min-step", "1024", "--ctx-checkpoints", "8"]);
+  await local.loadLocalModel(swa); assert.equal(arg(h.children.at(-1), "--ctx-checkpoints"), "8");
+  await local.loadLocalModel(plain); assert.equal(arg(h.children.at(-1), "--ctx-checkpoints"), undefined, "a full-attention model makes no checkpoints");
+  process.env.LLAMA_EXTRA_ARGS = "-ctxcp 16";
+  await local.loadLocalModel(hybrid);
+  assert.equal(arg(h.children.at(-1), "--ctx-checkpoints"), undefined); assert.equal(arg(h.children.at(-1), "-ctxcp"), "16", "the user's flag, once");
+  process.env.LLAMA_EXTRA_ARGS = "--swa-checkpoints=2";
+  await local.loadLocalModel(hybrid); assert.equal(arg(h.children.at(-1), "--ctx-checkpoints"), undefined);
+  process.env.LLAMA_EXTRA_ARGS = ""; process.env.LLAMA_ARG_CTX_CHECKPOINTS = "4";
+  await local.loadLocalModel(hybrid); assert.equal(arg(h.children.at(-1), "--ctx-checkpoints"), undefined, "llama-server reads the user's variable itself");
+  assert.deepEqual(h.helpCalls, [process.execPath], "one --help for the build");
+  assert.deepEqual(logged("local_model.spawned").map(entry => [entry.kind, entry.checkpointMinStep, entry.ctxCheckpoints]),
+    [["hybrid", 1024, 8], ["sliding-window", 1024, 8], [null, null, null], ["hybrid", 1024, 16], ["hybrid", 1024, 2], ["hybrid", 1024, 4]]);
+});
+
+test("a build that names only --swa-checkpoints gets that spelling; one that names neither keeps its own count", async () => {
+  const h = setup(); h.help = HELP + "--swa-checkpoints N                     max number of SWA checkpoints per slot (default: 3)\n"; process.env.SPARK_LOG_DIR = join(temp.path, "logs");
+  await local.loadLocalModel(modelFile("coder-fixture.gguf", qwen3next()));
+  assert.equal(arg(h.children.at(-1), "--swa-checkpoints"), "8"); assert.equal(arg(h.children.at(-1), "--ctx-checkpoints"), undefined);
+  delete globalThis.sparkLlamaHelp; h.help = HELP; // another build: its help is read again
+  await local.loadLocalModel(modelFile("laguna-fixture.gguf", laguna()));
+  assert.equal(arg(h.children.at(-1), "--swa-checkpoints"), undefined); assert.equal(arg(h.children.at(-1), "--ctx-checkpoints"), undefined);
+  assert.deepEqual(logged("local_model.spawned").map(entry => entry.ctxCheckpoints), [8, null], "unknown: the build's count is not named");
+});
+
 test("an older llama-server whose --help lacks the flag starts a hybrid model without it", async () => {
   const h = setup(); h.help = "-c,    --ctx-size N\n--swa-full\n";
   const loaded = await local.loadLocalModel(modelFile("coder-fixture.gguf", qwen3next()));
@@ -397,7 +429,7 @@ test("an older llama-server whose --help lacks the flag starts a hybrid model wi
 });
 
 test("the window facts read the running server's n_ctx and slots, the model's trained context and a memory estimate, without asking the server again", async () => {
-  const h = setup(); h.help = HELP; h.props = { default_generation_settings: { n_ctx: 32768 }, total_slots: 4 };
+  const h = setup(); h.help = HELP_B10360; h.props = { default_generation_settings: { n_ctx: 32768 }, total_slots: 4 };
   process.env.SPARK_LOG_DIR = join(temp.path, "logs"); process.env.LLM_CONTEXT_TOKENS = "262144"; process.env.LLAMA_MAX_CTX = "32768";
   localConnection();
   const GiB = 1024 ** 3;
@@ -408,8 +440,13 @@ test("the window facts read the running server's n_ctx and slots, the model's tr
   assert.deepEqual(logged("local_model.ready").map(entry => [entry.ctx, entry.slots]), [[32768, 4]]);
   const requests = h.requests.length, facts = await localWindowFacts();
   assert.equal(h.requests.length, requests, "the facts come from what the load recorded");
-  assert.deepEqual({ ...facts, memory: undefined }, { setting: null, legacy: 32768, agent: 262144, model: "coder-fixture", trained: 262144, launched: 32768, reported: 32768, slots: 4, memory: undefined, checkpointMinStep: 1024, kind: "hybrid" });
+  // Qwen3-Coder-Next's recurrent state per sequence (75 MiB): one per slot, and what each prompt checkpoint copies.
+  const state = 36 * (3 * 8192 + 128 * 4096) * 4;
+  assert.deepEqual({ ...facts, memory: undefined }, { setting: null, legacy: 32768, agent: 262144, model: "coder-fixture", trained: 262144, launched: 32768, reported: 32768, slots: 4, memory: undefined,
+    checkpointMinStep: 1024, ctxCheckpoints: 8, checkpointBytes: state, kind: "hybrid" });
   assert.equal(facts.memory.perToken, 24576); assert.equal(facts.memory.budget, (48 + 16) * GiB * .7);
+  const weights = statSync(join(process.env.SPARK_AGENT_HOME, "models", "coder-fixture.gguf")).size;
+  assert.equal(facts.memory.baseBytes, weights + GiB + state * (4 + 8), "the state of 4 slots and 8 checkpoints of one busy slot");
   const view = describeLocalWindow(facts);
   assert.equal(view.window, 32768); assert.deepEqual(view.limits, ["legacy"]); assert.equal(view.reloadNeeded, false);
   await local.stopLocalServer();

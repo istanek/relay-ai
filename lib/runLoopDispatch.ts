@@ -2,12 +2,13 @@ import { addAttachment, addMessage, getObservation } from "./db";
 import { archiveIfLarge, withHandle } from "./observations";
 import { STAGE_ICONS, STAGE_LABELS, executeTool } from "./tools";
 import { classifyFailure } from "./failures";
+import { isBackgroundPoll } from "./backgroundCommands";
 import { botIdentity, type BotHandoff } from "./botTypes";
 import { SUMMARY_TIME_REASON } from "./runBudget";
 import { log } from "./log";
 import type { ToolCall } from "./provider";
 import type { Attachment } from "./types";
-import { INSPECTION_TOOLS, type LoopVerdict, type RepeatGuard, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
+import { INSPECTION_TOOLS, waitDeadline, type LoopVerdict, type RepeatGuard, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
 
 /**
  * Execution and recording of one tool call inside the agent loop, the
@@ -37,12 +38,21 @@ export function observeProgress(ctx: RunContext, verdict: LoopVerdict, name: str
   if (measured.stop) verdict.stagnating = true;
 }
 
-/** Repeated inspections need measured ranges/content rather than exact argument equality; only a third identical batch of actions counts as looping. */
-export function isRepeatedActionLoop(repeat: RepeatGuard, toolCalls: ToolCall[]): boolean {
+/** Repeated inspections need measured ranges/content rather than exact argument equality; only a third identical batch of actions counts as looping.
+ * Repeating a background command this run still reports on reads its newer output (lib/backgroundCommands.ts): an
+ * inspection too, which the measured-progress guard still stops when no new output comes. */
+export function isRepeatedActionLoop(repeat: RepeatGuard, toolCalls: ToolCall[], runId?: string): boolean {
   const signature = JSON.stringify(toolCalls.map(call => call.function));
   repeat.repeated = signature === repeat.previousActions ? repeat.repeated + 1 : 1;
   repeat.previousActions = signature;
-  return repeat.repeated >= 3 && !toolCalls.every(call => INSPECTION_TOOLS.has(call.function.name));
+  return repeat.repeated >= 3 && !toolCalls.every(call => INSPECTION_TOOLS.has(call.function.name) || isPoll(call, runId));
+}
+function isPoll(call: ToolCall, runId?: string): boolean {
+  if (call.function.name !== "run_command" || !runId) return false;
+  try {
+    const args = JSON.parse(call.function.arguments || "{}");
+    return args?.background === true && typeof args.command === "string" && isBackgroundPoll(runId, args.command);
+  } catch { return false; }
 }
 
 export type DispatchDeps = { ctx: RunContext; speaker: Speaker; verdict: LoopVerdict; ledger: RunLedger; requestIndex: number; looping: boolean; handoff: (id: string, reason: string) => Promise<BotHandoff> };
@@ -72,14 +82,16 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
     const toolSignal = name === "x_search" && ctx.remainingMs
       ? AbortSignal.any([...(ctx.signal ? [ctx.signal] : []), AbortSignal.timeout(Math.max(1, Math.floor(ctx.remainingMs() - ctx.summaryReserveMs)))])
       : ctx.signal;
-    const result = await executeTool(name, args, { conversationId: ctx.conversationId, workspace: ctx.root, signal: toolSignal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model, handoff: deps.handoff });
+    const result = await executeTool(name, args, { conversationId: ctx.conversationId, workspace: ctx.root, signal: toolSignal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model, handoff: deps.handoff, modelReasoning: ctx.modelReasoning,
+      progress: progress => ctx.emit({ type: "stage", id: call.id, label, icon, state: "active", detail: progress }), waitUntil: waitDeadline(ctx) });
     payload = JSON.stringify(result.result);
     detail = result.detail;
     // A tool attempt (including planning or a failed read) does not make
     // it valid to ask again for this already approved transfer. Keep the
     // narrow recipient-specific guard active; repair remains once per run.
-    const outcome = result.result as { error?: unknown; cancelled?: boolean; timedOut?: boolean; exitCode?: number | null } | null;
-    if (outcome?.error || outcome?.timedOut || (name === "run_command" && outcome?.exitCode !== 0)) state = "error";
+    // A background command that still runs has no exit code yet; it started as asked.
+    const outcome = result.result as { error?: unknown; cancelled?: boolean; timedOut?: boolean; exitCode?: number | null; running?: boolean } | null;
+    if (outcome?.error || outcome?.timedOut || (name === "run_command" && outcome?.exitCode !== 0 && !outcome?.running)) state = "error";
     if (outcome?.cancelled) state = "stopped";
     // Structured fields only: a command line can carry credentials, and the tool row already holds the text.
     if (state !== "done") log("warn", "tool.result", { runId: ctx.runId, tool: name, state, exitCode: outcome?.exitCode ?? null, timedOut: Boolean(outcome?.timedOut), cancelled: Boolean(outcome?.cancelled) });

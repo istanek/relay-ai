@@ -18,7 +18,8 @@ export const qwen3next = (context = 262144) => [["general.architecture", "qwen3n
 /** Qwen3.8-27B: hybrid, 65 blocks (one of them MTP), 4 KV heads of 256. */
 export const qwen35 = () => [["general.architecture", "qwen35"], ["qwen35.block_count", 65], ["qwen35.context_length", 262144], ["qwen35.embedding_length", 5120],
   ["qwen35.attention.head_count", 24], ["qwen35.attention.head_count_kv", 4], ["qwen35.attention.key_length", 256], ["qwen35.attention.value_length", 256],
-  ["qwen35.ssm.conv_kernel", 4], ["qwen35.ssm.inner_size", 6144], ["qwen35.full_attention_interval", 4]];
+  ["qwen35.ssm.conv_kernel", 4], ["qwen35.ssm.state_size", 128], ["qwen35.ssm.group_count", 16], ["qwen35.ssm.time_step_rank", 48], ["qwen35.ssm.inner_size", 6144],
+  ["qwen35.full_attention_interval", 4]];
 /** Laguna-XS-2.1: sliding-window attention (512), per-layer head counts. */
 export const laguna = () => [["general.architecture", "laguna"], ["laguna.block_count", 40], ["laguna.context_length", 262144], ["laguna.embedding_length", 2048],
   ["laguna.attention.head_count", Array.from({ length: 40 }, (_, i) => i % 4 ? 64 : 48)], ["laguna.attention.head_count_kv", 8], ["laguna.attention.key_length", 128],

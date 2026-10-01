@@ -8,16 +8,18 @@ import type { CoverageGap } from "./types";
  * reported but never decide a status (model-jaggedness: irrelevant context is a
  * distractor, so trimming it is the recommended practice, not a defect).
  */
-export const GAP_ORDER: readonly CoverageGap[] = ["answer_truncated", "request_truncated", "evidence_truncated", "tools_omitted", "criteria_omitted", "actions_truncated", "context_trimmed", "context_omitted", "attachment_truncated", "images_omitted"];
+export const GAP_ORDER: readonly CoverageGap[] = ["answer_truncated", "request_truncated", "evidence_truncated", "tools_omitted", "criteria_omitted", "actions_truncated", "context_trimmed", "context_omitted", "earlier_runs_omitted", "attachment_truncated", "images_omitted"];
 
-/** Question ids (or the criterion_* wildcard) whose decision a gap can invalidate; an empty list means informational only. */
+/** Question ids (or the criterion_* wildcard) whose decision a gap can invalidate; an empty list means informational only.
+ * earlier_runs_omitted is informational: a follow-up's review got no earlier-run results at all before they were added,
+ * and a gap in what it now gets must not route a run differently from then. */
 export const GAP_EFFECTS: Record<CoverageGap, readonly string[]> = {
   answer_truncated: ["addresses_request", "unsupported_completion", "research_grounded", "criterion_*"],
   request_truncated: ["addresses_request"],
   evidence_truncated: ["unsupported_completion", "research_grounded", "criterion_*"],
   tools_omitted: ["unsupported_completion", "research_grounded", "criterion_*"],
   criteria_omitted: ["criterion_*"],
-  actions_truncated: [], context_trimmed: [], context_omitted: [], attachment_truncated: [], images_omitted: [],
+  actions_truncated: [], context_trimmed: [], context_omitted: [], earlier_runs_omitted: [], attachment_truncated: [], images_omitted: [],
 };
 
 /** Gaps in the tool results themselves; they set the Jev-facing `evidence_coverage` and raise the flag threshold of unsupported_completion. A shortened requested_action is not one: the completion question already treats the action text as intent, not evidence. */

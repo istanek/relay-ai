@@ -2,6 +2,7 @@ import { saveConfigValues } from "./credentials";
 import { envKey, readConfig, type Endpoint } from "./provider";
 import { harnessSettings } from "./harnessSettings";
 import { boundedNumber } from "./limits";
+import { minimumLocalWindow } from "./localWindowMinimum";
 
 export const llamaPort = () => Number(process.env.LLAMA_PORT ?? 8080);
 export const llamaBaseUrl = () => `http://127.0.0.1:${llamaPort()}/v1`;
@@ -18,20 +19,29 @@ export function localServerConnection(endpoints: Endpoint[] = readConfig().endpo
   return endpoints.find(endpoint => endpoint.type === "openai" && sameServer(endpoint.baseUrl, llamaBaseUrl()));
 }
 
-/** LLAMA_MAX_CTX from config.env, which set the launch window before the local connection did; in the connection's range. */
-export function legacyWindow(): number | null {
+/** LLAMA_MAX_CTX from config.env as written, in the connection's range: it set the launch window before the local
+ * connection did, and older versions of the app still read it (lib/connections.ts keeps it equal to the connection's). */
+export function legacyRequested(): number | null {
   const raw = process.env.LLAMA_MAX_CTX?.trim();
   return raw && Number.isFinite(Number(raw)) && Number(raw) > 0 ? boundedNumber(raw, 0, 4096, 1000000) : null;
+}
+
+/** The window LLAMA_MAX_CTX asks for, never below the smallest one the agent works in: an old small value would leave
+ * every request too small and, shown in the connection's field, fail every settings save. */
+export function legacyWindow(): number | null {
+  const requested = legacyRequested();
+  return requested === null ? null : Math.max(requested, minimumLocalWindow());
 }
 
 /**
  * The inputs of the local server window (lib/localWindow.ts): the local connection's saved window,
  * read like contextLimit() reads it, LLAMA_MAX_CTX and the Agent setting.
  */
-export function localWindowSetting(): { setting: number | null; legacy: number | null; agent: number } {
+export function localWindowSetting(): { setting: number | null; legacy: number | null; legacyRequested?: number; agent: number } {
   const connection = localServerConnection(), raw = connection ? process.env[envKey(connection.id, "CONTEXT_TOKENS")] : undefined;
   const setting = raw && Number.isFinite(Number(raw)) ? boundedNumber(raw, 0, 4096, 1000000) : null;
-  return { setting, legacy: legacyWindow(), agent: harnessSettings().contextTokens };
+  const requested = legacyRequested(), legacy = legacyWindow();
+  return { setting, legacy, ...(requested !== null && requested !== legacy ? { legacyRequested: requested } : {}), agent: harnessSettings().contextTokens };
 }
 
 /** A successfully loaded model must also be reachable through the model picker. */
