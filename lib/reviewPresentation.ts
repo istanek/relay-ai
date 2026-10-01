@@ -198,6 +198,23 @@ export function reviewSummary(review?: SemanticReview | null): { label: string; 
   const why = `${parts.length ? parts.join(" ") : "Jev did not reach a clear judgment."}${limited ? " Some inputs were shortened or omitted." : ""}`;
   return { label: NOT_VERIFIED, detail: `${why} This is not a confirmed error or a verification pass.`, tone: "unverified" };
 }
+/** The questions an abstention leans toward a problem on; none for any other verdict, nor for an explained blocker, which states its own reason. */
+function abstentionLeans(review: SemanticReview): string[] {
+  return review.status === "uncertain" && reviewAnswers(review).addresses_request?.decision !== "explains_blocker" ? negativeLeans(review) : [];
+}
+/**
+ * The reason a review gives for its run's outcome, as the run records it when it needs review (run.error, the run record,
+ * run.finished, a delegating parent's worker result) and as its Jev step and banner say it: for an abstention that leans
+ * toward a problem, where it leans, not Jev's "no clear judgment" detail; otherwise Jev's own detail.
+ */
+export function reviewReason(review: SemanticReview): string {
+  const leaning = abstentionLeans(review);
+  return leaning.length ? `Jev could not decide, but leans toward a problem: ${leanList(review, leaning)}.` : review.detail;
+}
+/** Whether a run's error text is its review's reason (or the review detail runs recorded before 2026-10-01), not a failure to show apart. */
+export function isReviewReason(text: string | null | undefined, review?: SemanticReview | null): boolean {
+  return Boolean(text && review && (text === review.detail || text === reviewReason(review)));
+}
 /** The review stored in a finished run's receipt, for lists and exports; null without one or when the receipt is damaged. */
 export function runReview(run?: Pick<AgentRun, "receipt"> | null): SemanticReview | null {
   try { return (JSON.parse(run?.receipt || "null") as RunReceipt | null)?.semanticReview ?? null; } catch { return null; }
@@ -279,14 +296,13 @@ export function runNotice(run?: AgentRun, error?: string | null): { tone: "error
   if (run?.status === "failed") return { tone: "error", title: "Task failed", message: "The agent could not finish this task." };
   let receipt: RunReceipt | null = null;
   try { receipt = JSON.parse(run?.receipt || "null"); } catch { /* Older records may lack a receipt. */ }
-  if (error && error !== receipt?.semanticReview?.detail) return { tone: "error", title: "Task failed", message: "The agent could not finish this task." };
+  if (error && !isReviewReason(error, receipt?.semanticReview)) return { tone: "error", title: "Task failed", message: "The agent could not finish this task." };
   if (receipt?.verification?.passed === false) return { tone: "error", title: "Checks failed", message: "One or more acceptance checks did not pass." };
   if (run?.status === "needs_review") {
     const review = receipt?.semanticReview;
     if (review?.status === "concern") return { tone: "warning", title: "Review needed", message: review.detail };
     // An explained blocker speaks for itself in the answer; a lean toward a problem is why the run waits for the user.
-    const leaning = review?.status === "uncertain" && reviewAnswers(review).addresses_request?.decision !== "explains_blocker" ? negativeLeans(review) : [];
-    if (review && leaning.length) return { tone: "warning", title: "Review needed", message: `Jev could not decide, but leans toward a problem: ${leanList(review, leaning)}.` };
+    if (review && abstentionLeans(review).length) return { tone: "warning", title: "Review needed", message: reviewReason(review) };
     if (review?.status === "uncertain" || review?.status === "unavailable") return null;
     return { tone: "warning", title: "Review needed", message: "This result could not be fully verified." };
   }

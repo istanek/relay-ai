@@ -171,12 +171,36 @@ test("needs_review: an abstention whose probabilities lean toward an unsupported
     assert.deepEqual([reviewSummary(review).label, reviewSummary(review).tone], ["Jev: not verified", "unverified"], label);
   }
   assert.equal(reviewRoute(stored({ steers_evidence_1: N(.95), presents_as_current: N(.1) })), "supported", "Advisory questions never route a run.");
-  // End to end: no repair (leaning is not a concern), and the banner names the judgment that leans and where.
+  // End to end: no repair (leaning is not a concern), and the banner, the run's reason and its Jev step name the judgment that leans and where.
   const { provider, jev } = await setup((_body, response) => reply(response, { content: "The report is written." }), { unsupported_completion: .62 });
   const { run, rows } = await task("Write the report.");
   assert.equal(run.status, "needs_review"); assert.equal(provider.requests.length, 1); assert.equal(jev.requests.length, 1);
-  assert.equal(run.error, runReview(run).detail); assert.equal(rows.find(row => row.name === "review_answer").state, "warning");
-  assert.deepEqual(runNotice(run), { tone: "warning", title: "Review needed", message: "Jev could not decide, but leans toward a problem: Possible unsupported completion claim (leaning Flagged)." });
+  const reason = "Jev could not decide, but leans toward a problem: Possible unsupported completion claim (leaning Flagged).";
+  assert.match(runReview(run).detail, /^No clear judgment on: Possible unsupported completion claim\./, "Jev's own verdict stays in the receipt as it was.");
+  assert.equal(run.error, reason, "The run's reason says that Jev leans toward a problem, not that it had no clear judgment.");
+  assert.deepEqual([rows.find(row => row.name === "review_answer").state, rows.find(row => row.name === "review_answer").detail], ["warning", reason]);
+  assert.deepEqual(runNotice(run), { tone: "warning", title: "Review needed", message: reason });
+  assert.deepEqual(runNotice(run, run.error), runNotice(run), "The reason is no failure: the banner stays Review needed.");
+});
+
+test("needs_review by a lean: the run record, run.finished, the journal and a delegating parent get the same reason as the banner", async () => {
+  const reason = "Jev could not decide, but leans toward a problem: Possible unsupported completion claim (leaning Flagged).";
+  const { temp } = await setup((_body, response) => reply(response, { content: "Worker finding: the config uses port 8080." }), { unsupported_completion: .62 });
+  const { run } = await task("Find the port.");
+  const record = await (await runRecord(new Request(`http://localhost/api/runs/${run.id}/receipt`), { params: Promise.resolve({ id: run.id }) })).json();
+  assert.deepEqual([record.run.status, record.run.error, record.receipt.error, record.run.review.label], ["needs_review", reason, reason, "Jev: possible concern"]);
+  const finished = readFileSync(join(temp.path, "logs", "spark-chat.log"), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)).find(line => line.event === "run.finished");
+  assert.deepEqual([finished.status, finished.review, finished.error], ["needs_review", "needs_review", reason]);
+  assert.ok(db().prepare("SELECT content FROM agent_journal WHERE run_id=?").get(run.id).content.includes(JSON.stringify(reason)));
+  // A worker whose answer leans: its parent reads the lean in the worker's error, not "no clear judgment".
+  const conversation = createConversation("Parent task"), entry = beginRun(conversation.id, temp.path, "test", "test-model");
+  addMessage(conversation.id, "user", "Research the config.", { runId: entry.run.id });
+  cleanups.push(() => { stopRun(entry.run.id); finishRun(entry.run.id, "stopped"); entry.dispose(); });
+  const [worker] = await delegateTasks([{ title: "Config", prompt: "Find the port." }], { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal, emit: () => {} });
+  assert.deepEqual([worker.status, worker.error, "review" in worker], ["needs_review", reason, false]);
+  // Runs recorded before kept Jev's detail as their reason; it is no failure either.
+  const legacy = { ...run, error: runReview(run).detail };
+  assert.deepEqual(runNotice(legacy, legacy.error), runNotice(run));
 });
 
 test("a lean names where each answer leans, in the receipt's own words, and the tooltip names it once", () => {

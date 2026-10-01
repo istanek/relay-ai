@@ -396,6 +396,16 @@ Druhá nezávislá kontrola (2026-10-01):
   (report nad uloženými výsledky fáze C beze změny, jen řádek s prahy nese `problemLean`). Test: posudky uložené
   při 0,55 a 0,65 (směrování, odznak, banner a řádek podle vlastního okraje, u volby i která cesta mimo výsledek
   se jmenuje), posudek fáze B s `choiceConcern` 0,80 a posudek bez `problemLean`.
+- **Důvod běhu u náklonu říká, že se Jev kloní k problému.** needs_review kvůli náklonu ukládal jako důvod
+  běhu detail posudku („No clear judgment on: … This is neither a verification pass nor a confirmed error.“),
+  takže `run.error`, pole `error` ve staženém záznamu běhu, řádek `run.finished`, deník běhu i výsledek
+  delegovaného workera pro rodičovský model tvrdily „bez jasného úsudku“, zatímco banner a odznak říkaly „leans
+  toward a problem“; rodič se o náklonu workera nedozvěděl. Důvodem je teď `reviewReason`: u zdržení s náklonem
+  věta banneru („Jev could not decide, but leans toward a problem: … (leaning …).“), jinak detail posudku jako
+  dosud (výhrada, vysvětlená překážka). Stejnou větu má krok Jeva v Run details a Tool history; Run details ji
+  nevypisuje podruhé jako chybový řádek (`isReviewReason`, i u starších běhů s detailem posudku). Uložený posudek
+  (`semanticReview.detail`) ani výsledek nástroje, který vidí model, se nemění. Test: běh, záznam, `run.finished`,
+  deník a worker s náklonem.
 
 ## Mimochodem: databáze profilu (opraveno 2026-09-23 dopoledne)
 

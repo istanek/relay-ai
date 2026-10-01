@@ -5,7 +5,7 @@ import { hasVerifiableArtifacts, verificationIsCurrent } from "./artifactVerific
 import { isPendingHandoffReply } from "./handoffContinuation";
 import { harnessSettings } from "./harnessSettings";
 import { reviewAnswer } from "./typesafe";
-import { reviewAnswers, reviewRoute } from "./reviewPresentation";
+import { reviewAnswers, reviewReason, reviewRoute } from "./reviewPresentation";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { classifyFailure } from "./failures";
 import { observeProgress } from "./runLoopDispatch";
@@ -84,11 +84,12 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
       const review = await reviewAnswer(ctx.conversationId, ctx.runId, content, ctx.signal);
       addTime(ledger.speed, "reviewMs", reviewStarted);
       // The step says what the run's badge says: ✓ only when Jev supported the answer, a neutral "?" when it could not verify
-      // it (not a warning: an abstention is no concern), "!" when it found a problem or did not run.
-      const route = reviewRoute(review), reviewState = route === "supported" ? "done" : route === "not_verified" ? "unverified" : "warning";
+      // it (not a warning: an abstention is no concern), "!" when it found a problem or did not run. Its line is the review's
+      // reason, which for an abstention leaning toward a problem says where it leans (reviewReason), as the banner does.
+      const route = reviewRoute(review), reviewState = route === "supported" ? "done" : route === "not_verified" ? "unverified" : "warning", reason = reviewReason(review);
       // The model sees the outcome and the decisions, not the full receipt; the complete review stays in the judgments table for the receipt.
-      addMessage(ctx.conversationId, "tool", JSON.stringify({ status: review.status, detail: review.detail, coverage: review.coverage, decisions: Object.fromEntries(Object.entries(reviewAnswers(review)).map(([key, answer]) => [key, answer.decision])) }), { runId: ctx.runId, toolCallId: id, name: "review_answer", detail: review.detail, state: reviewState });
-      ctx.emit({ type: "stage", id, label: "Reviewing the answer with Jev", detail: review.detail, icon: "chart", state: reviewState });
+      addMessage(ctx.conversationId, "tool", JSON.stringify({ status: review.status, detail: review.detail, coverage: review.coverage, decisions: Object.fromEntries(Object.entries(reviewAnswers(review)).map(([key, answer]) => [key, answer.decision])) }), { runId: ctx.runId, toolCallId: id, name: "review_answer", detail: reason, state: reviewState });
+      ctx.emit({ type: "stage", id, label: "Reviewing the answer with Jev", detail: reason, icon: "chart", state: reviewState });
       // Same gate as the handoff repair: a repair round must still fit before the closing turn, otherwise the flagged answer goes to the user as it is.
       if (review.status === "concern" && counters.semanticRepairs < 1 && round.round + 1 < ctx.maxRounds && !ctx.summaryTimeReached()) {
         counters.semanticRepairs++;
@@ -99,8 +100,9 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
       // Jev is evidence, never authorization (reviewRoute, owner decision 2026-09-25): a concern, an explained blocker or an
       // abstention that leans toward a problem routes the answer to the user as needs_review. Any other abstention, also on
       // the answer repaired after a concern, and favorable judgments on excerpts complete the run as "Jev: not verified";
-      // an outage completes it as "Jev: unavailable".
-      if (route === "needs_review") { verdict.status = "needs_review"; verdict.finalReason = review.detail; }
+      // an outage completes it as "Jev: unavailable". The run's reason (run.error, the run record, run.finished, a worker's
+      // result for its parent) names a lean as such, not as "no clear judgment".
+      if (route === "needs_review") { verdict.status = "needs_review"; verdict.finalReason = reason; }
     } catch (error) {
       addMessage(ctx.conversationId, "tool", JSON.stringify({ error: String(error), cancelled: true }), { runId: ctx.runId, toolCallId: id, name: "review_answer", detail: String(error), state: "stopped" });
       throw error;

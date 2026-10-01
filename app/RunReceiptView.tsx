@@ -8,7 +8,7 @@ import type { AgentRun, Attachment, RunReceipt, RunStats, ToolStageState } from 
 import type { ReviewFile } from "./CodeReview";
 import { isMarkdown, isImage, OpenHtmlButton } from "./ArtifactPreview";
 type Stage = { id: string; label: string; detail?: string; state: ToolStageState; attachments?: Attachment[] };
-import { reviewGapNotes, reviewRows, reviewSummary, runNotice } from "@/lib/reviewPresentation";
+import { isReviewReason, reviewGapNotes, reviewRows, reviewSummary, runNotice } from "@/lib/reviewPresentation";
 
 const NO_STAGES: Stage[] = [];
 
@@ -35,7 +35,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
       {open && run && <TaskOversight run={run} />}
       {run?.status === "running" && <p role="status">The agent is working. Results update here as each step finishes.</p>}
       {run && run.status !== "running" && <ExportObsidianButton kind="report" runId={run.id} label="Export report to Obsidian" />}
-      {(run?.error || error) && (run?.error || error) !== receipt?.semanticReview?.detail && <p className="sp-run-error-detail">{run?.error || error}</p>}
+      {(run?.error || error) && !isReviewReason(run?.error || error, receipt?.semanticReview) && <p className="sp-run-error-detail">{run?.error || error}</p>}
       {stats && <p className="sp-stats">{stats.model} on {stats.endpoint} · {stats.completionTokens} tokens{stats.estimated && " (estimated)"}{generation !== null
         ? <> · <span title={stats.speed?.decodeSource === "server" ? "Generation rate measured by the server" : "Generation rate measured in the app"}>{generation} tok/s generation</span> · <span title="Output tokens over the whole run time, tools included">{stats.tokensPerSecond} tok/s overall</span></>
         : ` · ${stats.tokensPerSecond} tok/s`} · {(stats.ms / 1000).toFixed(1)}s</p>}
