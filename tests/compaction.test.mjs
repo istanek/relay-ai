@@ -6,7 +6,7 @@ import { FIRST_REQUEST, FOLLOWUP_REQUEST, FOLLOWUP_STEPS, NOTES, STEER_MESSAGE, 
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, getAgentState, getObservation, listMessages, listRuns } from "../lib/db.ts";
 import { archiveIfLarge, withHandle } from "../lib/observations.ts";
-import { estimateTokens, prepareMessages } from "../lib/context.ts";
+import { estimateTokens, prepareMessages, requiredInputReserve } from "../lib/context.ts";
 import { COMPACT_HIGH, COMPACT_LOW, compactionBudget } from "../lib/contextPolicy.ts";
 import { resolveEndpoint } from "../lib/provider.ts";
 import { availableTools, executeTool } from "../lib/tools.ts";
@@ -143,6 +143,81 @@ for (const llama of [true, false]) test(`16k ${llama ? "llama.cpp" : "cloud"}: t
     });
   }
   assert.ok(withTools.every(entry => entry.body.messages[0].content === withTools[0].body.messages[0].content), "the head never changes");
+  // The head (4.2k tokens), the tools and the indispensable units take most of the 5.5k budget, so a step cannot reach
+  // its target: it leaves half of the room below the budget free and the rounds after it append into it. Before, the
+  // memory filled the whole room and 10 of 14 requests took a step, two of them leaving a larger prompt (verify:5).
+  for (const step of run.steps) assert.ok(step.afterTokens <= step.beforeTokens, `request ${step.request}: a step never leaves a larger prompt (${step.beforeTokens} -> ${step.afterTokens})`);
+  assert.ok(run.steps.length <= 7, `steps at requests ${run.steps.map(step => step.request).join(", ")}`);
+  assert.ok(run.reducerCalls < run.steps.length, `${run.reducerCalls} summaries for ${run.steps.length} steps: a step with too little room for a summary asks for none`);
+  // On llama.cpp the closing reminder is part of the head; elsewhere it trails, so only there does a request extend the last.
+  if (llama) assertAppendOnly(run.captured, new Set(run.steps.map(step => run.captured[step.request - 1])));
+});
+
+/** A small read_file round: its result about `bytes` long, sent whole (no archive). */
+function smallRound(conversationId, index, bytes) {
+  addMessage(conversationId, "assistant", "", { toolCalls: JSON.stringify([call(`s${index}`, "read_file")]) });
+  addMessage(conversationId, "tool", JSON.stringify({ path: `s${index}.log`, text: `Log ${index}: ` + "status ok; ".repeat(Math.ceil(bytes / 11)) }), { toolCallId: `s${index}`, name: "read_file" });
+}
+/** A request as lib/llm.ts prepares it: max_tokens is what the planned input leaves, at most the run's output ceiling. */
+async function prepareAsRun(conversationId, index, cfg, root) {
+  const reserve = requiredInputReserve(conversationId, index, { ...cfg, maxTokens: cfg.outputReserve }, root);
+  const maxTokens = Math.max(128, Math.min(cfg.outputReserve, cfg.contextTokens - reserve));
+  return { maxTokens, prepared: await prepareMessages(conversationId, index, { ...cfg, maxTokens }, root) };
+}
+const toolTokens = () => Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3);
+/** A 16k window as the agent runs it: a 4,096-token output ceiling, and a head padded to the agent's 4.2k tokens. */
+const tightConfig = (padding) => ({ endpoint: resolveEndpoint("test"), model: "fixture", contextTokens: 16384, outputReserve: 4096, temperature: 0, enableThinking: false,
+  skipAuxiliaryReduction: true, agentIdentity: "Identity fixture: answer briefly, cite the files you read and check results before reporting.\n".repeat(padding) });
+
+test("at 16k a step that cannot reach its target leaves half of the room below the budget, and the next waits until the budget is full", async () => {
+  const root = setup();
+  const conversation = createConversation("Tight window");
+  addMessage(conversation.id, "user", "Inspect the logs one by one and report anything unusual.");
+  const cfg = tightConfig(53), budget = compactionBudget(16384, toolTokens(), 4096);
+  const { prepared: first } = await prepareAsRun(conversation.id, 0, cfg, root);
+  // Like the agent's 4.3k: above the step's target, so no step reaches it, and below 90%.
+  assert.ok(estimateTokens(first.messages) > COMPACT_LOW * budget + 800 && estimateTokens(first.messages) < COMPACT_HIGH * budget, `the head and request alone are ${estimateTokens(first.messages)} of ${budget}`);
+  const steps = [];
+  let previous;
+  for (let index = 1; index <= 30; index++) {
+    smallRound(conversation.id, index, [450, 600, 300][index % 3]);
+    const { prepared } = await prepareAsRun(conversation.id, index, cfg, root), input = estimateTokens(prepared.messages);
+    assert.ok(prepared.messages.some(message => message.role === "user" && message.content.startsWith("Inspect the logs")), "the latest request is never dropped");
+    assert.equal(prepared.messages.at(-2).tool_call_id, `s${index}`, "the last tool group is never dropped");
+    if (prepared.shape.omittedUnits) assert.ok(isCompactedMemory(prepared.messages[1]), `request ${index}: the envelope stays while older units are omitted`);
+    const record = getAgentState(conversation.id).compaction;
+    if (prepared.shape.compacted) {
+      steps.push(index);
+      assert.ok(record.afterTokens <= record.beforeTokens, `request ${index}: ${record.beforeTokens} -> ${record.afterTokens}`);
+      assert.ok(input <= Math.max(COMPACT_LOW * budget, (budget + estimateTokens(prepared.messages.filter(message => !isCompactedMemory(message)))) / 2 + 102),
+        `request ${index}: the step ends at ${input}, leaving the rounds after it room below ${budget}`);
+    } else {
+      assert.ok(input <= budget, `request ${index}: ${input} tokens are over the budget without a step`);
+      if (previous) assert.deepEqual(prepared.messages.slice(0, previous.length - 1), previous.slice(0, -1), `request ${index} extends request ${index - 1}`);
+    }
+    previous = prepared.messages;
+  }
+  assert.ok(steps.length >= 4, `a 16k window compacts: steps at ${steps.join(", ")}`);
+  for (let k = 1; k < steps.length; k++) assert.ok(steps[k] - steps[k - 1] >= 2, `steps at requests ${steps.join(", ")}: never two in a row`);
+  assert.ok(steps.length <= 12, `steps at requests ${steps.join(", ")}: not at almost every request`);
+});
+
+test("a step that would not shrink the prompt is not taken while the request fits: it would only rewrite the prompt", async () => {
+  const root = setup();
+  const conversation = createConversation("Pointless step");
+  addMessage(conversation.id, "user", "Check the log.");
+  addMessage(conversation.id, "assistant", "Looking."); // the only unit a step could omit: smaller than the envelope it would add
+  smallRound(conversation.id, 1, 300);
+  const budget = compactionBudget(16384, toolTokens(), 4096);
+  // Pad the head until the prompt is just past 90% of the budget, below the budget itself.
+  const plain = estimateTokens((await prepareAsRun(conversation.id, 1, tightConfig(0), root)).prepared.messages);
+  const line = Buffer.byteLength(JSON.stringify(tightConfig(1).agentIdentity)) - 2;
+  const cfg = tightConfig(Math.ceil((Math.floor(COMPACT_HIGH * budget) + 40 - plain) * 3 / line));
+  const { prepared } = await prepareAsRun(conversation.id, 2, cfg, root), input = estimateTokens(prepared.messages);
+  assert.ok(input > COMPACT_HIGH * budget && input <= budget, `${input} of ${budget}`);
+  assert.equal(prepared.shape.compacted, false); assert.equal(prepared.shape.omittedUnits, 0);
+  assert.ok(prepared.messages.some(message => message.content === "Looking."));
+  assert.equal(getAgentState(conversation.id).compaction, null, "nothing was rewritten");
 });
 
 function setup() {

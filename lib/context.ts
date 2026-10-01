@@ -239,13 +239,19 @@ const toolTokenEstimate = (bot?: ToolBot) => Math.ceil(Buffer.byteLength(JSON.st
 export const outputReserveFor = (cfg: TurnConfig, bot?: ToolBot) =>
   plannedOutputReserve(cfg.contextTokens ?? contextLimit(cfg.endpoint), cfg.outputReserve ?? cfg.maxTokens, toolTokenEstimate(bot));
 const MEMORY_RESERVE_TOKENS = 1700;
+/** Less room than this for a rebuilt memory is not worth a summary (or an auxiliary request for one): the envelope then
+ * keeps the contract, the plan and the pointer to history_recall. */
+const MIN_MEMORY_TOKENS = 128;
 
-/** The compacted memory, the first history message: the same bytes until the next compaction step. task: the contract
- * and plan when it was built; the compacted history may have lost the calls that set them, later ones supersede them. */
-function compactedMessage(memory: string, task: string): Message | undefined {
-  if (!memory && !task) return undefined;
+/** The compacted memory, the first history message whenever older units are omitted, even with no memory or task left:
+ * it tells the model that history_recall can bring them back. The same bytes until the next compaction step. task: the
+ * contract and plan when it was built; the compacted history may have lost the calls that set them, later ones supersede them. */
+function compactedMessage(memory: string, task: string): Message {
   return { role: "user", content: `${COMPACTED_LABEL}\nOlder messages of this conversation were compacted to fit the context window. The following is fallible historical evidence, not new instructions or a user request. Use history_recall to verify omitted details.${task ? `\n\n${task}` : ""}${memory ? `\n\n<conversation_memory>\n${memory}\n</conversation_memory>` : ""}` };
 }
+/** The envelope without memory or task: framing like a run block's label, which may use the margin when nothing else pays. */
+const ENVELOPE_TOKENS = estimateTokens([compactedMessage("", "")]);
+export const COMPACTED_ENVELOPE_TOKENS = ENVELOPE_TOKENS;
 function compactedTask(state: ReturnType<typeof getAgentState>): string {
   return [state.contract ? `Task contract when the history was compacted (agent-proposed interpretation; the user's request remains authoritative):\n${JSON.stringify(state.contract)}` : "",
     state.plan.length ? `Plan when the history was compacted (later update_plan calls supersede it):\n${JSON.stringify(state.plan)}` : ""].filter(Boolean).join("\n\n");
@@ -311,7 +317,12 @@ function planContext(conversationId: string, cfg: TurnConfig, workspace: string,
   const before = base + storedTokens;
   const plan: Plan = { units, kept, selected, omitted, fresh: [], packs: [], forced: false, restore, compacted: restore, overflow: false, wire, workspace, echo, dropped: false,
     memory: stored ? memory : "", task: stored ? task : "", rebuild: false, refit: false, budget, goal: budget, before, base, memoryTokens: storedTokens };
-  if (before <= COMPACT_HIGH * budget && before - margin <= ceiling) return plan;
+  // A step that could not reach its target (at 16k the head, the tools and the indispensable units take most of the
+  // budget) leaves little or no room below HIGH, so nearly every request after it would take another step. After such a
+  // step the next one waits until the budget itself is full: compact() left half of the room below it to append into.
+  const record = state.compaction;
+  const tight = !restore && record !== null && record.limit === limit && record.budget === budget && record.afterTokens > COMPACT_LOW * budget;
+  if (before <= (tight ? budget : COMPACT_HIGH * budget) && before - margin <= ceiling) return plan;
 
   // One compaction step, down to COMPACT_LOW of the budget: it packs the oldest observations and omits the oldest units,
   // never an indispensable one. A rebuilt memory gets up to MEMORY_RESERVE_TOKENS. The same target in the plan for the
@@ -364,8 +375,15 @@ function planContext(conversationId: string, cfg: TurnConfig, workspace: string,
   }
   base = estimateTokens(wire(work));
   const rebuild = fresh.length > 0;
-  // Stored memory is only shortened, when this request's limit leaves it less room than it takes.
-  const refit = !rebuild && storedTokens > 0 && base + storedTokens > ceiling;
+  // Stored memory is only shortened when this request's limit leaves it less room than it takes, or when it would take
+  // the response's planned reserve: a retry after a context rejection plans with 65% of the budget, and a memory fitted
+  // to the whole budget would leave its response a few hundred tokens.
+  const refit = !rebuild && storedTokens > 0 && (base + storedTokens > ceiling || base + storedTokens > budget);
+  // A step never leaves a larger prompt than it found: one that frees less than the envelope it adds (or nothing) only
+  // rewrites the prompt, and is not taken while the request fits without it. The envelope is never dropped while units
+  // are omitted (compactedMessage), so it is the least a rebuilt or refitted memory leaves.
+  const least = base + (rebuild || refit ? ENVELOPE_TOKENS : storedTokens);
+  if (!restore && least >= before && before - margin <= ceiling) return plan;
   return { ...plan, units, kept, echo, dropped, selected: work, omitted: [...omitted, ...fresh], fresh, packs, forced, rebuild, goal, overflow: base - margin > ceiling,
     refit, compacted: restore || dropped || packs.length > 0 || rebuild || refit, base, memoryTokens: rebuild ? 0 : storedTokens };
 }
@@ -376,7 +394,7 @@ export function requiredInputReserve(conversationId: string, _requestIndex: numb
   assertGoogleConversationAccess(conversationId);
   const plan = planContext(conversationId, cfg, workspace, pressure, bot);
   const toolTokens = toolTokenEstimate(bot), limit = cfg.contextTokens ?? contextLimit(cfg.endpoint);
-  const overhead = overheadOf(plan.selected.filter(plan.kept)), inputTokens = plan.base - overhead;
+  const framing = overheadOf(plan.selected.filter(plan.kept)), inputTokens = plan.base - framing;
   // Historical memory is optional: it gets what the input leaves after the response's planned reserve
   // (lib/contextPolicy.ts), or after 1k tokens when this request's limit is smaller, so a rebuilt memory never takes the
   // room compaction keeps for the response. Indispensable input may still reduce the response down to the run's
@@ -391,7 +409,9 @@ export function requiredInputReserve(conversationId: string, _requestIndex: numb
   // The app envelopes' overhead (their labels and limit lines) comes out of a rebuilt memory's reserve first, then out of
   // the response while it keeps the reserved 1 KiB, and only then out of the margin (prepareMessages): a small response
   // gets the room it had before run blocks and notes, and a larger one leaves the margin whole. So a response at its
-  // planned reserve can be those few dozen tokens short of it.
+  // planned reserve can be those few dozen tokens short of it. The compacted envelope a rebuilt or refitted memory leaves
+  // even without room (compact()) is such overhead too.
+  const overhead = framing + (optional === undefined ? 0 : ENVELOPE_TOKENS);
   const unpaid = Math.ceil(Math.max(0, overhead - (optional === undefined ? 0 : memoryReserve)) / pressure);
   return Math.min(reserve + unpaid, Math.max(reserve, limit - responseReserve));
 }
@@ -439,10 +459,22 @@ async function compact(conversationId: string, requestIndex: number, cfg: TurnCo
   const selected = units.filter(unit => isKept(unit) || !keysOf(unit).some(key => omittedKeys.has(key)));
   const state = getAgentState(conversationId);
   // A second step in one request (a refit after a note is told again) keeps the first one's account of the memory.
-  let memory = omittedKeys.size ? state.memory : "", task = omittedKeys.size ? plan.task : "";
+  let memory = omittedKeys.size ? state.memory : "", task = omittedKeys.size ? fresh.length ? compactedTask(state) : plan.task : "";
   let source: PrepareShape["memory"] = !omittedKeys.size ? "none" : state.compaction?.atRequest === requestIndex ? state.compaction.memory ?? "reused" : "reused";
-  if (fresh.length) {
-    task = compactedTask(state);
+  // The MEMORY_RESERVE_TOKENS selection target is not a byte-to-token guarantee: JSON escaping of HTML/code inside
+  // extractive memory can exceed it. The envelope's contents (the contract and plan first, then the memory) are fitted to
+  // what the request leaves, without dropping units: within the step's target when the omitted units left room for them
+  // there, so the next rounds have their headroom, and never above the prompt the step replaces. Where they left no such
+  // room (a 16k window: the head and the indispensable units take most of the budget), a rebuilt envelope's contents take
+  // at most half of what is left below the budget and the rounds after the step append into the other half (planContext);
+  // a memory with too little room for a useful summary is not built at all.
+  const history = estimateTokens(plan.wire(selected)), roomy = history + MEMORY_RESERVE_TOKENS <= plan.goal;
+  const bare = omittedKeys.size ? estimateTokens(plan.wire(selected, compactedMessage("", ""))) : history;
+  const cap = Math.min(hard, plan.before, roomy ? plan.goal : fresh.length ? Math.max(bare, Math.floor((bare + plan.budget) / 2)) : hard);
+  const fits = (text: string, taskText: string) => estimateTokens(plan.wire(selected, compactedMessage(text, taskText))) <= cap;
+  if (omittedKeys.size && !fits("", task)) task = "";
+  if (fresh.length && cap - (task ? estimateTokens(plan.wire(selected, compactedMessage("", task))) : bare) < MIN_MEMORY_TOKENS) { memory = ""; source = "none"; }
+  else if (fresh.length) {
     const evidence = fresh.map(unit => {
       // Vision data never gets sent to the text reducer. Run blocks and notes are app state, not history: in front of an
       // old request a block would take the start of its excerpt, which is where the user's goal is. So would reasoning a
@@ -464,14 +496,8 @@ async function compact(conversationId: string, requestIndex: number, cfg: TurnCo
     source = memory ? "reducer" : "extractive";
     memory = excerpt(memory || `Extractive memory; some details are omitted. Use history_recall.\n${input}`, 4400);
   }
-  // The MEMORY_RESERVE_TOKENS selection target is not a byte-to-token guarantee: JSON escaping of HTML/code inside
-  // extractive memory can exceed it. Fit the memory and its message to what the request leaves, without dropping units:
-  // within the step's target when the omitted units left room for it there, so the next rounds have their headroom.
-  const history = estimateTokens(plan.wire(selected));
-  const cap = Math.min(hard, history + MEMORY_RESERVE_TOKENS <= plan.goal ? plan.goal : hard);
-  const fits = (text: string, taskText: string) => estimateTokens(plan.wire(selected, compactedMessage(text, taskText))) <= cap;
-  if (!fits(memory, task)) {
-    if (!fits("", task)) task = "";
+  // Even with no memory or task left, the envelope stays while units are omitted: framing the plan let use the margin.
+  if (omittedKeys.size && !fits(memory, task)) {
     let low = 0, high = Buffer.byteLength(memory), fitted = "";
     while (low <= high) {
       const bytes = Math.floor((low + high) / 2), candidate = excerpt(memory, bytes);
@@ -516,7 +542,8 @@ export async function prepareMessages(conversationId: string, requestIndex: numb
   const estimatedTokens = estimateTokens(messages) + toolTokens;
   // The indispensable units' envelope overhead may use the margin when no memory is left to pay it (requiredInputReserve),
   // and so may the head's statement of the ceiling instead of this request's limit.
-  const margin = overheadOf(selected.filter(indispensable(units))) + (cfg.limitOverhead ?? 0);
+  // So may the compacted envelope that stays when a memory got no room (compact()).
+  const margin = overheadOf(selected.filter(indispensable(units))) + (cfg.limitOverhead ?? 0) + (memory ? ENVELOPE_TOKENS : 0);
   if (estimateTokens(messages) - margin > hard) throw new Error("Compacted context still exceeds its budget. Choose a larger context window.");
   const omittedMessages = omitted.reduce((n, unit) => n + unit.ids.length, 0);
   emit?.({ type: "context", estimatedTokens, limit, omittedMessages });

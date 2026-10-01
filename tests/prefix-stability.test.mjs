@@ -221,6 +221,9 @@ for (const [reject, retried, small] of [[[1, 10, 14], ["list_files", "run_comman
       const retry = rejected.at(-1)[1].body;
       assert.ok(retry.max_tokens >= 400, `the retry leaves ${retry.max_tokens} tokens`);
       assert.equal(statedLimit(retry.messages), retry.max_tokens, "below 1 KiB the limit is stated exactly");
+      // The retry shortens the stored memory to give its response room, down to nothing, but older units stay omitted, so
+      // the envelope that points to history_recall stays (it used to vanish with an empty memory and task).
+      assert.ok(isCompactedMemory(retry.messages[1]), "the retry keeps the compacted envelope");
     }
     for (const entry of captured) for (const message of entry.body.messages.filter(isNote))
       assert.ok((text(message.content).match(/Response limit/g) ?? []).length <= 1, `request ${entry.run}.${entry.round} (${entry.step}): one limit line per note`);

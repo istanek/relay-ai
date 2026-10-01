@@ -7,7 +7,11 @@
  * packs the oldest observations, then omits the oldest history, down to
  * COMPACT_LOW, and the requests after it only append until HIGH is passed
  * again. At 256k that is dozens of rounds away, so a large read_file stays in
- * full for the whole run; at 32k and 16k it is every few rounds, not every one.
+ * full for the whole run; at 32k it is every few rounds. At 16k the head, the
+ * tools and the indispensable units leave a step no way down to LOW: such a
+ * step gives the compacted memory at most half of the room left below the
+ * budget, and the next step waits until the budget itself is full
+ * (lib/context.ts). A step never leaves a larger prompt than it found.
  */
 export const COMPACT_HIGH = 0.9;
 export const COMPACT_LOW = 0.6;
