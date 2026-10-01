@@ -1,3 +1,4 @@
+import { browserAvailable } from "@/lib/browserGuidance";
 import { listObservations } from "@/lib/db";
 import { canRenderPages, searchProvider, searchReady } from "@/lib/search";
 import { listWorkspace, workspaceRoot } from "@/lib/workspace";
@@ -41,6 +42,14 @@ export async function GET(request: Request) {
         // for anything that will not read without running first.
         note: canRenderPages() ? "rendered when needed" : "plain http",
         ready: true,
+      },
+      {
+        id: "browser",
+        icon: "globe",
+        label: "Browser",
+        // The agent's own page on the app's Chromium, in an empty session of its own; main installs it only in the desktop app.
+        note: browserAvailable() ? "built-in · private session" : "desktop app only",
+        ready: browserAvailable(),
       },
       { id: "files", icon: "folder", label: "Your files", note: "pdf, word, images, text", ready: true },
       {

@@ -17,12 +17,13 @@ import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts"
 import { RunProgress } from "../lib/runProgress.ts";
 import { dispatchToolCall } from "../lib/runLoopDispatch.ts";
 import { BROWSER_COMMAND_HINT, BROWSER_SKILL_NOTE, isBrowserCommand } from "../lib/browserGuidance.ts";
+import { GET as capabilities } from "../app/api/capabilities/route.ts";
 
 /**
- * Spec B7-B8 (docs/BROWSER.md, "Agent guidance, bots and the capabilities line"): browser-like skills point to the
+ * Spec B7-B9 (docs/BROWSER.md, "Agent guidance, bots and the capabilities line"): browser-like skills point to the
  * built-in browser tool in the prompt's head only when the bridge exists, a browser-like run_command gets one hint per
- * run when its speaker has the tool (and still runs), and bots with run_command get the tool (bundled team at load,
- * stored profiles once under a flag). Node tests have no bridge unless one installs the fake.
+ * run when its speaker has the tool (and still runs), bots with run_command get the tool (bundled team at load, stored
+ * profiles once under a flag) and /api/capabilities names it. Node tests have no bridge unless one installs the fake.
  */
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -187,4 +188,15 @@ test("the migration writes inside a caller's transaction and goes back with it",
   assert.ok(!JSON.parse(getSetting("bot_profiles")).find(bot => bot.id === "coder").tools.includes("browser"));
   assert.ok(getBot("coder").tools.includes("browser"), "the next read migrates again");
   assert.deepEqual(JSON.parse(getSetting("bot_tools_browser_v1")), ["coder"]);
+});
+
+// ---- B9: the capabilities line -----------------------------------------------------------------------------------
+
+test("the capabilities list names the browser: built in with the bridge, desktop app only without", async () => {
+  setup();
+  const line = async () => (await (await capabilities(new Request("http://localhost/api/capabilities"))).json()).capabilities.find(item => item.id === "browser");
+  assert.deepEqual(await line(), { id: "browser", icon: "globe", label: "Browser", note: "desktop app only", ready: false });
+  bridge();
+  assert.deepEqual(await line(), { id: "browser", icon: "globe", label: "Browser", note: "built-in · private session", ready: true });
+  assert.ok(readFileSync(resolve("lib/icons.ts"), "utf8").includes("globe:"), "the icon exists");
 });
