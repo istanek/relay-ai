@@ -28,6 +28,8 @@ export type SpeedLedger = {
   /** The previous request as serialized per message; another model or endpoint starts over. */
   wire?: { key: string; parts: string[] };
   build?: string;
+  /** The run's own Reasoning level at its first capacity line, before any floor (lib/reasoning.ts). */
+  reasoningLevel?: string;
 };
 
 export const newSpeedLedger = (): SpeedLedger => ({ sources: [], contextSource: "setting", outputCeiling: 0, maxTokensMin: null, samples: [],
@@ -53,6 +55,8 @@ export function logCapacity(speed: SpeedLedger | undefined, runId: string | unde
     const setting = harnessSettings().contextTokens, connection = contextLimit(cfg.endpoint), ctx = cfg.contextTokens ?? connection;
     const ctxSource = facts.reported ? "reported" : ctx < connection ? "server" : connection < setting ? "connection" : "setting";
     speed.contextSource = ctxSource; speed.outputCeiling = facts.outputCeiling;
+    // Diagnostics groups a model's runs by the level they started with, so Low and High are not one median.
+    speed.reasoningLevel ??= cfg.ollamaContext && !cfg.supportsThinking ? "default" : reasoningFor({ ...cfg, reasoningEffort: undefined }).level;
     log("info", "run.capacity", compact({ runId, endpoint: cfg.endpoint.id, model: cfg.model, setting, cap: connection < setting ? connection : null, ctx, ctxSource,
       outputSetting: facts.outputSetting, outputCeiling: facts.outputCeiling, outputReserve: facts.outputReserve, modelMaxOutput: facts.modelMaxOutput, thinking: cfg.enableThinking,
       effort: cfg.ollamaContext && !cfg.supportsThinking ? "default" : reasoningLabel(reasoningFor(cfg).wire), reasoningSource: cfg.reasoningSource,
@@ -175,8 +179,10 @@ export function speedStats(speed: SpeedLedger): RunSpeed {
     : decodeSource === "client" ? rate(total(clientDecode.map(sample => sample.t.outputTokens!)), total(clientDecode.map(sample => sample.t.streamMs! - sample.t.ttftMs!))) : null;
   const ttft = known(sent.map(sample => sample.t.ttftMs)), prompts = known(sent.map(sample => sample.t.promptTokens));
   const prefillTokens = known(sent.map(sample => sample.t.prefillTokens)), prefillMs = known(sent.map(sample => sample.t.prefillMs));
-  const reasoning = known(sent.map(sample => sample.t.reasoningTokens));
+  const reasoning = known(sent.map(sample => sample.t.reasoningTokens)), budgets = known(sent.map(sample => sample.t.reasoningBudget));
   return {
+    ...(speed.reasoningLevel ? { reasoningLevel: speed.reasoningLevel } : {}), reasoningBudget: budgets.length ? Math.max(...budgets) : null,
+    reasoningPerRequest: median(reasoning), reasoningMax: reasoning.length ? Math.max(...reasoning) : null,
     source: speed.sources.join(" -> ") || (all.at(-1)?.t.source ?? ""), contextSource: speed.contextSource, outputCeiling: speed.outputCeiling, maxTokensMin: speed.maxTokensMin, measured: sent.length,
     promptTokensMax: prompts.length ? Math.max(...prompts) : null,
     cachedTokens: cache.length ? total(cache.map(sample => sample.t.cachedTokens!)) : null,

@@ -1,4 +1,4 @@
-import { effectiveChoice, fallbackThinking, reasoningFamily, resolveReasoning, type ModelReasoningChoice, type ReasoningChoice, type ReasoningFamily, type ReasoningRequest, type ThinkingLevels } from "./reasoning";
+import { budgetLevels, effectiveChoice, fallbackThinking, reasoningFamily, resolveReasoning, THINKING_BUDGET, type ModelReasoningChoice, type ReasoningChoice, type ReasoningFamily, type ReasoningRequest, type ThinkingLevels } from "./reasoning";
 import type { TemplateReasoning } from "./templateReasoning";
 
 /**
@@ -11,8 +11,9 @@ import type { TemplateReasoning } from "./templateReasoning";
 export type ReasoningOption = { value: "" | ModelReasoningChoice; label: string };
 /** value "" is the connection's setting; anything else is the model's own choice. */
 export type ReasoningMenu = { value: "" | ModelReasoningChoice; options: ReasoningOption[]; disabled: boolean; note: string; marker: string };
-/** What the server knows about one model's thinking: Ollama's levels, a llama.cpp server's chat template. */
-export type ModelThinking = { levels?: ThinkingLevels; template?: TemplateReasoning };
+/** What the server knows about one model's thinking: Ollama's levels, a llama.cpp server's chat template, and whether that
+ * server caps thinking per request (budget: Low and Medium send a thinking budget, lib/reasoning.ts). */
+export type ModelThinking = { levels?: ThinkingLevels; template?: TemplateReasoning; budget?: boolean };
 /** thinkingOff: LLM_ENABLE_THINKING=false, under which Auto is Off. thinking: per model, where known. */
 export type ReasoningConnection = { type: string; baseUrl?: string; reasoning?: ReasoningChoice; localServer?: boolean; thinkingOff?: boolean; thinking?: Record<string, ModelThinking> };
 
@@ -22,7 +23,13 @@ const LEVELS: ReasoningOption[] = [{ value: "auto", label: "Auto" }, { value: "o
   { value: "medium", label: "Medium" }, { value: "high", label: "High" }, { value: "max", label: "Max (slowest)" }];
 // llama.cpp chat templates switch thinking with enable_thinking; levels differ per template or do nothing (lib/reasoning.ts).
 const SWITCH: ReasoningOption[] = [{ value: "on", label: "On" }, { value: "off", label: "Off" }];
+// A llama-server that caps thinking per request makes levels real for any template that thinks: Low and Medium are budgets,
+// High the model's own depth without one, so there is no Max.
+const BUDGETS: ReasoningOption[] = [{ value: "off", label: "Off (fastest)" }, { value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" }];
 const isLevel = (choice: ModelReasoningChoice): choice is "low" | "medium" | "high" | "max" => ["low", "medium", "high", "max"].includes(choice);
+const tokens = (count: number) => count.toLocaleString("en-US");
+/** What a budget level means, for the note under the choice. */
+export const budgetNote = (budget: number) => `Thinking stops after ${tokens(budget)} tokens, then the model answers.`;
 
 /** The family a run would use; the menu cannot tell native Ollama from its OpenAI-compatible side, which share levels. */
 function menuFamily(connection: ReasoningConnection, model: string): ReasoningFamily {
@@ -41,6 +48,10 @@ export function reasoningOutcome(request: ReasoningRequest, { switchOption = fal
   const resolved = resolveReasoning(request), { wire } = resolved, { family, template } = request, choice = effectiveChoice(request);
   if (wire.kind === "disabled") return { marker: "", note: "" };
   if (family === "llama" && template && !template.thinks) return { marker: "", note: "This model does not think, so Reasoning changes nothing." };
+  // Thinking budgets make Low, Medium and High real on any template that thinks: the marker names the level, and the note
+  // says where a budget stops the thinking (High has none).
+  if (budgetLevels(request) && wire.kind === "template" && wire.enable && (choice === "low" || choice === "medium" || choice === "high"))
+    return { marker: `${choice} reasoning`, note: wire.budget ? budgetNote(wire.budget) : "" };
   // A template that never reads reasoning_effort ignores a level: it only thinks or not.
   const levelless = family === "llama" && Boolean(template) && !template?.effort;
   // The level the request names, if any; "none" and false switch thinking off, and so does a template's own switch.
@@ -61,11 +72,28 @@ export function reasoningMenu(connection: ReasoningConnection, own: ModelReasoni
   // Claude runs without extended thinking in this app, whatever is chosen.
   if (connection.type === "anthropic") return { value: "", options: [{ value: "", label: "Off" }], disabled: true, note: ANTHROPIC_REASONING_NOTE, marker: "" };
   const inherited = connection.reasoning ?? "auto";
-  const options: ReasoningOption[] = [{ value: "", label: `Connection setting (${NAMES[inherited]})` }, ...(connection.localServer ? SWITCH : LEVELS)];
+  const family = menuFamily(connection, model), facts = connection.thinking?.[model], ollama = family === "ollama" || family === "ollama-native";
+  // The app's llama-server offers thinking budgets for a model whose template thinks, when it caps thinking per request;
+  // otherwise On and Off, as templates only switch thinking.
+  const budgets = Boolean(connection.localServer && facts?.template?.thinks) && budgetLevels({ family, budget: facts?.budget, template: facts?.template });
+  const options: ReasoningOption[] = [{ value: "", label: `Connection setting (${NAMES[inherited]})` }, ...(connection.localServer ? budgets ? BUDGETS : SWITCH : LEVELS)];
   // A saved choice this list does not offer (the connection changed role) stays visible instead of reading as another.
   if (own && !options.some(option => option.value === own)) options.push({ value: own, label: NAMES[own] });
-  const family = menuFamily(connection, model), facts = connection.thinking?.[model], ollama = family === "ollama" || family === "ollama-native";
   const outcome = reasoningOutcome({ choice: own ?? inherited, legacyEnable: !connection.thinkingOff, family, model, thinking: ollama ? facts?.levels ?? fallbackThinking(model) : undefined,
-    template: family === "llama" ? facts?.template : undefined }, { switchOption: Boolean(connection.localServer) });
+    template: family === "llama" ? facts?.template : undefined, budget: family === "llama" && Boolean(facts?.budget) }, { switchOption: Boolean(connection.localServer) && !budgets });
   return { value: own ?? "", options, disabled: false, note: outcome.note, marker: outcome.marker };
+}
+
+/**
+ * Settings > Connections > Reasoning: the levels a connection offers and what they mean. The app's llama-server, while it
+ * serves a thinking model and caps thinking per request, offers Low, Medium and High as thinking budgets and no Max;
+ * a saved Max stays visible. `thinking` is the catalog's, for the models the connection serves now.
+ */
+export function connectionReasoningOptions(connection: Pick<ReasoningConnection, "type" | "localServer" | "thinking">, saved?: ReasoningChoice): { options: ReasoningOption[]; note: string } {
+  const all: ReasoningOption[] = [{ value: "auto", label: "Auto (recommended)" }, ...LEVELS.slice(1)];
+  const budgets = connection.type === "openai" && connection.localServer && Object.values(connection.thinking ?? {}).some(facts => facts.budget && facts.template?.thinks);
+  if (connection.type === "anthropic") return { options: all, note: ANTHROPIC_REASONING_NOTE };
+  if (!budgets) return { options: all, note: "Auto keeps each model's own depth, but Ollama models that default to Max run at High. A level a model lacks uses its nearest one; some models cannot turn thinking off. Recovery after an output limit and closing summaries use low reasoning. The model menu can override this setting for each model." };
+  return { options: all.filter(option => option.value !== "max" || saved === "max"),
+    note: `Low and Medium stop the local model's thinking after ${tokens(THINKING_BUDGET.low)} and ${tokens(THINKING_BUDGET.medium)} tokens, then it answers; High thinks as long as the model wants. Auto keeps the model's own default. Recovery after an output limit and closing summaries switch thinking off. The model menu can override this setting for each model.` };
 }

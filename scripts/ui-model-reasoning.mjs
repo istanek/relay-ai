@@ -11,7 +11,9 @@ import { LAGUNA_TEMPLATE } from "../tests/fixtures/chat-templates.mjs";
  * and the next request asks the template for enable_thinking false; back to Connection setting, it thinks again. A
  * change while a task runs applies from the next message. Tab reaches the control, arrow keys still move among the
  * models, Escape closes the menu. The marker says what the model really gets: when the server's chat template thinks only
- * when asked (Laguna-XS-2.1), Auto keeps thinking off and the menu says so, and On asks it to think. An Ollama connection
+ * when asked (Laguna-XS-2.1), Auto keeps thinking off and the menu says so, and On asks it to think. Once the server is a
+ * llama-server that caps thinking per request (b10360), the menu offers Off, Low, Medium and High: Low sends the thinking
+ * budget with its closing message, the marker names the level and the note the budget, High sends none. An Ollama connection
  * offers levels; glm-5.3-flash cannot turn thinking off, so Off shows its lowest level with the Settings note. Claude is
  * disabled with the Settings note.
  * Light and dark captures. Mock providers, its own temporary profile and workspace; no real model or key.
@@ -21,8 +23,9 @@ import { LAGUNA_TEMPLATE } from "../tests/fixtures/chat-templates.mjs";
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
 const LOCAL = "qwen-thinking-fixture", QWEN3_LIKE = "{% if enable_thinking is defined and enable_thinking is false %}<think></think>{% endif %}";
-// The chat template the fake llama-server reports; switched to Laguna's to check what Auto then means.
-let template = QWEN3_LIKE;
+// The chat template and build the fake llama-server reports; switched to Laguna's to check what Auto then means, and to
+// b10360, which caps thinking per request, to check the thinking budgets.
+let template = QWEN3_LIKE, build = "";
 let app, release = () => {};
 const errors = [], chats = [], output = join(root, "tests/.tmp/ui-model-reasoning");
 
@@ -30,11 +33,11 @@ const errors = [], chats = [], output = join(root, "tests/.tmp/ui-model-reasonin
 const typed = body => body.messages.filter(message => message.role === "user" && typeof message.content === "string" && !message.content.startsWith("[")).at(-1)?.content ?? "";
 // The app's llama-server: LLAMA_PORT points here, so this connection is the local one. Its /props names a chat template.
 const llama = await fakeProvider(async (body, response, _count, request) => {
-  if (request.url === "/props") return response.end(JSON.stringify({ chat_template: template, default_generation_settings: { n_ctx: 32768 }, total_slots: 4, model_alias: LOCAL }));
+  if (request.url === "/props") return response.end(JSON.stringify({ chat_template: template, default_generation_settings: { n_ctx: 32768 }, total_slots: 4, model_alias: LOCAL, ...(build ? { build_info: build } : {}) }));
   if (request.method === "GET") return response.end(JSON.stringify({ data: [{ id: LOCAL }] }));
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Reasoning fixture" }, finish_reason: "stop" }] }));
   const text = typed(body), round = chats.filter(item => item.text === text).length + 1;
-  chats.push({ text, round, enable: body.chat_template_kwargs?.enable_thinking, think: body.think, effort: body.reasoning_effort });
+  chats.push({ text, round, enable: body.chat_template_kwargs?.enable_thinking, think: body.think, effort: body.reasoning_effort, budget: body.reasoning_budget_tokens, message: body.reasoning_budget_message });
   // The slow task's first round waits for the check, then asks for one tool, so the task has a second round.
   if (text === "Slow task" && round === 1) {
     await new Promise(resolve => { release = resolve; });
@@ -217,6 +220,35 @@ try {
   assert.equal((await marker.innerText()).trim(), "· thinking on");
   requests = await send("Laguna asked.");
   assert.deepEqual(requests.map(item => item.enable), [true]);
+
+  // The server is now b10360, which caps thinking per request. After a refresh the menu offers Off, Low, Medium and High
+  // for Laguna (the saved On stays visible until replaced); Low sends the 1,024-token budget with its closing message, the
+  // marker names the level and the note the budget; High sends no budget.
+  build = "b10360-48d22e295";
+  await openMenu();
+  const capping = page.waitForResponse(response => response.url().endsWith("/api/models"));
+  await menu.getByRole("button", { name: "Refresh", exact: true }).click();
+  await capping;
+  await page.waitForFunction(() => [...document.querySelectorAll(".sp-model-reasoning select option")].some(option => option.textContent === "Medium"));
+  assert.deepEqual(await reasoning.locator("option").allTextContents(), ["Connection setting (Auto)", "Off (fastest)", "Low", "Medium", "High", "On"]);
+  await choose("low");
+  const lowNote = "Thinking stops after 1,024 tokens, then the model answers.";
+  await menu.getByText(lowNote, { exact: true }).waitFor();
+  assert.deepEqual(await reasoning.locator("option").allTextContents(), ["Connection setting (Auto)", "Off (fastest)", "Low", "Medium", "High"]);
+  await menu.locator(".sp-model-reasoning").scrollIntoViewIfNeeded();
+  await capture("menu-laguna-low-light.png");
+  await closeMenu();
+  assert.equal((await marker.innerText()).trim(), "· low reasoning");
+  requests = await send("Laguna low.");
+  assert.deepEqual(requests.map(item => [item.enable, item.budget, typeof item.message, item.effort]), [[true, 1024, "string", undefined]], "the budget, and no effort Laguna would ignore");
+  await choose("medium");
+  await menu.getByText("Thinking stops after 2,048 tokens, then the model answers.", { exact: true }).waitFor();
+  await choose("high");
+  await closeMenu();
+  assert.equal((await marker.innerText()).trim(), "· high reasoning");
+  requests = await send("Laguna high.");
+  assert.deepEqual(requests.map(item => [item.enable, item.budget, item.message]), [[true, undefined, undefined]], "High thinks without a cap");
+  build = "";
   template = QWEN3_LIKE;
   await openMenu();
   const restored = page.waitForResponse(response => response.url().endsWith("/api/models"));
@@ -271,8 +303,9 @@ try {
   assert.deepEqual(errors, []);
   writeFileSync(join(output, "proof.json"), JSON.stringify({ localOptions: ["Connection setting (Auto)", "On", "Off"], offSaved: true, marker: "thinking off", offWire: false,
     reloaded: true, backToConnection: true, runKeptChoice: true, nextMessageChanged: true, onWire: true, lagunaAuto: { marker: "thinking off", wire: false, note: lagunaNote }, lagunaOn: { marker: "thinking on", wire: true },
+    budgetOptions: ["Connection setting (Auto)", "Off (fastest)", "Low", "Medium", "High"], lagunaLow: { marker: "low reasoning", budget: 1024, note: lowNote }, lagunaHigh: { marker: "high reasoning", budget: null },
     glmOff: { marker: "low reasoning", note: true }, ollamaLevels: true, claudeDisabled: true, keyboard: true, darkTheme: true, errors }, null, 2));
-  console.log("Model reasoning UI passed: On/Off for the local llama.cpp model, Off saved, marked and sent as enable_thinking false, reload, back to the connection's setting, a change during a run applies from the next message, keyboard, Laguna's template kept off under Auto with the note and asked to think by On, Ollama levels, glm Off shown as low reasoning with the note, Claude disabled, light and dark.");
+  console.log("Model reasoning UI passed: On/Off for the local llama.cpp model, Off saved, marked and sent as enable_thinking false, reload, back to the connection's setting, a change during a run applies from the next message, keyboard, Laguna's template kept off under Auto with the note and asked to think by On, Off/Low/Medium/High on a server that caps thinking with Low's 1,024-token budget on the wire and High without one, Ollama levels, glm Off shown as low reasoning with the note, Claude disabled, light and dark.");
 } finally {
   release();
   await app?.close().catch(() => {});

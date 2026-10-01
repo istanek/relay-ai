@@ -1,6 +1,6 @@
 import type { Endpoint } from "./provider";
 import { providerHeaders, hostedProtocol, isOllamaEndpoint } from "./providerProtocol";
-import { fallbackThinking, knownTemplate, knownThinking, parseThinking, rememberTemplate, rememberThinking, type ThinkingLevels } from "./reasoning";
+import { capsThinking, fallbackThinking, knownTemplate, knownThinking, parseThinking, rememberTemplate, rememberThinking, type ThinkingLevels } from "./reasoning";
 import { templateReasoning, type TemplateReasoning } from "./templateReasoning";
 import type { ModelThinking } from "./reasoningMenu";
 
@@ -8,9 +8,9 @@ import type { ModelThinking } from "./reasoningMenu";
  * across user messages (lib/reasoningEcho.ts). */
 export type PastReasoning = "run" | "all";
 /** pastReasoning: only for a llama.cpp server on this machine or network. template: what a llama.cpp server's chat template
- * does with thinking (lib/templateReasoning.ts). */
+ * does with thinking (lib/templateReasoning.ts). thinkingBudget: the llama.cpp server caps thinking per request. */
 export type ModelContext = { limit: number; maxOutputTokens?: number; ollamaContext?: number; supportsThinking?: boolean; supportsImages?: boolean; systemMessagesFirst?: boolean; thinking?: ThinkingLevels; pastReasoning?: PastReasoning;
-  template?: TemplateReasoning };
+  template?: TemplateReasoning; thinkingBudget?: boolean };
 const positive = (value: unknown): number | undefined => typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
 /** A chat template that renders past reasoning: llama.cpp hands it the turn's reasoning_content (as `thinking` to gpt-oss). */
 export const rendersReasoning = (template: unknown): boolean => typeof template === "string" && /reasoning_content|message\.(?:reasoning|thinking)\b/.test(template);
@@ -36,8 +36,9 @@ export function isLocalHost(hostname: string): boolean {
 type Facts =
   | { kind: "anthropic"; maxInput?: number; maxOutput?: number }
   | { kind: "ollama"; showed: boolean; limits: number[]; supportsImages?: boolean; thinking?: ThinkingLevels; native: boolean; supportsThinking: boolean; running?: number }
-  /** template: parsed from /props; templateRead: /props answered for certain (a template, or none), so it replaces what was known. */
-  | { kind: "openai"; served?: number; listed?: number; supportsImages?: boolean; systemFirst: boolean; pastReasoning?: PastReasoning; template?: TemplateReasoning; templateRead: boolean };
+  /** template: parsed from /props; templateRead: /props answered for certain (a template, or none), so it replaces what was known.
+   * budget: its build_info names a llama-server that caps thinking per request. */
+  | { kind: "openai"; served?: number; listed?: number; supportsImages?: boolean; systemFirst: boolean; pastReasoning?: PastReasoning; template?: TemplateReasoning; templateRead: boolean; budget?: boolean };
 type Probe = { facts: Facts; complete: boolean };
 type Reply = { ok: boolean; status: number; data: any } | null;
 
@@ -92,7 +93,7 @@ async function probe(endpoint: Endpoint, model: string, timeoutMs: number, calle
     pastReasoning = typeof rendered?.prompt === "string" && rendered.prompt.includes(REASONING_PROBE_MARK) ? "all" : "run";
   }
   return { complete: complete(), facts: { kind: "openai", systemFirst: typeof props?.chat_template === "string" && Boolean(props.chat_template), ...(pastReasoning ? { pastReasoning } : {}),
-    ...(template ? { template } : {}), templateRead: definite(propsReply),
+    ...(template ? { template } : {}), templateRead: definite(propsReply), ...(capsThinking(props?.build_info) ? { budget: true } : {}),
     supportsImages: typeof props?.modalities?.vision === "boolean" && (!props.model_alias || props.model_alias === model) ? props.modalities.vision : undefined,
     served: positive(props?.default_generation_settings?.n_ctx), listed: positive(entry?.context_length) ?? positive(entry?.max_model_len) ?? positive(entry?.meta?.n_ctx_train) } };
 }
@@ -103,7 +104,7 @@ function fromFacts(endpoint: Endpoint, model: string, facts: Facts, requested: n
     // A server that did not answer this time keeps what an earlier answer told about its template.
     if (facts.templateRead) rememberTemplate(endpoint, model, facts.template);
     return { systemMessagesFirst: facts.systemFirst, supportsImages: facts.supportsImages, limit: Math.min(requested, facts.served ?? requested, facts.listed ?? requested),
-      ...(facts.pastReasoning ? { pastReasoning: facts.pastReasoning } : {}), ...(facts.template ? { template: facts.template } : {}) };
+      ...(facts.pastReasoning ? { pastReasoning: facts.pastReasoning } : {}), ...(facts.template ? { template: facts.template } : {}), ...(facts.budget ? { thinkingBudget: true } : {}) };
   }
   if (facts.showed) rememberThinking(endpoint, model, facts.thinking);
   const levels = facts.thinking ? { thinking: facts.thinking } : {};
@@ -183,7 +184,8 @@ export async function menuThinking(endpoint: Endpoint, models: string[]): Promis
         if (!response.ok) await response.body?.cancel().catch(() => {});
         const template = templateReasoning(props?.chat_template);
         const served = typeof props?.model_alias === "string" && models.includes(props.model_alias) ? props.model_alias : models.length === 1 ? models[0] : undefined;
-        if (template && served) { facts[served] = { template }; rememberTemplate(endpoint, served, template); }
+        // budget: Low and Medium can cap this model's thinking (lib/reasoning.ts THINKING_BUDGET).
+        if (template && served) { facts[served] = { template, ...(capsThinking(props?.build_info) ? { budget: true } : {}) }; rememberTemplate(endpoint, served, template); }
       } catch { /* The menu keeps what discovery knew. */ }
     }
   }

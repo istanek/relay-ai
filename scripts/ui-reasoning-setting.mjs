@@ -2,12 +2,17 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { tempWorkspace } from "../tests/helpers.mjs";
+import { fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
+import { LAGUNA_TEMPLATE } from "../tests/fixtures/chat-templates.mjs";
 
 /**
  * The per-connection Reasoning select: present under the context cap, saved to
  * the profile's config and shown again after a reload and in Diagnostics, and
- * disabled for an Anthropic connection. Uses its own temporary profile.
+ * disabled for an Anthropic connection. On the Local connection, while the app's
+ * llama-server serves a thinking model and caps thinking per request (b10360),
+ * it offers Auto, Off, Low, Medium and High with the budgets in its note, and
+ * Low is saved like any level. Uses its own temporary profile and a fake
+ * llama-server that runs no inference.
  *
  *   SPARK_PLAYWRIGHT_MODULE=<playwright/index.mjs> SPARK_BUILD_DIR=.next-check node scripts/ui-reasoning-setting.mjs
  */
@@ -15,13 +20,20 @@ const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorksp
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
 let app;
 const errors = [], output = join(root, "tests/.tmp/ui-reasoning-setting"), configFile = join(temp.path, "config.env");
+// The app's llama-server (LLAMA_PORT points here): Laguna's template, a build that caps thinking per request.
+const llama = await fakeProvider(async (_body, response, _count, request) => {
+  if (request.url === "/props") return response.end(JSON.stringify({ chat_template: LAGUNA_TEMPLATE, build_info: "b10360-48d22e295", default_generation_settings: { n_ctx: 32768 }, total_slots: 4, model_alias: "laguna-fixture" }));
+  if (request.method === "GET") return response.end(JSON.stringify({ data: [{ id: "laguna-fixture" }] }));
+  response.writeHead(404); response.end("No inference in this check.");
+}, { metadata: true });
 try {
   const env = { ...process.env };
   for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete env[name];
   Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: process.env.SPARK_BUILD_DIR || ".next-preview", SPARK_CHAT_PROFILE: join(temp.path, "profile"),
     SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: configFile, SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path,
-    LLAMA_MODEL_DIRS: join(temp.path, "external"), LLAMA_PORT: "18092", OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false",
-    LLM_ENDPOINTS: "test", LLM_TEST_URL: "http://127.0.0.1:9/v1", LLM_TEST_LABEL: "Fixture", LLM_TEST_TYPE: "ollama", LLM_TEST_KEY: "fixture-key-1234567890", LLM_MODEL: "fixture-model" });
+    LLAMA_MODEL_DIRS: join(temp.path, "external"), LLAMA_PORT: new URL(llama.url).port, OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false",
+    LLM_ENDPOINTS: "test,local", LLM_TEST_URL: "http://127.0.0.1:9/v1", LLM_TEST_LABEL: "Fixture", LLM_TEST_TYPE: "ollama", LLM_TEST_KEY: "fixture-key-1234567890", LLM_MODEL: "fixture-model",
+    LLM_LOCAL_URL: llama.url, LLM_LOCAL_TYPE: "openai", LLM_LOCAL_LABEL: "Local llama" });
   delete env.ELECTRON_RUN_AS_NODE;
   const launcher = join(temp.path, "launch.cjs");
   writeFileSync(launcher, `const { app } = require('electron'); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
@@ -74,6 +86,24 @@ try {
   await diagnostics.getByRole("heading", { name: "Connections", exact: true }).waitFor();
   assert.match(await diagnostics.locator("table").first().innerText(), /Reasoning[\s\S]*high/);
 
+  // The Local connection: thinking budgets while its llama-server serves a thinking model that can use them.
+  await settings.getByRole("button", { name: "Connections", exact: true }).click();
+  card = await openConnection("Local llama");
+  const local = card.getByRole("combobox", { name: "Reasoning", exact: true });
+  assert.equal(await local.inputValue(), "auto");
+  assert.deepEqual(await local.locator("option").allTextContents(), ["Auto (recommended)", "Off (fastest)", "Low", "Medium", "High"]);
+  await card.getByText("Low and Medium stop the local model's thinking after 1,024 and 2,048 tokens", { exact: false }).waitFor();
+  await local.selectOption("low");
+  await local.scrollIntoViewIfNeeded();
+  await capture("reasoning-local-budget.png");
+  const savedLocal = page.waitForResponse(response => response.url().endsWith("/api/agent-settings") && response.request().method() === "POST");
+  await settings.getByRole("button", { name: "Save settings", exact: true }).click();
+  assert.equal((await savedLocal).status(), 200);
+  await settings.waitFor({ state: "hidden" });
+  assert.match(readFileSync(configFile, "utf8"), /^LLM_LOCAL_REASONING=low$/m);
+  assert.match(readFileSync(configFile, "utf8"), /^LLM_TEST_REASONING=high$/m, "the other connection keeps its own level");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+
   // Anthropic: disabled, with the reason.
   await settings.getByRole("button", { name: "Connections", exact: true }).click();
   await settings.getByRole("combobox", { name: "Add connection", exact: true }).selectOption("anthropic");
@@ -84,9 +114,11 @@ try {
   await capture("reasoning-anthropic.png");
   assert.equal(await (await openConnection("Fixture")).getByRole("combobox", { name: "Reasoning", exact: true }).isDisabled(), false);
   assert.deepEqual(errors, []);
-  writeFileSync(join(output, "proof.json"), JSON.stringify({ defaultAuto: true, savedHigh: true, reloaded: true, diagnostics: true, anthropicDisabled: true, errors }, null, 2));
-  console.log("Reasoning setting UI passed: Auto by default, High saved and reloaded, shown in Diagnostics, disabled for Anthropic.");
+  writeFileSync(join(output, "proof.json"), JSON.stringify({ defaultAuto: true, savedHigh: true, reloaded: true, diagnostics: true,
+    localBudgets: ["Auto (recommended)", "Off (fastest)", "Low", "Medium", "High"], localLowSaved: true, anthropicDisabled: true, errors }, null, 2));
+  console.log("Reasoning setting UI passed: Auto by default, High saved and reloaded, shown in Diagnostics, the Local connection's thinking budgets with Low saved, disabled for Anthropic.");
 } finally {
   await app?.close().catch(() => {});
+  await llama.close();
   temp.cleanup();
 }

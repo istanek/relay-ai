@@ -93,7 +93,7 @@ test("the clock measures from dispatch: first token, first answer and stream end
   const never = newTurnTelemetry(time.now); markToken(never, "content"); markEnd(never);
   assert.deepEqual([never.attempts, never.streamMs, never.ttftMs], [0, null, null], "A request that was never dispatched has no timings.");
   assert.deepEqual(Object.keys(t).sort(), ["attempts", "build", "cacheWriteTokens", "cachedTokens", "decodeMs", "draftAccepted", "draftTokens", "firstContentMs", "headersMs", "loadMs", "outputTokens",
-    "prefillMs", "prefillTokens", "promptTokens", "reasoningTokens", "source", "streamMs", "ttftMs", "waitMs"], "Raw clock readings stay out of the record.");
+    "prefillMs", "prefillTokens", "promptTokens", "reasoningBudget", "reasoningTokens", "source", "streamMs", "ttftMs", "waitMs"], "Raw clock readings stay out of the record.");
 });
 
 test("turnLogFields keeps integers and drops unknown values and defaults", () => {

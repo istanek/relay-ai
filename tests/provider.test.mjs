@@ -98,8 +98,8 @@ test("optional-field fallbacks stay scoped to their endpoint", async () => {
   const result = await streamTurn([{ role: "user", content: "hello" }], cfg(), callbacks());
   assert.equal(result.content, "ok");
   assert.equal(fake.requests.length, 3);
-  assert.deepEqual(backendQuirks(fake.url), { chatTemplateKwargs: false, thinkField: false });
-  assert.deepEqual(backendQuirks(fake.url + "/other"), { chatTemplateKwargs: true, thinkField: true });
+  assert.deepEqual(backendQuirks(fake.url), { chatTemplateKwargs: false, thinkField: false, thinkingBudget: true });
+  assert.deepEqual(backendQuirks(fake.url + "/other"), { chatTemplateKwargs: true, thinkField: true, thinkingBudget: true });
 });
 
 test("a rejected reasoning_effort is dropped for that model only, once, and never after a stream starts", async () => {
@@ -117,7 +117,7 @@ test("a rejected reasoning_effort is dropped for that model only, once, and neve
   assert.equal(fake.requests.at(-1).reasoning_effort, "high", "another model behind the same URL still gets its level");
   await streamTurn([{ role: "user", content: "hello" }], picked("model-a"), callbacks());
   assert.equal(fake.requests.length, 4); assert.equal(fake.requests.at(-1).reasoning_effort, undefined, "remembered for model-a");
-  assert.deepEqual(backendQuirks(fake.url), { chatTemplateKwargs: true, thinkField: true });
+  assert.deepEqual(backendQuirks(fake.url), { chatTemplateKwargs: true, thinkField: true, thinkingBudget: true });
   midStream = true;
   await assert.rejects(streamTurn([{ role: "user", content: "hello" }], picked("model-b"), callbacks()), /reasoning_effort/);
   assert.equal(fake.requests.length, 5, "an error inside a started stream is never retried");

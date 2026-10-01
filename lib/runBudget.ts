@@ -46,7 +46,7 @@ export function shrinkToReportedContext(cfg: TurnConfig, budget: OutputBudget, r
  * explicit resets first, then the choice and the capacity, then the ceiling. */
 export function adoptHandoffCapacity(cfg: TurnConfig, budget: OutputBudget, requestedMaxTokens: number, next: { endpoint: Endpoint; model: string; capacity: ModelContext; reasoning: RunReasoning }): void {
   Object.assign(cfg, { endpoint: next.endpoint, model: next.model, contextTokens: next.capacity.limit, ollamaContext: undefined, supportsThinking: undefined, supportsImages: undefined, reasoningEffort: undefined, systemMessagesFirst: undefined, thinking: undefined,
-    pastReasoning: undefined, template: undefined, reasoningChoice: undefined, reasoningSource: undefined }, next.reasoning, next.capacity,
+    pastReasoning: undefined, template: undefined, thinkingBudget: undefined, reasoningChoice: undefined, reasoningSource: undefined }, next.reasoning, next.capacity,
     { maxTokens: effectiveOutputTokens(requestedMaxTokens, next.capacity.limit, next.capacity.maxOutputTokens) });
   budget.outputCeiling = cfg.outputReserve = cfg.maxTokens;
   if (budget.recoveringOutput) reduceOutputReasoning(cfg);

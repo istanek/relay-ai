@@ -27,14 +27,18 @@ export type TurnTelemetry = {
   prefillTokens: number | null;
   prefillMs: number | null;
   outputTokens: number | null;
+  /** Thinking tokens: the provider's count, or on llama.cpp the streamed thinking deltas (one per token). */
   reasoningTokens: number | null;
+  /** The thinking budget the answering attempt sent (llama.cpp reasoning_budget_tokens); null when none. */
+  reasoningBudget: number | null;
   decodeMs: number | null;
   loadMs: number | null;
   draftTokens: number | null;
   draftAccepted: number | null;
   build: string | null;
 };
-type Marks = { now: () => number; created: number; dispatch?: number; headers?: number; thinking?: number; content?: number; ended: boolean };
+/** thoughts: thinking deltas of the attempt that answered; llama-server streams one per token. */
+type Marks = { now: () => number; created: number; dispatch?: number; headers?: number; thinking?: number; content?: number; thoughts: number; ended: boolean };
 // Raw clock readings stay out of the record, so it serializes to derived numbers only.
 const marks = new WeakMap<TurnTelemetry, Marks>();
 type Payload = Record<string, unknown>;
@@ -51,26 +55,30 @@ function put(t: TurnTelemetry, field: NumberField, value: unknown) {
 
 export function newTurnTelemetry(now: () => number = () => performance.now()): TurnTelemetry {
   const t: TurnTelemetry = { source: null, attempts: 0, waitMs: null, headersMs: null, ttftMs: null, firstContentMs: null, streamMs: null,
-    promptTokens: null, cachedTokens: null, cacheWriteTokens: null, prefillTokens: null, prefillMs: null, outputTokens: null, reasoningTokens: null,
+    promptTokens: null, cachedTokens: null, cacheWriteTokens: null, prefillTokens: null, prefillMs: null, outputTokens: null, reasoningTokens: null, reasoningBudget: null,
     decodeMs: null, loadMs: null, draftTokens: null, draftAccepted: null, build: null };
-  marks.set(t, { now, created: now(), ended: false });
+  marks.set(t, { now, created: now(), thoughts: 0, ended: false });
   return t;
 }
 
 export function markDispatch(t: TurnTelemetry): void {
   const mark = marks.get(t);
   t.attempts += 1;
-  if (mark && !mark.ended) { mark.dispatch = mark.now(); mark.headers = undefined; }
+  if (mark && !mark.ended) { mark.dispatch = mark.now(); mark.headers = undefined; mark.thoughts = 0; }
+}
+/** The thinking budget an attempt sends, set before it is dispatched; a retry without it clears it. */
+export function markBudget(t: TurnTelemetry, budget: unknown): void {
+  t.reasoningBudget = num(budget);
 }
 export function markHeaders(t: TurnTelemetry): void {
   const mark = marks.get(t);
   if (mark?.dispatch !== undefined && !mark.ended) mark.headers = mark.now();
 }
-/** Only the first delta of each kind is timed; later calls cost one comparison. */
+/** Only the first delta of each kind is timed; later calls cost one comparison. Thinking deltas are counted. */
 export function markToken(t: TurnTelemetry, kind: "reasoning" | "content" | "tool"): void {
   const mark = marks.get(t);
   if (!mark || mark.ended || mark.dispatch === undefined) return;
-  if (kind === "reasoning") mark.thinking ??= mark.now();
+  if (kind === "reasoning") { mark.thinking ??= mark.now(); mark.thoughts += 1; }
   else mark.content ??= mark.now();
 }
 /** Idempotent: the first call fixes the timings. */
@@ -79,6 +87,10 @@ export function markEnd(t: TurnTelemetry): void {
   if (!mark || mark.ended) return;
   mark.ended = true;
   if (mark.dispatch === undefined) return;
+  // llama.cpp reports no thinking count, but streams each thinking token as one delta (b10360: 6,331 deltas for 6,331
+  // tokens by its own /tokenize); elsewhere a delta can carry several tokens, so only the provider's count is kept. A
+  // request that did not think (Off, a closing answer) stays unreported, so medians describe the requests that thought.
+  if (t.reasoningTokens === null && t.source === "llama.cpp" && mark.thoughts) t.reasoningTokens = mark.thoughts;
   const since = (at?: number) => at === undefined ? null : Math.max(0, Math.round(at - mark.dispatch!));
   const first = Math.min(mark.thinking ?? Infinity, mark.content ?? Infinity);
   t.waitMs = Math.max(0, Math.round(mark.dispatch - mark.created));
@@ -156,7 +168,7 @@ export function turnLogFields(t: TurnTelemetry): Record<string, number | string>
   if (t.source) fields.src = t.source;
   if (t.attempts !== 1) fields.attempts = t.attempts;
   for (const key of ["waitMs", "headersMs", "ttftMs", "firstContentMs", "streamMs", "promptTokens", "cachedTokens", "cacheWriteTokens", "prefillTokens", "prefillMs",
-    "outputTokens", "reasoningTokens", "decodeMs", "loadMs", "draftTokens", "draftAccepted"] as const) {
+    "outputTokens", "reasoningTokens", "reasoningBudget", "decodeMs", "loadMs", "draftTokens", "draftAccepted"] as const) {
     const value = t[key];
     if (value === null || (key === "waitMs" && value === 0)) continue;
     fields[key] = Math.round(value);

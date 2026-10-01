@@ -33,14 +33,15 @@ export function speedSummary(logText, runId) {
     out.push("", `${id}  ${model} (${source})${run.started?.worker ? " worker" : ""}  ctx ${cap.ctx ?? "?"} [${cap.ctxSource ?? "?"}]  out ${cap.outputCeiling ?? "?"}  status ${done?.status ?? "running"}`);
     if (done?.ms !== undefined) out.push(`  total ${s(done.ms)}  rounds ${done.rounds ?? "-"}  tool calls ${done.toolCalls ?? "-"}  prompt ${done.promptTokens ?? "-"}  completion ${done.completionTokens ?? "-"}`);
     if (!run.rounds.length) { out.push("  (no run.round lines; this build does not log per-round speed)"); continue; }
-    out.push("round kind      maxTok  prompt  cached  hit   prefix front  prefillMs ttft   1stText stream  out    think%  finish");
+    // think: thinking tokens of the round, and after a slash the thinking budget it sent (Low and Medium on llama.cpp).
+    out.push("round kind      maxTok  prompt  cached  hit   prefix front  prefillMs ttft   1stText stream  out    think%  think       finish");
     for (const r of run.rounds) {
       const chars = (r.thinkChars ?? 0) + (r.textChars ?? 0) + (r.argChars ?? 0);
       out.push([String(r.round).padEnd(5), String(r.kind ?? r.outcome).padEnd(9), String(r.maxTokens ?? "").padStart(6), String(r.promptTokens ?? "-").padStart(7), String(r.cachedTokens ?? "-").padStart(7),
         pct(r.cachedTokens ?? 0, r.cachedTokens === undefined ? 0 : r.promptTokens).padStart(5), pct(r.prefixChars ?? 0, r.prefixChars === undefined ? 0 : r.wireChars).padStart(6),
         (r.prefixChars !== undefined && r.sysChars !== undefined && r.prefixChars < r.sysChars ? "YES" : "").padStart(5),
         String(r.prefillMs ?? "-").padStart(9), s(r.ttftMs).padStart(6), s(r.firstContentMs).padStart(7), s(r.streamMs).padStart(6), String(r.outputTokens ?? "-").padStart(6),
-        pct(r.thinkChars ?? 0, chars).padStart(7), r.finish ?? r.outcome ?? ""].join(" "));
+        pct(r.thinkChars ?? 0, chars).padStart(7), `${r.reasoningTokens ?? "-"}${r.reasoningBudget ? `/${r.reasoningBudget}` : ""}`.padStart(11), r.finish ?? r.outcome ?? ""].join(" "));
     }
   }
   return out;

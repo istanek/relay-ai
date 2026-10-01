@@ -8,8 +8,8 @@ import { saveUiPreferences, uiPreferences } from "../lib/uiPreferences.ts";
 import { PATCH } from "../app/api/ui-preferences/route.ts";
 import { GET as models } from "../app/api/models/route.ts";
 import { modelReasoningSnapshot, runReasoning } from "../lib/modelReasoning.ts";
-import { reasoningFor, reasoningLabel } from "../lib/reasoning.ts";
-import { ANTHROPIC_REASONING_NOTE, reasoningMenu, reasoningOutcome } from "../lib/reasoningMenu.ts";
+import { reasoningFor, reasoningLabel, THINKING_BUDGET, THINKING_BUDGET_MESSAGE } from "../lib/reasoning.ts";
+import { ANTHROPIC_REASONING_NOTE, budgetNote, connectionReasoningOptions, reasoningMenu, reasoningOutcome } from "../lib/reasoningMenu.ts";
 import { templateReasoning } from "../lib/templateReasoning.ts";
 import { CODER_NEXT_TEMPLATE, LAGUNA_TEMPLATE, QWEN38_TEMPLATE, qwen38EffortError } from "./fixtures/chat-templates.mjs";
 import { adoptHandoffCapacity } from "../lib/runBudget.ts";
@@ -43,12 +43,12 @@ function database() {
 }
 
 /** A llama.cpp-style server: /props names a chat template, so the app treats it as llama.cpp; streamed chat bodies are kept.
- * `template`: the chat template /props reports for the model it serves (`served`). */
-async function llamaServer(handler = (_body, response) => reply(response, { content: "Done." }), env = {}, { template = "{% if enable_thinking is defined and enable_thinking is false %}<think></think>{% endif %}", served = "qwen-thinking" } = {}) {
+ * `template`: the chat template /props reports for the model it serves (`served`); `build`: its build_info. */
+async function llamaServer(handler = (_body, response) => reply(response, { content: "Done." }), env = {}, { template = "{% if enable_thinking is defined and enable_thinking is false %}<think></think>{% endif %}", served = "qwen-thinking", build } = {}) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   const bodies = [];
   const server = await fakeProvider(async (body, response, _count, request) => {
-    if (request.url === "/props") return response.end(JSON.stringify({ chat_template: template, default_generation_settings: { n_ctx: 32768 }, total_slots: 4, model_alias: served }));
+    if (request.url === "/props") return response.end(JSON.stringify({ chat_template: template, default_generation_settings: { n_ctx: 32768 }, total_slots: 4, model_alias: served, ...(build ? { build_info: build } : {}) }));
     if (request.url === "/v1/models") return response.end(JSON.stringify({ data: [{ id: served }] }));
     if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "A title" }, finish_reason: "stop" }] }));
     bodies.push(body);
@@ -300,6 +300,90 @@ test("Qwen3.8's levels go out as the efforts its template names, and an effort a
   entry = start(failing.root, { model: "qwen-broken" }); await executeRun(entry);
   assert.equal(getRun(entry.run.id).status, "failed");
   assert.equal(failing.bodies.length, 1);
+});
+
+test("a llama-server that caps thinking: the local menu offers Off, Low, Medium and High for a thinking model, the marker names the level", () => {
+  const labels = menu => menu.options.map(option => option.label), shown = (connection, own, model) => { const menu = reasoningMenu(connection, own, model); return [menu.marker, menu.note]; };
+  const served = (model, template, facts = { budget: true }, extra = {}) => ({ type: "openai", baseUrl: "http://127.0.0.1:8080/v1", localServer: true,
+    thinking: { [model]: { template: templateReasoning(template), ...facts } }, ...extra });
+  const laguna = served("Laguna-XS-2.1", LAGUNA_TEMPLATE), qwen = served("Qwen3.8-27B", QWEN38_TEMPLATE);
+  const LEVELS = ["Connection setting (Auto)", "Off (fastest)", "Low", "Medium", "High"];
+  assert.deepEqual(labels(reasoningMenu(laguna, undefined, "Laguna-XS-2.1")), LEVELS);
+  assert.deepEqual(labels(reasoningMenu(qwen, undefined, "Qwen3.8-27B")), LEVELS);
+  const low = budgetNote(THINKING_BUDGET.low), medium = budgetNote(THINKING_BUDGET.medium);
+  assert.match(low, /^Thinking stops after [\d,]+ tokens, then the model answers\.$/);
+  // Laguna has no reasoning levels of its own; the budget makes Low and Medium real.
+  assert.deepEqual(["low", "medium", "high", "off"].map(own => shown(laguna, own, "Laguna-XS-2.1")),
+    [["low reasoning", low], ["medium reasoning", medium], ["high reasoning", ""], ["thinking off", ""]]);
+  assert.deepEqual(shown(laguna, undefined, "Laguna-XS-2.1"), ["thinking off", "This model thinks only when asked, so Auto keeps thinking off. Choose a level to think."]);
+  assert.deepEqual(["low", "high"].map(own => shown(qwen, own, "Qwen3.8-27B")), [["low reasoning", low], ["high reasoning", ""]]);
+  assert.deepEqual(shown(qwen, undefined, "Qwen3.8-27B"), ["", ""], "Auto keeps Qwen3.8's own depth, unmarked");
+  // The connection's Low shows as the model's level; a saved On stays visible and means the model's own depth.
+  assert.deepEqual([labels(reasoningMenu({ ...laguna, reasoning: "low" }, undefined, "Laguna-XS-2.1"))[0], reasoningMenu({ ...laguna, reasoning: "low" }, undefined, "Laguna-XS-2.1").marker],
+    ["Connection setting (Low)", "low reasoning"]);
+  const on = reasoningMenu(laguna, "on", "Laguna-XS-2.1");
+  assert.deepEqual([on.options.at(-1), on.marker], [{ value: "on", label: "On" }, "thinking on"]);
+  // Without the capability, for a model that does not think, or before the template is known: On and Off, as before.
+  assert.deepEqual(labels(reasoningMenu(served("Laguna-XS-2.1", LAGUNA_TEMPLATE, {}), undefined, "Laguna-XS-2.1")), ["Connection setting (Auto)", "On", "Off"]);
+  const coder = served("Qwen3-Coder-Next", CODER_NEXT_TEMPLATE);
+  assert.deepEqual(labels(reasoningMenu(coder, undefined, "Qwen3-Coder-Next")), ["Connection setting (Auto)", "On", "Off"]);
+  assert.equal(reasoningMenu(coder, "low", "Qwen3-Coder-Next").note, "This model does not think, so Reasoning changes nothing.");
+  assert.deepEqual(labels(reasoningMenu({ type: "openai", localServer: true, thinking: { other: { budget: true } } }, undefined, "Laguna-XS-2.1")), ["Connection setting (Auto)", "On", "Off"]);
+  // A llama.cpp server elsewhere on the network keeps its levels list; Low there is a budget too.
+  const lan = { ...laguna, localServer: false, baseUrl: "http://192.168.1.20:8080/v1" };
+  assert.equal(labels(reasoningMenu(lan, undefined, "Laguna-XS-2.1")).length, 7);
+  assert.deepEqual(shown(lan, "low", "Laguna-XS-2.1"), ["low reasoning", low]);
+
+  // Settings > Connections > Reasoning on the local connection: the same levels while it serves a thinking model that caps.
+  const settings = (connection, saved) => connectionReasoningOptions(connection, saved);
+  assert.deepEqual(labels(settings(laguna, "auto")), ["Auto (recommended)", "Off (fastest)", "Low", "Medium", "High"]);
+  assert.match(settings(laguna, "auto").note, new RegExp(`after ${THINKING_BUDGET.low.toLocaleString("en-US")} and ${THINKING_BUDGET.medium.toLocaleString("en-US")} tokens`));
+  assert.deepEqual(labels(settings(laguna, "max")).at(-1), "Max (slowest)", "a saved Max stays visible");
+  for (const connection of [served("Laguna-XS-2.1", LAGUNA_TEMPLATE, {}), coder, { type: "ollama" }, { type: "openai", localServer: true }]) {
+    assert.deepEqual(labels(settings(connection, "auto")), ["Auto (recommended)", "Off (fastest)", "Low", "Medium", "High", "Max (slowest)"]);
+    assert.match(settings(connection, "auto").note, /Ollama models that default to Max run at High/);
+  }
+});
+
+test("Low and Medium send a thinking budget to a llama-server that caps thinking, High and Off none; an older build keeps On and Off", async () => {
+  const fixture = await llamaServer(undefined, {}, { template: QWEN38_TEMPLATE, served: "Qwen3.8-27B", build: "b10360-48d22e295" });
+  const sent = [];
+  for (const level of ["low", "medium", "high", "off"]) {
+    choose(["test", "Qwen3.8-27B", level]);
+    const entry = start(fixture.root, { model: "Qwen3.8-27B" }); await executeRun(entry);
+    assert.equal(getRun(entry.run.id).status, "completed", level);
+    const body = fixture.bodies.at(-1);
+    sent.push([level, thinking(body), body.reasoning_effort ?? null, body.reasoning_budget_tokens ?? null, typeof body.reasoning_budget_message, fixture.events("run.capacity", entry.run.id)[0].effort]);
+  }
+  const { low, medium } = THINKING_BUDGET;
+  assert.deepEqual(sent, [["low", true, "low", low, "string", `template=on+effort=low+budget=${low}`], ["medium", true, "medium", medium, "string", `template=on+effort=medium+budget=${medium}`],
+    ["high", true, null, null, "undefined", "template=on"], ["off", false, null, null, "undefined", "template=off"]], "High keeps Qwen3.8's own xhigh, without a cap");
+  const catalog = await (await models(new Request("http://localhost/api/models"))).json(), connection = catalog.endpoints.find(item => item.id === "test");
+  assert.equal(connection.thinking["Qwen3.8-27B"].budget, true, "the menu learns that this server caps thinking");
+  assert.deepEqual(reasoningMenu(connection, "low", "Qwen3.8-27B").options.map(option => option.value), ["", "off", "low", "medium", "high"]);
+
+  // b9000 ignores the field: the menu keeps On and Off, and a Low saved before goes out as the template's effort alone.
+  const older = await llamaServer(undefined, {}, { template: QWEN38_TEMPLATE, served: "qwen-older", build: "b9000-0" });
+  choose(["test", "qwen-older", "low"]);
+  const entry = start(older.root, { model: "qwen-older" }); await executeRun(entry);
+  assert.deepEqual([older.bodies.at(-1).reasoning_effort, older.bodies.at(-1).reasoning_budget_tokens], ["low", undefined]);
+  const olderConnection = (await (await models(new Request("http://localhost/api/models"))).json()).endpoints.find(item => item.id === "test");
+  assert.equal(olderConnection.thinking["qwen-older"].budget, undefined);
+  assert.deepEqual(reasoningMenu(olderConnection, undefined, "qwen-older").options.map(option => option.label), ["Connection setting (Auto)", "On", "Off"]);
+});
+
+test("a server that rejects the thinking budget gets the request again without it, once per server", async () => {
+  const fixture = await llamaServer((body, response) => {
+    if (body.reasoning_budget_tokens !== undefined) { response.writeHead(400, { "content-type": "application/json" }); return response.end(JSON.stringify({ error: { message: "Unknown field: reasoning_budget_tokens" } })); }
+    reply(response, { content: "Done." });
+  }, {}, { template: LAGUNA_TEMPLATE, served: "Laguna-XS-2.1", build: "b10360-48d22e295" });
+  choose(["test", "Laguna-XS-2.1", "medium"]);
+  let entry = start(fixture.root, { model: "Laguna-XS-2.1" }); await executeRun(entry);
+  assert.equal(getRun(entry.run.id).status, "completed");
+  assert.deepEqual(fixture.bodies.map(body => [thinking(body), body.reasoning_budget_tokens ?? null, body.reasoning_budget_message ?? null]), [[true, THINKING_BUDGET.medium, THINKING_BUDGET_MESSAGE], [true, null, null]]);
+  assert.deepEqual(fixture.events("provider.fallback").map(line => line.kind), ["thinkingBudget"]);
+  entry = start(fixture.root, { model: "Laguna-XS-2.1" }); await executeRun(entry);
+  assert.deepEqual([fixture.bodies.length, fixture.bodies.at(-1).reasoning_budget_tokens, thinking(fixture.bodies.at(-1))], [3, undefined, true], "remembered for the server; thinking stays on");
 });
 
 test("a run keeps the choice it started with; a change applies from the next run", async () => {

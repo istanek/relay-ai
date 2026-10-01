@@ -24,6 +24,7 @@ the living document should be corrected.
 | [HTTP-PERIMETER.md](HTTP-PERIMETER.md) | Loopback session, per-route policy and browser origin rules. |
 | [COMMAND-LIFETIME.md](COMMAND-LIFETIME.md) | Windows Job Objects, termination proof and uncertain operations. |
 | [MODEL-COMPATIBILITY.md](MODEL-COMPATIBILITY.md) | Hardware fit checks, GGUF/runtime pairing, image projectors. |
+| [THINKING-BUDGET.md](THINKING-BUDGET.md) | Low and Medium as per-request thinking budgets on local llama.cpp, the probe and the Laguna-XS measurement. |
 | [GOOGLE-WORKSPACE.md](GOOGLE-WORKSPACE.md) | Google account setup, grants and read tools. |
 | [RESEARCH-NOTES.md](RESEARCH-NOTES.md) | Provenance of adapted research mechanisms versus paper claims. |
 | [HARNESS-REVIEW.md](HARNESS-REVIEW.md) | Implementation review of the agent loop and remaining differences to the reference design. |
