@@ -32,7 +32,7 @@ afterEach(async () => {
 const PROMPT = "Count the purple giraffes in the garden", ANSWER = "Green elephants dance at noon", THINKING = "Pondering the orange walrus";
 
 /** Streams one llama.cpp reply: deltas, the finish chunk, then usage + timings on a chunk without choices. thoughts: thinking
- * streamed one delta per token, as llama-server does. */
+ * streamed one delta per token, as llama-server mostly does. */
 function stream(response, { content = "", thinking = "", thoughts = [], calls = [], finish = calls.length ? "tool_calls" : "stop", prompt = 12000, cached = 0 } = {}) {
   response.writeHead(200, { "content-type": "text/event-stream" });
   const send = value => response.write(`data: ${JSON.stringify({ model: "qwen", system_fingerprint: "b6123-8a1f2c3", ...value })}\n\n`);
@@ -245,7 +245,7 @@ test("a fully populated round line stays under 650 bytes and survives the scrubb
 
 test("Low on a llama-server that caps thinking: each round line names the budget sent and the thinking tokens streamed, and the run keeps both", async () => {
   // Laguna's template thinks only when asked; b10360 takes a thinking budget per request. The first round's thought is
-  // cut: llama-server ends it with the closing message, one delta per token.
+  // cut: llama-server ends it at the budget with the closing message, so it counts the budget whatever deltas carried it.
   const thoughts = count => Array.from({ length: count }, (_, index) => `step ${index} `);
   const fixture = await setup((body, response, count) => count === 1
     ? stream(response, { thoughts: [...thoughts(7), ...body.reasoning_budget_message.split(/(?<= )/)], calls: [{ name: "list_files", args: {} }] })
@@ -257,12 +257,14 @@ test("Low on a llama-server that caps thinking: each round line names the budget
     [[true, THINKING_BUDGET.low, "string", undefined], [true, THINKING_BUDGET.low, "string", undefined]], "Laguna reads no effort, so Low is the budget alone");
   assert.equal(fixture.events("run.capacity", entry.run.id)[0].effort, `template=on+budget=${THINKING_BUDGET.low}`);
   const rounds = fixture.events("run.round", entry.run.id);
-  assert.deepEqual(rounds.map(row => [row.reasoningBudget, row.reasoningTokens]), [[THINKING_BUDGET.low, 7], [THINKING_BUDGET.low, 3]],
-    "llama.cpp streams one delta per thinking token; the closing message after a cut is the server's, not counted");
+  assert.deepEqual(rounds.map(row => [row.reasoningBudget, row.reasoningTokens]), [[THINKING_BUDGET.low, THINKING_BUDGET.low], [THINKING_BUDGET.low, 3]],
+    "a cut thought counts its budget (the closing message is the server's); one the model ended counts its deltas, about one per token");
   const speed = speedOf(entry.run.id);
-  assert.deepEqual([speed.reasoningLevel, speed.reasoningBudget, speed.reasoningPerRequest, speed.reasoningMax, speed.reasoningTokens], ["low", THINKING_BUDGET.low, 7, 7, 10]);
+  assert.deepEqual([speed.reasoningLevel, speed.reasoningBudget, speed.reasoningPerRequest, speed.reasoningMax, speed.reasoningTokens],
+    ["low", THINKING_BUDGET.low, THINKING_BUDGET.low, THINKING_BUDGET.low, THINKING_BUDGET.low + 3]);
   const [row] = diagnosticsReport().speed.models;
-  assert.deepEqual([row.reasoningLevel, row.reasoningBudget, row.reasoningPerRequest, row.reasoningMax], ["low", THINKING_BUDGET.low, 7, 7], "Diagnostics > Speed shows them per model");
+  assert.deepEqual([row.reasoningLevel, row.reasoningBudget, row.reasoningPerRequest, row.reasoningMax], ["low", THINKING_BUDGET.low, THINKING_BUDGET.low, THINKING_BUDGET.low],
+    "Diagnostics > Speed shows them per model");
 });
 
 test("an older llama-server build sends no budget, and only llama.cpp deltas count as thinking tokens", async () => {

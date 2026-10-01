@@ -36,9 +36,10 @@ measurements the budgets and the closing message were chosen from.
   budget reached. My reply is now only the tool call or the final answer, without
   showing any more work." (25 tokens on Laguna) and shows in the thinking panel. It
   replaced "I have reached my thinking budget, so I will stop here and act on what I
-  have." (21 tokens), after which Laguna, asked for its working, derived a cut problem
-  again in its reply and called the tool with a wrong number (see "The closing
-  message in a round with a tool").
+  have." (21 tokens). Neither makes Laguna act at once: after a cut it still writes
+  out a solution in its visible reply before the call, as it does without a cap.
+  Compared on the same cut thought the two messages were right equally often; see
+  "The closing message in a round with a tool".
 - The model menu offers Connection setting / Off / Low / Medium / High for the app's
   llama-server while it serves a thinking model and caps thinking; otherwise the
   previous On / Off. The collapsed menu names the level ("· low reasoning"), and the
@@ -50,14 +51,17 @@ measurements the budgets and the closing message were chosen from.
   `thinkingBudget`).
 - Telemetry: each `run.round` log line carries `reasoningBudget` (what that request
   sent) and `reasoningTokens` (thinking tokens it produced). llama.cpp reports no
-  thinking count, but streams one delta per token, so the app counts the deltas
-  (6,331 deltas = 6,331 tokens by the server's own `/tokenize` on b10360). The
-  closing message is the server's, not the model's thinking: when the thinking ends
-  with it, its deltas are not counted, so a thought cut at the budget counts exactly
-  the budget (1,024, where `/tokenize` of the panel's text gives 1,049). b10360 names
-  its build in every chunk (`system_fingerprint`), so a request cut short (Stop,
-  Send now, a dropped stream) counts the thinking it streamed, without the final
-  timings. The run's `stats.speed` keeps `reasoningLevel`, `reasoningBudget`,
+  thinking count. A thought the budget cut (its thinking ends with the closing
+  message) counts as the budget: llama-server cuts it at exactly that many tokens
+  (`/tokenize` of every cut thought on b10360 gave 1,024 or 2,048), and the message
+  is the server's, not the model's thinking (`/tokenize` of the panel's text gives
+  1,049). Any other thought counts its streamed deltas, about one per token: 6,331
+  deltas were 6,331 tokens by the server's own `/tokenize`, but a delta can carry
+  more than one token (the independent check saw a thought cut at 1,024 tokens
+  arrive in 1,015 deltas), so that count is approximate and can be a little low.
+  b10360 names its build in every chunk (`system_fingerprint`), so a request cut
+  short (Stop, Send now, a dropped stream) counts the thinking it streamed, without
+  the final timings. The run's `stats.speed` keeps `reasoningLevel`, `reasoningBudget`,
   `reasoningPerRequest` (median) and `reasoningMax`; Diagnostics > Speed shows one row
   per model and level with the budget and the thinking per request.
 
@@ -132,40 +136,75 @@ Reading:
 
 The independent check found that after the cut in a round that should call a tool,
 Laguna went on working the problem out in its visible reply (563 tokens, then the
-call). `scripts/probe-reasoning-budget.mjs --phase=tool --repeat=3` (plus `--refs`
-and `--message` for the candidates), local measurement in two sessions on the shared
-machine (decode 50-83 tok/s): Laguna-XS-2.1-Q4_K_M, b10360, `--ctx-size 16384`,
-temperature 0.3, seeds 1-3, the app's Low (1,024 tokens and the message), one tool
-`record_answer`, the 3 by 10 domino count (571) asked as "Work it out, then call
-record_answer with the number" (the check's prompt) and as "Call record_answer with
-the number". Text is the reply's tokens before the call; three values are the seeds.
+call). `scripts/probe-reasoning-budget.mjs --phase=tool` measures that round:
+Laguna-XS-2.1-Q4_K_M, b10360, `--ctx-size 16384`, temperature 0.3, the app's Low
+(1,024 tokens and the closing message), one tool `record_answer`, the 3 by 10 domino
+count (571) asked as "Work it out, then call record_answer with the number" (the
+check's prompt) and as "Call record_answer with the number". Text is the reply's
+tokens before the call.
 
-| Closing message | Work it out: text | Call only: text | Right number | Time to the call (s) |
+Two messages can only be compared on the same thought before the cut, and with the
+same seed that thought still depends on the prompt cache the request finds. The
+first measurement sent the previous message first in each (seed, prompt) group,
+against a colder cache than the messages after it, so its thoughts differed from
+theirs; its result (previous message 3 of 6 right, the new one 6 of 6) compared
+different thoughts and does not hold. The tool phase now sends every request with
+`cache_prompt: false`, rotates the order with the seed, keeps a hash of the thought
+before the message and compares only rounds whose thoughts match (`pairs` in its
+JSON).
+
+Local measurement, 2026-10-01 on the shared machine (decode 54-73 tok/s),
+`--phase=tool --repeat=10 --messages=previous,app`, seeds 1-10, both prompts: all 20
+pairs were cut at 1,024 tokens with the same thought for both messages.
+
+| Closing message | Right number | Text before the call, median (range) | Median text: work it out / call only | Time to the call, median (range) |
 | --- | --- | --- | --- | --- |
-| before: "I have reached my thinking budget, so I will stop here and act on what I have." | 877 / 259 / 967 | 477 / 444 / 507 | 3 of 6 (895, 0, 614 when asked for the working) | 21.0-35.5 |
-| **after: "Thinking budget reached. My reply is now only the tool call or the final answer, without showing any more work."** | 364 / 325 / 1,159 | 360 / 463 / 456 | 6 of 6 | 19.6-37.3 |
-| "Thinking budget reached. I won't reason any further, here or in my reply: I'll make the tool call or give the final answer right away." | 426 / 348 / 1,192 | 478 / 479 / 397 | 6 of 6 | 21.8-36.5 |
-| "Thinking budget reached. My reply starts directly with the tool call or the final answer, using my best result so far, with no restating, calculating or explaining." | 590 / 32 / 515 | 415 / 406 / 779 | 5 of 6 (0 after 32 tokens) | 18.0-27.9 |
-| "Thinking budget reached. Reply now with the tool call alone, or the final answer alone, using my best result so far." | 416 / 504 / 666 | 488 / 420 / 459 | 5 of 6 (125,811) | 22.8-26.0 |
-| none, High without a budget (thought 2,189 and 3,084 tokens), seed 1 | 462 | 610 | 2 of 2 | 40.9 / 60.5 |
-| none, Off, seed 1 | 1,053 | 1,013 | 0 of 2 (614, 615) | 13.6 / 13.6 |
+| before: "I have reached my thinking budget, so I will stop here and act on what I have." | 14 of 20 | 781 (259-1,158) | 909 / 556 | 27.9 s (20.7-36.1) |
+| now: "Thinking budget reached. My reply is now only the tool call or the final answer, without showing any more work." | 14 of 20 | 629 (244-1,654) | 946 / 518 | 26.5 s (21.9-42.0) |
 
-The first three rows are one session, the rest the other. Without a tool the answer
-after the cut stayed short and right with every message (64-114 answer tokens, seed 1).
+Pair by pair both were right 11 times, only the new message 3 times, only the
+previous one 3 times, neither 3 times; the new message's reply was the shorter in 11
+of 20 pairs. Both replies begin alike ("I need to find the number of ways to tile a
+3×10 rectangle with 1×2 dominoes. … Let me set up …"). Without a tool both answers
+after the cut were short and right (seed 1).
+
+The independent check's own controlled comparison (a 1-token warm-up of the same
+request before each group, alternating order, thought hashes; seeds 1-6, both
+prompts) had 9 pairs with the same thought: 8 of 9 right with either message (the new
+one recorded 1,211 on seed 2 "call only", the previous one 116 on seed 6 "work it
+out"); text before the call median 570 (423-843) with the previous message against
+446 (301-973) with the new one; time to the call 24.6 s against 23.3 s. Through the
+app's own wire
+(`lib/provider.ts` `streamTurn` against b10360, random seeds) it measured 581, 1,661,
+520 and 664 tokens of text before the call at Low, all right, and 943 tokens and a
+wrong number (1,275) at Medium. In two whole app runs (`executeRun`, 25 tools, ctx
+16384, Low) the first round was cut at 1,024 tokens, the text after it was 152 and 27
+tokens, and then the model called a tool (a Python command that computes the count).
+
+Without a cut (seed 1, earlier sessions): High thought 2,189 and 3,084 tokens, then
+wrote 462 and 610 tokens before a right call, after 41 and 61 s. Off wrote 1,053 and
+1,013 tokens and recorded 614 and 615 (in the check's session 2,982 tokens and 571
+for "work it out"). Other wordings were tried only in the first, uncontrolled design
+("I won't reason any further, here or in my reply …", "… using my best result so far,
+with no restating, calculating or explaining", "Reply now with the tool call alone …,
+using my best result so far"); none removed the write-up, and one asking for the best
+result so far recorded 0 after 32 tokens. Their right counts are not comparable, for
+the reason above.
 
 Reading:
 
-- Laguna writes out a solution before the call even when nothing cut its thinking
-  (High: 462 and 610 tokens). That part of the reply is its answer style, and no
-  closing message removed it; the check's 563 tokens are close to what High writes.
-- What changes is what it writes: after the first message it derived the problem
-  again from the start, as with thinking off (877 and 967 tokens), and the number was
-  wrong in all three rounds that asked for the working. After the new message the
-  reply was the write-up High gives, and the number right in all six rounds.
-- Telling it to go on with its best result so far made it commit to a wrong number
-  twice, once at once (`record_answer(0)` after 32 tokens): a round cut before the
-  model has its result cannot both act at once and be right.
-- Low still reached the call after 20-37 s, against 41-61 s for High.
+- No closing message makes Laguna act at once after a cut. It writes out a solution
+  in its visible reply before the call, as it does without a cap, and does not follow
+  "without showing any more work". Wording alone does not get there on this model;
+  whether to do more is the owner's decision.
+- The wording does not change how often the number is right: 14 of 20 with either
+  message on the same thoughts here, 8 of 9 with either in the check's comparison.
+  Where the 1,024-token cut falls in the model's working decides it.
+- The new message stays. Its reply before the call was shorter on the median (629
+  against 781 tokens here, 446 against 570 in the check's comparison) and the call
+  came 1.3-1.4 s sooner, but not consistently (shorter in 11 of 20 pairs, longer on
+  the median for "work it out"), so this is a tendency, not a measured gain.
+- Low reached the call after 21-42 s, against 41-61 s for High.
 
 ## Limits and open points
 
@@ -186,7 +225,8 @@ Reading:
   64, 256 gave 256, -1 the server's 128).
 - The closing message was measured on one problem with one tool, on Laguna only; how
   Qwen3.8 answers after a cut is not measured. In the app's own agent rounds Low's cap
-  rarely cuts at all (the check's run on Laguna thought 536 tokens in its first round).
+  does not always cut (the first check's run on Laguna thought 536 tokens in its first
+  round; the second check's two runs on the domino count were cut at 1,024).
 - The build memory lives in the app process: after a restart the first run on a server
   other than the app's own reads `/props` again (the app's own one is read when its
   model is restored).

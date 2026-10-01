@@ -27,8 +27,8 @@ export type TurnTelemetry = {
   prefillTokens: number | null;
   prefillMs: number | null;
   outputTokens: number | null;
-  /** Thinking tokens: the provider's count, or on llama.cpp the streamed thinking deltas (one per token), without the
-   * closing message llama-server adds when a budget cuts the thought. */
+  /** Thinking tokens: the provider's count; on llama.cpp the budget when it cut the thought (exact: the server cut it at
+   * that many tokens), else the streamed thinking deltas, about one per token (a delta can carry more, so roughly). */
   reasoningTokens: number | null;
   /** The thinking budget the answering attempt sent (llama.cpp reasoning_budget_tokens); null when none. */
   reasoningBudget: number | null;
@@ -38,11 +38,10 @@ export type TurnTelemetry = {
   draftAccepted: number | null;
   build: string | null;
 };
-/** thoughts: thinking deltas of the attempt that answered; llama-server streams one per token. closing: the message it ends
- * a thought with when the budget cuts it; tail and sizes, the end of the thinking and its last delta lengths, show whether
- * it did and how many deltas the message took. */
+/** thoughts: thinking deltas of the attempt that answered; llama-server streams about one per token. closing: the message
+ * it ends a thought with when the budget cuts it; tail: the end of the thinking, which shows whether it did. */
 type Marks = { now: () => number; created: number; dispatch?: number; headers?: number; thinking?: number; content?: number; thoughts: number;
-  closing?: string; tail: string; sizes: number[]; ended: boolean };
+  closing?: string; tail: string; ended: boolean };
 // Raw clock readings stay out of the record, so it serializes to derived numbers only.
 const marks = new WeakMap<TurnTelemetry, Marks>();
 type Payload = Record<string, unknown>;
@@ -61,14 +60,14 @@ export function newTurnTelemetry(now: () => number = () => performance.now()): T
   const t: TurnTelemetry = { source: null, attempts: 0, waitMs: null, headersMs: null, ttftMs: null, firstContentMs: null, streamMs: null,
     promptTokens: null, cachedTokens: null, cacheWriteTokens: null, prefillTokens: null, prefillMs: null, outputTokens: null, reasoningTokens: null, reasoningBudget: null,
     decodeMs: null, loadMs: null, draftTokens: null, draftAccepted: null, build: null };
-  marks.set(t, { now, created: now(), thoughts: 0, tail: "", sizes: [], ended: false });
+  marks.set(t, { now, created: now(), thoughts: 0, tail: "", ended: false });
   return t;
 }
 
 export function markDispatch(t: TurnTelemetry): void {
   const mark = marks.get(t);
   t.attempts += 1;
-  if (mark && !mark.ended) { mark.dispatch = mark.now(); mark.headers = undefined; mark.thoughts = 0; mark.tail = ""; mark.sizes = []; }
+  if (mark && !mark.ended) { mark.dispatch = mark.now(); mark.headers = undefined; mark.thoughts = 0; mark.tail = ""; }
 }
 /** The thinking budget an attempt sends and the message that closes a thought it cuts, set before it is dispatched; a
  * retry without them clears them. */
@@ -88,22 +87,9 @@ export function markToken(t: TurnTelemetry, kind: "reasoning" | "content" | "too
   if (!mark || mark.ended || mark.dispatch === undefined) return;
   if (kind === "reasoning") {
     mark.thinking ??= mark.now(); mark.thoughts += 1;
-    // Each counted delta carries at least one character, so the message spans at most its length in deltas.
-    if (mark.closing && text) {
-      mark.tail = (mark.tail + text).slice(-2 * mark.closing.length);
-      mark.sizes.push(text.length);
-      if (mark.sizes.length > mark.closing.length) mark.sizes.shift();
-    }
+    if (mark.closing && text) mark.tail = (mark.tail + text).slice(-mark.closing.length);
   }
   else mark.content ??= mark.now();
-}
-/** The deltas of the closing message llama-server wrote when the budget cut the thought: the thinking ends with it and
- * whole deltas make it up. 0 when the model ended its thinking itself. */
-function closingDeltas(mark: Marks): number {
-  if (!mark.closing || !mark.tail.endsWith(mark.closing)) return 0;
-  let chars = 0, count = 0;
-  for (let index = mark.sizes.length - 1; index >= 0 && chars < mark.closing.length; index -= 1) { chars += mark.sizes[index]; count += 1; }
-  return chars === mark.closing.length ? count : 0;
 }
 /** Idempotent: the first call fixes the timings. */
 export function markEnd(t: TurnTelemetry): void {
@@ -111,11 +97,13 @@ export function markEnd(t: TurnTelemetry): void {
   if (!mark || mark.ended) return;
   mark.ended = true;
   if (mark.dispatch === undefined) return;
-  // llama.cpp reports no thinking count, but streams each thinking token as one delta (b10360: 6,331 deltas for 6,331
-  // tokens by its own /tokenize); elsewhere a delta can carry several tokens, so only the provider's count is kept. A
-  // request that did not think (Off, a closing answer) stays unreported, so medians describe the requests that thought.
-  // The closing message after a cut is the server's, not the model's thinking: a cut thought counts as its budget.
-  const own = mark.thoughts - closingDeltas(mark);
+  // llama.cpp reports no thinking count. A thought that ends with the closing message was cut by the budget at exactly
+  // that many tokens (b10360: /tokenize of every cut thought), and the message is the server's, so it counts as its
+  // budget. Otherwise the deltas: about one per token (6,331 deltas for 6,331 tokens by /tokenize), but a delta can carry
+  // more (a thought cut at 1,024 tokens came in 1,015). Elsewhere a delta often carries several tokens, so only the
+  // provider's count is kept. A request that did not think (Off, a closing answer) stays unreported, so medians describe
+  // the requests that thought.
+  const own = mark.closing && t.reasoningBudget !== null && mark.tail.endsWith(mark.closing) ? t.reasoningBudget : mark.thoughts;
   if (t.reasoningTokens === null && t.source === "llama.cpp" && own > 0) t.reasoningTokens = own;
   const since = (at?: number) => at === undefined ? null : Math.max(0, Math.round(at - mark.dispatch!));
   const first = Math.min(mark.thinking ?? Infinity, mark.content ?? Infinity);

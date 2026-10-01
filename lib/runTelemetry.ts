@@ -122,7 +122,9 @@ export function recordRound(speed: SpeedLedger | undefined, facts: RoundFacts): 
       wire = wireShape(prepared.messages, sendsSystemFirst(cfg), speed.wire?.key === key ? speed.wire.parts : undefined);
       speed.wire = wire ? { key, parts: wire.parts } : undefined;
     }
-    // Only a completed round names its protocol: llama.cpp identifies itself in the final usage chunk.
+    // Only a completed round names its protocol: one that failed before its first chunk keeps the generic source it was
+    // sent with. b10360 names its build in every chunk, so even a round cut short is llama.cpp's; a server that does not
+    // is known as llama.cpp only from its final timings.
     if (t.source && facts.kind && !speed.sources.includes(t.source)) speed.sources.push(t.source);
     speed.samples.push({ t, kind: facts.kind, outcome: facts.outcome, wireChars: wire?.wireChars ?? null, sysChars: wire?.sysChars ?? null, prefixChars: wire?.prefixChars ?? null });
     speed.prepareMs += facts.prepareMs;

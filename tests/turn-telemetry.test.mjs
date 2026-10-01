@@ -108,7 +108,8 @@ test("llama.cpp's build in every chunk counts the thinking of a stream cut short
   hosted.source = "openai"; markDispatch(hosted); readBuild(hosted, "fp_44709d6fcb"); markToken(hosted, "reasoning", "x"); markEnd(hosted);
   assert.deepEqual([hosted.source, hosted.build, hosted.reasoningTokens], ["openai", "fp_44709d6fcb", null], "another fingerprint names no llama.cpp build");
 
-  // llama-server streams the closing message as thinking deltas after the budget; they are its words, not the model's.
+  // llama-server cuts the thought at exactly the budget and streams its closing message as thinking deltas after it; the
+  // message is its words, not the model's, and a delta can carry more than one token, so a cut thought counts its budget.
   const pieces = THINKING_BUDGET_MESSAGE.split(/(?<= )/), thought = ["Let", " me", " count", " tilings"];
   const think = (closing, deltas, budget = 4) => {
     const t = fresh(); markDispatch(t); markBudget(t, budget, closing); readBuild(t, "b10360-48d22e295");
@@ -117,9 +118,11 @@ test("llama.cpp's build in every chunk counts the thinking of a stream cut short
   };
   assert.ok(pieces.length > 5);
   assert.equal(think(THINKING_BUDGET_MESSAGE, [...thought, ...pieces]), 4, "cut at the budget: the message is not counted");
-  assert.equal(think(THINKING_BUDGET_MESSAGE, thought, 1024), 4, "the model ended its thinking before the budget");
-  assert.equal(think(THINKING_BUDGET_MESSAGE, [...thought.slice(0, 3), thought[3] + pieces[0], ...pieces.slice(1)]), 3 + pieces.length,
-    "a message that whole deltas do not make up exactly is counted rather than guessed at");
+  assert.equal(think(THINKING_BUDGET_MESSAGE, [...thought, ...pieces], 6), 6, "a cut thought of 6 tokens in 4 deltas (some carried more) counts 6");
+  assert.equal(think(THINKING_BUDGET_MESSAGE, [...thought.slice(0, 3), thought[3] + pieces[0], ...pieces.slice(1)]), 4,
+    "a delta that carries the thought's end with the message's start is still a cut");
+  assert.equal(think(THINKING_BUDGET_MESSAGE, thought, 1024), 4, "the model ended its thinking before the budget: its deltas");
+  assert.equal(think(THINKING_BUDGET_MESSAGE, [...thought, ...pieces.slice(0, 3)], 1024), 7, "stopped inside the message: the deltas, not the budget");
   assert.equal(think(undefined, [...thought, ...pieces], null), 4 + pieces.length, "without a budget nothing is taken away");
   // A retry without the budget forgets the message.
   const retried = fresh();

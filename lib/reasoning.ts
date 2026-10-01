@@ -39,9 +39,9 @@ export type ReasoningWire =
  */
 export const THINKING_BUDGET = { low: 1024, medium: 2048 } as const;
 /** What llama-server appends to the thinking when the budget runs out, before it ends it. Without one the thought stops
- * mid-sentence and the answer ran on. It asks for the action itself: after "act on what I have", Laguna-XS-2.1 asked for
- * its working derived a cut problem again in the reply, as with thinking off, and called the tool with a wrong number in 3
- * of 3 rounds; after this one its reply was the write-up it gives without a cap, the number right in 6 of 6 tool rounds
+ * mid-sentence and the answer ran on. On the same cut thoughts of Laguna-XS-2.1 in rounds with a tool it was right as
+ * often as the first one, "act on what I have" (14 of 20), with a somewhat shorter reply before the call (median 629
+ * against 781 tokens). Neither makes Laguna act at once: it still writes out a solution first, as without a cap
  * (docs/THINKING-BUDGET.md). */
 export const THINKING_BUDGET_MESSAGE = "\n\nThinking budget reached. My reply is now only the tool call or the final answer, without showing any more work.\n";
 /** The first llama-server build known to take `reasoning_budget_tokens` per request (probed on b10360; older builds
@@ -83,7 +83,8 @@ function listedLevel(level: Level, values: (string | boolean)[]): string | boole
 }
 
 /** template: what the llama.cpp server's chat template does with thinking (lib/templateReasoning.ts), when it was read.
- * budget: the llama.cpp server caps thinking per request (capsThinking). */
+ * budget: Low and Medium send this server a thinking budget (TurnConfig.thinkingBudget): the build its /props named now or
+ * last caps thinking per request (knownBudget), or it is the app's own llama-server while that is unknown. */
 export type ReasoningRequest = { choice?: ModelReasoningChoice; legacyEnable: boolean; floor?: ReasoningFloor; family: ReasoningFamily; model: string; thinking?: ThinkingLevels;
   template?: TemplateReasoning; budget?: boolean };
 /** Low, Medium and High are thinking budgets on this model: a llama.cpp server that caps thinking, and a template that thinks. */
