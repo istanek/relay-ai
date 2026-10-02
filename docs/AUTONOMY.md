@@ -204,6 +204,63 @@ error privacy and cancellation. The expanded UI check passed for acceptance,
 rejection, stale drafts and clear/question/error states; TypeScript and production
 preview build/bundle passed. No live user schedules or paid inference were used.
 
+## The built-in browser in Auto and Ask mode
+
+In the desktop app the agent has a `browser` tool: a private page on the app's
+own Chromium, in an empty session without cookies, sign-ins or the app's token
+([BROWSER.md](BROWSER.md)). Spark and Mia, which have no tool list, see it, and
+so does every bot whose list has `run_command`, since that bot could already
+drive a browser through the shell. A profile stored before the tool existed
+gets it once, at its first start with this version (`bot_tools_browser_v1`);
+Elon, without `run_command`, does not. Delegated workers never get it.
+
+In Auto mode the browser does not ask; Ask mode asks before a request leaves for
+an external site (the owner's decision of 2026-10-01: a browser that asks in
+Auto mode makes no sense). Everything else is the same in both modes:
+
+- Reading, following links, scrolling, waiting and screenshots run without a
+  pause, and so do clicks, typing and keys that send nothing with an external
+  effect, on any page.
+- A request that could change something on an external site (any method but
+  GET, HEAD or OPTIONS to a host that is not loopback) and that the agent's
+  click, typing or key caused:
+  - in Auto mode it is sent at once, without a pause, and the tool result
+    lists it (`sent: ["POST https://shop.example.com/order"]`), so a click that
+    orders or posts on a site does so, as a person's click would. The result
+    lists the rest of the click's burst too (a second POST moments later). It
+    still lists them when the site's answer comes after the action's time
+    limit, the action then fails or "Send now" interrupts it, and says first
+    that they were already sent and not to repeat the action;
+  - in Ask mode it is held, and the run pauses with "Allow this browser
+    request?". Nothing has been sent at that point. "Don't allow" cancels the
+    request and the run goes on: it is an answer, not a stop. The same request
+    from the same control is not asked about again in that run, nor sent after
+    a switch to Auto mode.
+- Refused without asking, in both modes: a request that carries a password
+  typed into the browser or held in a page's password field; typing a
+  password, card number, PIN or one-time code on an external site; a redirect
+  that would carry such a request on to an external site, except an approved
+  (in Auto mode, sent) one within its own site.
+- Requests a page sends on its own while no agent action runs (analytics,
+  autosave), beacons and requests left undecided are cancelled and counted, in
+  both modes. Main cannot tell what caused a request: one the page sends while
+  the agent's action still runs counts as the action's. In Auto mode the action
+  ends when its result is built, so a request the page sends after that is
+  cancelled, never sent without the result naming it.
+- Requests from an external page to loopback or private network addresses
+  (by address and `localhost`; host names are not resolved), and to the app's
+  own origin or a model server from any page, stay blocked; files outside the
+  workspace, downloads, uploads and external protocols stay refused, in both
+  modes.
+
+The browser starts no process, so the Auto-mode command guard
+(`lib/commandSafety.ts`, below) does not apply to it. A bot that reaches for a
+browser CLI is steered to the tool (a note on browser skills, one hint per run
+after a browser command line), but the skill and the command are never
+blocked. This is a policy over URLs, elements and request methods in an
+account-less session, not a network sandbox; see "What this is not" in
+BROWSER.md.
+
 ## Execution and reliability
 
 The first release adds one-time and repeating local tasks with saved prompts,

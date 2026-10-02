@@ -43,10 +43,17 @@ export type StoredMessage = ChatMessage & {
 /** The shape GET /api/conversations/[id] returns and the reopened-run poll reads. */
 export type ConversationSnapshot = { conversation: Conversation; messages: StoredMessage[]; runs: AgentRun[]; plan: PlanStep[]; contract: TaskContract | null; codePreview?: CodeProgress };
 
+/**
+ * The document a finished run opens in the review panel: its last written document or image. A browser screenshot is
+ * evidence the run took, not its document, so it never counts; and when the panel ended on one (the run's last change),
+ * the run's own last written file opens instead, whatever its type.
+ */
 export function artifactFromRun(run: AgentRun): ReviewTarget | null {
   if (run.status === "running" || !run.receipt) return null;
   try {
-    const change = JSON.parse(run.receipt).changes?.findLast((item: { path: string }) => /\.(md|markdown|png|jpe?g|webp|gif)$/i.test(item.path));
+    const changes: { path: string; sha256?: string; operation?: string }[] = JSON.parse(run.receipt).changes ?? [];
+    const own = changes.filter(item => item.operation !== "browser");
+    const change = [...own].reverse().find(item => /\.(md|markdown|png|jpe?g|webp|gif)$/i.test(item.path)) ?? (changes.at(-1)?.operation === "browser" ? own.at(-1) : undefined);
     return change ? { kind: "file", path: change.path, root: run.workspace, runId: run.id, sha256: change.sha256 } : null;
   } catch { return null; }
 }

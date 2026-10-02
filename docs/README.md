@@ -21,6 +21,7 @@ the living document should be corrected.
 | [ARCHITECTURE-REVIEW.md](ARCHITECTURE-REVIEW.md) | Overall architecture and vocabulary (Czech), with three appendices: [harness](ARCHITECTURE-HARNESS.md), [data and integrations](ARCHITECTURE-DATA.md), [desktop, UI and local inference](ARCHITECTURE-DESKTOP.md). The appendices are snapshots of 2026-09-21; status notes at their top list what changed since. |
 | [ARCHITECTURE-REVIEW-DECISIONS.md](ARCHITECTURE-REVIEW-DECISIONS.md) | Which review recommendations were accepted, deferred or rejected. |
 | [AUTONOMY.md](AUTONOMY.md) | Bots, handoffs, delegated workers, schedules, approval modes and their limits. |
+| [BROWSER.md](BROWSER.md) | The agent's built-in browser: sessions, request policy, approvals at the network, agent guidance, bots' toolsets and validation. |
 | [HTTP-PERIMETER.md](HTTP-PERIMETER.md) | Loopback session, per-route policy and browser origin rules. |
 | [COMMAND-LIFETIME.md](COMMAND-LIFETIME.md) | Windows Job Objects, termination proof and uncertain operations. |
 | [MODEL-COMPATIBILITY.md](MODEL-COMPATIBILITY.md) | Hardware fit checks, GGUF/runtime pairing, image projectors. |

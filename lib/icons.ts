@@ -34,6 +34,9 @@ export const ICONS = {
     "M12 2.6l1.9 5.9 5.9 1.9-5.9 1.9L12 18.2l-1.9-5.9-5.9-1.9 5.9-1.9L12 2.6Zm6.6 11.4.85 2.65 2.65.85-2.65.85-.85 2.65-.85-2.65-2.65-.85 2.65-.85.85-2.65Z",
   chart:
     "M4 19.4V4h1.8v13.6H20v1.8H4Zm3.6-3.6V10h2.2v5.8H7.6Zm4.4 0V6.4h2.2v9.4H12Zm4.4 0V12.6h2.2v3.2h-2.2Z",
+  // A ring, a meridian and the equator; the holes run the other way round, so the default nonzero fill leaves them open.
+  globe:
+    "M12 3a9 9 0 0 1 0 18a9 9 0 0 1 0-18Z M12 4.6a7.4 7.4 0 0 0 0 14.8a7.4 7.4 0 0 0 0-14.8Z M12 4.4a4 7.6 0 0 1 0 15.2a4 7.6 0 0 1 0-15.2Z M12 4.4a2.5 7.6 0 0 0 0 15.2a2.5 7.6 0 0 0 0-15.2Z M4.2 11.2h15.6v1.6H4.2Z",
 } as const;
 
 export type IconName = keyof typeof ICONS;

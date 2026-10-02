@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
 import { createDesktopHttpSession, trustedAppSession, protectAppNavigation, SESSION_HEADER } from "./http-session.js";
 import { installHtmlVerifier } from "./html-verifier.js";
+import { installAgentBrowser } from "./browser-sessions.js";
 
 /**
  * The window, and the server under it.
@@ -30,6 +31,21 @@ const standalone = join(projectRoot, process.env.SPARK_BUILD_DIR || ".next", "st
 // A separate profile supports isolated packaged-app checks without touching a
 // tester's or developer's existing history. Normal launches keep their profile.
 if (process.env.SPARK_CHAT_PROFILE) app.setPath("userData", process.env.SPARK_CHAT_PROFILE);
+
+/**
+ * No page this app loads (the agent browser, the HTML verifier, the page
+ * renderer) speaks with the user's identity. Without an allowlist, Chromium on
+ * Windows answers NTLM and Negotiate silently for intranet hosts; this one
+ * matches no host, so it asks instead (the login event, which the agent browser
+ * cancels). Proxies still get integrated sign-in. A launch that sets its own
+ * list keeps it. Must be set before the app is ready.
+ */
+if (!app.commandLine.hasSwitch("auth-server-whitelist")) app.commandLine.appendSwitch("auth-server-whitelist", "no-integrated-sign-in.invalid");
+// Without a handler Electron answers a TLS client-certificate request with the first certificate in the user's store.
+app.on("select-client-certificate", (event, _contents, _url, _list, callback) => {
+  event.preventDefault();
+  try { callback(null); } catch { /* The request then fails instead of carrying a certificate. */ }
+});
 
 /**
  * The same JSON-lines file the server writes through lib/log.ts, for the few
@@ -213,12 +229,14 @@ function installPageRenderer() {
 function installFolderPicker() {
   globalThis.__sparkChatOpenFile = (path) => shell.openPath(path);
   globalThis.__sparkChatPickFolder = async (current) => {
-    const parent = BrowserWindow.getAllWindows()[0];
-    const result = await dialog.showOpenDialog(parent, {
+    // The app window, never a hidden reader or an offscreen agent browser window.
+    const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+    const options = {
       title: "Choose the agent's workspace",
       defaultPath: current,
       properties: ["openDirectory", "createDirectory"],
-    });
+    };
+    const result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
     return result.canceled ? null : (result.filePaths[0] ?? null);
   };
 }
@@ -272,7 +290,11 @@ function createWindow(url) {
     },
   });
   mainWindow = window;
-  window.once("closed", () => { if (mainWindow === window) mainWindow = null; });
+  window.once("closed", () => {
+    if (mainWindow === window) mainWindow = null;
+    // Offscreen agent browser windows count as windows: without this, window-all-closed never fires.
+    void globalThis.__sparkChatStopBrowser?.();
+  });
 
   // No menu bar: this is an app window, not a browser.
   Menu.setApplicationMenu(null);
@@ -315,6 +337,7 @@ app.whenReady().then(async () => {
   // Installed before the server starts, so the very first tool call can use them.
   installPageRenderer();
   installHtmlVerifier();
+  installAgentBrowser();
   installFolderPicker();
   installSecureStorage();
 
@@ -328,7 +351,8 @@ app.whenReady().then(async () => {
   }
 
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) void startServer().then(createWindow);
+    // Hidden readers and offscreen agent browsers are windows too; only the app window counts here.
+    if (!mainWindow || mainWindow.isDestroyed()) void startServer().then(createWindow);
   });
 });
 
@@ -340,12 +364,12 @@ app.whenReady().then(async () => {
 let readyToQuit = false;
 let shutdownStarted = false;
 app.on("before-quit", (event) => {
-  if (!readyToQuit && (globalThis.__sparkChatShutdown || globalThis.__sparkChatStopDownloads || globalThis.__sparkChatStopRuntime || globalThis.__sparkChatStopMcp || globalThis.__sparkChatStopDevelopment || globalThis.__sparkChatStopLocalModel || globalThis.__sparkChatStopGoogle)) {
+  if (!readyToQuit && (globalThis.__sparkChatShutdown || globalThis.__sparkChatStopDownloads || globalThis.__sparkChatStopRuntime || globalThis.__sparkChatStopMcp || globalThis.__sparkChatStopDevelopment || globalThis.__sparkChatStopLocalModel || globalThis.__sparkChatStopGoogle || globalThis.__sparkChatStopBrowser)) {
     event.preventDefault();
     if (!shutdownStarted) {
       shutdownStarted = true;
       desktopLog("info", "app.quit", {});
-      Promise.all([globalThis.__sparkChatShutdown?.(), globalThis.__sparkChatStopDownloads?.(), globalThis.__sparkChatStopRuntime?.(), globalThis.__sparkChatStopMcp?.(), globalThis.__sparkChatStopDevelopment?.(), globalThis.__sparkChatStopLocalModel?.(), globalThis.__sparkChatStopGoogle?.()]).catch(() => {}).finally(() => { readyToQuit = true; app.quit(); });
+      Promise.all([globalThis.__sparkChatShutdown?.(), globalThis.__sparkChatStopDownloads?.(), globalThis.__sparkChatStopRuntime?.(), globalThis.__sparkChatStopMcp?.(), globalThis.__sparkChatStopDevelopment?.(), globalThis.__sparkChatStopLocalModel?.(), globalThis.__sparkChatStopGoogle?.(), globalThis.__sparkChatStopBrowser?.()]).catch(() => {}).finally(() => { readyToQuit = true; app.quit(); });
     }
     return;
   }

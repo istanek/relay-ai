@@ -1,0 +1,170 @@
+/* The agent browser's live view in the review panel (app/BrowserView.tsx); the panel frame is .sp-code-review. */
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px 6px;
+}
+
+.scope {
+  flex-shrink: 0;
+  padding: 3px 9px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.scope[data-scope="workspace"] { color: var(--sp-success); background: var(--sp-success-bg); }
+.scope[data-scope="loopback"] { color: var(--sp-accent); background: var(--sp-inset); }
+.scope[data-scope="external"] { color: var(--sp-warning); background: var(--sp-warning-bg); }
+
+.address {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--sp-line-strong);
+  border-radius: 8px;
+  background: var(--sp-inset);
+  color: var(--sp-ink);
+  font: 12px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
+  text-overflow: ellipsis;
+}
+.address:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 1px; }
+.address::placeholder { color: var(--sp-faint); }
+
+.activity {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 18px;
+  margin: 0;
+  padding: 4px 20px 12px;
+  color: var(--sp-muted);
+  font-size: 11px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.activity[data-status="waiting"] { color: var(--sp-warning); }
+.dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sp-faint);
+  transform: translateY(-1px);
+}
+.activity[data-status="idle"] .dot { background: var(--sp-success); }
+.activity[data-status="loading"] .dot, .activity[data-status="acting"] .dot { background: var(--sp-accent); animation: pulse 1.2s ease-in-out infinite; }
+.activity[data-status="waiting"] .dot { background: var(--sp-warning); }
+@keyframes pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } }
+
+.screen {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 0;
+  padding: 0 20px;
+  overflow: hidden;
+}
+.screen img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  border: 1px solid var(--sp-line-strong);
+  border-radius: 6px;
+  background: #fff;
+  user-select: none;
+}
+.screen[data-ended] img { opacity: .5; filter: grayscale(1); }
+.placeholder {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  max-height: 100%;
+  aspect-ratio: 16 / 10;
+  margin: 0;
+  border: 1px dashed var(--sp-line-strong);
+  border-radius: 6px;
+  color: var(--sp-muted);
+  font-size: 12px;
+}
+
+.errors {
+  max-height: 140px;
+  margin: 12px 20px 0;
+  padding: 8px 12px 8px 28px;
+  overflow: auto;
+  border: 1px solid var(--sp-line);
+  border-radius: 6px;
+  background: var(--sp-danger-bg);
+  color: var(--sp-danger);
+  font: 11px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--sp-line);
+  color: var(--sp-muted);
+  font-size: 10px;
+}
+.badge {
+  padding: 4px 9px;
+  border: 1px solid var(--sp-line-strong);
+  border-radius: 999px;
+  background: var(--sp-surface);
+  color: var(--sp-muted);
+  font-size: 11px;
+}
+button.badge { cursor: pointer; }
+.badge[data-tone="danger"] { border-color: currentColor; background: var(--sp-danger-bg); color: var(--sp-danger); }
+.badge[data-tone="warning"] { border-color: currentColor; background: var(--sp-warning-bg); color: var(--sp-warning); }
+/* The note and End browser session stay together at the right, and wrap as one when the badges fill the row. */
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.note { color: var(--sp-faint); }
+.end {
+  padding: 5px 10px;
+  border: 1px solid var(--sp-line-strong);
+  border-radius: 6px;
+  background: var(--sp-surface);
+  color: var(--sp-danger);
+  font-size: 11px;
+  cursor: pointer;
+}
+.end:hover:not(:disabled) { border-color: var(--sp-danger); background: var(--sp-danger-bg); }
+.end:disabled { color: var(--sp-faint); cursor: default; }
+
+/* "Agent browser" in the top bar (BrowserViewButton): it takes the free space before Export chat, which then sits beside it. */
+.reopen {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 8px 12px;
+  border: 1px solid var(--sp-line-strong);
+  border-radius: 8px;
+  background: var(--sp-surface);
+  color: var(--sp-accent);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.reopen svg { width: 15px; height: 15px; fill: currentColor; }
+.reopen:hover { border-color: var(--sp-accent); background: var(--sp-selected); }
+.reopen:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+:global(.sp-topbar) > .reopen + :global(.sp-obsidian-export) { margin-left: 0; }

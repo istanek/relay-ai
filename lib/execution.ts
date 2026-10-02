@@ -16,6 +16,7 @@ import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
 import { describeError, log } from "./log";
 import { runFinishedFields } from "./runTelemetry";
 import { stopBackgroundCommands } from "./backgroundCommands";
+import { closeBrowserSession } from "./browserTool";
 
 /** How the run's last Jev review routed it (reviewRoute); null when no review ran. */
 function lastReviewRoute(runId: string): ReviewRoute | null {
@@ -94,6 +95,8 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
       }
       emit({ type: "done" });
     } finally {
+      // The run's browser session ends with it, however the run ended; nothing else may hold its offscreen window.
+      try { await closeBrowserSession(run.id); } catch { /* Main closes an idle session after 10 minutes anyway. */ }
       try { const { releaseWorkspaceWriter } = await import("./toolOperations"); releaseWorkspaceWriter(run.id); }
       finally { dispose(); }
     }

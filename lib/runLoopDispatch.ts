@@ -1,11 +1,12 @@
 import { addAttachment, addMessage, getObservation } from "./db";
 import { archiveIfLarge, withHandle } from "./observations";
-import { STAGE_ICONS, STAGE_LABELS, executeTool } from "./tools";
+import { STAGE_ICONS, STAGE_LABELS, availableTools, executeTool } from "./tools";
 import { classifyFailure } from "./failures";
 import { isBackgroundPoll } from "./backgroundCommands";
 import { botIdentity, type BotHandoff } from "./botTypes";
 import { SUMMARY_TIME_REASON } from "./runBudget";
 import { log } from "./log";
+import { BROWSER_COMMAND_HINT, isBrowserCommand } from "./browserGuidance";
 import type { ToolCall } from "./provider";
 import type { Attachment } from "./types";
 import { INSPECTION_TOOLS, waitDeadline, type LoopVerdict, type RepeatGuard, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
@@ -86,6 +87,7 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
       progress: progress => ctx.emit({ type: "stage", id: call.id, label, icon, state: "active", detail: progress }), waitUntil: waitDeadline(ctx) });
     payload = JSON.stringify(result.result);
     detail = result.detail;
+    if (name === "run_command" && browserHintDue(ctx, speaker, args, result.result)) payload = JSON.stringify({ ...result.result as object, hint: BROWSER_COMMAND_HINT });
     // A tool attempt (including planning or a failed read) does not make
     // it valid to ask again for this already approved transfer. Keep the
     // narrow recipient-specific guard active; repair remains once per run.
@@ -101,7 +103,8 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
     detail = error instanceof Error ? error.message : String(error);
     state = ctx.signal?.aborted ? "stopped" : "error";
     const failure = classifyFailure(detail);
-    log("warn", "tool.failed", { runId: ctx.runId, tool: name, state, class: failure.class, ...(name === "run_command" ? {} : { detail: detail.slice(0, 300) }) });
+    // No detail for commands (credentials) or the browser (the URL or file it refused); the tool row keeps the text.
+    log("warn", "tool.failed", { runId: ctx.runId, tool: name, state, class: failure.class, ...(name === "run_command" || name === "browser" ? {} : { detail: detail.slice(0, 300) }) });
     payload = JSON.stringify({ error: detail, cancelled: state === "stopped", ...failure });
   }
   const packed = name === "handoff_to_bot" ? { handle: null } : archiveIfLarge(ctx.conversationId, name, payload, deps.requestIndex);
@@ -111,4 +114,19 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
   for (const image of images) addAttachment(toolMessage.id, image);
   ctx.emit({ type: "stage", id: call.id, label, detail, icon, state, ...(images.length ? { attachments: images } : {}) });
   observeProgress(ctx, verdict, name, args, JSON.parse(payload), state, call.id);
+}
+
+/** Runs already pointed from a browser command line to the browser tool, by their progress tracker (one per run). */
+const browserHinted = new WeakSet<object>();
+/**
+ * A run_command that drives or opens a browser (lib/browserGuidance.ts), while the speaker has the browser tool, gets
+ * one hint per run in its result. The command has already run: the hint never blocks it.
+ */
+function browserHintDue(ctx: RunContext, speaker: Speaker, args: Record<string, unknown>, result: unknown): boolean {
+  if (!isBrowserCommand(args.command) || browserHinted.has(ctx.progress) || !result || typeof result !== "object" || Array.isArray(result)) return false;
+  if (!availableTools(speaker.bot).some(tool => tool.function.name === "browser")) return false;
+  browserHinted.add(ctx.progress);
+  // How often a model still reaches for a browser command line; never the command, which can carry credentials.
+  log("info", "browser.hint", { runId: ctx.runId });
+  return true;
 }

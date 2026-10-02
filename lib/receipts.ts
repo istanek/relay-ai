@@ -20,6 +20,9 @@ export function buildReceipt(runId: string): RunReceipt {
     try { result = JSON.parse(splitHandle(message.content).content); } catch { continue; }
     if (message.state === "error" || message.state === "stopped") receipt.failures.push({ tool: message.name, class: classifyFailure(message.detail).class, detail: message.detail });
     if (["write_file", "edit_file", "generate_image"].includes(message.name) && result.verified) receipt.changes.push({ path: result.path, sha256: result.sha256, operation: message.name });
+    // A browser screenshot is a file the run saved in the workspace; the same picture again is the same file, listed once.
+    if (message.name === "browser" && result.verified === true && typeof result.path === "string" && typeof result.sha256 === "string"
+      && !receipt.changes.some(change => change.path === result.path && change.sha256 === result.sha256)) receipt.changes.push({ path: result.path, sha256: result.sha256, operation: "browser" });
     // A repeated background call only read the output of the copy already listed. A call that failed before it ran
     // (invalid arguments, a busy workspace, Stop) has only an error: it is among the failures, not a command that ran.
     if (message.name === "run_command" && !result.poll && typeof result.command === "string") receipt.commands.push({ command: result.command, exitCode: result.exitCode, timedOut: result.timedOut, cancelled: result.cancelled, ...(result.running ? { background: true } : {}) });

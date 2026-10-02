@@ -1,5 +1,6 @@
 /** One line of the conversation, in the shape the OpenAI chat API expects. */
 import type { BotIdentity, BotHandoff } from "./botTypes";
+import type { BrowserApprovalPreview } from "./browserTypes";
 import type { ReasoningChoice } from "./reasoning";
 import type { ModelThinking } from "./reasoningMenu";
 export type ChatRole = "system" | "user" | "assistant" | "tool";
@@ -135,11 +136,15 @@ export type HarnessSettings = { maxRounds: number; maxRunSeconds: number; contex
 export type CommandRisk = { kind: "process-termination" | "deletion-outside-workspace" | "system-power" | "disk-or-registry" | "history-destroying-git" | "key-store-access" | "obfuscated-command"; match: string; reason: string };
 /** What the user confirms before a bot's schedule_task creates the task: the owner, the timing and the complete prompt. */
 export type ScheduledTaskPreview = { bot: BotIdentity; requestedBy: BotIdentity; name: string; prompt: string; timing: string; firstRun: number; model: string; endpoint: string };
-export type ToolApprovalRequest = { id: string; conversationId: string; runId: string; tool: string; workspace: string; args: Record<string, unknown>; created: number; handoff?: { from: BotIdentity; to: BotIdentity; reason: string }; schedule?: ScheduledTaskPreview; risk?: CommandRisk };
+export type ToolApprovalRequest = { id: string; conversationId: string; runId: string; tool: string; workspace: string; args: Record<string, unknown>; created: number; handoff?: { from: BotIdentity; to: BotIdentity; reason: string }; schedule?: ScheduledTaskPreview; risk?: CommandRisk;
+  /** A request the built-in browser holds for an external site (lib/browserTool.ts); declining it is an answer, not a stop. */
+  browser?: BrowserApprovalPreview };
 export type CodeProgress = { id: string; runId: string; root: string; path: string; content: string; phase: "generating" | "saved" | "not-saved"; operation: "write" | "edit"; sha256?: string };
-/** What the review panel shows: a workspace file, a pasted snippet or a draft still being generated. */
+/** What the review panel shows: a workspace file, a pasted snippet, a draft still being generated or a run's live browser view. */
 export type ReviewFile = { kind: "file"; path: string; root: string; runId?: string; sha256?: string };
-export type ReviewTarget = ReviewFile | { kind: "snippet"; content: string; language: string } | (CodeProgress & { kind: "draft" });
+/** The live view of a run's built-in browser session (app/BrowserView.tsx), found by its conversation. */
+export type BrowserViewTarget = { kind: "browser"; conversationId: string; runId: string };
+export type ReviewTarget = ReviewFile | { kind: "snippet"; content: string; language: string } | (CodeProgress & { kind: "draft" }) | BrowserViewTarget;
 export type AgentMemoryEntry = { id: string; bot_id: string; scope: string; key: string; value: string; author: "agent" | "user"; source_conversation_id: string | null; source_message_id: string | null; created: number; updated: number };
 export type ConnectionSettings = {
   endpoints: { id: string; label: string; baseUrl: string; type: "ollama" | "openai" | "anthropic"; model: string; contextTokens: number | null; keyConfigured: boolean; apiKey?: string; removeKey?: boolean;
@@ -262,6 +267,8 @@ export type StreamEvent =
   | { type: "speaker"; messageId: string; bot: BotIdentity }
   | { type: "handoff"; messageId: string; handoff: BotHandoff }
   | { type: "code_preview"; preview: CodeProgress }
+  // The run's browser opened a page: the review panel shows its live view (frames come over HTTP, never in the stream).
+  | { type: "browser_view"; conversationId: string; runId: string }
   // `icon` names a glyph in lib/icons.ts. Sent with the event rather than
   // worked out on the client from the label: deriving it from wording would
   // break the first time a label is reworded.

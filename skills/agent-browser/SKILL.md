@@ -2,12 +2,19 @@
 name: agent-browser
 description: >
   Interact with websites using the installed agent-browser CLI and Chrome:
-  read rendered pages, click controls, fill forms, and test web flows. Use when
-  the task needs a real browser; ordinary web searches and static page reads
-  can use the harness's existing web tools.
+  read rendered pages, click controls, fill forms, and test web flows. Use only
+  when the user asks for agent-browser or their installed Chrome; the app's
+  built-in browser tool covers viewing, testing and clicking pages. Ordinary
+  web searches and static page reads can use the harness's existing web tools.
 ---
 
 # Agent browser in Spark
+
+In the RTX SPARK AI desktop app the built-in `browser` tool opens workspace
+pages, localhost apps and websites on the app's own Chromium and reports console
+errors, failed requests and screenshots, with no CLI or child process. Prefer
+it; use this skill only when the user asks for agent-browser or their installed
+Chrome.
 
 Use `run_command` to locate and invoke the user's installed CLI. It is an optional
 external dependency, not part of the Spark installer. On Windows, check PATH first

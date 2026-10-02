@@ -26,9 +26,11 @@ import type { OfflineModel as LocalModel } from "@/lib/offlineModels";
 import TurnResponses from "./TurnResponses";
 import { botConversationTurns, handoffTakeoverIndex } from "@/lib/botConversationView";
 import CodeReview, { CodeReviewContext, CopyCodeButton, type ReviewTarget } from "./CodeReview";
+import { BrowserViewButton } from "./BrowserView";
 import { useStickToBottom } from "./useStickToBottom";
 import type {
   Attachment,
+  BrowserViewTarget,
   Conversation,
   EndpointModels,
   ConnectionSettings,
@@ -223,6 +225,10 @@ export default function Home() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [workspaceBrowserOpen, setWorkspaceBrowserOpen] = useState(false);
+  // The run whose browser opened a page (its stream's browser_view, or found while observing it): the top bar's
+  // "Agent browser" brings its live view back. The observer shows a run's view once per opening of the chat.
+  const [browserRun, setBrowserRun] = useState<BrowserViewTarget | null>(null);
+  const browserSeen = useRef<{ runId: string; navigation: number } | null>(null);
   const reviewLocked = useRef(false);
   const onEditLockChange = useCallback((locked: boolean) => { reviewLocked.current = locked; if (!locked) dispatch({ type: "notice", notice: "" }); }, []);
   const canLeaveEditor = useCallback(() => {
@@ -762,11 +768,20 @@ export default function Home() {
     // started, not the current render.
     const apply = (event: StreamEvent) => {
       if (abortRef.current !== controller) return;
-      // The reducer ignores these two (their effects are below); skipping the dispatch skips a page render per event.
-      if (event.type !== "code_preview" && event.type !== "title") dispatch({ type: "streamEvent", turnId, conversationId: conversationId!, fallbackBotId: activeBotId, event });
+      // The reducer ignores these three (their effects are below); skipping the dispatch skips a page render per event.
+      if (event.type !== "code_preview" && event.type !== "title" && event.type !== "browser_view") dispatch({ type: "streamEvent", turnId, conversationId: conversationId!, fallbackBotId: activeBotId, event });
       switch (event.type) {
         case "code_preview":
           showAutomaticReview(previewTarget(event.preview));
+          break;
+        // The run's browser opened a page: its live view, unless the user closed the panel for this run (the reducer decides).
+        case "browser_view":
+          if (event.conversationId === conversationId && typeof event.runId === "string") {
+            const target: BrowserViewTarget = { kind: "browser", conversationId: event.conversationId, runId: event.runId };
+            setBrowserRun(current => current?.conversationId === target.conversationId && current.runId === target.runId ? current : target);
+            browserSeen.current = { runId: target.runId, navigation: navigationRef.current };
+            showAutomaticReview(target);
+          }
           break;
         case "handoff":
           setConversations(current => current.map(chat => chat.id === conversationId ? { ...chat, bot_id: event.handoff.to.id, handoffBotIds: [...new Set([...(chat.handoffBotIds ?? []), event.handoff.from.id])] } : chat));
@@ -973,6 +988,16 @@ export default function Home() {
         dispatch({ type: "polled", snapshot: data, turns: toTurns(data.messages, data.runs) });
         const active = findActiveRun(data.runs);
         if (data.codePreview && data.codePreview.runId === (active ?? data.runs.at(-1))?.id) showAutomaticReview(previewTarget(data.codePreview));
+        // A run that browses while this chat is observed, not streamed: its live view shows once, as browser_view would.
+        if (active && (browserSeen.current?.runId !== active.id || browserSeen.current.navigation !== navigation)) {
+          const view = await fetch(`/api/browser?conversationId=${encodeURIComponent(activeId)}&runId=${encodeURIComponent(active.id)}`, { signal: controller.signal, cache: "no-store" })
+            .then(response => response.ok ? response.json() as Promise<{ active?: boolean }> : null);
+          if (view?.active && !controller.signal.aborted && navigation === navigationRef.current) {
+            const target: BrowserViewTarget = { kind: "browser", conversationId: activeId, runId: active.id };
+            browserSeen.current = { runId: active.id, navigation };
+            setBrowserRun(target); showAutomaticReview(target);
+          }
+        }
         if (!active) {
           const completed = data.runs.find(run => run.id === runId);
           const target = completed && artifactFromRun(completed);
@@ -1013,6 +1038,8 @@ export default function Home() {
     <ResizableChatLayout>
       <header className="sp-topbar">
         <h1 className="sp-page-title">{tasksOpen ? "Tasks" : agentSettingsOpen ? "Settings" : conversations.find(item => item.id === activeId)?.title || "New chat"}</h1>
+        {!agentSettingsOpen && !tasksOpen && running && browserRun && browserRun.conversationId === activeId && browserRun.runId === runId && reviewTarget?.kind !== "browser"
+          && <BrowserViewButton onOpen={() => openReview(browserRun)} />}
         {!agentSettingsOpen && !tasksOpen && activeId && <ExportObsidianButton key={activeId} kind="chat" conversationId={activeId} label="Export chat" disabled={running} />}
 
         <ModelPicker endpoints={endpoints} localServer={localServer} choice={activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice} disabled={botSaving} running={running} runActive={running || conversations.some(chat => chat.running)} onChange={picked => chooseModel(encodeChoice(picked))} onRefresh={() => setSettingsRevision(value => value + 1)} onManage={() => { if (canLeaveEditor()) { setTasksOpen(false); setAgentSettingsOpen(true); } }} onManageLocal={openLocalModels} />

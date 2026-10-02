@@ -109,6 +109,7 @@ used explicit separate profiles/databases/workspaces.
 | `__sparkChatRenderPage(url, timeoutMs, signal)` | Hidden Chromium window, no Node integration, isolated ephemeral session, images disabled; loads a page, allows a short JS settle period and returns DOM markup. Cancellation destroys that window. Request/network authorization belongs to the upstream reader, not to this primitive. |
 | `__sparkChatSecureStorage` (also `__sparkChatGoogleSecureStorage`) | One frozen bridge: OS-backed `safeStorage` encrypt/decrypt in main only, base64 ciphertext storage, for Google credentials and the app's saved keys (`config.secrets.json`). Refuses unavailable encryption and Linux `basic_text`/`unknown` backends. No token/decrypt function is exposed to the renderer. DPAPI decrypts for any process of the same Windows user, so it guards copies, not other processes. |
 | `__sparkChatOpenGoogleAuthorization(url)` | Accepts only `https://accounts.google.com/o/oauth2/v2/auth` without embedded credentials, then opens the system browser. |
+| `__sparkChatBrowser.act(request, signal)`, `.close(session, reason)`, `.closeAll()`, `.hold(session)`, `.view(session)`, `.frame(session, after)` | The agent's built-in browser (2026-09-30): offscreen sessions on in-memory partitions, at most three, with the request policy of `electron/browser-policy.js`, isolated-world snapshots, trusted input and captures. Returns raw, bounded data (`lib/browserTypes.ts`). Every request that can change something on an external site is screened in main (a redirect hop of one is decided at once: on to an external site it is refused unless it continues an approved request within its site). One the agent's action caused goes at once in Auto mode, where the server passes `allowRequests` with the action, and the reply lists it in `sent` (the rest of its burst too; the action ends as the reply is built), also when the action then fails or times out, and an interrupting abort (`keepSession`) rejects with it as `acted`. In Ask mode it, or one the page sends while the user decides, comes back as `held` and goes only on the server's `act({ action: "decide" })`. In both modes a password to an external site is refused and what the page sends on its own is cancelled; `hold` keeps a session and what it holds from being closed or cancelled while the user decides; `__sparkChatStopBrowser` closes every session and refuses new ones. The server offers the `browser` tool, the browser-skill note and the `run_command` hint only while the bridge exists, and main installs it before the server starts, so a process never changes its catalog or prompt head. `/api/capabilities` only reports the bridge; the live view (2026-10-01) reads a session through `view` and `frame` (`/api/browser`, `/api/browser/frame`) and closes it, never acting on the page. Main keeps a frame (960 px JPEG, at most 4 a second) only while a viewer polled within 3 s. See [BROWSER.md](BROWSER.md). |
 
 These globals are internal capabilities, not an authenticated RPC protocol.
 The web app still reaches them indirectly through local HTTP routes; review of
@@ -118,9 +119,14 @@ the route boundary is therefore important even though renderer Node is disabled.
 
 `before-quit` prevents the first quit while shutdown hooks run. It invokes the
 run/scheduler, model-download, runtime-install, MCP, development-runtime,
-local-model and Google cleanup hooks. It then quits again, checkpoints SQLite
-with `wal_checkpoint(TRUNCATE)` and closes the handle. Closing all windows quits
-the app, including on macOS.
+local-model, Google and agent-browser cleanup hooks. It then quits again,
+checkpoints SQLite with `wal_checkpoint(TRUNCATE)` and closes the handle.
+Closing all windows quits the app, including on macOS. The agent browser's
+offscreen windows count as windows, so closing the main window also closes every
+browser session, and no new one opens after that; `activate` and the folder
+picker look for the main window itself, not the first window in the list. Main
+also gives no page a TLS client certificate or integrated Windows sign-in
+(`select-client-certificate`, `auth-server-whitelist`; see BROWSER.md).
 
 `lib/runs.ts` stores active `AbortController`s in a process-global map; the run
 row and messages are persisted. `shutdown()` aborts active runs, stops downloads,
