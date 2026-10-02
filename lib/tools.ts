@@ -27,7 +27,10 @@ import { mcpSetupCatalog, mcpSetupPlan, registerMcpFromAgent } from "./mcpSetup"
 import { agentDocument, saveAgentDocument, forgetAgentMemory, listAgentMemories, putAgentMemory, searchSessions } from "./agentMemory";
 import { googleToolDefinitions, googleToolService, executeGoogleTool } from "./googleWorkspaceTools";
 import { googleAccountsForBot, assertGoogleToolAccess, recordGoogleSource, assertGoogleConversationAccess, hasGoogleSources, canRecallGoogleConversation, inheritGoogleSources, googleHistoryExclusions } from "./googleWorkspacePolicy";
-import { browserAvailable, browserToolDefinition, runBrowser } from "./browserTool";
+// The runner (lib/browserTool.ts) is loaded on its first call: it reaches the local model modules, which reach this
+// catalog through lib/localWindowMinimum.ts, so a static import would be a cycle that reads the catalog half-built.
+import { browserAvailable } from "./browserGuidance";
+import { browserToolDefinition } from "./browserSchema";
 export { STAGE_ICONS, STAGE_LABELS } from "./toolMetadata";
 
 import type { Schema, ToolDefinition } from "./toolTypes";
@@ -317,7 +320,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       const page = await fetchPage(args.url as string, context.signal);
       return { result: page, detail: `${page.title.slice(0, 60)} - ${Buffer.byteLength(page.text)} bytes` };
     }
-    case "browser": return runBrowser(args, context, root);
+    case "browser": { const { runBrowser } = await import("./browserTool"); return runBrowser(args, context, root); }
     case "list_files": {
       const entries = listWorkspace(args.path as string | undefined, args.depth as number | undefined, root);
       return { result: { root, entries, truncated: entries.length >= 500 }, detail: `${entries.length} entries` };
