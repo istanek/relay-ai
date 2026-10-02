@@ -28,10 +28,10 @@ import { log } from "./log";
  *
  * Without the bridge (next dev, tests, a standalone server), when the OS store fails, or when the store file cannot be
  * read at a start, the store is left untouched: keys entered then stay plain text in config.env, a later start that can
- * encrypt moves them, and Diagnostics and Settings say which case applies. A save whose store write fails keeps the
- * markers of the keys the store already holds; one that cannot read the store refuses rather than write them out
- * (secretWrites). .env.local and a SPARK_CHAT_CONFIG_FILE other than the profile's own config.env stay plain inputs:
- * never migrated, never rewritten here.
+ * encrypt moves them, and Diagnostics and Settings say which case applies. A save whose store write fails, or that
+ * finds the OS store gone after a start that opened it, keeps the markers of the keys the store already holds; one that
+ * cannot read the store refuses rather than write them out (secretWrites). .env.local and a SPARK_CHAT_CONFIG_FILE other
+ * than the profile's own config.env stay plain inputs: never migrated, never rewritten here.
  */
 export const SECRET_STORE_FILE = "config.secrets.json";
 const FORMAT = "spark-chat-secrets";
@@ -421,6 +421,41 @@ function plainWrites(names: string[], values: Record<string, string>, current: R
     file.set(name, value); env[name] = value;
   }
 }
+/**
+ * What the store holds as far as this process knows, for a save after the OS store went away mid-session (it cannot be
+ * decrypted then): the value in memory of each key config.env marks, and of each MCP token and env value it marks.
+ * loadSecrets and every save since put exactly those into memory, so an unchanged key keeps its marker and only a key
+ * that is new or changed is written as plain text (plainWrites).
+ */
+function remembered(recorded: Recorded): Record<string, string> {
+  let bytes: Buffer;
+  try { bytes = readFileSync(/* turbopackIgnore: true */ configPath()); } catch { return {}; }
+  const current: Record<string, string> = {}, lined = new Set<string>();
+  for (const line of lines(bytes).lines) {
+    if (!line.name || !line.first) continue;
+    lined.add(line.name);
+    if (line.name === MCP) {
+      const memory = new Map((decodeList(process.env[MCP] ?? "") ?? []).map(server => [server?.id, server] as const)), secrets: McpSecrets = {};
+      for (const item of decodeList(line.value) ?? []) {
+        const real = typeof item?.id === "string" ? memory.get(item.id) : undefined;
+        if (!real) continue;
+        const kept: { token?: string; env?: Record<string, string> } = {};
+        if (isSecretMarker(item.token) && isKeyValue(String(real.token ?? ""))) kept.token = String(real.token);
+        const env = item.env && typeof item.env === "object" ? item.env as Record<string, unknown> : {}, realEnv = real.env && typeof real.env === "object" ? real.env as Record<string, unknown> : {};
+        for (const [name, value] of Object.entries(env)) if (isSecretMarker(value) && typeof realEnv[name] === "string" && isKeyValue(realEnv[name] as string)) (kept.env ??= {})[name] = realEnv[name] as string;
+        if (kept.token !== undefined || kept.env) secrets[item.id as string] = kept;
+      }
+      putMcp(current, secrets);
+      continue;
+    }
+    const value = process.env[line.name];
+    if (isSecretMarker(line.value) && value && isKeyValue(value)) current[line.name] = value;
+  }
+  // Hugging Face's token has no line (the header): memory holds what the store held at this start.
+  for (const name of recorded.names) if (UNMARKED.has(name) && !lined.has(name) && process.env[name]) current[name] = process.env[name]!;
+  return current;
+}
+
 /** A configuration with a marker for each token and env value the store holds as it is; new or changed values stay. */
 function markStoredMcp(raw: string, stored: McpSecrets): string | null {
   const list = decodeList(raw);
@@ -443,8 +478,8 @@ function markStoredMcp(raw: string, stored: McpSecrets): string | null {
  * start could not open keeps its marker: the writer only did not know the key (every Settings save rewrites them all).
  * Only `cleared`, the names the user removed in this build's Settings (a key, its connection), are blanked then.
  * A store that does not read at save time refuses the save (it throws, nothing is written): writing around it would
- * put every key it holds into config.env as plain text. A store that reads but does not save keeps its keys' markers
- * (plainWrites).
+ * put every key it holds into config.env as plain text. A store that reads but does not save, or an OS store gone since
+ * this start opened the store, keeps its keys' markers (plainWrites).
  */
 export function secretWrites(values: Record<string, string>, cleared: Iterable<string> = []): { file: Map<string, string | null | undefined>; env: Record<string, string> } {
   const file = new Map<string, string | null | undefined>(), env: Record<string, string> = {};
@@ -456,6 +491,15 @@ export function secretWrites(values: Record<string, string>, cleared: Iterable<s
   const unknown = (recorded.state === "unavailable" || recorded.state === "read-failed") && recorded.storeFile;
   const keep = new Set(names.filter(name => name !== MCP && !values[name] && (unopened.has(name) || unknown) && !removals.has(name)));
   for (const name of keep) file.set(name, null);
+  // The store opened at this start but the OS store is gone now (a locked Keychain, a keyring that quit): writing the keys
+  // from memory would put every one into config.env as plain text. The save goes on as one whose store write failed.
+  if (typeof t === "string" && t !== "custom-config" && (recorded.state === "opened" || recorded.state === "failed")) {
+    const was = recorded.state;
+    recorded.state = "failed";
+    if (was === "opened" || !host.__sparkChatSecretsWarned) { host.__sparkChatSecretsWarned = true; log("warn", "secrets.plaintext", { reason: t, at: "save" }); }
+    plainWrites(names, values, remembered(recorded), keep, removals, file, env);
+    return { file, env };
+  }
   if (typeof t !== "string" && (recorded.state === "opened" || recorded.state === "failed")) {
     let current: Record<string, string>;
     try { current = readStoreFile(t.storage, t.file) ?? {}; }
@@ -537,7 +581,7 @@ export function protectionNote(state: SecretProtection): string {
       "no-desktop": `Keys stay as plain text in the configuration file: the operating system's key store is available only in the desktop app.${kept ? `${kept} saved encrypted in config.secrets.json open only there.` : ""}`,
       unavailable: unopenedKeys ? `The operating system's key store is unavailable at this start, so${unopenedKeys} in config.secrets.json could not be opened.${stay}` : "Keys stay as plain text in config.env: the operating system's key store is unavailable.",
       "read-failed": `config.secrets.json could not be read at this start (another program, such as a backup or a virus scan, may hold it), so${unopenedKeys || " its saved keys"} could not be opened: restart the app to open them.${stay}`,
-      failed: `The operating system's key store failed to save keys (at this start or a later save), so a key still in config.env or entered since stays there as plain text until a later start moves it.${one === null ? "" : ` ${plural(state.names.length, "saved key")} already in config.secrets.json ${one ? "stays" : "stay"} encrypted there; saving Settings keeps ${one ? "it there unless you change it" : "the ones you do not change there"}.`}`,
+      failed: `The operating system's key store failed to save keys (at this start or a later save, or it became unavailable since this start), so a key still in config.env or entered since stays there as plain text until a later start moves it.${one === null ? "" : ` ${plural(state.names.length, "saved key")} already in config.secrets.json ${one ? "stays" : "stay"} encrypted there; saving Settings keeps ${one ? "it there unless you change it" : "the ones you do not change there"}.`}`,
       "custom-config": `Keys stay as plain text in the configuration file SPARK_CHAT_CONFIG_FILE names, outside the profile.${kept ? `${kept} saved encrypted in the profile open only with the profile's own config.env.` : ""}`,
     }[state.reason ?? "no-desktop"]);
   }

@@ -178,8 +178,8 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   // for the keys, before it is written.
   const written = writtenText(tool, args);
   const risk: CommandRisk | null = ask ? null
-    : actionCommands(tool, args, checks).map(command => destructiveCommand(command)).find((item): item is CommandRisk => Boolean(item))
-      ?? serverRisk(tool, args, workspace) ?? (written ? keyStoreReach(written, { command: false }) : null);
+    : actionCommands(tool, args, checks).map(command => destructiveCommand(command, workspace)).find((item): item is CommandRisk => Boolean(item))
+      ?? serverRisk(tool, args, workspace) ?? (written ? keyStoreReach(written, { command: false, workspace }) : null);
   if (!ask && !risk) return;
   if (!["write_file", "edit_file", "run_command", "mcp_call", "ensure_runtime", "install_skill", "install_mcp_server"].includes(tool) && !checks.length) return;
   if (!context.runId) throw new Error("Ask for approval requires an active agent run; no action was executed.");

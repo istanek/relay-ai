@@ -197,7 +197,13 @@ configured ACL.
   unchanged, writes only new or changed keys as plain text, blanks a stored
   key only for a removal made in Settings, and a later start that can encrypt
   moves them. Settings then shows the Diagnostics sentence and stays open
-  after the save instead of closing.
+  after the save instead of closing. An OS store that becomes unavailable
+  during a session that opened the store (a locked Keychain, a keyring that
+  quit; Windows keeps DPAPI available for the whole session) is handled the
+  same way: the store cannot be decrypted then, so the save keeps the marker
+  of each key `config.env` marks whose value in memory is unchanged, the state
+  becomes `failed` and the log says `secrets.plaintext` with
+  `reason: "unavailable"` and `at: "save"`.
 - **Another computer or user, or a deleted `Local State`:** `safeStorage`'s
   key lives in the profile's `Local State` (`os_crypt.encrypted_key`, itself
   DPAPI-encrypted). When the store does not decrypt but the OS store works, the
@@ -227,22 +233,34 @@ configured ACL.
   [`lib/commandSafety.ts`](../lib/commandSafety.ts) therefore pauses a model's
   action even in Auto mode when its text reaches for the profile: the folder
   `spark-chat` right after an application-data reference (`%APPDATA%`,
-  `$env:APPDATA`, `AppData\Roaming`, `Application Support`,
+  `$env:APPDATA`, `AppData\Roaming`, a `Roaming` segment however it was
+  reached such as `%LOCALAPPDATA%\..\Roaming`, `%TEMP%\..\..\Roaming` or a
+  relative `Roaming\` after a `cd`, the 8.3 names `APPDAT~1` and `ROAMIN~1`,
+  `Application Support`,
   `GetFolderPath(26)`, also as joined parts), after a variable or as a
   relative path in a text that names the roaming folder, or the running app's
   own profile path, when the path is the folder itself, `config.env`,
   `config.secrets*`, an 8.3 name, `Local State`, a wildcard or a step up;
   `Local State` as a path segment or a joined part; the roaming folder taken
-  whole (`-Recurse`, `/s`, robocopy's and xcopy's `/e` and `/mir`, `find`,
-  `rg`, `tar`, `7z`, `Compress-Archive`) or by wildcard; a key file searched
-  for by name, recursively, from outside the workspace; DPAPI/Keychain
+  whole (`-Recurse`, `/s`, robocopy's and xcopy's `/e` and `/mir`, `where /r`,
+  `for /r`, `find`, `rg`, `tar`, `7z`, `Compress-Archive`) or by wildcard; a
+  key file searched for recursively by name or by a wildcard that matches it
+  (`*.env`, `config.*`, `*.json`; a bare `*` is the whole-folder sweep listed
+  below), where the text names a folder that holds the profile (a drive or
+  filesystem root, `\` of the current drive, the users or a home folder,
+  `AppData`, `Roaming`, a step up, an environment variable it cannot place) or
+  the workspace itself holds it, while a search of a project folder by its
+  absolute path runs on; cmd's carets and PowerShell's backticks inside a word
+  or path are dropped first (`power^shell`, ``Get-Con`tent``,
+  ``spark`-chat``); DPAPI/Keychain
   decryption (`ProtectedData` other than `Protect`, `CryptUnprotect…`,
   `win32crypt`, `crypt32` loaders, `dpapi`, `safeStorage.decrypt…`,
   `ConvertTo-SecureString` without `-AsPlainText`/`-Key`, `SecureStringTo…`,
   `Import-Clixml`, `Unprotect-CmsMessage`, `os_crypt`/`encrypted_key`,
-  `find-generic-password`, `secret-tool lookup`). Hidden commands ask too: a
-  PowerShell `-EncodedCommand` (any prefix, `-ec`) whose body is a literal
-  (decoded and judged) or comes from a variable, a subexpression or a file;
+  `find-generic-password`, `secret-tool lookup`). Hidden commands ask too: an
+  `-EncodedCommand` switch (any prefix, `-ec`) with a readable UTF-16LE body,
+  whatever the program is called (decoded and judged), or, after PowerShell,
+  one whose body comes from a variable, a subexpression or a file;
   and base64 decoding together with code that runs text (`iex`,
   `Start-Process`, a pipe into a shell or runtime, `eval`/`exec`,
   `execSync`/`spawn`, `os.system`, `subprocess`, `popen`, `sh -c`, `cmd /c`,
@@ -251,7 +269,11 @@ configured ACL.
   `install_mcp_server` would start (its command line in its folder, and any
   argument naming a folder that holds the profile: a drive root, the users or
   a home folder, its `AppData`, `Roaming`, `.config` or `Library`,
-  `%APPDATA%`, the running profile or a parent of it), and the text
+  `%APPDATA%`, the running profile or a parent of it, read lexically, so `.`
+  and `..` are resolved against its folder, `%LOCALAPPDATA%` and `%TEMP%` sit
+  under the home folder, `\\host\c$` is `C:`, another share such as
+  `\\localhost\Users` is a top folder, and a list such as `--allowed=C:\a,C:\b`
+  is judged folder by folder), and the text
   `write_file`/`edit_file` would put in a script (by extension, `package.json`,
   a makefile, a new extensionless file starting with `#!`). Reports and data
   (`.md`, `.txt`, `.html`, `.json`, `.csv`, `.xml`, `.yaml`) are not judged,

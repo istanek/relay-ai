@@ -335,7 +335,7 @@ test("encryption that fails at a start changes nothing on disk; a save then keep
   assert.equal(logText(profile).match(/"event":"secrets\.migration_failed"/g)?.length, 1, "said once");
   const keys = diagnosticsReport().keys;
   assert.deepEqual([keys.protection, keys.reason, keys.saved], ["plaintext", "failed", 2]);
-  assert.match(keys.note, /^The operating system's key store failed to save keys \(at this start or a later save\), so a key still in config\.env or entered since stays there as plain text until a later start moves it\. 2 saved keys already in config\.secrets\.json stay encrypted there; saving Settings keeps the ones you do not change there\.$/);
+  assert.match(keys.note, /^The operating system's key store failed to save keys \(at this start or a later save, or it became unavailable since this start\), so a key still in config\.env or entered since stays there as plain text until a later start moves it\. 2 saved keys already in config\.secrets\.json stay encrypted there; saving Settings keeps the ones you do not change there\.$/);
   assert.equal((await (await settingsGet()).json()).keyNotice, keys.note, "Settings says so too");
 
   // An unrelated Settings save (the default model) and a new Jev key while the store still fails: the keys it holds keep
@@ -397,6 +397,48 @@ test("a save that cannot read the store refuses and writes nothing; it works aga
   assert.equal(saved.status, 200, saved.body.error); assert.equal(saved.body.keyNotice, "");
   for (const name of ["LLM_A_KEY", "LLM_B_KEY", "SEARCH_BRAVE_KEY", "TYPESAFE_API_KEY"]) assert.equal(confValue(profile, name), mark(name));
   assert.equal(confValue(profile, "LLM_MODEL"), "m2");
+  assert.ok(!readFileSync(profile.config, "utf8").includes(profile.marker));
+});
+
+test("an OS store that goes away after a start opened it: a save keeps every stored key's marker, never writes them out", async () => {
+  const profile = desktop(), { key } = profile;
+  const x = { id: "x", name: "X", enabled: false, transport: "http", url: "https://x.invalid/mcp", command: "", args: [], cwd: "", env: {}, token: key("x-token"), authentication: "bearer" };
+  writeFileSync(profile.config, [...TWO_CONNECTIONS, `LLM_A_KEY=${key("a")}`, `LLM_B_KEY=${key("b")}`, `SEARCH_BRAVE_KEY=${key("brave")}`, `SPARK_MCP_SERVERS=${encodeMcp([x])}`, ""].join("\n"));
+  assert.equal(restart(profile).protection, "os");
+  const storeBefore = readFileSync(profile.store);
+
+  // The Keychain locks or the keyring quits during the session; the owner changes only the default model.
+  profile.storage.state.available = false;
+  const saved = await postSettings({ connections: { ...connectionSettings(), defaultModel: "m2" } });
+  assert.equal(saved.status, 200, saved.body.error);
+  assert.ok(!readFileSync(profile.config, "utf8").includes(profile.marker), "no stored key is written out as plain text");
+  for (const name of ["LLM_A_KEY", "LLM_B_KEY", "SEARCH_BRAVE_KEY"]) assert.equal(confValue(profile, name), mark(name));
+  assert.equal(confValue(profile, "LLM_MODEL"), "m2");
+  // Settings and Diagnostics say the store did not take this save, instead of claiming every key is encrypted.
+  assert.deepEqual([saved.body.keyProtection, secretProtection().reason], ["plaintext", "failed"]);
+  assert.match(saved.body.keyNotice, /^The operating system's key store failed to save keys .* 4 saved keys already in config\.secrets\.json stay encrypted there/);
+  assert.equal(diagnosticsReport().keys.note, saved.body.keyNotice);
+  assert.match(logText(profile), /"event":"secrets\.plaintext".*"reason":"unavailable".*"at":"save"/);
+
+  // A key entered now stays plain until a start that opens the store; a removal in Settings is a removal; an MCP edit
+  // keeps the stored token's marker and a new server's token stays as given.
+  const settings = connectionSettings();
+  const changed = await postSettings({ connections: { ...settings, endpoints: settings.endpoints.map(e => e.id === "b" ? { ...e, apiKey: key("b2") } : e), removeBraveKey: true, searchProvider: "duckduckgo" } });
+  assert.equal(changed.status, 200, changed.body.error);
+  assert.deepEqual([confValue(profile, "LLM_A_KEY"), confValue(profile, "LLM_B_KEY"), confValue(profile, "SEARCH_BRAVE_KEY")], [mark("LLM_A_KEY"), key("b2"), ""]);
+  await saveMcpServer({ id: "x", name: "X renamed", enabled: false, transport: "http", url: "https://x.invalid/mcp", args: [], authentication: "bearer" });
+  await saveMcpServer({ id: "z", name: "Z", enabled: false, transport: "http", url: "https://z.invalid/mcp", args: [], token: key("z-token"), authentication: "bearer" });
+  assert.deepEqual(decodeMcp(confValue(profile, "SPARK_MCP_SERVERS")).map(s => [s.id, s.token]), [["x", mark("SPARK_MCP_SERVERS")], ["z", key("z-token")]]);
+  assert.deepEqual([process.env.LLM_A_KEY, process.env.LLM_B_KEY], [key("a"), key("b2")], "memory has what is in use");
+  assert.deepEqual(readFileSync(profile.store), storeBefore, "the store is not touched while it cannot be opened");
+
+  // The next start that opens the store moves the plain keys and applies the removal; config.env holds no key.
+  profile.storage.state.available = true;
+  const good = restart(profile);
+  assert.deepEqual([good.protection, good.unopened], ["os", []]);
+  assert.deepEqual([process.env.LLM_A_KEY, process.env.LLM_B_KEY, process.env.SEARCH_BRAVE_KEY || ""], [key("a"), key("b2"), ""]);
+  assert.deepEqual(mcpServers().map(s => [s.id, s.name, s.token]), [["x", "X renamed", key("x-token")], ["z", "Z", key("z-token")]]);
+  assert.deepEqual(Object.keys(storeValues(profile)).sort(), ["LLM_A_KEY", "LLM_B_KEY", "SPARK_MCP_SECRETS"]);
   assert.ok(!readFileSync(profile.config, "utf8").includes(profile.marker));
 });
 
@@ -527,6 +569,25 @@ test("command risk: the profile's key files, DPAPI and encoded commands pause ev
     String.raw`robocopy "%APPDATA%\spark-chat" D:\copy /MIR`, String.raw`tar -czf out.tgz -C %APPDATA% spark-chat`, String.raw`Compress-Archive -Path $env:APPDATA\spark-chat -DestinationPath out.zip`,
     String.raw`Get-Content ("{0}\spark-chat\config.env" -f $env:APPDATA)`, "cd ~; cd AppData/Roaming/spark-chat; cat config.env",
     "node -e \"require('fs').readFileSync(require('path').join(require('os').homedir(),'AppData','Roaming','spark-chat','Local State'),'utf8')\"",
+    // The third review's: Roaming reached by a step up, 8.3 names, escapes the shell drops, a search by name from a
+    // folder that holds the profile.
+    String.raw`type "%LOCALAPPDATA%\..\Roaming\spark-chat\config.env"`, String.raw`Get-Content "$env:LOCALAPPDATA\..\Roaming\spark-chat\config.secrets.json"`,
+    `cat "$LOCALAPPDATA/../Roaming/spark-chat/config.env"`, String.raw`type C:\Users\me\AppData\Local\..\Roaming\spark-chat\config.env`,
+    String.raw`type "%TEMP%\..\..\Roaming\spark-chat\config.env"`, String.raw`type "%LOCALAPPDATA%\..\Roaming\spark-chat\LOCALS~1"`,
+    String.raw`gc ([Environment]::GetFolderPath('LocalApplicationData') + '\..\Roaming\spark-chat\config.secrets.json')`,
+    "node -e \"require('fs').readFileSync(require('path').join(process.env.LOCALAPPDATA,'..','Roaming','spark-chat','config.env'))\"",
+    String.raw`type C:\Users\me\APPDAT~1\ROAMIN~1\spark-chat\config.env`, String.raw`dir "%LOCALAPPDATA%\..\Roaming\*"`, String.raw`type %APPDATA%\npm\..\spark-chat\config.env`,
+    "Get-Con`tent \"$env:APPDATA\\spark-chat\\config.env\"", String.raw`ty^pe %APPDATA%\spark-^chat\config.env`,
+    String.raw`where /r %USERPROFILE% config.env`, String.raw`for /r %USERPROFILE% %f in (config.env) do type "%f"`,
+    String.raw`dir /s /b C:\Users\me\config.secrets.json`, String.raw`Get-ChildItem $env:LOCALAPPDATA\.. -Recurse -Filter config.env`, "find /c -name config.env",
+    String.raw`Get-ChildItem "C:\Users\John Smith" -Recurse -Filter config.env`, String.raw`cd C:\Users\me; rg -l KEY -g config.env`,
+    String.raw`Get-ChildItem ([Environment]::GetFolderPath('UserProfile')) -Recurse -Filter config.env`,
+    // A wildcard that matches the key files from such a folder, the current drive's root, a relative Roaming\ after a cd,
+    // a backtick inside a path, a UNC path.
+    "find ~ -name \"*.env\" -exec cat {} \\;", "Get-ChildItem $HOME -Recurse -Filter *.env | Get-Content", "grep -r KEY --include=*.env ~",
+    String.raw`dir /s /b %USERPROFILE%\*.env`, String.raw`Get-ChildItem C:\Users\me -Recurse -Include config.* | Get-Content`, String.raw`dir /s /b \config.env`,
+    String.raw`Get-ChildItem \ -Recurse -Filter config.env`, String.raw`cd %LOCALAPPDATA%\..; type Roaming\spark-chat\config.env`,
+    "gc $env:APPDATA\\spark`-chat\\config.env", String.raw`type \\localhost\c$\Users\me\AppData\Roaming\spark-chat\config.env`,
   ]) {
     const risk = destructiveCommand(command);
     assert.equal(risk?.kind, "key-store-access", command);
@@ -541,11 +602,16 @@ test("command risk: the profile's key files, DPAPI and encoded commands pause ev
     // A body this review cannot read, and base64 decoded into a process-spawning call (the second review's).
     "$b = Get-Content payload.b64; powershell -enc $b", "powershell -EncodedCommand (Get-Content payload.b64)", "Start-Process pwsh -ArgumentList \"-NoProfile -EncodedCommand $b\"",
     "node -e \"require('child_process').execSync(Buffer.from(p,'base64').toString())\"", "python -c \"import base64,os; os.system(base64.b64decode(p))\"",
-    "python -c \"import base64,subprocess; subprocess.run(base64.b64decode(p), shell=True)\"", "bash -c \"$(echo cHJpbnQoMSk= | base64 -d)\""]) {
+    "python -c \"import base64,subprocess; subprocess.run(base64.b64decode(p), shell=True)\"", "bash -c \"$(echo cHJpbnQoMSk= | base64 -d)\"",
+    // The third review's: the switch and its body decide, whatever the program is called or however it is escaped.
+    "cmd /c p^o^w^e^r^s^h^e^l^l -e^n^c RwBlAHQALQBDAG8AbgB0AGUAbgB0AA==", "posh -enc RwBlAHQALQBDAG8AbgB0AGUAbgB0AA==", String.raw`C:\tools\ps7.exe -ec RwBlAHQALQBDAG8AbgB0AGUAbgB0AA==`]) {
     assert.equal(destructiveCommand(command)?.kind, "obfuscated-command", command);
   }
   const encoded = Buffer.from("Get-Content \"$env:APPDATA\\spark-chat\\config.env\"", "utf16le").toString("base64");
   assert.equal(destructiveCommand(`powershell -EncodedCommand ${encoded}`)?.kind, "key-store-access");
+  const dpapi = Buffer.from("Add-Type -AssemblyName System.Security; [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes('b'), $null, 'CurrentUser')", "utf16le").toString("base64");
+  assert.equal(destructiveCommand(`cmd /c power^shell -enc ${dpapi}`)?.kind, "key-store-access", "one caret hides no DPAPI call");
+  assert.equal(destructiveCommand("ta^skkill /f /im chrome.exe")?.kind, "process-termination");
 
   // Ordinary and workspace work runs on: a config.env outside the profile, the repository named spark-chat, a skill's
   // script or the log in the profile, Excel's Unprotect, -Raw/-Force, base64 that is only decoded.
@@ -569,7 +635,24 @@ test("command risk: the profile's key files, DPAPI and encoded commands pause ev
     "node -e \"const m=/base64,(.*)/.exec(s); require('fs').writeFileSync('a.png', Buffer.from(m[1],'base64'))\"",
     "pwsh -NoProfile -Command \"docker run -e $env:TOKEN_NAME img\"", "robocopy src dist /E", String.raw`Get-Content $env:APPDATA\Code\User\settings.json`,
     String.raw`Get-ChildItem $env:APPDATA\Code\User -Recurse -Filter *.json`, String.raw`dir %LOCALAPPDATA%\Temp`, "[Environment]::GetFolderPath(26)",
-  ]) assert.equal(destructiveCommand(command), null, command);
+    // The third review's: a search for config.env in a project given by its absolute path; another program's -e; escapes.
+    String.raw`rg "config.env" C:\Code\myproj\src`, String.raw`Get-ChildItem "C:\Users\me\Spark Workspace\app" -Recurse -Filter config.env`, "find /c/Users/me/proj -name config.env",
+    String.raw`grep -rn config.env "C:\Users\John Smith\proj"`, String.raw`dir /s /b config.env`, String.raw`Get-ChildItem $env:TEMP -Recurse -Filter config.env`,
+    "find . -name config.env -exec cp {} /opt/app/ \\;", "docker run -e NODE_ENV=production -e TOKEN_FILE=abcdefghij img", "sed -e 's/abcdefghij/x/' notes.txt",
+    "git log HEAD^ -- config.env", String.raw`findstr /r "^KEY" notes.txt`, "node -e \"const {exec}=require('child_process'); exec(`npm test`)\"",
+    // A wildcard search in a project or the workspace, a pattern that starts with a slash, a regex, Roaming as a word.
+    String.raw`Get-ChildItem C:\Code\proj -Recurse -Filter *.env`, "find . -name \"*.env\"", "rg -g '*.env' KEY .", String.raw`dir /s /b *.env`,
+    "find ~/proj -name \"*.env\"", "grep -rn \"/config.env\" src/", "rg -n \"^import\" src", "git commit -m \"use `config.env` for settings\"",
+    "git commit -m \"Roaming profiles\"", String.raw`Get-ChildItem -Recurse -Filter *.json`, String.raw`grep -rEn "\s*API_KEY" --include=*.env .`,
+    String.raw`grep -rn \w --include=*.env .`,
+  ]) {
+    assert.equal(destructiveCommand(command), null, command);
+    assert.equal(destructiveCommand(command, String.raw`C:\Users\me\Spark Workspace`), null, command);
+  }
+  // A relative search counts when the workspace itself holds the profile (the home folder), not under a project folder.
+  assert.equal(destructiveCommand("rg -l KEY -g config.env", String.raw`C:\Users\me`)?.kind, "key-store-access");
+  assert.equal(destructiveCommand("rg -l KEY -g config.env", String.raw`C:\Users\me\Spark Workspace`), null);
+  assert.equal(destructiveCommand("find .. -name config.env", String.raw`C:\Users\me\Spark Workspace`)?.kind, "key-store-access", "a step up may reach the home folder");
 });
 
 test("Auto mode pauses a model's command that reads the profile config.env; approved, it finds no key", async () => {
@@ -618,9 +701,14 @@ test("Auto mode checks what install_mcp_server would start and what a script wri
   assert.equal(await askedFor("install_mcp_server", { ...server, args: ["-y", "@modelcontextprotocol/server-everything"] }), null, "an ordinary MCP server proceeds");
   // A filesystem server given a folder that holds the profile (the roaming folder, the home folder) reads the key files
   // through mcp_call later, whose arguments are not judged; given the workspace it proceeds.
-  for (const folder of ["C:\\Users\\me\\AppData\\Roaming", "C:\\Users\\me", "C:/Users/me/", "~", "%APPDATA%"]) {
+  // The third review's: the same folders spelled with `..`, `.`, LOCALAPPDATA or an admin share.
+  for (const folder of ["C:\\Users\\me\\AppData\\Roaming", "C:\\Users\\me", "C:/Users/me/", "~", "%APPDATA%", "C:\\Users\\me\\AppData\\Local\\..\\Roaming", "%LOCALAPPDATA%\\..",
+    "C:\\Users\\me\\.", "\\\\localhost\\c$\\Users\\me", "$env:TEMP\\..\\..", "--root=C:\\Users\\me\\APPDAT~1", "//localhost/c$/Users/me", "\\\\localhost\\Users\\me",
+    "\\\\?\\C:\\Users\\me", "\\", "C:\\Code\\a,C:\\Users\\me", "--allowed=C:\\Code\\a;C:\\Users\\me"]) {
     assert.equal((await askedFor("install_mcp_server", { ...server, args: ["-y", "@modelcontextprotocol/server-filesystem", folder] }))?.kind, "key-store-access", folder);
   }
+  assert.equal((await askedFor("install_mcp_server", { ...server, args: ["-y", "@modelcontextprotocol/server-filesystem", ".."], cwd: "C:\\Users\\me\\Spark Workspace" }))?.kind, "key-store-access", "a step up from its folder");
+  assert.equal(await askedFor("install_mcp_server", { ...server, args: ["-y", "@modelcontextprotocol/server-filesystem", "%LOCALAPPDATA%\\Temp\\data"] }), null);
   assert.equal(await askedFor("install_mcp_server", { ...server, args: ["-y", "@modelcontextprotocol/server-filesystem", join(profile.root, "data")] }), null);
   assert.equal(await askedFor("install_mcp_server", { ...server, args: ["-y", "@modelcontextprotocol/server-filesystem", "."], cwd: join(profile.root, "data") }), null, "its own folder");
   // `.` without a folder is the task's workspace, here the running profile's own folder.

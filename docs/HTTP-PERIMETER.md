@@ -85,9 +85,14 @@ of that user, so the store is not a boundary against it. `lib/commandSafety.ts`
 pauses for the owner even in Auto mode when a command, a stdio server
 `install_mcp_server` would start (or a folder it would be given that holds the
 profile), or a script `write_file`/`edit_file` would save reaches for the
-profile folder, its key files or `Local State`, or calls DPAPI/Keychain
-decryption, and when a command is encoded (literal, or read from a variable or
-a file) or decodes base64 and runs it. That is a text heuristic, not a sandbox:
+profile folder (however the path reaches it: `..\Roaming`, 8.3 names, cmd
+carets), its key files or `Local State`, or calls DPAPI/Keychain decryption,
+and when a command is encoded (a literal `-EncodedCommand` body whatever the
+program is called, or one read from a variable or a file) or decodes base64
+and runs it. A recursive search for the key files (by name, or by a wildcard
+such as `*.env` that matches them) pauses only when it may start at a folder
+that holds the profile, not in a project folder given by its absolute path.
+That is a text heuristic, not a sandbox:
 names built at run time, other encodings, base64 decoded into a file a later
 command runs, a fetched script, a script saved under a non-script extension, a
 search of the whole home folder and `mcp_call` arguments (never judged) pass it

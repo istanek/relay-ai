@@ -12,12 +12,15 @@ import type { CommandRisk } from "./types";
  * target of a deletion is judged over the whole command, because the path usually sits in another statement
  * (`Get-ChildItem C:\x | Remove-Item -Recurse`, `cd ~/old; rm -rf .`, `$p = "C:\x"; Remove-Item $p -Recurse`).
  *
- * The key-store rule (keyStoreReach) is judged over the whole text and the decoded body of a PowerShell -EncodedCommand,
+ * The key-store rule (keyStoreReach) is judged over the whole text and the decoded body of an -EncodedCommand,
  * also for a stdio MCP server's command and folders (mcpServerReach) and a script a model writes (lib/toolApprovals.ts);
  * what passes it is listed below.
  */
-// Backtick and backslash line continuations are joined first, so a path on the next line still belongs to its command.
-const CONTINUATION = /(?:`|\\)\r?\n\s*/g;
+// Backtick, backslash and caret line continuations are joined first, so a path on the next line still belongs to its command.
+const CONTINUATION = /(?:`|\\|\^)\r?\n\s*/g;
+// cmd's caret escapes the next character (power^shell) and PowerShell's backtick one inside a word or path
+// (Get-Con`tent, spark`-chat): the shell drops both, so every rule judges the text without them.
+const unescape = (text: string) => text.replace(CONTINUATION, " ").replace(/\^(?=[^\r\n])/g, "").replace(/(?<=[\w.:\\/-])`(?=[\w.:\\/-])/g, "");
 // Statements: `;`, `&&`, `||`, newline. A `|` pipeline stays one statement.
 const STATEMENT = /\s*(?:;|&&|\|\||\r?\n)\s*/;
 // Where a command word may start: statement start, after a pipe, a subshell or a call operator, optionally through sudo.
@@ -45,35 +48,43 @@ const RULES: { kind: CommandRisk["kind"]; pattern: RegExp; reason: string; outsi
 // decrypt for any process of the same user, so a command that reaches the profile's key files or that decryption is
 // where the protection ends: it waits for the owner. Judged over the whole text, not per statement: a `cd` to the
 // profile and a bare read are two statements, and a path may be joined from parts (Join-Path, os.path.join). The body
-// of a PowerShell -EncodedCommand is decoded and judged too.
+// of an -EncodedCommand is decoded and judged too, and cmd's carets and PowerShell's backticks inside a word are dropped
+// first (power^shell, Get-Con`tent), as the shell drops them.
 //
 // The profile counts by place, not by name alone: the folder `spark-chat` right after an application-data reference
-// (%APPDATA%, $env:APPDATA, AppData\Roaming, Application Support, GetFolderPath(26), also as joined parts), after a
-// variable or as a relative path in a text that names the roaming folder, or the running app's own profile path; it
+// (%APPDATA%, $env:APPDATA, AppData\Roaming, a Roaming segment however reached such as %LOCALAPPDATA%\..\Roaming, their
+// 8.3 names, Application Support, GetFolderPath(26), also as joined parts), after a variable or as a relative path in a
+// text that names the roaming folder, or the running app's own profile path; it
 // reaches when the path is the folder itself, a key file, Local State, a wildcard or a step back up. Its subfolders
 // (agent\skills, logs), a workspace config.env, AppData\Local and a folder of that name elsewhere (the repository
 // C:\Code\spark-chat) do not count. Local State counts as a path segment or a joined part, never as words in a message.
-// A key file searched for by name counts when the search is recursive in the same statement and reaches outside the
-// workspace.
+// A key file searched for by name or by a wildcard that matches it (*.env, config.*) counts when the search is recursive
+// in the same statement and the text names a folder that holds the profile (a drive or filesystem root, \ of the current
+// drive, the users or home folder, AppData, Roaming, a step up, an environment variable this review cannot place), or
+// the workspace holds it; a search of a project folder, given by its absolute path or not, does not.
 //
-// Hidden commands ask too (obfuscated-command): a PowerShell -EncodedCommand whose body is a literal (decoded and judged)
-// or, among PowerShell's own switches, a variable, subexpression or file read; and base64 decoding together with code
-// that runs text: iex, Start-Process, a pipe into a shell or runtime, or eval/exec, execSync/spawn, os.system,
-// subprocess, popen, `sh -c`, `cmd /c` or -Command whose argument is not a plain string literal. A stdio MCP server is
-// judged by its command line and by the folders it is given (mcpServerReach).
+// Hidden commands ask too (obfuscated-command): an -EncodedCommand switch (-e, -ec, -enc…) followed by readable UTF-16LE
+// base64, whatever the program is called (decoded and judged), or, among PowerShell's own switches, a variable,
+// subexpression or file read; and base64 decoding together with code that runs text: iex, Start-Process, a pipe into a
+// shell or runtime, or eval/exec, execSync/spawn, os.system, subprocess, popen, `sh -c`, `cmd /c` or -Command whose
+// argument is not a plain string literal. A stdio MCP server is judged by its command line and by the folders it is
+// given, read lexically (mcpServerReach: `.` and `..`, LOCALAPPDATA and TEMP under the home folder, \\host\c$ as C:,
+// \\host\Users as \Users, a comma or semicolon list folder by folder).
 //
 // What passes, honestly: names built at run time ('config.' + 'env', character codes, a variable holding the whole
 // profile path), other encodings (hex, compression, a custom alphabet), base64 decoded into a file that a later command
 // runs, a script fetched from the web or written without naming the files or the decryption, a script saved under a
 // non-script extension and run through its interpreter (only script files are judged when written, lib/toolApprovals.ts,
-// since reports name DPAPI), a recursive search of the whole home folder for key-like text, mcp_call arguments (never
-// judged: a filesystem server reads any path inside the folders it was given), and anything the user runs. It asks
-// before the obvious; it does not contain a model that wants the keys.
+// since reports name DPAPI), a recursive search of the whole home folder for key-like text (every file, a bare *),
+// mcp_call arguments (never judged: a filesystem server reads any path inside the folders it was given), and anything
+// the user runs. It asks before the obvious; it does not contain a model that wants the keys.
 const KEY_REASON = "Reaches for the app's saved keys: the profile folder, its config.env or encrypted key store (config.secrets.json, Local State), or the operating system's decryption (DPAPI, safeStorage, Keychain). Encryption at rest does not stop a program running as you, so approve only if you asked for this.";
 const OBFUSCATED_REASON = "Runs an encoded command, or decodes one and runs it, which hides from this review what it does, including whether it reaches for the app's saved keys. Approve only if you issued this exact command.";
 // The roaming application-data folder the profile sits in, as a shell, a script or a path names it, joined parts included
-// ('AppData','Roaming'), and CSIDL 26; not AppData\Local, LocalLow or LOCALAPPDATA.
-const APP_DATA_SOURCE = String.raw`(?<!\w)(?:appdata(?:['"\x60]?\s*[\\/,]\s*['"\x60]?roaming(?!\w))?|applicationdata)(?!\w)(?!['"\x60]?\s*[\\/,]\s*['"\x60]?local(?:low)?(?!\w))|application support|(?:~|\$\{?home\}?)[\\/]+\.config\b|\bxdg_config_home\b|\bgetfolderpath\s*\(\s*(?:26|0x1a)\s*\)`;
+// ('AppData','Roaming'), and CSIDL 26; not AppData\Local, LocalLow or LOCALAPPDATA. A Roaming path segment or joined part
+// counts however the path got there (%LOCALAPPDATA%\..\Roaming, %TEMP%\..\..\Roaming, AppData\Local\..\Roaming, a
+// relative Roaming\ after a cd).
+const APP_DATA_SOURCE = String.raw`(?<!\w)(?:(?:appdata|appdat~\d)(?:['"\x60]?\s*[\\/,]\s*['"\x60]?(?:roaming|roamin~\d)(?!\w))?|applicationdata)(?!\w)(?!['"\x60]?\s*[\\/,]\s*['"\x60]?local(?:low)?(?!\w))|(?<=[\\/]|[\\/,+(]\s*['"\x60])(?:roaming|roamin~\d)(?![\w.-])|(?<=^|[\s'"\x60(=;&|])(?:roaming|roamin~\d)(?=[\\/])|application support|(?:~|\$\{?home\}?)[\\/]+\.config\b|\bxdg_config_home\b|\bgetfolderpath\s*\(\s*(?:26|0x1a)\s*\)`;
 const APP_DATA = new RegExp(APP_DATA_SOURCE, "i");
 // An application-data reference right before a name: through separators, closing quotes or brackets, a join's comma or
 // `+`, a space (Join-Path $env:APPDATA spark-chat, tar -C %APPDATA% spark-chat).
@@ -81,7 +92,7 @@ const APP_DATA_BEFORE = new RegExp(String.raw`(?:${APP_DATA_SOURCE})[\s'"\x60)\]
 // A literal folder right before a name (C:\Code\spark-chat, ~/src/spark-chat): a folder of that name elsewhere.
 const NAMED_PARENT = /(?:^|[^$%{\w.])(?=[\w.-]*\w)[\w.-]+[\\/]+$/;
 // The roaming folder as a path a command reads from.
-const APP_DATA_PATH = /(?:%appdata%|\$\{?(?:env:)?appdata\}?|appdata[\\/]+roaming|\bgetfolderpath\s*\(\s*(?:26|0x1a|['"]applicationdata['"]|\[[\w.+]*\]::applicationdata)\s*\))(?!\w)/gi;
+const APP_DATA_PATH = /(?:%appdata%|\$\{?(?:env:)?appdata\}?|(?:appdata|appdat~\d)[\\/]+(?:roaming|roamin~\d)|(?<=[\\/])(?:roaming|roamin~\d)|\bgetfolderpath\s*\(\s*(?:26|0x1a|['"]applicationdata['"]|\[[\w.+]*\]::applicationdata)\s*\))(?!\w)/gi;
 // The profile folder's name (Electron's userData for the package spark-chat) and its 8.3 form; not spark-chat-ui or spark-chat.db.
 const PROFILE_NAME = /(?<![\w.~-])(?:spark-chat|spark-~\d+)(?![\w.~-])/gi;
 // The key files by name, 8.3 names (CONFIG~1.JSO) included; safeStorage's key file; its JSON fields.
@@ -92,9 +103,9 @@ const LOCAL_STATE = /[\\/]Local State(?![\w-])|(?:[,/+]|\b[Jj]oin-[Pp]ath\b[^\n|
 const STORE_INTERNALS = /\bos_crypt\b|\bencrypted_key\b/i;
 // .env files swept from the roaming folder without the profile's name (`$env:APPDATA -Recurse -Filter *.env`).
 const ENV_FILE = /(?<![\w-])[\w*?-]*\.env(?![\w-])/i;
-// Recursion: -Recurse, /s, robocopy's and xcopy's /e and /mir, find, rg, and archivers, which take a folder whole.
-// grep's -r/-R clusters count case-sensitively, so PowerShell's -Raw or -Force is none.
-const RECURSION = /(?:^|\s)(?:-recurse|--recursive|-depth)(?![\w-])|(?:^|\s)\/(?:s|e|mir)(?=[\s"']|$)|(?:^|[\s|;&(])(?:find|rg|fd|tree|tar|7z|compress-archive)\s/i;
+// Recursion: -Recurse, /s, robocopy's and xcopy's /e and /mir, where /r and for /r, find, rg, and archivers, which take a
+// folder whole. grep's -r/-R clusters count case-sensitively, so PowerShell's -Raw or -Force is none.
+const RECURSION = /(?:^|\s)(?:-recurse|--recursive|-depth)(?![\w-])|(?:^|\s)\/(?:s|e|mir)(?=[\s"']|$)|\b(?:where(?:\.exe)?|for)\s+\/r(?=\s)|(?:^|[\s|;&(])(?:find|rg|fd|tree|tar|7z|compress-archive)\s/i;
 const RECURSION_SHORT = /(?:^|\s)-(?:[nilsHwEFovchI]*r[nilsHwEFovchI]*|R[nilsHw]{0,3})(?=\s|$)/;
 // DPAPI, Keychain and libsecret decryption by API name, concatenated names (CryptUnprotect' + 'Data) and loaders
 // included. ProtectedData.Protect only encrypts.
@@ -118,11 +129,12 @@ const LITERAL = /^\s*\[?\s*(['"`])(?:(?!\1)[^$\\]|\\[^$])*\1\s*(?:[,)\]]|$)/;
 /** The bodies of PowerShell -EncodedCommand arguments (UTF-16LE base64), and whether one is literal or unreadable here. */
 function encodedBodies(text: string): { bodies: string[]; encoded: boolean; indirect: boolean } {
   const bodies: string[] = [];
-  if (!SHELL.test(text)) return { bodies, encoded: false, indirect: false };
+  // Whatever the shell is called (a copy, a renamed binary, an escape this review missed): the body decides.
   for (const match of text.matchAll(ENCODED_FLAG)) {
     if (!encodedSwitch(match[1])) continue;
     const body = Buffer.from(match[2], "base64").toString("utf16le");
-    // PowerShell runs only UTF-16LE text, so random bytes after a `-e` that is no encoded command do not count.
+    // PowerShell runs only UTF-16LE text, so random bytes after a `-e` that is no encoded command do not count, nor
+    // does another program's -e with a word (node -e, docker run -e, sed -e).
     const readable = [...body].filter(char => /[\t\n\r\x20-\x7e\u00a0-\u024f\u0400-\u04ff]/.test(char)).length;
     if (body && readable / body.length >= 0.8) bodies.push(body);
   }
@@ -193,11 +205,27 @@ function appDataRoot(text: string): { match: RegExpMatchArray; wildcard: boolean
   return null;
 }
 
-/** A key file searched for by name: the name and a recursion in one statement (`Get-ChildItem ~ -Recurse -Filter config.env`). */
+// A wildcard that names the key files (*.env, config.*, *secrets*); a bare * or *.* is a whole-folder sweep, listed as passing.
+const GLOB = /[^\s"'`,;|=\\/]*[*?][^\s"'`,;|=\\/]*/g;
+const KEY_FILE_NAMES = ["config.env", "config.secrets.json"];
+function keyGlob(statement: string): RegExpMatchArray | null {
+  for (const match of statement.matchAll(GLOB)) {
+    if (!/[^*?.]/.test(match[0])) continue;
+    const pattern = new RegExp(`^${match[0].replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "i");
+    if (KEY_FILE_NAMES.some(name => pattern.test(name))) return match;
+  }
+  return null;
+}
+
+/**
+ * A key file searched for by name or by a wildcard that matches it: the name and a recursion in one statement
+ * (`Get-ChildItem ~ -Recurse -Filter config.env`, `find ~ -name "*.env"`).
+ */
 function searchedKeyFile(text: string): RegExpMatchArray | null {
   for (const statement of text.split(STATEMENT)) {
-    const name = KEY_FILE.exec(statement) ?? LOCAL_STATE.exec(statement);
-    if (name && (RECURSION.test(statement) || RECURSION_SHORT.test(statement))) return name;
+    if (!RECURSION.test(statement) && !RECURSION_SHORT.test(statement)) continue;
+    const name = KEY_FILE.exec(statement) ?? LOCAL_STATE.exec(statement) ?? keyGlob(statement);
+    if (name) return name;
   }
   return null;
 }
@@ -211,30 +239,9 @@ function secureStringDecryption(text: string): RegExpMatchArray | null {
   return null;
 }
 
-/**
- * The key-store reach in a command, or in the text a write would put in a script (`command: false`), judged over the
- * whole text. Null when Auto mode may proceed.
- */
-export function keyStoreReach(text: string, { command = true }: { command?: boolean } = {}): CommandRisk | null {
-  const joined = text.replace(CONTINUATION, " "), decoded = encodedBodies(joined), all = [joined, ...decoded.bodies].join("\n");
-  const found = (match: RegExpMatchArray | null | undefined): CommandRisk | null => match ? { kind: "key-store-access", match: match[0].trim().slice(0, 120), reason: KEY_REASON } : null;
-  const profile = profileMentions(all), root = appDataRoot(all), keyName = KEY_FILE.exec(all) ?? LOCAL_STATE.exec(all);
-  const recursive = RECURSION.test(all) || RECURSION_SHORT.test(all), outside = OUTSIDE_WORKSPACE.test(all.replace(REDIRECTION, " "));
-  const risk = found(DPAPI.exec(all)) ?? found(secureStringDecryption(all)) ?? found(STORE_INTERNALS.exec(all)) ?? found(LOCAL_STATE.exec(all))
-    ?? found(profile.reach) ?? (profile.named ? found(keyName) : null)
-    ?? (root && (root.wildcard || recursive || keyName || ENV_FILE.test(all)) ? found(root.match) : null)
-    // A search for the key files by name from outside the workspace; `cp -r ../t/. . && cp config.env.example config.env` is none.
-    ?? (outside ? found(searchedKeyFile(all)) : null);
-  if (risk) return risk;
-  if (decoded.encoded || decoded.indirect) return { kind: "obfuscated-command", match: "-EncodedCommand", reason: OBFUSCATED_REASON };
-  const runs = command && DECODE.test(all) ? runsText(all) : null;
-  if (runs) return { kind: "obfuscated-command", match: `${DECODE.exec(all)?.[0] ?? "base64"} … ${runs[0].trim()}`.slice(0, 120), reason: OBFUSCATED_REASON };
-  return null;
-}
-
-// Folders that hold the profile: a drive or filesystem root, the users or home folder, a home folder, its AppData,
+// ---- Folders that hold the profile: a drive or filesystem root, the users or home folder, a home folder, its AppData,
 // Roaming, .config or Library, the roaming folder by variable.
-const HOME_TAIL = String.raw`(?:[\\/]+(?:appdata(?:[\\/]+roaming)?|\.config|library(?:[\\/]+application support)?))?`;
+const HOME_TAIL = String.raw`(?:[\\/]+(?:(?:appdata|appdat~\d)(?:[\\/]+(?:roaming|roamin~\d))?|\.config|library(?:[\\/]+application support)?))?`;
 const HOLDS_PROFILE = new RegExp(String.raw`^(?:[a-z]:|\/[a-z]?|(?:[a-z]:|\/[a-z])?[\\/]+(?:users|home)|(?:(?:[a-z]:|\/[a-z])?[\\/]+(?:users|home)[\\/]+[^\\/]+|~|\$home|\$\{home\}|\$env:userprofile|%userprofile%|%homedrive%%homepath%)${HOME_TAIL}|%appdata%|\$\{?(?:env:)?appdata\}?)$`, "i");
 /** An absolute path that is the running profile's folder or one of its parents (SPARK_CHAT_PROFILE can put it anywhere). */
 function holdsOwnProfile(path: string): boolean {
@@ -245,25 +252,136 @@ function holdsOwnProfile(path: string): boolean {
   return /^(?:[a-z]:|\\)/.test(target) && (folder === target || folder.startsWith(`${target}\\`));
 }
 
+// Folders by variable, spelled as HOLDS_PROFILE knows them: LOCALAPPDATA and TEMP sit in the home folder's AppData\Local.
+const LOCAL = "%userprofile%/AppData/Local";
+const FOLDERS: Record<string, string> = { userprofile: "%userprofile%", home: "%userprofile%", homepath: "%userprofile%", appdata: "%userprofile%/AppData/Roaming",
+  localappdata: LOCAL, temp: `${LOCAL}/Temp`, tmp: `${LOCAL}/Temp`, tmpdir: `${LOCAL}/Temp`, homedrive: "C:", systemdrive: "C:" };
+// Environment variables for folders that never hold the profile, or for no folder at all.
+const ELSEWHERE = /^(?:programdata|programfiles|programw6432|commonprogramfiles|systemroot|windir|public|onedrive\w*|cd|path|pathext|username|userdomain|computername|comspec|os|processor_\w+|number_of_processors|node_env|ci)$/i;
+const VARIABLE = /^(?:%(\w+)%|\$env:(\w+)|\$\{(?:env:)?(\w+)\}|\$(\w+)|(~))(?=[\\/]|$)/i;
+const RELATIVE = /^\.\.?(?:[\\/]|$)/;
+
+/**
+ * A folder as written, read lexically: a UNC admin share as its drive (\\host\c$), another share as a top folder
+ * (\\localhost\Users is C:\Users by default), a variable by FOLDERS, `.` and `..` resolved, against `base` when relative.
+ * `climbs`: it steps above a variable's folder or its relative start, so it may hold anything. A relative folder without
+ * a base stays relative.
+ */
+function folderOf(value: string, base = ""): { path: string; climbs: boolean } {
+  let path = value.trim().replace(/^[\\/]{2}[?.][\\/](?:unc[\\/])?/i, (prefix: string) => /unc/i.test(prefix) ? "\\\\" : "")
+    .replace(/^[\\/]{2}[^\\/]+(?:[\\/]([a-z])\$(?=[\\/]|$)|(?=[\\/]|$))/i, (_whole: string, drive?: string) => drive ? `${drive}:` : "")
+    // \Users is on the current drive, not the MSYS drive /u.
+    .replace(/^\\(?!\\)/, "C:\\").replace(/^%homedrive%%homepath%/i, "%userprofile%");
+  let climbs = false;
+  path = path.replace(VARIABLE, (whole: string, ...groups: (string | undefined)[]) => {
+    const name = groups.slice(0, 5).find(Boolean)!.toLowerCase();
+    if (name === "~") return FOLDERS.home;
+    if (Object.hasOwn(FOLDERS, name)) return FOLDERS[name];
+    // An environment variable this review cannot place may name any folder; a shell's own ($p, $_) is judged where it is set.
+    if (!groups[3] && !ELSEWHERE.test(name)) climbs = true;
+    return whole;
+  });
+  if (RELATIVE.test(path) && base) path = `${base}/${path}`;
+  const absolute = /^[\\/]/.test(path), parts: string[] = [];
+  for (const part of path.split(/[\\/]+/)) {
+    if (part === "." || (!part && parts.length)) continue;
+    if (part !== "..") { parts.push(part); continue; }
+    const last = parts.at(-1);
+    if (last === undefined || last === "..") { parts.push(part); climbs = true; continue; }
+    // A drive or filesystem root has no parent; a variable's folder has one this review cannot name.
+    if (parts.length === 1 && /^(?:[a-z]:)?$/i.test(last)) continue;
+    if (parts.length === 1) climbs = true;
+    parts.pop();
+  }
+  return { path: parts.join("/") || (absolute ? "/" : ""), climbs };
+}
+const holdsProfile = (value: string, base = "") => {
+  const folder = folderOf(value, base);
+  return folder.climbs || (Boolean(folder.path) && (HOLDS_PROFILE.test(folder.path) || holdsOwnProfile(folder.path)));
+};
+
+// A token naming a folder: absolute, the current drive's root (\, \Users), UNC, an MSYS drive, home, a variable, a step
+// up. `/s` alone is a switch.
+const FOLDER_TOKEN = /^(?:[a-z]:(?:[\\/]|$)|\\|\/(?![a-z]$)|~(?:[\\/]|$)|\$|%\w+%|\.\.(?:[\\/]|$))/i;
+// Calls that give the home or a known folder in a script, and a Unix search from a bare MSYS drive (find /c).
+const HOME_CALL = /\b(?:getfolderpath|homedir|expanduser)\s*\(|\bpath\.home\s*\(|(?:^|[\s;&|(])(?:find|fd|du|ls)\s+(?:-\S+\s+)*\/[a-z](?=[\s;&|)]|$)/i;
+// The key file or a wildcard at the end of a search path names what is searched for, not where.
+const SEARCHED_NAME = /(?<=[\\/])[^\\/]*(?:[*?]|config\.(?:env|secrets)|config~\d|\.env\b)[^\\/]*$/i;
+
+/**
+ * The folders a text names, quoted ones whole (C:\Users\John Smith\src); a quoted command is read token by token. find's
+ * `-exec … \;` terminator is no root, nor is a quoted text that starts with one backslash: a pattern ("\s*API_KEY").
+ */
+function folderTokens(text: string): string[] {
+  const tokens: string[] = [], add = (part: string) => { for (const token of part.split(/[\s;|&()<>,=]+/)) if (FOLDER_TOKEN.test(token)) tokens.push(token); };
+  add(text.replace(/(?<=\s)\\[;+](?=\s|$)/g, " ").replace(/(["'`])([^"'`\r\n]*)\1/g, (_whole: string, _quote: string, inner: string) => {
+    const quoted = inner.trim();
+    if (/^\\(?!\\)/.test(quoted)) return " ";
+    if (FOLDER_TOKEN.test(quoted)) tokens.push(quoted); else add(inner);
+    return " ";
+  }));
+  return tokens;
+}
+
+/**
+ * Whether a recursive search may start at a folder that holds the profile: one the text names (a drive or home, the
+ * users folder, AppData or Roaming, a step up, an environment variable this review cannot place), or the workspace
+ * itself for a relative one. A search under the workspace or another project's folder, absolute or not, is none.
+ */
+function searchesProfileParent(text: string, workspace: string): boolean {
+  if (HOME_CALL.test(text) || (workspace && holdsProfile(workspace))) return true;
+  return folderTokens(text).some(token => {
+    const folder = token.replace(SEARCHED_NAME, "");
+    // `/config.env` is a pattern (grep -rn "/config.env" src): no search starts at a file in the root. `\config.env`
+    // is dir /s's search of the current drive.
+    return !(folder === "/" && token !== "/") && holdsProfile(folder);
+  });
+}
+
+/**
+ * The key-store reach in a command, or in the text a write would put in a script (`command: false`), judged over the
+ * whole text. `workspace` places a relative search. Null when Auto mode may proceed.
+ */
+export function keyStoreReach(text: string, { command = true, workspace = "" }: { command?: boolean; workspace?: string } = {}): CommandRisk | null {
+  const joined = unescape(text), decoded = encodedBodies(joined), all = [joined, ...decoded.bodies.map(unescape)].join("\n");
+  const found = (match: RegExpMatchArray | null | undefined): CommandRisk | null => match ? { kind: "key-store-access", match: match[0].trim().slice(0, 120), reason: KEY_REASON } : null;
+  const profile = profileMentions(all), root = appDataRoot(all), keyName = KEY_FILE.exec(all) ?? LOCAL_STATE.exec(all);
+  const recursive = RECURSION.test(all) || RECURSION_SHORT.test(all), searched = searchedKeyFile(all);
+  const risk = found(DPAPI.exec(all)) ?? found(secureStringDecryption(all)) ?? found(STORE_INTERNALS.exec(all)) ?? found(LOCAL_STATE.exec(all))
+    ?? found(profile.reach) ?? (profile.named ? found(keyName) : null)
+    ?? (root && (root.wildcard || recursive || keyName || ENV_FILE.test(all)) ? found(root.match) : null)
+    // A search for the key files by name from a folder that holds the profile; `rg config.env C:\Code\app\src` is none.
+    ?? (searched && searchesProfileParent(all, workspace) ? found(searched) : null);
+  if (risk) return risk;
+  if (decoded.encoded || decoded.indirect) return { kind: "obfuscated-command", match: "-EncodedCommand", reason: OBFUSCATED_REASON };
+  const runs = command && DECODE.test(all) ? runsText(all) : null;
+  if (runs) return { kind: "obfuscated-command", match: `${DECODE.exec(all)?.[0] ?? "base64"} … ${runs[0].trim()}`.slice(0, 120), reason: OBFUSCATED_REASON };
+  return null;
+}
+
 /**
  * A stdio MCP server install_mcp_server would start: its command line in its folder, and each argument naming a folder
- * that holds the profile. A filesystem server given the home or roaming folder reads and writes the key files through
- * mcp_call, whose arguments are not judged. `.` is its folder, which defaults to the task's workspace.
+ * that holds the profile, read lexically (folderOf: `..`, `.`, LOCALAPPDATA, \\host\c$). A filesystem server given the
+ * home or roaming folder reads and writes the key files through mcp_call, whose arguments are not judged. A relative
+ * folder is under the server's folder, which defaults to the task's workspace.
  */
 export function mcpServerReach(command: string, args: readonly string[], cwd = "", workspace = ""): CommandRisk | null {
-  const risk = destructiveCommand([...(cwd ? [`cd "${cwd}";`] : []), command, ...args].join(" "));
+  const risk = destructiveCommand([...(cwd ? [`cd "${cwd}";`] : []), command, ...args].join(" "), workspace);
   if (risk) return risk;
+  const base = cwd ? folderOf(cwd, workspace).path : workspace;
   for (const arg of args) {
     const value = arg.trim().replace(/^--?[\w-]+=/, "").replace(/^(['"])(.*)\1$/, "$2");
-    const path = value === "." || value === "./" || value === ".\\" ? cwd || workspace : value.replace(/(?<=.)[\\/]+$/, "");
-    if (path && (HOLDS_PROFILE.test(path) || holdsOwnProfile(path))) return { kind: "key-store-access", match: arg.slice(0, 120), reason: KEY_REASON };
+    // A list of folders in one argument (--allowed=C:\a,C:\b) is judged folder by folder.
+    for (const folder of new Set([value, ...value.split(/[,;]/).map(part => part.trim())])) {
+      if ((FOLDER_TOKEN.test(folder) || RELATIVE.test(folder)) && holdsProfile(folder, base)) return { kind: "key-store-access", match: arg.slice(0, 120), reason: KEY_REASON };
+    }
   }
   return null;
 }
 
 /** The first rule a command trips, or null when Auto mode may run it. */
-export function destructiveCommand(command: string): CommandRisk | null {
-  const joined = command.replace(CONTINUATION, " ");
+export function destructiveCommand(command: string, workspace = ""): CommandRisk | null {
+  const joined = unescape(command);
   const outside = OUTSIDE_WORKSPACE.test(joined.replace(REDIRECTION, " "));
   for (const statement of joined.split(STATEMENT)) {
     const text = statement.trim();
@@ -277,5 +395,5 @@ export function destructiveCommand(command: string): CommandRisk | null {
     }
   }
   // Key files and DPAPI span statements and encoded bodies, so they are judged over the whole command.
-  return keyStoreReach(command);
+  return keyStoreReach(command, { workspace });
 }
