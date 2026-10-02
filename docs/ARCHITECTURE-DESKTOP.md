@@ -77,7 +77,8 @@ routes and performed through functions installed in that shared main process.
    reads the profile path, not an arbitrary override path. It records that path
    as `__sparkChatProfileConfigFile`: only that file gives its keys to the
    encrypted store. The server's `instrumentation.ts` then moves any plain key
-   from it into `<userData>/config.secrets.json` and decrypts the store into
+   from it into `<userData>/config.secrets.json`, leaving a
+   `saved-encrypted:NAME` marker in its line, and decrypts the store into
    `process.env`, above `.env.local` and below the launch environment
    (`lib/secretStore.ts`, docs/ARCHITECTURE-DATA.md "Keys at rest").
 3. Except when `SPARK_CHAT_DEV_URL` is used, default `SPARK_CHAT_DB` to

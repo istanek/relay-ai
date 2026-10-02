@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -12,8 +12,11 @@ import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
  * into config.secrets.json and leaves every other byte. A connection key entered in Settings goes into the store, not
  * config.env; the store holds ciphertext that only the main process's bridge decrypts; the mock provider receives the
  * right Bearer; a model's command that reads config.env and the store pauses for approval even in Auto mode and,
- * approved, finds no key; after a restart the key still reaches the provider and nothing moves again. Every key is a
- * random marker and no value is printed. Captures only the app's own window.
+ * approved, finds no key; after a restart the key still reaches the provider and nothing moves again. config.env keeps a
+ * saved-encrypted:NAME marker per key: a key 1.0.6 saved again in plain text replaces the stored one at the next start
+ * and the Jev key it did not touch stays; a store that does not open (another computer's ciphertext) is kept aside,
+ * Settings names the keys, and saving Settings keeps their markers, so the keys open again once the store is back.
+ * Every key is a random marker and no value is printed. Captures only the app's own window.
  *
  *   SPARK_PLAYWRIGHT_MODULE=<playwright/index.mjs> SPARK_BUILD_DIR=.next-check node --experimental-strip-types --no-warnings --import ./tests/register.mjs scripts/ui-keys-at-rest.mjs
  */
@@ -21,7 +24,9 @@ const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorksp
 const workspace = join(temp.path, "workspace"), profile = join(temp.path, "profile"), output = join(root, "tests/.tmp/ui-keys-at-rest");
 for (const folder of [workspace, profile, output]) mkdirSync(folder, { recursive: true });
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
-const marker = randomBytes(6).toString("hex"), connectionKey = `app-${marker}-connection-key`, jevKey = `app-${marker}-jev-key`;
+const marker = randomBytes(6).toString("hex"), connectionKey = `app-${marker}-connection-key`, jevKey = `app-${marker}-jev-key`, reenteredKey = `app-${marker}-reentered-key`;
+// The connection key the provider must receive now: the one entered in Settings, later the one 1.0.6 saved again.
+let expectedKey = connectionKey;
 const config = join(profile, "config.env"), store = join(profile, "config.secrets.json"), logFile = join(profile, "logs", "spark-chat.log");
 // What the model's command prints: both files, so the test sees exactly what a command could read.
 const PROBE = `Get-Content -Raw -LiteralPath '${config}'; Get-Content -Raw -LiteralPath '${store}'`;
@@ -30,13 +35,15 @@ const errors = [], authorizations = [];
 let app, page, toolResult = "";
 const provider = await fakeProvider(async (body, response, _count, request) => {
   if (request.method === "GET") return response.end(JSON.stringify({ data: [{ id: "fixture-model" }] }));
-  authorizations.push(request.headers.authorization === `Bearer ${connectionKey}`);
+  authorizations.push(request.headers.authorization === `Bearer ${expectedKey}`);
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Keys fixture" }, finish_reason: "stop" }] }));
   const lastUser = body.messages.findLastIndex(message => message.role === "user"), user = body.messages[lastUser];
   const tool = body.messages.slice(lastUser + 1).find(message => message.role === "tool");
   if (tool) { toolResult = typeof tool.content === "string" ? tool.content : JSON.stringify(tool.content); return reply(response, { content: "Keys checked." }); }
-  if (JSON.stringify(user?.content ?? "").includes("Read the configuration")) return reply(response, { calls: [{ name: "run_command", args: { command: PROBE } }] });
-  return reply(response, { content: "Restart works." });
+  const text = JSON.stringify(user?.content ?? "");
+  if (text.includes("Read the configuration")) return reply(response, { calls: [{ name: "run_command", args: { command: PROBE } }] });
+  // A distinct answer per step, so a reopened conversation's earlier answer never satisfies a later wait.
+  return reply(response, { content: text.includes("after 1.0.6") ? "Answer after 1.0.6." : text.includes("store came back") ? "Answer after the store came back." : "Restart works." });
 }, { metadata: true });
 const freePort = async () => { const probe = createServer(); await new Promise(done => probe.listen(0, "127.0.0.1", done)); const { port } = probe.address(); await new Promise(done => probe.close(done)); return port; };
 const capture = async name => {
@@ -46,10 +53,12 @@ const capture = async name => {
   writeFileSync(join(output, name), Buffer.from(png, "base64"));
 };
 /** The store, decrypted by the main process's own bridge; only names and whether the values match come back. */
-const storeContents = () => app.evaluate((_electron, { data, keys }) => {
+const storeContents = (connection = connectionKey) => app.evaluate((_electron, { data, keys }) => {
   const values = JSON.parse(globalThis.__sparkChatSecureStorage.decrypt(data));
   return { names: Object.keys(values).sort(), matches: Object.fromEntries(Object.entries(keys).map(([name, value]) => [name, values[name] === value])) };
-}, { data: JSON.parse(readFileSync(store, "utf8")).data, keys: { LLM_TEST_KEY: connectionKey, TYPESAFE_API_KEY: jevKey } });
+}, { data: JSON.parse(readFileSync(store, "utf8")).data, keys: { LLM_TEST_KEY: connection, TYPESAFE_API_KEY: jevKey } });
+const markers = () => readFileSync(config, "utf8").split(/\r?\n/).filter(line => /^(?:LLM_TEST_KEY|TYPESAFE_API_KEY)=/.test(line)).sort();
+const MARKED = ["LLM_TEST_KEY=saved-encrypted:LLM_TEST_KEY", "TYPESAFE_API_KEY=saved-encrypted:TYPESAFE_API_KEY"];
 const plainOnDisk = path => { const text = readFileSync(path, "utf8"); return text.includes(marker) || (path === store && Buffer.from(JSON.parse(text).data, "base64").toString("latin1").includes(marker)); };
 
 const env = { ...process.env };
@@ -79,8 +88,9 @@ try {
   writeFileSync(config, original.join(""));
   await launch();
 
-  // First start: the plain key moved into the store; every other byte of config.env is as it was.
-  assert.equal(readFileSync(config, "utf8"), original.filter(line => !line.startsWith("TYPESAFE_API_KEY=")).join(""), "only the key line left config.env");
+  // First start: the plain key moved into the store; every other byte of config.env is as it was, and its line is now a marker.
+  assert.equal(readFileSync(config, "utf8"), original.map(line => line.startsWith("TYPESAFE_API_KEY=") ? `TYPESAFE_API_KEY=saved-encrypted:TYPESAFE_API_KEY\r\n` : line).join(""), "only the key value left config.env; the line is a marker");
+  assert.equal(plainOnDisk(config), false, "config.env holds no key value, only a marker");
   assert.equal(existsSync(store), true); assert.equal(plainOnDisk(store), false, "the store holds ciphertext");
   assert.deepEqual(await storeContents(), { names: ["TYPESAFE_API_KEY"], matches: { LLM_TEST_KEY: false, TYPESAFE_API_KEY: true } });
   const migrated = readFileSync(logFile, "utf8").split("\n").filter(line => line.includes('"secrets.migrated"')).map(line => JSON.parse(line));
@@ -102,7 +112,9 @@ try {
   assert.ok(!JSON.stringify(savedBody).includes(marker), "the settings response carries no key");
   await settings.waitFor({ state: "hidden" });
   assert.equal(plainOnDisk(config), false, "config.env holds no plain key");
-  assert.doesNotMatch(readFileSync(config, "utf8"), /^LLM_TEST_KEY=|^TYPESAFE_API_KEY=/m);
+  // The saved keys are present only as markers, never as values or empty lines.
+  assert.match(readFileSync(config, "utf8"), /^LLM_TEST_KEY=saved-encrypted:LLM_TEST_KEY$/m);
+  assert.match(readFileSync(config, "utf8"), /^TYPESAFE_API_KEY=saved-encrypted:TYPESAFE_API_KEY$/m);
   assert.equal(plainOnDisk(store), false);
   assert.deepEqual(await storeContents(), { names: ["LLM_TEST_KEY", "TYPESAFE_API_KEY"], matches: { LLM_TEST_KEY: true, TYPESAFE_API_KEY: true } });
   results.checks.settingsKeyInStore = true;
@@ -125,7 +137,7 @@ try {
   // Diagnostics says how the keys are kept, once, and carries none.
   const report = await page.evaluate(async () => (await fetch("/api/diagnostics", { cache: "no-store" })).json());
   assert.equal(report.keys.protection, "os"); assert.equal(report.keys.saved, 2);
-  assert.match(report.keys.note, /^2 saved keys encrypted with the operating system's key store in config\.secrets\.json; config\.env holds none\. 1 moved out of config\.env at this start\./);
+  assert.match(report.keys.note, /^2 saved keys encrypted with the operating system's key store in config\.secrets\.json; config\.env holds only markers\. 1 moved out of config\.env at this start\./);
   assert.ok(!JSON.stringify(report).includes(marker));
   results.checks.diagnostics = report.keys.note;
   await app.close(); app = undefined;
@@ -139,10 +151,55 @@ try {
   for (const path of [config, store, logFile]) assert.equal(plainOnDisk(path), false, path);
   results.checks.restart = true;
   await capture("after-restart.png");
+  await app.close(); app = undefined;
+
+  // 1.0.6 on the same profile: it saves config.env with the markers it read and the connection key entered there again.
+  writeFileSync(config, readFileSync(config, "utf8").replace("LLM_TEST_KEY=saved-encrypted:LLM_TEST_KEY", `LLM_TEST_KEY=${reenteredKey}`));
+  expectedKey = reenteredKey;
+  await launch();
+  await send("A message after 1.0.6 saved Settings.", "Answer after 1.0.6.");
+  assert.deepEqual(markers(), MARKED, "the key 1.0.6 saved moved in and left its marker");
+  assert.deepEqual(await storeContents(reenteredKey), { names: ["LLM_TEST_KEY", "TYPESAFE_API_KEY"], matches: { LLM_TEST_KEY: true, TYPESAFE_API_KEY: true } }, "the Jev key 1.0.6 did not touch is kept");
+  assert.ok(authorizations.at(-1), "the provider receives the key entered in 1.0.6");
+  results.checks.olderVersionSave = true;
+  await app.close(); app = undefined;
+
+  // A store that does not open at a start (another computer's ciphertext): kept aside, never overwritten; Settings
+  // names the keys, and saving Settings keeps their markers instead of blanking them.
+  const goodStore = readFileSync(store), foreign = JSON.parse(goodStore.toString("utf8"));
+  foreign.data = Buffer.from(`not this user's ciphertext ${marker}`).toString("base64");
+  writeFileSync(store, JSON.stringify(foreign));
+  await launch();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const closed = page.getByRole("region", { name: "Settings", exact: true });
+  await closed.getByText(/2 saved keys \(LLM_TEST_KEY, TYPESAFE_API_KEY\) marked in config\.env are not in the store: enter them again in Settings\./).waitFor();
+  await capture("settings-keys-not-opened.png");
+  const resave = page.waitForResponse(response => response.url().endsWith("/api/agent-settings") && response.request().method() === "POST");
+  await closed.getByRole("button", { name: "Save settings", exact: true }).click();
+  const resaved = await resave;
+  assert.equal(resaved.status(), 200, (await resaved.json()).error);
+  await closed.waitFor({ state: "hidden" });
+  assert.deepEqual(markers(), MARKED, "a Settings save that did not know the keys keeps their markers");
+  const keptAside = readdirSync(profile).filter(name => /^config\.secrets\.unreadable-.+\.json$/.test(name));
+  assert.equal(keptAside.length, 1, "the store that did not open is kept aside");
+  const notOpened = await page.evaluate(async () => (await fetch("/api/diagnostics", { cache: "no-store" })).json());
+  assert.deepEqual(notOpened.keys.notOpened, ["LLM_TEST_KEY", "TYPESAFE_API_KEY"]); assert.equal(notOpened.keys.unreadable, true);
+  results.checks.storeNotOpened = notOpened.keys.note;
+  await app.close(); app = undefined;
+
+  // The store comes back (here: its own file again): every key opens, nothing was lost.
+  writeFileSync(store, goodStore);
+  await launch();
+  await send("A message after the store came back.", "Answer after the store came back.");
+  assert.ok(authorizations.at(-1), "the stored key reaches the provider again");
+  const back = await page.evaluate(async () => (await fetch("/api/diagnostics", { cache: "no-store" })).json());
+  assert.equal(back.keys.protection, "os"); assert.deepEqual(back.keys.notOpened, []); assert.equal(back.keys.saved, 2);
+  for (const path of [config, store, logFile]) assert.equal(plainOnDisk(path), false, path);
+  results.checks.storeBack = true;
   assert.deepEqual(errors, []);
   results.passed = true;
   writeFileSync(join(output, "proof.json"), JSON.stringify(results, null, 2));
-  console.log(`PASS keys at rest in the real app: migrated, saved encrypted, Bearer from the store, command found no key, restart works. Evidence: ${output}`);
+  console.log(`PASS keys at rest in the real app: migrated, saved encrypted, Bearer from the store, command found no key, restart works, a 1.0.6 save keeps the other keys, a store that did not open keeps its markers. Evidence: ${output}`);
 } finally {
   await app?.close().catch(() => {});
   await provider.close();

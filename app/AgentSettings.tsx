@@ -62,6 +62,8 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
   const [keyConfigured, setKeyConfigured] = useState(false);
   // "os": saved keys are encrypted with the operating system's key store (lib/secretStore.ts).
   const [keyProtection, setKeyProtection] = useState<"os" | "plaintext">("plaintext");
+  // Saved keys this start could not open: kept, and a save keeps them; the sentence is Diagnostics' own.
+  const [keyNotice, setKeyNotice] = useState("");
   const [testResults, setTestResults] = useState<Record<string, string>>({});
   const [testing, setTesting] = useState("");
   const card = useRef<HTMLDivElement>(null);
@@ -72,7 +74,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
     card.current?.focus();
     fetch("/api/agent-settings", { signal: controller.signal }).then(async response => {
       const data = await response.json(); if (!response.ok) throw new Error(data.error);
-      setSettings(data.settings); setConnections(data.connections); setKeyConfigured(data.typeSafeKeyConfigured); setKeyProtection(data.keyProtection === "os" ? "os" : "plaintext");
+      setSettings(data.settings); setConnections(data.connections); setKeyConfigured(data.typeSafeKeyConfigured); setKeyProtection(data.keyProtection === "os" ? "os" : "plaintext"); setKeyNotice(typeof data.keyNotice === "string" ? data.keyNotice : "");
     }).catch(error => { if (!controller.signal.aborted) setError(error.message); });
     return () => { controller.abort(); testController.current?.abort(); previous?.focus(); };
   }, []);
@@ -190,6 +192,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
           <div className="sp-connections-intro"><p className="sp-modal-note">Manage where your models run. Keys stay on this device{keyProtection === "os" ? ", encrypted with the operating system’s key store" : ""}.</p>
             <label className="sp-add-connection"><span>Add connection</span><select aria-label="Add connection" value="" disabled={connections.endpoints.length >= 16} onChange={event => addConnection(event.target.value)}><option value="">+ Add</option>{Object.entries(presets).map(([id, preset]) => <option value={id} key={id}>{preset.label}</option>)}</select></label>
           </div>
+          {keyNotice && <p className="sp-modal-note" role="status">{keyNotice}</p>}
           {connections.endpoints.map(endpoint => {
             const expanded = expandedConnection === endpoint.id, discovered = endpoints.find(item => item.id === endpoint.id);
             let address = endpoint.baseUrl; try { address = new URL(address).host; } catch { /* A new connection can have no URL yet. */ }

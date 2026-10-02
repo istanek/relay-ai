@@ -23,7 +23,7 @@ export type DiagnosticsReport = {
   app: { version: string; buildDir: string; development: boolean; node: string; platform: string; arch: string; pid: number; uptimeSeconds: number };
   profile: { database: string; databaseBytes: number; pages: number; journalMode: string; configFile: string; configPresent: boolean; logDirectory: string | null; logFile: string | null; workspace: string };
   /** How saved keys are kept (lib/secretStore.ts): names and counts only, said once in note. */
-  keys: { protection: "os" | "plaintext"; store: string | null; saved: number; movedAtStart: number; unreadable: boolean; note: string };
+  keys: { protection: "os" | "plaintext"; reason: string | null; store: string | null; saved: number; movedAtStart: number; recovered: number; notOpened: string[]; unreadable: boolean; inertLines: string[]; note: string };
   counts: { conversations: number; messages: number; runs: Record<string, number>; bots: number; tasks: { enabled: number; paused: number }; judgments: number; memories: number };
   /** contextCap: the connection's own window limit; null when it follows the Agent setting. */
   connections: { id: string; label: string; type: string; host: string; hasKey: boolean; reasoning: string; contextCap: number | null }[];
@@ -169,7 +169,8 @@ export function diagnosticsReport(local: LocalWindowFacts | null = null): Diagno
   return maskKnownSecrets(scrub({
     app: { version: process.env.SPARK_APP_VERSION || "development", buildDir: process.env.SPARK_BUILD_DIR || ".next", development: process.env.NODE_ENV !== "production", node: process.version, platform: process.platform, arch: process.arch, pid: process.pid, uptimeSeconds: Math.round(process.uptime()) },
     profile: { database: path, databaseBytes, pages, journalMode, configFile, configPresent: existsSync(configFile), logDirectory: logs, logFile, workspace: workspaceRoot() },
-    keys: { protection: keys.protection, store: keys.store, saved: keys.names.length, movedAtStart: keys.migrated.length, unreadable: keys.unreadable, note: protectionNote(keys) },
+    keys: { protection: keys.protection, reason: keys.reason, store: keys.store, saved: keys.names.length, movedAtStart: keys.migrated.length, recovered: keys.recovered.length,
+      notOpened: keys.unopened, unreadable: keys.unreadable, inertLines: keys.inert, note: protectionNote(keys) },
     counts: {
       conversations: count("SELECT count(*) AS n FROM conversations"), messages: count("SELECT count(*) AS n FROM messages"), runs, bots: bots().length,
       tasks: { enabled: count("SELECT count(*) AS n FROM scheduled_tasks WHERE enabled=1"), paused: count("SELECT count(*) AS n FROM scheduled_tasks WHERE enabled=0") },

@@ -77,14 +77,18 @@ internals), a key from the app's own settings, or anything the app set while
 running. PATH, proxies and the user's own variables stay because the shell is
 the user's shell, not a sandbox.
 
-In the desktop app config.env holds no key: saved keys are in
-`config.secrets.json`, encrypted with `safeStorage` (DPAPI on Windows), so a
-command that prints config.env or copies the profile finds none. A command still
-runs as the user, and DPAPI decrypts for any process of that user, so the store
-is not a boundary against it. `lib/commandSafety.ts` pauses such a command for
-the owner even in Auto mode when it names `config.env` or `config.secrets*` or
-calls DPAPI/Keychain decryption; that is a text heuristic, not a sandbox
-(docs/ARCHITECTURE-DATA.md, "Keys at rest").
+In the desktop app config.env holds no key, only `saved-encrypted:NAME`
+markers: saved keys are in `config.secrets.json`, encrypted with `safeStorage`
+(DPAPI on Windows), so a command that prints config.env or copies the profile
+finds none. A command still runs as the user, and DPAPI decrypts for any process
+of that user, so the store is not a boundary against it. `lib/commandSafety.ts`
+pauses for the owner even in Auto mode when a command, a stdio server
+`install_mcp_server` would start, or a script `write_file`/`edit_file` would
+save reaches for the profile folder, its key files or `Local State`, or calls
+DPAPI/Keychain decryption, and when a command is encoded or decodes and runs
+one. That is a text heuristic, not a sandbox: names built at run time, other
+encodings, a fetched script, a script saved as prose and a search of the whole
+home folder pass it (docs/ARCHITECTURE-DATA.md, "Keys at rest", lists them).
 
 ## Native HTML verifier
 

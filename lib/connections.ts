@@ -1,5 +1,6 @@
 import { readConfig, envKey, type Endpoint } from "./provider";
 import { validateApiKey } from "./credentials";
+import { savedKeyUnopened } from "./secretStore";
 import type { ConnectionSettings } from "./types";
 import { imageGenerationPath } from "./imageGeneration";
 import { isReasoningChoice, type ReasoningChoice } from "./reasoning";
@@ -56,8 +57,11 @@ export function resolveConnectionDraft(value: unknown): Endpoint & { contextToke
   const previous = readConfig().endpoints.find(endpoint => endpoint.id === id);
   const key = draft.apiKey === undefined ? "" : validateApiKey(draft.apiKey);
   if (key && draft.removeKey === true) throw new Error("Choose either replacing or removing the key.");
-  if (previous && hasKey(previous.apiKey) && new URL(previous.baseUrl).origin !== new URL(url).origin && !key && draft.removeKey !== true) {
-    throw new Error("The server address changed. Enter the key again or remove it before using the new server.");
+  // A saved key this start could not open (lib/secretStore.ts) is kept by a save, so it must not follow the connection to another server either.
+  const unopened = savedKeyUnopened(envKey(id, "KEY"));
+  if (previous && (hasKey(previous.apiKey) || unopened) && new URL(previous.baseUrl).origin !== new URL(url).origin && !key && draft.removeKey !== true) {
+    throw new Error(unopened ? "The server address changed, and this connection's saved key could not be opened at this start. Enter the key again, or change the address after a start that opens it."
+      : "The server address changed. Enter the key again or remove it before using the new server.");
   }
   const contextTokens = draft.contextTokens ?? null;
   if (contextTokens !== null && (!Number.isInteger(contextTokens) || Number(contextTokens) < 4096 || Number(contextTokens) > 1000000)) throw new Error("Endpoint context must be 4,096–1,000,000 tokens, or empty for the default.");
@@ -76,18 +80,31 @@ export function resolveOllamaSearchKey(draft: Pick<ConnectionSettings, "ollamaSe
   return draft.removeOllamaSearchKey === true ? "" : key || process.env.SEARCH_OLLAMA_KEY?.trim() || "";
 }
 
-/** Validate the complete draft before touching either the file or running config. */
-export function connectionConfigValues(value: unknown): Record<string, string> {
+/**
+ * Validate the complete draft before touching either the file or running config. `cleared` collects the keys the user
+ * removed (Remove saved key, a removed connection), so saveConfigValues blanks those and only those when a saved key
+ * could not be opened at this start (lib/secretStore.ts).
+ */
+export function connectionConfigValues(value: unknown, cleared?: Set<string>): Record<string, string> {
   if (!value || typeof value !== "object") throw new Error("Invalid connections settings.");
   const draft = value as ConnectionSettings;
   if (!Array.isArray(draft.endpoints) || !draft.endpoints.length || draft.endpoints.length > 16) throw new Error("Configure between 1 and 16 model connections.");
   const endpoints = draft.endpoints.map(resolveConnectionDraft);
   if (new Set(endpoints.map(endpoint => envKey(endpoint.id, "URL"))).size !== endpoints.length) throw new Error("Each connection needs a unique ID.");
-  const values: Record<string, string> = {};
+  const values: Record<string, string> = {}, removed = new Set<string>();
   // Clear removed entries too, so old secrets cannot reappear through a fallback file.
   for (const previous of readConfig().endpoints) {
-    if (!endpoints.some(endpoint => endpoint.id === previous.id)) for (const suffix of ["URL", "TYPE", "LABEL", "KEY", "CONTEXT_TOKENS", "MODEL", "REASONING"]) values[envKey(previous.id, suffix)] = "";
+    if (endpoints.some(endpoint => endpoint.id === previous.id)) continue;
+    for (const suffix of ["URL", "TYPE", "LABEL", "KEY", "CONTEXT_TOKENS", "MODEL", "REASONING"]) values[envKey(previous.id, suffix)] = "";
+    removed.add(envKey(previous.id, "KEY"));
   }
+  endpoints.forEach((endpoint, index) => { if ((draft.endpoints[index] as { removeKey?: unknown }).removeKey === true) removed.add(envKey(endpoint.id, "KEY")); });
+  if (draft.removeOllamaSearchKey === true) removed.add("SEARCH_OLLAMA_KEY");
+  if (draft.removeBraveKey) removed.add("SEARCH_BRAVE_KEY");
+  if (draft.removeSerperKey) removed.add("SEARCH_SERPER_KEY");
+  if (draft.removeGoogleKey) removed.add("SEARCH_GOOGLE_KEY");
+  // Entered now, or saved in the encrypted store that this start could not open and not removed: a save keeps it.
+  const keySet = (name: string) => hasKey(values[name]) || (!values[name] && !removed.has(name) && savedKeyUnopened(name));
   for (const endpoint of endpoints) {
     Object.assign(values, { [envKey(endpoint.id, "URL")]: endpoint.baseUrl, [envKey(endpoint.id, "LABEL")]: endpoint.label,
       [envKey(endpoint.id, "TYPE")]: endpoint.type, [envKey(endpoint.id, "KEY")]: endpoint.apiKey,
@@ -110,17 +127,17 @@ export function connectionConfigValues(value: unknown): Record<string, string> {
   if (!["duckduckgo", "brave", "searxng", "google", "google-cse", "ollama"].includes(draft.searchProvider)) throw new Error("Unknown search provider.");
   values.SEARCH_PROVIDER = draft.searchProvider;
   values.SEARCH_OLLAMA_KEY = resolveOllamaSearchKey(draft);
-  if (draft.searchProvider === "ollama" && !hasKey(values.SEARCH_OLLAMA_KEY)) throw new Error("Enter an Ollama API key for web search, or select another search provider.");
+  if (draft.searchProvider === "ollama" && !keySet("SEARCH_OLLAMA_KEY")) throw new Error("Enter an Ollama API key for web search, or select another search provider.");
   values.SEARCH_SEARXNG_URL = draft.searxngUrl ? baseUrl(draft.searxngUrl) : "";
   values.SEARCH_BRAVE_KEY = draft.removeBraveKey ? "" : (draft.braveApiKey ? validateApiKey(draft.braveApiKey) : process.env.SEARCH_BRAVE_KEY || "");
   if (draft.removeSerperKey && draft.serperApiKey) throw new Error("Choose either replacing or removing the Serper key.");
   values.SEARCH_SERPER_KEY = draft.removeSerperKey ? "" : (draft.serperApiKey ? validateApiKey(draft.serperApiKey) : process.env.SEARCH_SERPER_KEY || "");
-  if (draft.searchProvider === "google" && !values.SEARCH_SERPER_KEY) throw new Error("Enter a Serper API key to search Google, or select another search provider.");
+  if (draft.searchProvider === "google" && !keySet("SEARCH_SERPER_KEY")) throw new Error("Enter a Serper API key to search Google, or select another search provider.");
   if (draft.removeGoogleKey && draft.googleApiKey) throw new Error("Choose either replacing or removing the Google key.");
   values.SEARCH_GOOGLE_KEY = draft.removeGoogleKey ? "" : (draft.googleApiKey ? validateApiKey(draft.googleApiKey) : process.env.SEARCH_GOOGLE_KEY || "");
   values.SEARCH_GOOGLE_CX = configText(draft.googleSearchEngineId ?? process.env.SEARCH_GOOGLE_CX ?? "", "Search engine ID", 256);
-  if (draft.searchProvider === "google-cse" && (!values.SEARCH_GOOGLE_KEY || !values.SEARCH_GOOGLE_CX)) throw new Error("Google Custom Search requires an API key and Search engine ID (cx).");
-  if (draft.searchProvider === "brave" && !values.SEARCH_BRAVE_KEY) throw new Error("Enter the Brave Search API key.");
+  if (draft.searchProvider === "google-cse" && (!keySet("SEARCH_GOOGLE_KEY") || !values.SEARCH_GOOGLE_CX)) throw new Error("Google Custom Search requires an API key and Search engine ID (cx).");
+  if (draft.searchProvider === "brave" && !keySet("SEARCH_BRAVE_KEY")) throw new Error("Enter the Brave Search API key.");
   if (draft.searchProvider === "searxng" && !values.SEARCH_SEARXNG_URL) throw new Error("Enter the SearXNG server URL.");
   values.X_SEARCH_ENDPOINT = configText(draft.xSearchEndpoint ?? "", "X Search connection", 64);
   values.X_SEARCH_MODEL = configText(draft.xSearchModel || "xai/xai/grok-4.6", "X Search model");
@@ -135,5 +152,6 @@ export function connectionConfigValues(value: unknown): Record<string, string> {
   if (!["1024x1024", "1536x1024", "1024x1536", "auto"].includes(values.IMAGE_GENERATOR_SIZE)) throw new Error("Choose a supported image size.");
   if (values.IMAGE_GENERATOR_ENDPOINT && !endpoints.some(endpoint => endpoint.id === values.IMAGE_GENERATOR_ENDPOINT)) throw new Error("Select an existing image generator connection, or disable it.");
   if (endpoints.find(endpoint => endpoint.id === values.IMAGE_GENERATOR_ENDPOINT)?.type === "anthropic") throw new Error("Image generation requires an Images API connection, not the Anthropic Messages API.");
+  for (const name of removed) cleared?.add(name);
   return values;
 }

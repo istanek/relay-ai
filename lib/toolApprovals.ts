@@ -13,7 +13,7 @@ import { getBot } from "./bots";
 import { resolveEndpoint } from "./provider";
 import { assertGoogleConversationAccess, googleAccountsForBot } from "./googleWorkspacePolicy";
 import { resolveInside, MAX_READ_BYTES } from "./workspace";
-import { destructiveCommand } from "./commandSafety";
+import { destructiveCommand, keyStoreReach } from "./commandSafety";
 import type { CommandRisk } from "./types";
 import { log } from "./log";
 
@@ -106,7 +106,26 @@ function actionCommands(tool: string, args: Record<string, unknown>, checks: { t
   const commands = checks.map(check => check.target);
   if (tool === "run_command" && typeof args.command === "string") commands.push(args.command);
   if (typeof args.verify_command === "string") commands.push(args.verify_command);
+  // install_mcp_server starts a stdio server the model chose: its command, arguments and folder run like run_command's,
+  // and commandEnvironment counts such servers among the processes the model controls (lib/commandEnvironment.ts).
+  if (tool === "install_mcp_server" && typeof args.command === "string") {
+    const parts = Array.isArray(args.args) ? args.args.filter((arg): arg is string => typeof arg === "string") : [];
+    commands.push([...(typeof args.cwd === "string" && args.cwd ? [`cd "${args.cwd}";`] : []), args.command, ...parts].join(" "));
+  }
   return commands;
+}
+
+// Prose and data a model writes as a report: their text names DPAPI or config.env without running anything.
+const PROSE = /\.(?:md|markdown|mdx|txt|rst|adoc|csv|tsv|log)$/i;
+/**
+ * The text a write would place in a file. In Auto mode its reach for the key files or DPAPI is checked, since a model
+ * can write a script and then run it with an innocuous-looking command (`node x.js`); prose is not (lib/commandSafety.ts).
+ */
+function writtenText(tool: string, args: Record<string, unknown>): string | null {
+  if (typeof args.path === "string" && PROSE.test(args.path)) return null;
+  if (tool === "write_file" && typeof args.content === "string") return args.content;
+  if (tool === "edit_file" && typeof args.new_text === "string") return args.new_text;
+  return null;
 }
 
 /** Responsibility changes always require consent, regardless of coding approval mode. */
@@ -148,9 +167,13 @@ async function askConsent(request: ToolApprovalRequest, context: ToolContext): P
 export async function approveCodingAction(tool: string, args: Record<string, unknown>, context: ToolContext, workspace: string): Promise<void> {
   const ask = harnessSettings().approvalMode === "ask";
   const checks = tool === "verify_task" ? getAgentState(context.conversationId).contract?.checks.filter(check => check.kind === "command") ?? [] : [];
-  // Auto mode still pauses for a command that reaches beyond the task: ending
-  // other processes, deleting outside the workspace, power, disks or registry.
-  const risk: CommandRisk | null = ask ? null : actionCommands(tool, args, checks).map(destructiveCommand).find((item): item is CommandRisk => Boolean(item)) ?? null;
+  // Auto mode still pauses for a command that reaches beyond the task: ending other processes, deleting outside the
+  // workspace, power, disks or registry, the app's saved keys, or an encoded command; and for a script that reaches
+  // for the keys, before it is written.
+  const written = writtenText(tool, args);
+  const risk: CommandRisk | null = ask ? null
+    : actionCommands(tool, args, checks).map(command => destructiveCommand(command)).find((item): item is CommandRisk => Boolean(item))
+      ?? (written ? keyStoreReach(written, { command: false }) : null);
   if (!ask && !risk) return;
   if (!["write_file", "edit_file", "run_command", "mcp_call", "ensure_runtime", "install_skill", "install_mcp_server"].includes(tool) && !checks.length) return;
   if (!context.runId) throw new Error("Ask for approval requires an active agent run; no action was executed.");

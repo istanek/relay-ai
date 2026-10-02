@@ -6,6 +6,8 @@
  * values only: a key a model reformatted is not found. No imports, so lib/log.ts can use it without a cycle.
  */
 const SECRET_NAME = /KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL/i;
+// lib/secretStore.ts's marker for a key saved encrypted: no key, and masking it would hide where a key is kept.
+const isMarker = (value: string) => value.startsWith("saved-encrypted:");
 let mcp: { raw: string; values: string[] } | null = null;
 
 function mcpValues(raw: string | undefined): string[] {
@@ -17,9 +19,9 @@ function mcpValues(raw: string | undefined): string[] {
     if (Array.isArray(list)) for (const server of list) {
       if (!server || typeof server !== "object") continue;
       const { token, env, requiredEnv } = server as { token?: unknown; env?: unknown; requiredEnv?: unknown };
-      if (typeof token === "string") values.push(token);
+      if (typeof token === "string" && !isMarker(token)) values.push(token);
       const required = Array.isArray(requiredEnv) ? requiredEnv : [];
-      if (env && typeof env === "object") for (const [name, value] of Object.entries(env)) if (typeof value === "string" && (SECRET_NAME.test(name) || required.includes(name))) values.push(value);
+      if (env && typeof env === "object") for (const [name, value] of Object.entries(env)) if (typeof value === "string" && !isMarker(value) && (SECRET_NAME.test(name) || required.includes(name))) values.push(value);
     }
   } catch { /* Not a configuration: only the raw value counts. */ }
   mcp = { raw, values };
@@ -31,7 +33,7 @@ export function knownSecretValues(): string[] {
   for (const [name, value] of Object.entries(process.env)) if (value && SECRET_NAME.test(name)) values.add(value);
   for (const value of mcpValues(process.env.SPARK_MCP_SERVERS)) values.add(value);
   // Longest first, so a key that contains another one is removed whole.
-  return [...values].filter(value => value.length >= 8 && value !== "not-needed").sort((a, b) => b.length - a.length);
+  return [...values].filter(value => value.length >= 8 && value !== "not-needed" && !isMarker(value)).sort((a, b) => b.length - a.length);
 }
 
 /** Every known key in `text`, also in its JSON-escaped form, becomes the replacement. */

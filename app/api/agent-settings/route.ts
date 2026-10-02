@@ -9,10 +9,15 @@ import { typeSafeKeyConfigured, saveConfigValues, validateApiKey } from "@/lib/c
 import { connectionSettings, connectionConfigValues } from "@/lib/connections";
 import { db } from "@/lib/db";
 import { sameOriginJson } from "@/lib/http";
-import { secretProtection } from "@/lib/secretStore";
+import { protectionNote, savedKeyUnopened, secretProtection } from "@/lib/secretStore";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export async function GET() { return Response.json({ settings: harnessSettings(), connections: connectionSettings(), typeSafeKeyConfigured: typeSafeKeyConfigured(), keyProtection: secretProtection().protection }, { headers: { "cache-control": "no-store" } }); }
+/** How keys are kept, and the Diagnostics sentence when saved ones did not open at this start (lib/secretStore.ts). */
+function keys() {
+  const state = secretProtection(), closed = state.unopened.length > 0 || (state.storeFile && (state.reason === "unavailable" || state.reason === "read-failed"));
+  return { keyProtection: state.protection, keyNotice: closed ? protectionNote(state) : "" };
+}
+export async function GET() { return Response.json({ settings: harnessSettings(), connections: connectionSettings(), typeSafeKeyConfigured: typeSafeKeyConfigured(), ...keys() }, { headers: { "cache-control": "no-store" } }); }
 export async function POST(request: Request) {
   try {
     if (!sameOriginJson(request)) return Response.json({ error: "Settings require a same-origin JSON request." }, { status: 403 });
@@ -28,7 +33,9 @@ export async function POST(request: Request) {
     const reducerEndpoint = String(body.reducerEndpoint ?? "");
     const reducerModel = String(body.reducerModel ?? "");
     if (Boolean(reducerEndpoint) !== Boolean(reducerModel)) throw new Error("Select both a summarizer endpoint and model, or disable it.");
-    const values = body.connections === undefined ? {} : connectionConfigValues(body.connections);
+    // The keys the user removed: only their blanks remove a saved key this start could not open (lib/secretStore.ts).
+    const cleared = new Set<string>();
+    const values = body.connections === undefined ? {} : connectionConfigValues(body.connections, cleared);
     // The local server window only needs the tools and a short reply: the response limit shrinks with the window.
     const toolMinimum = minimumLocalWindow(), local = body.connections ? localServerConnection(body.connections.endpoints as Endpoint[]) : undefined;
     const small = body.connections?.endpoints.find((endpoint: { id: string; contextTokens?: number }) => endpoint.contextTokens && endpoint.contextTokens < (endpoint.id === local?.id ? toolMinimum : minimumContext));
@@ -46,20 +53,21 @@ export async function POST(request: Request) {
     if (!/^[A-Za-z0-9_.-]{1,100}$/.test(typeSafeModel)) throw new Error("Invalid TypeSafe model name.");
     const newKey = body.typeSafeApiKey === undefined ? "" : validateApiKey(body.typeSafeApiKey);
     if (newKey && body.removeTypeSafeKey === true) throw new Error("Choose either replacing or removing the TypeSafe key.");
-    if (typeSafeEnabled && (body.removeTypeSafeKey === true || (!newKey && !typeSafeKeyConfigured()))) throw new Error("Enter the TypeSafe API key before enabling Jev, or turn its review off.");
+    if (typeSafeEnabled && (body.removeTypeSafeKey === true || (!newKey && !typeSafeKeyConfigured() && !savedKeyUnopened("TYPESAFE_API_KEY")))) throw new Error("Enter the TypeSafe API key before enabling Jev, or turn its review off.");
     if (body.saveAttachments !== undefined && typeof body.saveAttachments !== "boolean") throw new Error("Choose whether to save chat attachments into the workspace.");
     // An older client that does not send the switch keeps the saved choice.
     const saveAttachments = body.saveAttachments ?? harnessSettings().saveAttachments;
     const settings: HarnessSettings = { maxRounds: body.maxRounds, maxRunSeconds: body.maxRunSeconds, contextTokens: body.contextTokens,
       maxOutputTokens: body.maxOutputTokens, reducerEndpoint, reducerModel, typeSafeEnabled, typeSafeModel, approvalMode, saveAttachments };
     if (newKey || body.removeTypeSafeKey === true) values.TYPESAFE_API_KEY = newKey;
+    if (body.removeTypeSafeKey === true) cleared.add("TYPESAFE_API_KEY");
     const previous = legacyRequested(), mirrored = values.LLAMA_MAX_CTX;
-    if (Object.keys(values).length) saveConfigValues(values);
+    if (Object.keys(values).length) saveConfigValues(values, cleared);
     // LLAMA_MAX_CTX now copies the local connection's window (lib/connections.ts). Only this key's own value is logged, when it changes.
     if (mirrored !== undefined && mirrored !== String(previous ?? "")) log("info", "config.llama_max_ctx_mirrored", { previous, window: Number(mirrored) || null });
     // A connection's URL, key or type may have changed what its models report.
     if (body.connections !== undefined) clearModelContextCache();
     saveHarnessSettings(settings);
-    return Response.json({ settings, connections: connectionSettings(), typeSafeKeyConfigured: typeSafeKeyConfigured(), keyProtection: secretProtection().protection }, { headers: { "cache-control": "no-store" } });
+    return Response.json({ settings, connections: connectionSettings(), typeSafeKeyConfigured: typeSafeKeyConfigured(), ...keys() }, { headers: { "cache-control": "no-store" } });
   } catch (error) { return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 }); }
 }
