@@ -330,6 +330,8 @@ export function pageAgent(command, args) {
       el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
       return { ok: true };
     }
+    // The document's first paint was presented: Chromium drops trusted input before it (browser-sessions.js firstPaint).
+    case "painted": return { painted: performance.getEntriesByType("paint").length > 0 };
     case "hasText": return { found: ((document.body ?? document.documentElement)?.innerText ?? "").toLowerCase().includes(String(args.text).toLowerCase()) };
     case "quiet": return new Promise(resolve => {
       // Settled: no DOM mutation and no scrolling for quietMs, or capMs at most.

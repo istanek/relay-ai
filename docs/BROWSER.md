@@ -154,6 +154,18 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
 
 ### Input
 
+- **After a navigation, input waits for the first paint.** Chromium drops
+  trusted input, clicks and keys alike, that reaches a newly committed
+  document before its first paint is presented. Measured offscreen in
+  Electron 44 (a bare probe, 2026-10-02, five trials each): a click sent the
+  moment a same-origin or cross-site navigation finished loading was lost in
+  5 of 10 tries (after a first navigation from a blank page in none of 5);
+  sent once the page's first `paint` performance entry existed, 15 of 15
+  arrived, 12 to 34 ms after the load. So `click`, `type`, `press` and a wheel
+  `scroll` wait for that entry once per document (at most 2 s; a document
+  that paints nothing gets its input then). It is the likely cause of the
+  unexplained `ui-agent-browser` failure the review found (one run in four,
+  2026-10-01); that run could not be reproduced, so the cause is not proven.
 - **Clicks.** A click scrolls the element to the centre and checks with
   `elementFromPoint` that the click lands on it. Then it sends trusted mouse
   events (`sendInputEvent`). Refused, with the reason in the reply:

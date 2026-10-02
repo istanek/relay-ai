@@ -49,6 +49,8 @@ const HELD_QUIET_MS = 200, HELD_SETTLE_MS = 1000;
 // SENT_QUIET_MS, at most RESPONSE_WAIT_MS, so the model sees what the page did with it (a cart that updated, a second
 // call the first one's answer started) instead of a page that has not changed yet.
 const SENT_QUIET_MS = 150, RESPONSE_WAIT_MS = 3000;
+// Input waits at most this long for a new document's first presented paint (firstPaint); one that paints nothing gets it then.
+const PAINT_WAIT_MS = 2000;
 const CREDENTIAL = "it carries a password to an external site";
 // Not "without an agent action": a page may well send it because of one, later than main waits (docs/BROWSER.md).
 const BACKGROUND = "sent while no agent action was running";
@@ -171,6 +173,8 @@ class BrowserSession {
     this.frameSessions = new Map();
     this.denied = new Set();
     this.pageUrl = "about:blank"; this.navUrl = null; this.navigations = 0;
+    // Documents the main frame committed, and the one whose first paint input already waited for (firstPaint).
+    this.documents = 0; this.paintedDocument = -1;
     this.status = undefined; this.loadError = undefined;
     this.fileScripts = 0; this.fileFetches = 0; this.moduleScripts = 0;
     this.crashed = null; this.guardLost = null; this.closed = false; this.closing = null;
@@ -597,7 +601,7 @@ class BrowserSession {
     });
     // A new document ends the agent's gesture: windows it opens on load are its own popups.
     wc.on("did-start-navigation", event => { if (event.isMainFrame && !event.isSameDocument) { this.navUrl = event.url; this.gesture = null; } });
-    wc.on("did-navigate", (_event, url, status) => { this.pageUrl = url; this.status = status || undefined; this.navigations++; this.fileScripts = 0; this.fileFetches = 0; this.moduleScripts = 0; this.pageSeq = this.seq; });
+    wc.on("did-navigate", (_event, url, status) => { this.pageUrl = url; this.status = status || undefined; this.navigations++; this.documents++; this.fileScripts = 0; this.fileFetches = 0; this.moduleScripts = 0; this.pageSeq = this.seq; });
     wc.on("did-navigate-in-page", (_event, url, isMainFrame) => { if (isMainFrame) { this.pageUrl = url; this.navigations++; } });
     wc.on("did-fail-load", (_event, code, description, url, isMainFrame) => {
       if (!isMainFrame || code === -3) return;
@@ -893,6 +897,23 @@ class BrowserSession {
     return this.snapshot(request, { canvases: true, navigated: true });
   }
 
+  /**
+   * Chromium drops trusted input (clicks and keys alike) that reaches a newly committed document before its first paint
+   * is presented: measured offscreen in Electron 44, a click sent as a same-origin or cross-site navigation finished
+   * loading was lost in 5 of 10 tries, and every one sent once the page's first paint entry existed arrived (15 of 15),
+   * 12 to 34 ms after the load. Under load that paint can come after open has returned. So input waits for the page's
+   * paint entry, once per document and at most PAINT_WAIT_MS; a document that paints nothing gets its input anyway.
+   */
+  async firstPaint(stop) {
+    const current = this.documents, until = Date.now() + PAINT_WAIT_MS;
+    while (this.paintedDocument !== current && !this.closed && !stop?.aborted) {
+      let painted = false;
+      try { painted = (await this.isolated("painted", {}, 1000))?.painted === true; } catch { /* Between documents: look again. */ }
+      if (painted || Date.now() >= until) { if (current === this.documents) this.paintedDocument = current; return; }
+      await delay(16);
+    }
+  }
+
   async settle(quietMs, capMs) {
     try { await this.isolated("quiet", { quietMs, capMs }, capMs + 1000); } catch { /* A navigation or a busy page: the snapshot that follows decides. */ }
   }
@@ -1011,8 +1032,10 @@ class BrowserSession {
 
   // click, type and press refuse in the inspect phase as they do when acting (actionRefusal), so the server never
   // decides about an action that cannot happen. `stop` is checked after every wait: left-behind work sends no input.
-  // From the moment the agent's input starts (beginActing), what the page sends with an external effect is held.
+  // From the moment the agent's input starts (beginActing), what the page sends with an external effect is held. Input
+  // waits for the document's first presented paint (firstPaint), before the target is placed.
   async click(request, stop) {
+    if (request.phase !== "inspect") await this.firstPaint(stop);
     const target = await this.isolated("resolve", { ref: request.ref, scroll: true, hitTest: true, secrets: request.phase !== "inspect" }, 3000);
     if (!target?.facts) return { error: target?.error ?? `ref ${request.ref} is not on the current page; take a snapshot` };
     const facts = target.facts, element = { element: facts, fingerprint: fingerprint(facts) }, refusal = actionRefusal("click", facts, target);
@@ -1028,6 +1051,7 @@ class BrowserSession {
   }
 
   async type(request, stop) {
+    if (request.phase !== "inspect") await this.firstPaint(stop);
     const target = await this.isolated("resolve", { ref: request.ref, scroll: true, hitTest: false, secrets: request.phase !== "inspect" }, 3000);
     if (!target?.facts) return { error: target?.error ?? `ref ${request.ref} is not on the current page; take a snapshot` };
     const facts = target.facts, element = { element: facts, fingerprint: fingerprint(facts) };
@@ -1065,6 +1089,7 @@ class BrowserSession {
     let key;
     try { key = parseKey(request.key); } catch (error) { return { error: error.message }; }
     if (clipboardShortcut(key)) return { error: CLIPBOARD_REFUSAL };
+    if (request.phase !== "inspect") await this.firstPaint(stop);
     const secrets = request.phase !== "inspect", active = await this.isolated("active", { secrets }, 3000);
     let facts = active?.facts ?? { ref: "", tag: "body", role: "document", name: "" }, inside;
     // The key may go further than the page script sees: into a closed shadow root or a frame. DevTools looks; when it
@@ -1091,6 +1116,7 @@ class BrowserSession {
       const moved = await this.isolated("scrollTo", { ref: request.ref }, 3000);
       if (moved?.error) return { error: moved.error };
     }
+    if (!request.ref) await this.firstPaint(stop);
     stop?.throwIfAborted();
     const before = this.navigations, watch = this.watchNavigation();
     // A trusted wheel at the centre, so canvas and map wheel handlers see it as the user's. Chromium moves at most
