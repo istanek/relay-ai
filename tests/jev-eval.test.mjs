@@ -1,7 +1,9 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildReviewScenario, fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 import * as db from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
@@ -121,4 +123,32 @@ test("stored answers re-score at other thresholds without changing their values"
   assert.equal(decideAnswers(raw, false, lenient).criterion_1.decision, "met", "confidence 0.55 decides at a 0.5 gate");
   assert.equal(decideAnswers(raw, true, { ...strict, noulYesWithGap: .8 }).unsupported_completion.decision, "unclear", "with an evidence gap the band up to the raised threshold stays unclear");
   assert.equal(noulDecision(.2, { ...REVIEW_THRESHOLDS, noulNo: .25 }), "no"); assert.equal(choiceDecision("met", { met: .6, unmet: .4 }, .55, { ...REVIEW_THRESHOLDS, choiceDecided: .5 }), "met");
+});
+
+test("scripts/jev-eval.mjs never sends a saved-encrypted marker as the key; a plain key in an unmigrated config.env still counts", async () => {
+  // A local mock stands in for TypeSafe (no network) and answers 401: only the Authorization header matters here.
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
+  const headers = [], key = `plain-${Date.now()}-jev-key`;
+  const fake = await fakeProvider(async (_body, response, _count, request) => { headers.push(request.headers.authorization ?? ""); response.writeHead(401); response.end("{}"); }, { metadata: true });
+  cleanups.push(() => fake.close());
+  const root = fileURLToPath(new URL("..", import.meta.url)), config = join(temp.path, "config.env");
+  const run = () => new Promise(done => {
+    const env = { ...process.env, SPARK_CHAT_CONFIG_FILE: config, TYPESAFE_BASE_URL: fake.url };
+    delete env.TYPESAFE_API_KEY;
+    const child = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", "--import", pathToFileURL(join(root, "tests/register.mjs")).href, join(root, "scripts/jev-eval.mjs"),
+      "--only", fixture.scenarios[0].id, "--out", join(temp.path, "out")], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    child.stdout.on("data", chunk => { output += chunk; }); child.stderr.on("data", chunk => { output += chunk; });
+    child.on("exit", code => done({ code, output }));
+  });
+  writeFileSync(config, "TYPESAFE_ENABLED=true\nTYPESAFE_API_KEY=saved-encrypted:TYPESAFE_API_KEY\nTYPESAFE_API_KEY=a-later-line-main-js-never-reads\n");
+  const marked = await run();
+  assert.equal(marked.code, 2, marked.output);
+  assert.match(marked.output, /saved encrypted .* Set TYPESAFE_API_KEY in the environment for a live run\./);
+  assert.deepEqual(headers, [], "nothing reached the service");
+  writeFileSync(config, `TYPESAFE_API_KEY=${key}\n`);
+  const plain = await run();
+  assert.equal(plain.code, 0, plain.output);
+  assert.deepEqual([...new Set(headers)], [`Bearer ${key}`]);
+  assert.ok(!plain.output.includes(key), "the key is never printed");
 });

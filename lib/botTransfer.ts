@@ -18,6 +18,7 @@ import { parseBotBundle, parseTransferOptions } from "./botTransferValidation";
 import { modelReferences, type BotBundle, type TransferOptions, type TransferReport } from "./botTransferTypes";
 
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const hasKey = (key?: string) => Boolean(key && key !== "not-needed");
 const defaultChoice = () => savedModelChoice() || (readConfig().defaultModel ? { endpoint: readConfig().endpoints[0]?.id || "", model: readConfig().defaultModel } : null);
 const requirements = (): BotBundle["requirements"] => ({ skills: listSkills().filter(s => s.enabled).map(s => s.name), mcpServers: mcpServers().filter(s => s.enabled).map(s => s.name),
   searchProvider: connectionSettings().searchProvider, images: Boolean(connectionSettings().imageEndpoint), approvalMode: harnessSettings().approvalMode });
@@ -30,7 +31,8 @@ export function exportBotBundle(): BotBundle {
   const choice = defaultChoice();
   const ids = [...new Set([...profiles, ...tasks, ...(choice ? [choice] : [])].map(item => item.endpoint).filter(Boolean))];
   const bundle: BotBundle = { format: "spark-bot-config", version: 1, exportedAt: new Date().toISOString(), redacted: false, bots: profiles, tasks,
-    connections: ids.map(id => { try { const e = resolveEndpoint(id); return { id, label: e.label, type: e.type }; } catch { return { id, label: id, type: "unknown" }; } }),
+    // Whether a connection had a key, never the key: the import then lists what to enter again (inspect below).
+    connections: ids.map(id => { try { const e = resolveEndpoint(id); return { id, label: e.label, type: e.type, keyRequired: hasKey(e.apiKey) }; } catch { return { id, label: id, type: "unknown" }; } }),
     defaultChoice: choice, requirements: requirements() };
   const raw = JSON.stringify(bundle); let safe = raw;
   for (const secret of [...Object.entries(process.env).filter(([name]) => /KEY|TOKEN|SECRET|PASSWORD/i.test(name)).map(([, value]) => value), ...readConfig().endpoints.map(e => e.apiKey), ...mcpServers().flatMap(s => [s.token, ...Object.values(s.env)])]) {
@@ -92,6 +94,15 @@ async function inspect(bundle: BotBundle, options: TransferOptions, signal?: Abo
       : local ? "Download/import and load the model in Settings > Local models or in your local server, then select its served name and check again."
       : "Check Settings > Connections, API credentials and account access. Choose an available model and check again. Some services do not expose every model in their catalog.");
   }
+  // Keys never travel in an export (lib/secretStore.ts): each connection that had one asks for it here, where it maps to.
+  const keysNeeded = new Map<string, string>();
+  for (const binding of bindings) {
+    if (!bundle.connections.find(c => c.id === binding.sourceEndpoint)?.keyRequired || keysNeeded.has(binding.endpoint)) continue;
+    const here = listed.get(binding.endpoint)?.endpoint;
+    if (!here || !hasKey(here.apiKey)) keysNeeded.set(binding.endpoint, here?.label ?? binding.endpoint);
+  }
+  for (const [id, label] of keysNeeded) issue("warning", `API key: ${label}`, `This connection used an API key on the source computer. Keys are never exported${listed.get(id) ? ", and none is saved for it here" : ""}.`,
+    `Enter its key in Settings > Connections${listed.get(id) ? ` > ${label}` : ` after adding connection ${id}`}, then check again.`);
   report.models = bindings;
   for (const from of new Set(bundle.tasks.map(t => t.workspace))) {
     const to = options.workspaces.find(w => w.from === from)?.to || from, exists = folderStatus(to);

@@ -70,6 +70,12 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
   const [typeSafeKey, setTypeSafeKey] = useState("");
   const [removeTypeSafeKey, setRemoveTypeSafeKey] = useState(false);
   const [keyConfigured, setKeyConfigured] = useState(false);
+  // "os": saved keys are encrypted with the operating system's key store (lib/secretStore.ts).
+  const [keyProtection, setKeyProtection] = useState<"os" | "plaintext">("plaintext");
+  // Saved keys this start could not open (kept, and a save keeps them) or an OS store that failed to save: Diagnostics' sentence.
+  const [keyNotice, setKeyNotice] = useState("");
+  // A save after which the OS key store failed (lib/secretStore.ts): saved, but its keys stay plain text for now.
+  const [savedNotice, setSavedNotice] = useState("");
   const [testResults, setTestResults] = useState<Record<string, string>>({});
   const [testing, setTesting] = useState("");
   /** The draft as loaded, plus what was saved outside it since: Save settings shows on Local models only when they differ. */
@@ -82,7 +88,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
     card.current?.focus();
     fetch("/api/agent-settings", { signal: controller.signal }).then(async response => {
       const data = await response.json(); if (!response.ok) throw new Error(data.error);
-      setSettings(data.settings); setConnections(data.connections); setKeyConfigured(data.typeSafeKeyConfigured);
+      setSettings(data.settings); setConnections(data.connections); setKeyConfigured(data.typeSafeKeyConfigured); setKeyProtection(data.keyProtection === "os" ? "os" : "plaintext"); setKeyNotice(typeof data.keyNotice === "string" ? data.keyNotice : "");
       setSavedDraft({ settings: data.settings, connections: data.connections });
     }).catch(error => { if (!controller.signal.aborted) setError(error.message); });
     return () => { controller.abort(); testController.current?.abort(); previous?.focus(); };
@@ -106,7 +112,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
   const edited = useMemo(() => Boolean(settings && connections && savedDraft && JSON.stringify({ settings, connections }) !== JSON.stringify(savedDraft)), [settings, connections, savedDraft]);
   const dirty = edited || Boolean(typeSafeKey || removeTypeSafeKey);
   const save = async () => {
-    setSaving(true); setError("");
+    setSaving(true); setError(""); setSavedNotice("");
     try {
       // The local server window saves on its own: send the saved window, never an older copy this draft may hold.
       // A save that does not answer within 15 s must not keep Settings locked; the read below still gets what is saved.
@@ -122,7 +128,14 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
         body: JSON.stringify({ ...settings, connections: draft, removeTypeSafeKey, ...(typeSafeKey ? { typeSafeApiKey: typeSafeKey } : {}) }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
-      setTypeSafeKey(""); onSaved(); onClose();
+      setTypeSafeKey(""); onSaved();
+      // A key notice this save brought (the OS key store failed to save): the editor stays open, showing the saved state.
+      const notice = typeof data.keyNotice === "string" ? data.keyNotice : "";
+      if (!notice || notice === keyNotice) { onClose(); return; }
+      setSettings(data.settings); setConnections(data.connections); setKeyConfigured(data.typeSafeKeyConfigured); setRemoveTypeSafeKey(false);
+      // What was just saved is the new baseline: Local models' footer then offers no Save settings for it.
+      setSavedDraft({ settings: data.settings, connections: data.connections });
+      setKeyProtection(data.keyProtection === "os" ? "os" : "plaintext"); setKeyNotice(notice); setSavedNotice(`Settings saved. ${notice}`);
     } catch (error) { setError((error as Error).message); }
     finally { setSaving(false); }
   };
@@ -189,6 +202,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
       <div className="sp-settings-content">
       <header><h2>{sections.find(([id]) => id === tab)?.[1]}</h2><button type="button" onClick={onClose} aria-label="Close settings" disabled={saving}>×</button></header>
       {error && <p className="sp-modal-warn" role="alert">{error}</p>}
+      {savedNotice && <p className="sp-modal-warn" role="status">{savedNotice}</p>}
       {settings && connections ? <fieldset className="sp-settings-body" disabled={saving}>
         {tab === "local" && localModels}
         {tab === "transfer" && <BotTransfer endpoints={endpoints} onImported={onBotsImported} />}
@@ -219,9 +233,10 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
           <p className="sp-modal-note">{ui.saving ? "Saving…" : "Applies to the whole app, including chats, settings and code."}</p>
         </div>}
         {tab === "connections" && <div className="sp-agent-fields">
-          <div className="sp-connections-intro"><p className="sp-modal-note">Manage where your models run. Keys stay on this device.</p>
+          <div className="sp-connections-intro"><p className="sp-modal-note">Manage where your models run. Keys stay on this device{keyProtection === "os" ? ", encrypted with the operating system’s key store" : ""}.</p>
             <label className="sp-add-connection"><span>Add connection</span><select aria-label="Add connection" value="" disabled={connections.endpoints.length >= 16} onChange={event => addConnection(event.target.value)}><option value="">+ Add</option>{Object.entries(presets).map(([id, preset]) => <option value={id} key={id}>{preset.label}</option>)}</select></label>
           </div>
+          {keyNotice && !savedNotice && <p className="sp-modal-note" role="status">{keyNotice}</p>}
           {connections.endpoints.map(endpoint => {
             const expanded = expandedConnection === endpoint.id, discovered = endpoints.find(item => item.id === endpoint.id);
             // The local llama-server's thinking budgets, while it serves a thinking model that can use them (lib/reasoningMenu.ts).
@@ -324,7 +339,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
         <span>{dirty ? "Other sections have unsaved changes." : "Model changes apply immediately."}</span>
         <div className="sp-footer-actions">{dirty && <button type="button" className="is-primary" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button>}
           <button type="button" className={dirty ? undefined : "is-primary"} onClick={onClose}>Done</button></div>
-      </> : ["identity", "appearance", "mcp", "skills", "obsidian", "transfer", "diagnostics", "about"].includes(tab) ? <><span>{tab === "about" ? "" : tab === "diagnostics" ? "Read-only. Copy the report when asking for help." : tab === "appearance" ? "Appearance is saved automatically." : tab === "transfer" ? "Review compatibility before importing." : "Each section has its own Save control."}</span><button type="button" onClick={onClose}>Done</button></> : <><span>Keys are stored in the app's local configuration.</span><button type="button" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button></>}</footer>
+      </> : ["identity", "appearance", "mcp", "skills", "obsidian", "transfer", "diagnostics", "about"].includes(tab) ? <><span>{tab === "about" ? "" : tab === "diagnostics" ? "Read-only. Copy the report when asking for help." : tab === "appearance" ? "Appearance is saved automatically." : tab === "transfer" ? "Review compatibility before importing." : "Each section has its own Save control."}</span><button type="button" onClick={onClose}>Done</button></> : <><span>{keyProtection === "os" ? "Keys are stored encrypted in this profile, never in an export." : "Keys are stored in the app's local configuration."}</span><button type="button" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button></>}</footer>
     </div>
   </section>;
 }

@@ -3,6 +3,8 @@ import { REVIEW_THRESHOLDS, decideAnswer, openQuestions, reviewCriterionLabel } 
 import { EVIDENCE_GAPS, blockingGaps, evidenceCoverage, reviewGaps } from "./reviewCoverage";
 import { log, scrub } from "./log";
 import { mcpServers } from "./mcpServers";
+import { knownSecretValues } from "./secretValues";
+import { isSecretMarker } from "./secretStore";
 import { getAgentState, getJudgment, listMessages, listAttachments, saveJudgment } from "./db";
 import { harnessSettings } from "./harnessSettings";
 import { combinedSignal, excerpt, wait, boundedNumber } from "./limits";
@@ -123,8 +125,10 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
   // A follow-up that recounts earlier work has few results of its own: earlier runs' tool calls and results (lib/reviewEvidence.ts).
   const earlierRows = messages.slice(0, Math.max(0, firstRow)).filter(row => row.run_id);
   const task = getAgentState(conversationId);
-  const secrets = [...Object.entries(process.env).filter(([name, value]) => /KEY|TOKEN|SECRET|PASSWORD/i.test(name) && value && value.length >= 8).map(([, value]) => value!),
-    ...mcpServers().flatMap(server => [server.token, ...Object.values(server.env || {})]).filter(value => value && value.length >= 4)];
+  // Every key the app knows by value (lib/secretValues.ts: the decrypted store and the MCP tokens), plus, for this stricter
+  // pass, every MCP token and env value from 4 characters, whatever its name. Longest first, so a key inside another goes whole.
+  const secrets = [...new Set([...knownSecretValues(), ...mcpServers().flatMap(server => [server.token, ...Object.values(server.env || {})])
+    .filter(value => value && value.length >= 4 && !isSecretMarker(value))])].sort((a, b) => b.length - a.length);
   const redactText = (text: string) => { for (const secret of secrets) text = text.replaceAll(secret, "[REDACTED]"); return text; };
   const redact = (text: string) => {
     text = redactText(text);

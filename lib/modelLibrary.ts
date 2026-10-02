@@ -35,7 +35,7 @@ export function saveLibrarySettings(input: { llamaExecutable?: string; token?: s
   const token = input.token ? validateApiKey(input.token) : "";
   if (token && input.removeToken) throw new Error("Choose replacing or removing the token.");
   if (input.llamaExecutable !== undefined) setSetting("models.llamaExecutable", input.llamaExecutable);
-  if (token || input.removeToken) saveConfigValues({ HF_TOKEN: input.removeToken ? "" : token });
+  if (token || input.removeToken) saveConfigValues({ HF_TOKEN: input.removeToken ? "" : token }, input.removeToken ? ["HF_TOKEN"] : []);
   return librarySettings();
 }
 function repoId(value: string) {

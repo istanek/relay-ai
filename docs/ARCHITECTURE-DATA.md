@@ -35,7 +35,8 @@ main-process bridges. OAuth decrypt/encrypt is not exposed to renderer IPC.
 | Location | Authoritative contents | Selection and lifetime |
 | --- | --- | --- |
 | Profile SQLite database | Conversations, raw model/tool history, attachments, runs, task state, schedules, notes, journals, settings | `SPARK_CHAT_DB`; installed desktop default is `userData/spark-chat.db`. Plain server fallback is `cwd/data/spark-chat.db`. |
-| Profile `config.env` | Model/search/image/TypeSafe connection configuration and keys; encoded MCP configuration | Electron defaults `SPARK_CHAT_CONFIG_FILE` to the profile file. Generic server default for writes is `.env.local`. |
+| Profile `config.env` | Model/search/image/TypeSafe connection configuration and the MCP configuration; in the desktop app no key values, only `saved-encrypted:NAME` markers and the blank a removal writes | Electron defaults `SPARK_CHAT_CONFIG_FILE` to the profile file. Generic server default for writes is `.env.local`, where keys stay plain text. |
+| Profile `config.secrets.json` | Saved keys (`LLM_<ID>_KEY`, `TYPESAFE_API_KEY`, `SEARCH_*_KEY`, `HF_TOKEN`, MCP tokens and env values by server ID) as one Electron `safeStorage` ciphertext (DPAPI on Windows, Keychain on macOS) | Beside the profile `config.env`, desktop app only; see "Keys at rest" below. Bound to this OS user and the profile's `Local State` key: it does not decrypt on another computer or after `Local State` is deleted, and 1.0.6 and older cannot read it. |
 | Agent home | Shared `SOUL.md`/`USER.md`, generated memory mirrors, per-bot journal mirrors, skills, private helper-runtime directories; `tmp/uploads` holds attachment originals between upload and send | `SPARK_AGENT_HOME`, otherwise `agent` beside the database. In-memory database mode has no agent directory. Pending uploads are deleted when sent (whatever the save setting), or after a day: swept at app start, hourly and on the next upload. |
 | Selected workspace | User artifacts, code and generated output files; sent chat attachments in `attachments/` | SQLite `workspace.root`, then `AGENT_WORKSPACE`, then `~/Spark Workspace`. A run captures its workspace path. |
 | Optional Obsidian vault | Explicit exports and opt-in task-completion snapshots | User-selected existing canonical folder, saved as `obsidian.vault`. It is independent of the database and workspace. |
@@ -114,12 +115,195 @@ model/search configuration path. API responses expose configured flags rather
 than raw keys. Endpoint IDs map to environment variables; endpoint URL/type,
 model, key and context override are independent of a bot's personality.
 
-`saveConfigValues()` validates names/values, writes a temporary file with mode
-0600, renames it, then updates `process.env`. Blanks intentionally override
-fallback values. At native startup inherited environment values win, then the
-profile `config.env`, then development `.env.local` when unpackaged. This is
-plain-text environment-style storage, **not OS-vault encryption**. File mode is
-not a claim of a separate Windows security principal or fully configured ACL.
+`saveConfigValues()` validates names/values, hands key values to the encrypted
+store first (below), writes a temporary file with mode 0600, renames it, then
+updates `process.env`. Blanks intentionally override fallback values. At native
+startup inherited environment values win, then the profile `config.env` together
+with its encrypted store, then development `.env.local` when unpackaged. File
+mode is not a claim of a separate Windows security principal or fully
+configured ACL.
+
+### Keys at rest
+
+[`lib/secretStore.ts`](../lib/secretStore.ts) keeps saved key values out of
+`config.env` (owner decision 2026-10-01):
+
+- **What counts as a key:** a config name ending in `_KEY`, `_TOKEN`,
+  `_SECRET`, `_PASSWORD` or `_CREDENTIAL(S)` outside the app's internal
+  `SPARK_*` names, plus the token and every non-empty env value inside
+  `SPARK_MCP_SERVERS` (a path or a log level too: which env values are secret
+  is not knowable). `LLM_<ID>_CONTEXT_TOKENS` does not count.
+- **Where:** `config.secrets.json` beside the profile `config.env`:
+  `{format, version, cipher, data}` where `data` is one `safeStorage`
+  ciphertext of the name/value map (MCP secrets under `SPARK_MCP_SECRETS`, by
+  server ID), through the same main-process bridge as the Google vault
+  (`__sparkChatSecureStorage`, also published as
+  `__sparkChatGoogleSecureStorage`). Every write decrypts its own ciphertext
+  before anything drops a plain copy.
+- **Markers:** `config.env` keeps `NAME=saved-encrypted:NAME` for each stored
+  key, and `SPARK_MCP_SERVERS` keeps the whole MCP configuration with that
+  marker in place of each token and env value. Every Settings save rewrites
+  all connection and search keys from memory, in this build and in 1.0.6; a
+  writer that cannot open the store (1.0.6, a start without the OS store, a
+  store another program holds) copies the marker back instead of writing
+  `NAME=`, so a blank always means a removal. A marker naming another key
+  (1.0.6 moving the single-endpoint `LLM_API_KEY` into a connection) copies
+  that key. `HF_TOKEN` gets no marker, because 1.0.6 would send it with every
+  download; nothing rewrites it unasked, so a missing line keeps it. A marker
+  is never a key in memory: the start removes it from `process.env`, MCP
+  connections skip it, masking ignores it. To remove a key by hand, write
+  `NAME=` (blank) or use Settings: deleting its line brings the key back at
+  the next start, because a stored key without a line gets its marker.
+- **Reading:** `instrumentation.ts` calls `loadSecrets()` once per server start,
+  before the scheduler and model restore. It decrypts the store into
+  `process.env`, where `lib/provider.ts`, search, Jev, Hugging Face and MCP
+  have always read keys, in memory only. A launch variable still outranks a
+  stored key; a stored key outranks `.env.local`. Next.js calls `register()`
+  twice in one standalone server; the second call does nothing. Scripts that
+  read the installed `config.env` (`scripts/jev-eval.mjs`,
+  `scripts/ui-real-services.mjs`) never send a marker as a key: they take such
+  a key from their environment, or stop and name the variable.
+- **Migration:** plain key lines in the profile `config.env` (the first value
+  of a name, as `electron/main.js` reads it) move into the store and become
+  markers in place; every other byte stays, CRLF, BOM, comments and blanks
+  included. A later duplicate line holding a key goes. A blank `NAME=` stays (it
+  keeps a fallback file from resurrecting a removed key) and removes that name
+  from the store, which is how a removal by 1.0.6 is honoured. A stored key
+  with no line (this change's first version kept none) gets its marker. The
+  log records `secrets.migrated`, `secrets.removed`, `secrets.copied` and
+  `secrets.recovered` with names only. A second start moves nothing and
+  writes nothing. Commented (`# NAME=value`) and `export NAME=value` lines are
+  not read by the app, so they are not moved: Diagnostics names them for the
+  owner to remove by hand.
+- **When the store does not open at a start:** without the bridge (`next dev`,
+  the standalone server the UI scripts start, tests) or with a
+  `SPARK_CHAT_CONFIG_FILE` other than the profile's own `config.env` nothing in
+  the profile is touched and keys stay plain text in that file. When
+  `safeStorage` is unavailable (`unavailable`) or the file cannot be read
+  (`read-failed`, such as a backup or virus scan holding it), the store is
+  neither rewritten nor set aside, the keys `config.env` marks are reported by
+  name as not opened, and a Settings save keeps their markers: only a removal
+  the user makes in this build's Settings (Remove saved key, a removed
+  connection, Remove token) blanks one (`saveConfigValues(values, cleared)`).
+  With a store file that `config.env` does not mark, any blank keeps its line.
+  Changing a connection's address while its key did not open asks for the key
+  again. A key entered at such a start stays plain text until a start that
+  opens the store moves it. Diagnostics (`keys.note`, `keys.notOpened`) and
+  Settings say which case applies; the log says it once per start.
+- **When the store fails later:** a save in a start that opened the store but
+  cannot read it now (another program holds it, or it no longer decrypts) is
+  refused with nothing written, not even the other settings, and says why
+  (`secrets.store_read_failed` with `at: "save"`): writing around it would put
+  every key it holds into `config.env` as plain text. When encrypting fails
+  (`failed`, at a start or a save), the store and `config.env` stay as they
+  were at a start; a save keeps the marker of each key the store holds
+  unchanged, writes only new or changed keys as plain text, blanks a stored
+  key only for a removal made in Settings, and a later start that can encrypt
+  moves them. Settings then shows the Diagnostics sentence and stays open
+  after the save instead of closing. An OS store that becomes unavailable
+  during a session that opened the store (a locked Keychain, a keyring that
+  quit; Windows keeps DPAPI available for the whole session) is handled the
+  same way: the store cannot be decrypted then, so the save keeps the marker
+  of each key `config.env` marks whose value in memory is unchanged, the state
+  becomes `failed` and the log says `secrets.plaintext` with
+  `reason: "unavailable"` and `at: "save"`.
+- **Another computer or user, or a deleted `Local State`:** `safeStorage`'s
+  key lives in the profile's `Local State` (`os_crypt.encrypted_key`, itself
+  DPAPI-encrypted). When the store does not decrypt but the OS store works, the
+  start renames it to `config.secrets.unreadable-<time>-<id>.json`, never
+  overwrites or deletes it, and tries it again at every start: if it opens (the
+  original `Local State` restored, the original computer), its keys come back
+  where `config.env` did not remove them, and the file goes. Until then
+  Diagnostics names the keys to enter again. Copying the profile therefore
+  does not carry usable keys, and deleting `Local State` (a "clear Chromium
+  cache" step) makes the keys unreadable until it is restored.
+- **1.0.6 on the same profile:** it cannot read the store. Its Settings show
+  the keys as saved, but it sends the markers, so those requests fail with 401.
+  A key entered again in 1.0.6 is saved there in plain text and replaces the
+  stored one at the next start of this build; every key 1.0.6 did not change
+  is kept; a key or connection removed in 1.0.6 is removed. MCP servers keep
+  their configuration there, but their tokens and env values are markers, so
+  servers that need them do not start or authenticate; an MCP server added in
+  1.0.6 keeps the other servers' secrets. A scheduled task that runs in 1.0.6
+  on a connection with a saved key fails with 401; a recurring one pauses after
+  three failures in a row, a one-time one after its first
+  (`lib/scheduledTasks.ts`, the same in 1.0.6), and it stays paused until it is
+  resumed. Hugging Face gated downloads need the token entered again there.
+- **What it protects against, and what not:** a copy of the profile or of a
+  backup, and reading `config.env` as text (a model's `Get-Content`). DPAPI is
+  per user, not per app: any process running as the same Windows user can
+  decrypt the store (and read the app's memory). It is not a sandbox.
+  [`lib/commandSafety.ts`](../lib/commandSafety.ts) therefore pauses a model's
+  action even in Auto mode when its text reaches for the profile: the folder
+  `spark-chat` right after an application-data reference (`%APPDATA%`,
+  `$env:APPDATA`, `AppData\Roaming`, a `Roaming` segment however it was
+  reached such as `%LOCALAPPDATA%\..\Roaming`, `%TEMP%\..\..\Roaming` or a
+  relative `Roaming\` after a `cd`, the 8.3 names `APPDAT~1` and `ROAMIN~1`,
+  `Application Support`,
+  `GetFolderPath(26)`, also as joined parts), after a variable or as a
+  relative path in a text that names the roaming folder, or the running app's
+  own profile path, when the path is the folder itself, `config.env`,
+  `config.secrets*`, an 8.3 name, `Local State`, a wildcard or a step up;
+  `Local State` as a path segment or a joined part; the roaming folder taken
+  whole (`-Recurse`, `/s`, robocopy's and xcopy's `/e` and `/mir`, `where /r`,
+  `for /r`, `find`, `rg`, `tar`, `7z`, `Compress-Archive`) or by wildcard; a
+  key file searched for recursively by name or by a wildcard that matches it
+  (`*.env`, `config.*`, `*.json`; a bare `*` is the whole-folder sweep listed
+  below), where the text names a folder that holds the profile (a drive or
+  filesystem root, `\` of the current drive, the users or a home folder,
+  `AppData`, `Roaming`, a step up, an environment variable it cannot place) or
+  the workspace itself holds it, while a search of a project folder by its
+  absolute path runs on; cmd's carets and PowerShell's backticks inside a word
+  or path are dropped first (`power^shell`, ``Get-Con`tent``,
+  ``spark`-chat``); DPAPI/Keychain
+  decryption (`ProtectedData` other than `Protect`, `CryptUnprotect…`,
+  `win32crypt`, `crypt32` loaders, `dpapi`, `safeStorage.decrypt…`,
+  `ConvertTo-SecureString` without `-AsPlainText`/`-Key`, `SecureStringTo…`,
+  `Import-Clixml`, `Unprotect-CmsMessage`, `os_crypt`/`encrypted_key`,
+  `find-generic-password`, `secret-tool lookup`). Hidden commands ask too: an
+  `-EncodedCommand` switch (any prefix, `-ec`) with a readable UTF-16LE body,
+  whatever the program is called (decoded and judged), or, after PowerShell,
+  one whose body comes from a variable, a subexpression or a file;
+  and base64 decoding together with code that runs text (`iex`,
+  `Start-Process`, a pipe into a shell or runtime, `eval`/`exec`,
+  `execSync`/`spawn`, `os.system`, `subprocess`, `popen`, `sh -c`, `cmd /c`,
+  `-Command`) unless what it runs is a plain string literal. The check covers
+  `run_command`, fused and contract verification commands, a stdio server
+  `install_mcp_server` would start (its command line in its folder, and any
+  argument naming a folder that holds the profile: a drive root, the users or
+  a home folder, its `AppData`, `Roaming`, `.config` or `Library`,
+  `%APPDATA%`, the running profile or a parent of it, read lexically, so `.`
+  and `..` are resolved against its folder, `%LOCALAPPDATA%` and `%TEMP%` sit
+  under the home folder, `\\host\c$` is `C:`, another share such as
+  `\\localhost\Users` is a top folder, and a list such as `--allowed=C:\a,C:\b`
+  is judged folder by folder), and the text
+  `write_file`/`edit_file` would put in a script (by extension, `package.json`,
+  a makefile, a new extensionless file starting with `#!`). Reports and data
+  (`.md`, `.txt`, `.html`, `.json`, `.csv`, `.xml`, `.yaml`) are not judged,
+  since a security digest names DPAPI. Subfolders such as `agent\skills` and
+  `logs`, a workspace `config.env`, `AppData\Local`, a folder named
+  `spark-chat` elsewhere (the repository `C:\Code\spark-chat`), "local state"
+  as words and base64 decoded into a file run on. What passes, by design of a
+  text check: names built at run time (`'config.' + 'env'`, character codes, a
+  variable holding the whole profile path), other encodings (hex,
+  compression, a custom alphabet), base64 decoded into a file that a later
+  command runs, a script fetched from the web or written in pieces that never
+  name the files or the decryption, a script saved under a non-script
+  extension and run through its interpreter, a recursive search of the whole
+  home folder for key-like text, `mcp_call` arguments (never judged: a
+  filesystem server reads any path inside the folders it was given), a wildcard
+  or a step up more than 1,024 characters into a path after the profile or
+  roaming folder, a `Join-Path` whose `'Local State'` comes more than 256
+  characters after it, and anything the user runs. Those two bounds keep the
+  check linear: it runs in the Electron main process, and on 200 KB of
+  repeated `\Roaming\x`, spaces, one long word or twenty stars before an `x`
+  it took seconds to minutes; now milliseconds (`tests/keys-at-rest.test.mjs`).
+- **Leaving the process:** the log, Diagnostics, downloaded receipts, bot
+  exports, Obsidian chat and report exports, Obsidian run snapshots and Jev
+  evidence remove every known key by value
+  ([`lib/secretValues.ts`](../lib/secretValues.ts)) on top of the pattern
+  scrub. A bot export carries `keyRequired` per connection, never a key, and
+  the import lists each connection whose key must be entered again.
 
 `connectionConfigValues()` validates the whole connection draft before writing.
 Changing an endpoint origin while retaining its saved key requires re-entering
@@ -128,7 +312,7 @@ checks context/output capacity and validates auxiliary reducer/TypeSafe
 configuration. Config-file persistence and SQLite harness-settings persistence
 are sequential, not one cross-resource transaction.
 
-Google credentials use a separate path:
+Google credentials use a separate store over the same bridge:
 
 - [`lib/googleCredentialStore.ts`](../lib/googleCredentialStore.ts) stores
   encrypted JSON ciphertext in `settings` under
@@ -510,7 +694,7 @@ demonstrated exploits:
 | Bot to bot | Notes/history selection, teammate checks, read-only workers, Google grant intersections | Shared OS process/files/tools and owner Settings APIs. Arbitrary commands/MCP are more powerful than built-in file-path gates. |
 | Workspace file tools | `resolveInside()` checks lexical and real paths; atomic writes, hashes and size limits | `run_command` is not an OS filesystem/network sandbox. Prompt restrictions cannot substitute for one. |
 | Sensitive Google content | Explicit service/bot grant checks, provenance propagation, blocked auxiliary learning/review, metadata-only automatic backup | Main provider receives authorized tool output; explicit owner exports retain visible text; arbitrary external tools have no universal provenance tracking. |
-| Secrets at rest | Native safeStorage for Google credentials; keys omitted from UI summaries | Ordinary transcript and config secrets are not all encrypted; MCP base64 is only encoding. Redaction is partial by design. |
+| Secrets at rest | Native safeStorage for Google credentials and, in the desktop app, for every saved key and MCP token (`config.secrets.json`); `config.env` holds markers, no key; keys omitted from UI summaries, exports and Diagnostics | DPAPI/Keychain protect against copies and reading files as text, not against a process running as the same user. Without the bridge or when encryption fails, keys stay plain text in `config.env`. Transcripts are not encrypted. Redaction is by known value and pattern, partial by design. |
 | History and deletion | Cascades for conversations/runs, preserved notes with detached sources | Google settings keys can remain orphaned; files/Obsidian snapshots remain; no complete retention/secure-erasure policy. |
 | Learned knowledge | Per-bot scope, bounded supported quotes, provenance and deduplication | An exact quote does not validate a lesson's inference. No model training, measured learning-quality evaluation or confidence-calibration loop. |
 | Backup | Opt-in, bounded destinations, nonfatal failures, content-addressed snapshots | No cross-resource atomic DB/files/vault transaction, durable retry or synchronized deletions. |

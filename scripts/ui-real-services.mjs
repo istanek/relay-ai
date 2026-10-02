@@ -8,7 +8,8 @@ import { desktopApiFetch } from "./desktop-api.mjs";
 
 // Opt-in, real network validation. No route interception, fake providers,
 // response fabrication, or writes to the installed profile. One actual image
-// request can incur the configured service's normal usage charge.
+// request can incur the configured service's normal usage charge. A key the
+// installed profile keeps encrypted is taken from the environment (see below).
 assert.ok(process.env.SPARK_REAL_CONFIG, "Set SPARK_REAL_CONFIG to the authorized installed config.env");
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const output = join(root, "tests/.tmp", `real-ui-${new Date().toISOString().replaceAll(/[:.]/g, "-")}`);
@@ -26,8 +27,17 @@ const config = { LLM_ENDPOINTS: cloudIds.join(","), OLLAMA_LAN_DISCOVERY: "false
 for (const [name, value] of Object.entries(source)) {
   if (name.startsWith("IMAGE_GENERATOR_") || cloudIds.some(id => name.startsWith(key(id, "")))) config[name] = value;
 }
+// Once the desktop app has started on the installed profile, its config.env holds `NAME=saved-encrypted:NAME` in place
+// of each key, which is no key (lib/secretStore.ts). This check does not open that store: such a key comes from this
+// script's environment, goes to the app's launch environment only, and the check stops here, naming the variables, when
+// one is missing, rather than send every cloud request without its key.
+const fromEnvironment = Object.keys(config).filter(name => /^saved-encrypted:[A-Z][A-Z0-9_]*$/.test(config[name].trim()));
+const unset = fromEnvironment.filter(name => !process.env[name]);
+assert.ok(!unset.length, `The installed config.env keeps ${unset.join(", ")} encrypted (a saved-encrypted marker), which this check does not open. Set ${unset.join(", ")} in the environment for this run.`);
+for (const name of fromEnvironment) delete config[name];
 const env = { ...process.env };
 for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete env[name];
+for (const name of fromEnvironment) env[name] = process.env[name];
 Object.assign(env, { NODE_ENV: "production", SPARK_CHAT_PROFILE: profile, SPARK_CHAT_DB: join(profile, "spark-chat.db"), SPARK_CHAT_CONFIG_FILE: configPath,
   SPARK_AGENT_HOME: join(profile, "agent"), AGENT_WORKSPACE: workspace, SPARK_BUILD_DIR: process.env.SPARK_BUILD_DIR || ".next-handoff", AGENT_AUTO_LEARN: "false", LLAMA_MODEL_DIRS: join(output, "no-models"), OLLAMA_LAN_DISCOVERY: "false", LLM_MAX_ROUNDS: "12", AGENT_MAX_RUN_SECONDS: "600" });
 delete env.ELECTRON_RUN_AS_NODE;

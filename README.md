@@ -24,6 +24,22 @@ Choose a working folder at the bottom of the sidebar. New installations use
 `Spark Workspace` in the current user's home directory. No developer credentials,
 chat history, personal memory, models or external skills are distributed.
 
+Keys you save (connections, Jev, search, Hugging Face, MCP servers) are encrypted
+with the operating system's key store (DPAPI on Windows, Keychain on macOS) in
+`config.secrets.json` in your profile; `config.env` keeps only a
+`saved-encrypted:NAME` marker for each. This protects a copied profile or backup
+and the file read as text, not against another program running as you, which can
+ask the OS to decrypt them; a model's command that reaches for these files or that
+decryption asks for your approval even in Auto mode. Keys do not move with a
+copied profile, and do not delete the profile's `Local State` file: it holds the
+key that opens them. To remove a key by hand, leave `NAME=` empty rather than
+deleting the line. Version 1.0.6 and older cannot read them: in 1.0.6 enter
+again only the keys you need there; the others are kept and come back when you
+return to this version. MCP servers that need a token or environment values do
+not start or authenticate in 1.0.6, and a scheduled task that runs there on a
+connection with a saved key fails and, after three failures in a row, stays
+paused until you resume it. Settings → Diagnostics says how keys are kept.
+
 Model providers and optional integrations require their own access. Local model
 setup is available for Windows x64/ARM64; other systems can use an existing local
 or remote inference server. Managed Node/Python development runtimes currently

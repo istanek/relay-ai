@@ -67,10 +67,13 @@ app.on("second-instance", () => {
   }
 });
 
-/** Main-process-only vault; never expose decrypt or OAuth tokens through IPC. */
-function installGoogleWorkspaceBridge() {
+/**
+ * Main-process-only vault; never expose decrypt or OAuth tokens through IPC. One bridge over safeStorage (DPAPI on
+ * Windows, the Keychain on macOS) serves Google accounts and the app's saved keys (lib/secretStore.ts).
+ */
+function installSecureStorage() {
   const available = () => safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || !["basic_text", "unknown"].includes(safeStorage.getSelectedStorageBackend()));
-  globalThis.__sparkChatGoogleSecureStorage = {
+  const bridge = Object.freeze({
     isAvailable: available,
     encrypt(value) {
       if (!available()) throw new Error("OS secure storage is unavailable.");
@@ -80,7 +83,9 @@ function installGoogleWorkspaceBridge() {
       if (!available()) throw new Error("OS secure storage is unavailable.");
       return safeStorage.decryptString(Buffer.from(value, "base64"));
     },
-  };
+  });
+  globalThis.__sparkChatSecureStorage = bridge;
+  globalThis.__sparkChatGoogleSecureStorage = bridge;
   globalThis.__sparkChatOpenGoogleAuthorization = async value => {
     const url = new URL(value);
     if (url.origin !== "https://accounts.google.com" || url.pathname !== "/o/oauth2/v2/auth" || url.username || url.password) throw new Error("Invalid Google authorization URL.");
@@ -104,7 +109,9 @@ function freePort() {
 /**
  * Endpoints and keys live next to the user's data, not inside the installed
  * app: changing which model answers should not mean reinstalling. A file
- * shipped with the build is the fallback.
+ * shipped with the build is the fallback. The keys themselves are encrypted in
+ * config.secrets.json beside config.env; the server moves any plain ones there
+ * and decrypts them into memory when it starts (lib/secretStore.ts).
  */
 function loadConfig() {
   const candidates = [
@@ -113,6 +120,9 @@ function loadConfig() {
   ];
   // Paths only: every name these files define stays out of a model's commands (lib/commandEnvironment.ts).
   globalThis.__sparkChatConfigFiles = Object.freeze(candidates);
+  // Only the profile's own config.env gives its keys to the encrypted store; .env.local and another
+  // SPARK_CHAT_CONFIG_FILE stay plain inputs.
+  globalThis.__sparkChatProfileConfigFile = candidates[0];
 
   for (const path of candidates) {
     if (!existsSync(path)) continue;
@@ -306,7 +316,7 @@ app.whenReady().then(async () => {
   installPageRenderer();
   installHtmlVerifier();
   installFolderPicker();
-  installGoogleWorkspaceBridge();
+  installSecureStorage();
 
   try {
     const url = await startServer();

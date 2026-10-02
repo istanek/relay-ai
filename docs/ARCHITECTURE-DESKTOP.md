@@ -74,7 +74,13 @@ routes and performed through functions installed in that shared main process.
    repository `.env.local`. An already-set process environment variable wins;
    otherwise the first candidate file providing a key wins. The config-file
    environment variable controls the write destination; `loadConfig()` itself
-   reads the profile path, not an arbitrary override path.
+   reads the profile path, not an arbitrary override path. It records that path
+   as `__sparkChatProfileConfigFile`: only that file gives its keys to the
+   encrypted store. The server's `instrumentation.ts` then moves any plain key
+   from it into `<userData>/config.secrets.json`, leaving a
+   `saved-encrypted:NAME` marker in its line, and decrypts the store into
+   `process.env`, above `.env.local` and below the launch environment
+   (`lib/secretStore.ts`, docs/ARCHITECTURE-DATA.md "Keys at rest").
 3. Except when `SPARK_CHAT_DEV_URL` is used, default `SPARK_CHAT_DB` to
    `<userData>/spark-chat.db`. The DB module's fallback outside this shell is
    `<cwd>/data/spark-chat.db`.
@@ -101,7 +107,7 @@ used explicit separate profiles/databases/workspaces.
 | `__sparkChatPickFolder(current)` | `dialog.showOpenDialog`; folder selection or `null` on cancel. `app/api/workspace/route.ts` exposes `canBrowse`; browser-only operation falls back to entering a path. |
 | `__sparkChatOpenFile(path)` | `shell.openPath`. `/api/artifacts` POST only reaches it after resolving an existing HTML file inside the run/current workspace. |
 | `__sparkChatRenderPage(url, timeoutMs, signal)` | Hidden Chromium window, no Node integration, isolated ephemeral session, images disabled; loads a page, allows a short JS settle period and returns DOM markup. Cancellation destroys that window. Request/network authorization belongs to the upstream reader, not to this primitive. |
-| `__sparkChatGoogleSecureStorage` | OS-backed `safeStorage` encrypt/decrypt in main only, base64 ciphertext storage. Refuses unavailable encryption and Linux `basic_text`/`unknown` backends. No token/decrypt function is exposed to the renderer. |
+| `__sparkChatSecureStorage` (also `__sparkChatGoogleSecureStorage`) | One frozen bridge: OS-backed `safeStorage` encrypt/decrypt in main only, base64 ciphertext storage, for Google credentials and the app's saved keys (`config.secrets.json`). Refuses unavailable encryption and Linux `basic_text`/`unknown` backends. No token/decrypt function is exposed to the renderer. DPAPI decrypts for any process of the same Windows user, so it guards copies, not other processes. |
 | `__sparkChatOpenGoogleAuthorization(url)` | Accepts only `https://accounts.google.com/o/oauth2/v2/auth` without embedded credentials, then opens the system browser. |
 
 These globals are internal capabilities, not an authenticated RPC protocol.

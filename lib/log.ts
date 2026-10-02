@@ -1,5 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { maskKnownSecrets } from "./secretValues";
 
 /**
  * Profile-local JSON lines beside the database: `<profile>/logs/spark-chat.log`.
@@ -72,7 +73,8 @@ export function log(level: LogLevel, event: string, fields: Record<string, unkno
     mkdirSync(directory, { recursive: true });
     const file = join(directory, FILE);
     rotate(file);
-    appendFileSync(file, `${JSON.stringify({ ts: new Date().toISOString(), level, event, pid: process.pid, ...scrub(fields) })}\n`, "utf8");
+    // On top of the shapes scrub() knows, every key this process holds is removed by value (lib/secretValues.ts).
+    appendFileSync(file, `${maskKnownSecrets(JSON.stringify({ ts: new Date().toISOString(), level, event, pid: process.pid, ...scrub(fields) }))}\n`, "utf8");
   } catch {
     // Another process may hold the file during rotation; the line is dropped and the caller continues.
   }

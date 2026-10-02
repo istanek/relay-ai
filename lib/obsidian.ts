@@ -6,6 +6,7 @@ import { agentJournalMetadata, listAgentMemories, memoryBotId, memorySafeText } 
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { resolveInside, workspaceRoot } from "./workspace";
 import { reviewSummary } from "./reviewPresentation";
+import { maskKnownSecrets } from "./secretValues";
 import type { RunReceipt } from "./types";
 
 export const OBSIDIAN_FOLDERS = ["Reports", "Markdowns", "Code reviews", "Chats", "Assets", "Agents"];
@@ -31,7 +32,8 @@ export function backupAgentRun(runId: string) {
     for (const journal of journals) {
       const botId = memoryBotId(journal.bot_id);
       const notes = restricted ? [] : listAgentMemories(run.workspace, "", botId);
-      const content = restricted ? agentJournalMetadata(runId, botId) : memorySafeText(`---\nsource: RTX Spark AI\ntype: agent-history\nbot_id: ${JSON.stringify(botId)}\nrun_id: ${JSON.stringify(runId)}\nstatus: ${JSON.stringify(run.status)}\n---\n\n${journal.content}\n## Bot memory at task completion\n\n${notes.map(note => `### ${note.key}\n\n${note.value}\n\nScope: ${note.scope}\nSource conversation: ${note.source_conversation_id || "user settings"}\n`).join("\n") || "No saved notes."}\n`);
+      // memorySafeText masks key-named variables; maskKnownSecrets adds the MCP tokens and env values (lib/secretValues.ts).
+      const content = restricted ? agentJournalMetadata(runId, botId) : maskKnownSecrets(memorySafeText(`---\nsource: RTX Spark AI\ntype: agent-history\nbot_id: ${JSON.stringify(botId)}\nrun_id: ${JSON.stringify(runId)}\nstatus: ${JSON.stringify(run.status)}\n---\n\n${journal.content}\n## Bot memory at task completion\n\n${notes.map(note => `### ${note.key}\n\n${note.value}\n\nScope: ${note.scope}\nSource conversation: ${note.source_conversation_id || "user settings"}\n`).join("\n") || "No saved notes."}\n`));
       const digest = createHash("sha256").update(content).digest("hex").slice(0, 16);
       const folder = `Agents/${botId}/History`;
       mkdirSync(resolveInside(folder, vault), { recursive: true });
@@ -82,7 +84,9 @@ export function exportObsidian(input: { kind: "chat" | "report" | "file"; conver
       if (!message.content && !attachments.length) return [];
       return [`## ${message.role === "user" ? "You" : "Spark"} · ${new Date(message.created).toISOString()}\n\n${message.content}${attachments.length ? `\n\nAttachments (names only): ${attachments.map(item => safeText(item.name)).join(", ")}` : ""}`];
     }).join("\n\n---\n\n");
-    files.push({ path: chatPath, content: header("chat", conversation.title) + "Visible conversation text. Internal reasoning and raw tool payloads are excluded.\n\n" + transcript });
+    // A known key that reached the visible transcript (a user pasted it, a model echoed it) is removed by value, as in
+    // receipts and Diagnostics (lib/secretValues.ts): an exported note leaves the app.
+    files.push({ path: chatPath, content: maskKnownSecrets(header("chat", conversation.title) + "Visible conversation text. Internal reasoning and raw tool payloads are excluded.\n\n" + transcript) });
   }
   let mainPath = chatPath;
   if (input.kind === "report") {
@@ -98,11 +102,11 @@ export function exportObsidian(input: { kind: "chat" | "report" | "file"; conver
     if (receipt?.changes.length) parts.push("## Changed files\n\n" + receipt.changes.map(change => `- ${safeText(change.path)} · SHA-256 ${change.sha256}`).join("\n"));
     if (receipt?.sources.length) parts.push("## Sources\n\n" + receipt.sources.filter(source => /^https?:\/\//i.test(source.url)).map(source => `- ${source.url}`).join("\n"));
     parts.push("## Result\n\n" + listMessages(conversation.id).filter(message => message.run_id === run.id && message.role === "assistant" && message.content && message.state !== "rejected").map(message => message.content).join("\n\n"));
-    files.push({ path: mainPath, content: parts.join("\n\n") });
+    files.push({ path: mainPath, content: maskKnownSecrets(parts.join("\n\n")) });
   } else if (input.kind === "file") {
     const root = run?.workspace || workspaceRoot();
     if (input.root !== root) throw new Error("The working folder changed. Reopen the file before exporting.");
-    if (!input.file || isAbsolute(input.file) || /(^|[\\/])(\.env[^\\/]*|config\.env|credentials[^\\/]*|[^\\/]+\.(pem|key|p12|db|sqlite))$/i.test(input.file)) throw new Error("Choose a workspace document, image or code file.");
+    if (!input.file || isAbsolute(input.file) || /(^|[\\/])(\.env[^\\/]*|config\.env|config\.secrets[^\\/]*|credentials[^\\/]*|[^\\/]+\.(pem|key|p12|db|sqlite))$/i.test(input.file)) throw new Error("Choose a workspace document, image or code file.");
     const path = resolveInside(input.file, root), stat = statSync(path), ext = extname(path).toLowerCase();
     if (!stat.isFile() || stat.size > 20 * 1024 * 1024) throw new Error("Exports are limited to 20 MiB per file.");
     const bytes = readFileSync(path), digest = createHash("sha256").update(bytes).digest("hex");

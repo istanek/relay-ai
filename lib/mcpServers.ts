@@ -7,6 +7,7 @@ import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { saveConfigValues } from "./credentials";
 import { combinedSignal } from "./limits";
 import { prepareMcpLaunch } from "./mcpRuntime";
+import { isSecretMarker } from "./secretStore";
 
 export type McpServerConfig = { id: string; name: string; enabled: boolean; transport: "stdio" | "http" | "sse"; url: string; command: string; args: string[]; cwd: string; env: Record<string, string>; token: string; sourceUrl?: string; requiredEnv?: string[]; authentication?: "none" | "bearer" | "oauth" };
 type Session = { client: Client; fingerprint: string; toolCount: number };
@@ -38,18 +39,26 @@ class ManagedStdioTransport extends StdioClientTransport {
 export function mcpServers(): McpServerConfig[] {
   try { const list = JSON.parse(Buffer.from(process.env.SPARK_MCP_SERVERS || "", "base64").toString("utf8")); return Array.isArray(list) ? list.slice(0, 16) : []; } catch { return []; }
 }
+/**
+ * A server as it can be used now: a token or env value still marked as saved in the encrypted store (a start that could
+ * not open it, lib/secretStore.ts) is no credential, so it is neither sent nor counted. The raw configuration keeps the
+ * marker, so a save carries it back.
+ */
+function usable(server: McpServerConfig): McpServerConfig {
+  return { ...server, token: isSecretMarker(server.token) ? "" : server.token, env: Object.fromEntries(Object.entries(server.env || {}).filter(([, value]) => !isSecretMarker(value))) };
+}
 function safeError(error: unknown) {
   let message = error instanceof Error ? error.message : String(error);
   for (const server of mcpServers()) for (const value of [server.token, ...Object.values(server.env)]) if (value && value.length >= 4) message = message.replaceAll(value, "[redacted]");
   return message.slice(0, 600);
 }
-export function mcpRequirements(server: McpServerConfig) {
-  const missing = (server.requiredEnv || []).filter(name => !server.env[name]?.trim());
+export function mcpRequirements(configured: McpServerConfig) {
+  const server = usable(configured), missing = (server.requiredEnv || []).filter(name => !server.env[name]?.trim());
   if (server.authentication === "bearer" && !server.token) missing.push("Bearer token");
   return { missing, oauth: server.authentication === "oauth" };
 }
 export function publicMcpServers() {
-  return mcpServers().map(({ token, env, ...server }) => ({ ...server, tokenConfigured: Boolean(token), envNames: Object.keys(env),
+  return mcpServers().map(usable).map(({ token, env, ...server }) => ({ ...server, tokenConfigured: Boolean(token), envNames: Object.keys(env),
     ...mcpRequirements({ ...server, token, env }),
     status: mcpRequirements({ ...server, token, env }).oauth ? "needs_oauth" : mcpRequirements({ ...server, token, env }).missing.length ? "needs_credentials" : sessions().has(server.id) ? "connected" : connecting().has(server.id) ? "connecting" : errors().has(server.id) ? "error" : "disconnected",
     error: errors().get(server.id) || "", tools: sessions().get(server.id)?.toolCount ?? 0 }));
@@ -114,8 +123,9 @@ export async function disconnectMcp(id?: string) {
 }
 async function connection(id: string, signal?: AbortSignal): Promise<Session> {
   signal?.throwIfAborted();
-  const server = mcpServers().find(item => item.id === id && item.enabled);
-  if (!server) throw new Error("This MCP server is disabled or no longer configured.");
+  const configured = mcpServers().find(item => item.id === id && item.enabled);
+  if (!configured) throw new Error("This MCP server is disabled or no longer configured.");
+  const server = usable(configured);
   const requirements = mcpRequirements(server);
   if (requirements.oauth) throw new Error("OAuth sign-in is not supported yet. The server is saved in Settings → Accounts and MCP → MCP servers, but is not connected.");
   if (requirements.missing.length) throw new Error(`Add ${requirements.missing.join(", ")} in Settings → Accounts and MCP → MCP servers → ${server.name}. Do not send credentials in chat.`);
@@ -143,7 +153,7 @@ async function connection(id: string, signal?: AbortSignal): Promise<Session> {
         : new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers: auth, redirect: "error" }, fetch: secureFetch, reconnectionOptions: { maxRetries: 0, maxReconnectionDelay: 1000, initialReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1 } });
       if (transport instanceof StdioClientTransport) transport.stderr?.on("data", () => {});
       await client.connect(transport, { timeout: server.transport === "stdio" ? 120000 : 15000, signal: setupSignal });
-      if (generation !== generations().get(id) || JSON.stringify(mcpServers().find(item => item.id === id && item.enabled)) !== JSON.stringify(server)) throw new Error("MCP configuration changed while connecting; connect again.");
+      if (generation !== generations().get(id) || JSON.stringify(mcpServers().find(item => item.id === id && item.enabled)) !== JSON.stringify(configured)) throw new Error("MCP configuration changed while connecting; connect again.");
       const session = { client, fingerprint, toolCount: 0 }; sessions().set(id, session); errors().delete(id); return session;
     } catch (error) { await client.close().catch(() => {}); const detail = safeError(error); errors().set(id, detail); throw new Error(detail); }
     finally { if (opening().get(id) === client) opening().delete(id); if (controllers().get(id) === controller) controllers().delete(id); }

@@ -254,7 +254,10 @@ Added 2026-09-23 (branch `refactor/architecture-hardening`):
   passes. Long tool results now keep failure lines when excerpted (`evidenceExcerpt`); small talk
   answered in kind is the requested outcome. Details and the residual case in
   `docs/JEV-REVIEW-2026-09-23.md`, section "fáze C". The user's own judgments are still to be
-  labelled (`scripts/jev-judgments-report.mjs --csv`, run from the user's side).
+  labelled (`scripts/jev-judgments-report.mjs --csv`, run from the user's side). A live run
+  needs `TYPESAFE_API_KEY` in the environment: since keys are encrypted at rest the profile's
+  `config.env` holds only a `saved-encrypted:` marker, and the script stops (exit 2) rather
+  than send it.
 - **Test runner.** `scripts/test.mjs` now defaults `SPARK_CHAT_DB` to `:memory:`.
   A test that touched the database before its own setup wrote into the developer's
   `data/spark-chat.db` (28 fixture conversations had accumulated there); those rows
@@ -1217,6 +1220,21 @@ not establish native x64/macOS behavior or the quality of a live external model.
 - Keep credentials server-side. Never commit `.env.local`, `config.env`, chat DBs,
   personal memory/profiles, model weights or raw private provider dumps. Run
   `node scripts/audit-source.mjs` on the intended index before publication.
+- Since `feature/keys-at-rest` the desktop app keeps saved keys in the profile's
+  `config.secrets.json` (safeStorage/DPAPI, `lib/secretStore.ts`), not in
+  `config.env`, which keeps a `saved-encrypted:NAME` marker per key so that
+  1.0.6 or a start that cannot open the store copies the marker instead of
+  blanking (deleting) the key; the first start moves plain ones there. It
+  decrypts for any process of the same OS user: treat it like `config.env`,
+  never print or commit it. Its key is the profile's `Local State`: never delete
+  that file in a real profile. 1.0.6 and older cannot read it. A save that
+  cannot read the store is refused; one whose encryption fails keeps the
+  stored keys' markers and writes only new or changed keys in plain text. To
+  remove a key by hand write `NAME=`; a deleted line brings the key back.
+  `scripts/ui-keys-at-rest.mjs` checks it. The opt-in live scripts
+  `scripts/jev-eval.mjs` and `scripts/ui-real-services.mjs` do not open the
+  store: they take a marked key from the environment (`TYPESAFE_API_KEY`,
+  `LLM_<ID>_KEY`) and stop, naming the variable, when it is missing.
 - Tests use local mock services and temporary DB/config/workspace. Paid inference,
   real user schedules and personal files are not necessary for regression checks.
 - Capture only the app's own surface with `webContents.capturePage()` for Electron
