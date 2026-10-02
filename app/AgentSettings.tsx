@@ -62,8 +62,10 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
   const [keyConfigured, setKeyConfigured] = useState(false);
   // "os": saved keys are encrypted with the operating system's key store (lib/secretStore.ts).
   const [keyProtection, setKeyProtection] = useState<"os" | "plaintext">("plaintext");
-  // Saved keys this start could not open: kept, and a save keeps them; the sentence is Diagnostics' own.
+  // Saved keys this start could not open (kept, and a save keeps them) or an OS store that failed to save: Diagnostics' sentence.
   const [keyNotice, setKeyNotice] = useState("");
+  // A save after which the OS key store failed (lib/secretStore.ts): saved, but its keys stay plain text for now.
+  const [savedNotice, setSavedNotice] = useState("");
   const [testResults, setTestResults] = useState<Record<string, string>>({});
   const [testing, setTesting] = useState("");
   const card = useRef<HTMLDivElement>(null);
@@ -86,13 +88,18 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
       ? { ...current, endpoints: [...current.endpoints, localConnection] } : current);
   }, [localConnection]);
   const save = async () => {
-    setSaving(true); setError("");
+    setSaving(true); setError(""); setSavedNotice("");
     try {
       const response = await fetch("/api/agent-settings", { method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...settings, connections, removeTypeSafeKey, ...(typeSafeKey ? { typeSafeApiKey: typeSafeKey } : {}) }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
-      setTypeSafeKey(""); onSaved(); onClose();
+      setTypeSafeKey(""); onSaved();
+      // A key notice this save brought (the OS key store failed to save): the editor stays open, showing the saved state.
+      const notice = typeof data.keyNotice === "string" ? data.keyNotice : "";
+      if (!notice || notice === keyNotice) { onClose(); return; }
+      setSettings(data.settings); setConnections(data.connections); setKeyConfigured(data.typeSafeKeyConfigured); setRemoveTypeSafeKey(false);
+      setKeyProtection(data.keyProtection === "os" ? "os" : "plaintext"); setKeyNotice(notice); setSavedNotice(`Settings saved. ${notice}`);
     } catch (error) { setError((error as Error).message); }
     finally { setSaving(false); }
   };
@@ -159,6 +166,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
       <div className="sp-settings-content">
       <header><h2>{sections.find(([id]) => id === tab)?.[1]}</h2><button type="button" onClick={onClose} aria-label="Close settings" disabled={saving}>×</button></header>
       {error && <p className="sp-modal-warn" role="alert">{error}</p>}
+      {savedNotice && <p className="sp-modal-warn" role="status">{savedNotice}</p>}
       {settings && connections ? <fieldset className="sp-settings-body" disabled={saving}>
         {tab === "local" && localModels}
         {tab === "transfer" && <BotTransfer endpoints={endpoints} onImported={onBotsImported} />}
@@ -192,7 +200,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
           <div className="sp-connections-intro"><p className="sp-modal-note">Manage where your models run. Keys stay on this device{keyProtection === "os" ? ", encrypted with the operating system’s key store" : ""}.</p>
             <label className="sp-add-connection"><span>Add connection</span><select aria-label="Add connection" value="" disabled={connections.endpoints.length >= 16} onChange={event => addConnection(event.target.value)}><option value="">+ Add</option>{Object.entries(presets).map(([id, preset]) => <option value={id} key={id}>{preset.label}</option>)}</select></label>
           </div>
-          {keyNotice && <p className="sp-modal-note" role="status">{keyNotice}</p>}
+          {keyNotice && !savedNotice && <p className="sp-modal-note" role="status">{keyNotice}</p>}
           {connections.endpoints.map(endpoint => {
             const expanded = expandedConnection === endpoint.id, discovered = endpoints.find(item => item.id === endpoint.id);
             let address = endpoint.baseUrl; try { address = new URL(address).host; } catch { /* A new connection can have no URL yet. */ }

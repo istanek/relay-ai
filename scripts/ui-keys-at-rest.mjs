@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -16,7 +16,9 @@ import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
  * saved-encrypted:NAME marker per key: a key 1.0.6 saved again in plain text replaces the stored one at the next start
  * and the Jev key it did not touch stays; a store that does not open (another computer's ciphertext) is kept aside,
  * Settings names the keys, and saving Settings keeps their markers, so the keys open again once the store is back.
- * Every key is a random marker and no value is printed. Captures only the app's own window.
+ * Later in a session: when the OS store refuses to encrypt, a key entered then stays plain text until a start moves it,
+ * the stored key keeps its marker and Settings stays open saying so; when another program holds the store, the save is
+ * refused and nothing is written. Every key is a random marker and no value is printed. Captures only the app's own window.
  *
  *   SPARK_PLAYWRIGHT_MODULE=<playwright/index.mjs> SPARK_BUILD_DIR=.next-check node --experimental-strip-types --no-warnings --import ./tests/register.mjs scripts/ui-keys-at-rest.mjs
  */
@@ -24,8 +26,9 @@ const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorksp
 const workspace = join(temp.path, "workspace"), profile = join(temp.path, "profile"), output = join(root, "tests/.tmp/ui-keys-at-rest");
 for (const folder of [workspace, profile, output]) mkdirSync(folder, { recursive: true });
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
-const marker = randomBytes(6).toString("hex"), connectionKey = `app-${marker}-connection-key`, jevKey = `app-${marker}-jev-key`, reenteredKey = `app-${marker}-reentered-key`;
-// The connection key the provider must receive now: the one entered in Settings, later the one 1.0.6 saved again.
+const marker = randomBytes(6).toString("hex"), connectionKey = `app-${marker}-connection-key`, jevKey = `app-${marker}-jev-key`, reenteredKey = `app-${marker}-reentered-key`, laterKey = `app-${marker}-later-key`;
+// The connection key the provider must receive now: the one entered in Settings, later the one 1.0.6 saved again, last
+// the one entered while the OS store failed.
 let expectedKey = connectionKey;
 const config = join(profile, "config.env"), store = join(profile, "config.secrets.json"), logFile = join(profile, "logs", "spark-chat.log");
 // What the model's command prints: both files, so the test sees exactly what a command could read.
@@ -43,7 +46,8 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
   const text = JSON.stringify(user?.content ?? "");
   if (text.includes("Read the configuration")) return reply(response, { calls: [{ name: "run_command", args: { command: PROBE } }] });
   // A distinct answer per step, so a reopened conversation's earlier answer never satisfies a later wait.
-  return reply(response, { content: text.includes("after 1.0.6") ? "Answer after 1.0.6." : text.includes("store came back") ? "Answer after the store came back." : "Restart works." });
+  return reply(response, { content: text.includes("after 1.0.6") ? "Answer after 1.0.6." : text.includes("store came back") ? "Answer after the store came back."
+    : text.includes("store failed") ? "Answer after the store failed." : "Restart works." });
 }, { metadata: true });
 const freePort = async () => { const probe = createServer(); await new Promise(done => probe.listen(0, "127.0.0.1", done)); const { port } = probe.address(); await new Promise(done => probe.close(done)); return port; };
 const capture = async name => {
@@ -196,10 +200,58 @@ try {
   assert.equal(back.keys.protection, "os"); assert.deepEqual(back.keys.notOpened, []); assert.equal(back.keys.saved, 2);
   for (const path of [config, store, logFile]) assert.equal(plainOnDisk(path), false, path);
   results.checks.storeBack = true;
+
+  // The OS store refuses to encrypt during the session (the bridge swapped for one whose encrypt throws): a key entered
+  // now is saved in plain text until a start moves it, the stored Jev key keeps its marker, and Settings stays open
+  // saying so instead of closing.
+  await app.evaluate(() => {
+    const bridge = globalThis.__sparkChatSecureStorage;
+    globalThis.__sparkChatSecureStorageKept = bridge;
+    globalThis.__sparkChatSecureStorage = Object.freeze({ isAvailable: bridge.isAvailable, decrypt: bridge.decrypt, encrypt() { throw new Error("fixture: the OS store refused"); } });
+  });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const failing = page.getByRole("region", { name: "Settings", exact: true });
+  const later = failing.getByRole("region", { name: "Fixture", exact: true });
+  await later.getByRole("button", { name: /Fixture/ }).click();
+  await later.getByLabel("API key", { exact: true }).fill(laterKey);
+  const failedSave = page.waitForResponse(response => response.url().endsWith("/api/agent-settings") && response.request().method() === "POST");
+  await failing.getByRole("button", { name: "Save settings", exact: true }).click();
+  const failedResponse = await failedSave, failedBody = await failedResponse.json();
+  assert.equal(failedResponse.status(), 200, failedBody.error); assert.equal(failedBody.keyProtection, "plaintext");
+  await failing.getByText(/^Settings saved\. The operating system's key store failed to save keys .*2 saved keys already in config\.secrets\.json stay encrypted there/).waitFor();
+  await capture("settings-store-failed.png");
+  const failedConfig = readFileSync(config, "utf8");
+  assert.match(failedConfig, new RegExp(`^LLM_TEST_KEY=${laterKey}$`, "m"), "the key entered now is plain text until a start moves it");
+  assert.match(failedConfig, /^TYPESAFE_API_KEY=saved-encrypted:TYPESAFE_API_KEY$/m, "the key the store holds keeps its marker");
+  expectedKey = laterKey;
+  results.checks.storeFailedAtSave = true;
+
+  // Another program holds the store while the owner saves again: refused, nothing written, and the dialog says why.
+  const held = `${store}.held`, heldConfig = readFileSync(config);
+  renameSync(store, held); mkdirSync(store);
+  const refusedSave = page.waitForResponse(response => response.url().endsWith("/api/agent-settings") && response.request().method() === "POST");
+  await failing.getByRole("button", { name: "Save settings", exact: true }).click();
+  assert.equal((await refusedSave).status(), 400);
+  await failing.getByText(/^Nothing was saved: the encrypted key store \(config\.secrets\.json\) could not be read/).waitFor();
+  await capture("settings-store-held.png");
+  assert.deepEqual(readFileSync(config), heldConfig, "config.env is untouched");
+  renameSync(store, join(temp.path, "held-store-folder")); renameSync(held, store);
+  await app.evaluate(() => { globalThis.__sparkChatSecureStorage = globalThis.__sparkChatSecureStorageKept; });
+  results.checks.storeHeldAtSave = true;
+  await app.close(); app = undefined;
+
+  // A start that can encrypt moves the key that stayed plain; the provider receives it and no file holds a key.
+  await launch();
+  await send("A message after the store failed.", "Answer after the store failed.");
+  assert.ok(authorizations.at(-1), "the key entered while the store failed reaches the provider");
+  assert.deepEqual(markers(), MARKED);
+  assert.deepEqual(await storeContents(laterKey), { names: ["LLM_TEST_KEY", "TYPESAFE_API_KEY"], matches: { LLM_TEST_KEY: true, TYPESAFE_API_KEY: true } });
+  for (const path of [config, store, logFile]) assert.equal(plainOnDisk(path), false, path);
+  results.checks.movedAfterFailure = true;
   assert.deepEqual(errors, []);
   results.passed = true;
   writeFileSync(join(output, "proof.json"), JSON.stringify(results, null, 2));
-  console.log(`PASS keys at rest in the real app: migrated, saved encrypted, Bearer from the store, command found no key, restart works, a 1.0.6 save keeps the other keys, a store that did not open keeps its markers. Evidence: ${output}`);
+  console.log(`PASS keys at rest in the real app: migrated, saved encrypted, Bearer from the store, command found no key, restart works, a 1.0.6 save keeps the other keys, a store that did not open keeps its markers, a failing OS store keeps the stored key's marker and says so, a held store refuses the save. Evidence: ${output}`);
 } finally {
   await app?.close().catch(() => {});
   await provider.close();

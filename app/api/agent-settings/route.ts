@@ -12,9 +12,13 @@ import { sameOriginJson } from "@/lib/http";
 import { protectionNote, savedKeyUnopened, secretProtection } from "@/lib/secretStore";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-/** How keys are kept, and the Diagnostics sentence when saved ones did not open at this start (lib/secretStore.ts). */
+/**
+ * How keys are kept, and the Diagnostics sentence when saved ones did not open at this start or the OS store failed to
+ * save them, so keys went to config.env as plain text (lib/secretStore.ts).
+ */
 function keys() {
-  const state = secretProtection(), closed = state.unopened.length > 0 || (state.storeFile && (state.reason === "unavailable" || state.reason === "read-failed"));
+  const state = secretProtection();
+  const closed = state.unopened.length > 0 || state.reason === "failed" || (state.storeFile && (state.reason === "unavailable" || state.reason === "read-failed"));
   return { keyProtection: state.protection, keyNotice: closed ? protectionNote(state) : "" };
 }
 export async function GET() { return Response.json({ settings: harnessSettings(), connections: connectionSettings(), typeSafeKeyConfigured: typeSafeKeyConfigured(), ...keys() }, { headers: { "cache-control": "no-store" } }); }

@@ -28,8 +28,10 @@ import { log } from "./log";
  *
  * Without the bridge (next dev, tests, a standalone server), when the OS store fails, or when the store file cannot be
  * read at a start, the store is left untouched: keys entered then stay plain text in config.env, a later start that can
- * encrypt moves them, and Diagnostics says which case applies. .env.local and a SPARK_CHAT_CONFIG_FILE other than the
- * profile's own config.env stay plain inputs: never migrated, never rewritten here.
+ * encrypt moves them, and Diagnostics and Settings say which case applies. A save whose store write fails keeps the
+ * markers of the keys the store already holds; one that cannot read the store refuses rather than write them out
+ * (secretWrites). .env.local and a SPARK_CHAT_CONFIG_FILE other than the profile's own config.env stay plain inputs:
+ * never migrated, never rewritten here.
  */
 export const SECRET_STORE_FILE = "config.secrets.json";
 const FORMAT = "spark-chat-secrets";
@@ -48,8 +50,8 @@ export const isSecretMarker = (value: unknown) => markerTarget(value) !== null;
 export type SecureStorage = { isAvailable(): boolean; encrypt(value: string): string; decrypt(value: string): string };
 /**
  * no-desktop: not the desktop app; unavailable: the OS store says no or cannot decrypt anything; read-failed: the store
- * file exists but could not be read at this start; failed: encrypting failed; custom-config: SPARK_CHAT_CONFIG_FILE is
- * not the profile's.
+ * file exists but could not be read at this start; failed: saving into the store (encrypting or writing it) failed at
+ * this start or a later save; custom-config: SPARK_CHAT_CONFIG_FILE is not the profile's.
  */
 export type PlaintextReason = "no-desktop" | "unavailable" | "read-failed" | "failed" | "custom-config";
 export type SecretProtection = {
@@ -287,6 +289,8 @@ export function loadSecrets(): SecretProtection {
     stored = {};
   }
 
+  // What the file holds, for a start whose write fails: Diagnostics then counts only keys that really are encrypted.
+  const onDisk = storedNames(stored);
   // A store kept aside that opens now (its Local State is back) gives what the current one lacks and config.env did not remove.
   const blankNames = new Set(scan.lines.filter(line => line.name && line.first && !line.value).map(line => line.name!));
   const recovered: string[] = [], recoveredFiles: string[] = [];
@@ -362,8 +366,9 @@ export function loadSecrets(): SecretProtection {
   if (mcpAppend !== null) appends.push(`${MCP}=${mcpAppend}`);
 
   const changed = JSON.stringify(Object.entries(next).sort()) !== JSON.stringify(Object.entries(original).sort()) || legacy !== undefined || recoveredFiles.length > 0;
+  let saved = !changed;
   try {
-    if (changed) writeStore(t, next);
+    if (changed) { writeStore(t, next); saved = true; }
     // The store holds them now, so config.env may lose them; if this rename fails, the next start moves them again.
     if (rewrite.size || appends.length) {
       const parts = scan.lines.map((line, index) => !rewrite.has(index) ? line.bytes : rewrite.get(index) === null ? Buffer.alloc(0) : Buffer.from(`${line.prefix}${rewrite.get(index)}${line.eol}`, "utf8"));
@@ -391,8 +396,44 @@ export function loadSecrets(): SecretProtection {
   recorded.unopened = [...new Set([...forgetMarkers(), ...missing])].sort();
   recorded.unreadable = keptAside(t).length > 0;
   if (recorded.unopened.length) log("warn", "secrets.unopened", { names: recorded.unopened });
-  recorded.names = storedNames(next);
+  recorded.names = saved ? storedNames(next) : onDisk;
   return secretProtection();
+}
+
+/**
+ * After the store failed to save: a key it already holds unchanged keeps its line (a marker) and memory, so a failure never
+ * turns stored keys back into plain text; a key that is new or changed is written as plain text, which a later start
+ * moves; a blank removes a stored key only when the user cleared it (config.env's blank then removes it at that start).
+ * MCP tokens and env values the store holds unchanged become markers again; new ones stay as given.
+ */
+function plainWrites(names: string[], values: Record<string, string>, current: Record<string, string>, skip: Set<string>, removals: Set<string>,
+  file: Map<string, string | null | undefined>, env: Record<string, string>) {
+  file.clear(); for (const name of skip) file.set(name, null);
+  for (const key of Object.keys(env)) delete env[key];
+  const stored = parseSecrets(current[MCP_SECRETS]);
+  for (const name of names) {
+    if (skip.has(name)) continue;
+    const value = values[name];
+    if (name === MCP) { file.set(name, value ? markStoredMcp(value, stored) ?? value : value); env[name] = value; continue; }
+    // A marker is no key: written back as it came, never into memory.
+    if (isSecretMarker(value)) { file.set(name, value); continue; }
+    if (Object.hasOwn(current, name) && (value === current[name] || (!value && !removals.has(name)))) { file.set(name, null); continue; }
+    file.set(name, value); env[name] = value;
+  }
+}
+/** A configuration with a marker for each token and env value the store holds as it is; new or changed values stay. */
+function markStoredMcp(raw: string, stored: McpSecrets): string | null {
+  const list = decodeList(raw);
+  if (!list) return null;
+  return encodeList(list.map(item => {
+    if (!item || typeof item !== "object" || typeof item.id !== "string") return item;
+    const before = stored[item.id] ?? {}, out = { ...item } as McpServerLike & Record<string, unknown>;
+    if (typeof item.token === "string" && item.token && item.token === before.token) out.token = MCP_MARK;
+    if (item.env && typeof item.env === "object" && !Array.isArray(item.env)) {
+      out.env = Object.fromEntries(Object.entries(item.env as Record<string, unknown>).map(([name, value]) => [name, typeof value === "string" && value && value === before.env?.[name] ? MCP_MARK : value]));
+    }
+    return out;
+  }));
 }
 
 /**
@@ -401,6 +442,9 @@ export function loadSecrets(): SecretProtection {
  * keys go into the store and config.env gets markers; otherwise they stay plain text. Either way a blank for a key this
  * start could not open keeps its marker: the writer only did not know the key (every Settings save rewrites them all).
  * Only `cleared`, the names the user removed in this build's Settings (a key, its connection), are blanked then.
+ * A store that does not read at save time refuses the save (it throws, nothing is written): writing around it would
+ * put every key it holds into config.env as plain text. A store that reads but does not save keeps its keys' markers
+ * (plainWrites).
  */
 export function secretWrites(values: Record<string, string>, cleared: Iterable<string> = []): { file: Map<string, string | null | undefined>; env: Record<string, string> } {
   const file = new Map<string, string | null | undefined>(), env: Record<string, string> = {};
@@ -413,37 +457,46 @@ export function secretWrites(values: Record<string, string>, cleared: Iterable<s
   const keep = new Set(names.filter(name => name !== MCP && !values[name] && (unopened.has(name) || unknown) && !removals.has(name)));
   for (const name of keep) file.set(name, null);
   if (typeof t !== "string" && (recorded.state === "opened" || recorded.state === "failed")) {
-    try {
-      const current = readStoreFile(t.storage, t.file) ?? {}, next = { ...current }, removed: string[] = [];
-      let mcpUnopened = false;
-      for (const name of names) {
-        if (keep.has(name)) continue;
-        const value = values[name];
-        if (name === MCP) {
-          const merged = value ? mergeMcp(value, parseSecrets(current[MCP_SECRETS])) : null;
-          if (!value) { if (next[MCP_SECRETS]) removed.push(MCP); delete next[MCP_SECRETS]; file.set(name, ""); env[name] = ""; }
-          else if (!merged) { file.set(name, value); env[name] = value; }
-          else { putMcp(next, merged.secrets); file.set(name, merged.config); env[name] = merged.joined; mcpUnopened = merged.unopened > 0; }
-          continue;
-        }
-        const source = markerTarget(value);
-        if (source && current[source] === undefined) { file.set(name, null); continue; }
-        const real = source ? current[source] : value;
-        if (!isKeyValue(real)) { if (Object.hasOwn(next, name)) removed.push(name); delete next[name]; file.set(name, real); env[name] = real; continue; }
-        next[name] = real; file.set(name, UNMARKED.has(name) ? undefined : secretMarker(name)); env[name] = real;
+    let current: Record<string, string>;
+    try { current = readStoreFile(t.storage, t.file) ?? {}; }
+    catch (error) {
+      log("warn", "secrets.store_read_failed", { store: basename(t.file), at: "save" });
+      throw new Error(error instanceof LockedStore
+        ? "Nothing was saved: the encrypted key store (config.secrets.json) did not open. Restart the app; Diagnostics then says what happened to the saved keys."
+        : "Nothing was saved: the encrypted key store (config.secrets.json) could not be read, perhaps because another program such as a backup or a virus scan holds it. Try again in a moment.");
+    }
+    const next = { ...current }, removed: string[] = [];
+    let mcpUnopened = false;
+    for (const name of names) {
+      if (keep.has(name)) continue;
+      const value = values[name];
+      if (name === MCP) {
+        const merged = value ? mergeMcp(value, parseSecrets(current[MCP_SECRETS])) : null;
+        if (!value) { if (next[MCP_SECRETS]) removed.push(MCP); delete next[MCP_SECRETS]; file.set(name, ""); env[name] = ""; }
+        else if (!merged) { file.set(name, value); env[name] = value; }
+        else { putMcp(next, merged.secrets); file.set(name, merged.config); env[name] = merged.joined; mcpUnopened = merged.unopened > 0; }
+        continue;
       }
-      delete next[MCP];
-      writeStore(t, next);
-      if (removed.length) log("info", "secrets.removed", { names: removed });
-      // A key written now is no longer one this start could not open; a kept marker still is. A start whose move failed
-      // stays "failed": config.env still holds the plain keys it left there until a later start moves them.
-      const still = (name: string) => keep.has(name) || !Object.hasOwn(values, name) || (name === MCP && mcpUnopened);
-      Object.assign(recorded, { names: storedNames(next), unopened: recorded.unopened.filter(still) });
-      return { file, env };
-    } catch {
+      const source = markerTarget(value);
+      if (source && current[source] === undefined) { file.set(name, null); continue; }
+      const real = source ? current[source] : value;
+      if (!isKeyValue(real)) { if (Object.hasOwn(next, name)) removed.push(name); delete next[name]; file.set(name, real); env[name] = real; continue; }
+      next[name] = real; file.set(name, UNMARKED.has(name) ? undefined : secretMarker(name)); env[name] = real;
+    }
+    delete next[MCP];
+    try { writeStore(t, next); }
+    catch {
       recorded.state = "failed";
       if (!host.__sparkChatSecretsWarned) { host.__sparkChatSecretsWarned = true; log("warn", "secrets.plaintext", { reason: "failed" }); }
+      plainWrites(names, values, current, keep, removals, file, env);
+      return { file, env };
     }
+    if (removed.length) log("info", "secrets.removed", { names: removed });
+    // A key written now is no longer one this start could not open; a kept marker still is. A start whose move failed
+    // stays "failed": config.env still holds the plain keys it left there until a later start moves them.
+    const still = (name: string) => keep.has(name) || !Object.hasOwn(values, name) || (name === MCP && mcpUnopened);
+    Object.assign(recorded, { names: storedNames(next), unopened: recorded.unopened.filter(still) });
+    return { file, env };
   }
   for (const name of names) if (!keep.has(name)) { file.set(name, values[name]); env[name] = values[name]; }
   return { file, env };
@@ -469,6 +522,7 @@ export function protectionNote(state: SecretProtection): string {
   const kept = state.unopened.length ? ` ${plural(state.unopened.length, "saved key")} (${state.unopened.join(", ")})` : "";
   const stay = " They are kept, not lost, and saving Settings keeps them; a key entered now stays plain text in config.env until a start that opens the store moves it.";
   const unopenedKeys = kept || (state.storeFile ? " the saved keys" : "");
+  const one = state.names.length ? state.names.length === 1 : null;
   const notes: string[] = [];
   if (state.protection === "os") {
     // What needs the owner first: keys that did not open, then the store kept aside, then how the rest are kept.
@@ -483,7 +537,7 @@ export function protectionNote(state: SecretProtection): string {
       "no-desktop": `Keys stay as plain text in the configuration file: the operating system's key store is available only in the desktop app.${kept ? `${kept} saved encrypted in config.secrets.json open only there.` : ""}`,
       unavailable: unopenedKeys ? `The operating system's key store is unavailable at this start, so${unopenedKeys} in config.secrets.json could not be opened.${stay}` : "Keys stay as plain text in config.env: the operating system's key store is unavailable.",
       "read-failed": `config.secrets.json could not be read at this start (another program, such as a backup or a virus scan, may hold it), so${unopenedKeys || " its saved keys"} could not be opened: restart the app to open them.${stay}`,
-      failed: "Keys stay as plain text in config.env: encrypting them with the operating system's key store failed. They move into the encrypted store at a later start that succeeds.",
+      failed: `The operating system's key store failed to save keys (at this start or a later save), so a key still in config.env or entered since stays there as plain text until a later start moves it.${one === null ? "" : ` ${plural(state.names.length, "saved key")} already in config.secrets.json ${one ? "stays" : "stay"} encrypted there; saving Settings keeps ${one ? "it there unless you change it" : "the ones you do not change there"}.`}`,
       "custom-config": `Keys stay as plain text in the configuration file SPARK_CHAT_CONFIG_FILE names, outside the profile.${kept ? `${kept} saved encrypted in the profile open only with the profile's own config.env.` : ""}`,
     }[state.reason ?? "no-desktop"]);
   }

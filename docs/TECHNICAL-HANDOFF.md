@@ -1213,7 +1213,10 @@ not establish native x64/macOS behavior or the quality of a live external model.
   blanking (deleting) the key; the first start moves plain ones there. It
   decrypts for any process of the same OS user: treat it like `config.env`,
   never print or commit it. Its key is the profile's `Local State`: never delete
-  that file in a real profile. 1.0.6 and older cannot read it.
+  that file in a real profile. 1.0.6 and older cannot read it. A save that
+  cannot read the store is refused; one whose encryption fails keeps the
+  stored keys' markers and writes only new or changed keys in plain text. To
+  remove a key by hand write `NAME=`; a deleted line brings the key back.
   `scripts/ui-keys-at-rest.mjs` checks it.
 - Tests use local mock services and temporary DB/config/workspace. Paid inference,
   real user schedules and personal files are not necessary for regression checks.

@@ -130,8 +130,9 @@ configured ACL.
 
 - **What counts as a key:** a config name ending in `_KEY`, `_TOKEN`,
   `_SECRET`, `_PASSWORD` or `_CREDENTIAL(S)` outside the app's internal
-  `SPARK_*` names, plus the token and env values inside `SPARK_MCP_SERVERS`.
-  `LLM_<ID>_CONTEXT_TOKENS` does not count.
+  `SPARK_*` names, plus the token and every non-empty env value inside
+  `SPARK_MCP_SERVERS` (a path or a log level too: which env values are secret
+  is not knowable). `LLM_<ID>_CONTEXT_TOKENS` does not count.
 - **Where:** `config.secrets.json` beside the profile `config.env`:
   `{format, version, cipher, data}` where `data` is one `safeStorage`
   ciphertext of the name/value map (MCP secrets under `SPARK_MCP_SECRETS`, by
@@ -150,7 +151,9 @@ configured ACL.
   that key. `HF_TOKEN` gets no marker, because 1.0.6 would send it with every
   download; nothing rewrites it unasked, so a missing line keeps it. A marker
   is never a key in memory: the start removes it from `process.env`, MCP
-  connections skip it, masking ignores it.
+  connections skip it, masking ignores it. To remove a key by hand, write
+  `NAME=` (blank) or use Settings: deleting its line brings the key back at
+  the next start, because a stored key without a line gets its marker.
 - **Reading:** `instrumentation.ts` calls `loadSecrets()` once per server start,
   before the scheduler and model restore. It decrypts the store into
   `process.env`, where `lib/provider.ts`, search, Jev, Hugging Face and MCP
@@ -182,9 +185,19 @@ configured ACL.
   With a store file that `config.env` does not mark, any blank keeps its line.
   Changing a connection's address while its key did not open asks for the key
   again. A key entered at such a start stays plain text until a start that
-  opens the store moves it; an encryption that fails does the same (`failed`).
-  Diagnostics (`keys.note`, `keys.notOpened`) and Settings say which case
-  applies; the log says it once per start.
+  opens the store moves it. Diagnostics (`keys.note`, `keys.notOpened`) and
+  Settings say which case applies; the log says it once per start.
+- **When the store fails later:** a save in a start that opened the store but
+  cannot read it now (another program holds it, or it no longer decrypts) is
+  refused with nothing written, not even the other settings, and says why
+  (`secrets.store_read_failed` with `at: "save"`): writing around it would put
+  every key it holds into `config.env` as plain text. When encrypting fails
+  (`failed`, at a start or a save), the store and `config.env` stay as they
+  were at a start; a save keeps the marker of each key the store holds
+  unchanged, writes only new or changed keys as plain text, blanks a stored
+  key only for a removal made in Settings, and a later start that can encrypt
+  moves them. Settings then shows the Diagnostics sentence and stays open
+  after the save instead of closing.
 - **Another computer or user, or a deleted `Local State`:** `safeStorage`'s
   key lives in the profile's `Local State` (`os_crypt.encrypted_key`, itself
   DPAPI-encrypted). When the store does not decrypt but the OS store works, the
@@ -199,39 +212,62 @@ configured ACL.
   the keys as saved, but it sends the markers, so those requests fail with 401.
   A key entered again in 1.0.6 is saved there in plain text and replaces the
   stored one at the next start of this build; every key 1.0.6 did not change
-  is kept; a key or connection removed in 1.0.6 is removed. An MCP server added
-  in 1.0.6 keeps the other servers' secrets. Hugging Face gated downloads need
-  the token entered again there.
+  is kept; a key or connection removed in 1.0.6 is removed. MCP servers keep
+  their configuration there, but their tokens and env values are markers, so
+  servers that need them do not start or authenticate; an MCP server added in
+  1.0.6 keeps the other servers' secrets. A scheduled task that runs in 1.0.6
+  on a connection with a saved key fails with 401; a recurring one pauses after
+  three failures in a row, a one-time one after its first
+  (`lib/scheduledTasks.ts`, the same in 1.0.6), and it stays paused until it is
+  resumed. Hugging Face gated downloads need the token entered again there.
 - **What it protects against, and what not:** a copy of the profile or of a
   backup, and reading `config.env` as text (a model's `Get-Content`). DPAPI is
   per user, not per app: any process running as the same Windows user can
   decrypt the store (and read the app's memory). It is not a sandbox.
   [`lib/commandSafety.ts`](../lib/commandSafety.ts) therefore pauses a model's
   action even in Auto mode when its text reaches for the profile: the folder
-  `spark-chat` beside an application-data reference (`%APPDATA%`,
-  `$env:APPDATA`, `AppData\Roaming`, `Application Support`, also as joined
-  parts) or the running app's own profile path, when the path is the folder
-  itself, `config.env`, `config.secrets*`, an 8.3 name, `Local State`, a
-  wildcard or a step up; the roaming folder searched recursively or by
-  wildcard; a key file searched for by name from outside the workspace;
-  DPAPI/Keychain decryption (`ProtectedData`, `CryptUnprotect…`,
+  `spark-chat` right after an application-data reference (`%APPDATA%`,
+  `$env:APPDATA`, `AppData\Roaming`, `Application Support`,
+  `GetFolderPath(26)`, also as joined parts), after a variable or as a
+  relative path in a text that names the roaming folder, or the running app's
+  own profile path, when the path is the folder itself, `config.env`,
+  `config.secrets*`, an 8.3 name, `Local State`, a wildcard or a step up;
+  `Local State` as a path segment or a joined part; the roaming folder taken
+  whole (`-Recurse`, `/s`, robocopy's and xcopy's `/e` and `/mir`, `find`,
+  `rg`, `tar`, `7z`, `Compress-Archive`) or by wildcard; a key file searched
+  for by name, recursively, from outside the workspace; DPAPI/Keychain
+  decryption (`ProtectedData` other than `Protect`, `CryptUnprotect…`,
   `win32crypt`, `crypt32` loaders, `dpapi`, `safeStorage.decrypt…`,
   `ConvertTo-SecureString` without `-AsPlainText`/`-Key`, `SecureStringTo…`,
   `Import-Clixml`, `Unprotect-CmsMessage`, `os_crypt`/`encrypted_key`,
-  `find-generic-password`, `secret-tool lookup`). The body of a PowerShell
-  `-EncodedCommand` (any prefix, `-ec`) is decoded and judged; any encoded or
-  decode-and-run command asks. The check covers `run_command`, fused and
-  contract verification commands, a stdio server `install_mcp_server` would
-  start (command, arguments, folder), and the text `write_file`/`edit_file`
-  would put in a script. Subfolders such as `agent\skills` and `logs`, a
-  workspace `config.env` and the repository `C:\Code\spark-chat` run on. What
-  passes, by design of a text check: names built at run time (`'config.' +
-  'env'`, character codes, a variable holding part of the path), other
-  encodings (hex, compression), a script fetched from the web or written in
-  pieces that never name the files or the decryption, a script saved as prose
-  (`.md`, `.txt`, `.csv`, `.log` are not judged, since reports name DPAPI), a
-  recursive search of the whole home folder for key-like text, and anything
-  the user runs.
+  `find-generic-password`, `secret-tool lookup`). Hidden commands ask too: a
+  PowerShell `-EncodedCommand` (any prefix, `-ec`) whose body is a literal
+  (decoded and judged) or comes from a variable, a subexpression or a file;
+  and base64 decoding together with code that runs text (`iex`,
+  `Start-Process`, a pipe into a shell or runtime, `eval`/`exec`,
+  `execSync`/`spawn`, `os.system`, `subprocess`, `popen`, `sh -c`, `cmd /c`,
+  `-Command`) unless what it runs is a plain string literal. The check covers
+  `run_command`, fused and contract verification commands, a stdio server
+  `install_mcp_server` would start (its command line in its folder, and any
+  argument naming a folder that holds the profile: a drive root, the users or
+  a home folder, its `AppData`, `Roaming`, `.config` or `Library`,
+  `%APPDATA%`, the running profile or a parent of it), and the text
+  `write_file`/`edit_file` would put in a script (by extension, `package.json`,
+  a makefile, a new extensionless file starting with `#!`). Reports and data
+  (`.md`, `.txt`, `.html`, `.json`, `.csv`, `.xml`, `.yaml`) are not judged,
+  since a security digest names DPAPI. Subfolders such as `agent\skills` and
+  `logs`, a workspace `config.env`, `AppData\Local`, a folder named
+  `spark-chat` elsewhere (the repository `C:\Code\spark-chat`), "local state"
+  as words and base64 decoded into a file run on. What passes, by design of a
+  text check: names built at run time (`'config.' + 'env'`, character codes, a
+  variable holding the whole profile path), other encodings (hex,
+  compression, a custom alphabet), base64 decoded into a file that a later
+  command runs, a script fetched from the web or written in pieces that never
+  name the files or the decryption, a script saved under a non-script
+  extension and run through its interpreter, a recursive search of the whole
+  home folder for key-like text, `mcp_call` arguments (never judged: a
+  filesystem server reads any path inside the folders it was given), and
+  anything the user runs.
 - **Leaving the process:** the log, Diagnostics, downloaded receipts, bot
   exports, Obsidian chat and report exports, Obsidian run snapshots and Jev
   evidence remove every known key by value

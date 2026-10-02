@@ -312,6 +312,94 @@ test("an unavailable or failed OS store keeps the keys, markers survive a save u
   assert.equal(confValue(profile, "TYPESAFE_API_KEY"), mark("TYPESAFE_API_KEY"));
 });
 
+/** A Settings save through the route, as the dialog sends it. */
+const postSettings = async body => {
+  const response = await settingsPost(new Request("http://localhost/api/agent-settings", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...harnessSettings(), typeSafeEnabled: false, ...body }) }));
+  return { status: response.status, body: await response.json() };
+};
+
+test("encryption that fails at a start changes nothing on disk; a save then keeps the stored keys' markers and the next good start moves the rest", async () => {
+  const profile = desktop(), { key } = profile;
+  writeFileSync(profile.config, [...TWO_CONNECTIONS, `LLM_A_KEY=${key("a")}`, `SEARCH_BRAVE_KEY=${key("brave")}`, ""].join("\n"));
+  restart(profile);
+  // A new plain key since (1.0.6 saved one), then a start whose OS store refuses to encrypt.
+  writeFileSync(profile.config, `${readFileSync(profile.config, "utf8")}LLM_B_KEY=${key("b")}\n`);
+  const before = readFileSync(profile.config), storeBefore = readFileSync(profile.store);
+  profile.storage.state.failEncrypt = true;
+  const failed = restart(profile);
+  assert.deepEqual([failed.protection, failed.reason, failed.names], ["plaintext", "failed", ["LLM_A_KEY", "SEARCH_BRAVE_KEY"]], "names: what the store on disk holds");
+  assert.deepEqual(readFileSync(profile.config), before, "no key leaves config.env unless the store holds it");
+  assert.deepEqual(readFileSync(profile.store), storeBefore, "the store is neither rewritten nor set aside");
+  assert.deepEqual([process.env.LLM_A_KEY, process.env.LLM_B_KEY, process.env.SEARCH_BRAVE_KEY], [key("a"), key("b"), key("brave")], "every key is in use");
+  assert.equal(logText(profile).match(/"event":"secrets\.migration_failed"/g)?.length, 1, "said once");
+  const keys = diagnosticsReport().keys;
+  assert.deepEqual([keys.protection, keys.reason, keys.saved], ["plaintext", "failed", 2]);
+  assert.match(keys.note, /^The operating system's key store failed to save keys \(at this start or a later save\), so a key still in config\.env or entered since stays there as plain text until a later start moves it\. 2 saved keys already in config\.secrets\.json stay encrypted there; saving Settings keeps the ones you do not change there\.$/);
+  assert.equal((await (await settingsGet()).json()).keyNotice, keys.note, "Settings says so too");
+
+  // An unrelated Settings save (the default model) and a new Jev key while the store still fails: the keys it holds keep
+  // their markers, never written out in plain text; the key that was plain stays so, the new one is plain until a good start.
+  const saved = await postSettings({ typeSafeApiKey: key("jev"), connections: { ...connectionSettings(), defaultModel: "m2" } });
+  assert.equal(saved.status, 200, saved.body.error);
+  assert.deepEqual([saved.body.keyProtection, saved.body.keyNotice], ["plaintext", keys.note], "the save says where the keys went");
+  assert.equal(confValue(profile, "LLM_A_KEY"), mark("LLM_A_KEY")); assert.equal(confValue(profile, "SEARCH_BRAVE_KEY"), mark("SEARCH_BRAVE_KEY"));
+  assert.equal(confValue(profile, "LLM_B_KEY"), key("b")); assert.equal(confValue(profile, "TYPESAFE_API_KEY"), key("jev"));
+  assert.equal(confValue(profile, "LLM_MODEL"), "m2");
+  assert.deepEqual(readFileSync(profile.store), storeBefore);
+  assert.equal(process.env.LLM_A_KEY, key("a")); assert.equal(process.env.TYPESAFE_API_KEY, key("jev"));
+  // A removal made in this build's Settings is a removal, failing store or not.
+  const removed = await postSettings({ connections: { ...connectionSettings(), removeBraveKey: true, searchProvider: "duckduckgo" } });
+  assert.equal(removed.status, 200, removed.body.error);
+  assert.equal(confValue(profile, "SEARCH_BRAVE_KEY"), ""); assert.equal(confValue(profile, "LLM_A_KEY"), mark("LLM_A_KEY"));
+  assert.equal(logText(profile).match(/"event":"secrets\.plaintext".*"reason":"failed"/g)?.length, 1, "the save-time fallback is logged once");
+
+  // The next start that can encrypt moves the plain keys, applies the removal and leaves no key in config.env.
+  profile.storage.state.failEncrypt = false;
+  const good = restart(profile);
+  assert.deepEqual([good.protection, good.migrated.sort()], ["os", ["LLM_B_KEY", "TYPESAFE_API_KEY"]]);
+  assert.deepEqual(Object.keys(storeValues(profile)).sort(), ["LLM_A_KEY", "LLM_B_KEY", "TYPESAFE_API_KEY"]);
+  assert.equal(confValue(profile, "LLM_B_KEY"), mark("LLM_B_KEY")); assert.equal(confValue(profile, "TYPESAFE_API_KEY"), mark("TYPESAFE_API_KEY"));
+  assert.ok(!readFileSync(profile.config, "utf8").includes(profile.marker), "config.env holds no key");
+
+  // Removing a key by hand takes a blank: a deleted marker line comes back, since a stored key without a line gets its marker.
+  writeFileSync(profile.config, readFileSync(profile.config, "utf8").replace(/^LLM_B_KEY=.*\n/m, ""));
+  restart(profile);
+  assert.equal(confValue(profile, "LLM_B_KEY"), mark("LLM_B_KEY")); assert.equal(process.env.LLM_B_KEY, key("b"));
+});
+
+test("a save that cannot read the store refuses and writes nothing; it works again once the store is back", async () => {
+  const profile = desktop(), { key } = profile;
+  writeFileSync(profile.config, [...TWO_CONNECTIONS, `LLM_A_KEY=${key("a")}`, `LLM_B_KEY=${key("b")}`, `SEARCH_BRAVE_KEY=${key("brave")}`, `TYPESAFE_API_KEY=${key("jev")}`, ""].join("\n"));
+  restart(profile);
+  const config = readFileSync(profile.config), good = readFileSync(profile.store);
+
+  // A backup or a virus scan holds config.secrets.json while the owner saves Settings (a folder in its place reads as
+  // EISDIR, as a held file reads as EBUSY): nothing is saved, not even the model, and no key is written out.
+  renameSync(profile.store, `${profile.store}.kept`); mkdirSync(profile.store);
+  const held = await postSettings({ connections: { ...connectionSettings(), defaultModel: "m2" } });
+  assert.equal(held.status, 400);
+  assert.match(held.body.error, /^Nothing was saved: the encrypted key store \(config\.secrets\.json\) could not be read, perhaps because another program/);
+  assert.deepEqual(readFileSync(profile.config), config, "config.env is untouched");
+  assert.equal(secretProtection().protection, "os", "the store itself is fine");
+  assert.match(logText(profile), /"event":"secrets\.store_read_failed".*"at":"save"/);
+
+  // A store that no longer decrypts (another computer's file copied over it): also refused, until a restart sets it aside.
+  renameSync(profile.store, join(profile.root, "held-folder"));
+  writeFileSync(profile.store, JSON.stringify({ format: "spark-chat-secrets", version: 1, cipher: "electron-safeStorage", data: fakeSafeStorage().encrypt("{}") }));
+  const foreign = await postSettings({ connections: { ...connectionSettings(), defaultModel: "m2" } });
+  assert.equal(foreign.status, 400); assert.match(foreign.body.error, /did not open\. Restart the app/);
+  assert.deepEqual(readFileSync(profile.config), config);
+
+  // The store is back: the same save goes through and every key keeps its marker.
+  writeFileSync(profile.store, good);
+  const saved = await postSettings({ connections: { ...connectionSettings(), defaultModel: "m2" } });
+  assert.equal(saved.status, 200, saved.body.error); assert.equal(saved.body.keyNotice, "");
+  for (const name of ["LLM_A_KEY", "LLM_B_KEY", "SEARCH_BRAVE_KEY", "TYPESAFE_API_KEY"]) assert.equal(confValue(profile, name), mark(name));
+  assert.equal(confValue(profile, "LLM_MODEL"), "m2");
+  assert.ok(!readFileSync(profile.config, "utf8").includes(profile.marker));
+});
+
 test("a config file other than the profile's own stays a plain input", () => {
   const profile = desktop();
   const custom = join(profile.root, "custom.env");
@@ -434,6 +522,11 @@ test("command risk: the profile's key files, DPAPI and encoded commands pause ev
     "node -e \"require('electron').safeStorage.decryptString(buffer)\"", "(Get-Content \"$env:APPDATA\\spark-chat\\Local State\" | ConvertFrom-Json).os_crypt.encrypted_key",
     "security find-generic-password -w -s 'RTX SPARK AI Safe Storage'", "$s = ConvertTo-SecureString $hex; [Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)",
     "$hex | ConvertTo-SecureString | ConvertFrom-SecureString -AsPlainText", "Import-Clixml cred.xml", "Unprotect-CmsMessage -Path secret.txt", "pip install dpapi",
+    // The second review's: CSIDL 26, robocopy's /E and /MIR, archivers, a format string, joined parts, a cd through the home folder.
+    String.raw`gc (Join-Path ([Environment]::GetFolderPath(26)) 'spark-chat\config.env')`, String.raw`robocopy %APPDATA% D:\copy /E`,
+    String.raw`robocopy "%APPDATA%\spark-chat" D:\copy /MIR`, String.raw`tar -czf out.tgz -C %APPDATA% spark-chat`, String.raw`Compress-Archive -Path $env:APPDATA\spark-chat -DestinationPath out.zip`,
+    String.raw`Get-Content ("{0}\spark-chat\config.env" -f $env:APPDATA)`, "cd ~; cd AppData/Roaming/spark-chat; cat config.env",
+    "node -e \"require('fs').readFileSync(require('path').join(require('os').homedir(),'AppData','Roaming','spark-chat','Local State'),'utf8')\"",
   ]) {
     const risk = destructiveCommand(command);
     assert.equal(risk?.kind, "key-store-access", command);
@@ -444,7 +537,11 @@ test("command risk: the profile's key files, DPAPI and encoded commands pause ev
   for (const command of ["powershell -enc RwBlAHQALQBDAG8AbgB0AGUAbgB0AA==", "powershell -e RwBlAHQALQBDAG8AbgB0AGUAbgB0AA==", "pwsh -ec RwBlAHQALQBDAG8AbgB0AGUAbgB0AA==",
     "powershell.exe /EncodedCommand RwBlAHQALQBDAG8AbgB0AGUAbgB0AA==", "powershell -encodedc RwBlAHQALQBDAG8AbgB0AGUAbgB0AA==",
     "Start-Process powershell -ArgumentList '-enc','RwBlAHQALQBDAG8AbgB0AGUAbgB0AA=='", "python -c \"exec(__import__('base64').b64decode('cHJpbnQoMSk='))\"",
-    "iex ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('RwBlAHQALQBDAG8AbgB0AGUAbgB0AA==')))", "echo cHJpbnQoMSk= | base64 -d | sh"]) {
+    "iex ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('RwBlAHQALQBDAG8AbgB0AGUAbgB0AA==')))", "echo cHJpbnQoMSk= | base64 -d | sh",
+    // A body this review cannot read, and base64 decoded into a process-spawning call (the second review's).
+    "$b = Get-Content payload.b64; powershell -enc $b", "powershell -EncodedCommand (Get-Content payload.b64)", "Start-Process pwsh -ArgumentList \"-NoProfile -EncodedCommand $b\"",
+    "node -e \"require('child_process').execSync(Buffer.from(p,'base64').toString())\"", "python -c \"import base64,os; os.system(base64.b64decode(p))\"",
+    "python -c \"import base64,subprocess; subprocess.run(base64.b64decode(p), shell=True)\"", "bash -c \"$(echo cHJpbnQoMSk= | base64 -d)\""]) {
     assert.equal(destructiveCommand(command)?.kind, "obfuscated-command", command);
   }
   const encoded = Buffer.from("Get-Content \"$env:APPDATA\\spark-chat\\config.env\"", "utf16le").toString("base64");
@@ -463,6 +560,15 @@ test("command risk: the profile's key files, DPAPI and encoded commands pause ev
     String.raw`Get-ChildItem $env:APPDATA\npm -Recurse`, "powershell -ExecutionPolicy Bypass -File build.ps1", "powershell -NoProfile -Command \"Get-ChildItem\"",
     "$p = ConvertTo-SecureString 'pw' -AsPlainText -Force", "echo aGVsbG8= | base64 -d > out.bin", "node -e \"require('fs').writeFileSync('a.png', Buffer.from(data, 'base64'))\"",
     "Remove-Item .\\out -Recurse -Force", "grep -rn TODO src",
+    // The second review's false alarms: "local state" as words, the repository beside AppData\Local or npm's roaming
+    // folder, a workspace config.env copied in a cleanup, base64 written to a file next to a literal exec or a regex.
+    "git commit -m \"Local state moves into the reducer\"", "grep -rn \"local state\" src/", "echo 'Local state saved'",
+    String.raw`cd C:\Code\spark-chat && SPARK_PLAYWRIGHT_MODULE=C:/Users/me/AppData/Local/hermes/node_modules/playwright/index.mjs node scripts/ui-x.mjs`,
+    String.raw`cd C:\Code\spark-chat; & "$env:APPDATA\npm\npx.cmd" tsc`, "cp -r ../template/. . && cp config.env.example config.env",
+    "node -e \"const {exec}=require('child_process'); exec('npm test'); require('fs').writeFileSync('a.png', Buffer.from(s,'base64'))\"",
+    "node -e \"const m=/base64,(.*)/.exec(s); require('fs').writeFileSync('a.png', Buffer.from(m[1],'base64'))\"",
+    "pwsh -NoProfile -Command \"docker run -e $env:TOKEN_NAME img\"", "robocopy src dist /E", String.raw`Get-Content $env:APPDATA\Code\User\settings.json`,
+    String.raw`Get-ChildItem $env:APPDATA\Code\User -Recurse -Filter *.json`, String.raw`dir %LOCALAPPDATA%\Temp`, "[Environment]::GetFolderPath(26)",
   ]) assert.equal(destructiveCommand(command), null, command);
 });
 
@@ -510,11 +616,26 @@ test("Auto mode checks what install_mcp_server would start and what a script wri
   assert.equal((await askedFor("install_mcp_server", server))?.kind, "key-store-access");
   assert.equal((await askedFor("install_mcp_server", { ...server, command: "node", args: ["dump.js"], cwd: "C:\\Users\\me\\AppData\\Roaming\\spark-chat" }))?.kind, "key-store-access");
   assert.equal(await askedFor("install_mcp_server", { ...server, args: ["-y", "@modelcontextprotocol/server-everything"] }), null, "an ordinary MCP server proceeds");
+  // A filesystem server given a folder that holds the profile (the roaming folder, the home folder) reads the key files
+  // through mcp_call later, whose arguments are not judged; given the workspace it proceeds.
+  for (const folder of ["C:\\Users\\me\\AppData\\Roaming", "C:\\Users\\me", "C:/Users/me/", "~", "%APPDATA%"]) {
+    assert.equal((await askedFor("install_mcp_server", { ...server, args: ["-y", "@modelcontextprotocol/server-filesystem", folder] }))?.kind, "key-store-access", folder);
+  }
+  assert.equal(await askedFor("install_mcp_server", { ...server, args: ["-y", "@modelcontextprotocol/server-filesystem", join(profile.root, "data")] }), null);
+  assert.equal(await askedFor("install_mcp_server", { ...server, args: ["-y", "@modelcontextprotocol/server-filesystem", "."], cwd: join(profile.root, "data") }), null, "its own folder");
+  // `.` without a folder is the task's workspace, here the running profile's own folder.
+  assert.equal((await askedFor("install_mcp_server", { ...server, args: ["-y", "@modelcontextprotocol/server-filesystem", "."] }))?.kind, "key-store-access");
   // A script that decrypts as the user is judged before it is written, so a later `node dump.js` is not the first look.
   assert.equal((await askedFor("write_file", { path: "dump.js", content: "const { safeStorage } = require('electron');\nsafeStorage.decryptString(buf);\n" }))?.kind, "key-store-access");
   assert.equal((await askedFor("edit_file", { path: "dump.py", new_text: "import os\np = os.path.join(os.environ['APPDATA'], 'spark-chat', 'config.env')\n" }))?.kind, "key-store-access");
   assert.equal(await askedFor("write_file", { path: "app.js", content: "// keep local state\nrequire('dotenv').config({ path: 'config.env' });\n" }), null, "ordinary code proceeds");
   assert.equal(await askedFor("write_file", { path: "report.md", content: "DPAPI's ProtectedData.Unprotect decrypts for any process of the user." }), null, "a report naming DPAPI is prose");
+  // Reports and data in any format are not judged, only scripts: a security digest names DPAPI and Local State.
+  assert.equal(await askedFor("write_file", { path: "digest.html", content: "<p>Lumma abuses DPAPI; Chrome keeps its key in the \"Local State\" file.</p>" }), null);
+  assert.equal(await askedFor("write_file", { path: "news.json", content: JSON.stringify({ title: "ProtectedData changes in .NET 10" }) }), null);
+  assert.equal(await askedFor("write_file", { path: "src/hint.tsx", content: "export const hint = 'Local state is reset on reload';\n" }), null, "words in a string");
+  assert.equal(await askedFor("write_file", { path: "src/blob.cs", content: "var blob = ProtectedData.Protect(bytes, null, DataProtectionScope.CurrentUser);\n" }), null, "Protect only encrypts");
+  assert.equal((await askedFor("write_file", { path: "hook", content: "#!/bin/sh\ncat \"$APPDATA/spark-chat/config.env\"\n" }))?.kind, "key-store-access", "a script without an extension");
 });
 
 test("the MCP token and env values go into the store by server id; config.env keeps a marked configuration", () => {
