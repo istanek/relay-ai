@@ -21,8 +21,9 @@ const CONTINUATION = /(?:`|\\|\^)\r?\n\s*/g;
 // cmd's caret escapes the next character (power^shell) and PowerShell's backtick one inside a word or path
 // (Get-Con`tent, spark`-chat): the shell drops both, so every rule judges the text without them.
 const unescape = (text: string) => text.replace(CONTINUATION, " ").replace(/\^(?=[^\r\n])/g, "").replace(/(?<=[\w.:\\/-])`(?=[\w.:\\/-])/g, "");
-// Statements: `;`, `&&`, `||`, newline. A `|` pipeline stays one statement.
-const STATEMENT = /\s*(?:;|&&|\|\||\r?\n)\s*/;
+// Statements: `;`, `&&`, `||`, newline. A `|` pipeline stays one statement. No leading `\s*`: tried at every space of a
+// long run of spaces, it made a split take seconds on 60 KB; callers trim.
+const STATEMENT = /(?:;|&&|\|\||\r?\n)\s*/;
 // Where a command word may start: statement start, after a pipe, a subshell or a call operator, optionally through sudo.
 const AT = String.raw`(?:^|[|(&]\s*)(?:sudo\s+(?:-\S+\s+)*)?`;
 // Redirection operands such as `> /dev/null` or `2>$null` are not deletion targets.
@@ -76,8 +77,10 @@ const RULES: { kind: CommandRisk["kind"]; pattern: RegExp; reason: string; outsi
 // runs, a script fetched from the web or written without naming the files or the decryption, a script saved under a
 // non-script extension and run through its interpreter (only script files are judged when written, lib/toolApprovals.ts,
 // since reports name DPAPI), a recursive search of the whole home folder for key-like text (every file, a bare *),
-// mcp_call arguments (never judged: a filesystem server reads any path inside the folders it was given), and anything
-// the user runs. It asks before the obvious; it does not contain a model that wants the keys.
+// mcp_call arguments (never judged: a filesystem server reads any path inside the folders it was given), a wildcard or
+// step up more than 1,024 characters into a path past the profile or roaming folder, a Join-Path whose 'Local State'
+// comes more than 256 characters after it (both bounds keep the check linear: it runs in the main process), and
+// anything the user runs. It asks before the obvious; it does not contain a model that wants the keys.
 const KEY_REASON = "Reaches for the app's saved keys: the profile folder, its config.env or encrypted key store (config.secrets.json, Local State), or the operating system's decryption (DPAPI, safeStorage, Keychain). Encryption at rest does not stop a program running as you, so approve only if you asked for this.";
 const OBFUSCATED_REASON = "Runs an encoded command, or decodes one and runs it, which hides from this review what it does, including whether it reaches for the app's saved keys. Approve only if you issued this exact command.";
 // The roaming application-data folder the profile sits in, as a shell, a script or a path names it, joined parts included
@@ -99,10 +102,12 @@ const PROFILE_NAME = /(?<![\w.~-])(?:spark-chat|spark-~\d+)(?![\w.~-])/gi;
 const KEY_FILE = /(?<![\w-])config\.(?:env|secrets)(?![\w-])|(?<![\w-])config~\d/i;
 // safeStorage's key file by its exact name as a path segment (\Local State) or a joined part (Join-Path $p 'Local State',
 // , 'Local State'), not the words in a commit message, a grep pattern or a string ("reducer/local state").
-const LOCAL_STATE = /[\\/]Local State(?![\w-])|(?:[,/+]|\b[Jj]oin-[Pp]ath\b[^\n|;]*?)\s*['"`]Local State['"`]/;
+// The Join-Path form looks at most 256 characters ahead, so a text full of Join-Path stays linear.
+const LOCAL_STATE = /[\\/]Local State(?![\w-])|(?:[,/+]|\b[Jj]oin-[Pp]ath\b[^\n|;]{0,256}?)\s*['"`]Local State['"`]/;
 const STORE_INTERNALS = /\bos_crypt\b|\bencrypted_key\b/i;
 // .env files swept from the roaming folder without the profile's name (`$env:APPDATA -Recurse -Filter *.env`).
-const ENV_FILE = /(?<![\w-])[\w*?-]*\.env(?![\w-])/i;
+// Starts only where such a name starts, so a long run of stars stays linear.
+const ENV_FILE = /(?<![\w*?-])[\w*?-]*\.env(?![\w-])/i;
 // Recursion: -Recurse, /s, robocopy's and xcopy's /e and /mir, where /r and for /r, find, rg, and archivers, which take a
 // folder whole. grep's -r/-R clusters count case-sensitively, so PowerShell's -Raw or -Force is none.
 const RECURSION = /(?:^|\s)(?:-recurse|--recursive|-depth)(?![\w-])|(?:^|\s)\/(?:s|e|mir)(?=[\s"']|$)|\b(?:where(?:\.exe)?|for)\s+\/r(?=\s)|(?:^|[\s|;&(])(?:find|rg|fd|tree|tar|7z|compress-archive)\s/i;
@@ -140,10 +145,15 @@ function encodedBodies(text: string): { bodies: string[]; encoded: boolean; indi
   }
   // A body from a variable or a file (`$b = Get-Content p.b64; powershell -enc $b`): among PowerShell's own switches,
   // before -Command or -File, whose text is the command's own (`pwsh -Command "docker run -e $X img"` is none).
+  // Each shell's switches end at the next shell word, which reads its own: a statement of many shell words stays linear.
   let indirect = false;
-  for (const statement of text.split(STATEMENT)) for (const shell of statement.matchAll(SHELL_AT)) {
-    const own = statement.slice(shell.index! + shell[0].length).split(/(?:^|\s)[-/](?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?|f(?:i(?:l(?:e)?)?)?)(?=[\s:]|$)/i)[0];
-    if ([...own.matchAll(ENCODED_INDIRECT)].some(match => encodedSwitch(match[1]))) indirect = true;
+  for (const statement of text.split(STATEMENT)) {
+    const shells = [...statement.matchAll(SHELL_AT)];
+    shells.forEach((shell, index) => {
+      const own = statement.slice(shell.index! + shell[0].length, shells[index + 1]?.index ?? statement.length)
+        .split(/(?:^|\s)[-/](?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?|f(?:i(?:l(?:e)?)?)?)(?=[\s:]|$)/i, 1)[0];
+      if ([...own.matchAll(ENCODED_INDIRECT)].some(match => encodedSwitch(match[1]))) indirect = true;
+    });
   }
   return { bodies, encoded: bodies.length > 0, indirect };
 }
@@ -167,8 +177,12 @@ function ownProfile(): RegExp | null {
   return new RegExp(String.raw`(?<![\w.~-])${head}${parts.slice(drive ? 1 : 0).map(part => String.raw`[\\/]+${escape(part)}`).join("")}(?![\w.~-])`, "gi");
 }
 
-/** The rest of the path after a folder: up to whitespace, a quote or a separator between arguments. */
-const pathAfter = (text: string, index: number) => /^[^\s"'`;|,)\]]*/.exec(text.slice(index))![0];
+/**
+ * The rest of the path after a folder: up to whitespace, a quote or a separator between arguments, and at most 1,024
+ * characters (MAX_PATH is 260): read whole, an unbroken text of many `\Roaming\x` took seconds, in the main process.
+ */
+const PATH_SPAN = 1024;
+const pathAfter = (text: string, index: number) => /^[^\s"'`;|,)\]]*/.exec(text.slice(index, index + PATH_SPAN))![0];
 /** A path past the profile folder reaches for keys when it is the folder itself, a key file, Local State, a wildcard or a step up. */
 const reachesFromProfile = (rest: string) => !/^[\\/]+[^\\/]/.test(rest) || /[*?]|~\d|[\\/]\.\.?(?=[\\/]|$)|^[\\/]+(?:config\b|local$)/i.test(rest);
 
@@ -198,7 +212,7 @@ function profileMentions(text: string): { named: boolean; reach: RegExpMatchArra
 /** The roaming folder read as a whole (nothing after it) or through a wildcard in its first level. */
 function appDataRoot(text: string): { match: RegExpMatchArray; wildcard: boolean } | null {
   for (const match of text.matchAll(APP_DATA_PATH)) {
-    const rest = pathAfter(text, match.index! + match[0].length), first = rest.split(/[\\/]+/)[1] ?? "";
+    const rest = pathAfter(text, match.index! + match[0].length), first = rest.split(/[\\/]+/, 2)[1] ?? "";
     if (!/^[\\/]+[^\\/]/.test(rest)) return { match, wildcard: false };
     if (/[*?]/.test(first)) return { match, wildcard: true };
   }
@@ -206,13 +220,28 @@ function appDataRoot(text: string): { match: RegExpMatchArray; wildcard: boolean
 }
 
 // A wildcard that names the key files (*.env, config.*, *secrets*); a bare * or *.* is a whole-folder sweep, listed as passing.
-const GLOB = /[^\s"'`,;|=\\/]*[*?][^\s"'`,;|=\\/]*/g;
+// Tried only where a word starts: from every character of a long word (a base64 blob) it took seconds.
+const GLOB = /(?<![^\s"'`,;|=\\/])[^\s"'`,;|=\\/]*[*?][^\s"'`,;|=\\/]*/g;
 const KEY_FILE_NAMES = ["config.env", "config.secrets.json"];
+/**
+ * Whether a wildcard (`*`, `?`) matches a whole name, case-insensitively. Not a regular expression: `.*` per star
+ * backtracks exponentially, and twenty stars before an `x` took minutes; this walk is at most pattern × name.
+ */
+function wildcardMatches(wildcard: string, name: string): boolean {
+  const pattern = wildcard.toLowerCase(), text = name.toLowerCase();
+  let at = 0, star = -1, resume = 0;
+  for (let index = 0; index < text.length;) {
+    if (at < pattern.length && (pattern[at] === "?" || pattern[at] === text[index])) { at++; index++; }
+    else if (at < pattern.length && pattern[at] === "*") { star = at++; resume = index; }
+    else if (star >= 0) { at = star + 1; index = ++resume; }
+    else return false;
+  }
+  while (pattern[at] === "*") at++;
+  return at === pattern.length;
+}
 function keyGlob(statement: string): RegExpMatchArray | null {
   for (const match of statement.matchAll(GLOB)) {
-    if (!/[^*?.]/.test(match[0])) continue;
-    const pattern = new RegExp(`^${match[0].replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "i");
-    if (KEY_FILE_NAMES.some(name => pattern.test(name))) return match;
+    if (/[^*?.]/.test(match[0]) && KEY_FILE_NAMES.some(name => wildcardMatches(match[0], name))) return match;
   }
   return null;
 }
@@ -305,8 +334,13 @@ const holdsProfile = (value: string, base = "") => {
 const FOLDER_TOKEN = /^(?:[a-z]:(?:[\\/]|$)|\\|\/(?![a-z]$)|~(?:[\\/]|$)|\$|%\w+%|\.\.(?:[\\/]|$))/i;
 // Calls that give the home or a known folder in a script, and a Unix search from a bare MSYS drive (find /c).
 const HOME_CALL = /\b(?:getfolderpath|homedir|expanduser)\s*\(|\bpath\.home\s*\(|(?:^|[\s;&|(])(?:find|fd|du|ls)\s+(?:-\S+\s+)*\/[a-z](?=[\s;&|)]|$)/i;
-// The key file or a wildcard at the end of a search path names what is searched for, not where.
-const SEARCHED_NAME = /(?<=[\\/])[^\\/]*(?:[*?]|config\.(?:env|secrets)|config~\d|\.env\b)[^\\/]*$/i;
+// The key file or a wildcard at the end of a search path names what is searched for, not where. Read from the last
+// separator: as one regular expression over the token, a long run of stars took seconds.
+const SEARCHED_NAME = /[*?]|config\.(?:env|secrets)|config~\d|\.env\b/i;
+const searchStart = (token: string) => {
+  const cut = Math.max(token.lastIndexOf("/"), token.lastIndexOf("\\")) + 1;
+  return cut > 0 && SEARCHED_NAME.test(token.slice(cut)) ? token.slice(0, cut) : token;
+};
 
 /**
  * The folders a text names, quoted ones whole (C:\Users\John Smith\src); a quoted command is read token by token. find's
@@ -331,7 +365,7 @@ function folderTokens(text: string): string[] {
 function searchesProfileParent(text: string, workspace: string): boolean {
   if (HOME_CALL.test(text) || (workspace && holdsProfile(workspace))) return true;
   return folderTokens(text).some(token => {
-    const folder = token.replace(SEARCHED_NAME, "");
+    const folder = searchStart(token);
     // `/config.env` is a pattern (grep -rn "/config.env" src): no search starts at a file in the root. `\config.env`
     // is dir /s's search of the current drive.
     return !(folder === "/" && token !== "/") && holdsProfile(folder);

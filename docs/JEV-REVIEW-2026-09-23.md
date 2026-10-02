@@ -194,8 +194,10 @@ ne změřené. Fáze C přidává měřicí aparát a první měření:
   scénáři; `tests/jev-eval.test.mjs` hlídá tvar sady, existenci dotazovaných otázek a
   přehodnocení při jiných prazích.
 - **Běh** `node scripts/jev-eval.mjs [--dry] [--only id,id] [--repeat N] [--from results.json]`:
-  postaví scénáře v paměťové databázi, zavolá skutečný `reviewAnswer` (klíč čte z profilového
-  `config.env` jen do procesu, nikdy ho nevypisuje), uloží surové odpovědi do
+  postaví scénáře v paměťové databázi, zavolá skutečný `reviewAnswer` (klíč bere z proměnné
+  prostředí `TYPESAFE_API_KEY` jen do procesu a nikdy ho nevypisuje; profilový `config.env` má
+  od šifrování klíčů jen značku `saved-encrypted:`, kterou skript neposílá a skončí s kódem 2),
+  uloží surové odpovědi do
   `tests/.tmp/jev-eval/results.json` a napíše `report.md`: matici očekávané × získané,
   rozhodnutí per otázka, rozdělení hodnot podle štítku a sweep 270 kombinací prahů
   s penalizací (přehlédnutý concern 5, zbytečný concern 3, ostatní 1).

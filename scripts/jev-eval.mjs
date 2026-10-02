@@ -8,8 +8,11 @@
  * Each scenario in tests/fixtures/jev-eval.json is rebuilt in an in-memory
  * database exactly as a run would leave it (request, tool calls and results,
  * contract, checks), then reviewAnswer() sends the same request the app sends.
- * The API key is read from the profile's config.env into this process only and
- * is never printed or written. Results (raw answers, no key) go to
+ * A live run needs TYPESAFE_API_KEY in the environment: the desktop app keeps
+ * saved keys encrypted (lib/secretStore.ts), so the profile's config.env holds
+ * only a marker, which this script never sends. A plain key in a config.env that
+ * the app has not migrated still counts. The key stays in this process and is
+ * never printed or written. Results (raw answers, no key) go to
  * tests/.tmp/jev-eval/ together with a report and a threshold sweep. --dry
  * builds the states and prints their sizes without calling the service; --from
  * re-runs only the sweep on stored results.
@@ -38,16 +41,22 @@ mkdirSync(outDir, { recursive: true });
 const scenarios = JSON.parse(readFileSync(join(root, "tests/fixtures/jev-eval.json"), "utf8")).scenarios.filter(item => !only.length || only.includes(item.id));
 if (!scenarios.length) { console.error("No scenarios selected."); process.exit(2); }
 
-// The key enters the process environment only; nothing below prints process.env.
+// The key enters the process environment only; nothing below prints process.env. Returns where the key came from, or
+// why there is none: "marker" when config.env says the key is saved encrypted, which only the desktop app opens.
 function loadKey() {
-  if (process.env.TYPESAFE_API_KEY) return true;
+  if (process.env.TYPESAFE_API_KEY) return "environment";
   const path = process.env.SPARK_CHAT_CONFIG_FILE || join(process.env.APPDATA ?? "", "spark-chat", "config.env");
-  if (!existsSync(path)) return false;
+  if (!existsSync(path)) return "none";
   for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
-    const match = /^\s*TYPESAFE_API_KEY\s*=\s*(.+?)\s*$/.exec(line);
-    if (match) { process.env.TYPESAFE_API_KEY = match[1].replace(/^["']|["']$/g, ""); return true; }
+    const match = /^\s*TYPESAFE_API_KEY\s*=(.*)$/.exec(line);
+    if (!match) continue;
+    // The first line of the name decides, as electron/main.js reads it; a blank or a marker is no key.
+    const value = match[1].trim().replace(/^["']|["']$/g, "");
+    if (isSecretMarker(value)) return "marker";
+    if (!value) return "none";
+    process.env.TYPESAFE_API_KEY = value; return "config";
   }
-  return false;
+  return "none";
 }
 
 const temp = join(tmpdir(), `spark-jev-eval-${process.pid}`); mkdirSync(temp, { recursive: true });
@@ -55,6 +64,7 @@ Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", SPARK_LOG_DIR: "", OLLAM
   AGENT_WORKSPACE: temp, SPARK_AGENT_HOME: join(temp, "agent"), SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "", TYPESAFE_ENABLED: "true", AGENT_AUTO_LEARN: "false" });
 
 
+const { isSecretMarker } = await import("../lib/secretStore.ts");
 const db = await import("../lib/db.ts");
 const { beginRun } = await import("../lib/runs.ts");
 const { reviewAnswer, reviewVerdict } = await import("../lib/typesafe.ts");
@@ -72,7 +82,13 @@ let results;
 if (from) {
   results = JSON.parse(readFileSync(from, "utf8")).results;
 } else {
-  if (!dry && !loadKey()) { console.error("No TYPESAFE_API_KEY in the environment or the profile config.env. The desktop app encrypts saved keys (lib/secretStore.ts): set TYPESAFE_API_KEY in the environment for a live run."); process.exit(2); }
+  const source = dry ? "dry" : loadKey();
+  if (source === "marker" || source === "none") {
+    console.error(source === "marker"
+      ? "The profile's config.env says TYPESAFE_API_KEY is saved encrypted (lib/secretStore.ts); only the desktop app opens it. Set TYPESAFE_API_KEY in the environment for a live run."
+      : "No TYPESAFE_API_KEY in the environment or the profile config.env. Set TYPESAFE_API_KEY in the environment for a live run.");
+    process.exit(2);
+  }
   results = [];
   for (const scenario of scenarios) for (let round = 0; round < repeat; round++) {
     const { conv, entry } = build(scenario);

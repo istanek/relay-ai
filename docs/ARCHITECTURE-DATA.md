@@ -159,7 +159,10 @@ configured ACL.
   `process.env`, where `lib/provider.ts`, search, Jev, Hugging Face and MCP
   have always read keys, in memory only. A launch variable still outranks a
   stored key; a stored key outranks `.env.local`. Next.js calls `register()`
-  twice in one standalone server; the second call does nothing.
+  twice in one standalone server; the second call does nothing. Scripts that
+  read the installed `config.env` (`scripts/jev-eval.mjs`,
+  `scripts/ui-real-services.mjs`) never send a marker as a key: they take such
+  a key from their environment, or stop and name the variable.
 - **Migration:** plain key lines in the profile `config.env` (the first value
   of a name, as `electron/main.js` reads it) move into the store and become
   markers in place; every other byte stays, CRLF, BOM, comments and blanks
@@ -288,8 +291,13 @@ configured ACL.
   name the files or the decryption, a script saved under a non-script
   extension and run through its interpreter, a recursive search of the whole
   home folder for key-like text, `mcp_call` arguments (never judged: a
-  filesystem server reads any path inside the folders it was given), and
-  anything the user runs.
+  filesystem server reads any path inside the folders it was given), a wildcard
+  or a step up more than 1,024 characters into a path after the profile or
+  roaming folder, a `Join-Path` whose `'Local State'` comes more than 256
+  characters after it, and anything the user runs. Those two bounds keep the
+  check linear: it runs in the Electron main process, and on 200 KB of
+  repeated `\Roaming\x`, spaces, one long word or twenty stars before an `x`
+  it took seconds to minutes; now milliseconds (`tests/keys-at-rest.test.mjs`).
 - **Leaving the process:** the log, Diagnostics, downloaded receipts, bot
   exports, Obsidian chat and report exports, Obsidian run snapshots and Jev
   evidence remove every known key by value

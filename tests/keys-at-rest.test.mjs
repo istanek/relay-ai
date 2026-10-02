@@ -7,7 +7,7 @@ import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
 import { configPath, loadSecrets, protectionNote, scanConfig, secretMarker, secretProtection, SECRET_STORE_FILE } from "../lib/secretStore.ts";
 import { saveConfigValues } from "../lib/credentials.ts";
 import { commandEnvironment } from "../lib/commandEnvironment.ts";
-import { destructiveCommand } from "../lib/commandSafety.ts";
+import { destructiveCommand, keyStoreReach } from "../lib/commandSafety.ts";
 import { log } from "../lib/log.ts";
 import { closeDb, createConversation, finishRun, getConversation, addMessage, saveReceipt } from "../lib/db.ts";
 import { buildReceipt } from "../lib/receipts.ts";
@@ -653,6 +653,32 @@ test("command risk: the profile's key files, DPAPI and encoded commands pause ev
   assert.equal(destructiveCommand("rg -l KEY -g config.env", String.raw`C:\Users\me`)?.kind, "key-store-access");
   assert.equal(destructiveCommand("rg -l KEY -g config.env", String.raw`C:\Users\me\Spark Workspace`), null);
   assert.equal(destructiveCommand("find .. -name config.env", String.raw`C:\Users\me\Spark Workspace`)?.kind, "key-store-access", "a step up may reach the home folder");
+});
+
+test("the key-reach check stays linear on long texts a model may write: it runs in the Electron main process", () => {
+  // Each shape took seconds at 200 KB (a regular expression scanning to the end from every match or every character),
+  // and twenty stars before an x took minutes; linear, each takes milliseconds. The bound leaves room for a loaded machine.
+  const fill = (unit, size = 200_000) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
+  const shapes = {
+    roaming: fill(String.raw`\Roaming\x`), profile: fill(String.raw`\Roaming\spark-chat\x`), spaces: `${fill(" ")}x`,
+    word: `dir -Recurse ${fill("a")}`, stars: `dir -Recurse ${fill("*")}x`, twentyStars: `dir -Recurse ${"*".repeat(20)}x`,
+    joinPath: fill("Join-Path "), shells: fill("pwsh "), searched: `find /${fill("*")}/x config.env`, envStars: `%APPDATA% ${fill("*")}`,
+  };
+  for (const [name, text] of Object.entries(shapes)) {
+    const started = performance.now();
+    assert.equal(keyStoreReach(text, { command: false, workspace: String.raw`C:\Users\me\Spark Workspace` }), null, name);
+    assert.equal(destructiveCommand(text), null, name);
+    assert.ok(performance.now() - started < 1500, `${name}: ${Math.round(performance.now() - started)} ms`);
+  }
+  // The bounds change no verdict: a reach after a long text, a wildcard of many stars that names the key files, a
+  // Join-Path of Local State, an indirect -EncodedCommand after many shell words.
+  assert.equal(destructiveCommand(`${shapes.roaming} ; type %APPDATA%\\spark-chat\\config.env`)?.kind, "key-store-access");
+  assert.equal(destructiveCommand(`dir C:\\ -Recurse ${"*".repeat(30)}.env`)?.kind, "key-store-access");
+  assert.equal(destructiveCommand("Get-ChildItem ~ -Recurse -Filter CONF?G.*")?.kind, "key-store-access");
+  assert.equal(destructiveCommand("Get-ChildItem ~ -Recurse -Filter *.js"), null);
+  assert.equal(destructiveCommand("$p = Join-Path $env:APPDATA 'spark-chat'; gc (Join-Path $p 'Local State')")?.kind, "key-store-access");
+  assert.equal(destructiveCommand(`${"pwsh ".repeat(500)}-NoProfile -enc $b`)?.kind, "obfuscated-command");
+  assert.equal(destructiveCommand("pwsh -NoProfile -Command \"pwsh -enc $b\"")?.kind, "obfuscated-command");
 });
 
 test("Auto mode pauses a model's command that reads the profile config.env; approved, it finds no key", async () => {
