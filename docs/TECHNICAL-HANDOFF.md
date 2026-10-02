@@ -1242,8 +1242,11 @@ not establish native x64/macOS behavior or the quality of a live external model.
   `LLM_<ID>_KEY`) and stop, naming the variable, when it is missing.
 - Since `feature/agent-browser` (merged 2026-10-02) the desktop app gives the
   agent a `browser` tool ([BROWSER.md](BROWSER.md)): offscreen sessions on
-  in-memory partitions in main, without the app's session header, cookies,
-  keys or environment, and starting no process. Ask mode asks before a
+  in-memory partitions in main, without the app's session header, cookies
+  or keys, and starting no process of its own. Not verified: whether
+  Chromium's renderer processes inherit the main process environment, which
+  holds the decrypted keys after start (only a renderer exploit could read
+  it; page scripts cannot). Ask mode asks before a
   request with an external effect leaves; Auto mode sends it and the result
   lists it. Its schema costs about 478 estimated tokens per request where the
   bridge exists, which on a 16k window means more compaction (BROWSER.md, "What
