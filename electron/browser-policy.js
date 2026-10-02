@@ -299,8 +299,10 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 /**
  * A request that can have an effect outside this machine (docs/BROWSER.md): a method other than GET, HEAD or OPTIONS
- * to an external host, whatever sends it (a form, a frame, fetch, XHR, a beacon). The agent browser holds every such
- * request until the server decides; loopback servers and workspace files are the user's own.
+ * to an external host, whatever sends it (a form, a frame, fetch, XHR, a beacon). The agent browser screens every such
+ * request: one the agent's action caused goes at once in Auto mode (the server passes allowRequests; the reply lists it
+ * in `sent`) and is held for the server's decide in Ask mode; the rest are cancelled or refused in both. Loopback
+ * servers and workspace files are the user's own.
  * @param {{ method?: string, url: string }} details
  */
 export function externalEffect({ method, url }) {
