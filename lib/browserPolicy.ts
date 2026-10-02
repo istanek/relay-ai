@@ -13,12 +13,14 @@ import type { BrowserAction, BrowserScope, ElementFacts, HeldRequest } from "./b
  * are the same code main enforces (electron/browser-policy.js), so the two
  * cannot disagree.
  *
- * The approval boundary is the network: main holds every request the agent's
+ * The approval boundary is the network: main screens every request the agent's
  * action causes that can change something on an external site, and
- * decideRequest says what happens to it. The action classes below are a
- * heuristic over the element (they cannot see the page's JavaScript handlers),
- * so they only word the approval and refuse typing a secret on an external site
- * before anything is typed. The safety anchor is still the empty, account-less
+ * decideRequest says what happens to it: in Auto mode it goes, in Ask mode the
+ * user is asked (the owner's decision of 2026-10-01: a browser that asks in
+ * Auto mode makes no sense). The action classes below are a heuristic over the
+ * element (they cannot see the page's JavaScript handlers), so they only word
+ * the approval and refuse typing a secret on an external site before anything
+ * is typed, in both modes. The safety anchor is still the empty, account-less
  * session; a Jev judgment may only escalate, never authorize (spec B11).
  */
 
@@ -26,7 +28,7 @@ export type ActionClass = "read" | "input" | "interact" | "submit" | "credential
 export type Classification = { class: ActionClass; reason: string };
 export type BrowserTarget = { url: string; scope: BrowserScope; display: string; path?: string };
 export type Decision = { verdict: "allow" } | { verdict: "refuse"; reason: string };
-export type RequestDecision = { verdict: "ask" } | { verdict: "refuse"; reason: string; declined?: boolean };
+export type RequestDecision = { verdict: "allow" } | { verdict: "ask" } | { verdict: "refuse"; reason: string; declined?: boolean };
 
 const MAX_FILE = 64 * 1024 * 1024;
 const DRIVE_OR_UNC = /^[a-zA-Z]:[\\/]|^[\\/]{2}/;
@@ -310,13 +312,13 @@ export function classifyAction({ action, element, key, pageUrl }: { action: Brow
 }
 
 /**
- * Before typing or a key press: what must never happen there. A blocked action is refused everywhere, and writing a
- * password, card number, PIN or other secret (classifyAction's credential: type into such a field, or a key that
- * types into one) is refused on an external site before anything is typed. Everything else runs: whether what the
- * page then sends may leave is decided per request (decideRequest). On the user's own pages (workspace files,
- * loopback servers) secrets may be typed, for dummy logins; main then keeps a typed one from reaching an external
- * site. It fails closed: any other scope (scopeOf's "blocked" for a file outside the workspace, or a missing one)
- * and any unknown class are refused.
+ * Before typing or a key press: what must never happen there, the same in Auto and Ask mode. A blocked action is
+ * refused everywhere, and writing a password, card number, PIN or other secret (classifyAction's credential: type into
+ * such a field, or a key that types into one) is refused on an external site before anything is typed. Everything
+ * else runs: whether what the page then sends may leave is decided per request (decideRequest). On the user's own
+ * pages (workspace files, loopback servers) secrets may be typed, for dummy logins; main then keeps a typed one from
+ * reaching an external site. It fails closed: any other scope (scopeOf's "blocked" for a file outside the workspace,
+ * or a missing one) and any unknown class are refused.
  */
 export function decide(scope: BrowserScope | "blocked", action: ActionClass): Decision {
   if (action === "blocked") return { verdict: "refuse", reason: "this action is out of scope for the built-in browser" };
@@ -327,16 +329,22 @@ export function decide(scope: BrowserScope | "blocked", action: ActionClass): De
   return { verdict: "allow" };
 }
 
+/** Auto mode lets the requests an agent action causes go without asking; any other mode asks (fails closed). */
+export const sendsWithoutAsking = (mode: string) => mode === "auto";
+
 /**
- * A request the agent's action caused that can change something on an external site, held in main: it asks the user,
- * in Auto mode and in Ask mode alike, every time. The network cannot tell a "Next" button's POST from a purchase, so
- * every such request counts as a submit, whatever the element looked like. A request the user declined in this run
- * (same method, origin and path, from the same control) is cancelled again without asking, and without a run nobody can answer, so it is
- * cancelled. Requests the page sends on its own, beacons and ones that carry a password never reach this: main
- * cancels or refuses them.
+ * A request the agent's action caused that can change something on an external site. In Auto mode it goes without a
+ * question (main sends it at once when the server allows the action's requests, lib/browserTool.ts). In Ask mode it
+ * asks the user every time: the network cannot tell a "Next" button's POST from a purchase, so every such request
+ * counts as a submit, whatever the element looked like. A request the user declined in this run (same method, origin
+ * and path, from the same control) is cancelled again without asking, in either mode; in Ask mode without a run
+ * nobody can answer, so it is cancelled. In both modes requests the page sends on its own, beacons and ones that carry
+ * a password never reach this: main cancels or refuses them, and the private-network, app and model-server blocks,
+ * downloads and the other refusals stay.
  */
-export function decideRequest({ canAsk, declined }: { canAsk: boolean; declined: boolean }): RequestDecision {
+export function decideRequest({ mode, canAsk, declined }: { mode: string; canAsk: boolean; declined: boolean }): RequestDecision {
   if (declined) return { verdict: "refuse", declined: true, reason: "the user declined it earlier in this run" };
+  if (sendsWithoutAsking(mode)) return { verdict: "allow" };
   if (!canAsk) return { verdict: "refuse", reason: "it needs the user's approval, which is only possible during an agent run" };
   return { verdict: "ask" };
 }

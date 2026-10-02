@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { displayUrl, urlScope } from "../electron/browser-policy.js";
 import { keyLabel, parseKey } from "../electron/browser-page.js";
 import { saveBrowserScreenshot } from "./artifacts";
-import { blockedOriginsFor, classifyAction, decide, decideRequest, normalizeTarget, requestLabel, requestReason } from "./browserPolicy";
+import { blockedOriginsFor, classifyAction, decide, decideRequest, normalizeTarget, requestLabel, requestReason, sendsWithoutAsking } from "./browserPolicy";
 import { BROWSER_ACTIONS, type BrowserAction, type BrowserApprovalPreview, type BrowserBridge, type BrowserReply, type BrowserRequest, type BrowserScope, type CancelledEntry, type CanvasFigure, type ConsoleEntry, type ElementFacts, type HeldRequest, type PageSnapshot, type RefusedRequest, type RequestEntry, type SnapshotElement } from "./browserTypes";
 import { botIdentity } from "./botTypes";
 import { browserAvailable, browserBridge } from "./browserGuidance";
@@ -25,12 +25,14 @@ import { ensureWorkspace } from "./workspace";
  * The built-in browser as the model's `browser` tool (docs/BROWSER.md). The
  * Electron main process drives Chromium and returns raw, bounded data
  * (electron/browser-sessions.js, lib/browserTypes.ts); this module checks the
- * arguments, resolves targets, refuses secret typing on external sites, asks the
- * user about every request main holds (one the agent's action caused that could
- * change something on an external site, lib/browserPolicy.ts decideRequest),
- * answers main, and turns each reply into at most 6 KB of JSON with the verdict
- * first. Screenshots are saved as workspace files; their pixels go to the model
- * only on `screenshot` and only when it takes images.
+ * arguments, resolves targets, refuses secret typing on external sites, and
+ * decides about every request the agent's action causes that could change
+ * something on an external site (lib/browserPolicy.ts decideRequest): in Auto
+ * mode main sends them at once (allowRequests), in Ask mode main holds them and
+ * the user is asked about each. It answers main and turns each reply into at
+ * most 6 KB of JSON with the verdict first. Screenshots are saved as workspace
+ * files; their pixels go to the model only on `screenshot` and only when it
+ * takes images.
  *
  * One session per run (the run id is its key; `conv:<id>` without a run),
  * shared across handoffs and closed when the run ends (lib/execution.ts). Each
@@ -534,9 +536,25 @@ function actionPhrase(action: "click" | "type" | "press", target: Target, key?: 
 }
 
 type Interaction = { action: "click" | "type" | "press"; args: Args };
-/** What became of a held request (identical ones in one batch count once), as the reply tells the model. */
-type RequestOutcome = { label: string; ids: number[]; result: "sent" | "declined" | "not asked" | "refused" | "gone" | "cancelled"; reason?: string };
-type Interacted = { reply?: BrowserReply; built?: Built; outcome?: "refused"; element?: ElementFacts; requests: RequestOutcome[]; refused: RefusedRequest[]; firstError?: string };
+/**
+ * What became of a request the action caused (identical ones in one batch count once), as the reply tells the model;
+ * `asked` when the user approved it, not when it went in Auto mode.
+ */
+type RequestOutcome = { label: string; ids: number[]; result: "sent" | "declined" | "not asked" | "refused" | "gone" | "cancelled"; reason?: string; asked?: boolean };
+type Interacted = { reply?: BrowserReply; built?: Built; outcome?: "refused"; element?: ElementFacts; requests: RequestOutcome[]; refused: RefusedRequest[]; firstError?: string; sentMore?: number };
+
+const approvalMode = () => harnessSettings().approvalMode === "ask" ? "ask" : "auto";
+/**
+ * Main may send what the action causes at once: Auto mode, unless the user declined a request in this run (in Ask mode,
+ * before switching): then main holds them again, and decideRequest cancels the declined one and lets the rest go.
+ */
+const allowsRequests = (mode: string, state: RunState) => sendsWithoutAsking(mode) && !state.declined.size;
+/** What main sent at once with allowRequests, one outcome per address (method, origin and path). */
+function sentAtOnce(reply: BrowserReply): RequestOutcome[] {
+  const groups = new Map<string, number[]>();
+  for (const item of reply.sent ?? []) groups.set(requestLabel(item), [...(groups.get(requestLabel(item)) ?? []), item.id]);
+  return [...groups].map(([label, ids]) => ({ label, ids, result: "sent" as const }));
+}
 /** Rounds of held requests one action may lead to (the page sends the next after an answer); the last round is cancelled unasked. */
 const MAX_DECISION_ROUNDS = 5;
 /** main's refusal of a field or element that changed between the check and the action. */
@@ -547,8 +565,9 @@ const MAIN_CHANGED = / after it was checked; (nothing was \w+)$/;
  * (lib/browserPolicy.ts decide), and on one main types only into the field that was checked (its fingerprint). Then
  * main acts. The approval boundary is the network, not the element: whatever the page sends as a result that can
  * change something on an external site (a method other than GET, HEAD or OPTIONS: a form, a frame, a script's fetch)
- * main holds and returns as `held`, however the element looked (a contenteditable control, a label, Enter in a frame
- * or a closed shadow root, a carriage return). settleHeld asks the user about each and answers main.
+ * goes at once in Auto mode (main lists it as `sent`); in Ask mode main holds it and returns it as `held`, however
+ * the element looked (a contenteditable control, a label, Enter in a frame or a closed shadow root, a carriage return),
+ * and settleHeld asks the user about each and answers main. Passwords, beacons and the rest are refused in both.
  */
 async function interact(bridge: BrowserBridge, { action, args }: Interaction, context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void): Promise<Interacted> {
   const request: BrowserRequest = { session: state.key, action, ...(args.ref ? { ref: args.ref } : {}), ...(args.text !== undefined && action === "type" ? { text: args.text } : {}), ...(args.key ? { key: args.key } : {}) };
@@ -570,29 +589,34 @@ async function interact(bridge: BrowserBridge, { action, args }: Interaction, co
     checked = { ...(scope === "external" ? { expect: inspected.fingerprint } : {}), ...(secret && action === "type" ? { secret: true } : {}) };
     inspectedElement = element;
   }
-  let reply = await act(bridge, { ...request, ...checked }, context.signal);
+  const mode = approvalMode();
+  let reply = await act(bridge, { ...request, ...checked, ...(allowsRequests(mode, state) ? { allowRequests: true } : {}) }, context.signal);
   adopt(state, reply); count(reply);
   if (reply.error && MAIN_CHANGED.test(reply.error)) reply.error = `${reply.error.replace(MAIN_CHANGED, " while it was being checked; $1")}. Take a snapshot and try again.`;
-  const element = reply.element ?? inspectedElement, firstError = reply.error, requests: RequestOutcome[] = [], refused = [...(reply.refused ?? [])];
+  const element = reply.element ?? inspectedElement, firstError = reply.error, requests: RequestOutcome[] = sentAtOnce(reply), refused = [...(reply.refused ?? [])];
+  let sentMore = reply.sentMore ?? 0;
   // A decline is remembered for this request from this element: the same button sending it again is not asked about,
   // another control that posts to the same endpoint is.
   const source = `${action}:${reply.fingerprint ?? (element ? `${element.role}:${element.name}` : "page")}`;
-  if (reply.held?.length) reply = await settleHeld(bridge, reply, { action, args, element, keyName, secret, source, pageUrl: reply.url || state.url }, context, state, root, count, requests, refused);
-  return { reply, element, requests, refused, ...(firstError ? { firstError } : {}) };
+  if (reply.held?.length) {
+    reply = await settleHeld(bridge, reply, { action, args, element, keyName, secret, source, pageUrl: reply.url || state.url, mode }, context, state, root, count, requests, refused, more => { sentMore += more; });
+  }
+  return { reply, element, requests, refused, ...(firstError ? { firstError } : {}), ...(sentMore ? { sentMore } : {}) };
 }
 
 /**
- * The user decides each held request: the run pauses and the approval card shows the request (method, origin and
- * path, how the page sent it, how many in the batch go to that address) and the action that led to it. Requests to one
- * address in a batch are asked once, and the card counts them. Main holds the session and the requests meanwhile,
+ * Held requests (Ask mode): the user decides each; the run pauses and the approval card shows the request (method,
+ * origin and path, how the page sent it, how many in the batch go to that address) and the action that led to it. In
+ * Auto mode (main held them because the run has a decline) decideRequest lets each go unasked, except a declined one.
+ * Requests to one address in a batch are asked once, and the card counts them. Main holds the session and the requests meanwhile,
  * however long the user takes, and what the page sends meanwhile is held with them. Then main is told (decide):
  * approved ones go, declined ones are cancelled and remembered for the run, and the action goes on, so a request that
  * follows is held and asked about in turn. Without a run nobody can answer, so they are cancelled. The last round, an
  * abort (Stop, Send now) or any failure ends with a final decision: nothing is left held.
  */
-async function settleHeld(bridge: BrowserBridge, first: BrowserReply, action: { action: Interaction["action"]; args: Args; element?: ElementFacts; keyName?: string; secret: boolean; source: string; pageUrl: string },
-  context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void, outcomes: RequestOutcome[], refused: RefusedRequest[]): Promise<BrowserReply> {
-  const mode = harnessSettings().approvalMode === "ask" ? "ask" : "auto", pageScope = urlScope(action.pageUrl, root);
+async function settleHeld(bridge: BrowserBridge, first: BrowserReply, action: { action: Interaction["action"]; args: Args; element?: ElementFacts; keyName?: string; secret: boolean; source: string; pageUrl: string; mode: string },
+  context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void, outcomes: RequestOutcome[], refused: RefusedRequest[], addMore: (more: number) => void): Promise<BrowserReply> {
+  const mode = action.mode, pageScope = urlScope(action.pageUrl, root);
   const bot = context.bot ? botIdentity(context.bot, false) : { id: "agent", name: "The agent", avatar: "✦", color: "#a78bfa" };
   const typed = action.action === "type" ? { text: action.secret ? `(${[...(action.args.text ?? "")].length} characters hidden)` : cut(action.args.text ?? "", 200) } : {};
   let reply = first, settled = false;
@@ -605,28 +629,29 @@ async function settleHeld(bridge: BrowserBridge, first: BrowserReply, action: { 
         const held = items[0], outcome: RequestOutcome = { label, ids: items.map(item => item.id), result: "cancelled" };
         if (last) outcome.reason = "the page kept sending one request after another";
         else {
-          const verdict = decideRequest({ canAsk: Boolean(context.runId), declined: state.declined.has(`${label}|${action.source}`) });
+          const verdict = decideRequest({ mode, canAsk: Boolean(context.runId), declined: state.declined.has(`${label}|${action.source}`) });
           if (verdict.verdict === "refuse") Object.assign(outcome, { result: verdict.declined ? "not asked" : "refused", reason: verdict.reason });
+          else if (verdict.verdict === "allow") outcome.result = "sent";
           else {
             const differ = items.length > 1 && new Set(items.map(item => item.digest ?? item.id)).size > 1;
             const preview: BrowserApprovalPreview = { site: held.origin, page: displayUrl(action.pageUrl, root), action: action.action,
               element: { role: action.element?.role ?? "element", name: cut(action.element?.name ?? "", 80) }, ...typed, ...(action.keyName ? { key: action.keyName } : {}),
               request: { method: held.method, target: held.url, via: held.via, ...(items.length > 1 ? { count: items.length, differ } : {}) },
-              reason: requestReason({ request: held, element: action.element, pageScope, count: items.length }), mode, bot };
+              reason: requestReason({ request: held, element: action.element, pageScope, count: items.length }), bot };
             doing(state, "waiting", `Waiting for your approval: ${label}`);
             const approved = await approveBrowserAction(preview, context, context.workspace ?? root);
             doing(state, "acting", approved ? `Sending ${label}` : `Not sending ${label}: declined`);
             if (!approved) state.declined.add(`${label}|${action.source}`);
-            outcome.result = approved ? "sent" : "declined";
+            Object.assign(outcome, { result: approved ? "sent" : "declined", asked: true });
           }
         }
         for (const id of outcome.ids) decisions.push({ id, allow: outcome.result === "sent" });
         current.push(outcome); outcomes.push(outcome);
       }
       // The last round answers for good: what the page sends after it is cancelled too, not held for a round nobody asks.
-      reply = await act(bridge, { session: state.key, action: "decide", decisions, ...(last ? { final: true } : {}) }, context.signal);
+      reply = await act(bridge, { session: state.key, action: "decide", decisions, ...(last ? { final: true } : allowsRequests(mode, state) ? { allowRequests: true } : {}) }, context.signal);
       adopt(state, reply); count(reply);
-      refused.push(...(reply.refused ?? []));
+      refused.push(...(reply.refused ?? [])); outcomes.push(...sentAtOnce(reply)); addMore(reply.sentMore ?? 0);
       // Approved, but no longer there: the page gave it up, or the session closed while the user decided. Nothing went.
       for (const outcome of current.filter(item => item.result === "sent")) {
         const gone = reply.decided?.find(item => outcome.ids.includes(item.id) && item.outcome === "gone");
@@ -658,7 +683,7 @@ const NOT_SENT: Record<Exclude<RequestOutcome["result"], "sent">, (outcome: Requ
  * did not go, `declined` when the user declined one. When nothing went and something was declined or refused, the
  * action's effect did not happen: `error` tells the model why and what to do, and `head` is the stage line.
  */
-function requestReport({ requests, refused }: { requests: RequestOutcome[]; refused: RefusedRequest[] }, phrase: string): { parts: string[]; fields: Record<string, unknown>; error?: string; head?: string; outcome?: "declined" | "refused" } {
+function requestReport({ requests, refused, sentMore = 0 }: { requests: RequestOutcome[]; refused: RefusedRequest[]; sentMore?: number }, phrase: string): { parts: string[]; fields: Record<string, unknown>; error?: string; head?: string; outcome?: "declined" | "refused" } {
   // Sent requests per address, counted across the rounds: "POST https://shop.example/api (2 requests)".
   const sentCounts = new Map<string, number>();
   for (const item of requests.filter(entry => entry.result === "sent")) sentCounts.set(item.label, (sentCounts.get(item.label) ?? 0) + item.ids.length);
@@ -666,8 +691,10 @@ function requestReport({ requests, refused }: { requests: RequestOutcome[]; refu
   const notSent = [...new Set([...refused.map(item => `${item.method} ${item.url} (refused: ${item.reason})`), ...requests.filter(item => item.result !== "sent").map(item => `${item.label}${item.ids.length > 1 ? ` (${item.ids.length} requests)` : ""} (${NOT_SENT[item.result as Exclude<RequestOutcome["result"], "sent">](item)})`)])];
   if (!sent.length && !notSent.length) return { parts: [], fields: {} };
   const declined = requests.find(item => item.result === "declined"), again = requests.find(item => item.result === "not asked");
-  const fields = { ...(sent.length ? { sent: sent.slice(0, 5) } : {}), ...(notSent.length ? { notSent: notSent.slice(0, 5).map(line => cut(line, 300)) } : {}), ...(declined || again ? { declined: true } : {}) };
-  const parts = [...(sent.length ? [`sent ${sent.length === 1 ? sent[0] : plural(sent.length, "request")} after the user's approval`] : []), ...(notSent.length ? [`${plural(notSent.length, "request")} not sent`] : [])];
+  // Auto mode sends unasked; "after the user's approval" only when the user approved every one of them.
+  const approved = requests.filter(item => item.result === "sent").every(item => item.asked);
+  const fields = { ...(sent.length ? { sent: [...sent.slice(0, 5), ...(sentMore ? [`(+${sentMore} more requests)`] : [])] } : {}), ...(notSent.length ? { notSent: notSent.slice(0, 5).map(line => cut(line, 300)) } : {}), ...(declined || again ? { declined: true } : {}) };
+  const parts = [...(sent.length ? [`sent ${sent.length === 1 && !sentMore ? sent[0] : plural([...sentCounts.values()].reduce((sum, total) => sum + total, sentMore), "request")}${approved ? " after the user's approval" : ""}`] : []), ...(notSent.length ? [`${plural(notSent.length, "request")} not sent`] : [])];
   const outcome = declined || again ? "declined" as const : refused.length || requests.some(item => item.result === "refused") ? "refused" as const : undefined;
   if (sent.length) return { parts, fields, ...(outcome ? { outcome } : {}) };
   const password = refused.find(item => item.kind !== "redirect"), redirect = refused.find(item => item.kind === "redirect");

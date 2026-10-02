@@ -13,8 +13,8 @@ import { fileURLToPath } from "node:url";
  * name that resolves to 127.0.0.1 (DNS rebinding) passes as public, and pages
  * on the user's own machine may reach other loopback services. docs/BROWSER.md
  * and docs/HTTP-PERIMETER.md say so. Requests that can change something on an
- * external site are recognised here (externalEffect) and held in main until the
- * server decides.
+ * external site are recognised here (externalEffect); main holds them until the
+ * server decides, or sends them at once when the server allows them (Auto mode).
  */
 
 const WINDOWS = process.platform === "win32";

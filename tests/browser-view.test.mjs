@@ -10,6 +10,7 @@ import { executeRun } from "../lib/execution.ts";
 import { executeTool } from "../lib/tools.ts";
 import { getBot } from "../lib/bots.ts";
 import { decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
+import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
 import { closeBrowserSession } from "../lib/browserTool.ts";
 import { GET as status, POST as end } from "../app/api/browser/route.ts";
 import { GET as frame } from "../app/api/browser/frame/route.ts";
@@ -104,7 +105,9 @@ test("the line says what the agent does now, never what it types, and that a req
   assert.equal(after.status, "idle"); assert.equal(after.activity, typed.detail);
   for (const line of [during, after]) assert.ok(!JSON.stringify(line).includes("hunter2"), JSON.stringify(line));
   globalThis.__sparkChatBrowser = browser.bridge;
-  // An external order: the line waits for the user, names the request without its query, then says what became of it.
+  // An external order in Ask mode (Auto mode sends it unasked): the line waits for the user, names the request without
+  // its query, then says what became of it.
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "ask" });
   await browse({ action: "open", url: `${SHOP}/item.html` });
   const ordering = browse({ action: "click", ref: "e1" });
   await until(() => pendingApprovals(conversation.id).length > 0, "the approval");
@@ -139,7 +142,8 @@ test("End browser session closes it now; the view says the user ended it, the ag
   // The agent may open again: a new session, and the view follows it.
   await browse({ action: "open", url: "form.html" });
   assert.equal((await view()).body.active, true);
-  // Ended while a request waits for the user: the card goes with the session, and nothing is sent.
+  // Ended while a request waits for the user (Ask mode): the card goes with the session, and nothing is sent.
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "ask" });
   await browse({ action: "open", url: `${SHOP}/item.html` });
   const ordering = browse({ action: "click", ref: "e1" });
   await until(() => pendingApprovals(conversation.id).length > 0, "the approval");

@@ -48,6 +48,12 @@ export type BrowserRequest = {
   decisions?: { id: number; allow: boolean }[];
   /** decide: nothing more will be asked; every held request not approved here is cancelled, and so is what the page sends meanwhile. */
   final?: boolean;
+  /**
+   * click, type, press, decide: the server allows every request with an external effect this action causes (Auto
+   * mode, lib/browserPolicy.ts decideRequest): main sends each at once, as if approved, and lists it in `sent`. A
+   * password, a beacon, a request no action caused and a redirect on to another site are refused or cancelled as ever.
+   */
+  allowRequests?: boolean;
   /** A shorter limit than the action's own (open 20 s, wait ms + 1 s, others 10 s), 1,000–30,000 ms, e.g. a run's remaining time. */
   timeoutMs?: number;
 };
@@ -169,6 +175,8 @@ export type RequestVia = "form" | "frame" | "script" | "beacon" | "report" | "ot
  * is a short hash of its method, full URL and body, equal for identical requests and revealing neither.
  */
 export type HeldRequest = { id: number; method: string; url: string; origin: string; via: RequestVia; digest?: string };
+/** A request the agent's action caused that main sent at once because the server allowed the action's requests (Auto mode). */
+export type SentRequest = { id: number; method: string; url: string; via: RequestVia };
 /** What became of a held request on decide: sent, cancelled, or gone (the page gave it up, the session changed). */
 export type DecidedRequest = { id: number; outcome: "sent" | "cancelled" | "gone"; reason?: string };
 /**
@@ -213,6 +221,9 @@ export type BrowserReply = {
   decided?: DecidedRequest[];
   /** click, type, press, decide: requests refused outright: a password to an external site, or a redirect on to one. */
   refused?: RefusedRequest[];
+  /** click, type, press, decide with allowRequests: what the action caused and main sent at once (at most 20), and how many more. */
+  sent?: SentRequest[];
+  sentMore?: number;
   /** Highest sequence number in the session's buffers. */
   seq: number;
   /** One-off facts: a crash, a cancelled login, a native popup that cannot render here. */
@@ -290,9 +301,10 @@ export type BrowserViewStatus = {
 export const isBrowserScreenshot = (path: string): boolean => /^screenshots\/browser-[0-9a-f]{10}(?:[0-9a-f]{10}|-[0-9a-f]{8})?\.png$/.test(path);
 
 /**
- * What the user confirms before a request the agent's action caused leaves for
- * an external site (ToolApprovalRequest.browser, app/ToolApproval.tsx): the
- * request as main holds it, and the action that led to it. URLs are origin and
+ * What the user confirms in Ask mode before a request the agent's action caused
+ * leaves for an external site (ToolApprovalRequest.browser,
+ * app/ToolApproval.tsx): the request as main holds it, and the action that led
+ * to it. Auto mode does not ask. URLs are origin and
  * path, never a query string; typed text is at most 200 characters and never a
  * secret, because typing into secret fields on external sites is refused before
  * anything happens and a request that carries a password is refused outright.
@@ -313,8 +325,6 @@ export type BrowserApprovalPreview = {
    */
   request: { method: string; target: string; via: RequestVia; count?: number; differ?: boolean };
   reason: string;
-  /** The approval mode at the time: the browser asks in both. */
-  mode: "auto" | "ask";
   /** The bot that acted, without its picture. */
   bot: { id: string; name: string; avatar: string; color: string };
 };

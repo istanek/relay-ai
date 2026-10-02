@@ -39,7 +39,7 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
   const schedule = request.tool === "schedule_task" ? request.schedule : undefined;
   const browser = request.tool === "browser" ? request.browser : undefined;
   const site = browser ? siteName(browser.site) : "";
-  const title = handoff ? "Transfer this task?" : schedule ? (schedule.timing === "Once" ? "Schedule this task?" : "Schedule this recurring task?") : browser ? (browser.mode === "auto" ? "Approval required even in Auto mode" : "Allow this browser request?") : request.risk ? "Approval required even in Auto mode" : "Approval required";
+  const title = handoff ? "Transfer this task?" : schedule ? (schedule.timing === "Once" ? "Schedule this task?" : "Schedule this recurring task?") : browser ? "Allow this browser request?" : request.risk ? "Approval required even in Auto mode" : "Approval required";
   const subtitle = handoff ? `${handoff.from.name} → ${handoff.to.name}` : schedule ? (schedule.requestedBy.id === schedule.bot.id ? `${schedule.bot.name}'s Tasks` : `${schedule.requestedBy.name} → ${schedule.bot.name}'s Tasks`) : browser ? `${STAGE_LABELS.browser} · external site` : STAGE_LABELS[request.tool] || request.tool;
   return <section className="sp-tool-approval" aria-label="Approval required">
     <header><strong>{title}</strong><span>{subtitle}</span></header>

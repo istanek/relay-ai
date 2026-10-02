@@ -14,7 +14,10 @@ import { classifyAction, decide } from "../lib/browserPolicy.ts";
  * Enter (asked about before anything is sent), redirects that would carry a
  * POST on to an external site (refused at once, never arriving), every request
  * of a click's burst and one sent while the user decides (held, never dropped),
- * password fields in closed shadow roots and frames (main finds them with
+ * Auto mode's allowRequests (each request the action causes sent at once and
+ * listed, the reply waiting for a slow answer and the request it starts; beacons,
+ * the page's own POSTs, passwords, redirects on to another site and loopback
+ * still refused), password fields in closed shadow roots and frames (main finds them with
  * DevTools; a dummy one typed key by key never leaves), WebGL with a CDN
  * module, console errors, the request policy (opaque frames inside an external
  * frame included), new windows (followed after the agent's click, refused
@@ -124,10 +127,11 @@ document.getElementById("b").onclick = async () => {
 };</script>`);
   // An external shop's order form, a search whose button posts an order, a form service and the user's own save
   // endpoint: every post is counted with its host, path and body, so a check sees what Enter sent, and when.
-  if (request.method === "POST" && ["/shop/order", "/collect", "/loop/save", "/shop/like", "/shop/beacon", "/shop/collect"].includes(path)) {
+  if (request.method === "POST" && ["/shop/order", "/collect", "/loop/save", "/shop/like", "/shop/beacon", "/shop/collect", "/shop/slow"].includes(path)) {
     let body = "";
     request.on("data", chunk => { body += chunk; });
-    request.on("end", () => { orders.push(`${host}${path} ${body}`); send("text/html", "<!doctype html><title>Received</title><p>Received</p>"); });
+    // /shop/slow answers after 700 ms, as a distant site would: longer than the page stays quiet after the click.
+    request.on("end", () => { orders.push(`${host}${path} ${body}`); setTimeout(() => send("text/html", "<!doctype html><title>Received</title><p>Received</p>"), path === "/shop/slow" ? 700 : 0); });
     return;
   }
   if (path === "/shop/order.html") return send("text/html", `<!doctype html><title>Order</title><h1>Desk lamp</h1><form method="post" action="/shop/order">
@@ -148,7 +152,7 @@ document.getElementById("b").onclick = async () => {
 <form method="post" action="/shop/order"><input type="hidden" name="via" value="label"><button id="labelled" type="submit">Go</button></form>
 <label for="labelled" tabindex="0">Confirm the order</label>
 <div role="button" contenteditable id="buy">Buy now</div>
-<button id="like" type="button">Like</button> <button id="quick" type="button">Quick like</button> <button id="track" type="button">Track</button>
+<button id="like" type="button">Like</button> <button id="quick" type="button">Quick like</button> <button id="track" type="button">Track</button> <button id="slow" type="button">Slow like</button>
 <button id="frame-focus" type="button">Edit in frame</button> <button id="widget-focus" type="button">Edit in widget</button>
 <iframe id="frame" src="/shop/frame.html" width="320" height="60"></iframe>
 <order-widget></order-widget>
@@ -159,6 +163,8 @@ document.getElementById("buy").onclick = () => fetch("/shop/order", { method: "P
 document.getElementById("like").onclick = () => fetch("/shop/like", { method: "POST", body: "like=1" }).then(() => { status.textContent = "Liked"; }, () => { status.textContent = "Like failed"; });
 document.getElementById("quick").onclick = () => fetch("/shop/like", { method: "POST", body: "like=quick", signal: AbortSignal.timeout(800) }).then(() => { status.textContent = "Quick liked"; }, () => { status.textContent = "Quick gave up"; });
 document.getElementById("track").onclick = () => navigator.sendBeacon("/shop/beacon", "click");
+document.getElementById("slow").onclick = () => fetch("/shop/slow", { method: "POST", body: "slow=1" }).then(() => fetch("/shop/like", { method: "POST", body: "like=after-slow" }))
+  .then(() => { status.textContent = "Slow liked"; }, () => { status.textContent = "Slow failed"; });
 document.getElementById("frame-focus").onclick = () => document.getElementById("frame").contentDocument.getElementById("q").focus();
 let widgetField;
 customElements.define("order-widget", class extends HTMLElement { constructor() { super(); const root = this.attachShadow({ mode: "closed" });
@@ -191,8 +197,9 @@ document.getElementById("x").onclick = () => { const r = new XMLHttpRequest(); r
 if (location.search === "?load=1") setTimeout(() => fetch("/hop/r307-load", { method: "POST", body: "via=load" }).catch(() => {}), 200);
 </script>`);
   // An external shop whose approved POST its server sends on to another site, or within its own.
-  if (path === "/shop/pay.html") return send("text/html", `<!doctype html><title>Pay</title><button id="away">Pay elsewhere</button> <button id="same">Pay here</button><p id="s">idle</p><script>
+  if (path === "/shop/pay.html") return send("text/html", `<!doctype html><title>Pay</title><button id="away">Pay elsewhere</button> <button id="same">Pay here</button> <button id="local">Post local</button><p id="s">idle</p><script>
 const s = document.getElementById("s");
+document.getElementById("local").onclick = () => fetch("http://127.0.0.1:${receiver.address().port}/auto-post", { method: "POST", body: "x=1" }).then(() => { s.textContent = "local sent"; }, () => { s.textContent = "local stopped"; });
 document.getElementById("away").onclick = () => fetch("/hop/r307-away", { method: "POST", body: "pay=1" }).then(r => { s.textContent = "away " + r.status; }, () => { s.textContent = "away stopped"; });
 document.getElementById("same").onclick = () => fetch("/hop/r307-same", { method: "POST", body: "pay=2" }).then(r => { s.textContent = "same " + r.status; }, () => { s.textContent = "same stopped"; });
 </script>`);
@@ -765,6 +772,82 @@ try {
   proof.checks.bursts = hops.filter(hop => hop.includes("/burst/"));
   await act({ session: "s-burst", action: "close" });
 
+  // Auto mode (the owner's decision of 2026-10-01): the server allows what the agent's action causes (allowRequests), so
+  // main sends each request with an external effect at once, lists it in `sent` and holds nothing; the reply waits for a
+  // slow answer and for the request that answer starts, and shows the page after them. What holds in both modes still
+  // holds: the page's own POSTs and beacons are cancelled, a password is refused, a redirect on to another site is
+  // refused, and an external page reaches no loopback address.
+  step("Auto mode: allowRequests at the network gate");
+  const sentOf = result => (result.sent ?? []).map(item => `${item.method} ${item.url} ${item.via}`), autoMode = {};
+  let autoPage = ok(await act({ session: "s-auto", action: "open", url: BYPASS, ...base }), "open the bypass page in Auto mode");
+  assert.ok(autoPage.cancelled.some(item => item.url === "http://shop.spark-test.example/shop/collect" && item.reason === "sent while no agent action was running"), JSON.stringify(autoPage.cancelled));
+  let beforeAuto = orders.length;
+  reply = ok(await act({ session: "s-auto", action: "click", ref: refOf(autoPage, "Like"), allowRequests: true }), "Auto mode: a script's POST");
+  assert.equal(reply.held, undefined, "nothing is held in Auto mode");
+  assert.deepEqual(sentOf(reply), ["POST http://shop.spark-test.example/shop/like script"]);
+  assert.match(reply.page.text, /Liked/);
+  assert.deepEqual(orders.slice(beforeAuto), ["shop.spark-test.example/shop/like like=1"], "sent once");
+  // A slow answer (700 ms) and the POST the page sends with it: the reply waits for both.
+  beforeAuto = orders.length;
+  const slowStarted = Date.now();
+  reply = ok(await act({ session: "s-auto", action: "click", ref: refOf(autoPage, "Slow like"), allowRequests: true }), "Auto mode: a slow answer and its follow-up");
+  autoMode.slowAnswerMs = Date.now() - slowStarted;
+  assert.deepEqual(sentOf(reply), ["POST http://shop.spark-test.example/shop/slow script", "POST http://shop.spark-test.example/shop/like script"], JSON.stringify(reply.sent ?? reply.cancelled));
+  assert.match(reply.page.text, /Slow liked/, "the page after the answer");
+  assert.deepEqual(orders.slice(beforeAuto), ["shop.spark-test.example/shop/slow slow=1", "shop.spark-test.example/shop/like like=after-slow"]);
+  // verify4's bypasses go too: a label for a submit button (the page navigates to the answer), Enter in a same-origin frame.
+  reply = ok(await act({ session: "s-auto", action: "click", ref: refOf(autoPage, "Confirm the order"), allowRequests: true }), "Auto mode: a label for a submit button");
+  assert.deepEqual(sentOf(reply), ["POST http://shop.spark-test.example/shop/order form"]); assert.equal(reply.navigated, true); assert.match(reply.page.text, /Received/);
+  assert.equal(orders.at(-1), "shop.spark-test.example/shop/order via=label");
+  autoPage = ok(await act({ session: "s-auto", action: "open", url: BYPASS, ...base }), "open the bypass page again");
+  ok(await act({ session: "s-auto", action: "click", ref: refOf(autoPage, "Edit in frame"), allowRequests: true }), "focus the frame's field");
+  reply = ok(await act({ session: "s-auto", action: "press", key: "Enter", allowRequests: true }), "Auto mode: Enter in a same-origin frame");
+  assert.deepEqual(sentOf(reply), ["POST http://shop.spark-test.example/shop/order frame"]);
+  assert.equal(orders.at(-1), "shop.spark-test.example/shop/order via=frame&q=lamp");
+  beforeAuto = orders.length;
+  reply = ok(await act({ session: "s-auto", action: "click", ref: refOf(autoPage, "Track"), allowRequests: true }), "Auto mode: a beacon");
+  assert.equal(reply.sent, undefined, "a beacon is not sent in Auto mode either");
+  assert.ok(reply.cancelled.some(item => item.url === "http://shop.spark-test.example/shop/beacon" && item.reason === "a beacon or report"), JSON.stringify(reply.cancelled));
+  assert.equal(orders.length, beforeAuto);
+  // One click's burst goes with it; a POST 1.5 s after the click is the page's own by then (docs/BROWSER.md).
+  const hopsBeforeAuto = hops.length, burstAuto = ok(await act({ session: "s-auto", action: "open", url: BURST, ...base }), "open the burst page in Auto mode");
+  reply = ok(await act({ session: "s-auto", action: "click", ref: refOf(burstAuto, "Edit"), allowRequests: true }), "Auto mode: a PUT and a DELETE");
+  assert.deepEqual(sentOf(reply).sort(), ["DELETE http://shop.spark-test.example/burst/item/7 script", "PUT http://shop.spark-test.example/burst/item script"]);
+  reply = ok(await act({ session: "s-auto", action: "click", ref: refOf(burstAuto, "Double"), allowRequests: true }), "Auto mode: a second POST 150 ms later");
+  assert.deepEqual(sentOf(reply), ["POST http://shop.spark-test.example/burst/a script", "POST http://shop.spark-test.example/burst/b script"], JSON.stringify(reply.sent ?? reply.cancelled));
+  reply = ok(await act({ session: "s-auto", action: "click", ref: refOf(burstAuto, "Late"), allowRequests: true }), "Auto mode: a POST 1.5 s later");
+  assert.equal(sentOf(reply)[0], "POST http://shop.spark-test.example/burst/c script");
+  await new Promise(resolve => setTimeout(resolve, 1800));
+  const lateReply = ok(await act({ session: "s-auto", action: "snapshot" }), "after the late POST");
+  autoMode.lateFollowUp = sentOf(reply).includes("POST http://shop.spark-test.example/burst/d script") ? "sent with the action"
+    : lateReply.cancelled.find(item => item.url === "http://shop.spark-test.example/burst/d")?.reason;
+  assert.ok(["sent with the action", "sent while no agent action was running"].includes(autoMode.lateFollowUp), JSON.stringify(lateReply.cancelled.slice(-3)));
+  assert.equal(hops.slice(hopsBeforeAuto).filter(hop => hop.includes("/burst/d")).length, autoMode.lateFollowUp === "sent with the action" ? 1 : 0);
+  // Passwords never leave for an external site, also in Auto mode.
+  const autoLogin = ok(await act({ session: "s-auto", action: "open", url: fileUrl("login.html"), ...base }), "open the login page in Auto mode");
+  ok(await act({ session: "s-auto", action: "type", ref: refOf(autoLogin, "Password"), text: "dummy-secret-42", allowRequests: true }), "type the dummy password");
+  beforeAuto = orders.length;
+  reply = ok(await act({ session: "s-auto", action: "click", ref: refOf(autoLogin, "Log in"), allowRequests: true }), "Auto mode: log in");
+  assert.equal(reply.sent, undefined); assert.deepEqual(reply.refused, [{ method: "POST", url: "http://forms.spark-test.example/collect", reason: "it carries a password to an external site" }]);
+  reply = ok(await act({ session: "s-auto", action: "click", ref: refOf(autoLogin, "Sync settings"), allowRequests: true }), "Auto mode: a script sending the stored password");
+  assert.equal(reply.sent, undefined); assert.deepEqual(reply.refused?.map(item => item.url), ["http://forms.spark-test.example/collect"], JSON.stringify(reply.refused));
+  assert.equal(orders.length, beforeAuto, "no password arrived");
+  // A redirect on to another site is refused; one within the site goes on; an external page's POST to loopback is blocked.
+  const autoPay = ok(await act({ session: "s-auto", action: "open", url: "http://shop.spark-test.example/shop/pay.html", ...base }), "open the pay page in Auto mode");
+  reply = ok(await act({ session: "s-auto", action: "click", ref: refOf(autoPay, "Pay elsewhere"), allowRequests: true }), "Auto mode: a POST its server sends on to another site");
+  assert.deepEqual(sentOf(reply), ["POST http://shop.spark-test.example/hop/r307-away script"]);
+  assert.deepEqual(reply.refused?.map(item => [item.kind, item.url]), [["redirect", "http://pay.spark-other.example/hop/landed-away"]], JSON.stringify(reply.refused));
+  assert.match(reply.page.text, /away stopped/);
+  reply = ok(await act({ session: "s-auto", action: "click", ref: refOf(autoPay, "Pay here"), allowRequests: true }), "Auto mode: a POST its server sends on within its own site");
+  assert.equal(reply.refused, undefined); assert.match(reply.page.text, /same 200/);
+  reply = ok(await act({ session: "s-auto", action: "click", ref: refOf(autoPay, "Post local"), allowRequests: true }), "Auto mode: an external page's POST to loopback");
+  assert.equal(reply.sent, undefined); assert.ok(reply.blocked.some(item => item.url.endsWith("/auto-post") && item.reason === "private-network"), JSON.stringify(reply.blocked.slice(-3)));
+  assert.match(reply.page.text, /local stopped/);
+  assert.deepEqual(hopsOf("landed-away"), []); assert.equal(received, 0, "the loopback receiver was never reached");
+  autoMode.hops = hops.slice(hopsBeforeAuto);
+  proof.checks.autoMode = autoMode;
+  await act({ session: "s-auto", action: "close" });
+
   // (3) Password fields the page script cannot see. Main follows the focus with DevTools into a closed shadow root, a
   // same-origin frame and a cross-site frame (its own process), so the server's classes refuse a key typed there on an
   // external site. On the user's own page a dummy password may be typed key by key, and main keeps what it finds there
@@ -1016,7 +1099,7 @@ try {
   app = null;
 
   proof.passed = true;
-  console.log(`PASS built-in browser sessions: form, external POSTs held at the network (Enter and implicit submission, verify4's bypasses, passwords refused, beacons and background posts cancelled, a 32 s hold honoured; redirects on to an external site refused, bursts and follow-ups held, hidden password fields found), WebGL/CDN, console, request policy and opaque frames, native-dialog guards in every frame, colour pickers, passkeys, no ambient identity, timeouts, limits, concurrent opens and lifecycle. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
+  console.log(`PASS built-in browser sessions: form, external POSTs held at the network (Enter and implicit submission, verify4's bypasses, passwords refused, beacons and background posts cancelled, a 32 s hold honoured; redirects on to an external site refused, bursts and follow-ups held, hidden password fields found), Auto mode's allowRequests (sent at once and listed, a slow answer and its follow-up waited for, beacons, passwords, redirects and loopback still refused), WebGL/CDN, console, request policy and opaque frames, native-dialog guards in every frame, colour pickers, passkeys, no ambient identity, timeouts, limits, concurrent opens and lifecycle. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
 } catch (error) { proof.error = String(error?.stack ?? error); throw error; }
 finally {
   proof.receiverRequests = received;

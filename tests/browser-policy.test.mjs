@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { normalizeTarget, blockedOriginsFor, scopeOf, classifyAction, decide, decideRequest, requestLabel, requestReason } from "../lib/browserPolicy.ts";
+import { normalizeTarget, blockedOriginsFor, scopeOf, classifyAction, decide, decideRequest, requestLabel, requestReason, sendsWithoutAsking } from "../lib/browserPolicy.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const temp = tempWorkspace();
@@ -388,10 +388,16 @@ test("decide fails closed: only the user's own pages and websites run, and nothi
   for (const scope of ["workspace", "loopback", "external"]) for (const cls of ["bogus", undefined, "toString", "__proto__"]) assert.equal(decide(scope, cls).verdict, "refuse", `${scope} ${cls}`);
 });
 
-test("decideRequest: every held request asks, in Auto and Ask mode alike; a declined one and one without a run are refused", () => {
-  assert.deepEqual(decideRequest({ canAsk: true, declined: false }), { verdict: "ask" });
-  assert.deepEqual(decideRequest({ canAsk: true, declined: true }), { verdict: "refuse", declined: true, reason: "the user declined it earlier in this run" });
-  assert.deepEqual(decideRequest({ canAsk: false, declined: false }), { verdict: "refuse", reason: "it needs the user's approval, which is only possible during an agent run" });
+test("decideRequest: Auto mode lets a request the agent's action caused go unasked; Ask mode asks every time; a declined one is refused in both", () => {
+  // The owner's decision of 2026-10-01: in Auto mode the browser does not ask, with or without a run to ask in.
+  assert.deepEqual(decideRequest({ mode: "auto", canAsk: true, declined: false }), { verdict: "allow" });
+  assert.deepEqual(decideRequest({ mode: "auto", canAsk: false, declined: false }), { verdict: "allow" });
+  assert.deepEqual(decideRequest({ mode: "ask", canAsk: true, declined: false }), { verdict: "ask" });
+  for (const mode of ["auto", "ask"]) assert.deepEqual(decideRequest({ mode, canAsk: true, declined: true }), { verdict: "refuse", declined: true, reason: "the user declined it earlier in this run" }, mode);
+  assert.deepEqual(decideRequest({ mode: "ask", canAsk: false, declined: false }), { verdict: "refuse", reason: "it needs the user's approval, which is only possible during an agent run" });
+  // Fails closed: only Auto mode sends unasked; anything else asks.
+  for (const mode of ["", "Auto", "unknown", undefined]) { assert.equal(sendsWithoutAsking(mode), false, String(mode)); assert.equal(decideRequest({ mode, canAsk: true, declined: false }).verdict, "ask", String(mode)); }
+  assert.equal(sendsWithoutAsking("auto"), true);
   assert.equal(requestLabel({ method: "POST", url: "https://shop.example.com/order" }), "POST https://shop.example.com/order");
 });
 

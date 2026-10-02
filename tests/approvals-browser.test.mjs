@@ -14,12 +14,15 @@ import { GET } from "../app/api/tool-approvals/route.ts";
 import { INTERRUPTED_BY_USER, beginStep, endStep, interruptStep, queueMessage, takeQueuedMessages } from "../lib/steering.ts";
 
 /**
- * The approval boundary is the network (docs/BROWSER.md): main holds every request the agent's action causes that
- * can change something on an external site, and the server asks about each, in Auto and Ask mode alike. The fake
- * bridge (tests/fakeBrowser.mjs) applies main's request rules through the same code; the element facts below are
- * the ones main reported for the pages that went around the old element classification, and the requests are what
- * Chromium sent for them (measured in Electron 44; scripts/ui-browser.mjs and scripts/ui-agent-browser.mjs send them
- * through the real bridge).
+ * The approval boundary is the network (docs/BROWSER.md): main screens every request the agent's action causes that
+ * can change something on an external site. In Ask mode main holds each and the server asks the user; in Auto mode
+ * (the owner's decision of 2026-10-01) the server allows them with the action and main sends them at once, unasked.
+ * In both, a request that carries a password is refused, typing a secret on an external site is refused before
+ * anything is typed, and beacons and what the page sends on its own are cancelled. The fake bridge
+ * (tests/fakeBrowser.mjs) applies main's request rules through the same code; the element facts below are the ones
+ * main reported for the pages that went around the old element classification, and the requests are what Chromium
+ * sent for them (measured in Electron 44; scripts/ui-browser.mjs and scripts/ui-agent-browser.mjs send them through
+ * the real bridge).
  */
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -78,15 +81,38 @@ async function answered(browse, conv, run, args, approve) {
   return { approval, outcome: await action };
 }
 
-test("Auto mode: a request the click causes is held and asked about with its preview; a decline cancels it, the run goes on, and it is not asked again", async () => {
+test("Auto mode: a request the click causes goes without a prompt, once, and the reply says it was sent; nothing is held", async () => {
   const { entry, conv, browse, browser, sentTo, run } = setup("auto");
   await browse({ action: "open", url: ITEM });
+  const ordered = await browse({ action: "click", ref: "e1" });
+  await settle(); assert.equal(pendingApprovals(conv.id).length, 0, "nobody is asked in Auto mode");
+  assert.equal(ordered.result.changed, "Order placed"); assert.deepEqual(ordered.result.sent, [`POST ${SHOP}/order`]);
+  assert.equal(ordered.result.error, undefined); assert.equal(ordered.result.declined, undefined);
+  assert.match(ordered.result.summary, /^Clicked e1 \(button: Place order\) · sent POST http:\/\/shop\.spark-test\.example\/order · 1 new line/);
+  assert.ok(!/approval/.test(ordered.result.summary), ordered.result.summary);
+  assert.deepEqual(sentTo(), [`POST ${SHOP}/order`], "sent once");
+  // The server allowed the action's requests; main held nothing and was never asked to decide.
+  assert.equal(browser.actions().find(call => call.action === "click").allowRequests, true);
+  assert.equal(browser.calls.filter(call => call.action === "decide").length, 0); assert.equal(browser.pending(run).length, 0);
+  assert.ok(!JSON.stringify(ordered).includes("never-shown"), "no query string in the reply");
+  // A script's POST after a plain click goes too; a control, a link and a field that send nothing run as ever.
+  assert.deepEqual((await browse({ action: "click", ref: "e6" })).result.sent, [`POST ${SHOP}/api/like`]);
+  assert.equal((await browse({ action: "click", ref: "e2" })).result.changed, "Photo 2");
+  assert.equal((await browse({ action: "type", ref: "e3", text: "lamp" })).result.error, undefined);
+  assert.equal(entry.controller.signal.aborted, false);
+  await settle(); assert.equal(pendingApprovals(conv.id).length, 0); assert.deepEqual(sentTo(), [`POST ${SHOP}/order`, `POST ${SHOP}/api/like`]);
+});
+
+test("Ask mode: a request the click causes is held and asked about with its preview; a decline cancels it, the run goes on, and it is not asked again", async () => {
+  const { entry, conv, browse, browser, sentTo, run } = setup("ask");
+  await browse({ action: "open", url: ITEM });
   const action = browse({ action: "click", ref: "e1" }), approval = await pending(conv.id);
+  assert.equal(browser.actions().find(call => call.action === "click").allowRequests, undefined, "main holds in Ask mode");
   assert.equal(approval.tool, "browser");
   assert.deepEqual(approval.args, { action: "click", site: SHOP, element: "button: Place order", request: `POST ${SHOP}/order` });
   assert.deepEqual(approval.browser, { site: SHOP, page: ITEM, action: "click", element: { role: "button", name: "Place order" }, request: { method: "POST", target: `${SHOP}/order`, via: "form" },
     reason: "The page submits a form (POST) to shop.spark-test.example, an external site. 'Place order' suggests a purchase, message, deletion or another lasting effect.",
-    mode: "auto", bot: { id: "spark", name: "Spark", avatar: "✦", color: "#a78bfa" } });
+    bot: { id: "spark", name: "Spark", avatar: "✦", color: "#a78bfa" } });
   const fetched = await (await GET(new Request(`http://localhost/api/tool-approvals?conversationId=${conv.id}`))).json();
   assert.deepEqual(fetched.approvals[0].browser, approval.browser, "the approval card receives the preview");
   assert.ok(!JSON.stringify(fetched).includes("never-shown"), "no query string reaches the card");
@@ -115,8 +141,8 @@ test("Auto mode: a request the click causes is held and asked about with its pre
   await settle(); assert.equal(pendingApprovals(conv.id).length, 0); assert.deepEqual(sentTo(), []);
 });
 
-test("approving sends exactly the held request once; a changed model before the decision sends nothing and stops the run", async () => {
-  const { conv, browse, browser, sentTo, run, entry } = setup("auto");
+test("Ask mode: approving sends exactly the held request once; a changed model before the decision sends nothing and stops the run", async () => {
+  const { conv, browse, browser, sentTo, run, entry } = setup("ask");
   await browse({ action: "open", url: ITEM });
   const { outcome } = await answered(browse, conv, run, { action: "click", ref: "e1" }, true);
   assert.equal(outcome.result.changed, "Order placed"); assert.deepEqual(outcome.result.sent, [`POST ${SHOP}/order`]);
@@ -136,7 +162,7 @@ test("approving sends exactly the held request once; a changed model before the 
 
 for (const mode of ["auto", "ask"]) {
   const Mode = mode === "auto" ? "Auto" : "Ask";
-  test(`${Mode} mode: a page script's POST after a plain click asks; reading, typing and controls that send nothing never ask`, async () => {
+  test(`${Mode} mode: a page script's POST after a plain click ${mode === "auto" ? "goes unasked" : "asks"}; reading, typing and controls that send nothing never ask; a beacon is cancelled`, async () => {
     const { conv, browse, sentTo, run } = setup(mode);
     await browse({ action: "open", url: ITEM });
     await browse({ action: "snapshot" }); await browse({ action: "scroll", amount: 400 }); await browse({ action: "wait", ms: 100 });
@@ -144,11 +170,16 @@ for (const mode of ["auto", "ask"]) {
     assert.equal((await browse({ action: "press", key: "Tab" })).result.error, undefined);
     assert.equal((await browse({ action: "click", ref: "e2" })).result.changed, "Photo 2");
     await settle(); assert.equal(pendingApprovals(conv.id).length, 0, "nothing so far asked");
-    const { approval, outcome } = await answered(browse, conv, run, { action: "click", ref: "e6" }, true);
-    assert.deepEqual(approval.browser.request, { method: "POST", target: `${SHOP}/api/like`, via: "script" });
-    assert.equal(approval.browser.mode, mode);
-    assert.equal(approval.browser.reason, "The page sends a POST request from its script to shop.spark-test.example, an external site.");
-    assert.equal(outcome.result.changed, "Liked");
+    if (mode === "ask") {
+      const { approval, outcome } = await answered(browse, conv, run, { action: "click", ref: "e6" }, true);
+      assert.deepEqual(approval.browser.request, { method: "POST", target: `${SHOP}/api/like`, via: "script" });
+      assert.equal(approval.browser.reason, "The page sends a POST request from its script to shop.spark-test.example, an external site.");
+      assert.equal(outcome.result.changed, "Liked");
+    } else {
+      const liked = (await browse({ action: "click", ref: "e6" })).result;
+      assert.equal(liked.changed, "Liked"); assert.deepEqual(liked.sent, [`POST ${SHOP}/api/like`]);
+      await settle(); assert.equal(pendingApprovals(conv.id).length, 0, "nobody is asked in Auto mode");
+    }
     // A beacon after a click is never asked about: it is cancelled and counted.
     const tracked = (await browse({ action: "click", ref: "e7" })).result;
     assert.equal(tracked.cancelledCount, 1); assert.deepEqual(tracked.cancelledRequests, ["POST https://stats.spark-test.example/collect (a beacon or report)"]);
@@ -184,48 +215,82 @@ function bypassPage([, request, element, facts, via = "form", focused = false]) 
   return { title: "Bypass", text: "Bypass\nNothing sent", elements: element ? [element] : [], facts: element ? { e1: facts } : {}, ...(focused && element ? { focused: "e1" } : {}),
     effects: { [key]: () => ({ sends: [post(`${ORDER}?via=never-shown`, { via, body: "item=lamp", then: session => { session.page.text = "Bypass\nOrder sent"; } })] }) } };
 }
-for (const mode of ["auto", "ask"]) {
-  test(`${mode === "auto" ? "Auto" : "Ask"} mode: every bypass verify4 found now asks before the POST leaves, and only an approved one is sent`, async () => {
-    for (const [index, bypass] of BYPASSES.entries()) {
-      const label = bypass[0], approve = index % 2 === 0;
-      const { conv, browse, sentTo, run } = setup(mode, { pages: { [`${SHOP}/bypass.html`]: bypassPage(bypass) } });
-      await browse({ action: "open", url: `${SHOP}/bypass.html` });
-      const action = browse(bypass[1]), approval = await pending(conv.id);
-      assert.deepEqual(approval.browser.request, { method: "POST", target: ORDER, via: bypass[4] ?? "form" }, label);
-      assert.deepEqual(sentTo(), [], `${label}: nothing sent before the decision`);
-      decideApproval(approval.id, run, approve);
-      const result = (await action).result;
-      if (approve) { assert.equal(result.changed, "Order sent", label); assert.deepEqual(sentTo(), [`POST ${ORDER}`], label); }
-      else { assert.equal(result.declined, true, label); assert.deepEqual(sentTo(), [], label); }
-      for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-      closeDb(); delete globalThis.sparkToolApprovals; delete globalThis.sparkBrowserRuns;
-    }
-  });
-}
+test("Ask mode: every bypass verify4 found asks before the POST leaves, and only an approved one is sent", async () => {
+  for (const [index, bypass] of BYPASSES.entries()) {
+    const label = bypass[0], approve = index % 2 === 0;
+    const { conv, browse, sentTo, run } = setup("ask", { pages: { [`${SHOP}/bypass.html`]: bypassPage(bypass) } });
+    await browse({ action: "open", url: `${SHOP}/bypass.html` });
+    const action = browse(bypass[1]), approval = await pending(conv.id);
+    assert.deepEqual(approval.browser.request, { method: "POST", target: ORDER, via: bypass[4] ?? "form" }, label);
+    assert.deepEqual(sentTo(), [], `${label}: nothing sent before the decision`);
+    decideApproval(approval.id, run, approve);
+    const result = (await action).result;
+    if (approve) { assert.equal(result.changed, "Order sent", label); assert.deepEqual(sentTo(), [`POST ${ORDER}`], label); }
+    else { assert.equal(result.declined, true, label); assert.deepEqual(sentTo(), [], label); }
+    for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+    closeDb(); delete globalThis.sparkToolApprovals; delete globalThis.sparkBrowserRuns;
+  }
+});
 
-test("the user's own page asks before its form leaves for an external site; one sent to its own server runs", async () => {
+test("Auto mode: whatever the element looked like, the POST it leads to goes once without a prompt and the reply names it", async () => {
+  for (const bypass of BYPASSES) {
+    const label = bypass[0];
+    const { conv, browse, browser, sentTo } = setup("auto", { pages: { [`${SHOP}/bypass.html`]: bypassPage(bypass) } });
+    await browse({ action: "open", url: `${SHOP}/bypass.html` });
+    const result = (await browse(bypass[1])).result;
+    assert.equal(result.changed, "Order sent", `${label}: ${JSON.stringify(result).slice(0, 300)}`);
+    assert.deepEqual(result.sent, [`POST ${ORDER}`], label); assert.deepEqual(sentTo(), [`POST ${ORDER}`], label);
+    await settle(); assert.equal(pendingApprovals(conv.id).length, 0, `${label}: nobody asked`);
+    assert.equal(browser.calls.filter(call => call.action === "decide").length, 0, label);
+    for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+    closeDb(); delete globalThis.sparkToolApprovals; delete globalThis.sparkBrowserRuns;
+  }
+});
+
+test("Ask mode: the user's own page asks before its form leaves for an external site; one sent to its own server runs", async () => {
   const contact = { title: "Contact", text: "Contact\nNothing sent", elements: [el("e1", "button", "Send message", { type: "submit" }), el("e2", "button", "Save draft", { type: "submit" })],
     effects: { e1: () => ({ sends: [post("https://forms.spark-test.example/submit?form=never-shown", { body: "message=hello", then: session => { session.page.text = "Contact\nMessage sent"; } })] }),
       e2: () => ({ sends: [post("http://127.0.0.1:5173/save", { body: "message=hello", then: session => { session.page.text = "Contact\nDraft saved"; } })] }) } };
-  const { conv, browse, sentTo, run } = setup("auto", { pages: { "contact.html": contact } });
+  const { conv, browse, sentTo, run } = setup("ask", { pages: { "contact.html": contact } });
   await browse({ action: "open", url: "contact.html" });
   const { approval, outcome } = await answered(browse, conv, run, { action: "click", ref: "e1" }, false);
   assert.deepEqual({ ...approval.browser, bot: undefined }, { site: "https://forms.spark-test.example", page: "contact.html", action: "click", element: { role: "button", name: "Send message" },
-    request: { method: "POST", target: "https://forms.spark-test.example/submit", via: "form" }, mode: "auto", bot: undefined,
+    request: { method: "POST", target: "https://forms.spark-test.example/submit", via: "form" }, bot: undefined,
     reason: "Your own page submits a form (POST) to forms.spark-test.example, an external site. 'Send message' suggests a purchase, message, deletion or another lasting effect." });
   assert.equal(outcome.result.declined, true);
   assert.equal((await browse({ action: "click", ref: "e2" })).result.changed, "Draft saved", "the user's own server is not external");
   await settle(); assert.equal(pendingApprovals(conv.id).length, 0);
   assert.deepEqual(sentTo(), ["POST http://127.0.0.1:5173/save"]);
+  // Switched to Auto mode in the same run: the declined request from that button stays declined, unasked; the user's
+  // decline is never overridden. Anything else the run's actions send goes unasked.
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto" });
+  const again = (await browse({ action: "click", ref: "e1" })).result;
+  assert.equal(again.declined, true); assert.match(again.error, /^The user already declined POST https:\/\/forms\.spark-test\.example\/submit in this run/);
+  contact.elements.push(el("e3", "button", "Send copy", { type: "button" }));
+  contact.effects.e3 = () => ({ sends: [post("https://forms.spark-test.example/copy", { via: "script", body: "message=hello" })] });
+  await browse({ action: "open", url: "contact.html" });
+  assert.deepEqual((await browse({ action: "click", ref: "e3" })).result.sent, ["POST https://forms.spark-test.example/copy"]);
+  await settle(); assert.equal(pendingApprovals(conv.id).length, 0, "nobody asked in Auto mode");
+  assert.deepEqual(sentTo(), ["POST http://127.0.0.1:5173/save", "POST https://forms.spark-test.example/copy"]);
 });
 
-test("a request that carries a password to an external site is refused outright, without asking; typing a password on an external site is refused before anything is typed", async () => {
+test("Auto mode: the user's own page sends its form to an external site without a prompt", async () => {
+  const contact = { title: "Contact", text: "Contact\nNothing sent", elements: [el("e1", "button", "Send message", { type: "submit" })],
+    effects: { e1: () => ({ sends: [post("https://forms.spark-test.example/submit?form=never-shown", { body: "message=hello", then: session => { session.page.text = "Contact\nMessage sent"; } })] }) } };
+  const { conv, browse, sentTo } = setup("auto", { pages: { "contact.html": contact } });
+  await browse({ action: "open", url: "contact.html" });
+  const sent = (await browse({ action: "click", ref: "e1" })).result;
+  assert.equal(sent.changed, "Message sent"); assert.deepEqual(sent.sent, ["POST https://forms.spark-test.example/submit"]);
+  await settle(); assert.equal(pendingApprovals(conv.id).length, 0); assert.deepEqual(sentTo(), ["POST https://forms.spark-test.example/submit"]);
+});
+
+for (const mode of ["auto", "ask"]) test(`${mode === "auto" ? "Auto" : "Ask"} mode: a request that carries a password to an external site is refused outright, without asking; typing a password on an external site is refused before anything is typed`, async () => {
   const login = { title: "Login", text: "Login", elements: [el("e1", "textbox", "Password", { tag: "input", type: "password", value: "" }), el("e2", "button", "Log in", { type: "submit" }), el("e3", "button", "Remember me", { type: "button" })],
     facts: { e1: { editable: true } },
     effects: { e2: () => ({ sends: [post("https://accounts.spark-test.example/login", { body: "user=ada&password=dummy-secret-42", then: session => { session.page.text = "Logged in"; } })] }),
       e3: () => ({ sends: [post("https://accounts.spark-test.example/remember", { via: "script", body: btoa("dummy-secret-42"), then: () => ({}) })] }) } };
   const prefilled = { ...login, title: "Prefilled", passwords: ["page-held-secret"], effects: { e2: () => ({ sends: [post("https://accounts.spark-test.example/login", { via: "script", body: "{\"password\":\"page-held-secret\"}" })] }) } };
-  const { conv, browse, browser, sentTo } = setup("auto", { pages: { "login.html": login, "http://127.0.0.1:5173/prefilled.html": prefilled } });
+  const { conv, browse, browser, sentTo } = setup(mode, { pages: { "login.html": login, "http://127.0.0.1:5173/prefilled.html": prefilled } });
   await browse({ action: "open", url: "login.html" });
   // A dummy login on the user's own page may type the password; the server marks it secret, so main keeps it home.
   assert.equal((await browse({ action: "type", ref: "e1", text: "dummy-secret-42" })).result.error, undefined);
@@ -247,9 +312,9 @@ test("a request that carries a password to an external site is refused outright,
   assert.ok(!browser.actions().some(call => call.action === "type" && call.text === "hunter2"), "only inspected");
 });
 
-test("requests the page sends by itself are cancelled and counted, never asked; one left undecided is cancelled at the next action", async () => {
+for (const mode of ["ask", "auto"]) test(`${mode === "auto" ? "Auto" : "Ask"} mode: requests the page sends by itself are cancelled and counted, never asked; one left undecided is cancelled at the next action`, async () => {
   const busy = { title: "Busy", text: "Busy", elements: [el("e1", "button", "Go", { type: "button" })], background: [post("https://stats.spark-test.example/collect", { via: "script" }), post("https://graph.spark-test.example/query", { via: "script" })] };
-  const { conv, browse, browser, sentTo, run } = setup("ask", { pages: { [`${SHOP}/busy.html`]: busy } });
+  const { conv, browse, browser, sentTo, run } = setup(mode, { pages: { [`${SHOP}/busy.html`]: busy } });
   const opened = (await browse({ action: "open", url: `${SHOP}/busy.html` })).result;
   assert.match(opened.summary, /· 2 outgoing requests cancelled$/);
   assert.equal(opened.cancelledCount, 2);
@@ -266,8 +331,8 @@ test("requests the page sends by itself are cancelled and counted, never asked; 
   await settle(); assert.equal(pendingApprovals(conv.id).length, 0); assert.deepEqual(sentTo(), []);
 });
 
-test("an approval given after more than 10 minutes is still honoured, and one the page or the session gave up meanwhile is refused cleanly", async () => {
-  const { conv, browse, browser, sentTo, run } = setup("auto");
+test("Ask mode: an approval given after more than 10 minutes is still honoured, and one the page or the session gave up meanwhile is refused cleanly", async () => {
+  const { conv, browse, browser, sentTo, run } = setup("ask");
   await browse({ action: "open", url: ITEM });
   let action = browse({ action: "click", ref: "e1" }), approval = await pending(conv.id);
   // The user takes longer than main's 10 idle minutes: the session is held, so it and the request stay.
@@ -294,8 +359,8 @@ test("an approval given after more than 10 minutes is still honoured, and one th
   assert.deepEqual(sentTo(), [`POST ${SHOP}/order`], "still only the first order");
 });
 
-test("Stop or Send now while the user decides: the held request is cancelled, never sent later", async () => {
-  const { conv, browse, browser, sentTo, run, entry, root } = setup("auto");
+test("Ask mode: Stop or Send now while the user decides: the held request is cancelled, never sent later", async () => {
+  const { conv, browse, browser, sentTo, run, entry, root } = setup("ask");
   await browse({ action: "open", url: ITEM });
   // Send now: the step ends, the run goes on, and main is told to cancel what waits.
   const step = beginStep(run, entry.controller.signal, true);
@@ -318,23 +383,26 @@ test("Stop or Send now while the user decides: the held request is cancelled, ne
   assert.deepEqual(sentTo(), []); assert.equal(browser.pending(run).length, 0);
 });
 
-test("without a run nobody can be asked: a held request is cancelled and the reply says why", async () => {
-  const { root, browser, sentTo } = setup("auto");
+test("Ask mode without a run nobody can be asked: a held request is cancelled and the reply says why; Auto mode needs nobody to ask", async () => {
+  const { root, browser, sentTo } = setup("ask");
   const conv = createConversation("No run"), context = { conversationId: conv.id, workspace: root };
   await executeTool("browser", { action: "open", url: ITEM }, context);
   const refused = (await executeTool("browser", { action: "click", ref: "e1" }, context)).result;
   assert.equal(refused.error, `Refused POST ${SHOP}/order after clicking 'Place order': it needs the user's approval, which is only possible during an agent run. The page did not send it.`);
   assert.deepEqual(sentTo(), []);
   assert.equal(browser.calls[0].session, `conv:${conv.id}`);
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto" });
+  assert.deepEqual((await executeTool("browser", { action: "click", ref: "e1" }, context)).result.sent, [`POST ${SHOP}/order`]);
+  assert.deepEqual(sentTo(), [`POST ${SHOP}/order`]);
 });
 
-test("requests to one address in a batch are asked once, and the card says how many and whether they differ; a page that keeps posting is cut off after five rounds", async () => {
+test("Ask mode: requests to one address in a batch are asked once, and the card says how many and whether they differ; a page that keeps posting is cut off after five rounds", async () => {
   let rounds = 0;
   const chain = () => ({ sends: [post(`${SHOP}/api/step?n=${++rounds}`, { via: "script", then: chain })] });
   const twice = { title: "Twice", text: "Twice", elements: [el("e1", "button", "Send twice", { type: "button" }), el("e2", "button", "Chain", { type: "button" }), el("e3", "button", "Double submit", { type: "button" })],
     effects: { e1: () => ({ sends: [post(`${SHOP}/api/twice?a=1`, { via: "script" }), post(`${SHOP}/api/twice?a=2`, { via: "script" })] }), e2: chain,
       e3: () => ({ sends: [post(`${SHOP}/api/same`, { via: "script", body: "x=1" }), post(`${SHOP}/api/same`, { via: "script", body: "x=1" })] }) } };
-  const { conv, browse, browser, sentTo, run } = setup("auto", { pages: { [`${SHOP}/twice.html`]: twice } });
+  const { conv, browse, browser, sentTo, run } = setup("ask", { pages: { [`${SHOP}/twice.html`]: twice } });
   await browse({ action: "open", url: `${SHOP}/twice.html` });
   // Two different operations on one RPC-style address: one card, which counts them and says they differ.
   const { approval, outcome } = await answered(browse, conv, run, { action: "click", ref: "e1" }, true);
@@ -357,7 +425,7 @@ test("requests to one address in a batch are asked once, and the card says how m
 
 test("the log records declined and refused requests as outcomes, never their URL or body", async () => {
   const directory = tempWorkspace(); cleanups.push(() => directory.cleanup());
-  const { conv, browse, run } = setup("auto");
+  const { conv, browse, run } = setup("ask");
   process.env.SPARK_LOG_DIR = join(directory.path, "logs");
   await browse({ action: "open", url: ITEM });
   await answered(browse, conv, run, { action: "click", ref: "e1" }, false);
@@ -370,12 +438,26 @@ test("the log records declined and refused requests as outcomes, never their URL
   for (const line of lines.filter(line => /^(browser\.action|approval\.)/.test(line.event))) assert.ok(!/spark-test|https?:|item=lamp|never-shown/.test(JSON.stringify(line)), JSON.stringify(line));
 });
 
+test("Auto mode: every request of one click goes, counted on one line per address", async () => {
+  const twice = { title: "Twice", text: "Twice", elements: [el("e1", "button", "Send twice", { type: "button" }), el("e2", "button", "Edit", { type: "button" })],
+    effects: { e1: () => ({ sends: [post(`${SHOP}/api/twice?a=1`, { via: "script" }), post(`${SHOP}/api/twice?a=2`, { via: "script" })] }),
+      e2: () => ({ sends: [post(`${SHOP}/api/item`, { method: "PUT", via: "script", body: "name=lamp" }), post(`${SHOP}/api/item/7`, { method: "DELETE", via: "script" })] }) } };
+  const { conv, browse, sentTo } = setup("auto", { pages: { [`${SHOP}/twice.html`]: twice } });
+  await browse({ action: "open", url: `${SHOP}/twice.html` });
+  const both = (await browse({ action: "click", ref: "e1" })).result;
+  assert.deepEqual(both.sent, [`POST ${SHOP}/api/twice (2 requests)`]); assert.match(both.summary, /· sent POST http:\/\/shop\.spark-test\.example\/api\/twice \(2 requests\)/);
+  const edit = (await browse({ action: "click", ref: "e2" })).result;
+  assert.deepEqual(edit.sent, [`PUT ${SHOP}/api/item`, `DELETE ${SHOP}/api/item/7`]); assert.match(edit.summary, /· sent 2 requests/);
+  await settle(); assert.equal(pendingApprovals(conv.id).length, 0);
+  assert.deepEqual(sentTo(), [`POST ${SHOP}/api/twice`, `POST ${SHOP}/api/twice`, `PUT ${SHOP}/api/item`, `DELETE ${SHOP}/api/item/7`]);
+});
+
 /**
  * B2n verification: a redirect hop of a page script's request went out while main still held it (Chromium follows a
  * script's redirect before the hop's onBeforeRequest answers). Main now decides every hop at once: an approved request
  * goes on only to its approved site; any other hop with an external effect is cancelled and the reply says so.
  */
-test("a redirect never carries a request on to an external site unasked: refused at once, and the reply says it was not sent", async () => {
+for (const mode of ["ask", "auto"]) test(`${mode === "auto" ? "Auto" : "Ask"} mode: a redirect never carries a request on to an external site: refused at once, and the reply says it was not sent`, async () => {
   const PAY = "http://pay.spark-other.example";
   const relay = { title: "Relay", text: "Relay\nNothing sent", elements: [el("e1", "button", "Save", { type: "button" }), el("e2", "button", "Pay", { type: "button" }), el("e3", "button", "Order", { type: "button" })],
     effects: {
@@ -386,7 +468,9 @@ test("a redirect never carries a request on to an external site unasked: refused
       // One that stays on the approved site goes on.
       e3: () => ({ sends: [post(`${SHOP}/ext/order`, { via: "script", body: "item=lamp", redirect: `${SHOP}/order/done`, then: session => { session.page.text = "Relay\nOrdered"; } })] }),
     } };
-  const { conv, browse, sentTo, run } = setup("auto", { pages: { "http://127.0.0.1:5173/relay.html": relay } });
+  const { conv, browse, sentTo, run } = setup(mode, { pages: { "http://127.0.0.1:5173/relay.html": relay } });
+  // Ask mode: the user approves each external POST; Auto mode: it goes unasked, as if approved.
+  const allowed = async args => (mode === "auto" ? { outcome: await browse(args) } : answered(browse, conv, run, args, true));
   await browse({ action: "open", url: "http://127.0.0.1:5173/relay.html" });
   const saved = await browse({ action: "click", ref: "e1" });
   await settle(); assert.equal(pendingApprovals(conv.id).length, 0, "a redirect is never asked about");
@@ -394,13 +478,13 @@ test("a redirect never carries a request on to an external site unasked: refused
   assert.equal(saved.detail.startsWith(`Not followed: a redirect of POST to ${SHOP}/hit/save`), true, saved.detail);
   assert.deepEqual(saved.result.notSent, [`POST ${SHOP}/hit/save (refused: the server redirected it to ${SHOP}; a redirect that carries it on to an external site is not followed)`]);
   assert.deepEqual(sentTo(), ["POST http://127.0.0.1:5173/l/save"], "only the user's own server got it");
-  const paid = await answered(browse, conv, run, { action: "click", ref: "e2" }, true);
-  assert.deepEqual(paid.approval.browser.request, { method: "POST", target: `${SHOP}/ext/pay`, via: "script" });
+  const paid = await allowed({ action: "click", ref: "e2" });
+  if (mode === "ask") assert.deepEqual(paid.approval.browser.request, { method: "POST", target: `${SHOP}/ext/pay`, via: "script" });
   assert.deepEqual(paid.outcome.result.sent, [`POST ${SHOP}/ext/pay`]);
   assert.deepEqual(paid.outcome.result.notSent, [`POST ${PAY}/hit/pay (refused: the server redirected it to ${PAY}; a redirect that carries it on to an external site is not followed)`]);
-  assert.match(paid.outcome.result.summary, /sent POST http:\/\/shop\.spark-test\.example\/ext\/pay after the user's approval · 1 request not sent/);
+  assert.match(paid.outcome.result.summary, mode === "ask" ? /sent POST http:\/\/shop\.spark-test\.example\/ext\/pay after the user's approval · 1 request not sent/ : /sent POST http:\/\/shop\.spark-test\.example\/ext\/pay · 1 request not sent/);
   await settle(); assert.equal(pendingApprovals(conv.id).length, 0, "the hop was not asked about");
-  const ordered = await answered(browse, conv, run, { action: "click", ref: "e3" }, true);
+  const ordered = await allowed({ action: "click", ref: "e3" });
   assert.equal(ordered.outcome.result.changed, "Ordered"); assert.equal(ordered.outcome.result.notSent, undefined);
   assert.deepEqual(sentTo(), ["POST http://127.0.0.1:5173/l/save", `POST ${SHOP}/ext/pay`, `POST ${SHOP}/ext/order`, `POST ${SHOP}/order/done`], "nothing reached the other site");
 });
@@ -410,7 +494,7 @@ test("a redirect never carries a request on to an external site unasked: refused
  * was cancelled as "the page sent it without an agent action". Main now collects a burst into one batch and holds what
  * the page sends while the user decides with it, so each is asked about, in the same round or the next.
  */
-test("every request one click sends is asked about: a burst in one round, one sent while the user decides in the next", async () => {
+test("Ask mode: every request one click sends is asked about: a burst in one round, one sent while the user decides in the next", async () => {
   const edit = { title: "Edit", text: "Edit\nNothing sent", elements: [el("e1", "button", "Edit", { type: "button" }), el("e2", "button", "Double", { type: "button" })],
     effects: {
       e1: () => ({ sends: [post(`${SHOP}/api/item`, { method: "PUT", via: "script", body: "name=lamp" }), post(`${SHOP}/api/item/7`, { method: "DELETE", via: "script" })] }),
@@ -451,14 +535,14 @@ test("every request one click sends is asked about: a burst in one round, one se
  * facts were the host's). Main now follows the focus with DevTools into closed shadow roots and frames and reports the
  * field itself (`inside`); where it cannot look (`opaque`), a typed character counts as typing a secret.
  */
-test("keys typed into a password field in a closed shadow root or a frame are refused on an external site; where main cannot look, characters are too", async () => {
+for (const mode of ["auto", "ask"]) test(`${mode === "auto" ? "Auto" : "Ask"} mode: keys typed into a password field in a closed shadow root or a frame are refused on an external site; where main cannot look, characters are too`, async () => {
   const widget = (focusedFacts, extra = {}) => ({ title: "Widget", text: "Widget", elements: [], focusedFacts, ...extra });
   const hiddenPassword = { ref: "", tag: "input", role: "textbox", name: "Widget password", type: "password", editable: true, inside: "shadow", submits: true, form: { method: "post", action: `${SHOP}/hit/login`, hasPassword: true } };
   const framedCard = { ref: "", tag: "input", role: "textbox", name: "Card number", type: "text", editable: true, autocomplete: "cc-number", inside: "frame" };
   const pages = { [`${SHOP}/shadow.html`]: widget(hiddenPassword, { effects: { "key:Enter": () => ({ sends: [post(`${SHOP}/hit/login`, { body: "pw=x" })] }) } }), [`${SHOP}/card.html`]: widget(framedCard),
     [`${SHOP}/opaque.html`]: widget({ ref: "e3", tag: "iframe", role: "clickable", name: "", opaque: "frame" }), [`${SHOP}/closed.html`]: widget({ ref: "e4", tag: "pw-widget", role: "clickable", name: "", opaque: "shadow" }),
     "http://127.0.0.1:5173/shadow.html": widget(hiddenPassword) };
-  const { conv, browse, browser, sentTo, run } = setup("auto", { pages });
+  const { conv, browse, browser, sentTo, run } = setup(mode, { pages });
   for (const [url, name, why] of [[`${SHOP}/shadow.html`, "'Widget password'", "it types into a password, card, PIN or other secret field"], [`${SHOP}/card.html`, "'Card number'", "it types into a password, card, PIN or other secret field"],
     [`${SHOP}/opaque.html`, "'clickable'", "it types into a frame the browser cannot look into, which may hold a password or card field"], [`${SHOP}/closed.html`, "'clickable'", "it types into a closed component the browser cannot look into, which may hold a password or card field"]]) {
     await browse({ action: "open", url });
@@ -468,15 +552,17 @@ test("keys typed into a password field in a closed shadow root or a frame are re
     }
   }
   assert.ok(!browser.actions().some(call => call.action === "press"), "every key was only inspected, never pressed");
-  // Keys that type nothing still run there; what Enter sends is held and asked about as everywhere.
+  // Keys that type nothing still run there; what Enter sends is asked about in Ask mode and goes in Auto mode, as everywhere.
   await browse({ action: "open", url: `${SHOP}/shadow.html` });
   assert.equal((await browse({ action: "press", key: "Tab" })).result.error, undefined);
-  const enter = await answered(browse, conv, run, { action: "press", key: "Enter" }, false);
-  assert.match(enter.approval.browser.reason, /^The page submits a form \(POST\) to shop\.spark-test\.example/);
-  assert.deepEqual(enter.approval.browser.element, { role: "textbox", name: "Widget password" }, "the card names the field main found inside");
-  assert.equal(enter.outcome.result.declined, true);
+  if (mode === "ask") {
+    const enter = await answered(browse, conv, run, { action: "press", key: "Enter" }, false);
+    assert.match(enter.approval.browser.reason, /^The page submits a form \(POST\) to shop\.spark-test\.example/);
+    assert.deepEqual(enter.approval.browser.element, { role: "textbox", name: "Widget password" }, "the card names the field main found inside");
+    assert.equal(enter.outcome.result.declined, true);
+  } else assert.deepEqual((await browse({ action: "press", key: "Enter" })).result.sent, [`POST ${SHOP}/hit/login`]);
   // On the user's own page a dummy password may be typed there, key by key.
   await browse({ action: "open", url: "http://127.0.0.1:5173/shadow.html" });
   assert.equal((await browse({ action: "press", key: "h" })).result.error, undefined);
-  await settle(); assert.deepEqual(sentTo(), []);
+  await settle(); assert.equal(pendingApprovals(conv.id).length, 0); assert.deepEqual(sentTo(), mode === "ask" ? [] : [`POST ${SHOP}/hit/login`]);
 });

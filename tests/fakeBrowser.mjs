@@ -22,9 +22,11 @@ import { carriesSecret, displayUrl, externalEffect, redirectRefusal, requestDige
  * cancels the rest it was shown and reports one the test gave up as gone; `final`
  * cancels everything. A server's `redirect` sends a request on: to an external
  * site only an approved one, to its approved origin; any other such hop is refused
- * at once. A beacon, a request no action caused (`background`) and one left
- * undecided at the next action are cancelled and counted; one that carries a
- * typed password is refused. `sent` lists what reached a "server". The live view's
+ * at once. With `allowRequests` (the server's Auto mode) what the action causes
+ * is sent at once instead, as if approved, and listed as `sent`. A beacon, a
+ * request no action caused (`background`) and one left undecided at the next
+ * action are cancelled and counted; one that carries a typed password is
+ * refused, in both modes. `sent` lists what reached a "server". The live view's
  * `view` and `frame` answer as main does; a test paints a session's frames itself.
  *
  * A page: { title, text, elements, total?, status?, canvases?, facts?: { ref: facts }, covered?: { ref: what covers it },
@@ -81,6 +83,8 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
       }
       if (!owner || via === "beacon" || via === "report") { cancel(session, method, item.url, owner ? "a beacon or report" : BACKGROUND); continue; }
       if (owner.refuseNew) { cancel(session, method, item.url, owner.refuseNew); continue; }
+      // Auto mode: what the action causes goes at once, as an approved request would.
+      if (owner.allow) { owner.sent.push({ id: ++session.heldNext, method, url: displayUrl(item.url), via }); deliver(session, item, owner, method, new URL(item.url).origin); continue; }
       const entry = { id: ++session.heldNext, method, url: displayUrl(item.url), origin: new URL(item.url).origin, via, item, full: item.url, reported: false, digest: requestDigest({ method, url: item.url, body: item.body }) };
       session.pending.set(entry.id, entry); owner.held.push(entry);
     }
@@ -144,7 +148,7 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
   };
   /** After an action or a decision: what it holds (no page, as in main; shown to the server now) or the page as it is now. */
   const settled = (session, acting, fields, navigated) => {
-    const extra = { ...fields, ...(acting.refused.length ? { refused: acting.refused } : {}) };
+    const extra = { ...fields, ...(acting.refused.length ? { refused: acting.refused } : {}), ...(acting.sent?.length ? { sent: acting.sent } : {}) };
     const held = acting.held.filter(entry => session.pending.has(entry.id));
     session.lastActing = held.length ? acting : null;
     for (const entry of held) entry.reported = true;
@@ -205,13 +209,13 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
         acted.push(structuredClone(request));
         // A value typed into a password field, or one the server calls secret, never reaches an external site.
         if (request.action === "type" && request.text && (request.secret || target.type === "password")) session.secrets.add(request.text);
-        const acting = { held: [], refused: [] }, before = session.url;
+        const acting = { held: [], refused: [], sent: [], allow: request.allowRequests === true }, before = session.url;
         const effect = session.effects[request.action === "press" ? `key:${request.key}` : request.action === "type" && request.key ? `${request.ref}+${request.key}` : request.ref];
         apply(session, effect?.(session, request), acting);
         return settled(session, acting, element, session.url !== before);
       }
       case "decide": {
-        const answers = new Map(request.decisions.map(item => [item.id, item.allow])), acting = { held: [], refused: [], ...(request.final ? { refuseNew: FINAL } : {}) }, decided = [], before = session.url;
+        const answers = new Map(request.decisions.map(item => [item.id, item.allow])), acting = { held: [], refused: [], sent: [], allow: request.allowRequests === true, ...(request.final ? { refuseNew: FINAL } : {}) }, decided = [], before = session.url;
         for (const entry of [...session.pending.values()]) {
           // Sent after the reply the server answers: never shown, so it stays held and this reply carries it.
           const shown = entry.reported || answers.has(entry.id);

@@ -214,24 +214,38 @@ drive a browser through the shell. A profile stored before the tool existed
 gets it once, at its first start with this version (`bot_tools_browser_v1`);
 Elon, without `run_command`, does not. Delegated workers never get it.
 
-Auto mode does not skip the browser's approvals, and Ask mode adds none; both
-follow the same rules:
+In Auto mode the browser does not ask; Ask mode asks before a request leaves for
+an external site (the owner's decision of 2026-10-01: a browser that asks in
+Auto mode makes no sense). Everything else is the same in both modes:
 
 - Reading, following links, scrolling, waiting and screenshots run without a
   pause, and so do clicks, typing and keys that send nothing with an external
   effect, on any page.
 - A request that could change something on an external site (any method but
   GET, HEAD or OPTIONS to a host that is not loopback) and that the agent's
-  click, typing or key caused is held, and the run pauses with "Approval
-  required even in Auto mode". Nothing has been sent at that point. "Don't
-  allow" cancels the request and the run goes on: it is an answer, not a stop.
-  The same request from the same control is not asked about again in that run.
-- Refused without asking: a request that carries a password typed into the
-  browser or held in a page's password field; typing a password, card number,
-  PIN or one-time code on an external site; a redirect that would carry such a
-  request on to an external site, except an approved one within its own site.
-- Requests a page sends on its own, beacons and requests left undecided are
-  cancelled and counted.
+  click, typing or key caused:
+  - in Auto mode it is sent at once, without a pause, and the tool result
+    lists it (`sent: ["POST https://shop.example.com/order"]`), so a click that
+    orders or posts on a site does so, as a person's click would;
+  - in Ask mode it is held, and the run pauses with "Allow this browser
+    request?". Nothing has been sent at that point. "Don't allow" cancels the
+    request and the run goes on: it is an answer, not a stop. The same request
+    from the same control is not asked about again in that run, nor sent after
+    a switch to Auto mode.
+- Refused without asking, in both modes: a request that carries a password
+  typed into the browser or held in a page's password field; typing a
+  password, card number, PIN or one-time code on an external site; a redirect
+  that would carry such a request on to an external site, except an approved
+  (in Auto mode, sent) one within its own site.
+- Requests a page sends on its own while no agent action runs (analytics,
+  autosave), beacons and requests left undecided are cancelled and counted, in
+  both modes. Main cannot tell what caused a request: one the page sends while
+  the agent's action still runs counts as the action's.
+- Requests from an external page to loopback or private network addresses
+  (by address and `localhost`; host names are not resolved), and to the app's
+  own origin or a model server from any page, stay blocked; files outside the
+  workspace, downloads, uploads and external protocols stay refused, in both
+  modes.
 
 The browser starts no process, so the Auto-mode command guard
 (`lib/commandSafety.ts`, below) does not apply to it. A bot that reaches for a

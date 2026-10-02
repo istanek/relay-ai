@@ -1,6 +1,6 @@
 # Built-in browser
 
-Status 2026-10-01, branch `feature/agent-browser`: steps B1–B10 of the browser
+Status 2026-10-02, branch `feature/agent-browser`: steps B1–B10 of the browser
 plan are in. That is the shared request policy (`electron/browser-policy.js`),
 the HTML verifier built on it, the main-process sessions
 (`electron/browser-sessions.js`, bridge `globalThis.__sparkChatBrowser`), the
@@ -16,9 +16,15 @@ The approval boundary is the network, not the element (decided after four
 verifications each found another element the classifier misread: controls a
 page made editable, a carriage return, Enter on a checkbox, radio, date or
 range, a default button's `formaction`, keys into a same-origin frame or a
-closed shadow root, a `<label>` for a submit button). Main holds every request
-that can change something on an external site, and the server asks about each
-one the agent's action caused. See [Requests that leave for external
+closed shadow root, a `<label>` for a submit button). Main screens every
+request that can change something on an external site. In Ask mode it holds
+each one the agent's action caused and the server asks the user about it. In
+Auto mode the browser does not ask (the owner's decision of 2026-10-01: a
+browser that asks in Auto mode makes no sense): such a request goes at once
+and the reply names it. In both modes a request that carries a password is
+refused, what a page sends on its own (beacons, analytics) is cancelled, and
+the private-network, app and model-server blocks, downloads and the other hard
+refusals stay. See [Requests that leave for external
 sites](#requests-that-leave-for-external-sites).
 
 Why it exists: agents drove Chrome through the agent-browser CLI skill, which
@@ -290,25 +296,26 @@ stays held, so none of its scripts run.
 
 ## Requests that leave for external sites
 
-Main holds every request that can change something on an external site: a
+Main screens every request that can change something on an external site: a
 method other than GET, HEAD or OPTIONS (POST, PUT, PATCH, DELETE and the rest)
 to an http(s) or ws(s) host that is not loopback (`externalEffect` in
 `electron/browser-policy.js`). What sends it does not matter: a form or
 navigation of the page, a form into a frame, a page script's fetch or XHR, a
 beacon. Workspace files and loopback servers are the user's own and are not
-held; a form the user's own page sends to an external site is. Private LAN
-addresses count as external.
+screened; a form the user's own page sends to an external site is. Private
+LAN addresses count as external.
 
 What happens to it (`screen` in `electron/browser-sessions.js`):
 
 | Request | What happens |
 |---|---|
-| Caused by the agent's `click`, `type` or `press`: sent while that action runs (the rest of its burst too), while its decision continues it, or while its requests wait for the user's decision | Held. The action's reply carries it as `held` (method, origin and path, how it was sent, a digest) instead of a page; the server asks the user, in Auto and Ask mode alike, and answers with `decide`. One sent while the user decides comes back in that decision's reply and is asked about next |
-| Its body or URL carries a password typed into this browser, or one a page's password field held when the agent acted | Refused outright, never asked: `it carries a password to an external site` |
-| Sent while no agent action runs and nothing waits for a decision: on load, from a timer, during `open`, `scroll`, `wait` or `back`, or later than the action | Cancelled and counted, never asked: `sent while no agent action was running` |
-| A beacon or browser report (`navigator.sendBeacon`, `<a ping>`, CSP reports), also during an action | Cancelled and counted, never asked |
+| Caused by the agent's `click`, `type` or `press` in **Auto mode**: sent while that action runs (the rest of its burst too) | Sent at once, unasked. The server allows the action's requests (`allowRequests: true`, from `decideRequest`), main lets each go as if approved (its redirects within its site too) and lists it in the reply's `sent` (method, origin and path, how it was sent; at most 20, then `sentMore`). The model reads `sent: ["POST https://shop.example.com/order"]` and a summary `Clicked e1 (button: Place order) · sent POST https://shop.example.com/order · ...` |
+| Caused by the agent's `click`, `type` or `press` in **Ask mode**: sent while that action runs (the rest of its burst too), while its decision continues it, or while its requests wait for the user's decision | Held. The action's reply carries it as `held` (method, origin and path, how it was sent, a digest) instead of a page; the server asks the user and answers with `decide`. One sent while the user decides comes back in that decision's reply and is asked about next. Auto mode holds too when the user declined a request earlier in the run (in Ask mode, before switching): the declined one is cancelled unasked, the rest go |
+| Its body or URL carries a password typed into this browser, or one a page's password field held when the agent acted | Refused outright, never asked, in both modes: `it carries a password to an external site` |
+| Sent while no agent action runs and nothing waits for a decision: on load, from a timer, during `open`, `scroll`, `wait` or `back`, or later than the action | Cancelled and counted, never asked, in both modes: `sent while no agent action was running` |
+| A beacon or browser report (`navigator.sendBeacon`, `<a ping>`, CSP reports), also during an action | Cancelled and counted, never asked, in both modes |
 | Still held when the next action starts, or 30 s after nobody holds the session for a decision | Cancelled and counted |
-| A redirect hop of any request with an external effect (a 307 or 308 keeps the method and body) | Decided at once, never held. An approved request goes on while it stays on its approved site (its origin, or the same host upgraded to https). Any other hop to an external site is cancelled and comes back with the action as `refused` (`the server redirected it to <origin>; ...`), or is counted when nobody acted: the user's own server relaying a POST to an external site, an approved POST sent on to another site |
+| A redirect hop of any request with an external effect (a 307 or 308 keeps the method and body) | Decided at once, never held, in both modes. An approved request (in Auto mode: one sent at once) goes on while it stays on its approved site (its origin, or the same host upgraded to https). Any other hop to an external site is cancelled and comes back with the action as `refused` (`the server redirected it to <origin>; ...`), or is counted when nobody acted: the user's own server relaying a POST to an external site, an approved POST sent on to another site |
 
 - **Measured** in Electron 44 on this machine: fetch, XHR and fetch with
   `keepalive` arrive as `xhr`, `sendBeacon` as `ping`, a form as `mainFrame`
@@ -328,16 +335,18 @@ What happens to it (`screen` in `electron/browser-sessions.js`):
   18 to 20 of 20 arrived, and 500 ms later all of them. So main decides every
   hop at once (`redirectHop`), navigations too.
 - **The gate.** A request with an external effect leaves only for the URL main
-  released (a held one approved, an approved one's hop within its site).
+  released (a held one approved, one sent at once in Auto mode, an approved
+  one's hop within its site).
   `onBeforeSendHeaders`, where Chromium waits before sending, cancels anything
   else; in the probe, hops answered 500 ms late in `onBeforeRequest` were all
   stopped there (0 of 10 arrived, three times).
 - **Bursts and follow-ups.** One input often sends several requests: a PUT and
-  a DELETE at once, a second POST moments later. After the first held one the
-  reply waits until none came for 200 ms, at most 1 s after the first, so they
-  are asked about in one round. One the page sends later, while the user
-  decides, is held with them and asked about in the next round: a decision
-  cancels only what a reply showed the server.
+  a DELETE at once, a second POST moments later. In Auto mode each goes as it
+  comes, while main still waits for the page after the input. In Ask mode,
+  after the first held one the reply waits until none came for 200 ms, at most
+  1 s after the first, so they are asked about in one round. One the page
+  sends later, while the user decides, is held with them and asked about in
+  the next round: a decision cancels only what a reply showed the server.
 - **A held page form keeps the page loading**, and Electron runs no
   isolated-world script until loading stops (measured: the call waits for
   `did-stop-loading`). So the reply that carries `held` has no page; the reply
@@ -355,7 +364,17 @@ What happens to it (`screen` in `electron/browser-sessions.js`):
   WebSocket message is no request at all (see What this is not). Typing a
   secret on an external site is refused before anything is typed.
 
-The server's side (`settleHeld` in `lib/browserTool.ts`):
+The server's side (`interact` and `settleHeld` in `lib/browserTool.ts`):
+
+- **Auto mode.** `decideRequest` allows what the agent's action causes, with or
+  without a run, so the server sends `allowRequests: true` with the `click`,
+  `type` or `press` (and with a `decide` that continues one). Nothing is held
+  and nobody is asked; the reply's `sent` is reported as such, without "after
+  the user's approval". Only after the user declined a request in this run
+  (possible only in Ask mode, before a switch) does Auto mode let main hold
+  again, so that the decline is never overridden: `decideRequest` cancels the
+  declined request unasked and lets the rest go.
+- **Ask mode**, for each held batch:
 
 1. It holds the session (`hold`): no idle close and no decision time while the
    user decides, however long that takes. The run's time budget pauses too.
@@ -479,14 +498,17 @@ without main.
    (a dummy login), marked `secret` so main keeps the value from ever reaching
    an external site.
 2. Main acts. Whatever the page sends that can change something on an
-   external site comes back as `held` (see [Requests that leave for external
-   sites](#requests-that-leave-for-external-sites)), whatever the element
-   looked like: a contenteditable control, a label for a submit button, Enter
-   in a same-origin frame or a closed shadow root, a carriage return, Enter on
-   a checkbox or a date, a default button's `formaction`, a script's fetch.
-3. Each held request pauses the run (its time budget too) and shows the
-   approval card; see below. Main holds the session and the request meanwhile,
-   however long the user takes; the answer, a Stop or the run's end lets go.
+   external site is screened at the network (see [Requests that leave for
+   external sites](#requests-that-leave-for-external-sites)), whatever the
+   element looked like: a contenteditable control, a label for a submit
+   button, Enter in a same-origin frame or a closed shadow root, a carriage
+   return, Enter on a checkbox or a date, a default button's `formaction`, a
+   script's fetch. In Auto mode it goes at once and the result lists it in
+   `sent`; steps 3 and 4 are Ask mode only.
+3. In Ask mode each held request pauses the run (its time budget too) and
+   shows the approval card; see below. Main holds the session and the request
+   meanwhile, however long the user takes; the answer, a Stop or the run's end
+   lets go.
 4. Main sends the approved requests and cancels the rest, and the action's
    result follows: the page after it, which requests went and which did not.
 
@@ -494,10 +516,10 @@ without main.
   site, a request that carries a password, a redirect that would carry a
   request on to an external site ("After clicking 'Save',
   http://127.0.0.1:5173/save redirected the page's POST on to
-  https://forms.example.com/collect; ... nothing was sent there"), a held
-  request when there is no run to ask in. Nothing is sent there, and
-  `notSent` lists each with its reason.
-- **A decline is an answer, not a stop** (`decideApproval` stops the run only
+  https://forms.example.com/collect; ... nothing was sent there"), and in Ask
+  mode a held request when there is no run to ask in. Nothing is sent there,
+  and `notSent` lists each with its reason. These are the same in Auto mode.
+- **A decline is an answer, not a stop** (Ask mode; `decideApproval` stops the run only
   for other tools). The request is cancelled; the click or key itself already
   happened. The result is `{ declined: true, notSent: ["POST
   https://shop.example.com/order (declined by the user)"], error: "The user
@@ -505,13 +527,16 @@ without main.
   the page did not send it. Do not retry it; continue without it or ask the
   user." }`, with the page as it is now. The same request (method, origin and
   path) from the same control is not asked about again in that run: it is
-  cancelled again. Another control that posts to the same endpoint asks.
+  cancelled again, also after a switch to Auto mode. Another control that
+  posts to the same endpoint asks. An allowed request asks again the next
+  time.
 - **Sent** requests are listed in `sent`, counted when one address got several
-  (`POST https://shop.example.com/api (2 requests)`), and the summary says
-  `sent POST https://shop.example.com/order after the user's approval`.
-- **The card** (`app/ToolApproval.tsx`, `ToolApprovalRequest.browser`):
-  - The title is "Allow this browser request?" in Ask mode and "Approval
-    required even in Auto mode" in Auto mode. Both modes ask.
+  (`POST https://shop.example.com/api (2 requests)`). The summary says `sent
+  POST https://shop.example.com/order after the user's approval` when the user
+  approved it, and `sent POST https://shop.example.com/order` in Auto mode.
+- **The card** (`app/ToolApproval.tsx`, `ToolApprovalRequest.browser`), Ask
+  mode only:
+  - The title is "Allow this browser request?". Auto mode shows no card.
   - "{Bot} clicked 'Place order'. The page now wants to send a form (POST) to
     {site} (external site)." For a script's request it says "a POST request".
     One answer covers every request of the batch to that address, so with
@@ -767,22 +792,25 @@ The HTML verifier (`verify_task`) uses a stricter rule from the same module; see
 
 ## What runs, what asks, what is refused
 
-The same in Auto and Ask mode. A held request is one that can change something
-on an external site (see [Requests that leave for external
-sites](#requests-that-leave-for-external-sites)).
+The owner's decision of 2026-10-01: in Auto mode the browser does not ask; Ask
+mode asks as before. Everything else is the same in both modes. A screened
+request is one that can change something on an external site (see [Requests
+that leave for external sites](#requests-that-leave-for-external-sites)).
 
-| What | Decision |
-|---|---|
-| Reading, following links, scrolling, waiting, screenshots; clicking, typing and keys that send nothing with an external effect, on any page | Runs |
-| A held request the agent's click, typing or key caused, or that the page sent while its requests waited for the user, from any page (the user's own pages included) | Asks every time (one card per address in a batch, counting the requests); declined, it is cancelled, and the same request from the same control is not asked about again in the run |
-| A held request that carries a password typed into this browser or held in a page's password field | Refused outright |
-| A redirect that would carry a request with an external effect on to an external site, except an approved one within its own site | Refused at once, never asked; the reply says it was not sent there |
-| A held request the page sends while no action runs and nothing waits, a beacon or report, one left undecided | Cancelled and counted, never asked |
-| Typing a password, card number, CVV, IBAN, PIN, one-time code or rodné číslo on an external site, with `type` or key by key with `press` (behind a closed shadow root or in a frame too), and a character typed where main cannot look | Refused before anything is typed: "login and payment on external sites are out of scope; this browser has no accounts" |
-| File and colour inputs, downloads, clipboard shortcuts, a key main does not press | Refused |
+| What | Auto mode | Ask mode |
+|---|---|---|
+| Reading, following links, scrolling, waiting, screenshots; clicking, typing and keys that send nothing with an external effect, on any page | Runs | Runs |
+| A screened request the agent's click, typing or key caused (in Ask mode also one the page sent while its requests waited for the user), from any page (the user's own pages included) | Sent at once, unasked; the reply lists it in `sent` | Asks every time (one card per address in a batch, counting the requests); declined, it is cancelled, and the same request from the same control is not asked about again in the run, not even after a switch to Auto mode |
+| A screened request that carries a password typed into this browser or held in a page's password field | Refused outright | Refused outright |
+| A redirect that would carry a request with an external effect on to an external site, except an approved (or in Auto mode, sent) one within its own site | Refused at once; the reply says it was not sent there | Refused at once, never asked |
+| A screened request the page sends while no action runs and nothing waits (analytics, autosave), a beacon or report, one left undecided | Cancelled and counted | Cancelled and counted, never asked |
+| Typing a password, card number, CVV, IBAN, PIN, one-time code or rodné číslo on an external site, with `type` or key by key with `press` (behind a closed shadow root or in a frame too), and a character typed where main cannot look | Refused before anything is typed: "login and payment on external sites are out of scope; this browser has no accounts" | The same |
+| Loopback and private addresses from an external page, the app origin and model servers, files outside the workspace | Blocked (Request policy) | Blocked |
+| File and colour inputs, downloads, clipboard shortcuts, a key main does not press | Refused | Refused |
 
-Without a run nobody can answer, so a held request is cancelled and the reply
-says why. A Jev judgment may only escalate; it never authorizes anything.
+In Ask mode without a run nobody can answer, so a held request is cancelled and
+the reply says why; Auto mode needs nobody to answer. A Jev judgment may only
+escalate; it never authorizes anything.
 
 `classifyAction` in `lib/browserPolicy.ts` still names what an action amounts
 to, but only to word the approval card and to refuse secret typing (`decide`):
@@ -827,27 +855,38 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   dashboard). That is deliberate: they are the user's own pages.
 - **Host names are not resolved.** A public host name that resolves to
   127.0.0.1 or a LAN address (DNS rebinding) passes the address rule.
-- **What is held is decided by the method.** A GET can have an effect too (a
-  link that unsubscribes, a script that reports with an image or a GET fetch),
-  and it is not held. Nor is anything sent over a channel that is no request:
-  messages over an open WebSocket, WebRTC peer connections and data channels,
-  and WebTransport sessions never pass `webRequest` once open (WebRTC and
-  WebTransport were not measured here). The approval names the request, not
-  its effect: the browser cannot tell a "Next" button's POST from a purchase,
-  so it asks about both. The real anchor is the empty, account-less session
-  that presents no identity (no cookies, no client certificate, no integrated
-  sign-in).
-- **Only an agent action makes a request askable.** A request counts as the
+- **What is screened is decided by the method.** A GET can have an effect too
+  (a link that unsubscribes, a script that reports with an image or a GET
+  fetch), and it is not screened. Nor is anything sent over a channel that is
+  no request: messages over an open WebSocket, WebRTC peer connections and
+  data channels, and WebTransport sessions never pass `webRequest` once open
+  (WebRTC and WebTransport were not measured here). The approval names the
+  request, not its effect: the browser cannot tell a "Next" button's POST from
+  a purchase, so Ask mode asks about both and Auto mode sends both. The real
+  anchor is the empty, account-less session that presents no identity (no
+  cookies, no client certificate, no integrated sign-in).
+- **In Auto mode the agent's actions reach external sites unasked.** A click
+  that places an order, posts a comment or deletes something on a site sends
+  it, as a person's click would. What still holds: the session has no
+  account, sign-in or cookie, so a site sees an anonymous visitor; passwords
+  never leave; an external page reaches no loopback or LAN address, the app or
+  a model server; downloads and uploads are refused. A user who wants to
+  confirm each such request uses Ask mode.
+- **Only an agent action lets a request through.** A request counts as the
   action's while main still waits for the page after the input (the
   navigation, or 150 ms of DOM quiet, at most 1 s; after a held request, the
-  rest of its burst, 200 ms quiet, at most 1 s), while its decision continues
-  it, and while its requests wait for the user. A page that posts later, when
-  nothing waits (after a timer or a slow validation that outlasts the
-  action), has it cancelled as `sent while no agent action was running`; the
-  reply counts it. Pages that load their content with POST (a GraphQL client,
-  for example) lose those requests on external sites, also when the user's
-  own app on localhost calls an external API with POST on load.
-- **A redirect on to an external site is refused, not asked.** Its hop cannot
+  rest of its burst, 200 ms quiet, at most 1 s; in Auto mode, while a request
+  it sent is still under way, until none is for 150 ms, at most 3 s more),
+  while its decision continues it, and while its requests wait for the user.
+  Main cannot see what caused a request, so in Auto mode a page's own timer
+  POST that fires inside that window is sent with the action (in Ask mode it
+  is asked about). A page that posts later, when nothing waits (after a timer
+  or a slow validation that outlasts the action), has it cancelled as `sent
+  while no agent action was running`, in both modes; the reply counts it.
+  Pages that load their content with POST (a GraphQL client, for example)
+  lose those requests on external sites, also when the user's own app on
+  localhost calls an external API with POST on load.
+- **A redirect on to an external site is refused, in both modes.** Its hop cannot
   be held (see Requests that leave for external sites), so a flow in which a
   server sends a POST on with 307 or 308 (the user's own server relaying to an
   external service, a payment hand-off to another site) stops there; the reply
@@ -857,7 +896,7 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   body or URL of a request with an external effect, and in the URL of any
   request, as typed or in the usual encodings, is found; one the page hashes or
   encrypts first, or sends in a streamed body, is not, and such a request is
-  still held and asked about like any other. Headers are not searched, and a
+  treated like any other (asked about in Ask mode, sent in Auto mode). Headers are not searched, and a
   GET or a WebSocket message is not held: a page script on the user's own page
   can send a typed password to an external site in a GET's header or over a
   WebSocket unasked (measured: both arrived). On an external site the password
@@ -871,7 +910,7 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   if it had navigated itself; the request policy still applies.
 - **Intranet pages are external.** An intranet name such as `wiki` is
   `external`: reading and clicking there run, and what it sends with a method
-  other than GET asks. The page gets no sign-in from this browser.
+  other than GET asks in Ask mode and goes in Auto mode. The page gets no sign-in from this browser.
 - **Workspace files' own sandboxed frames.** The document sandbox needs an HTTP
   header, so it does not reach `file://` pages. A sandboxed `srcdoc` frame with
   `allow-modals` that a workspace file creates itself starts in its own process
@@ -888,8 +927,8 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   covers only the cases it can detect.
 - **Frames are not listed element by element.** An external frame inside a
   workspace page can be clicked or typed into only through the frame itself
-  (when it is listed, `tabindex`) or keys; what it then sends is held like any
-  other request. A frame in another process (a cross-site one) takes even less
+  (when it is listed, `tabindex`) or keys; what it then sends is screened like
+  any other request. A frame in another process (a cross-site one) takes even less
   offscreen: measured in `ui-browser`, the agent's click on it gave the frame
   the focus but not the field under the click, and a key pressed after the
   frame's own script had focused its field did not reach the field. Main still
@@ -948,48 +987,56 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     - every model server the app knows refused before the bridge and blocked in
       the session; the llama-server's port (8080 by default) opens while no
       local model runs and no connection names it.
-  - `tests/approvals-browser.test.mjs`: held requests through `executeTool`
-    and the approvals API, against the fake bridge, which applies main's
-    request rules through the same code:
-    - the preview on the card (request, action, reason, no query string);
-    - nothing sent before the decision; a decline that cancels, continues the
-      run and is not asked again; an approval sent exactly once; a changed
-      model before the decision sends nothing and stops the run;
-    - in Auto and Ask mode alike, a script's POST after a plain click asks,
-      while reading, typing and controls that send nothing never ask, and a
-      beacon is cancelled and counted;
-    - every bypass verify4 found, in both modes, with the facts main reported
-      for it: a contenteditable submit button, a contenteditable `role=button`
-      whose script posts, an editable span inside a submit button, a carriage
-      return (alone, with Shift, after typing), Enter on a checkbox or a radio
-      button, a date or a range typed with Enter, a GET search whose default
-      button posts, Enter in a same-origin frame or a closed shadow root, a
-      label for a submit button: each asks before the POST leaves;
-    - the user's own page asks before its form leaves for an external site;
-      its own server does not;
-    - a password typed on the user's own page, sent in a form or by a script
-      in base64, and one a page holds, are refused without asking; typing one on
-      an external site is refused before anything is typed;
-    - requests the page sends by itself are cancelled and counted, and one
-      left undecided is cancelled at the next action;
-    - an approval after main's idle close (the fake runs it on demand) is
-      still sent, and one whose request the page gave up, or whose session
-      closed, sends nothing and says so;
-    - Stop or "Send now" while the user decides cancels what is held;
-    - without a run a held request is cancelled; requests to one address are
-      asked once, and the card counts them and says whether they differ; a
-      page that keeps posting is cut off after five rounds with a final
-      decision;
+  - `tests/approvals-browser.test.mjs`: requests the agent's actions cause,
+    through `executeTool` and the approvals API, against the fake bridge, which
+    applies main's request rules through the same code:
+    - Auto mode: an order, a script's POST after a plain click, every bypass
+      below, the user's own page's form to an external site, and a PUT and a
+      DELETE from one click each go exactly once without a card, also outside
+      a run; the server sends `allowRequests`, main holds nothing and
+      is never asked to `decide`; the reply lists them in `sent` (counted per
+      address) and the summary does not say "after the user's approval";
+    - Ask mode: the preview on the card (request, action, reason, no query
+      string, no mode); nothing sent before the decision; a decline that
+      cancels, continues the run and is not asked again, nor sent after a
+      switch to Auto mode; an approval sent exactly once; a changed model
+      before the decision sends nothing and stops the run;
+    - in both modes reading, typing and controls that send nothing never ask,
+      and a beacon is cancelled and counted; in Ask mode a script's POST after
+      a plain click asks;
+    - every bypass verify4 found, with the facts main reported for it: a
+      contenteditable submit button, a contenteditable `role=button` whose
+      script posts, an editable span inside a submit button, a carriage return
+      (alone, with Shift, after typing), Enter on a checkbox or a radio button,
+      a date or a range typed with Enter, a GET search whose default button
+      posts, Enter in a same-origin frame or a closed shadow root, a label for
+      a submit button: in Ask mode each asks before the POST leaves;
+    - in Ask mode the user's own page asks before its form leaves for an
+      external site; its own server does not;
+    - in both modes a password typed on the user's own page, sent in a form or
+      by a script in base64, and one a page holds, are refused without asking;
+      typing one on an external site is refused before anything is typed;
+    - in both modes requests the page sends by itself are cancelled and
+      counted, and one left undecided is cancelled at the next action;
+    - Ask mode: an approval after main's idle close (the fake runs it on
+      demand) is still sent, and one whose request the page gave up, or whose
+      session closed, sends nothing and says so;
+    - Ask mode: Stop or "Send now" while the user decides cancels what is held;
+    - Ask mode: without a run a held request is cancelled; requests to one
+      address are asked once, and the card counts them and says whether they
+      differ; a page that keeps posting is cut off after five rounds with a
+      final decision;
     - the log records declined and refused outcomes, never a URL or body;
-    - B2n verification: a redirect on to an external site (the user's own
-      server relaying a POST, an approved POST sent on to another site) is
-      refused at once and the reply says nothing was sent there, while an
-      approved one's hop within its site goes; a PUT and a DELETE from one
-      click are both asked, in one decision, and a POST the page sends while
-      the user decides is asked in the next round, never cancelled as the
-      page's own; a key typed into a password or card field behind a closed
-      shadow root or in a frame, and a character typed where main could not
-      look, is refused on an external site and runs on the user's own page.
+    - B2n verification, in both modes: a redirect on to an external site (the
+      user's own server relaying a POST, an approved or sent POST sent on to
+      another site) is refused at once and the reply says nothing was sent
+      there, while an approved or sent one's hop within its site goes; a key
+      typed into a password or card field behind a closed shadow root or in a
+      frame, and a character typed where main could not look, is refused on an
+      external site and runs on the user's own page. In Ask mode a PUT and a
+      DELETE from one click are both asked, in one decision, and a POST the
+      page sends while the user decides is asked in the next round, never
+      cancelled as the page's own.
   - `tests/chat-turns.test.mjs`: a finished run opens its own document in the
     review panel, never the screenshot it took last.
   - The live view:
@@ -1080,6 +1127,16 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   - passwords: one typed into the user's own login page and sent to an
     external form service, and one a page holds that its script sends, both
     refused outright, nothing asked and nothing arriving;
+  - Auto mode's `allowRequests`, through the real bridge: a script's POST, a
+    label for a submit button and Enter in a same-origin frame each sent at
+    once and listed in `sent`, nothing held, each arriving once; a POST whose
+    answer takes 700 ms and the POST that answer starts both sent, the reply
+    showing the page after them; a PUT and a DELETE from one click and two
+    POSTs 150 ms apart sent with the click; still refused or cancelled as in
+    Ask mode: a beacon, the page's own POST on load, a password typed on the
+    user's own login page or held by a page, a redirect on to another site
+    (one within the site goes on), and an external page's POST to loopback
+    (private-network, the receiver stays at 0);
   - a held request kept 32 s while the session is held (past the action's
     30 s ceiling and main's 30 s decision time) arrives exactly once when
     approved; one in a session nobody holds is cancelled after 30 s; one whose
@@ -1149,9 +1206,16 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     the next round's snapshot finds the same page with the typed value;
   - in Auto mode, verify4's bypasses on an external page through the run: a
     label for a submit button, Enter in a same-origin frame, a carriage return
-    in a closed shadow root, Enter in an order form's field and a script's POST
-    after a plain click each show the card before anything leaves; the four
-    declined never arrive, the allowed one arrives once;
+    in a closed shadow root, Enter in an order form's field, a script's POST
+    after a plain click and one click's two POSTs to one address each go once
+    with no approval card ever shown (a DOM observer counts any), the results
+    list them in `sent` without "approval", and the receipt's stage names
+    them;
+  - in Ask mode, the same bypasses each show the card ("Allow this browser
+    request?") before anything leaves, with the field behind the frame and the
+    closed shadow root named on it; the four declined never arrive, the
+    allowed one arrives once; one click's two different POSTs to one address
+    show one card that counts them;
   - in Ask mode on the shop: the card with Allow once and Don't allow (light
     and dark, surviving a reload), a decline the run continues from, controls
     that send nothing running without a card, and the allowed order sent
