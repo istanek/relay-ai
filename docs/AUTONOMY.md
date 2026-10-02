@@ -226,10 +226,11 @@ Auto mode makes no sense). Everything else is the same in both modes:
   click, typing or key caused:
   - in Auto mode it is sent at once, without a pause, and the tool result
     lists it (`sent: ["POST https://shop.example.com/order"]`), so a click that
-    orders or posts on a site does so, as a person's click would. A result
-    still lists it when the site's answer comes after the action's time limit
-    or the action then fails, and says first that it was already sent and not
-    to repeat the action;
+    orders or posts on a site does so, as a person's click would. The result
+    lists the rest of the click's burst too (a second POST moments later). It
+    still lists them when the site's answer comes after the action's time
+    limit, the action then fails or "Send now" interrupts it, and says first
+    that they were already sent and not to repeat the action;
   - in Ask mode it is held, and the run pauses with "Allow this browser
     request?". Nothing has been sent at that point. "Don't allow" cancels the
     request and the run goes on: it is an answer, not a stop. The same request
@@ -243,7 +244,9 @@ Auto mode makes no sense). Everything else is the same in both modes:
 - Requests a page sends on its own while no agent action runs (analytics,
   autosave), beacons and requests left undecided are cancelled and counted, in
   both modes. Main cannot tell what caused a request: one the page sends while
-  the agent's action still runs counts as the action's.
+  the agent's action still runs counts as the action's. In Auto mode the action
+  ends when its result is built, so a request the page sends after that is
+  cancelled, never sent without the result naming it.
 - Requests from an external page to loopback or private network addresses
   (by address and `localhost`; host names are not resolved), and to the app's
   own origin or a model server from any page, stay blocked; files outside the

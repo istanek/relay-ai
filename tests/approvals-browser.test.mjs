@@ -474,6 +474,32 @@ for (const mode of ["auto", "ask"]) test(`${mode === "auto" ? "Auto" : "Ask"} mo
 });
 
 /**
+ * BA verification (minor): "Send now" while the action still waited for the answer to a request main had let go (an
+ * Auto-mode click's order, an approved one in Ask mode) gave the model only "Interrupted ... check its effects". Main
+ * now answers the abort with what went, and the interrupted result begins with it; the session stays. An interrupt
+ * while the user still decides sends nothing and says nothing more (the test above).
+ */
+for (const mode of ["auto", "ask"]) test(`${mode === "auto" ? "Auto" : "Ask"} mode: "Send now" after the request went says it was sent and not to repeat it`, async () => {
+  const checkout = { title: "Checkout", text: "Checkout\nNothing ordered", elements: [el("e1", "button", "Pay now", { type: "submit" })],
+    effects: { e1: () => ({ sends: [post(`${SHOP}/checkout?cart=never-shown`, { body: "item=lamp", then: () => ({ hang: true }) })] }) } };
+  const { conv, browser, sentTo, run, entry, root } = setup(mode, { pages: { [`${SHOP}/checkout.html`]: checkout } });
+  const step = beginStep(run, entry.controller.signal, true);
+  cleanups.push(() => { endStep(run); takeQueuedMessages(run); });
+  const context = { conversationId: conv.id, runId: run, workspace: root, signal: step.signal, bot: getBot("spark"), endpoint: "test", model: "test-model" };
+  await executeTool("browser", { action: "open", url: `${SHOP}/checkout.html` }, context);
+  const clicked = executeTool("browser", { action: "click", ref: "e1" }, context);
+  if (mode === "ask") decideApproval((await pending(conv.id)).id, run, true);
+  for (let i = 0; i < 400 && !sentTo().length; i++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(sentTo(), [`POST ${SHOP}/checkout`], "the order went; the action waits for its answer");
+  queueMessage(conv.id, run, "Add a gift note too.");
+  assert.equal(interruptStep(conv.id, run), true);
+  await assert.rejects(clicked, { name: "AbortError", message: `Already sent after clicking 'Pay now': POST ${SHOP}/checkout. Do not repeat the action. ${INTERRUPTED_BY_USER}` });
+  assert.deepEqual(browser.aborts.at(-1), { action: mode === "auto" ? "click" : "decide", keepSession: true });
+  assert.ok(browser.sessions.has(run), "the session stays");
+  await settle(); assert.equal(pendingApprovals(conv.id).length, 0); assert.equal(browser.pending(run).length, 0); assert.deepEqual(sentTo(), [`POST ${SHOP}/checkout`], "sent once");
+});
+
+/**
  * B2n verification: a redirect hop of a page script's request went out while main still held it (Chromium follows a
  * script's redirect before the hop's onBeforeRequest answers). Main now decides every hop at once: an approved request
  * goes on only to its approved site; any other hop with an external effect is cancelled and the reply says so.

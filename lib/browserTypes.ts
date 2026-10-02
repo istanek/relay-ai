@@ -240,12 +240,16 @@ export type BrowserReply = {
   found?: boolean;
 };
 
+/** What main had already done for an action "Send now" interrupted: the reply fields that say what went, and its target. */
+export type BrowserActed = Pick<BrowserReply, "sent" | "sentMore" | "decided" | "refused" | "element">;
+
 export type BrowserBridge = Readonly<{
   version: 1;
   /**
    * An abort gives up the action at once and rejects with the signal's reason. Main closes the session then (Stop),
    * unless the reason has `keepSession: true` ("Send now" ended the step, not the run): a page that still answers
-   * within 500 ms keeps its session, and only a hung one goes.
+   * within 500 ms keeps its session, and only a hung one goes. Such an abort of an action that had already sent,
+   * refused or decided something rejects instead with an AbortError of the same message whose `acted` says what.
    */
   act(request: BrowserRequest, signal?: AbortSignal): Promise<BrowserReply>;
   /** `reason` is what a later action of the agent is told the session was closed for (main says "closed" without one). */

@@ -26,10 +26,11 @@ import { ACTIVE_IN_ROOT, CLIPBOARD_REFUSAL, DEEP_ACTIVE, DESCRIBE_ELEMENT, NO_NA
  * agent's click, typing or key caused (or that follows it while the user
  * decides) is returned to the server as `held`, and goes only when the server's
  * `decide` says so; in Auto mode the server allows them with the action
- * (`allowRequests`), and they go at once, listed as `sent`. One the page sends
- * while no action runs, a beacon, or one that carries a password is cancelled in
- * both modes. A redirect of such a request is decided at once, never held, and
- * none leaves unless main let that very URL go. A closed session keeps a filter
+ * (`allowRequests`), and they go at once, listed as `sent` when the reply is
+ * built, which ends the action. One the page sends while no action runs, a
+ * beacon, or one that carries a password is cancelled in both modes. A
+ * redirect of such a request is decided at once, never held, and none leaves
+ * unless main let that very URL go. A closed session keeps a filter
  * that cancels everything, so a service worker that outlives its window sends
  * nothing more.
  */
@@ -44,10 +45,11 @@ const DECISION_MS = 30_000, MAX_HELD = 20, MAX_SECRETS = 64;
 // One input often sends a burst (a PUT and a DELETE, a second POST moments later): after the first held request the
 // reply waits until none came for HELD_QUIET_MS, at most HELD_SETTLE_MS, so they are asked about together.
 const HELD_QUIET_MS = 200, HELD_SETTLE_MS = 1000;
-// A request main let go for the action (sent at once in Auto mode, approved on decide) that is still under way when the
-// page has gone quiet: the reply waits for its answer, and for a request that follows it, until none is under way for
-// SENT_QUIET_MS, at most RESPONSE_WAIT_MS, so the model sees what the page did with it (a cart that updated, a second
-// call the first one's answer started) instead of a page that has not changed yet.
+// After a request main let go for the action (sent at once in Auto mode, approved on decide), however fast its answer
+// came: the reply waits for the answers and for the rest of the burst, until none is under way for SENT_QUIET_MS and
+// none came for HELD_QUIET_MS (as Ask mode waits for a held burst), at most RESPONSE_WAIT_MS. So `sent` lists a second
+// POST 150 ms after the first (BA verification: with a fast first answer it went out during the snapshot, unlisted),
+// and the model sees what the page did with them (a cart that updated) instead of a page that has not changed yet.
 const SENT_QUIET_MS = 150, RESPONSE_WAIT_MS = 3000;
 // Input waits at most this long for a new document's first presented paint (firstPaint); one that paints nothing gets it then.
 const PAINT_WAIT_MS = 2000;
@@ -371,7 +373,7 @@ class BrowserSession {
       else this.clear(details.id, details.url);
       try { callback(cancel ? { cancel: true } : {}); } catch { /* The request went away meanwhile. */ }
     };
-    if (acting) acting.seen++;
+    if (acting) { acting.seen++; acting.lastAt = Date.now(); }
     const work = (async () => {
       try {
         if (this.closed) return answer(true);
@@ -425,7 +427,7 @@ class BrowserSession {
 
   /** A request with an external effect main let go for this action: the reply waits for its answer (responses). */
   letGo(acting, id) {
-    acting.letGo.push(id); this.inflight.add(id);
+    acting.letGo.push(id); acting.lastAt = Date.now(); this.inflight.add(id);
     if (this.inflight.size > 2000) this.inflight.delete(this.inflight.values().next().value);
   }
 
@@ -502,12 +504,13 @@ class BrowserSession {
    * are held for the server. `heldOnce` settles with the first one (`firstHeldAt`); `seen` counts requests screened for
    * it; `screened` waits briefly for requests still being checked, which belong to this action too. With `refuseNew`
    * (a final decision) nothing more is held: what the page sends is cancelled with that reason. With `allow` (the
-   * server's Auto mode) nothing is held either: what it causes goes at once and is listed in `sent`.
+   * server's Auto mode) nothing is held either: what it causes goes at once and is listed in `sent`. `lastAt` is when
+   * it last screened or let go a request; `element` the target's facts, for an interrupted action's `acted`.
    */
-  beginActing(before, refuseNew, allow) {
+  beginActing(before, refuseNew, allow, element) {
     let notify;
     const heldOnce = new Promise(resolve => { notify = resolve; });
-    const acting = { before, held: [], refused: [], sent: [], sentTotal: 0, letGo: [], allow: allow === true, screening: new Set(), closed: false, seen: 0, firstHeldAt: undefined, refuseNew, heldOnce,
+    const acting = { before, held: [], refused: [], sent: [], sentTotal: 0, letGo: [], allow: allow === true, screening: new Set(), closed: false, seen: 0, lastAt: 0, element, firstHeldAt: undefined, refuseNew, heldOnce,
       notify: () => { acting.firstHeldAt ??= Date.now(); notify(); },
       screened: () => (acting.screening.size ? Promise.race([Promise.allSettled([...acting.screening]), delay(1000)]) : Promise.resolve()) };
     this.acting = acting;
@@ -529,17 +532,19 @@ class BrowserSession {
   }
 
   /**
-   * What main let go for the action is still under way: wait for the answers and for any request that follows them
-   * (sent at once too in Auto mode, held in Ask mode, which ends the wait), until none is under way for SENT_QUIET_MS,
-   * at most RESPONSE_WAIT_MS; then for what the page does with them (a navigation, the DOM quiet).
+   * Main let something go for the action: wait for the answers and for the rest of the burst (sent at once too in Auto
+   * mode, held in Ask mode, which ends the wait), until none is under way for SENT_QUIET_MS and none came for
+   * HELD_QUIET_MS, at most RESPONSE_WAIT_MS; then for what the page does with them (a navigation, the DOM quiet).
+   * `lastAt` catches a request whose answer came between two looks.
    */
   async responses(acting) {
     const until = Date.now() + RESPONSE_WAIT_MS;
-    let seen = acting.seen, quietFrom = Date.now();
+    let quietFrom = Date.now();
     while (!this.closed && !acting.held.length && Date.now() < until) {
       await delay(25);
-      if (acting.seen !== seen || acting.screening.size || acting.letGo.some(id => this.inflight.has(id))) { seen = acting.seen; quietFrom = Date.now(); }
-      else if (Date.now() - quietFrom >= SENT_QUIET_MS) break;
+      const now = Date.now();
+      if (acting.screening.size || acting.letGo.some(id => this.inflight.has(id))) quietFrom = now;
+      else if (now - quietFrom >= SENT_QUIET_MS && now - acting.lastAt >= HELD_QUIET_MS) break;
     }
     if (this.closed || acting.held.length) return;
     if (this.loadingMain()) await Promise.race([this.waitLoad(8000), acting.heldOnce]);
@@ -804,16 +809,23 @@ class BrowserSession {
         if (signal?.aborted) {
           // "Send now" (keepSession) ends the step, not the run: a page that still answers keeps its session, its
           // fields and state. Stop closes the window at once, even while the renderer is busy (measured in ms).
-          if (signal.reason?.keepSession === true) after = this.interrupted();
-          else void closeEntry(this, "stopped");
+          if (signal.reason?.keepSession === true) {
+            after = this.interrupted();
+            // What the action had already sent or decided goes with the abort, read in the same turn as the finally below
+            // ends the action: the server tells the model, which "check its effects" alone would leave to guess.
+            const acted = this.acted(this.acting);
+            if (Object.keys(acted).length) {
+              throw Object.assign(new Error(String(signal.reason.message ?? "Interrupted.")), { name: "AbortError", keepSession: true,
+                acted: { ...acted, ...(this.acting.element ? { element: this.acting.element } : {}) } });
+            }
+          } else void closeEntry(this, "stopped");
           throw signal.reason;
         }
-        // Read before the finally below ends the action: what it already sent stays in the reply, whatever ended it.
-        const acted = this.acted(this.acting);
-        if (clock.signal.aborted) return await this.timedOut(request, budget, started, acted);
-        if (this.crashed) { await closeEntry(this, `page crashed (${this.crashed})`); return this.reply({ ...acted, error: `page crashed (${this.crashed}); open it again` }, started); }
-        if (this.closed) return this.reply({ ...acted, error: `The browser session was closed (${closedReasons.get(this.key) ?? "closed"}); open the page again.` }, started);
-        return this.reply({ ...acted, error: `${request.action} failed: ${String(error?.message ?? error).slice(0, 300)}` }, started);
+        // What the action already sent stays in the reply, whatever ended it: reply() reads it before the finally ends it.
+        if (clock.signal.aborted) return await this.timedOut(request, budget, started);
+        if (this.crashed) { await closeEntry(this, `page crashed (${this.crashed})`); return this.reply({ error: `page crashed (${this.crashed}); open it again` }, started); }
+        if (this.closed) return this.reply({ error: `The browser session was closed (${closedReasons.get(this.key) ?? "closed"}); open the page again.` }, started);
+        return this.reply({ error: `${request.action} failed: ${String(error?.message ?? error).slice(0, 300)}` }, started);
       } finally { clearTimeout(timer); }
     } finally {
       // The action is over, whatever work it left behind: a later window is the page's own popup, and a later request
@@ -852,7 +864,7 @@ class BrowserSession {
     return withTimeout(run, ms, "the page did not answer").then(value => value === 1, () => false);
   }
 
-  async timedOut(request, budget, started, acted = {}) {
+  async timedOut(request, budget, started) {
     // The answer to a request main let go for this action is still on its way (a slow checkout): the page goes on loading
     // it and keeps its session, so the next snapshot shows the answer. Stopping it would throw that answer away.
     const loading = this.loadingMain(), awaited = loading && Boolean(this.acting?.letGo.some(id => this.inflight.has(id)));
@@ -860,11 +872,11 @@ class BrowserSession {
       // A hung page is closed; the next open starts a fresh session.
       const reason = this.crashed ? `page crashed (${this.crashed})` : "the page stopped responding";
       await closeEntry(this, reason);
-      return this.reply({ ...acted, error: `${request.action} timed out after ${seconds(budget)} s; ${reason}, so its window was closed. Open it again.` }, started);
+      return this.reply({ error: `${request.action} timed out after ${seconds(budget)} s; ${reason}, so its window was closed. Open it again.` }, started);
     }
-    if (awaited) return this.reply({ ...acted, error: `${request.action} timed out after ${seconds(budget)} s while the page waited for the answer to a request it sent; it is still loading, so take a snapshot to see the answer` }, started);
+    if (awaited) return this.reply({ error: `${request.action} timed out after ${seconds(budget)} s while the page waited for the answer to a request it sent; it is still loading, so take a snapshot to see the answer` }, started);
     try { this.contents.stop(); } catch { /* Closed meanwhile. */ }
-    return this.reply({ ...acted, error: `${request.action} timed out after ${seconds(budget)} s${loading ? "; the page did not finish loading, so loading was stopped" : request.action === "open" ? "; the page may still be loading, take a snapshot" : ""}` }, started);
+    return this.reply({ error: `${request.action} timed out after ${seconds(budget)} s${loading ? "; the page did not finish loading, so loading was stopped" : request.action === "open" ? "; the page may still be loading, take a snapshot" : ""}` }, started);
   }
 
   async isolated(command, args = {}, ms = 5000) {
@@ -961,10 +973,11 @@ class BrowserSession {
   beginGesture() { return (this.gesture = { loading: null }); }
 
   /**
-   * After input: the navigation it started (a followed new window too), or the DOM quiet for 150 ms (at most 1 s); then
-   * a fresh snapshot. A request the action caused that waits for the server's decision ends the wait, once the rest of
-   * its burst is in (heldBurst): the reply carries them as `held`, without a snapshot (a held page navigation keeps the
-   * page loading, and Electron runs no isolated script until it stops).
+   * After input: the navigation it started (a followed new window too), or the DOM quiet for 150 ms (at most 1 s); after
+   * a request main let go, its answers and the rest of its burst (responses); then a fresh snapshot. A request the action
+   * caused that waits for the server's decision ends the wait, once the rest of its burst is in (heldBurst): the reply
+   * carries them as `held`, without a snapshot (a held page navigation keeps the page loading, and Electron runs no
+   * isolated script until it stops). What main did with the requests comes in at reply(), not here.
    */
   async afterInput(before, watch, extra, gesture, acting = this.acting) {
     const held = acting ? acting.heldOnce.then(() => "held") : new Promise(() => {});
@@ -977,19 +990,19 @@ class BrowserSession {
         if ((await Promise.race([this.waitLoad(8000), held])) !== "held") await Promise.race([this.settle(150, 1500), held]);
       }
     }
-    // Requests still being screened (a body read back) belong to this action too, and so does the rest of a burst.
+    // Requests still being screened (a body read back) belong to this action too, and so does the rest of a burst: after
+    // anything main let go, even when its answer came before the page went quiet.
     await acting?.screened();
-    if (acting && !acting.held.length && acting.letGo.some(id => this.inflight.has(id))) await this.responses(acting);
+    if (acting && !acting.held.length && acting.letGo.length) await this.responses(acting);
     if (acting?.held.length) await this.heldBurst(acting);
-    const outcome = { ...extra, ...this.acted(acting) };
-    if (acting?.held.length) return { navigated: this.navigations !== before, ...outcome };
-    return { ...(await this.snapshot({}, { navigated: this.navigations !== before })), ...outcome };
+    if (acting?.held.length) return { navigated: this.navigations !== before, ...extra };
+    return { ...(await this.snapshot({}, { navigated: this.navigations !== before })), ...extra };
   }
 
   /**
    * What main already did with the requests of this action: the decisions it carried out, what it let go (`sent`) and
-   * what it refused. Every reply that ends the action carries them, a time limit or a failure too: a model told only
-   * "timed out" would act again and send the same order or post a second time, unasked.
+   * what it refused. Every reply that ends the action carries them (reply()), a time limit or a failure too, and so does
+   * an interrupt's abort: a model told only "timed out" would act again and send the same order or post a second time.
    */
   acted(acting) {
     if (!acting) return {};
@@ -1077,7 +1090,7 @@ class BrowserSession {
     stop?.throwIfAborted();
     this.addSecrets(target.secrets);
     const before = this.navigations, watch = this.watchNavigation(), gesture = this.beginGesture(), { x, y } = target.point;
-    this.beginActing(before, undefined, request.allowRequests);
+    this.beginActing(before, undefined, request.allowRequests, facts);
     this.input([{ type: "mouseMove", x, y }, { type: "mouseDown", x, y, button: "left", clickCount: 1 }, { type: "mouseUp", x, y, button: "left", clickCount: 1 }]);
     return this.afterInput(before, watch, element, gesture);
   }
@@ -1099,11 +1112,12 @@ class BrowserSession {
     if (request.secret || (facts.tag === "input" && facts.type === "password")) this.addSecrets([request.text]);
     // Choosing an option or setting a date fires the page's change handlers in prepareType: that is the agent's action too.
     const before = this.navigations, watch = this.watchNavigation(), gesture = this.beginGesture();
-    this.beginActing(before, undefined, request.allowRequests);
+    this.beginActing(before, undefined, request.allowRequests, facts);
     const prepared = await this.isolated("prepareType", { ref: request.ref, text: request.text }, 3000);
     if (prepared?.error || (!prepared?.done && !prepared?.focused)) {
       const error = prepared?.error ?? `${describeTarget(facts)} did not take the focus; nothing was typed`;
-      if (!this.acting?.held.length && !this.acting?.sent.length) { watch.dispose(); return { ...element, error }; }
+      // A change handler that sent something (or is being screened) is waited for and listed like any action's.
+      if (!this.acting?.seen) { watch.dispose(); return { ...element, error }; }
       return this.afterInput(before, watch, { ...element, error }, gesture);
     }
     stop?.throwIfAborted();
@@ -1138,7 +1152,7 @@ class BrowserSession {
     stop?.throwIfAborted();
     this.addSecrets(active?.secrets); this.addSecrets(inside?.secrets);
     const before = this.navigations, watch = this.watchNavigation(), gesture = this.beginGesture();
-    this.beginActing(before, undefined, request.allowRequests);
+    this.beginActing(before, undefined, request.allowRequests, facts);
     this.input(keyEvents(key));
     return this.afterInput(before, watch, element, gesture);
   }
@@ -1196,14 +1210,21 @@ class BrowserSession {
   }
 
   reply(result, started) {
+    // What main did with the action's requests is read here, as the reply is built, and nowhere earlier: one sent while
+    // the reply waited (the snapshot, a time limit's check) is in it. In Auto mode the action ends in this same turn, so
+    // a request the page sends from now on is its own and cancelled (BACKGROUND), never sent and left out of `sent`. Ask
+    // mode keeps it open until run() ends: a request held meanwhile waits for the next decision (waiting).
+    const acting = this.acting, acted = this.acted(acting);
+    if (acting?.allow) acting.closed = true;
     const alive = !this.closed && !this.contents.isDestroyed();
     const reply = { instance: this.instance, url: alive ? this.contents.getURL() : this.pageUrl, title: alive ? this.contents.getTitle() : "", ms: Math.round(performance.now() - started), navigated: Boolean(result.navigated),
       ...(this.status !== undefined ? { status: this.status } : {}), console: this.console.slice(), failed: this.failed.slice(), blocked: this.blocked.slice(),
       cancelled: this.cancelled.slice(), cancelledTotal: this.cancelledTotal, seq: this.seq, notes: this.notes.splice(0) };
-    for (const field of ["error", "page", "canvases", "element", "fingerprint", "png", "width", "height", "blank", "found", "decided", "refused", "sent", "sentMore"]) if (result[field] !== undefined) reply[field] = result[field];
+    for (const field of ["error", "page", "canvases", "element", "fingerprint", "png", "width", "height", "blank", "found"]) if (result[field] !== undefined) reply[field] = result[field];
+    Object.assign(reply, acted);
     // What this action holds for the server's decision, whatever else happened: origin and path only, never a query.
     // Shown to the server now: a decision that leaves one out cancels it.
-    const held = (this.acting?.held ?? []).filter(entry => this.pending.has(entry.id));
+    const held = (acting?.held ?? []).filter(entry => this.pending.has(entry.id));
     for (const entry of held) entry.reported = true;
     if (held.length) reply.held = held.map(entry => ({ id: entry.id, method: entry.method, url: displayUrl(entry.url, this.root ?? undefined), origin: new URL(entry.url).origin, via: entry.via, digest: entry.digest }));
     // Electron loads what Chrome and Edge refuse from a double-clicked file: say so while it matters.

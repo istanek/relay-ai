@@ -29,8 +29,11 @@ import { carriesSecret, displayUrl, externalEffect, redirectRefusal, requestDige
  * refused, in both modes. `sent` lists what reached a "server". An effect or a
  * send's `then` that returns `timeout: true` plays an action that runs past
  * main's time limit while the page waits for an answer: the reply has main's
- * error and no page, and still lists what was sent, refused and decided. The live view's
- * `view` and `frame` answer as main does; a test paints a session's frames itself.
+ * error and no page, and still lists what was sent, refused and decided. One
+ * that returns `hang: true` waits on until an abort: "Send now" (keepSession)
+ * rejects with main's AbortError whose `acted` says what went, Stop closes the
+ * session. The live view's `view` and `frame` answer as main does; a test
+ * paints a session's frames itself.
  *
  * A page: { title, text, elements, total?, status?, canvases?, facts?: { ref: facts }, covered?: { ref: what covers it },
  *   console?: entries logged on load, passwords?: values in its password fields, background?: sends on load,
@@ -115,8 +118,20 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
     if (outcome?.sends) send(session, outcome.sends, acting);
     if (outcome?.later) session.later.push(...outcome.later);
     if (outcome?.timeout && acting) acting.timeout = true;
+    if (outcome?.hang && acting) acting.hang = true;
     return outcome ?? {};
   };
+  /** An action that waits on (an answer that never comes) until an abort: main's answer to it, as in its run(). */
+  const hung = (request, signal, acted) => new Promise((_, reject) => {
+    const abort = () => {
+      const keep = signal.reason?.keepSession === true;
+      aborts.push({ action: request.action, keepSession: keep });
+      if (!keep) { if (sessions.has(request.session)) drop(request.session, "stopped"); return reject(signal.reason); }
+      reject(Object.keys(acted).length ? Object.assign(new Error(signal.reason.message), { name: "AbortError", keepSession: true, acted }) : signal.reason);
+    };
+    if (signal?.aborted) abort(); else signal?.addEventListener("abort", abort, { once: true });
+  });
+  const actedOf = acting => ({ ...(acting.sent.length ? { sent: acting.sent } : {}), ...(acting.refused.length ? { refused: acting.refused } : {}) });
   const load = (session, url) => {
     const make = find(url);
     if (!make) return false;
@@ -218,6 +233,7 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
         const acting = { action: request.action, held: [], refused: [], sent: [], allow: request.allowRequests === true }, before = session.url;
         const effect = session.effects[request.action === "press" ? `key:${request.key}` : request.action === "type" && request.key ? `${request.ref}+${request.key}` : request.ref];
         apply(session, effect?.(session, request), acting);
+        if (acting.hang) { const done = actedOf(acting); return hung(request, signal, Object.keys(done).length ? { ...done, element: target } : {}); }
         return settled(session, acting, element, session.url !== before);
       }
       case "decide": {
@@ -238,6 +254,7 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
         }
         for (const id of answers.keys()) if (!decided.some(item => item.id === id)) decided.push({ id, outcome: "gone", reason: "it is no longer waiting in this browser session" });
         session.lastActing = null;
+        if (acting.hang) return hung(request, signal, { decided, ...actedOf(acting) });
         return settled(session, acting, { decided }, session.url !== before);
       }
       case "scroll": {

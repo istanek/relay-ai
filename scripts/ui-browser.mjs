@@ -15,7 +15,9 @@ import { classifyAction, decide } from "../lib/browserPolicy.ts";
  * POST on to an external site (refused at once, never arriving), every request
  * of a click's burst and one sent while the user decides (held, never dropped),
  * Auto mode's allowRequests (each request the action causes sent at once and
- * listed, the reply waiting for a slow answer and the request it starts, an
+ * listed, the reply waiting for a slow answer and the request it starts, and for
+ * a second POST 150 ms after one answered at once (five tries, each listing
+ * exactly what arrived), an
  * answer slower than the action's time limit still named and then loaded, in Ask
  * mode too, the order arriving once; beacons,
  * the page's own POSTs, passwords, redirects on to another site and loopback
@@ -840,8 +842,19 @@ try {
   const hopsBeforeAuto = hops.length, burstAuto = ok(await act({ session: "s-auto", action: "open", url: BURST, ...base }), "open the burst page in Auto mode");
   reply = ok(await act({ session: "s-auto", action: "click", ref: refOf(burstAuto, "Edit"), allowRequests: true }), "Auto mode: a PUT and a DELETE");
   assert.deepEqual(sentOf(reply).sort(), ["DELETE http://shop.spark-test.example/burst/item/7 script", "PUT http://shop.spark-test.example/burst/item script"]);
-  reply = ok(await act({ session: "s-auto", action: "click", ref: refOf(burstAuto, "Double"), allowRequests: true }), "Auto mode: a second POST 150 ms later");
-  assert.deepEqual(sentOf(reply), ["POST http://shop.spark-test.example/burst/a script", "POST http://shop.spark-test.example/burst/b script"], JSON.stringify(reply.sent ?? reply.cancelled));
+  // Two POSTs 150 ms apart, the first answered at once. BA verification: in 2 of 8 tries the reply came after 170 ms and
+  // listed only the first, while the second went out during the snapshot, unlisted. Now the reply waits for the rest of
+  // the burst and lists what main sent as it is built: in five tries both are listed, and what reached the server is
+  // exactly what the reply lists.
+  autoMode.doubleMs = [];
+  for (let trial = 1; trial <= 5; trial++) {
+    const arrivedBefore = hops.length, clicked = Date.now();
+    reply = ok(await act({ session: "s-auto", action: "click", ref: refOf(burstAuto, "Double"), allowRequests: true }), `Auto mode: a second POST 150 ms later (try ${trial})`);
+    autoMode.doubleMs.push(Date.now() - clicked);
+    assert.deepEqual(sentOf(reply), ["POST http://shop.spark-test.example/burst/a script", "POST http://shop.spark-test.example/burst/b script"], `try ${trial}: ${JSON.stringify(reply.sent ?? reply.cancelled)}`);
+    await new Promise(resolve => setTimeout(resolve, 400));
+    assert.deepEqual(hops.slice(arrivedBefore).map(hop => hop.split(" ").slice(0, 2).join(" ")), ["POST shop.spark-test.example/burst/a", "POST shop.spark-test.example/burst/b"], `try ${trial}: what arrived is what the reply lists`);
+  }
   reply = ok(await act({ session: "s-auto", action: "click", ref: refOf(burstAuto, "Late"), allowRequests: true }), "Auto mode: a POST 1.5 s later");
   assert.equal(sentOf(reply)[0], "POST http://shop.spark-test.example/burst/c script");
   await new Promise(resolve => setTimeout(resolve, 1800));
@@ -1169,7 +1182,7 @@ try {
   app = null;
 
   proof.passed = true;
-  console.log(`PASS built-in browser sessions: form, external POSTs held at the network (Enter and implicit submission, verify4's bypasses, passwords refused, beacons and background posts cancelled, a 32 s hold honoured; redirects on to an external site refused, bursts and follow-ups held, hidden password fields found), Auto mode's allowRequests (sent at once and listed, a slow answer and its follow-up waited for, an answer past the time limit still named and loaded, beacons, passwords, redirects and loopback still refused), a service worker's posts during and after teardown cancelled, WebGL/CDN, console, request policy and opaque frames, native-dialog guards in every frame, colour pickers, passkeys, no ambient identity, timeouts, limits, concurrent opens and lifecycle. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
+  console.log(`PASS built-in browser sessions: form, external POSTs held at the network (Enter and implicit submission, verify4's bypasses, passwords refused, beacons and background posts cancelled, a 32 s hold honoured; redirects on to an external site refused, bursts and follow-ups held, hidden password fields found), Auto mode's allowRequests (sent at once and listed, a slow answer and its follow-up waited for, a two-POST burst listed whole in five tries, an answer past the time limit still named and loaded, beacons, passwords, redirects and loopback still refused), a service worker's posts during and after teardown cancelled, WebGL/CDN, console, request policy and opaque frames, native-dialog guards in every frame, colour pickers, passkeys, no ambient identity, timeouts, limits, concurrent opens and lifecycle. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
 } catch (error) { proof.error = String(error?.stack ?? error); throw error; }
 finally {
   proof.receiverRequests = received;

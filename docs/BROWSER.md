@@ -143,8 +143,15 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
     chat, which ends the step and not the run) keeps the session when the page
     answers that ping within 500 ms, with its typed fields and state; a page
     that does not answer loses its window. The next action waits for that ping.
-    The abort itself returns no reply: the run's result for an interrupted step
-    says to check its effects before repeating it.
+    The abort returns no reply: the run's result for an interrupted step says
+    to check its effects before repeating it. When the action had already
+    sent, refused or decided something (an Auto-mode click whose order waits
+    for its answer, an approval main carried out), main rejects with an
+    `AbortError` of the same message whose `acted` lists it; when something
+    went, the result begins "Already sent after clicking 'Pay now': POST
+    https://shop.example.com/checkout. Do not repeat the action." Before
+    this, the model learned only that the step was interrupted (BA
+    verification, 2026-10-02).
   - Work an abort or a timeout leaves behind sends no further input to the
     page: every action checks before it clicks, types, presses or scrolls.
 - **Settling.** After `open`: the load, then the DOM quiet for 150 ms (at most
@@ -386,11 +393,23 @@ What happens to it (`screen` in `electron/browser-sessions.js`):
   stopped there (0 of 10 arrived, three times).
 - **Bursts and follow-ups.** One input often sends several requests: a PUT and
   a DELETE at once, a second POST moments later. In Auto mode each goes as it
-  comes, while main still waits for the page after the input. In Ask mode,
-  after the first held one the reply waits until none came for 200 ms, at most
-  1 s after the first, so they are asked about in one round. One the page
-  sends later, while the user decides, is held with them and asked about in
-  the next round: a decision cancels only what a reply showed the server.
+  comes, and after the first one main let go the reply waits for the answers
+  and the rest of the burst, until none is under way for 150 ms and none came
+  for 200 ms, at most 3 s, then for the page to settle. `sent` is read as the
+  reply is built, and the action ends in that same turn: a request the page
+  sends after it is cancelled as `sent while no agent action was running`,
+  never sent and left out of `sent`. Measured with the bridge on 2026-10-02:
+  a second POST 150 ms after one answered at once was missing from 2 of 8
+  replies (they came after about 170 ms, the POST went out during the
+  snapshot) before; after the change it was listed in 12 of 12, the reply
+  coming after about 540 ms, and with the second POST swept from 100 to
+  800 ms after the first (38 tries, 24 of them within 35 ms of the reply) it
+  was either listed and arrived once, or cancelled and never arrived. In Ask
+  mode, after the first held one the reply waits until none came for 200 ms,
+  at most 1 s after the first, so they are asked about in one round. One the
+  page sends later, while the user decides, is held with them and asked
+  about in the next round: a decision cancels only what a reply showed the
+  server.
 - **A held page form keeps the page loading**, and Electron runs no
   isolated-world script until loading stops (measured: the call waits for
   `did-stop-loading`). So the reply that carries `held` has no page; the reply
@@ -518,7 +537,11 @@ without main.
   `interrupted: true`: the call rejects at once and the row says it was
   interrupted, but the server tells main `keepSession`, so the next round finds
   the same page, with what was typed into it, unless the page stopped
-  answering.
+  answering. The server waits at most 500 ms for main's own answer to that
+  abort (it comes within the same turn): when it carries `acted`, or main
+  finished with a reply just then, the row's error begins with what was
+  already sent (from the replies of earlier rounds too, and only the
+  approvals main says it carried out).
 - **Log.** One `browser.action` line per call: run id, action, scope, ms,
   navigated, counts of new errors, failed and blocked requests, and the
   outcome (`ok`, `error`, `refused`, `declined`, `stopped`, `failed`). No URL,
@@ -925,9 +948,10 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
 - **Only an agent action lets a request through.** A request counts as the
   action's while main still waits for the page after the input (the
   navigation, or 150 ms of DOM quiet, at most 1 s; after a held request, the
-  rest of its burst, 200 ms quiet, at most 1 s; in Auto mode, while a request
-  it sent is still under way, until none is for 150 ms, at most 3 s more),
-  while its decision continues it, and while its requests wait for the user.
+  rest of its burst, 200 ms quiet, at most 1 s; in Auto mode, after a request
+  it sent, until none is under way for 150 ms and none came for 200 ms, at
+  most 3 s more, and the page's settling until the reply is built), while its
+  decision continues it, and while its requests wait for the user.
   Main cannot see what caused a request, so in Auto mode a page's own timer
   POST that fires inside that window is sent with the action (in Ask mode it
   is asked about). A page that posts later, when nothing waits (after a timer
@@ -1051,6 +1075,10 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
       result lists it in `sent`, never as lost, and its error begins "Already
       sent after clicking 'Pay now': ... Do not repeat the action."; it was
       sent once;
+    - in both modes, "Send now" while that action still waits for the answer
+      (the click in Auto mode, the decision in Ask mode): the interrupted
+      result begins the same way, ends with the interruption's text, and the
+      session stays; it was sent once;
     - Ask mode: the preview on the card (request, action, reason, no query
       string, no mode); nothing sent before the decision; a decline that
       cancels, continues the run and is not asked again, nor sent after a
@@ -1186,8 +1214,10 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     label for a submit button and Enter in a same-origin frame each sent at
     once and listed in `sent`, nothing held, each arriving once; a POST whose
     answer takes 700 ms and the POST that answer starts both sent, the reply
-    showing the page after them; a PUT and a DELETE from one click and two
-    POSTs 150 ms apart sent with the click; still refused or cancelled as in
+    showing the page after them; a PUT and a DELETE from one click sent with
+    it; two POSTs 150 ms apart, the first answered at once, both listed in five
+    tries in a row, and what reached the server exactly what the reply listed;
+    still refused or cancelled as in
     Ask mode: a beacon, the page's own POST on load, a password typed on the
     user's own login page or held by a page, a redirect on to another site
     (one within the site goes on), and an external page's POST to loopback

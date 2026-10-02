@@ -3,7 +3,7 @@ import { displayUrl, urlScope } from "../electron/browser-policy.js";
 import { keyLabel, parseKey } from "../electron/browser-page.js";
 import { saveBrowserScreenshot } from "./artifacts";
 import { blockedOriginsFor, classifyAction, decide, decideRequest, normalizeTarget, requestLabel, requestReason, sendsWithoutAsking } from "./browserPolicy";
-import { BROWSER_ACTIONS, type BrowserAction, type BrowserApprovalPreview, type BrowserBridge, type BrowserReply, type BrowserRequest, type BrowserScope, type CancelledEntry, type CanvasFigure, type ConsoleEntry, type ElementFacts, type HeldRequest, type PageSnapshot, type RefusedRequest, type RequestEntry, type SnapshotElement } from "./browserTypes";
+import { BROWSER_ACTIONS, type BrowserAction, type BrowserActed, type BrowserApprovalPreview, type BrowserBridge, type BrowserReply, type BrowserRequest, type BrowserScope, type CancelledEntry, type CanvasFigure, type ConsoleEntry, type ElementFacts, type HeldRequest, type PageSnapshot, type RefusedRequest, type RequestEntry, type SnapshotElement } from "./browserTypes";
 import { botIdentity } from "./botTypes";
 import { browserAvailable, browserBridge } from "./browserGuidance";
 import { publishCodeProgress } from "./codeProgress";
@@ -278,16 +278,33 @@ function printable<T>(value: T): T {
  */
 const interruptedStep = (reason: unknown) => typeof reason === "object" && reason !== null && (reason as { interrupted?: unknown }).interrupted === true;
 const keepSession = (reason: unknown) => Object.assign(new Error(reason instanceof Error ? reason.message : "Interrupted."), { name: "AbortError", keepSession: true });
+/** What main had already done for an interrupted action, carried on an error (`acted`), or undefined. */
+const actedOf = (error: unknown): BrowserActed | undefined => (typeof error === "object" && error !== null ? (error as { acted?: BrowserActed }).acted : undefined);
+const ACTED_WAIT_MS = 500;
+/**
+ * "Send now" ended the action: main answers the abort at once (same process), with what the action had already sent,
+ * refused or decided (`acted`), or with the reply it finished with just then. Waited for at most ACTED_WAIT_MS, and
+ * carried on a new error of the interrupt's message (the step's own reason is shared by every call of the round).
+ */
+async function withActed(error: unknown, answer: Promise<BrowserReply>): Promise<unknown> {
+  let acted: BrowserActed | undefined, timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([answer.then(({ sent, sentMore, decided, refused, element }) => { acted = { sent, sentMore, decided, refused, element }; }, failure => { acted = actedOf(failure); }),
+    new Promise(resolve => { timer = setTimeout(resolve, ACTED_WAIT_MS); })]);
+  clearTimeout(timer);
+  if (!acted?.sent?.length && !acted?.decided?.length) return error;
+  return Object.assign(new Error(error instanceof Error ? error.message : "Interrupted."), { name: "AbortError", interrupted: true, acted: printable(acted) });
+}
 
 async function act(bridge: BrowserBridge, request: BrowserRequest, signal?: AbortSignal): Promise<BrowserReply> {
   signal?.throwIfAborted();
   const limit = budgetOf(request) + browserTimings.graceMs, forward = signal ? new AbortController() : undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined, onAbort: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined, onAbort: (() => void) | undefined, answer: Promise<BrowserReply> | undefined, interrupted = false;
   try {
-    const reply = printable(await Promise.race([bridge.act(request, forward?.signal), new Promise<never>((_, reject) => {
+    answer = bridge.act(request, forward?.signal);
+    const reply = printable(await Promise.race([answer, new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new BridgeTimeout(`The browser did not answer within ${Math.round(limit / 1000)} s; its session was closed. Open the page again.`)), limit);
       if (signal) {
-        onAbort = () => { forward!.abort(interruptedStep(signal.reason) ? keepSession(signal.reason) : signal.reason); reject(signal.reason); };
+        onAbort = () => { interrupted = interruptedStep(signal.reason); forward!.abort(interrupted ? keepSession(signal.reason) : signal.reason); reject(signal.reason); };
         signal.addEventListener("abort", onAbort, { once: true });
       }
     })]));
@@ -296,6 +313,7 @@ async function act(bridge: BrowserBridge, request: BrowserRequest, signal?: Abor
   } catch (error) {
     // Main closes a stopped session itself; a session that stopped answering is closed here.
     if (error instanceof BridgeTimeout) void bridge.close(request.session).catch(() => { /* Already gone. */ });
+    if (interrupted && answer) throw await withActed(error, answer);
     throw error;
   } finally {
     clearTimeout(timer);
@@ -550,7 +568,7 @@ const approvalMode = () => harnessSettings().approvalMode === "ask" ? "ask" : "a
  */
 const allowsRequests = (mode: string, state: RunState) => sendsWithoutAsking(mode) && !state.declined.size;
 /** What main sent at once with allowRequests, one outcome per address (method, origin and path). */
-function sentAtOnce(reply: BrowserReply): RequestOutcome[] {
+function sentAtOnce(reply: Pick<BrowserReply, "sent">): RequestOutcome[] {
   const groups = new Map<string, number[]>();
   for (const item of reply.sent ?? []) groups.set(requestLabel(item), [...(groups.get(requestLabel(item)) ?? []), item.id]);
   return [...groups].map(([label, ids]) => ({ label, ids, result: "sent" as const }));
@@ -589,19 +607,39 @@ async function interact(bridge: BrowserBridge, { action, args }: Interaction, co
     checked = { ...(scope === "external" ? { expect: inspected.fingerprint } : {}), ...(secret && action === "type" ? { secret: true } : {}) };
     inspectedElement = element;
   }
-  const mode = approvalMode();
-  let reply = await act(bridge, { ...request, ...checked, ...(allowsRequests(mode, state) ? { allowRequests: true } : {}) }, context.signal);
-  adopt(state, reply); count(reply);
-  if (reply.error && MAIN_CHANGED.test(reply.error)) reply.error = `${reply.error.replace(MAIN_CHANGED, " while it was being checked; $1")}. Take a snapshot and try again.`;
-  const element = reply.element ?? inspectedElement, firstError = reply.error, requests: RequestOutcome[] = sentAtOnce(reply), refused = [...(reply.refused ?? [])];
-  let sentMore = reply.sentMore ?? 0;
-  // A decline is remembered for this request from this element: the same button sending it again is not asked about,
-  // another control that posts to the same endpoint is.
-  const source = `${action}:${reply.fingerprint ?? (element ? `${element.role}:${element.name}` : "page")}`;
-  if (reply.held?.length) {
-    reply = await settleHeld(bridge, reply, { action, args, element, keyName, secret, source, pageUrl: reply.url || state.url, mode }, context, state, root, count, requests, refused, more => { sentMore += more; });
+  const mode = approvalMode(), requests: RequestOutcome[] = [], refused: RefusedRequest[] = [];
+  let element = inspectedElement, sentMore = 0;
+  try {
+    let reply = await act(bridge, { ...request, ...checked, ...(allowsRequests(mode, state) ? { allowRequests: true } : {}) }, context.signal);
+    adopt(state, reply); count(reply);
+    if (reply.error && MAIN_CHANGED.test(reply.error)) reply.error = `${reply.error.replace(MAIN_CHANGED, " while it was being checked; $1")}. Take a snapshot and try again.`;
+    element = reply.element ?? inspectedElement; requests.push(...sentAtOnce(reply)); refused.push(...(reply.refused ?? [])); sentMore = reply.sentMore ?? 0;
+    const firstError = reply.error;
+    // A decline is remembered for this request from this element: the same button sending it again is not asked about,
+    // another control that posts to the same endpoint is.
+    const source = `${action}:${reply.fingerprint ?? (element ? `${element.role}:${element.name}` : "page")}`;
+    if (reply.held?.length) {
+      reply = await settleHeld(bridge, reply, { action, args, element, keyName, secret, source, pageUrl: reply.url || state.url, mode }, context, state, root, count, requests, refused, more => { sentMore += more; });
+    }
+    return { reply, element, requests, refused, ...(firstError ? { firstError } : {}), ...(sentMore ? { sentMore } : {}) };
+  } catch (error) {
+    const acted = actedOf(error);
+    element ??= acted?.element;
+    const target: Target = element ? { ref: element.ref, role: element.role, name: element.name } : { ref: args.ref, role: "element", name: "" };
+    throw sentBeforeInterrupt(error, context.signal, [...requests, ...sentAtOnce(acted ?? {})], sentMore + (acted?.sentMore ?? 0), actionPhrase(action, target, keyName));
   }
-  return { reply, element, requests, refused, ...(firstError ? { firstError } : {}), ...(sentMore ? { sentMore } : {}) };
+}
+
+/**
+ * "Send now" (lib/steering.ts) ended the action after main had let something go (an Auto-mode click's order on its
+ * way, an approved request): the interrupted result says first what went, from the replies so far and main's answer to
+ * the abort, or a model told only to check its effects could order a second time. Anything else passes unchanged.
+ */
+function sentBeforeInterrupt(error: unknown, signal: AbortSignal | undefined, requests: RequestOutcome[], sentMore: number, phrase: string): unknown {
+  if (!signal?.aborted || !interruptedStep(signal.reason)) return error;
+  const sent = requestReport({ requests, refused: [], sentMore }, phrase).fields.sent as string[] | undefined;
+  if (!sent) return error;
+  return Object.assign(new Error(alreadySent(sent, phrase, error instanceof Error ? error.message : "Interrupted.")), { name: "AbortError", interrupted: true });
 }
 
 /**
@@ -646,10 +684,18 @@ async function settleHeld(bridge: BrowserBridge, first: BrowserReply, action: { 
           }
         }
         for (const id of outcome.ids) decisions.push({ id, allow: outcome.result === "sent" });
-        current.push(outcome); outcomes.push(outcome);
+        current.push(outcome);
       }
       // The last round answers for good: what the page sends after it is cancelled too, not held for a round nobody asks.
-      reply = await act(bridge, { session: state.key, action: "decide", decisions, ...(last ? { final: true } : allowsRequests(mode, state) ? { allowRequests: true } : {}) }, context.signal);
+      try { reply = await act(bridge, { session: state.key, action: "decide", decisions, ...(last ? { final: true } : allowsRequests(mode, state) ? { allowRequests: true } : {}) }, context.signal); }
+      catch (error) {
+        // "Send now" while main carried out the decision: what main says it sent did go, and the interrupted result says so.
+        const went = new Set((actedOf(error)?.decided ?? []).filter(item => item.outcome === "sent").map(item => item.id));
+        for (const outcome of current) if (outcome.result === "sent" && outcome.ids.some(id => went.has(id))) outcomes.push({ ...outcome, ids: outcome.ids.filter(id => went.has(id)) });
+        throw error;
+      }
+      // Counted only once main has the decision: an interrupt before it sent nothing of this round.
+      outcomes.push(...current);
       adopt(state, reply); count(reply);
       refused.push(...(reply.refused ?? [])); outcomes.push(...sentAtOnce(reply)); addMore(reply.sentMore ?? 0);
       // Approved, but no longer there: the page gave it up, or the session closed while the user decided. Nothing went.
