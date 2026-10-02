@@ -958,8 +958,8 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
   Only `screenshot` attaches pixels; on a small window, `snapshot` and the
   canvas figures are the cheaper evidence.
 - **Platforms.** Offscreen rendering, capture and trusted input were measured
-  only on this Snapdragon arm64 machine (Electron 44.4.1). x64 and macOS are
-  unverified.
+  only on this machine, an NVIDIA RTX Spark N1X laptop (Windows on ARM, arm64;
+  Electron 44.4.1). x64 and macOS are unverified.
 
 ## Validation
 
@@ -1267,8 +1267,9 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
 - **Window selection in UI scripts.** Select the app window by
   `!webContents.isOffscreen()`, never `getAllWindows()[0]`. With a live session,
   the first window was the offscreen one.
-- **Local measurements** on this shared, loaded machine on 2026-09-30 and
-  2026-10-01. These are not claims about other hardware:
+- **Local measurements** on this shared, loaded machine (an NVIDIA RTX Spark
+  N1X laptop, Windows on ARM) on 2026-09-30 and 2026-10-01. These are not
+  claims about other hardware:
 
   | Action | Time |
   |---|---|
