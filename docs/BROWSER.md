@@ -197,6 +197,18 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
   that paints nothing gets its input then). It is the likely cause of the
   unexplained `ui-agent-browser` failure the review found (one run in four,
   2026-10-01); that run could not be reproduced, so the cause is not proven.
+- **Wheel scrolls, one event at a time.** One wheel event moves a page at most
+  one screen (measured: a single event of 1200 px scrolled 800, every time),
+  so `scroll` sends 600 px at most per event, at the viewport's centre. Sent
+  back to back, two of them now and then reached the page as one:
+  `ui-browser`, whose Playwright attaches DevTools to every page, scrolled
+  800 of 1200 in 3 of its last 6 runs, and a bridge probe under Playwright in
+  1 of 58 tries (never without Playwright, also under CPU load or with a busy
+  page). So each next event waits until the one before moved the page (the
+  scroll offsets along the chain under the centre change), at most 300 ms
+  for a page that does not scroll; then 30 of 30 probe tries under Playwright
+  scrolled 1200, about 45 ms slower, and `ui-browser` passed four runs in a
+  row (2026-10-02).
 - **Clicks.** A click scrolls the element to the centre and checks with
   `elementFromPoint` that the click lands on it. Then it sends trusted mouse
   events (`sendInputEvent`). Refused, with the reason in the reply:

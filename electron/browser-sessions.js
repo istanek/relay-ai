@@ -53,6 +53,8 @@ const HELD_QUIET_MS = 200, HELD_SETTLE_MS = 1000;
 const SENT_QUIET_MS = 150, RESPONSE_WAIT_MS = 3000;
 // Input waits at most this long for a new document's first presented paint (firstPaint); one that paints nothing gets it then.
 const PAINT_WAIT_MS = 2000;
+// A scroll's next wheel event waits at most this long for the page to move after the one before (scroll).
+const WHEEL_WAIT_MS = 300;
 const CREDENTIAL = "it carries a password to an external site";
 // Not "without an agent action": a page may well send it because of one, later than main waits (docs/BROWSER.md).
 const BACKGROUND = "sent while no agent action was running";
@@ -1166,13 +1168,35 @@ class BrowserSession {
     stop?.throwIfAborted();
     const before = this.navigations, watch = this.watchNavigation();
     // A trusted wheel at the centre, so canvas and map wheel handlers see it as the user's. Chromium moves at most
-    // about one screen per wheel event (measured: 1200 px scrolled 800), so a longer scroll is several events.
+    // one screen per wheel event (measured: one of 1200 px scrolled 800), so a longer scroll is several events, each
+    // sent once the one before moved the page: two sent together now and then reached it as one (ui-browser, whose
+    // Playwright attaches DevTools to every page, scrolled 800 of 1200 in 3 of its last 6 runs; a bridge probe under
+    // Playwright in 1 of 58 tries, never without it).
     if (!request.ref) {
-      const amount = request.amount ?? VIEWPORT.height, steps = Math.max(1, Math.ceil(Math.abs(amount) / 600));
-      this.input(Array.from({ length: steps }, (_, index) => ({ type: "mouseWheel", x: VIEWPORT.width / 2, y: VIEWPORT.height / 2, deltaX: 0,
-        deltaY: -Math.round(amount / steps + (index === steps - 1 ? amount - Math.round(amount / steps) * steps : 0)), canScroll: true })));
+      const amount = request.amount ?? VIEWPORT.height, steps = Math.max(1, Math.ceil(Math.abs(amount) / 600)), x = VIEWPORT.width / 2, y = VIEWPORT.height / 2;
+      for (let index = 0; index < steps; index++) {
+        const mark = index < steps - 1 ? await this.scrollMark(x, y) : undefined;
+        stop?.throwIfAborted();
+        this.input([{ type: "mouseWheel", x, y, deltaX: 0, deltaY: -Math.round(amount / steps + (index === steps - 1 ? amount - Math.round(amount / steps) * steps : 0)), canScroll: true }]);
+        if (mark !== undefined) await this.wheelArrived(mark, x, y, stop);
+      }
     }
     return this.afterInput(before, watch, {});
+  }
+
+  /** Where the page is scrolled under (x, y) (scrollMark in browser-page.js), or null when it cannot tell. */
+  async scrollMark(x, y) {
+    try { return (await this.isolated("scrollMark", { x, y }, 500))?.mark ?? null; } catch { return null; }
+  }
+
+  /** Until the page moved from `mark` after a wheel, at most WHEEL_WAIT_MS: a page that does not scroll (its end, a map) gets the next one then. */
+  async wheelArrived(mark, x, y, stop) {
+    const until = Date.now() + WHEEL_WAIT_MS;
+    while (mark !== null && Date.now() < until && !this.closed && !stop?.aborted) {
+      await delay(16);
+      const now = await this.scrollMark(x, y);
+      if (now === null || now !== mark) return;
+    }
   }
 
   async wait(request, signal) {

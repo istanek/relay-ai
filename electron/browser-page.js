@@ -332,6 +332,12 @@ export function pageAgent(command, args) {
     }
     // The document's first paint was presented: Chromium drops trusted input before it (browser-sessions.js firstPaint).
     case "painted": return { painted: performance.getEntriesByType("paint").length > 0 };
+    // Where the page is scrolled along the chain a wheel at (x, y) scrolls: a change says the last wheel arrived (browser-sessions.js scroll).
+    case "scrollMark": {
+      const parts = [scrollX, scrollY];
+      for (let el = document.elementFromPoint(args.x, args.y), depth = 0; el && depth < 200; el = el.parentElement ?? el.getRootNode()?.host ?? null, depth++) parts.push(el.scrollLeft, el.scrollTop);
+      return { mark: parts.join(",") };
+    }
     case "hasText": return { found: ((document.body ?? document.documentElement)?.innerText ?? "").toLowerCase().includes(String(args.text).toLowerCase()) };
     case "quiet": return new Promise(resolve => {
       // Settled: no DOM mutation and no scrolling for quietMs, or capMs at most.
