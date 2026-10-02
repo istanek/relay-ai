@@ -808,10 +808,12 @@ class BrowserSession {
           else void closeEntry(this, "stopped");
           throw signal.reason;
         }
-        if (clock.signal.aborted) return await this.timedOut(request, budget, started);
-        if (this.crashed) { await closeEntry(this, `page crashed (${this.crashed})`); return this.reply({ error: `page crashed (${this.crashed}); open it again` }, started); }
-        if (this.closed) return this.reply({ error: `The browser session was closed (${closedReasons.get(this.key) ?? "closed"}); open the page again.` }, started);
-        return this.reply({ error: `${request.action} failed: ${String(error?.message ?? error).slice(0, 300)}` }, started);
+        // Read before the finally below ends the action: what it already sent stays in the reply, whatever ended it.
+        const acted = this.acted(this.acting);
+        if (clock.signal.aborted) return await this.timedOut(request, budget, started, acted);
+        if (this.crashed) { await closeEntry(this, `page crashed (${this.crashed})`); return this.reply({ ...acted, error: `page crashed (${this.crashed}); open it again` }, started); }
+        if (this.closed) return this.reply({ ...acted, error: `The browser session was closed (${closedReasons.get(this.key) ?? "closed"}); open the page again.` }, started);
+        return this.reply({ ...acted, error: `${request.action} failed: ${String(error?.message ?? error).slice(0, 300)}` }, started);
       } finally { clearTimeout(timer); }
     } finally {
       // The action is over, whatever work it left behind: a later window is the page's own popup, and a later request
@@ -830,21 +832,39 @@ class BrowserSession {
 
   /** "Send now": the action is given up; a page that still answers within 500 ms keeps its session, a hung one goes. */
   async interrupted() {
-    const answers = !this.closed && !this.crashed && await this.isolated("ping", {}, 500).then(value => value === 1, () => false);
+    const answers = await this.answers(500);
     if (!answers && !this.closed) await closeEntry(this, this.crashed ? `page crashed (${this.crashed})` : "the page stopped responding");
   }
 
-  async timedOut(request, budget, started) {
-    let answers = false;
-    if (!this.closed && !this.crashed) { try { answers = (await this.isolated("ping", {}, 500)) === 1; } catch { answers = false; } }
-    if (!answers) {
+  /**
+   * Whether the page's renderer answers within `ms`. Electron runs no isolated-world script while the main frame loads
+   * (it waits for did-stop-loading), and DevTools holds its commands to the page until a pending navigation commits
+   * (measured: Runtime.evaluate timed out in 3 of 3 tries while a form's answer or a slow page was on its way), so a
+   * page waiting for a slow answer would look hung. Then the frame itself is asked to evaluate the literal 1 in its main
+   * world, which runs none of the page's code: the old document answered in 3 of 3 tries until the new one committed,
+   * and a page busy in a loop while it loaded did not.
+   */
+  async answers(ms) {
+    if (this.closed || this.crashed || this.contents.isDestroyed()) return false;
+    if (!this.loadingMain()) return this.isolated("ping", {}, ms).then(value => value === 1, () => false);
+    const run = this.contents.mainFrame.executeJavaScript("1");
+    run.catch(() => { /* Abandoned after the timeout. */ });
+    return withTimeout(run, ms, "the page did not answer").then(value => value === 1, () => false);
+  }
+
+  async timedOut(request, budget, started, acted = {}) {
+    // The answer to a request main let go for this action is still on its way (a slow checkout): the page goes on loading
+    // it and keeps its session, so the next snapshot shows the answer. Stopping it would throw that answer away.
+    const loading = this.loadingMain(), awaited = loading && Boolean(this.acting?.letGo.some(id => this.inflight.has(id)));
+    if (!(await this.answers(500))) {
       // A hung page is closed; the next open starts a fresh session.
       const reason = this.crashed ? `page crashed (${this.crashed})` : "the page stopped responding";
       await closeEntry(this, reason);
-      return this.reply({ error: `${request.action} timed out after ${seconds(budget)} s; ${reason}, so its window was closed. Open it again.` }, started);
+      return this.reply({ ...acted, error: `${request.action} timed out after ${seconds(budget)} s; ${reason}, so its window was closed. Open it again.` }, started);
     }
+    if (awaited) return this.reply({ ...acted, error: `${request.action} timed out after ${seconds(budget)} s while the page waited for the answer to a request it sent; it is still loading, so take a snapshot to see the answer` }, started);
     try { this.contents.stop(); } catch { /* Closed meanwhile. */ }
-    return this.reply({ error: `${request.action} timed out after ${seconds(budget)} s${request.action === "open" ? "; the page may still be loading, take a snapshot" : ""}` }, started);
+    return this.reply({ ...acted, error: `${request.action} timed out after ${seconds(budget)} s${loading ? "; the page did not finish loading, so loading was stopped" : request.action === "open" ? "; the page may still be loading, take a snapshot" : ""}` }, started);
   }
 
   async isolated(command, args = {}, ms = 5000) {
@@ -961,10 +981,20 @@ class BrowserSession {
     await acting?.screened();
     if (acting && !acting.held.length && acting.letGo.some(id => this.inflight.has(id))) await this.responses(acting);
     if (acting?.held.length) await this.heldBurst(acting);
-    const outcome = { ...extra, ...(acting?.refused.length ? { refused: acting.refused.slice() } : {}),
-      ...(acting?.sent.length ? { sent: acting.sent.slice(), ...(acting.sentTotal > acting.sent.length ? { sentMore: acting.sentTotal - acting.sent.length } : {}) } : {}) };
+    const outcome = { ...extra, ...this.acted(acting) };
     if (acting?.held.length) return { navigated: this.navigations !== before, ...outcome };
     return { ...(await this.snapshot({}, { navigated: this.navigations !== before })), ...outcome };
+  }
+
+  /**
+   * What main already did with the requests of this action: the decisions it carried out, what it let go (`sent`) and
+   * what it refused. Every reply that ends the action carries them, a time limit or a failure too: a model told only
+   * "timed out" would act again and send the same order or post a second time, unasked.
+   */
+  acted(acting) {
+    if (!acting) return {};
+    return { ...(acting.decided ? { decided: acting.decided.slice() } : {}), ...(acting.refused.length ? { refused: acting.refused.slice() } : {}),
+      ...(acting.sent.length ? { sent: acting.sent.slice(), ...(acting.sentTotal > acting.sent.length ? { sentMore: acting.sentTotal - acting.sent.length } : {}) } : {}) };
   }
 
   loadingMain() { return !this.contents.isDestroyed() && this.contents.isLoadingMainFrame(); }
@@ -981,6 +1011,8 @@ class BrowserSession {
     const answers = new Map(request.decisions.map(item => [item.id, item.allow]));
     const before = this.lastActing?.before ?? this.navigations, decided = [];
     const watch = this.watchNavigation(), gesture = this.beginGesture(), acting = this.beginActing(before, request.final ? FINAL : undefined, request.allowRequests);
+    // Carried out at once, before anything can time out: every reply of this decision says what became of each.
+    acting.decided = decided;
     for (const entry of [...this.pending.values()]) {
       const shown = entry.reported || answers.has(entry.id);
       if (!shown && !request.final) {
@@ -998,7 +1030,7 @@ class BrowserSession {
     for (const id of answers.keys()) if (!decided.some(item => item.id === id)) decided.push({ id, outcome: "gone", reason: "it is no longer waiting in this browser session" });
     this.lastActing = null;
     if (acting.held.length) acting.notify();
-    return this.afterInput(before, watch, { decided }, gesture, acting);
+    return this.afterInput(before, watch, {}, gesture, acting);
   }
 
   async snapshot(request, { canvases = false, navigated = false } = {}) {

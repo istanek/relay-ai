@@ -115,12 +115,36 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
   behind an earlier action is bounded too.
   - On a timeout, a page that still answers keeps its session: loading stops
     and the reply says so.
+  - Except when the page is still loading the answer to a request main let go
+    for that action (a form whose order takes 12 s, sent at once in Auto mode
+    or approved in Ask mode): then it keeps loading, and the reply says to take
+    a snapshot, which shows the answer once it is in. Stopping would throw away
+    the answer to a request that already went.
+  - Every reply that ends an action, a timeout or a failure too, still lists
+    what main let go (`sent`, `sentMore`), refused and decided for it. Before
+    this, a 12 s answer to a form POST in Auto mode ran past the click's 10 s,
+    the reply carried only "the page stopped responding, ... Open it again",
+    and the POST had arrived: a model that clicked again would have ordered
+    twice (2026-10-02, a bare probe and `ui-browser`). The server's result then
+    begins "Already sent after clicking 'Pay now': POST
+    https://shop.example.com/checkout. Do not repeat the action." and lists the
+    request in `sent`.
+  - Whether a page answers: an isolated-world ping of 500 ms. While the main
+    frame loads, Electron runs no isolated-world script and DevTools holds its
+    commands to the page until the navigation commits (Runtime.evaluate timed
+    out in 3 of 3 tries), so a page waiting for a slow answer looked hung and
+    was closed. Then the frame itself evaluates the literal `1` in its main
+    world, which runs none of the page's code: the old document answered in 3
+    of 3 tries, also under a `default-src 'none'` CSP, and a page busy in a
+    loop while it loaded did not (bare probe, 2026-10-02).
   - A hung page loses its window, and the next `open` starts a fresh session.
   - An abort rejects at once with its reason. Stop destroys the window at
     once. An abort whose reason has `keepSession: true` ("Send now" in the
     chat, which ends the step and not the run) keeps the session when the page
-    answers a ping within 500 ms, with its typed fields and state; a page that
-    does not answer loses its window. The next action waits for that ping.
+    answers that ping within 500 ms, with its typed fields and state; a page
+    that does not answer loses its window. The next action waits for that ping.
+    The abort itself returns no reply: the run's result for an interrupted step
+    says to check its effects before repeating it.
   - Work an abort or a timeout leaves behind sends no further input to the
     page: every action checks before it clicks, types, presses or scrolls.
 - **Settling.** After `open`: the load, then the DOM quiet for 150 ms (at most
@@ -554,6 +578,12 @@ without main.
   (`POST https://shop.example.com/api (2 requests)`). The summary says `sent
   POST https://shop.example.com/order after the user's approval` when the user
   approved it, and `sent POST https://shop.example.com/order` in Auto mode.
+  When the action then fails or runs past its time limit (an answer slower
+  than 10 s), the result still lists them in `sent`, and its error begins
+  `Already sent after clicking 'Pay now': POST
+  https://shop.example.com/checkout. Do not repeat the action.`, followed by
+  main's reason; for a decision that timed out the reason names the agent's
+  action, not `decide`.
 - **The card** (`app/ToolApproval.tsx`, `ToolApprovalRequest.browser`), Ask
   mode only:
   - The title is "Allow this browser request?". Auto mode shows no card.
@@ -1016,6 +1046,11 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
       a run; the server sends `allowRequests`, main holds nothing and
       is never asked to `decide`; the reply lists them in `sent` (counted per
       address) and the summary does not say "after the user's approval";
+    - in both modes, an action that runs past its time limit after its
+      request went (a click in Auto mode, the decision in Ask mode): the
+      result lists it in `sent`, never as lost, and its error begins "Already
+      sent after clicking 'Pay now': ... Do not repeat the action."; it was
+      sent once;
     - Ask mode: the preview on the card (request, action, reason, no query
       string, no mode); nothing sent before the decision; a decline that
       cancels, continues the run and is not asked again, nor sent after a
@@ -1156,7 +1191,11 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     Ask mode: a beacon, the page's own POST on load, a password typed on the
     user's own login page or held by a page, a redirect on to another site
     (one within the site goes on), and an external page's POST to loopback
-    (private-network, the receiver stays at 0);
+    (private-network, the receiver stays at 0); an order whose answer takes
+    12 s: the click times out at 10 s with the order in `sent` and the page
+    still loading it, the next snapshot shows the answer, and the order
+    arrived once; in Ask mode the decision that sends one with a 4 s answer
+    times out at 2 s with `decided: sent`, and the snapshot shows the answer;
   - a page's service worker on a mapped external host that posts every 20 ms
     to that host and to the loopback receiver: while the session lives its
     POSTs are cancelled as the page's own and blocked as private-network;

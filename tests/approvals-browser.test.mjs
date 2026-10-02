@@ -453,6 +453,27 @@ test("Auto mode: every request of one click goes, counted on one line per addres
 });
 
 /**
+ * BA verification: in Auto mode a form POST whose answer took 12 s ran past the click's 10 s, and main's reply lost
+ * what it had sent: the model, told only that the page stopped responding, would order a second time, unasked. Main
+ * now lists what it let go in every reply that ends the action (and keeps a page that is still loading the answer),
+ * and the result says first that the request went. In Ask mode the decision that sent it times out the same way.
+ */
+for (const mode of ["auto", "ask"]) test(`${mode === "auto" ? "Auto" : "Ask"} mode: an action that runs past its time limit after its request went says it was sent and not to repeat it`, async () => {
+  const checkout = { title: "Checkout", text: "Checkout\nNothing ordered", elements: [el("e1", "button", "Pay now", { type: "submit" })],
+    effects: { e1: () => ({ sends: [post(`${SHOP}/checkout?cart=never-shown`, { body: "item=lamp", then: () => ({ timeout: true }) })] }) } };
+  const { conv, browse, browser, sentTo, run } = setup(mode, { pages: { [`${SHOP}/checkout.html`]: checkout } });
+  await browse({ action: "open", url: `${SHOP}/checkout.html` });
+  const { outcome } = mode === "auto" ? { outcome: await browse({ action: "click", ref: "e1" }) } : await answered(browse, conv, run, { action: "click", ref: "e1" }, true);
+  // The call that timed out: the click itself in Auto mode, the decision that continued it in Ask mode.
+  assert.equal(browser.calls.at(-1).action, mode === "auto" ? "click" : "decide");
+  assert.deepEqual(outcome.result.sent, [`POST ${SHOP}/checkout`]); assert.equal(outcome.result.notSent, undefined, "not reported as lost");
+  assert.equal(outcome.result.error, `Already sent after clicking 'Pay now': POST ${SHOP}/checkout. Do not repeat the action. Click timed out after 10 s while the page waited for the answer to a request it sent; it is still loading, so take a snapshot to see the answer`);
+  assert.equal(outcome.detail.startsWith("Already sent after clicking 'Pay now'"), true, outcome.detail);
+  assert.ok(!JSON.stringify(outcome).includes("never-shown"), "no query string in the reply");
+  await settle(); assert.equal(pendingApprovals(conv.id).length, 0); assert.deepEqual(sentTo(), [`POST ${SHOP}/checkout`], "sent once");
+});
+
+/**
  * B2n verification: a redirect hop of a page script's request went out while main still held it (Chromium follows a
  * script's redirect before the hop's onBeforeRequest answers). Main now decides every hop at once: an approved request
  * goes on only to its approved site; any other hop with an external effect is cancelled and the reply says so.

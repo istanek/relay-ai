@@ -715,6 +715,13 @@ function requestReport({ requests, refused, sentMore = 0 }: { requests: RequestO
   return { parts: [], fields, error: `Nothing was sent after ${phrase}: ${capped?.label ?? "the page's requests"} ${capped?.reason ? `was cancelled (${capped.reason})` : "was cancelled"}.` };
 }
 
+/**
+ * An action that failed after main let its requests go (an answer slower than the action's time limit, a page that
+ * stopped responding): the model reads first that they went, or a retry sends the same order or post again, unasked.
+ */
+const alreadySent = (sent: string[], phrase: string, failure: string) =>
+  `Already sent after ${phrase}: ${sent.join(", ")}. Do not repeat the action. ${failure.charAt(0).toUpperCase()}${failure.slice(1)}`;
+
 // ---- Screenshots --------------------------------------------------------------------------------------------
 
 /**
@@ -833,10 +840,14 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
       const target: Target = element ? { ref: element.ref, role: element.role, name: element.name } : { ref: args.ref, role: "element", name: "" };
       const keyName = args.key === undefined ? undefined : keyLabel(args.key);
       // What became of the requests the action caused, and whether its effect happened at all.
-      const report = requestReport(interaction, actionPhrase(args.action, target, keyName));
+      const phrase = actionPhrase(args.action, target, keyName), report = requestReport(interaction, phrase);
       if (report.outcome) mark(report.outcome);
       const error = interaction.firstError ?? report.error, extra = { ...report.fields, ...(error ? { error } : {}) };
-      if (reply.error || !reply.page) return errorReply(reply, state, root, error ?? reply.error ?? "the page returned no snapshot", { extra: report.fields, ...(report.head ? { head: report.head } : {}) });
+      if (reply.error || !reply.page) {
+        // The decision that continued the action is main's own step: the model knows the action it took.
+        const failure = error ?? reply.error?.replace(/^decide\b/, args.action) ?? "the page returned no snapshot", sent = report.fields.sent as string[] | undefined;
+        return errorReply(reply, state, root, sent ? alreadySent(sent, phrase, failure) : failure, { extra: report.fields, ...(report.head ? { head: report.head } : {}) });
+      }
       const head = report.head ?? (args.action === "click" ? `Clicked ${described(target)}`
         : args.action === "type" ? (element?.tag === "select" ? `Chose '${cut(args.text ?? "", 60)}' in ${described(target)}` : `Typed ${plural([...(args.text ?? "")].length, "character")} into ${described(target)}${keyName ? ` and pressed ${keyName}` : ""}`)
         : `Pressed ${keyName}${keyTarget(target) ? ` on ${described(target)}` : ""}`);

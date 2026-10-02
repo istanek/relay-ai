@@ -226,7 +226,10 @@ Auto mode makes no sense). Everything else is the same in both modes:
   click, typing or key caused:
   - in Auto mode it is sent at once, without a pause, and the tool result
     lists it (`sent: ["POST https://shop.example.com/order"]`), so a click that
-    orders or posts on a site does so, as a person's click would;
+    orders or posts on a site does so, as a person's click would. A result
+    still lists it when the site's answer comes after the action's time limit
+    or the action then fails, and says first that it was already sent and not
+    to repeat the action;
   - in Ask mode it is held, and the run pauses with "Allow this browser
     request?". Nothing has been sent at that point. "Don't allow" cancels the
     request and the run goes on: it is an answer, not a stop. The same request

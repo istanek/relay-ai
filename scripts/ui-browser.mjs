@@ -15,7 +15,9 @@ import { classifyAction, decide } from "../lib/browserPolicy.ts";
  * POST on to an external site (refused at once, never arriving), every request
  * of a click's burst and one sent while the user decides (held, never dropped),
  * Auto mode's allowRequests (each request the action causes sent at once and
- * listed, the reply waiting for a slow answer and the request it starts; beacons,
+ * listed, the reply waiting for a slow answer and the request it starts, an
+ * answer slower than the action's time limit still named and then loaded, in Ask
+ * mode too, the order arriving once; beacons,
  * the page's own POSTs, passwords, redirects on to another site and loopback
  * still refused), a service worker that keeps posting while its session closes
  * (nothing arrives), password fields in closed shadow roots and frames (main finds them with
@@ -128,11 +130,13 @@ document.getElementById("b").onclick = async () => {
 };</script>`);
   // An external shop's order form, a search whose button posts an order, a form service and the user's own save
   // endpoint: every post is counted with its host, path and body, so a check sees what Enter sent, and when.
-  if (request.method === "POST" && ["/shop/order", "/collect", "/loop/save", "/shop/like", "/shop/beacon", "/shop/collect", "/shop/slow"].includes(path)) {
+  if (request.method === "POST" && ["/shop/order", "/collect", "/loop/save", "/shop/like", "/shop/beacon", "/shop/collect", "/shop/slow", "/shop/checkout"].includes(path)) {
     let body = "";
     request.on("data", chunk => { body += chunk; });
     // /shop/slow answers after 700 ms, as a distant site would: longer than the page stays quiet after the click.
-    request.on("end", () => { orders.push(`${host}${path} ${body}`); setTimeout(() => send("text/html", "<!doctype html><title>Received</title><p>Received</p>"), path === "/shop/slow" ? 700 : 0); });
+    // /shop/checkout after the form's own `wait`: longer than the action's time limit, as a slow payment would.
+    const after = body => path === "/shop/slow" ? 700 : path === "/shop/checkout" ? Number(new URLSearchParams(body).get("wait")) || 0 : 0;
+    request.on("end", () => { orders.push(`${host}${path} ${body}`); setTimeout(() => send("text/html", "<!doctype html><title>Received</title><p>Received</p>"), after(body)); });
     return;
   }
   // A page's service worker that keeps posting, to an external site and to the loopback receiver; every hit is counted.
@@ -162,6 +166,8 @@ self.addEventListener("message", event => {
 <label for="extras">Extras</label> <select id="extras" name="extras" multiple><option>Gift card</option><option>Spare bulb</option></select>
 <label for="colour">Colour</label> <select id="colour" name="colour"><option>Black</option><option>Blue</option></select>
 <button>Place order</button></form>`);
+  if (path === "/shop/checkout.html") return send("text/html", `<!doctype html><title>Checkout</title><h1>Desk lamp</h1><form method="post" action="/shop/checkout"><input type="hidden" name="item" value="lamp">
+<input type="hidden" name="wait" value="${new URL(request.url, "http://x").searchParams.get("wait") ?? "0"}"><button>Pay now</button></form>`);
   if (path === "/shop/search.html") return send("text/html", '<!doctype html><title>Search</title><form method="get" action="/shop/search"><label for="s">Search</label> <input id="s" name="q" value="lamp"> <button formmethod="post" formaction="/shop/order">Go</button></form>');
   // Every way verify4 sent an external POST past the element classes, on one page: a contenteditable submit button, a label
   // for a submit button, a contenteditable role=button whose script posts, Enter in a same-origin frame and in a closed
@@ -866,8 +872,34 @@ try {
   assert.match(reply.page.text, /local stopped/);
   assert.deepEqual(hopsOf("landed-away"), []); assert.equal(received, 0, "the loopback receiver was never reached");
   autoMode.hops = hops.slice(hopsBeforeAuto);
+  // An order whose answer takes 12 s, longer than the click's 10 s (BA verification: the reply lost what main had sent, and
+  // the page, still loading the answer, was closed as hung, so a model told to open it again would order twice). The reply
+  // names the request, the page keeps loading, the next snapshot shows the answer, and the order arrived once.
+  const checkout = ok(await act({ session: "s-auto", action: "open", url: "http://shop.spark-test.example/shop/checkout.html?wait=12000", ...base }), "open the slow checkout");
+  beforeAuto = orders.length;
+  const checkoutStarted = Date.now();
+  reply = await act({ session: "s-auto", action: "click", ref: refOf(checkout, "Pay now"), allowRequests: true });
+  autoMode.slowCheckout = { clickMs: Date.now() - checkoutStarted, error: reply.error };
+  assert.equal(reply.error, "click timed out after 10 s while the page waited for the answer to a request it sent; it is still loading, so take a snapshot to see the answer");
+  assert.deepEqual(sentOf(reply), ["POST http://shop.spark-test.example/shop/checkout form"]);
+  reply = ok(await act({ session: "s-auto", action: "snapshot" }), "the answer after the time limit");
+  autoMode.slowCheckout.answeredMs = Date.now() - checkoutStarted;
+  assert.match(reply.page.text, /Received/, "the answer that came after the time limit");
+  assert.deepEqual(orders.slice(beforeAuto), ["shop.spark-test.example/shop/checkout item=lamp&wait=12000"], "the order arrived once");
   proof.checks.autoMode = autoMode;
   await act({ session: "s-auto", action: "close" });
+  // Ask mode: the decision that sends it runs past its time (2 s here, for a 4 s answer); its reply still says it was sent.
+  const askCheckout = ok(await act({ session: "s-checkout-ask", action: "open", url: "http://shop.spark-test.example/shop/checkout.html?wait=4000", ...base }), "open the slow checkout in Ask mode");
+  beforeAuto = orders.length;
+  reply = ok(await act({ session: "s-checkout-ask", action: "click", ref: refOf(askCheckout, "Pay now") }), "Ask mode: the slow order is held");
+  assert.deepEqual(reply.held?.map(item => `${item.method} ${item.url}`), ["POST http://shop.spark-test.example/shop/checkout"], JSON.stringify(reply.held ?? reply.sent));
+  reply = await act({ session: "s-checkout-ask", action: "decide", decisions: [{ id: reply.held[0].id, allow: true }], timeoutMs: 2000 });
+  assert.equal(reply.error, "decide timed out after 2 s while the page waited for the answer to a request it sent; it is still loading, so take a snapshot to see the answer");
+  assert.deepEqual(reply.decided?.map(item => item.outcome), ["sent"]);
+  reply = ok(await act({ session: "s-checkout-ask", action: "snapshot" }), "the answer after the decision's time limit");
+  assert.match(reply.page.text, /Received/);
+  assert.deepEqual(orders.slice(beforeAuto), ["shop.spark-test.example/shop/checkout item=lamp&wait=4000"], "the order arrived once");
+  await act({ session: "s-checkout-ask", action: "close" });
 
   // A page's service worker lives in the session's partition, not its window, and runs on while the session closes: the
   // closed session's request filters cancel whatever it sends then (one of its POSTs got out when they were removed).
@@ -1137,7 +1169,7 @@ try {
   app = null;
 
   proof.passed = true;
-  console.log(`PASS built-in browser sessions: form, external POSTs held at the network (Enter and implicit submission, verify4's bypasses, passwords refused, beacons and background posts cancelled, a 32 s hold honoured; redirects on to an external site refused, bursts and follow-ups held, hidden password fields found), Auto mode's allowRequests (sent at once and listed, a slow answer and its follow-up waited for, beacons, passwords, redirects and loopback still refused), a service worker's posts during and after teardown cancelled, WebGL/CDN, console, request policy and opaque frames, native-dialog guards in every frame, colour pickers, passkeys, no ambient identity, timeouts, limits, concurrent opens and lifecycle. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
+  console.log(`PASS built-in browser sessions: form, external POSTs held at the network (Enter and implicit submission, verify4's bypasses, passwords refused, beacons and background posts cancelled, a 32 s hold honoured; redirects on to an external site refused, bursts and follow-ups held, hidden password fields found), Auto mode's allowRequests (sent at once and listed, a slow answer and its follow-up waited for, an answer past the time limit still named and loaded, beacons, passwords, redirects and loopback still refused), a service worker's posts during and after teardown cancelled, WebGL/CDN, console, request policy and opaque frames, native-dialog guards in every frame, colour pickers, passkeys, no ambient identity, timeouts, limits, concurrent opens and lifecycle. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
 } catch (error) { proof.error = String(error?.stack ?? error); throw error; }
 finally {
   proof.receiverRequests = received;

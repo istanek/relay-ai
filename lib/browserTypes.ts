@@ -217,11 +217,11 @@ export type BrowserReply = {
    * the server's decide. No page comes with them.
    */
   held?: HeldRequest[];
-  /** decide: what became of each held request. */
+  /** decide: what became of each held request; also when the decision's action then fails or times out. */
   decided?: DecidedRequest[];
   /** click, type, press, decide: requests refused outright: a password to an external site, or a redirect on to one. */
   refused?: RefusedRequest[];
-  /** click, type, press, decide with allowRequests: what the action caused and main sent at once (at most 20), and how many more. */
+  /** click, type, press, decide with allowRequests: what the action caused and main sent at once (at most 20), and how many more; also when the action then fails or times out, so it is never sent twice. */
   sent?: SentRequest[];
   sentMore?: number;
   /** Highest sequence number in the session's buffers. */

@@ -26,14 +26,17 @@ import { carriesSecret, displayUrl, externalEffect, redirectRefusal, requestDige
  * is sent at once instead, as if approved, and listed as `sent`. A beacon, a
  * request no action caused (`background`) and one left undecided at the next
  * action are cancelled and counted; one that carries a typed password is
- * refused, in both modes. `sent` lists what reached a "server". The live view's
+ * refused, in both modes. `sent` lists what reached a "server". An effect or a
+ * send's `then` that returns `timeout: true` plays an action that runs past
+ * main's time limit while the page waits for an answer: the reply has main's
+ * error and no page, and still lists what was sent, refused and decided. The live view's
  * `view` and `frame` answer as main does; a test paints a session's frames itself.
  *
  * A page: { title, text, elements, total?, status?, canvases?, facts?: { ref: facts }, covered?: { ref: what covers it },
  *   console?: entries logged on load, passwords?: values in its password fields, background?: sends on load,
  *   focused?: ref of the element keys go to, or focusedFacts: facts of one no snapshot lists (main's `inside`, `opaque`),
  *   effects?: { ref | "key:Enter" | "ref+Enter": (session, request) => ({ navigate?: url, sends?: [send], later?: [send] }) } }
- * A send: { method = "POST", url, via = "form", body?, redirect?: url, then?: session => ({ navigate?, sends?, later? }) }
+ * A send: { method = "POST", url, via = "form", body?, redirect?: url, then?: session => ({ navigate?, sends?, later?, timeout? }) }
  */
 export const el = (ref, role, name, extra = {}) => ({ ref, role, name, tag: extra.tag ?? (role === "link" ? "a" : role === "textbox" ? "input" : role === "canvas" ? "canvas" : "button"),
   inViewport: true, rect: { x: 10, y: 10, width: 120, height: 24 }, ...extra });
@@ -111,6 +114,7 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
     if (outcome?.navigate) load(session, outcome.navigate);
     if (outcome?.sends) send(session, outcome.sends, acting);
     if (outcome?.later) session.later.push(...outcome.later);
+    if (outcome?.timeout && acting) acting.timeout = true;
     return outcome ?? {};
   };
   const load = (session, url) => {
@@ -149,6 +153,8 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
   /** After an action or a decision: what it holds (no page, as in main; shown to the server now) or the page as it is now. */
   const settled = (session, acting, fields, navigated) => {
     const extra = { ...fields, ...(acting.refused.length ? { refused: acting.refused } : {}), ...(acting.sent?.length ? { sent: acting.sent } : {}) };
+    // Main's timedOut while the answer to a request it let go still loads: what the action did comes with the error.
+    if (acting.timeout) return reply(session, { ...extra, navigated, error: `${acting.action} timed out after 10 s while the page waited for the answer to a request it sent; it is still loading, so take a snapshot to see the answer` });
     const held = acting.held.filter(entry => session.pending.has(entry.id));
     session.lastActing = held.length ? acting : null;
     for (const entry of held) entry.reported = true;
@@ -209,13 +215,13 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
         acted.push(structuredClone(request));
         // A value typed into a password field, or one the server calls secret, never reaches an external site.
         if (request.action === "type" && request.text && (request.secret || target.type === "password")) session.secrets.add(request.text);
-        const acting = { held: [], refused: [], sent: [], allow: request.allowRequests === true }, before = session.url;
+        const acting = { action: request.action, held: [], refused: [], sent: [], allow: request.allowRequests === true }, before = session.url;
         const effect = session.effects[request.action === "press" ? `key:${request.key}` : request.action === "type" && request.key ? `${request.ref}+${request.key}` : request.ref];
         apply(session, effect?.(session, request), acting);
         return settled(session, acting, element, session.url !== before);
       }
       case "decide": {
-        const answers = new Map(request.decisions.map(item => [item.id, item.allow])), acting = { held: [], refused: [], sent: [], allow: request.allowRequests === true, ...(request.final ? { refuseNew: FINAL } : {}) }, decided = [], before = session.url;
+        const answers = new Map(request.decisions.map(item => [item.id, item.allow])), acting = { action: "decide", held: [], refused: [], sent: [], allow: request.allowRequests === true, ...(request.final ? { refuseNew: FINAL } : {}) }, decided = [], before = session.url;
         for (const entry of [...session.pending.values()]) {
           // Sent after the reply the server answers: never shown, so it stays held and this reply carries it.
           const shown = entry.reported || answers.has(entry.id);
