@@ -17,7 +17,8 @@ import { classifyAction, decide } from "../lib/browserPolicy.ts";
  * Auto mode's allowRequests (each request the action causes sent at once and
  * listed, the reply waiting for a slow answer and the request it starts; beacons,
  * the page's own POSTs, passwords, redirects on to another site and loopback
- * still refused), password fields in closed shadow roots and frames (main finds them with
+ * still refused), a service worker that keeps posting while its session closes
+ * (nothing arrives), password fields in closed shadow roots and frames (main finds them with
  * DevTools; a dummy one typed key by key never leaves), WebGL with a CDN
  * module, console errors, the request policy (opaque frames inside an external
  * frame included), new windows (followed after the agent's click, refused
@@ -134,6 +135,25 @@ document.getElementById("b").onclick = async () => {
     request.on("end", () => { orders.push(`${host}${path} ${body}`); setTimeout(() => send("text/html", "<!doctype html><title>Received</title><p>Received</p>"), path === "/shop/slow" ? 700 : 0); });
     return;
   }
+  // A page's service worker that keeps posting, to an external site and to the loopback receiver; every hit is counted.
+  if (host === "sw.spark-test.example" && path === "/sw/page.html") return send("text/html", `<!doctype html><title>Worker</title><p id="s">starting</p><script>
+navigator.serviceWorker.register("/sw/sw.js", { scope: "/sw/" }).then(() => navigator.serviceWorker.ready).then(registration => { registration.active.postMessage("go"); document.getElementById("s").textContent = "registered"; },
+  error => { document.getElementById("s").textContent = "error " + error.name; });
+</script>`);
+  if (host === "sw.spark-test.example" && path === "/sw/sw.js") return response.writeHead(200, { "content-type": "text/javascript" }).end(`
+self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
+let started = false;
+self.addEventListener("message", event => {
+  if (started) return; started = true;
+  event.waitUntil((async () => {
+    for (let n = 0; n < 1500; n++) {
+      try { await fetch("http://shop.spark-test.example/swhit/ext-" + n, { method: "POST", body: "n=" + n, mode: "no-cors" }); } catch {}
+      try { await fetch("http://127.0.0.1:${receiver.address().port}/swhit-" + n, { method: "POST", body: "n=" + n, mode: "no-cors" }); } catch {}
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+  })());
+});`);
   if (path === "/shop/order.html") return send("text/html", `<!doctype html><title>Order</title><h1>Desk lamp</h1><form method="post" action="/shop/order">
 <label for="q">Quantity</label> <input id="q" name="quantity" value="1">
 <label><input type="checkbox" name="gift"> Gift wrap</label> <label><input type="radio" name="speed" value="fast"> Fast delivery</label>
@@ -228,9 +248,10 @@ await new Promise(resolve => receiver.listen(0, "127.0.0.1", resolve));
 await new Promise(resolve => site.listen(0, "127.0.0.1", resolve));
 const sitePort = site.address().port, receiverPort = receiver.address().port;
 const hostRules = ["cdn.spark-test.example", "ext.spark-test.example", "frame.spark-other.example", "frame.spark-third.example", "spark-intranet", "shop.spark-test.example", "forms.spark-test.example",
-  "pay.spark-other.example", "auth.spark-other.example"].map(host => `MAP ${host} 127.0.0.1:${sitePort}`).join(", ");
+  "pay.spark-other.example", "auth.spark-other.example", "sw.spark-test.example"].map(host => `MAP ${host} 127.0.0.1:${sitePort}`).join(", ");
 const launcher = join(output, "launch.cjs");
-writeFileSync(launcher, `const { app } = require('electron'); app.commandLine.appendSwitch('host-resolver-rules', ${JSON.stringify(hostRules)}); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
+// A service worker needs a secure context; the fixture's worker host stands for an https site.
+writeFileSync(launcher, `const { app } = require('electron'); app.commandLine.appendSwitch('host-resolver-rules', ${JSON.stringify(hostRules)}); app.commandLine.appendSwitch('unsafely-treat-insecure-origin-as-secure', 'http://sw.spark-test.example'); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
 
 // Workspace fixtures.
 const write = (name, html) => writeFileSync(join(workspace, name), html);
@@ -848,6 +869,23 @@ try {
   proof.checks.autoMode = autoMode;
   await act({ session: "s-auto", action: "close" });
 
+  // A page's service worker lives in the session's partition, not its window, and runs on while the session closes: the
+  // closed session's request filters cancel whatever it sends then (one of its POSTs got out when they were removed).
+  step("a service worker during and after the session's teardown");
+  const swHits = () => siteHits.filter(hit => hit.includes("/swhit")).length;
+  ok(await act({ session: "s-sw", action: "open", url: "http://sw.spark-test.example/sw/page.html", ...base }), "open a page with a service worker");
+  ok(await act({ session: "s-sw", action: "wait", text: "registered", ms: 5000 }), "the worker registers");
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  reply = ok(await act({ session: "s-sw", action: "snapshot" }), "the worker posts while the session lives");
+  assert.ok(reply.cancelled.some(item => /\/swhit\/ext-\d+$/.test(item.url) && item.reason === "sent while no agent action was running"), JSON.stringify(reply.cancelled.slice(-3)));
+  assert.ok(reply.blocked.some(item => /\/swhit-\d+$/.test(item.url) && item.reason === "private-network"), JSON.stringify(reply.blocked.slice(-3)));
+  assert.equal(swHits(), 0); assert.equal(received, 0);
+  await act({ session: "s-sw", action: "close" });
+  await new Promise(resolve => setTimeout(resolve, 3000));
+  assert.equal(swHits(), 0, "nothing the worker sent during or after the teardown reached the external site");
+  assert.equal(received, 0, "nor the loopback receiver");
+  proof.checks.serviceWorkerTeardown = { cancelledWhileOpen: reply.cancelledTotal, arrivedAfterClose: swHits() + received };
+
   // (3) Password fields the page script cannot see. Main follows the focus with DevTools into a closed shadow root, a
   // same-origin frame and a cross-site frame (its own process), so the server's classes refuse a key typed there on an
   // external site. On the user's own page a dummy password may be typed key by key, and main keeps what it finds there
@@ -1099,7 +1137,7 @@ try {
   app = null;
 
   proof.passed = true;
-  console.log(`PASS built-in browser sessions: form, external POSTs held at the network (Enter and implicit submission, verify4's bypasses, passwords refused, beacons and background posts cancelled, a 32 s hold honoured; redirects on to an external site refused, bursts and follow-ups held, hidden password fields found), Auto mode's allowRequests (sent at once and listed, a slow answer and its follow-up waited for, beacons, passwords, redirects and loopback still refused), WebGL/CDN, console, request policy and opaque frames, native-dialog guards in every frame, colour pickers, passkeys, no ambient identity, timeouts, limits, concurrent opens and lifecycle. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
+  console.log(`PASS built-in browser sessions: form, external POSTs held at the network (Enter and implicit submission, verify4's bypasses, passwords refused, beacons and background posts cancelled, a 32 s hold honoured; redirects on to an external site refused, bursts and follow-ups held, hidden password fields found), Auto mode's allowRequests (sent at once and listed, a slow answer and its follow-up waited for, beacons, passwords, redirects and loopback still refused), a service worker's posts during and after teardown cancelled, WebGL/CDN, console, request policy and opaque frames, native-dialog guards in every frame, colour pickers, passkeys, no ambient identity, timeouts, limits, concurrent opens and lifecycle. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
 } catch (error) { proof.error = String(error?.stack ?? error); throw error; }
 finally {
   proof.receiverRequests = received;

@@ -91,8 +91,16 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
   request it holds. It also closes on a renderer crash
   (the next action says `page crashed (<reason>)`), on a timeout or an
   interrupt of a page that no longer answers, on Stop (abort), when the main
-  window closes, and on quit. Cleanup destroys the window first, synchronously,
-  so `window-all-closed` still fires. Then it closes the partition's
+  window closes, and on quit. Cleanup first replaces the partition's request
+  filters with ones that cancel every request, and keeps them for good (no
+  partition name is used twice). A page's service worker lives in the
+  partition, not the window, and runs on for a second or two while the
+  storage clears; when cleanup simply removed the filters, one of its POSTs
+  (to the loopback receiver, which the request policy blocks from an external
+  page) went out unscreened in each of two bare probe runs, and with the
+  cancelling filters none did (two runs, 2026-10-02; `ui-browser` checks it
+  too). Then it destroys the window,
+  synchronously, so `window-all-closed` still fires, closes the partition's
   connections and clears its storage.
 - **One session per key.** Creating a session never waits, so two `open`s on
   one new key share a session, and every window stays reachable for `close` and
@@ -1137,6 +1145,10 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     user's own login page or held by a page, a redirect on to another site
     (one within the site goes on), and an external page's POST to loopback
     (private-network, the receiver stays at 0);
+  - a page's service worker on a mapped external host that posts every 20 ms
+    to that host and to the loopback receiver: while the session lives its
+    POSTs are cancelled as the page's own and blocked as private-network;
+    during and 3 s after the session's close nothing arrives at either;
   - a held request kept 32 s while the session is held (past the action's
     30 s ceiling and main's 30 s decision time) arrives exactly once when
     approved; one in a session nobody holds is cancelled after 30 s; one whose

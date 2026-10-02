@@ -29,7 +29,9 @@ import { ACTIVE_IN_ROOT, CLIPBOARD_REFUSAL, DEEP_ACTIVE, DESCRIBE_ELEMENT, NO_NA
  * (`allowRequests`), and they go at once, listed as `sent`. One the page sends
  * while no action runs, a beacon, or one that carries a password is cancelled in
  * both modes. A redirect of such a request is decided at once, never held, and
- * none leaves unless main let that very URL go.
+ * none leaves unless main let that very URL go. A closed session keeps a filter
+ * that cancels everything, so a service worker that outlives its window sends
+ * nothing more.
  */
 
 const ACTIONS = new Set(["open", "snapshot", "click", "type", "press", "scroll", "wait", "screenshot", "back", "close", "decide"]);
@@ -64,6 +66,10 @@ const nextFrame = () => ++framesNumbered;
 const PAGE_PLATFORM = process.platform === "darwin" ? { selectEnterSubmits: true } : {};
 
 const sessions = new Map(), closedReasons = new Map();
+// A closed session's request filters: nothing more leaves its partition. A page's service worker lives in the partition,
+// not the window, and runs on for a second or two while the storage clears; with the filters removed, one of its POSTs
+// went out unscreened (measured). No partition name is used twice, so these stay for good and hold no session.
+const refuseAll = (_details, callback) => callback({ cancel: true });
 // False once the app quits or its main window closes: a new offscreen window would keep the app alive.
 let accepting = true;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -372,7 +378,7 @@ class BrowserSession {
         const owner = acting && !acting.closed ? acting : this.waiting();
         if (!owner || via === "beacon" || via === "report") { this.recordCancelled(method, details.url, owner ? BEACON : BACKGROUND); return answer(true); }
         if (owner.refuseNew) { this.recordCancelled(method, details.url, owner.refuseNew); return answer(true); }
-        // Closed while its body was read: nothing more leaves.
+        // Closed while its body was read: nothing more leaves (the closed session's filters cancel it anyway).
         if (this.closed) return answer(true);
         if (owner.allow) {
           this.approved.set(details.id, details.url); this.letGo(owner, details.id);
@@ -1152,6 +1158,12 @@ class BrowserSession {
   destroy() {
     if (this.closing) return this.closing;
     this.closed = true;
+    // First, in the same turn: from here on no request leaves the partition, a service worker's included.
+    try {
+      const requests = this.ses.webRequest;
+      requests.onBeforeRequest(refuseAll); requests.onBeforeSendHeaders(refuseAll);
+      requests.onHeadersReceived(null); requests.onErrorOccurred(null); requests.onCompleted(null);
+    } catch { /* Session gone. */ }
     clearTimeout(this.frameTimer); this.idleClose.stop(); this.frames.stop();
     // Nothing held goes out once the session is closing; a decision that comes later finds it gone.
     this.cancelPending("the browser session closed");
@@ -1159,7 +1171,6 @@ class BrowserSession {
     // Synchronous, so a closing main window leaves no window behind for window-all-closed.
     try { if (!this.window.isDestroyed()) this.window.destroy(); } catch { /* Already gone. */ }
     this.closing = (async () => {
-      try { this.ses.webRequest.onBeforeRequest(null); this.ses.webRequest.onBeforeSendHeaders(null); this.ses.webRequest.onErrorOccurred(null); this.ses.webRequest.onCompleted(null); } catch { /* Session gone. */ }
       try { await this.ses.closeAllConnections(); } catch { /* Session gone. */ }
       try { await this.ses.clearStorageData(); } catch { /* Session gone. */ }
     })();
