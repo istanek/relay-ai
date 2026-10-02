@@ -154,10 +154,23 @@ configured ACL.
   connections skip it, masking ignores it. To remove a key by hand, write
   `NAME=` (blank) or use Settings: deleting its line brings the key back at
   the next start, because a stored key without a line gets its marker.
+- **A save that changes no key writes none:** the local server window
+  (`app/api/local-models/window/route.ts`) saves on its own through the same
+  connection values as Save settings, keeping `LLAMA_MAX_CTX` its copy, but
+  drops every key name from what it writes: no blank (which could remove a key
+  this start could not open) and no unchanged key (which would re-encrypt the
+  store for nothing and refuse the window while another program holds the
+  store). Only a key that moves under a new
+  name, when the single-endpoint form becomes a connection list, is written,
+  as Save settings would; the old line keeps its marker.
 - **Reading:** `instrumentation.ts` calls `loadSecrets()` once per server start,
   before the scheduler and model restore. It decrypts the store into
   `process.env`, where `lib/provider.ts`, search, Jev, Hugging Face and MCP
-  have always read keys, in memory only. A launch variable still outranks a
+  have always read keys, in memory only. So do the reads added since: the
+  `/props` probes of a llama.cpp server that decide its template and thinking
+  budget (`lib/modelContext.ts`, through `readConfig()` and
+  `providerHeaders()`), image generation and X search; the Local models speed
+  and window routes read connection settings, never a key. A launch variable still outranks a
   stored key; a stored key outranks `.env.local`. Next.js calls `register()`
   twice in one standalone server; the second call does nothing. Scripts that
   read the installed `config.env` (`scripts/jev-eval.mjs`,

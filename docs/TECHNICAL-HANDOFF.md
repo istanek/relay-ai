@@ -1231,6 +1231,9 @@ not establish native x64/macOS behavior or the quality of a live external model.
   cannot read the store is refused; one whose encryption fails keeps the
   stored keys' markers and writes only new or changed keys in plain text. To
   remove a key by hand write `NAME=`; a deleted line brings the key back.
+  The Local models window, which saves on its own, writes no key at all (only
+  a key the single-endpoint form moves into a connection), so it never blanks a
+  marker and still saves while another program holds the store.
   `scripts/ui-keys-at-rest.mjs` checks it. The opt-in live scripts
   `scripts/jev-eval.mjs` and `scripts/ui-real-services.mjs` do not open the
   store: they take a marked key from the environment (`TYPESAFE_API_KEY`,

@@ -24,6 +24,7 @@ import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeTool } from "../lib/tools.ts";
 import { approveCodingAction, decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
 import { GET as settingsGet, POST as settingsPost } from "../app/api/agent-settings/route.ts";
+import { POST as saveWindow } from "../app/api/local-models/window/route.ts";
 
 /*
  * Keys at rest (lib/secretStore.ts) with a fake safeStorage: AES-GCM under a key per "computer", so the store holds
@@ -883,6 +884,75 @@ test("only a removal made in this build's Settings blanks a key that did not ope
   restart(profile);
   assert.deepEqual(Object.keys(storeValues(profile)), ["LLM_A_KEY"], "the next start that opens the store applies exactly the user's removals");
   assert.equal(process.env.LLM_A_KEY, key("a"));
+});
+
+test("the local server window's own save writes no key and blanks no marker, whatever state the key store is in", async () => {
+  const profile = desktop(), { key } = profile;
+  Object.assign(process.env, { LLAMA_PORT: "18080", LLAMA_MODEL_DIRS: join(profile.root, "no-models") });
+  const LOCAL = ["LLM_ENDPOINTS=a,b,local_llama", "LLM_LOCAL_LLAMA_URL=http://127.0.0.1:18080/v1", "LLM_LOCAL_LLAMA_TYPE=openai", "LLM_LOCAL_LLAMA_LABEL=Local"];
+  const KEYS = ["LLM_A_KEY", "LLM_B_KEY", "SEARCH_BRAVE_KEY", "TYPESAFE_API_KEY"];
+  writeFileSync(profile.config, [...TWO_CONNECTIONS.filter(line => !line.startsWith("LLM_ENDPOINTS=")), ...LOCAL, `LLM_A_KEY=${key("a")}`, `LLM_B_KEY=${key("b")}`, `SEARCH_BRAVE_KEY=${key("brave")}`, `TYPESAFE_API_KEY=${key("jev")}`, ""].join("\n"));
+  restart(profile);
+  const window =async contextTokens => {
+    const response = await saveWindow(new Request("http://localhost/api/local-models/window", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ contextTokens }) }));
+    return { status: response.status, body: await response.json() };
+  };
+  const markersKept = when => {
+    for (const name of KEYS) assert.equal(confValue(profile, name), mark(name), `${when}: ${name} keeps its marker`);
+    assert.ok(!readFileSync(profile.config, "utf8").includes(profile.marker), `${when}: config.env holds no key`);
+  };
+
+  // The store opened: the window is saved with its LLAMA_MAX_CTX copy, and the store is not even rewritten.
+  const store = readFileSync(profile.store), encrypted = profile.storage.state.encrypted;
+  const saved = await window(65536);
+  assert.equal(saved.status, 200, saved.body.error);
+  assert.equal(confValue(profile, "LLM_LOCAL_LLAMA_CONTEXT_TOKENS"), "65536"); assert.equal(confValue(profile, "LLAMA_MAX_CTX"), "65536");
+  markersKept("opened");
+  assert.deepEqual(readFileSync(profile.store), store, "the store is untouched");
+  assert.equal(profile.storage.state.encrypted, encrypted, "nothing was encrypted");
+  assert.deepEqual(KEYS.map(name => process.env[name]), [key("a"), key("b"), key("brave"), key("jev")], "every key stays in use");
+
+  // Another program holds config.secrets.json: Save settings refuses then, the window, which changes no key, is saved.
+  renameSync(profile.store, `${profile.store}.kept`); mkdirSync(profile.store);
+  const held = await window(131072);
+  assert.equal(held.status, 200, held.body.error);
+  assert.equal(confValue(profile, "LLAMA_MAX_CTX"), "131072");
+  markersKept("held");
+  renameSync(profile.store, join(profile.root, "held-folder")); renameSync(`${profile.store}.kept`, profile.store);
+
+  // The OS store went away after this start opened it: no key is written out as plain text.
+  profile.storage.state.available = false;
+  assert.equal((await window(65536)).status, 200);
+  markersKept("gone");
+
+  // A start that could not open the store: no blank removes a key it holds.
+  const closed = restart(profile);
+  assert.deepEqual(closed.unopened, KEYS);
+  const unopened = await window(98304);
+  assert.equal(unopened.status, 200, unopened.body.error);
+  assert.equal(confValue(profile, "LLAMA_MAX_CTX"), "98304");
+  markersKept("unopened");
+  profile.storage.state.available = true;
+  restart(profile);
+  assert.deepEqual(KEYS.map(name => process.env[name]), [key("a"), key("b"), key("brave"), key("jev")], "every key opens at the next start");
+  assert.deepEqual(Object.keys(storeValues(profile)).sort(), KEYS);
+});
+
+test("a window change in the single-endpoint form moves its key under the connection's name, as Save settings does", async () => {
+  const profile = desktop(), { key } = profile;
+  Object.assign(process.env, { LLAMA_PORT: "18080", LLAMA_MODEL_DIRS: join(profile.root, "no-models") });
+  for (const name of Object.keys(process.env)) if (/^LLM_(?:ENDPOINTS|TEST_)/.test(name)) delete process.env[name];
+  writeFileSync(profile.config, ["LLM_BASE_URL=http://127.0.0.1:18080/v1", "LLM_TYPE=openai", "LLM_MODEL=m", `LLM_API_KEY=${key("single")}`, ""].join("\n"));
+  restart(profile);
+  assert.equal(confValue(profile, "LLM_API_KEY"), mark("LLM_API_KEY"));
+  const response = await saveWindow(new Request("http://localhost/api/local-models/window", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ contextTokens: 65536 }) }));
+  assert.equal(response.status, 200, (await response.clone().json()).error);
+  assert.equal(confValue(profile, "LLM_ENDPOINTS"), "default");
+  assert.equal(confValue(profile, "LLM_DEFAULT_KEY"), mark("LLM_DEFAULT_KEY"), "the moved key is saved encrypted under its new name");
+  assert.equal(confValue(profile, "LLM_API_KEY"), mark("LLM_API_KEY"), "and its old marker is not blanked");
+  assert.equal(storeValues(profile).LLM_DEFAULT_KEY, key("single"));
+  assert.equal(readConfig().endpoints[0].apiKey, key("single"), "the connection keeps its key");
+  assert.ok(!readFileSync(profile.config, "utf8").includes(profile.marker));
 });
 
 test("the Obsidian chat export masks a known key that reached the transcript", () => {

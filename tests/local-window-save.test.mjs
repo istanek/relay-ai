@@ -49,8 +49,9 @@ test("a changed window is saved at once with the local connection, LLAMA_MAX_CTX
   const saved = config(file);
   assert.match(saved, /^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=131072$/m); assert.match(saved, /^LLAMA_MAX_CTX=131072$/m);
   assert.deepEqual(mirrorLog(), [{ previous: 65536, window: 131072 }], "only this key's own values are logged");
-  // Other connections, their keys and the endpoint list are kept.
-  assert.match(saved, /^LLM_ENDPOINTS=test,local_llama$/m); assert.match(saved, /^LLM_TEST_KEY=cloud-secret$/m); assert.match(saved, /^LLM_TEST_URL=https:\/\/cloud\.example\/v1$/m);
+  // Other connections and the endpoint list are kept; their keys are left as saved, never rewritten (lib/secretStore.ts).
+  assert.match(saved, /^LLM_ENDPOINTS=test,local_llama$/m); assert.match(saved, /^LLM_TEST_URL=https:\/\/cloud\.example\/v1$/m);
+  assert.doesNotMatch(saved, /^LLM_TEST_KEY=/m, "the window writes no key"); assert.equal(process.env.LLM_TEST_KEY, "cloud-secret");
   assert.equal(JSON.stringify(data).includes("cloud-secret"), false, "no key in the response");
 
   const cleared = await post({ contextTokens: null });

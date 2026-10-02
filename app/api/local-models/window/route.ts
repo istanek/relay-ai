@@ -7,6 +7,7 @@ import { localWindowFacts } from "@/lib/localWindowFacts";
 import { minimumLocalWindow } from "@/lib/localWindowMinimum";
 import { log } from "@/lib/log";
 import { readConfig } from "@/lib/provider";
+import { isSecretName } from "@/lib/secretStore";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -50,6 +51,11 @@ export async function POST(request: Request) {
   try {
     const current = connectionSettings();
     const values = connectionConfigValues({ ...current, endpoints: current.endpoints.map(endpoint => endpoint.id === id ? { ...endpoint, contextTokens: value as number | null } : endpoint) });
+    // The window changes no key, so its save leaves every key as it is saved (lib/secretStore.ts): no blank, which could
+    // remove a key this start could not open, and no unchanged key, which would re-encrypt the store for nothing and
+    // refuse the window while another program holds that store. Only a key that moves under a new name, when the
+    // single-endpoint form becomes a connection list, is written, as Save settings does.
+    for (const name of Object.keys(values)) if (isSecretName(name) && (!values[name] || values[name] === (process.env[name] ?? "").trim())) delete values[name];
     const previous = legacyRequested(), mirrored = values.LLAMA_MAX_CTX;
     saveConfigValues(values);
     // As Save settings logs it: only this key's own value, when the copy changes.
