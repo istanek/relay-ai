@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { browserRequestAllowed, carriesSecret, displayUrl, externalEffect, isExternalUrl, redirectRefusal, requestDigest, requestVia, urlScope, withDocumentSandbox } from "./browser-policy.js";
-import { ACTIVE_IN_ROOT, CLIPBOARD_REFUSAL, DEEP_ACTIVE, DESCRIBE_ELEMENT, NO_NATIVE_DIALOGS, actionRefusal, browserUserAgent, canvasStats, clipboardShortcut, describeTarget, fingerprint, idleClock, keyEvents, pageScript, parseKey } from "./browser-page.js";
+import { ACTIVE_IN_ROOT, CLIPBOARD_REFUSAL, DEEP_ACTIVE, DESCRIBE_ELEMENT, NO_NATIVE_DIALOGS, actionRefusal, browserUserAgent, canvasStats, clipboardShortcut, describeTarget, fingerprint, frameLease, idleClock, keyEvents, pageScript, parseKey } from "./browser-page.js";
 
 /**
  * The agent's built-in browser (docs/BROWSER.md): Chromium mechanics only.
@@ -12,6 +12,10 @@ import { ACTIVE_IN_ROOT, CLIPBOARD_REFUSAL, DEEP_ACTIVE, DESCRIBE_ELEMENT, NO_NA
  * bounded data (lib/browserTypes.ts); the server validates, decides, formats and
  * logs. No IPC and no preload: the server calls globalThis.__sparkChatBrowser in
  * this same process, as it calls the page renderer and the HTML verifier.
+ *
+ * The live view (view, frame; lib/browserView.ts) reads a session without acting
+ * on it: its page and console errors, and while a viewer polls, the newest
+ * painted frame as a small JPEG in memory (frameLease in browser-page.js).
  *
  * Every session is an offscreen window on its own in-memory partition: no
  * cookies, storage, sign-ins or app session token, all gone when it closes. It
@@ -43,6 +47,12 @@ const BEACON = "a beacon or report";
 const FINAL = "the page kept sending requests after the last decision";
 const FOCUS_WORLD = "spark-focus";
 const VIEWPORT = Object.freeze({ width: 1280, height: 800 });
+// The live view (app/BrowserView.tsx): at most 4 frames a second, 960 px wide JPEG at quality 60, kept only while a
+// viewer polled within the last 3 s. An idle page with a viewer runs at 4 fps instead of 1, so an animation still moves.
+const FRAME_WIDTH = 960, FRAME_QUALITY = 60, FRAME_INTERVAL_MS = 250, VIEWER_LEASE_MS = 3000, VIEWER_FPS = 4;
+// One numbering for every session's frames: a viewer's `after` from an ended session never hides a new one's first frames.
+let framesNumbered = 0;
+const nextFrame = () => ++framesNumbered;
 // Enter on a drop-down select opens its list on Windows and Linux; on macOS it submits the form (Blink's LayoutTheme).
 const PAGE_PLATFORM = process.platform === "darwin" ? { selectEnterSubmits: true } : {};
 
@@ -151,8 +161,14 @@ class BrowserSession {
     // DevTools sessions of frames that went away: a guard command that fails for one of them is no alarm.
     this.goneFrames = new Set();
     this.busy = false; this.lastUsed = Date.now(); this.frameTimer = null;
+    // The frame rate dropped after the last action (idle); the buffers' sequence number when the current page loaded.
+    this.slow = false; this.pageSeq = 0;
     // Closes the session 10 minutes after its last action, unless the server holds it while the user decides.
     this.idleClose = idleClock(IDLE_CLOSE_MS, () => void closeEntry(this, "idle for 10 minutes"));
+    // Live-view frames, only while a viewer polls: the paint listener exists only then, and a first frame is asked for at once.
+    this.painted = (_event, _dirty, image) => this.frames.paint(image);
+    this.frames = frameLease({ encode: image => this.encodeFrame(image), next: nextFrame, intervalMs: FRAME_INTERVAL_MS, leaseMs: VIEWER_LEASE_MS,
+      onWatch: () => this.viewing(true), onLapse: () => this.viewing(false) });
     this.ses = electronSession.fromPartition(`spark-browser-${randomUUID()}`, { cache: false });
     this.policy();
     this.window = new BrowserWindow({ show: false, width: VIEWPORT.width, height: VIEWPORT.height, useContentSize: true,
@@ -531,7 +547,7 @@ class BrowserSession {
     });
     // A new document ends the agent's gesture: windows it opens on load are its own popups.
     wc.on("did-start-navigation", event => { if (event.isMainFrame && !event.isSameDocument) { this.navUrl = event.url; this.gesture = null; } });
-    wc.on("did-navigate", (_event, url, status) => { this.pageUrl = url; this.status = status || undefined; this.navigations++; this.fileScripts = 0; this.fileFetches = 0; this.moduleScripts = 0; });
+    wc.on("did-navigate", (_event, url, status) => { this.pageUrl = url; this.status = status || undefined; this.navigations++; this.fileScripts = 0; this.fileFetches = 0; this.moduleScripts = 0; this.pageSeq = this.seq; });
     wc.on("did-navigate-in-page", (_event, url, isMainFrame) => { if (isMainFrame) { this.pageUrl = url; this.navigations++; } });
     wc.on("did-fail-load", (_event, code, description, url, isMainFrame) => {
       if (!isMainFrame || code === -3) return;
@@ -651,13 +667,44 @@ class BrowserSession {
 
   wake() {
     clearTimeout(this.frameTimer); this.idleClose.busy();
-    try { this.contents.setFrameRate(60); } catch { /* Closed meanwhile. */ }
+    this.slow = false; this.frameRate(60);
   }
 
   idle() {
-    // An animating page copies frames at its frame rate: 1 fps while nobody acts (setFrameRate throttles rAF, stopPainting does not).
-    this.frameTimer = setTimeout(() => { try { if (!this.closed) this.contents.setFrameRate(1); } catch { /* Closed meanwhile. */ } }, IDLE_FRAME_MS);
+    // An animating page copies frames at its frame rate: 1 fps while nobody acts (setFrameRate throttles rAF, stopPainting
+    // does not), 4 while the live view watches.
+    this.frameTimer = setTimeout(() => { this.slow = true; this.frameRate(this.frames.watched ? VIEWER_FPS : 1); }, IDLE_FRAME_MS);
     this.idleClose.idle();
+  }
+
+  frameRate(fps) { try { if (!this.closed && !this.contents.isDestroyed()) this.contents.setFrameRate(fps); } catch { /* Closed meanwhile. */ } }
+
+  /** A viewer started (or stopped) polling the live view: paints are listened to, and a static page paints its first frame now. */
+  viewing(on) {
+    if (this.closed || this.contents.isDestroyed()) return;
+    try {
+      this.contents.removeListener("paint", this.painted);
+      if (on) { this.contents.on("paint", this.painted); this.contents.invalidate(); }
+    } catch { /* Closed meanwhile. */ }
+    if (this.slow) this.frameRate(on ? VIEWER_FPS : 1);
+  }
+
+  /** One live-view frame: scaled to 960 px wide and JPEG at quality 60, in main's memory only. */
+  encodeFrame(image) {
+    if (this.closed || !image || image.isEmpty()) return null;
+    const started = performance.now(), size = image.getSize();
+    const scaled = size.width > FRAME_WIDTH ? image.resize({ width: FRAME_WIDTH, quality: "good" }) : image;
+    const shown = scaled.getSize();
+    return { jpeg: scaled.toJPEG(FRAME_QUALITY), width: shown.width, height: shown.height, ms: Math.round((performance.now() - started) * 10) / 10 };
+  }
+
+  /** What the live view shows beside the frame: the page, whether it loads or acts, and its console errors since it loaded. */
+  viewState() {
+    const alive = !this.contents.isDestroyed(), since = this.pageSeq;
+    const errors = this.console.filter(entry => entry.level === "error" && entry.seq > since);
+    return { active: true, url: alive ? this.contents.getURL() : this.pageUrl, title: alive ? this.contents.getTitle() : "", loading: alive && this.contents.isLoadingMainFrame(),
+      busy: this.busy, frameSeq: this.frames.seq, errorCount: errors.length, errors: errors.slice(-5).map(({ text, source, line }) => ({ text, ...(source ? { source } : {}), ...(line ? { line } : {}) })),
+      failedCount: this.failed.filter(entry => entry.seq > since).length };
   }
 
   /**
@@ -1059,7 +1106,7 @@ class BrowserSession {
   destroy() {
     if (this.closing) return this.closing;
     this.closed = true;
-    clearTimeout(this.frameTimer); this.idleClose.stop();
+    clearTimeout(this.frameTimer); this.idleClose.stop(); this.frames.stop();
     // Nothing held goes out once the session is closing; a decision that comes later finds it gone.
     this.cancelPending("the browser session closed");
     this.secrets.clear();
@@ -1159,8 +1206,25 @@ function hold(key) {
   return entry ? entry.hold() : () => {};
 }
 
+/** The live view's facts about the session under this key (lib/browserView.ts), or why it is gone. Never a frame; the session's clocks stay as they are. */
+function view(key) {
+  const entry = sessions.get(String(key));
+  if (entry && !entry.closed) return entry.viewState();
+  const reason = closedReasons.get(String(key));
+  return { active: false, ...(reason ? { reason } : {}) };
+}
+
+/** The newest live-view frame after `after`, or null; each call renews the viewer's lease, without which no frame is kept. */
+function frame(key, after) {
+  const entry = sessions.get(String(key));
+  if (!entry || entry.closed) return null;
+  const kept = entry.frames.watch(Number.isSafeInteger(after) && after >= 0 ? after : 0);
+  return kept ? { seq: kept.seq, jpeg: kept.jpeg, width: kept.width, height: kept.height, ms: kept.ms } : null;
+}
+
 export function installAgentBrowser() {
-  const bridge = Object.freeze({ version: 1, act, close: key => closeSession(String(key), "closed"), closeAll, hold: key => hold(String(key)) });
+  const bridge = Object.freeze({ version: 1, act, close: (key, reason) => closeSession(String(key), typeof reason === "string" && reason ? reason.slice(0, 120) : "closed"), closeAll,
+    hold: key => hold(String(key)), view, frame });
   globalThis.__sparkChatBrowser = bridge;
   globalThis.__sparkChatStopBrowser = stop;
   return bridge;

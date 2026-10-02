@@ -1,15 +1,16 @@
 # Built-in browser
 
-Status 2026-10-01, branch `feature/agent-browser`: steps B1–B9 of the browser
+Status 2026-10-01, branch `feature/agent-browser`: steps B1–B10 of the browser
 plan are in. That is the shared request policy (`electron/browser-policy.js`),
 the HTML verifier built on it, the main-process sessions
 (`electron/browser-sessions.js`, bridge `globalThis.__sparkChatBrowser`), the
 server policy (`lib/browserPolicy.ts`), the model-facing `browser` tool
 (`lib/browserTool.ts`), its wiring and its approval card, the agent guidance
 (the skills note and the `run_command` hint), the bots' toolsets with their
-one-time migration, and the capabilities line (see [Agent guidance, bots and
-the capabilities line](#agent-guidance-bots-and-the-capabilities-line)). Still
-to come: the live view (B10).
+one-time migration, the capabilities line (see [Agent guidance, bots and
+the capabilities line](#agent-guidance-bots-and-the-capabilities-line)), and
+the live view in the review panel (see [Live view](#live-view)). The optional
+Jev escalation (B11) is not built.
 
 The approval boundary is the network, not the element (decided after four
 verifications each found another element the classifier misread: controls a
@@ -42,9 +43,11 @@ Chromium already inside Electron, with no child process.
 globalThis.__sparkChatBrowser = Object.freeze({
   version: 1,
   act(request: BrowserRequest, signal?: AbortSignal): Promise<BrowserReply>,
-  close(session: string): Promise<void>,
+  close(session: string, reason?: string): Promise<void>, // the reason is what the agent's next action is told
   closeAll(): Promise<void>,
   hold(session: string): () => void, // no idle close while the user decides; the returned function lets go
+  view(session: string): BrowserViewFacts, // the live view: page, loading, console errors; reads only
+  frame(session: string, after: number): BrowserFrame | null, // the live view's newest JPEG; renews the viewer's lease
 });
 globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: closeAll, then no new session
 ```
@@ -109,7 +112,8 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
 - **Settling.** After `open`: the load, then the DOM quiet for 150 ms (at most
   1.5 s). After click, type, press and scroll: the navigation they started, or
   150 ms of DOM and scroll quiet (at most 1 s).
-- **Frame rate.** 60 fps while an action runs, 1 fps after 2 s idle.
+- **Frame rate.** 60 fps while an action runs, 1 fps after 2 s idle, 4 fps
+  after 2 s idle while the live view watches.
   `setFrameRate` throttles `requestAnimationFrame`; `stopPainting` does not.
 
 ### Page snapshot and refs
@@ -526,6 +530,101 @@ without main.
   a changed bot, model or connection before the decision invalidates it, stops
   the run, and the held request is cancelled.
 
+## Live view
+
+The review panel shows the agent's page while a run browses (spec B10). It is
+view only: nothing in it clicks or types into the page, and taking over is out
+of scope.
+
+- **When it opens.** Every `open` of a run sends the stream event
+  `{ type: "browser_view", conversationId, runId }`, nothing else. The chat
+  shows the run's view through `showAutomaticReview`, as it shows file
+  previews:
+  - never while the user edits a file in the panel;
+  - never again in a run whose panel the user closed (×,
+    `closedPreviewRunId`);
+  - the same view again changes nothing, so the panel does not remount.
+
+  A file the run writes replaces the view, as a draft does, and the run's next
+  `open` brings it back. The run's own browser screenshots do not replace it:
+  the view already shows that page. Without a run nothing is sent.
+  - The spec said the run's first `open`. Every `open` sends it, so the
+    write-then-open loop of an HTML task returns to the page each time.
+  - The event is not part of the conversation snapshot. A chat opened while
+    its run browses (after a reload, or back from another chat) observes the
+    run instead of streaming it. Its snapshot poll asks GET `/api/browser`
+    with the run's id until the run's session is live, then shows the view
+    once per opening of the chat, as the event would.
+  - While the shown run has browsed and its view is not in the panel, the top
+    bar has an "Agent browser" button that opens it again (an explicit open,
+    like a file chip). This is the only way back after × during the run.
+    (The UX design had this as a chip; spec B10 did not list it.)
+- **What it shows** (`app/BrowserView.tsx`):
+  - "Agent browser · View only" and the page title;
+  - a read-only address bar with origin and path (a workspace file relative to
+    the workspace, never a query) and a badge: "Workspace file", "Localhost" or
+    "External site";
+  - an `aria-live` activity line: what the agent does now ("Clicking button
+    'Save'…", "Typing into textbox 'Name' and pressing Enter…", "Waiting for
+    your approval: POST http://shop.example/order") or what its last action
+    did (the stage detail). Element names and request lines only, never typed
+    text;
+  - the frame;
+  - a badge with the current page's console errors, which expands to the last
+    five as "source:line message" (URLs in them without query or fragment),
+    and one for failed requests;
+  - "Frames are not saved" and "End browser session". × closes the panel only;
+    the agent keeps its session.
+- **Frames, in main.** Main keeps a frame only while a viewer holds a lease;
+  each frame request renews it for 3 s.
+  - While the lease is fresh, the session listens to the offscreen window's
+    `paint` events. It encodes the newest paint at most every 250 ms (4 frames
+    a second), and the last paint of a burst always gets encoded. Each frame
+    is scaled to 960 px wide, JPEG quality 60, and numbered on one counter for
+    all sessions, so a viewer's `after` never hides a new session's frames.
+  - Without a lease, paints are not listened to and nothing is encoded. When
+    the lease lapses, the kept frame goes too.
+  - A new lease asks the window for a full paint (`invalidate`), so a static
+    page shows at once. An idle page with a viewer runs at 4 fps instead of 1,
+    so an animation still moves.
+  - Frames live in main's memory only. Nothing writes them to disk, the
+    database, the conversation or a log, and the model never receives one: its
+    evidence is the `screenshot` action.
+- **Polling, in the panel.** It asks for the status every second and for a
+  frame every 400 ms with `after` set to the frame it shows (204 when there is
+  nothing newer). Both stop while the panel is not visible: a hidden document,
+  or the chat hidden behind settings or tasks. Frames become object URLs,
+  decoded before they replace the shown one and released after. When the
+  session ends, frame polling stops and the last frame stays, greyed, under
+  the last page's title and address. Once the run has ended, its session
+  cannot come back, so the status polling stops too.
+- **End browser session.** Main closes the session at once with the reason
+  "the user ended it in the live view". The agent's next action reads "The
+  user ended this browser session in the live view. Open a page again only if
+  the task still needs the browser." The tool says this instead of main's
+  usual "open the page again", because the user chose to end the session. An
+  action under way ends the same way. A request of that session that waits for
+  the user's approval is declined with it, so no card is left for a page that
+  is gone. The run's declines stay. The agent may still open again, and the
+  view follows the new session.
+- **Routes** (`lib/browserView.ts`; policies in `lib/httpPerimeter.ts`). They
+  take the app session like every API, read the session the conversation used
+  last (its run's, or `conv:<id>` without a run), and never act on the page.
+  With `runId`, they read only that run's session. The panel always sends it,
+  so a run's view never shows, renews a lease on or ends a later run's
+  session in the same chat. When the run has ended, the status has no `runId`,
+  and the panel stops asking.
+
+  | Route | Policy | Answer (all `no-store`) |
+  |---|---|---|
+  | GET `/api/browser?conversationId=&runId=` | `READ_POST` | `{ active, runId?, page, title, scope, status, activity, errorCount, errors, failedCount, seq }`; `status` is idle, loading, acting, waiting (for the user's approval) or closed |
+  | POST `/api/browser` `{ conversationId, runId?, action: "close" }` | `READ_POST`, same-origin JSON | `{ closed }`: whether a live session was ended |
+  | GET `/api/browser/frame?conversationId=&runId=&after=` | `READ` | `image/jpeg` with `x-spark-frame-seq` and `x-spark-frame-size`, or 204 |
+
+  The spec's status had no `runId`, `errors` or `failedCount`, and its routes
+  no `runId`. The panel needs the run for its key, and the badges need the
+  lines and the second count.
+
 ## Agent guidance, bots and the capabilities line
 
 Agents kept reaching for the agent-browser CLI skill and Edge or Chrome command
@@ -893,6 +992,29 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
       look, is refused on an external site and runs on the user's own page.
   - `tests/chat-turns.test.mjs`: a finished run opens its own document in the
     review panel, never the screenshot it took last.
+  - The live view:
+    - `tests/browser-electron-policy.test.mjs` (fake timers): main's frame
+      lease keeps nothing without a poll, encodes at most one frame per
+      250 ms and never loses the last paint of a burst, keeps the frame
+      before a paint that does not encode, drops it 3 s after the last poll,
+      numbers frames across sessions and leaves no timer after a close;
+    - `tests/browser-view.test.mjs`, against the fake bridge and the routes
+      themselves: each `open` of a run sends `browser_view` (none without a
+      run); the status reports page, scope, title, line and the current page's
+      errors, never a query or typed text, and "Waiting for your approval"
+      while a card waits; End browser session ends it (JSON only, `close`
+      only), the agent's next action is told, a waiting card is declined and
+      nothing is sent, and a new `open` brings the view back; frames are 204
+      until main keeps one, then `image/jpeg`, `no-store` and only newer ones;
+      with a `runId`, another run's status, frame and End see nothing of this
+      run's session, and a run's view stays ended when a later run of the chat
+      browses; a run whose view polls frames sends none to the model and
+      stores none;
+    - `tests/chat-view.test.mjs`: the view opens once per run, not after the
+      user closed it, stays for the run's own screenshots and gives way to a
+      file the run writes;
+    - `tests/http-perimeter.test.mjs`: both routes need the session and the
+      same origin, POST is JSON only, frames are read-only.
   - `tests/browser-guidance.test.mjs` (agent guidance, bots, capabilities):
     - the repository's agent-browser skill and a Playwright one carry the note,
       a plain skill does not, only with a bridge; the skill list and the
@@ -1009,6 +1131,20 @@ OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
     with the run's notes; its chip opens it in the side panel); at the run's
     end the panel shows the run's own notes, not the screenshot it took last;
   - no browser window after the run;
+  - the live view, through a run whose model waits while each state is
+    checked: the run's `open` shows it with the address, the "Localhost"
+    badge, the line and a decoded 960×600 frame of the page; main encodes at
+    most 4 frames a second of the animating page; behind settings the panel
+    asks for no frame; the line shows "Waiting 4.0 s…" during a `wait`; on a
+    broken page the error badge lists the error with source and line and a
+    failed request is counted; an external page shows its badge and address
+    without a query; End browser session removes the window at once while the
+    run goes on, the agent's next action is told, and its next `open` brings
+    the view back; after × the run's next `open` leaves the panel closed, no
+    frame is asked for, and main keeps none 3.5 s later; the top bar's "Agent
+    browser" opens it again with a frame main painted for the new lease; in
+    another chat and back, the observed run shows its view by itself; no JPEG
+    reached the model or a file. Captures in light and dark;
   - "Send now" during a browser `wait`: the row says it was interrupted, and
     the next round's snapshot finds the same page with the typed value;
   - in Auto mode, verify4's bypasses on an external page through the run: a

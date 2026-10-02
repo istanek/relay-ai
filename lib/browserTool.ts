@@ -16,7 +16,7 @@ import { ownServerGeneration } from "./localModels";
 import { log } from "./log";
 import { modelContext } from "./modelContext";
 import { contextLimit, readConfig, resolveEndpoint } from "./provider";
-import { approveBrowserAction } from "./toolApprovals";
+import { approveBrowserAction, decideApproval, pendingApprovals } from "./toolApprovals";
 import type { ToolContext, ToolOutcome } from "./tools";
 import type { Schema, ToolDefinition } from "./toolTypes";
 import { ensureWorkspace } from "./workspace";
@@ -33,7 +33,9 @@ import { ensureWorkspace } from "./workspace";
  * only on `screenshot` and only when it takes images.
  *
  * One session per run (the run id is its key; `conv:<id>` without a run),
- * shared across handoffs and closed when the run ends (lib/execution.ts).
+ * shared across handoffs and closed when the run ends (lib/execution.ts). Each
+ * session's state also carries the live view's line, what the agent does now or
+ * did last (lib/browserView.ts), and each open tells the chat to show the view.
  * Delegated workers never get the tool (lib/workerPolicy.ts). Without the
  * bridge (`npm run dev`, `app:dev`, node tests) the tool is not offered, so the
  * catalog stays the same there.
@@ -72,6 +74,16 @@ export { browserAvailable, browserBridge };
  */
 type RunState = {
   key: string;
+  /** The conversation the session works for, and its run: the live view finds the session by them (lib/browserView.ts). */
+  conversationId: string;
+  runId?: string;
+  /** The workspace root of the last action: the live view shows workspace files relative to it. */
+  root: string;
+  /** The live view's line: what the agent does now, or what its last action did. Element names and URLs without queries, never typed text. */
+  status: "idle" | "loading" | "acting" | "waiting";
+  activity: string;
+  /** Element names by ref from the last page shown, for the activity line ("Clicking button 'Save'"). */
+  names: Map<string, string>;
   /** The session the last reply came from: a new one restarts sequence numbers and refs. */
   instance?: string;
   url: string;
@@ -92,7 +104,7 @@ const MAX_STATES = 64;
 const runStates = () => shared.sparkBrowserRuns ??= new Map();
 const sessionKey = (context: ToolContext) => context.runId ?? `conv:${context.conversationId}`;
 
-function stateFor(key: string): RunState {
+function stateFor(key: string, context: ToolContext, root: string): RunState {
   const states = runStates();
   let state = states.get(key);
   if (!state) {
@@ -102,16 +114,71 @@ function stateFor(key: string): RunState {
       states.delete(oldest.key);
       void browserBridge()?.close(oldest.key).catch(() => { /* Already gone. */ });
     }
-    state = { key, url: "", scope: "none", declined: new Set(), lines: [], elements: new Map(), viewport: new Set(), seen: 0, pageSince: 0, vision: new Map(), used: Date.now() };
+    state = { key, conversationId: context.conversationId, ...(context.runId ? { runId: context.runId } : {}), root, status: "idle", activity: "", names: new Map(),
+      url: "", scope: "none", declined: new Set(), lines: [], elements: new Map(), viewport: new Set(), seen: 0, pageSince: 0, vision: new Map(), used: Date.now() };
     states.set(key, state);
   }
-  state.used = Date.now();
+  state.used = Date.now(); state.root = root;
   return state;
 }
 
 function forgetPage(state: RunState) {
-  state.lines = []; state.elements = new Map(); state.viewport = new Set();
+  state.lines = []; state.elements = new Map(); state.viewport = new Set(); state.names = new Map();
 }
+
+/** The live view's line; `status` idle after an action, with what it did. */
+function doing(state: RunState, status: RunState["status"], activity: string) {
+  state.status = status; state.activity = cut(activity, 160);
+}
+
+/** What the agent is doing, before main answers: element names from the last page, never typed text. */
+function startingLine(args: Args, state: RunState): string {
+  const named = (ref?: string) => (ref && state.names.get(ref)) || ref || "the page";
+  const key = args.key === undefined ? "" : (() => { try { return keyLabel(args.key!); } catch { return cut(args.key!, 20); } })();
+  switch (args.action) {
+    case "open": return "Opening a page";
+    case "snapshot": return "Reading the page";
+    case "click": return `Clicking ${named(args.ref)}`;
+    case "type": return `Typing into ${named(args.ref)}${key ? ` and pressing ${key}` : ""}`;
+    case "press": return `Pressing ${key}`;
+    case "scroll": return args.ref ? `Scrolling to ${named(args.ref)}` : "Scrolling";
+    case "wait": return args.text ? `Waiting for '${cut(args.text, 60)}'` : `Waiting ${seconds(args.ms ?? 0)}`;
+    case "screenshot": return "Taking a screenshot";
+    case "back": return "Going back";
+    case "close": return "Closing the browser session";
+  }
+}
+
+/**
+ * The session the live view of a conversation shows: the one it used last (one run at a time per conversation; a run's
+ * state goes when the run ends). With `runId`, only that run's: a run's view never shows a later run's page.
+ */
+export function browserViewSession(conversationId: string, runId?: string): Readonly<Pick<RunState, "key" | "runId" | "root" | "status" | "activity">> | undefined {
+  const states = [...runStates().values()].filter(state => state.conversationId === conversationId && (runId === undefined || state.runId === runId));
+  return states.sort((a, b) => b.used - a.used)[0];
+}
+
+/**
+ * The user ended the session from the live view: main closes it now (an action under way ends with "the browser session
+ * was closed"), and the next action of the agent is told so. A request of the session that waits for the user's
+ * approval is declined with it, so no card is left for a page that is gone. The run's declines stay; the page does not.
+ */
+export async function endBrowserSession(conversationId: string, runId?: string): Promise<boolean> {
+  const state = browserViewSession(conversationId, runId) as RunState | undefined, bridge = browserBridge();
+  if (!state || !bridge) return false;
+  const open = bridge.view(state.key).active;
+  await bridge.close(state.key, USER_ENDED);
+  for (const request of state.runId ? pendingApprovals(conversationId) : []) {
+    if (request.browser && request.runId === state.runId) try { decideApproval(request.id, request.runId, false); } catch { /* Answered or expired meanwhile. */ }
+  }
+  state.instance = undefined; state.url = ""; state.scope = "none"; state.seen = 0; state.pageSince = 0; forgetPage(state);
+  doing(state, "idle", "");
+  return open;
+}
+/** main's reason for a session the user ended, as the live view names it (lib/browserView.ts). */
+export const USER_ENDED = "the user ended it in the live view";
+/** What the agent's next action is told instead of main's "open the page again": the user chose to end it. */
+const ENDED_BY_USER = "The user ended this browser session in the live view. Open a page again only if the task still needs the browser.";
 
 /** A reply from another session than the last one: its numbers and refs start again. */
 function adopt(state: RunState, reply: BrowserReply) {
@@ -215,13 +282,15 @@ async function act(bridge: BrowserBridge, request: BrowserRequest, signal?: Abor
   const limit = budgetOf(request) + browserTimings.graceMs, forward = signal ? new AbortController() : undefined;
   let timer: ReturnType<typeof setTimeout> | undefined, onAbort: (() => void) | undefined;
   try {
-    return printable(await Promise.race([bridge.act(request, forward?.signal), new Promise<never>((_, reject) => {
+    const reply = printable(await Promise.race([bridge.act(request, forward?.signal), new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new BridgeTimeout(`The browser did not answer within ${Math.round(limit / 1000)} s; its session was closed. Open the page again.`)), limit);
       if (signal) {
         onAbort = () => { forward!.abort(interruptedStep(signal.reason) ? keepSession(signal.reason) : signal.reason); reject(signal.reason); };
         signal.addEventListener("abort", onAbort, { once: true });
       }
     })]));
+    // main tells a closed session to open the page again; one the user ended is not reopened just because it was told to.
+    return reply.error?.includes(`(${USER_ENDED})`) ? { ...reply, error: ENDED_BY_USER } : reply;
   } catch (error) {
     // Main closes a stopped session itself; a session that stopped answering is closed here.
     if (error instanceof BridgeTimeout) void bridge.close(request.session).catch(() => { /* Already gone. */ });
@@ -399,6 +468,7 @@ function remember(state: RunState, reply: BrowserReply, root: string, page?: Pag
   state.lines = textLines(page.text);
   state.elements = new Map(page.elements.map(element => [element.ref, elementLine(element, reply.url, root)]));
   state.viewport = new Set(page.elements.filter(element => element.inViewport).map(element => element.ref));
+  state.names = new Map(page.elements.map(element => [element.ref, element.name ? `${element.role} '${cut(element.name, 60)}'` : `${element.role} ${element.ref}`]));
 }
 
 /** open, snapshot, back and any action that navigated: the whole page. */
@@ -543,7 +613,9 @@ async function settleHeld(bridge: BrowserBridge, first: BrowserReply, action: { 
               element: { role: action.element?.role ?? "element", name: cut(action.element?.name ?? "", 80) }, ...typed, ...(action.keyName ? { key: action.keyName } : {}),
               request: { method: held.method, target: held.url, via: held.via, ...(items.length > 1 ? { count: items.length, differ } : {}) },
               reason: requestReason({ request: held, element: action.element, pageScope, count: items.length }), mode, bot };
+            doing(state, "waiting", `Waiting for your approval: ${label}`);
             const approved = await approveBrowserAction(preview, context, context.workspace ?? root);
+            doing(state, "acting", approved ? `Sending ${label}` : `Not sending ${label}: declined`);
             if (!approved) state.declined.add(`${label}|${action.source}`);
             outcome.result = approved ? "sent" : "declined";
           }
@@ -667,8 +739,9 @@ type Outcome = "ok" | "error" | "refused" | "declined" | "stopped" | "failed";
 export async function runBrowser(args: Record<string, unknown>, context: ToolContext, workspace: string): Promise<ToolOutcome> {
   const bridge = browserBridge();
   if (!bridge) throw new Error(DESKTOP_ONLY);
-  const parsed = browserArguments(args), root = resolve(workspace), state = stateFor(sessionKey(context));
+  const parsed = browserArguments(args), root = resolve(workspace), state = stateFor(sessionKey(context), context, root);
   const logged = { ms: 0, navigated: false, errors: 0, failed: 0, blocked: 0, outcome: "ok" as Outcome };
+  doing(state, parsed.action === "open" || parsed.action === "back" ? "loading" : "acting", startingLine(parsed, state));
   // Counted before formatting, which advances what counts as new.
   const count = (reply: BrowserReply) => {
     const found = reported(reply, state, false);
@@ -677,10 +750,12 @@ export async function runBrowser(args: Record<string, unknown>, context: ToolCon
   try {
     const built = await perform(bridge, parsed, context, state, root, count, outcome => { logged.outcome = outcome; });
     if (logged.outcome === "ok" && built.result.error) logged.outcome = "error";
+    doing(state, "idle", built.detail);
     return { result: built.result, detail: built.detail, ...(built.images ? { images: built.images } : {}) };
   } catch (error) {
     logged.outcome = context.signal?.aborted ? "stopped" : "failed";
     if (error instanceof Error && !context.signal?.aborted) error.message = withoutQueries(error.message);
+    doing(state, "idle", context.signal?.aborted ? (interruptedStep(context.signal.reason) ? "Interrupted by your message" : "Stopped") : error instanceof Error ? error.message : "The browser action failed");
     throw error;
   } finally {
     // Structured fields only: no URL, no typed text, no page content.
@@ -709,6 +784,10 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
       ensureWorkspace(root);
       const blockedOrigins = blockedOriginsFor(readConfig().endpoints, httpSession()?.origin, knownModelServers());
       const target = normalizeTarget(args.url!, { root, blockedOrigins });
+      doing(state, "loading", `Opening ${target.display}`);
+      // Every page the run opens shows its live view in the review panel while it loads, unless the user closed the
+      // panel for this run (lib/chatView.ts); the same view again changes nothing there.
+      if (context.runId) context.emit?.({ type: "browser_view", conversationId: context.conversationId, runId: context.runId });
       const reply = await call({ session: key, action: "open", url: target.url, root, blockedOrigins });
       if (reply.error || !reply.page) return failed(reply, `${target.display} did not load`);
       return fullReply(reply, state, root, `Loaded ${displayUrl(reply.url, root)}`);

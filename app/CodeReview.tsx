@@ -5,7 +5,8 @@ import hljs from "highlight.js/lib/common";
 import { isMarkdown, isImage, OpenHtmlButton, MarkdownPreview, ImagePreview } from "./ArtifactPreview";
 import CodeEditor from "./CodeEditor";
 import { ExportObsidianButton } from "./ObsidianSettings";
-import type { ReviewFile, ReviewTarget } from "@/lib/types";
+import BrowserView from "./BrowserView";
+import type { BrowserViewTarget, ReviewFile, ReviewTarget } from "@/lib/types";
 
 // The target types live in lib/types.ts so lib modules never import from app/.
 export type { ReviewFile, ReviewTarget } from "@/lib/types";
@@ -102,7 +103,13 @@ function FileReview({ target, onEditLockChange }: { target: ReviewFile; onEditLo
   </>;
 }
 
-export default function CodeReview({ target, onClose, onEditLockChange, notice }: { target: ReviewTarget; onClose: () => void; onEditLockChange: (locked: boolean) => void; notice?: string }) {
+type ReviewProps = { onClose: () => void; onEditLockChange: (locked: boolean) => void; notice?: string };
+/** The review panel: a run's live browser view (app/BrowserView.tsx), or a file, draft or snippet. */
+export default function CodeReview({ target, ...props }: ReviewProps & { target: ReviewTarget }) {
+  return target.kind === "browser" ? <BrowserView key={`${target.conversationId}:${target.runId}`} target={target} onClose={props.onClose} /> : <CodeReviewPanel target={target} {...props} />;
+}
+
+function CodeReviewPanel({ target, onClose, onEditLockChange, notice }: ReviewProps & { target: Exclude<ReviewTarget, BrowserViewTarget> }) {
   const close = useRef<HTMLButtonElement>(null);
   const focusKey = target.kind === "file" ? target.path : target.kind === "draft" ? target.id : target.language;
   useEffect(() => { if (target.kind !== "draft") close.current?.focus(); }, [focusKey]);

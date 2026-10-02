@@ -237,8 +237,16 @@ export type BrowserBridge = Readonly<{
    * within 500 ms keeps its session, and only a hung one goes.
    */
   act(request: BrowserRequest, signal?: AbortSignal): Promise<BrowserReply>;
-  close(session: string): Promise<void>;
+  /** `reason` is what a later action of the agent is told the session was closed for (main says "closed" without one). */
+  close(session: string, reason?: string): Promise<void>;
   closeAll(): Promise<void>;
+  /** The live view's facts about a session (lib/browserView.ts); reading them changes nothing in it. */
+  view(session: string): BrowserViewFacts;
+  /**
+   * The newest live-view frame numbered above `after`, or null. Every call renews the viewer's lease for 3 s; only
+   * while it is fresh does main keep frames (at most 4 a second, 960 px JPEG), and when it lapses the kept one goes.
+   */
+  frame(session: string, after: number): BrowserFrame | null;
   /**
    * Keeps a live session from its 10-minute idle close, and its held requests from being cancelled for want of a
    * decision, while the server waits for the user, until the returned function is called (once counts); both clocks
@@ -246,6 +254,40 @@ export type BrowserBridge = Readonly<{
    */
   hold(session: string): () => void;
 }>;
+
+/** main's facts for the live view: a live session's page, whether it loads or acts, its console errors and failed requests since the page loaded. */
+export type BrowserViewFacts =
+  | { active: true; url: string; title: string; loading: boolean; busy: boolean; frameSeq: number; errorCount: number;
+    errors: { text: string; source?: string; line?: number }[]; failedCount: number }
+  /** No session under the key; `reason` when main remembers why it closed. */
+  | { active: false; reason?: string };
+
+/** A live-view frame: frames are numbered across all sessions, so a newer session's are always above an older one's. */
+export type BrowserFrame = { seq: number; jpeg: Buffer; width: number; height: number; ms?: number };
+
+/**
+ * What GET /api/browser returns for a conversation's live view (app/BrowserView.tsx): the page as origin and path (a
+ * workspace file relative to the workspace), its scope, what the agent does now or did last, its console errors, and
+ * the newest frame's number. Never typed text, never a query string; frames come from /api/browser/frame.
+ */
+export type BrowserViewStatus = {
+  active: boolean;
+  runId?: string;
+  page: string;
+  title: string;
+  scope: BrowserScope | null;
+  /** loading: an open or a navigation; acting: another action; waiting: a request waits for the user's approval. */
+  status: "idle" | "loading" | "acting" | "waiting" | "closed";
+  activity: string;
+  errorCount: number;
+  /** The page's latest console errors as "source:line message", at most 5. */
+  errors: string[];
+  failedCount: number;
+  seq: number;
+};
+
+/** A screenshot the browser tool saved (lib/artifacts.ts saveBrowserScreenshot): the live view already shows that page. */
+export const isBrowserScreenshot = (path: string): boolean => /^screenshots\/browser-[0-9a-f]{10}(?:[0-9a-f]{10}|-[0-9a-f]{8})?\.png$/.test(path);
 
 /**
  * What the user confirms before a request the agent's action caused leaves for

@@ -1,5 +1,6 @@
 import type { Attachment, Conversation, PlanStep, ReviewTarget, StreamEvent, TaskContract } from "./types";
 import type { BotIdentity } from "./botTypes";
+import { isBrowserScreenshot } from "./browserTypes";
 import { findActiveRun, newTurn, reconcileTurns, type ConversationSnapshot, type Turn } from "./chatTurns";
 import { keepIfEqual } from "./deepEqual";
 
@@ -60,8 +61,12 @@ export type ChatViewAction =
   | { type: "previewClosed" }
   | { type: "notice"; notice: string };
 
-const sameFile = (current: ReviewTarget | null, target: ReviewTarget) => current?.kind === "file" && target.kind === "file"
-  && current.path === target.path && current.root === target.root && current.runId === target.runId && current.sha256 === target.sha256;
+const samePreview = (current: ReviewTarget | null, target: ReviewTarget) => (current?.kind === "file" && target.kind === "file"
+  && current.path === target.path && current.root === target.root && current.runId === target.runId && current.sha256 === target.sha256)
+  || (current?.kind === "browser" && target.kind === "browser" && current.conversationId === target.conversationId && current.runId === target.runId);
+/** A screenshot the run's browser saved while its live view is open: the view already shows that page and keeps showing it. */
+const shownLive = (current: ReviewTarget | null, target: ReviewTarget) => current?.kind === "browser" && target.kind === "file"
+  && target.runId === current.runId && isBrowserScreenshot(target.path);
 const targetTurn = (state: ChatViewState, turnId: string) => state.turnRedirects[turnId] ?? turnId;
 const mapTurn = (state: ChatViewState, turnId: string, change: (turn: Turn) => Turn): ChatViewState => {
   const target = targetTurn(state, turnId);
@@ -74,7 +79,7 @@ const lastPart = (turn: Turn, change: (part: NonNullable<Turn["responses"]>[numb
 function applyStreamEvent(state: ChatViewState, action: Extract<ChatViewAction, { type: "streamEvent" }>): ChatViewState {
   const { event, turnId, fallbackBotId } = action;
   switch (event.type) {
-    case "code_preview": case "title": return state;
+    case "code_preview": case "title": case "browser_view": return state;
     case "stage": return mapTurn(state, turnId, turn => {
       const existing = turn.stages.findIndex(stage => stage.id === event.id);
       if (existing === -1) return event.state === "done" ? turn : { ...turn, stages: [...turn.stages, { ...event, botId: turn.responses?.at(-1)?.bot.id ?? fallbackBotId }] };
@@ -162,10 +167,11 @@ export function chatViewReducer(state: ChatViewState, action: ChatViewAction): C
     }
     case "tick": { const elapsed = state.running ? action.seconds : 0; return elapsed === state.elapsed ? state : { ...state, elapsed }; }
     case "stopping": return { ...state, stopping: action.stopping };
-    // An automatic preview never reopens the run the user closed, and an identical file target keeps its reference so the panel does not refetch.
+    // An automatic preview never reopens the run the user closed, and an identical file target or live view keeps its
+    // reference so the panel does not refetch; the run's own browser screenshots leave its live view in place.
     case "previewShown":
       if (action.target.kind !== "snippet" && action.target.runId === state.closedPreviewRunId) return state;
-      return sameFile(state.reviewTarget, action.target) ? state : { ...state, reviewTarget: action.target };
+      return samePreview(state.reviewTarget, action.target) || shownLive(state.reviewTarget, action.target) ? state : { ...state, reviewTarget: action.target };
     case "reviewOpened": return { ...state, reviewTarget: action.target, closedPreviewRunId: null, reviewNotice: "" };
     case "previewClosed": return { ...state, closedPreviewRunId: state.reviewTarget && state.reviewTarget.kind !== "snippet" ? state.reviewTarget.runId || null : state.closedPreviewRunId, reviewTarget: null };
     case "notice": return { ...state, reviewNotice: action.notice };

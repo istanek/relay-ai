@@ -33,6 +33,17 @@ test("valid token never overrides Host/Origin and cross-site rejection", () => {
   assert.equal(check(request("/oauth2callback?state=not-an-exception", "GET", { [SESSION_HEADER]: "" })), 401);
 });
 
+test("the agent browser's live view: status and End browser session take the session, frames are read-only", () => {
+  for (const [path, method] of [["/api/browser?conversationId=a", "GET"], ["/api/browser", "POST"], ["/api/browser/frame?conversationId=a&after=3", "GET"], ["/api/browser/frame?conversationId=a", "HEAD"]]) {
+    assert.equal(check(request(path, method)), 200, `${method} ${path}`);
+    assert.equal(check(request(path, method, { [SESSION_HEADER]: "" })), 401, `${method} ${path} without the session`);
+    assert.equal(check(request(path, method, { origin: "https://evil.test" })), 403, `${method} ${path} cross-origin`);
+  }
+  assert.equal(check(request("/api/browser", "POST", { "content-type": "text/plain" })), 415, "End browser session is JSON only");
+  for (const method of ["POST", "PATCH", "DELETE"]) assert.equal(check(request("/api/browser/frame", method)), 405, `${method} frame`);
+  assert.equal(check(request("/api/browser", "DELETE")), 405);
+});
+
 test("production fails closed; dev remains local with exact Origin on writes", () => {
   assert.equal(check(request(), { session: null }), 503);
   const dev = { session: null, development: true };

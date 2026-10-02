@@ -24,6 +24,16 @@ import { fakeProvider, reply } from "../tests/helpers.mjs";
  * without a card; the approved order is sent exactly once. No browser window is
  * left after any run.
  *
+ * The live view (spec B10): a run's open shows the review panel's "Agent
+ * browser" with the page's address, scope badge, activity line and a frame
+ * polled while the panel shows (960 px JPEG, at most 4 a second from main, none
+ * while settings cover the panel), the console error badge and its list, End
+ * browser session (the window goes, the agent is told, the view follows a new
+ * open), and × keeps it closed for the run while main keeps no frame for
+ * nobody; the top bar's "Agent browser" brings it back, and so does returning
+ * to the chat while its run browses (observed, not streamed); no frame
+ * reaches the model or a file. Light and dark captures.
+ *
  * The agent guidance, bots and capabilities line (spec B7-B9): a profile stored
  * before the browser tool gives Forge (run_command) the browser once and leaves
  * Scout alone, shown in Bot settings; /api/capabilities names the browser; with
@@ -171,6 +181,26 @@ function localStep(all) {
       return { content: `Checked the local app. After saving: ${results[1].changed}. After adding: ${results[2].changed}. Screenshot ${results[4].path}. New tab: ${/Video \S+ in list \S+/.exec(results[5].page ?? "")?.[0]}. Broken page: ${(results[6].errors ?? []).join("; ")}` };
   }
 }
+// The live view: the model waits at each gate until the check of the panel opens it, so every state is looked at in turn.
+const gate = () => { let open; const promise = new Promise(resolve => { open = resolve; }); return { promise, open }; };
+const live = { opened: gate(), broken: gate(), shop: gate(), reopened: gate(), hidden: gate(), atHidden: gate(), waitSent: gate() };
+async function liveStep(results) {
+  switch (results.length) {
+    case 0: return browserCall({ action: "open", url: `${LOCAL}/app/index.html` });
+    case 1: await live.opened.promise; live.waitSent.open(); return browserCall({ action: "wait", ms: 4000 });
+    case 2: return browserCall({ action: "open", url: `${LOCAL}/app/broken.html` });
+    case 3: await live.broken.promise; return browserCall({ action: "open", url: SHOP });
+    // The user ends the session at this gate: the snapshot after it is told so, and the next open starts a new one.
+    case 4: await live.shop.promise; return browserCall({ action: "snapshot" });
+    case 5: return browserCall({ action: "open", url: `${LOCAL}/app/index.html` });
+    // The user closes the panel at this gate: the open after it does not bring the view back.
+    case 6: await live.reopened.promise; return browserCall({ action: "open", url: `${LOCAL}/app/broken.html` });
+    default:
+      if (results.length === 7) { live.atHidden.open(); await live.hidden.promise; }
+      observed.live = results;
+      return { content: `Live view checked. After the user ended the session: ${results[4].error}` };
+  }
+}
 // "Send now" arrives during the wait: the round ends there and the next one starts with the message.
 function steerStep(results) {
   switch (results.length) {
@@ -227,11 +257,11 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Browser fixture" }, finish_reason: "stop" }] }));
   requests.push(body);
   const messages = body.messages ?? [];
-  const start = messages.findLastIndex(message => message.role === "user" && typeof message.content === "string" && /Check the local app|Order the desk lamp|Steer the browser|Try the bypass shop|Check the browser guidance/.test(message.content));
+  const start = messages.findLastIndex(message => message.role === "user" && typeof message.content === "string" && /Check the local app|Order the desk lamp|Steer the browser|Try the bypass shop|Check the browser guidance|Watch the live view/.test(message.content));
   const prompt = messages[start]?.content ?? "";
   const results = messages.slice(start + 1).filter(message => message.role === "tool").map(message => { try { return JSON.parse(message.content); } catch { return { raw: String(message.content) }; } });
   if (!body.tools?.some(tool => tool.function.name === "browser")) { failures.push("the browser tool was not offered"); return reply(response, { content: "The browser tool was not offered." }); }
-  try { return reply(response, prompt.includes("Check the local app") ? localStep(results) : prompt.includes("Order the desk lamp") ? shopStep(results) : prompt.includes("Steer the browser") ? steerStep(results) : prompt.includes("Try the bypass shop") ? bypassStep(results) : prompt.includes("Check the browser guidance") ? guidanceStep(results, messages) : { content: "Unknown prompt." }); }
+  try { return reply(response, prompt.includes("Check the local app") ? localStep(results) : prompt.includes("Order the desk lamp") ? shopStep(results) : prompt.includes("Steer the browser") ? steerStep(results) : prompt.includes("Try the bypass shop") ? bypassStep(results) : prompt.includes("Check the browser guidance") ? guidanceStep(results, messages) : prompt.includes("Watch the live view") ? await liveStep(results) : { content: "Unknown prompt." }); }
   catch (error) { failures.push(String(error?.message ?? error)); return reply(response, { content: `Fixture failure: ${error.message}` }); }
 }, { metadata: true });
 
@@ -345,6 +375,156 @@ try {
   assert.deepEqual(await windows(), ["app"], "the run's browser session closed with the run");
   proof.checks.localRun = { stages: browserStages.map(stage => stage.detail), screenshot: shot.path, newTab: { url: video.url, siteQueries: [...videoQueries] }, windowsAfterRun: await windows() };
   await capture("local-run-light.png");
+
+  // (1b) The live view (spec B10), through a run whose model waits at each gate while the panel is checked.
+  step("live view run");
+  const frameAsks = [], frames = [];
+  page.on("request", request => { if (request.url().includes("/api/browser/frame")) frameAsks.push(Date.now()); });
+  page.on("response", response => {
+    if (response.url().includes("/api/browser/frame") && response.status() === 200) frames.push({ at: Date.now(), seq: Number(response.headers()["x-spark-frame-seq"]), size: response.headers()["x-spark-frame-size"] });
+  });
+  const settingsButton = page.getByRole("button", { name: "Settings", exact: true }), closeSettings = page.getByRole("button", { name: "Close settings", exact: true });
+  const chooseTheme = async theme => {
+    await settingsButton.click();
+    await page.getByRole("region", { name: "Settings", exact: true }).getByRole("button", { name: "Appearance", exact: true }).click();
+    await page.getByRole("group", { name: "Color theme", exact: true }).getByRole("button", { name: theme, exact: true }).click();
+    await page.waitForFunction(value => document.documentElement.dataset.theme === value, theme.toLowerCase());
+    await closeSettings.click();
+  };
+  const view = page.getByRole("complementary", { name: "Agent browser", exact: true });
+  const address = view.getByRole("textbox", { name: "Page address", exact: true }), activity = view.locator('[aria-live="polite"]');
+  const lineIs = pattern => page.waitForFunction(source => new RegExp(source).test(document.querySelector('[aria-label="Agent browser"] [aria-live="polite"]')?.textContent ?? ""), pattern.source, { timeout: 30000 });
+  // The animating page: a frame newer than the last one shown arrives.
+  const newFrame = async () => { const count = frames.length; for (let tries = 0; frames.length === count && tries < 100; tries++) await page.waitForTimeout(100); assert.ok(frames.length > count, "a new frame arrives"); };
+  // The shown frame as the page decoded it: its size, and how much its pixels vary (a blank frame does not).
+  const shownFrame = () => view.locator("img").evaluate(image => {
+    const canvas = document.createElement("canvas"); canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d"); context.drawImage(image, 0, 0);
+    const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    let sum = 0, squares = 0, count = 0;
+    for (let index = 0; index < data.length; index += 16) { const value = (data[index] + data[index + 1] + data[index + 2]) / 3; sum += value; squares += value * value; count++; }
+    return { width: image.naturalWidth, height: image.naturalHeight, stdev: Math.round(Math.sqrt(squares / count - (sum / count) ** 2)), src: image.src.slice(0, 5) };
+  });
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await box.waitFor();
+  const liveRequestsFrom = requests.length;
+  await send("Watch the live view of the local app.");
+  // The run's open shows the view by itself: the page, its scope, the line and a frame.
+  await view.locator("img").waitFor({ timeout: 60000 });
+  await lineIs(/^Loaded http:\/\/127\.0\.0\.1:\d+\/app\/index\.html in \d+\.\d s · 0 console errors · 0 failed requests/);
+  const liveChat = (await api("/api/conversations")).conversations.find(chat => chat.running);
+  const liveStatus = await api(`/api/browser?conversationId=${liveChat.id}`), liveRun = liveStatus.runId;
+  assert.equal(liveStatus.active, true); assert.equal(liveStatus.scope, "loopback"); assert.equal(liveStatus.page, `${LOCAL}/app/index.html`);
+  assert.equal(await address.inputValue(), `${LOCAL}/app/index.html`); assert.equal(await address.isEditable(), false, "the address bar is read-only");
+  await view.getByText("Localhost", { exact: true }).waitFor();
+  await view.getByText("No console errors", { exact: true }).waitFor();
+  assert.equal(await view.getByText("Frames are not saved", { exact: true }).count(), 1);
+  const firstFrame = await shownFrame();
+  assert.equal(firstFrame.src, "blob:"); assert.equal(firstFrame.width, 960); assert.equal(firstFrame.height, 600);
+  assert.ok(firstFrame.stdev > 10, `the frame shows the page: ${JSON.stringify(firstFrame)}`);
+  // main encodes at most 4 frames a second; the canvas animates, so frames keep coming while the panel polls.
+  const sampleFrom = frames.length;
+  await page.waitForTimeout(3000);
+  const sample = frames.slice(sampleFrom), seconds = (sample.at(-1).at - sample[0].at) / 1000, encoded = sample.at(-1).seq - sample[0].seq;
+  assert.ok(sample.length >= 3, `frames while watched: ${JSON.stringify(sample)}`);
+  assert.ok(encoded >= 2 && encoded <= 4 * seconds + 2, `main encoded ${encoded} frames in ${seconds} s`);
+  assert.ok(sample.every(frame => frame.size === "960x600"));
+  const mainFrame = await app.evaluate((_electron, key) => { const kept = globalThis.__sparkChatBrowser.frame(key, 0); return kept && { ms: kept.ms, bytes: kept.jpeg.length, width: kept.width, height: kept.height, jpeg: kept.jpeg[0] === 0xff && kept.jpeg[1] === 0xd8 }; }, liveRun);
+  assert.equal(mainFrame.jpeg, true); assert.equal(mainFrame.width, 960);
+  await capture("live-view-light.png");
+  // Settings cover the chat: the panel stays mounted and asks for no frame until it shows again.
+  await settingsButton.click();
+  await closeSettings.waitFor();
+  await page.waitForTimeout(500);
+  const asksBefore = frameAsks.length;
+  await page.waitForTimeout(2000);
+  const asksHidden = frameAsks.length - asksBefore;
+  assert.equal(asksHidden, 0, "no frame is asked for while the panel is hidden");
+  await closeSettings.click();
+  await newFrame();
+  live.opened.open();
+  // The line while the agent acts: what it does, with the activity dot.
+  await live.waitSent.promise;
+  await lineIs(/^Waiting 4\.0 s…$/);
+  assert.equal(await activity.getAttribute("data-status"), "acting");
+  // A page with a console error and a missing image: the badges, and the error list with its source and line.
+  await lineIs(/^Loaded http:\/\/127\.0\.0\.1:\d+\/app\/broken\.html in .* · 1 console error · 1 failed request/);
+  const errorBadge = view.getByRole("button", { name: "1 console error", exact: true });
+  await errorBadge.click();
+  await view.getByRole("list", { name: "Console errors", exact: true }).getByText(/broken\.html:6 Uncaught ReferenceError: undefinedFunctionCall is not defined/).waitFor();
+  assert.equal(await errorBadge.getAttribute("aria-expanded"), "true");
+  await view.getByText("1 failed request", { exact: true }).waitFor();
+  await page.waitForTimeout(800); // A static page: the view keeps its frame, or main paints one anew after a lapsed lease.
+  await capture("live-view-errors-light.png");
+  await chooseTheme("Dark");
+  await page.waitForTimeout(800); // A static page: the view keeps its frame, or main paints one anew after a lapsed lease.
+  await capture("live-view-errors-dark.png");
+  await chooseTheme("Light");
+  live.broken.open();
+  // An external page: its badge and address; then the user ends the session.
+  await lineIs(/^Loaded http:\/\/shop\.spark-test\.example\/shop\/item\.html in /);
+  await view.getByText("External site", { exact: true }).waitFor();
+  assert.equal(await address.inputValue(), "http://shop.spark-test.example/shop/item.html");
+  assert.equal(await view.getByRole("button", { name: /console error/ }).count(), 0, "a new page's errors start again");
+  await view.getByRole("button", { name: "End browser session", exact: true }).click();
+  await lineIs(/^You ended the browser session\.$/);
+  assert.deepEqual(await windows(), ["app"], "the session's window is gone at once, while the run goes on");
+  assert.equal(await view.getByRole("button", { name: "End browser session", exact: true }).isDisabled(), true);
+  assert.equal(await view.locator("[data-ended] img").count(), 1, "the last frame stays, marked as ended");
+  assert.equal(await address.inputValue(), "http://shop.spark-test.example/shop/item.html", "the ended view still names the page its last frame shows");
+  assert.equal(await view.getByRole("heading", { level: 2 }).innerText(), "Spark test shop");
+  await capture("live-view-ended-light.png");
+  live.shop.open();
+  // The agent is told and opens again: the view follows the new session.
+  await lineIs(/^Loaded http:\/\/127\.0\.0\.1:\d+\/app\/index\.html in /);
+  await view.locator("[data-ended]").waitFor({ state: "detached" });
+  await newFrame();
+  // × closes the panel only; the run's next open does not bring it back, and main keeps no frame without a viewer.
+  await view.getByRole("button", { name: "Close the browser view", exact: true }).click();
+  await view.waitFor({ state: "detached" });
+  const asksAtClose = frameAsks.length;
+  live.reopened.open();
+  await live.atHidden.promise;
+  assert.equal(await view.count(), 0, "the view the user closed stays closed for the run");
+  await page.waitForTimeout(3500);
+  const kept = await app.evaluate((_electron, key) => globalThis.__sparkChatBrowser.view(key), liveRun);
+  assert.equal(kept.active, true); assert.match(kept.url, /\/app\/broken\.html$/);
+  assert.equal(kept.frameSeq, 0, "no frame kept without a viewer");
+  assert.equal(frameAsks.length, asksAtClose, "no frame asked for after the panel closed");
+  // The top bar's "Agent browser" brings the view back on request: the page the agent left, with a new frame.
+  const reopen = page.getByRole("button", { name: "Agent browser", exact: true });
+  await reopen.waitFor();
+  await capture("live-view-button-light.png");
+  const framesBeforeReopen = frames.length;
+  await reopen.click();
+  // A new view starts without a picture: the image is the frame main painted anew for the new lease.
+  await view.locator("img").waitFor();
+  assert.ok(frames.length > framesBeforeReopen, "a frame of the static page after the lease lapsed");
+  await lineIs(/^Loaded http:\/\/127\.0\.0\.1:\d+\/app\/broken\.html in /);
+  assert.equal(await reopen.count(), 0, "the button goes while the view shows");
+  // Another chat and back while the run browses: the chat observes the run (no stream) and shows its view once by itself.
+  await page.locator(`[data-conversation-id]:not([data-conversation-id="${liveChat.id}"]) .sp-rail-item`).first().click();
+  await view.waitFor({ state: "detached" });
+  await page.locator(`[data-conversation-id="${liveChat.id}"] .sp-rail-item`).click();
+  await view.locator("img").waitFor({ timeout: 15000 });
+  assert.equal(await address.inputValue(), `${LOCAL}/app/broken.html`, "the observed run's view, by itself");
+  await chooseTheme("Dark");
+  await page.waitForTimeout(800); // A static page: the view keeps its frame, or main paints one anew after a lapsed lease.
+  await capture("live-view-observed-dark.png");
+  await chooseTheme("Light");
+  live.hidden.open();
+  const liveDone = page.getByText(/^Live view checked\./);
+  await liveDone.waitFor({ timeout: 60000 });
+  await idle();
+  assert.equal(await liveDone.innerText(), "Live view checked. After the user ended the session: The user ended this browser session in the live view. Open a page again only if the task still needs the browser.");
+  assert.deepEqual(await windows(), ["app"], "no browser window after the run");
+  // Frames are never sent to the model or written anywhere.
+  const sentToModel = JSON.stringify(requests.slice(liveRequestsFrom));
+  assert.ok(!/image\/jpeg|\/9j\//.test(sentToModel), "no frame in the model's requests");
+  assert.deepEqual(readdirSync(output, { recursive: true }).filter(name => /\.jpe?g$/i.test(String(name))), [], "no frame on disk");
+  assert.equal(observed.live.length, 7);
+  proof.checks.liveView = { frame: { ...firstFrame, encodeMs: mainFrame.ms, jpegBytes: mainFrame.bytes }, framesIn3s: { received: sample.length, encoded, seconds }, frameAsksWhileHidden: asksHidden,
+    ended: observed.live[4].error, keptWithoutViewer: kept.frameSeq, reopenedByButton: true, shownWhenObserved: true };
 
   // "Send now" while the browser waits: the step ends, the run goes on with the message, and the page is as it was.
   step("steer run: Send now during a browser wait");
@@ -533,7 +713,7 @@ try {
   assert.ok(siteHits.every(hit => hit.includes("127.0.0.1") || hit.includes(SHOP_HOST)), "only the loopback fixture was reached");
   proof.siteHits = siteHits.length; proof.modelRequests = requests.length;
   proof.passed = true;
-  console.log(`PASS agent browser tool: Auto mode on a loopback app (open, type + Enter, click, filtered snapshot, screenshot as evidence and in the receipt, the run's own notes in the panel at its end, a new-tab link followed with its query, console error and failed request), Send now during a wait keeps the page, verify4's bypasses in Auto mode (label, frame, closed shadow root, Enter, CR, a script's POST) each asked before anything left and two POSTs to one address on one counted card, Ask mode on an external shop (Allow once / Don't allow card, decline continues, controls that send nothing run, order sent once), no window left after any run; a stored team migrated (Forge with run_command got the browser, Scout did not, shown in Bot settings), the capabilities line, the skills note in the head and one run_command hint per run. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
+  console.log(`PASS agent browser tool: Auto mode on a loopback app (open, type + Enter, click, filtered snapshot, screenshot as evidence and in the receipt, the run's own notes in the panel at its end, a new-tab link followed with its query, console error and failed request), the live view (opened by the run, address and scope badge, activity line, 960 px frames at most 4 a second from main and none asked for while hidden, the error badge and list, End browser session told to the agent and followed by a new open, × kept closed for the run with no frame kept for nobody, brought back by the top bar button and by returning to the chat, no frame to the model or on disk), Send now during a wait keeps the page, verify4's bypasses in Auto mode (label, frame, closed shadow root, Enter, CR, a script's POST) each asked before anything left and two POSTs to one address on one counted card, Ask mode on an external shop (Allow once / Don't allow card, decline continues, controls that send nothing run, order sent once), no window left after any run; a stored team migrated (Forge with run_command got the browser, Scout did not, shown in Bot settings), the capabilities line, the skills note in the head and one run_command hint per run. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
 } catch (error) { proof.error = String(error?.stack ?? error); proof.failures = failures; throw error; }
 finally {
   if (app) await app.close().catch(error => console.error(String(error)));

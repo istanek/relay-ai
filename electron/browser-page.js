@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 /**
  * Pure helpers of the agent browser (browser-sessions.js): the page script that
  * runs in isolated world 1001, key parsing for sendInputEvent, the refusals of
- * click, type and press, canvas statistics over captured bitmaps, the user agent
- * and element fingerprints. No electron import, so node tests load it
+ * click, type and press, canvas statistics over captured bitmaps, the user agent,
+ * element fingerprints and the live view's frame lease. No electron import, so node tests load it
  * (tests/browser-electron-policy.test.mjs, tests/fakeBrowser.mjs).
  */
 
@@ -582,6 +582,66 @@ export function idleClock(ms, onIdle, timers = globalThis) {
     },
     stop() { stopped = true; disarm(); },
     get held() { return holds > 0; },
+  };
+}
+
+/**
+ * The live view's frames (browser-sessions.js, app/BrowserView.tsx): kept only while a viewer polls for them. Each poll
+ * (`watch`) renews a lease of leaseMs; paints in that time keep the newest frame, encoded at most once per intervalMs,
+ * the last paint of a burst included, so the page as an action left it always shows. Without a lease a paint is dropped
+ * unencoded, and when the lease lapses the kept frame goes too: nothing is kept for nobody. `next` numbers frames; main
+ * shares one counter across sessions, so a viewer's `after` never hides the first frames of a newer session. Frames
+ * live in memory only; nothing writes them anywhere or gives them to the model.
+ * @param {{ encode: (image: any) => ({ jpeg: Buffer, width: number, height: number } & Record<string, unknown>) | null, next: () => number,
+ *   intervalMs?: number, leaseMs?: number, onWatch?: () => void, onLapse?: () => void, now?: () => number,
+ *   timers?: { setTimeout: (callback: () => void, ms: number) => unknown, clearTimeout: (timer: any) => void } }} options
+ */
+export function frameLease({ encode, next, intervalMs = 250, leaseMs = 3000, onWatch, onLapse, now = Date.now, timers = globalThis }) {
+  let until = 0, frame = null, last = -Infinity, waiting = null, flushTimer, lapseTimer, stopped = false;
+  const watched = () => !stopped && now() < until;
+  const clearFlush = () => { if (flushTimer !== undefined) timers.clearTimeout(flushTimer); flushTimer = undefined; };
+  const flush = () => {
+    flushTimer = undefined;
+    const image = waiting;
+    waiting = null;
+    if (!image || !watched()) return;
+    last = now();
+    const encoded = encode(image);
+    if (encoded) frame = { ...encoded, seq: next() };
+  };
+  const lapse = () => {
+    lapseTimer = undefined;
+    if (stopped) return;
+    if (now() < until) { lapseTimer = timers.setTimeout(lapse, until - now()); return; }
+    clearFlush(); waiting = null; frame = null;
+    onLapse?.();
+  };
+  return {
+    /** A viewer asks for a frame newer than `after`: the lease is renewed, and the kept frame comes back when it is newer. */
+    watch(after = 0) {
+      if (stopped) return null;
+      const fresh = !watched();
+      until = now() + leaseMs;
+      if (lapseTimer === undefined) lapseTimer = timers.setTimeout(lapse, leaseMs);
+      if (fresh) onWatch?.();
+      return frame && frame.seq > after ? frame : null;
+    },
+    /** The page painted: kept for encoding only while a viewer holds the lease. */
+    paint(image) {
+      if (!watched()) return;
+      waiting = image;
+      if (flushTimer !== undefined) return;
+      const wait = last + intervalMs - now();
+      if (wait <= 0) flush(); else flushTimer = timers.setTimeout(flush, wait);
+    },
+    get watched() { return watched(); },
+    /** The kept frame's number, 0 without one. */
+    get seq() { return frame?.seq ?? 0; },
+    stop() {
+      stopped = true; clearFlush(); waiting = null; frame = null;
+      if (lapseTimer !== undefined) timers.clearTimeout(lapseTimer);
+      lapseTimer = undefined;
+    },
   };
 }
 

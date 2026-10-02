@@ -135,9 +135,35 @@ test("automatic previews respect the closed run and identical targets, while an 
   assert.equal(offered.routingChecking, false); assert.equal(offered.routingOffer.bot.id, "mia"); assert.equal(chatViewReducer(offered, { type: "routingCleared" }).routingOffer, null);
 });
 
+test("a run's live browser view opens like a preview: once per run, not after the user closed it, and its own screenshots leave it in place", () => {
+  const live = { kind: "browser", conversationId: "c1", runId: "r1" }, notes = { kind: "file", path: "notes.md", root: "C:\\ws", runId: "r1", sha256: "a" };
+  const shot = { kind: "file", path: "screenshots/browser-0123456789.png", root: "C:\\ws", runId: "r1", sha256: "b" };
+  const before = started();
+  assert.equal(stream(before, { type: "browser_view", conversationId: "c1", runId: "r1" }), before, "the stream event changes nothing in the reducer; the page shows the view");
+  let state = chatViewReducer(EMPTY_CHAT_VIEW, { type: "previewShown", target: live });
+  assert.equal(state.reviewTarget, live);
+  assert.equal(chatViewReducer(state, { type: "previewShown", target: { ...live } }), state, "every open of the same run shows the same view: same state, no remount");
+  for (const path of [shot.path, "screenshots/browser-01234567890123456789.png", "screenshots/browser-0123456789-0a1b2c3d.png"]) {
+    assert.equal(chatViewReducer(state, { type: "previewShown", target: { ...shot, path } }), state, `the run's screenshot ${path} stays out of its live view`);
+  }
+  assert.equal(chatViewReducer(state, { type: "previewShown", target: notes }).reviewTarget, notes, "a file the run writes replaces the view, as a draft does");
+  assert.equal(chatViewReducer(state, { type: "previewShown", target: { ...shot, runId: "r2" } }).reviewTarget.runId, "r2", "another run's screenshot is an ordinary preview");
+  assert.equal(chatViewReducer(state, { type: "previewShown", target: { ...live, runId: "r2" } }).reviewTarget.runId, "r2", "another run's view replaces this one");
+  // Back after a file preview: the next open shows the view again.
+  state = chatViewReducer(chatViewReducer(state, { type: "previewShown", target: notes }), { type: "previewShown", target: live });
+  assert.equal(state.reviewTarget, live);
+  state = chatViewReducer(state, { type: "previewClosed" });
+  assert.equal(state.reviewTarget, null); assert.equal(state.closedPreviewRunId, "r1", "closing the view remembers its run");
+  assert.equal(chatViewReducer(state, { type: "previewShown", target: live }), state, "the run the user closed does not reopen its view");
+  assert.equal(chatViewReducer(state, { type: "previewShown", target: notes }), state, "nor any other preview of that run");
+  assert.equal(chatViewReducer(state, { type: "previewShown", target: { ...live, runId: "r2" } }).reviewTarget.runId, "r2", "the next run's view opens");
+  assert.equal(chatViewReducer(state, { type: "reviewOpened", target: live }).reviewTarget, live, "an explicit open shows it again");
+});
+
 test("the reducer is pure: inputs are never mutated and one action of every type survives structuredClone and replays identically", () => {
   const file = { kind: "file", path: "notes.md", root: "C:\\ws", runId: "r1", sha256: "a" }, offer = { bot: mia, reason: "r", question: "q", attachments: [] };
-  const events = [{ type: "speaker", messageId: "m1", bot: spark }, { type: "delta", text: "Hi" }, { type: "stage", id: "s", label: "L", icon: "docs", state: "active" }, { type: "run", run: run("r1", "running") }, { type: "done" }];
+  const events = [{ type: "speaker", messageId: "m1", bot: spark }, { type: "delta", text: "Hi" }, { type: "stage", id: "s", label: "L", icon: "docs", state: "active" }, { type: "run", run: run("r1", "running") },
+    { type: "browser_view", conversationId: "c1", runId: "r1" }, { type: "done" }];
   const actions = [{ type: "loading", loading: true }, { type: "conversationCreated", conversation }, { type: "opened", snapshot: snapshot([run("r0")]), turns: [newTurn("old", "Old", [])] },
     { type: "routingStarted" }, { type: "routingFinished", offer }, { type: "routingCleared" }, { type: "runStarted", resume: false }, { type: "turnAdded", id: "turn-1", question: "Q", attachments: [] },
     ...events.map(event => ({ type: "streamEvent", turnId: "turn-1", conversationId: "c1", fallbackBotId: "spark", event })),

@@ -24,7 +24,8 @@ import { carriesSecret, displayUrl, externalEffect, redirectRefusal, requestDige
  * site only an approved one, to its approved origin; any other such hop is refused
  * at once. A beacon, a request no action caused (`background`) and one left
  * undecided at the next action are cancelled and counted; one that carries a
- * typed password is refused. `sent` lists what reached a "server".
+ * typed password is refused. `sent` lists what reached a "server". The live view's
+ * `view` and `frame` answer as main does; a test paints a session's frames itself.
  *
  * A page: { title, text, elements, total?, status?, canvases?, facts?: { ref: facts }, covered?: { ref: what covers it },
  *   console?: entries logged on load, passwords?: values in its password fields, background?: sends on load,
@@ -112,7 +113,7 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
     const make = find(url);
     if (!make) return false;
     if (session.url && session.url !== "about:blank" && session.url !== url) session.previous = session.url;
-    session.url = url; session.page = typeof make === "function" ? make(session) : structuredClone({ ...make, effects: undefined, background: undefined });
+    session.url = url; session.pageSeq = session.seq; session.page = typeof make === "function" ? make(session) : structuredClone({ ...make, effects: undefined, background: undefined });
     session.effects = typeof make === "function" ? session.page.effects ?? {} : make.effects ?? {};
     for (const entry of session.page.console ?? []) record(session, "console", entry);
     for (const entry of session.page.failedRequests ?? []) record(session, "failed", entry);
@@ -251,9 +252,27 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
       default: throw new TypeError(`Unknown browser action ${request.action}.`);
     }
   }
-  const bridge = Object.freeze({ version: 1, act, close: async key => { closed.push(key); drop(key, sessions.has(key) ? "closed" : undefined); }, closeAll: async () => { for (const key of [...sessions.keys()]) drop(key); }, hold });
+  // The live view, as main answers it: a session's page and its console errors since it loaded; frames a test paints,
+  // kept only while watched (main's lease is frameLease in electron/browser-page.js, tested on its own).
+  const watches = [];
+  const view = key => {
+    const session = sessions.get(key);
+    if (!session) return { active: false, ...(closedReasons.has(key) ? { reason: closedReasons.get(key) } : {}) };
+    const since = session.pageSeq ?? 0, errors = session.console.filter(entry => entry.level === "error" && entry.seq > since);
+    return { active: true, url: session.url, title: session.page?.title ?? "", loading: false, busy: false, frameSeq: session.frame?.seq ?? 0, errorCount: errors.length,
+      errors: errors.slice(-5).map(({ text, source, line }) => ({ text, ...(source ? { source } : {}), ...(line ? { line } : {}) })), failedCount: session.failed.filter(entry => entry.seq > since).length };
+  };
+  const frame = (key, after) => {
+    watches.push({ key, after });
+    const kept = sessions.get(key)?.frame;
+    return kept && kept.seq > after ? kept : null;
+  };
+  let painted = 0;
+  const bridge = Object.freeze({ version: 1, act, close: async (key, reason) => { closed.push(key); drop(key, sessions.has(key) ? reason ?? "closed" : undefined); }, closeAll: async () => { for (const key of [...sessions.keys()]) drop(key); }, hold, view, frame });
   globalThis.__sparkChatBrowser = bridge;
-  return { bridge, sessions, calls, acted, closed, aborts, record, expireIdle, sent,
+  return { bridge, sessions, calls, acted, closed, aborts, record, expireIdle, sent, watches,
+    /** The page under this key painted a frame (a JPEG the test made); frames are numbered across sessions, as in main. */
+    paint: (key, jpeg) => { const session = sessions.get(key); if (session) session.frame = { seq: ++painted, jpeg, width: 960, height: 600 }; },
     /** Calls that act on the page, not the inspections before them. */
     actions: () => calls.filter(call => call.phase !== "inspect"),
     /** Holds on the session under this key that were not let go yet. */

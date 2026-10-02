@@ -21,8 +21,11 @@ browser ([BROWSER.md](BROWSER.md)): each of its sessions is a separate in-memory
 partition whose webContents are never registered, so no request from it carries
 the header, and its request policy refuses the app origin outright, in every
 scheme and on every loopback name for the app's port. The model reaches it only
-through the `browser` tool; `/api/capabilities` only says whether it exists, and
-no route exposes it. The renderer uses ordinary fetch,
+through the `browser` tool; `/api/capabilities` only says whether it exists. The
+live view's routes, `/api/browser` (`READ_POST`: a session's page as origin and
+path, the agent's activity line and console errors; POST ends the session) and
+`/api/browser/frame` (`READ`: the newest JPEG frame, `no-store`), need the app
+session like every API and never act on the page. The renderer uses ordinary fetch,
 multipart uploads, images, downloads and fetch-based SSE; it does not read the
 token. A compromised app renderer can still invoke app APIs, so this boundary is
 not a claim to solve XSS or a privileged same-user process attack.

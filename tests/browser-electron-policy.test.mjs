@@ -4,7 +4,7 @@ import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { inside, hostKind, matchesBlockedOrigin, isExternalUrl, displayUrl, subresourceAllowed, browserRequestAllowed, urlScope, DOCUMENT_SANDBOX, withDocumentSandbox, externalEffect, requestVia, carriesSecret, redirectRefusal, requestDigest } from "../electron/browser-policy.js";
-import { parseKey, keyLabel, clipboardShortcut, keyEvents, canvasStats, browserUserAgent, fingerprint, idleClock, pageScript, NO_NATIVE_DIALOGS, actionRefusal, CLIPBOARD_REFUSAL, DEEP_ACTIVE, ACTIVE_IN_ROOT, DESCRIBE_ELEMENT } from "../electron/browser-page.js";
+import { parseKey, keyLabel, clipboardShortcut, keyEvents, canvasStats, browserUserAgent, fingerprint, frameLease, idleClock, pageScript, NO_NATIVE_DIALOGS, actionRefusal, CLIPBOARD_REFUSAL, DEEP_ACTIVE, ACTIVE_IN_ROOT, DESCRIBE_ELEMENT } from "../electron/browser-page.js";
 import { tempWorkspace } from "./helpers.mjs";
 
 const temp = tempWorkspace();
@@ -289,6 +289,58 @@ test("the agent browser looks like plain Chrome, fingerprints ignore position, a
   const hidden = { ref: "", tag: "input", role: "textbox", name: "Password", type: "password", editable: true, inside: "shadow" };
   assert.notEqual(fingerprint(hidden), fingerprint({ ...hidden, inside: "frame" }));
   assert.notEqual(fingerprint({ ref: "e3", tag: "iframe", role: "clickable", name: "" }), fingerprint({ ref: "e3", tag: "iframe", role: "clickable", name: "", opaque: "frame" }));
+});
+
+test("the live view keeps frames only while a viewer polls: at most one per 250 ms, the newest paint last, none once the lease lapses", () => {
+  // Fake timers that fire in order, each at its own time.
+  let now = 1000;
+  const pending = [];
+  const timers = { setTimeout: (callback, ms) => { const timer = { at: now + ms, callback }; pending.push(timer); return timer; }, clearTimeout: timer => { const index = pending.indexOf(timer); if (index >= 0) pending.splice(index, 1); } };
+  const advance = ms => {
+    const end = now + ms;
+    for (let due; (due = pending.filter(timer => timer.at <= end).sort((a, b) => a.at - b.at)[0]);) { pending.splice(pending.indexOf(due), 1); now = due.at; due.callback(); }
+    now = end;
+  };
+  let numbered = 0;
+  const encoded = [], events = [], next = () => ++numbered;
+  const options = { encode: image => { encoded.push(image); return image === "unreadable" ? null : { jpeg: Buffer.from(image), width: 960, height: 600 }; }, next,
+    onWatch: () => events.push(`watch@${now}`), onLapse: () => events.push(`lapse@${now}`), now: () => now, timers };
+  const lease = frameLease(options);
+  lease.paint("p0");
+  assert.deepEqual(encoded, [], "without a viewer a paint is dropped unencoded");
+  assert.equal(lease.watched, false); assert.equal(lease.seq, 0);
+  assert.equal(lease.watch(0), null, "nothing is kept before the first poll"); assert.deepEqual(events, ["watch@1000"], "the first poll asks main for a paint");
+  lease.paint("p1");
+  assert.deepEqual(encoded, ["p1"], "the first paint is encoded at once");
+  assert.deepEqual(lease.watch(0), { jpeg: Buffer.from("p1"), width: 960, height: 600, seq: 1 });
+  assert.equal(lease.watch(1), null, "nothing newer than the viewer's frame");
+  // An action paints at 60 fps for half a second: one frame per 250 ms, each the newest paint of its interval.
+  for (let index = 2; index <= 30; index++) { advance(16); lease.paint(`p${index}`); }
+  advance(300);
+  assert.deepEqual(encoded, ["p1", "p16", "p30"], "at most 4 frames a second, and the last paint is never lost");
+  assert.equal(lease.watch(1).jpeg.toString(), "p30"); assert.equal(lease.seq, 3);
+  lease.paint("unreadable"); advance(300);
+  assert.equal(lease.seq, 3, "a paint that does not encode keeps the frame before it");
+  // The viewer stops polling after its poll at 1764: 3 s later the frame goes, and paints are dropped again.
+  advance(4763 - now);
+  assert.equal(lease.watched, true); assert.equal(lease.seq, 3);
+  advance(1);
+  assert.deepEqual(events, ["watch@1000", "lapse@4764"]);
+  assert.equal(lease.watched, false); assert.equal(lease.seq, 0, "nothing is kept for nobody");
+  lease.paint("p31"); advance(500);
+  assert.equal(encoded.includes("p31"), false);
+  // A viewer comes back: a new first frame, numbered after the old ones.
+  assert.equal(lease.watch(3), null); assert.equal(events.at(-1), `watch@${now}`);
+  lease.paint("p32");
+  assert.equal(lease.watch(3).seq, 4);
+  // Another session counts on: a viewer's `after` from this one never hides its first frame.
+  const other = frameLease({ ...options, onWatch: undefined, onLapse: undefined });
+  other.watch(4); other.paint("q1");
+  assert.equal(other.watch(4).seq, 5);
+  lease.stop(); other.stop();
+  assert.equal(lease.seq, 0); assert.equal(lease.watch(0), null, "a closed session keeps and gives nothing"); lease.paint("p33");
+  assert.equal(encoded.includes("p33"), false);
+  assert.equal(pending.length, 0, "no timer left behind");
 });
 
 test("a session's idle close waits while the server holds it for the user's decision, and counts again from the answer", () => {
