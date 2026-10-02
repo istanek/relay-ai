@@ -478,7 +478,11 @@ without main.
 
 - **Availability.** The tool is in the catalog right after `fetch_page`
   (1,433 bytes of schema, about 478 estimated tokens, one tool with an `action`
-  enum). `availableTools` offers it only when the bridge is version 1, so it is
+  enum). The schema is `lib/browserSchema.ts`, which imports nothing that
+  reaches back to the catalog; `lib/tools.ts` loads the runner on the first
+  call, because `lib/browserTool.ts` reaches the local model modules and they
+  reach the catalog (`lib/localWindowMinimum.ts`).
+  `availableTools` offers it only when the bridge is version 1, so it is
   absent under `npm run dev`, `app:dev` and in node tests, and the catalog is
   the same there as before. Main installs the bridge before the server starts,
   so availability never changes within a process. A direct call without the
@@ -829,6 +833,27 @@ desktop app's. These are replay figures, not live runs:
 - Without a bridge the replay's figures did not change: the default, 16k and
   32k runs match the previous commit's, except for the ±1-token differences in
   compaction sizes that two runs of the same commit also show.
+
+Measured again on the merge into main (2026-10-02, the same replay, llama.cpp
+rendering unless named; main's speed work had changed the 16k figures):
+
+| | 16k window | 32k window |
+|---|---|---|
+| Tool catalog in every request | 20.0 → 21.4 KB on llama.cpp, 20.8 → 22.2 KB for cloud providers (the same schema bytes as above) | the same |
+| Response limit (`max_tokens`) | 3,770 → 3,292 on the first request; 2,757–3,224 → mostly 2,597 once history is compacted | 478 to 530 lower below the 16,384 ceiling, e.g. 12,093 → 11,615 |
+| Compaction | 7 → 10 steps; each keeps about 4,900–5,150 instead of 5,050–5,330 estimated tokens | unchanged: 1 step (#7, 15,755 → 8,346) |
+| Prompt re-processed over the conversation | 51.1 → 52.8 KB on llama.cpp, 59.1 → 60.9 KB for cloud, reuse 96% and 95% both ways | 76.8 → 78.0 KB on llama.cpp, reuse 93% |
+| All prompts together | 485.4 → 497.0 KB on llama.cpp | 662.6 → 681.8 KB |
+| Runs | all completed | all completed |
+
+- Main had brought the 16k replay down from 10 compaction steps to 7; a bot
+  that sees the browser is back at 10, since the schema takes the room that
+  history had. Without a bridge (node, `npm run dev`) the merge's replay is
+  byte-identical to main's at the default windows, 16k and 32k (both trees
+  extracted to paths of equal length: the workspace path is in the prompt).
+- The local window floor (`minimumLocalWindow`, 16,000) leaves the schema
+  out on purpose (`lib/localWindowMinimum.ts`), so a 16,384-token window still
+  saves; the replay above is what such a window gives a bot with the tool.
 
 ## Request policy
 

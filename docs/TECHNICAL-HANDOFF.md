@@ -42,7 +42,9 @@ in the published installers.
   call `streamTurn` directly, `tests/provider.test.mjs` and
   `tests/cloud-providers.test.mjs` now pass `tools: availableTools()` because
   they assert on the catalog; the other direct callers exercise tool-less turns.
-  `lib/` has zero runtime cycles.
+  `lib/` has zero runtime cycles, and `tests/import-cycles.test.mjs` keeps it so
+  since the agent browser merge (2026-10-02), whose one cycle passed every unit
+  test and failed only the production build.
 - **Structured log.** `lib/log.ts` writes JSON lines to `<profile>/logs/spark-chat.log`
   (5 MiB rotation, three archives). It never writes prompts, message text,
   command lines or provider response bodies; known credential shapes in the
@@ -1238,6 +1240,20 @@ not establish native x64/macOS behavior or the quality of a live external model.
   `scripts/jev-eval.mjs` and `scripts/ui-real-services.mjs` do not open the
   store: they take a marked key from the environment (`TYPESAFE_API_KEY`,
   `LLM_<ID>_KEY`) and stop, naming the variable, when it is missing.
+- Since `feature/agent-browser` (merged 2026-10-02) the desktop app gives the
+  agent a `browser` tool ([BROWSER.md](BROWSER.md)): offscreen sessions on
+  in-memory partitions in main, without the app's session header, cookies,
+  keys or environment, and starting no process. Ask mode asks before a
+  request with an external effect leaves; Auto mode sends it and the result
+  lists it. Its schema costs about 478 estimated tokens per request where the
+  bridge exists, which on a 16k window means more compaction (BROWSER.md, "What
+  it costs on small windows"); the local window floor leaves it out. Node
+  tests, `npm run dev` and the replay offer no browser unless a stand-in
+  bridge is preloaded. `scripts/ui-agent-browser.mjs`, `ui-browser.mjs` and
+  `ui-http-perimeter.mjs` refuse to run beside a developer `.env.local`; run
+  them from a tree without one (`git archive` into `tests/.tmp/<name>`, with
+  that tree's own `.next-check/standalone` and `node_modules/electron/dist`
+  copied in, since they launch `<root>/node_modules/electron/dist/electron.exe`).
 - Tests use local mock services and temporary DB/config/workspace. Paid inference,
   real user schedules and personal files are not necessary for regression checks.
 - Capture only the app's own surface with `webContents.capturePage()` for Electron
