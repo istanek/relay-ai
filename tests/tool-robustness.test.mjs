@@ -444,9 +444,13 @@ test("a command's stderr carries no CLIXML: a PowerShell error reads as text", {
   const result = await runWorkspaceCommand("Write-Error 'boom'; Write-Output after; Get-Item missing-file", 30000, root);
   assert.equal(result.stdout.trim(), "after");
   assert.doesNotMatch(result.stderr, /CLIXML|<Objs|_x000D_|Preparing modules/);
-  // PowerShell wraps a long error line at its console width, so the path and the words around it may be split: where
-  // depends on the workspace path's length (a worktree's longer folder name moves the break before "not").
-  assert.match(result.stderr, /: boom\r?\n/); assert.match(result.stderr, /Get-Item : Cannot find path [^]*missing-file'[^]*does\s+not\s+exist\./);
+  // PowerShell hard-wraps a long error line at the console width, and where the break falls depends on how long the
+  // workspace path is: between the words, inside the path, or inside the file name itself. Widening the pattern one
+  // gap at a time has already failed twice, so the whitespace comes out before matching instead. What is under test
+  // is that the words arrived as text rather than CLIXML, not where the console happened to end its lines.
+  const unwrapped = result.stderr.replace(/\s+/g, "");
+  assert.match(unwrapped, /:boom/);
+  assert.match(unwrapped, /Get-Item:Cannotfindpath'[^']*missing-file'becauseitdoesnotexist\./);
 });
 
 test("a slow server: the call comes back with its ready line, not at PowerShell's header; output after the first report is read by repeating the call", { timeout: 90000 }, async () => {
