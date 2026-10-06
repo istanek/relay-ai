@@ -7,9 +7,10 @@ import { harnessSettings } from "./harnessSettings";
 import { workspaceRoot } from "./workspace";
 import { schedulerRunning } from "./scheduledTasks";
 import { bots } from "./bots";
-import type { RunSpeed, RunStats } from "./types";
+import type { ReviewWeek, RunSpeed, RunStats } from "./types";
 import { describeLocalWindow, type LocalWindowFacts, type WindowLimit } from "./localWindow";
 import { reviewSummary } from "./reviewPresentation";
+import { reviewWeek } from "./reviewWeek";
 import { configPath, protectionNote, secretProtection } from "./secretStore";
 import { knownSecretValues } from "./secretValues";
 
@@ -33,6 +34,8 @@ export type DiagnosticsReport = {
   /** The local llama-server window: its inputs (lib/localWindow.ts), the window the agent uses and what limits it. */
   localServer: (LocalWindowFacts & { window: number; launch: number; limits: WindowLimit[]; memoryFit: number | null; reloadNeeded: boolean }) | null;
   scheduler: { running: boolean };
+  /** What Jev decided over the last seven days: whether the reviewer is earning its place now, not ever. */
+  review: ReviewWeek;
   speed: { models: SpeedModel[]; recent: SpeedRun[] };
   recentLog: { ts: string; level: string; event: string; detail: string }[];
 };
@@ -231,6 +234,7 @@ export function diagnosticsReport(local: LocalWindowFacts | null = null): Diagno
     settings: { approvalMode: settings.approvalMode, typeSafeEnabled: settings.typeSafeEnabled, typeSafeModel: settings.typeSafeModel, contextTokens: settings.contextTokens, maxOutputTokens: settings.maxOutputTokens, maxRunSeconds: settings.maxRunSeconds, defaultModel: config.defaultModel || "" },
     localServer: local && view ? { ...local, window: view.window, launch: view.launch.tokens, limits: view.limits, memoryFit: view.memoryFit, reloadNeeded: view.reloadNeeded } : null,
     scheduler: { running: schedulerRunning() },
+    review: reviewWeek(),
     speed: speedReport(),
     recentLog: recentLogEntries(logFile),
   }), config);

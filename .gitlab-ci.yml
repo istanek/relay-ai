@@ -6,8 +6,9 @@ variables:
   WINDOWS_RUNNER_TAG: windows
   MACOS_RUNNER_TAG: macos
 
-# Every branch push and merge request runs the regression suite and the type
-# check. The suite needs Windows (PowerShell command tests, Job Objects) and
+# Every branch push and merge request runs lint, the regression suite and the
+# type check. Lint goes first: it is the cheapest of the three and it is the only
+# one that reads every file, so a syntax slip fails in seconds instead of twenty minutes. The suite needs Windows (PowerShell command tests, Job Objects) and
 # Node 22.13+ on the runner. Electron's binary is not needed for tests, so
 # install scripts are skipped; sharp and canvas ship prebuilt platform packages.
 verify:
@@ -30,6 +31,7 @@ verify:
       - .npm/
   script:
     - npm ci --ignore-scripts --cache .npm --prefer-offline
+    - npm run lint
     - npm test
     - npm run typecheck
   artifacts:
@@ -48,6 +50,7 @@ windows-preview:
       - BUILD_ARCH: [x64, arm64]
   script:
     - npm ci
+    - npm run lint
     - npm test
     - npm run typecheck
     - npm run dist
@@ -69,6 +72,7 @@ macos-preview:
       - BUILD_ARCH: [arm64, x64]
   script:
     - npm ci
+    - npm run lint
     - npm test
     - npm run typecheck
     - npm run dist:mac

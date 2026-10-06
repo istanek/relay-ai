@@ -18,6 +18,10 @@ export default function BotTransfer({ endpoints, onImported }: { endpoints: Endp
     const controller = new AbortController();
     fetch("/api/bots/transfer", { signal: controller.signal }).then(async response => { if (!response.ok) throw new Error("Could not load destination settings."); setTarget(await response.json()); })
       .catch(error => { if (!controller.signal.aborted) setError(error.message); });
+    // react-hooks/exhaustive-deps assumes a ref holds a DOM node and warns that the node will have changed.
+    // This one is a revision counter, and bumping whatever it holds *at cleanup time* is the whole point:
+    // a reply from the request this effect started must not be applied after the component moved on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     return () => { controller.abort(); active.current?.abort(); fileRevision.current++; };
   }, []);
   const connections = [...new Map([...(target?.connections || []), ...endpoints].map(e => [e.id, e])).values()];

@@ -102,10 +102,8 @@ try {
       await page.locator(".sp-jev-review").getByText(/not a confirmed error or a verification pass/).waitFor();
       assert.equal(await page.getByRole("button", { name: "Continue task", exact: true }).count(), 0, "a completed run offers no Continue");
       await shot("not-verified-receipt-light.png");
-      // Tool history says the same in words.
-      await page.getByRole("button", { name: "Tool activity", exact: true }).click();
-      await page.locator('.sp-tool-history li[data-state="unverified"]').getByText("Not verified", { exact: true }).waitFor();
-      await page.getByRole("button", { name: "Tool activity", exact: true }).click();
+      // The step list in Run details says the same in words.
+      await page.locator('.sp-run-steps li[data-state="unverified"]').getByText("Not verified", { exact: true }).waitFor();
       // The downloaded run record says the same as the badge.
       const record = await (await sessionFetch(env, url + await page.getByRole("link", { name: "Download full run record", exact: true }).getAttribute("href"))).json();
       assert.deepEqual([record.run.status, record.run.review.label], ["completed", "Jev: not verified"]);

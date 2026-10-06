@@ -32,7 +32,7 @@ import { googleAccountsForBot, assertGoogleToolAccess, recordGoogleSource, asser
 import { browserAvailable } from "./browserGuidance";
 import { botBuildingRequested } from "./botBuilding";
 import { withOutputFolders } from "./outputConventions";
-import { saveBot } from "./bots";
+import { getBot, saveBot } from "./bots";
 import { botIdentity } from "./botTypes";
 import { generateBotIcon } from "./botIconGeneration";
 import { toolsInGroups } from "./toolMetadata";
@@ -120,6 +120,17 @@ export const tools: ToolDefinition[] = [
     tool_groups: { type: "array", maxItems: 12, items: { type: "string", enum: ["research", "workspace", "editing", "browser", "images", "team", "memory", "planning", "setup", "accounts"] } },
     avatar_image: { ...str("Optional description of a picture avatar; used only when an image service is configured."), maxLength: 2000 },
   }, ["name", "description", "instructions", "avatar", "color", "teammates"]),
+  define("update_bot", "Change an existing teammate, once the user has said what to change and agreed to it. Send only the fields that change; everything else is kept. Read its current wording back to the user before replacing it, because you are not shown it.", {
+    id: { ...str("Exact bot ID from the team roster."), maxLength: 100 },
+    name: { ...str("New display name."), maxLength: 40 },
+    description: { ...str("New one-line description."), maxLength: 240 },
+    instructions: { ...str("New personality and way of working, replacing the old text in full."), maxLength: 4000 },
+    avatar: { ...str("One emoji, or two initials."), maxLength: 16 },
+    color: str("Avatar colour as #rrggbb."),
+    teammates: { type: "array", maxItems: 19, items: str("Existing bot ID it may work with.") },
+    tool_groups: { type: "array", maxItems: 12, items: { type: "string", enum: ["research", "workspace", "editing", "browser", "images", "team", "memory", "planning", "setup", "accounts"] } },
+    avatar_image: { ...str("Optional visual description; replaces the picture avatar."), maxLength: 2000 },
+  }, ["id"]),
   define("edit_file", "Edit a file after reading it. For small changes replace exactly one old_text occurrence. For a large block, use inclusive start_line/end_line from read_file AND its expected_hash instead of repeating old_text. Send only the replacement new_text; empty deletes the range. Never combine old_text and line numbers. Stale hashes and ambiguous matches are rejected. Optionally fuse an independent verification command.", { path, old_text: str("Exact existing text for a small replacement; omit when using a line range."), start_line: integer("First line to replace, inclusive; requires end_line and expected_hash.", 1, 1000000), end_line: integer("Last line to replace, inclusive.", 1, 1000000), new_text: str("Replacement, or empty to remove.", true), expected_hash: str("Full file SHA-256 from read_file; required for line-range editing."), ...followUp }, ["path", "new_text"]),
   define("search_files", "Search for a literal string in text files in the workspace. Returns file paths and line numbers; at most 100 matches.", { query: str("Literal text to find."), path }, ["query"]),
   // Every byte here is in each request, a 16k window's included: the schema states the timeout's bounds.
@@ -155,7 +166,7 @@ export const availableTools = (bot?: Pick<BotProfile, "tools" | "handoffs" | "te
   if (bot?.tools && !bot.tools.includes(name)) return false;
   // Rare and deliberate, and a definition travels with every request: it joins the catalog only once a
   // conversation has asked for a bot, and then stays for the rest of it. See lib/botBuilding.ts.
-  if (name === "create_bot") return botBuildingRequested(conversationId);
+  if (name === "create_bot" || name === "update_bot") return botBuildingRequested(conversationId);
   if (name === "handoff_to_bot" && bot && (!bot.handoffs || !bot.teammates.length)) return false;
   if (name === "google_list_accounts") return googleAccountsForBot().length > 0;
   const googleService = googleToolService(name);
@@ -375,6 +386,28 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       context.emit?.({ type: "bots" });
       return { result: { ...botIdentity(bot, false), description: bot.description, teammates: bot.teammates, tools: bot.tools ?? "every tool", pictureAvatar: Boolean(avatarImage) },
         detail: `Created ${bot.name}${iconNote}` };
+    }
+    case "update_bot": {
+      // Merged over what is stored, not replacing it: the model is never shown a bot's instructions, so a tool that
+      // demanded every field back would have it invent the ones it cannot see.
+      const current = getBot(String(args.id));
+      const groups = Array.isArray(args.tool_groups) ? (args.tool_groups as string[]) : undefined;
+      let avatarImage = "", iconNote = "";
+      if (typeof args.avatar_image === "string" && args.avatar_image.trim()) {
+        try { avatarImage = (await generateBotIcon(args.avatar_image, context.signal)).avatarImage; }
+        catch (error) { iconNote = `; the picture avatar could not be generated (${(error as Error).message}), the old one stands`; }
+      }
+      const instructions = typeof args.instructions === "string"
+        ? withOutputFolders(args.instructions, !groups || groups.length === 0 || toolsInGroups(groups).includes("write_file"))
+        : current.instructions;
+      const changed = Object.keys(args).filter(key => key !== "id" && args[key] !== undefined);
+      const bot = saveBot({ ...current, ...(avatarImage ? { avatarImage } : {}), id: current.id, instructions,
+        ...(args.name !== undefined ? { name: args.name } : {}), ...(args.description !== undefined ? { description: args.description } : {}),
+        ...(args.avatar !== undefined ? { avatar: args.avatar } : {}), ...(args.color !== undefined ? { color: args.color } : {}),
+        ...(args.teammates !== undefined ? { teammates: args.teammates } : {}),
+        ...(groups ? { tools: toolsInGroups(groups) } : {}) });
+      context.emit?.({ type: "bots" });
+      return { result: { ...botIdentity(bot, false), description: bot.description, changed }, detail: `Updated ${bot.name}${changed.length ? ` (${changed.join(", ")})` : ""}${iconNote}` };
     }
     case "edit_file": {
       assertWritableArgument(args.new_text as string, context.conversationId);

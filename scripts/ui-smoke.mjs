@@ -199,17 +199,19 @@ smoke: try {
   assert.equal(readFileSync(join(temp.path, "ui-result.txt"), "utf8"), "UI smoke verified");
   const activity = page.getByRole("region", { name: "Agent activity", exact: true });
   await activity.waitFor();
-  assert.equal(await activity.getByRole("button", { name: "Tool activity", exact: true }).getAttribute("aria-expanded"), "false");
+  // The strip reports; it no longer opens. The steps are in the transcript under the round that made them,
+  // and in Run details once the run is history.
+  assert.equal(await activity.getByRole("button").count(), 0);
+  assert.match(await activity.innerText(), /Steps · \d+ steps?/);
   assert.equal(await page.locator(".sp-stream .sp-steps, .sp-stream .sp-activity").count(), 0);
   const barY = (await activity.boundingBox()).y;
   assert.ok(barY < (await page.locator(".sp-stream").boundingBox()).y);
-  await activity.getByRole("button", { name: "Tool activity", exact: true }).click();
-  const toolHistory = activity.getByRole("region", { name: "Tool history", exact: true });
-  await toolHistory.getByText("Writing a file", { exact: true }).waitFor();
+  await page.locator(".sp-receipt > summary").click();
+  await page.getByRole("list", { name: "Tool history" }).last().getByText("Writing a file", { exact: true }).waitFor();
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const activityShot = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
   writeFileSync(join(output, "activity.png"), Buffer.from(activityShot, "base64"));
-  await activity.getByRole("button", { name: "Tool activity", exact: true }).click();
+  await page.locator(".sp-receipt > summary").click();
   assert.ok(model.requests.some(body => body.stream && JSON.stringify(body.messages).includes("Use TypeScript in this project.")));
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await dialog.getByRole("button", { name: "Identity & memory", exact: true }).click();

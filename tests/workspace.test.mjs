@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { readWorkspaceFile, writeWorkspaceFile, editWorkspaceFile, resolveInside, listWorkspace, searchWorkspace, runWorkspaceCommand } from "../lib/workspace.ts";
+import { replaceFile } from "../lib/replaceFile.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const cleanups = [];
@@ -101,4 +102,21 @@ test("command timeout returns a bounded result with the timeout status", { timeo
   assert.equal(outcome.timedOut, true);
   assert.equal(outcome.cancelled, false);
   try { process.kill(Number(readFileSync(join(root, "slow.pid"), "utf8"))); } catch { /* Already gone. */ }
+});
+
+test("a replace waits out a target another process is holding, and fails at once on anything else", () => {
+  // Found by running the suite four files at a time: on Windows, renaming over a file something else still has
+  // open fails with EPERM, and under load that happened to about one write in a thousand - which the caller
+  // reported as "the file changed immediately after writing". Everywhere else the first attempt wins.
+  const root = temp();
+  writeFileSync(join(root, "source.txt"), "new");
+  writeFileSync(join(root, "target.txt"), "old");
+  replaceFile(join(root, "source.txt"), join(root, "target.txt"));
+  assert.equal(readFileSync(join(root, "target.txt"), "utf8"), "new");
+  assert.equal(existsSync(join(root, "source.txt")), false);
+
+  // A missing source is not contention: it must throw immediately, not spend the retry budget first.
+  const started = performance.now();
+  assert.throws(() => replaceFile(join(root, "never-written.txt"), join(root, "target.txt")), { code: "ENOENT" });
+  assert.ok(performance.now() - started < 100, "a genuine failure does not wait");
 });

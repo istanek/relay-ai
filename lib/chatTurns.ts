@@ -1,16 +1,16 @@
 import { STAGE_LABELS, STAGE_ICONS } from "./toolMetadata";
 import { DEFAULT_BOT, type BotIdentity, type BotHandoff } from "./botTypes";
 import { runHasOnlyPartialReview } from "./reviewPresentation";
-import type { ResponsePart } from "./responsePresentation";
+import type { ResponsePart, ResponseStep } from "./responsePresentation";
 import { deepEqual } from "./deepEqual";
-import type { AgentRun, Attachment, ChatMessage, CodeProgress, Conversation, PlanStep, ReviewTarget, RunStats, TaskContract, ToolStageState } from "./types";
+import type { AgentRun, Attachment, ChatMessage, CodeProgress, Conversation, PlanStep, ReviewTarget, RunStats, TaskContract } from "./types";
 
 /**
  * React-free mapping from persisted conversation data to the presentation
  * model the chat renders. Moved out of app/page.tsx so it can be unit-tested
  * under node:test; nothing here touches the DOM, fetch or React state.
  */
-export type Stage = { id: string; botId?: string; label: string; detail?: string; icon?: string; state: ToolStageState; attachments?: Attachment[] };
+export type Stage = ResponseStep & { botId?: string };
 
 /**
  * One exchange, kept rather than replaced. Tool stages stay available in the
@@ -132,9 +132,12 @@ export function toTurns(messages: StoredMessage[], runs: AgentRun[] = []): Turn[
     const last = turns[turns.length - 1];
     if (!last) continue;
 
+    // Built once and kept twice: the turn's flat list is what the run record and the receipt read, and the same
+    // steps ride along with the round that made them, so the transcript can show them where they happened.
+    const steps: Stage[] = [];
     for (const call of message.toolCalls ?? []) {
       const partialReview = call.name === "review_answer" && last.run !== undefined && lastReview.get(last.run.id) === call.id && runHasOnlyPartialReview(last.run);
-      last.stages.push({
+      steps.push({
         id: call.id,
         botId: message.bot?.id ?? DEFAULT_BOT.id,
         label: STAGE_LABELS[call.name] ?? `Running ${call.name}`,
@@ -145,12 +148,13 @@ export function toTurns(messages: StoredMessage[], runs: AgentRun[] = []): Turn[
         state: partialReview ? "unverified" : call.name === "review_answer" && call.state === "error" ? "warning" : call.state ?? "done",
       });
     }
+    last.stages.push(...steps);
 
     if (message.content.trim() && message.state !== "rejected") {
       last.reply = last.reply ? `${last.reply}\n\n${message.content}` : message.content;
     }
     if (message.role === "assistant" && message.state !== "rejected" && (message.content || message.reasoning || message.handoff || message.state === "active")) {
-      last.responses!.push({ id: message.id || `reply-${last.responses!.length}`, bot: message.bot ?? DEFAULT_BOT, content: message.content, thinking: message.reasoning || "", handoff: message.handoff });
+      last.responses!.push({ id: message.id || `reply-${last.responses!.length}`, bot: message.bot ?? DEFAULT_BOT, content: message.content, thinking: message.reasoning || "", handoff: message.handoff, ...(steps.length ? { steps } : {}) });
     }
     if (message.reasoning) last.thinking += message.reasoning;
   }

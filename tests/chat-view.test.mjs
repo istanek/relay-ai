@@ -59,7 +59,12 @@ test("stream events update only their turn: stages merge by id, text accumulates
   assert.deepEqual(state.turns[0].stages[0], { ...state.turns[0].stages[0], label: "Reading a file", icon: "docs", state: "done", detail: "notes.md - 12 bytes" });
   state = stream(state, { type: "thinking", delta: "hm " }); state = stream(state, { type: "delta", text: "Hello" }); state = stream(state, { type: "delta", text: " world" });
   assert.equal(state.turns[0].reply, "Hello world"); assert.equal(state.turns[0].thinking, "hm ");
-  assert.deepEqual(state.turns[0].responses, [{ id: "m1", bot: mia, content: "Hello world", thinking: "hm " }]);
+  // s3 started while m1 was speaking, so it rides with that round as well as in the turn's flat list: that pairing
+  // is what lets the transcript show a step where it happened instead of in a box at the end.
+  assert.deepEqual(state.turns[0].responses.map(({ steps: _steps, ...part }) => part), [{ id: "m1", bot: mia, content: "Hello world", thinking: "hm " }]);
+  assert.deepEqual(state.turns[0].responses[0].steps.map(step => [step.id, step.state]), [["s3", "active"]]);
+  // A step that began before anyone was speaking belongs to no round, and stays in the flat list only.
+  assert.ok(state.turns[0].stages.some(stage => stage.id === "s1"));
   state = stream(state, { type: "speaker", messageId: "m2", bot: spark }); state = stream(state, { type: "delta", text: "Draft" });
   assert.equal(state.turns[0].responses[1].content, "Draft");
   state = stream(state, { type: "replace_reply", text: "Hello world", rejectedMessageId: "m2" });

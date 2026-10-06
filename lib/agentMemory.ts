@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, unlinkSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { db, dbPath, getConversation, getRun, getSetting, listMessages, listRuns, setSetting, type MessageRow } from "./db";
 import type { AgentMemoryEntry } from "./types";
 import { botToolText } from "./botImage";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { reviewSummary, runReview } from "./reviewPresentation";
+import { replaceFile } from "./replaceFile";
 
 const defaults = {
   "SOUL.md": "# Spark\n\nYou are Spark, the user's practical and curious personal assistant.\nWork with the user as a capable colleague. Be direct, thoughtful and candid.\nUse the language of the user's latest request unless they explicitly request another language. Explain choices simply and disagree when evidence warrants it.\nFollow through on authorized tasks, verify your work, and say what remains uncertain.\nBe useful across programming, research, writing and everyday work.\n",
@@ -20,7 +21,7 @@ export function agentHome(): string | null {
 }
 function atomicWrite(path: string, content: string) {
   mkdirSync(dirname(path), { recursive: true }); const temp = `${path}.${randomUUID()}.tmp`;
-  try { writeFileSync(temp, content, { encoding: "utf8", flag: "wx", mode: 0o600 }); renameSync(temp, path); }
+  try { writeFileSync(temp, content, { encoding: "utf8", flag: "wx", mode: 0o600 }); replaceFile(temp, path); }
   finally { try { unlinkSync(temp); } catch { /* renamed */ } }
 }
 function safeText(text: string): string {

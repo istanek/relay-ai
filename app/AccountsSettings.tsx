@@ -13,7 +13,7 @@ const serviceChoices: { id: GoogleService; label: string; description: string }[
   { id: "calendar", label: "Calendar", description: "Read events in your primary calendar" },
 ];
 const initialAccess = (): AccessDraft => ({ enabledServices: ["gmail", "drive", "calendar"], grants: [] });
-const pending = (data: AccountsData | null) => ["pending", "exchanging"].includes(data?.authorization?.status || "");
+const pending = (status?: string) => ["pending", "exchanging"].includes(status || "");
 const accountAccess = (account: GoogleAccount, bots: BotIdentity[]): AccessDraft => ({ enabledServices: account.enabledServices, grants: account.grants.filter(grant => grant.services.length && bots.some(bot => bot.id === grant.botId)) });
 type Action = (body: Record<string, unknown>, notice?: string) => Promise<ActionResult | null>;
 
@@ -92,7 +92,7 @@ export default function AccountsSettings() {
   const [access, setAccess] = useState<AccessDraft>(initialAccess);
   const [authorizationUrl, setAuthorizationUrl] = useState("");
   const mounted = useRef(false); const actionController = useRef<AbortController | null>(null); const mutationVersion = useRef(0);
-  const signingIn = pending(data);
+  const signingIn = pending(data?.authorization?.status);
   const refresh = useCallback(async (signal: AbortSignal, initial = false) => {
     const version = mutationVersion.current;
     const response = await fetch("/api/accounts", { signal, cache: "no-store" });
@@ -116,10 +116,12 @@ export default function AccountsSettings() {
     timer = setTimeout(() => void poll(), 1200);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [refresh, signingIn]);
+  const authorizationId = data?.authorization?.id, authorizationStatus = data?.authorization?.status;
+  const hasAuthorization = Boolean(data?.authorization);
   useEffect(() => {
-    if (data?.authorization?.status === "connected") { setAuthorizationUrl(""); setNotice("Google account connected. Review bot access below."); }
-    else if (data?.authorization && !pending(data)) setAuthorizationUrl("");
-  }, [data?.authorization?.id, data?.authorization?.status]);
+    if (authorizationStatus === "connected") { setAuthorizationUrl(""); setNotice("Google account connected. Review bot access below."); }
+    else if (hasAuthorization && !pending(authorizationStatus)) setAuthorizationUrl("");
+  }, [authorizationId, authorizationStatus, hasAuthorization]);
 
   const action: Action = async (body, successNotice) => {
     mutationVersion.current++;

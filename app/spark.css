@@ -34,42 +34,22 @@
 .sp-step.stopped { opacity: .65; }
 .sp-review-note { display: inline-block; margin-left: 10px; font-size: 11px; color: #52717a; }
 .sp-tool-activity { flex: 0 0 auto; border-bottom: 1px solid var(--sp-line-strong); background: #f8fafb; }
-.sp-tool-toggle { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 64px; padding: 11px 20px; border: 0; background: none; color: var(--sp-ink); font: inherit; text-align: left; cursor: pointer; }
-.sp-tool-toggle:disabled { cursor: default; }
-.sp-tool-toggle:hover:not(:disabled) { background: #eff4f5; }
-.sp-tool-toggle:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: -3px; }
+.sp-tool-toggle { display: flex; align-items: center; gap: 11px; min-height: 64px; padding: 11px 20px; color: var(--sp-ink); }
 .sp-tool-current { flex: 1; min-width: 0; display: grid; gap: 3px; }
 .sp-tool-current strong { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sp-tool-current small { font-size: 11px; color: var(--sp-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sp-tool-meta { display: grid; gap: 4px; justify-items: end; flex-shrink: 0; }
 .sp-tool-meta > small { font-size: 10px; color: var(--sp-muted); }
-.sp-tool-state { font-size: 10px; border-radius: 20px; padding: 2px 7px; background: #edf0f2; color: var(--sp-muted); }
-.sp-tool-state.active { background: #e4f0f1; color: #216b77; }
-.sp-tool-state.error { background: #fae9e6; color: #a33434; }
 .sp-tool-mark { display: grid; place-items: center; flex: 0 0 30px; height: 30px; border-radius: 9px; background: #eaf0f2; color: #4f707c; }
 .sp-tool-mark svg { width: 15px; height: 15px; fill: currentColor; }
 .sp-tool-mark.error { background: #fae9e6; color: #a33434; }
 .sp-tool-mark.stopped { color: var(--sp-muted); }
 .is-running .sp-tool-mark.active { animation: sp-pulse 1.5s ease-in-out infinite; }
-.sp-tool-chevron { width: 14px; height: 14px; flex-shrink: 0; fill: none; stroke: var(--sp-muted); stroke-width: 1.8; transition: transform .15s; }
-.sp-tool-toggle[aria-expanded=true] .sp-tool-chevron { transform: rotate(90deg); }
-.sp-tool-toggle:disabled .sp-tool-chevron { visibility: hidden; }
 .sp-tool-progress { height: 2px; overflow: hidden; background: #e1ebed; }
 .sp-tool-progress i { display: block; width: 35%; height: 100%; background: var(--sp-accent); animation: sp-tool-travel 1.8s ease-in-out infinite alternate; }
 @keyframes sp-tool-travel { from { transform: translateX(-50%); } to { transform: translateX(280%); } }
-.sp-tool-history { border-top: 1px solid var(--sp-line); max-height: min(320px, 35vh); overflow-y: auto; overscroll-behavior: contain; padding: 4px 20px 12px; background: white; }
-.sp-tool-question { margin: 12px 0 6px; font-size: 11px; font-weight: 600; color: var(--sp-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sp-tool-group + .sp-tool-group { border-top: 1px solid var(--sp-line); margin-top: 10px; }
-.sp-tool-history ol { list-style: none; margin: 0; padding: 0; }
-.sp-tool-history li { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; }
-.sp-tool-history li > div { flex: 1; min-width: 0; }
-.sp-tool-history header { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
-.sp-tool-history strong { font-size: 12px; font-weight: 500; }
-.sp-tool-history small { font-size: 10px; color: var(--sp-muted); }
-.sp-tool-history p:not(.sp-tool-question) { margin: 3px 0 0; font-size: 11px; line-height: 1.5; color: var(--sp-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
-.sp-tool-history li[data-state=error] strong, .sp-tool-history li[data-state=error] small { color: #a33434; }
-@media (prefers-reduced-motion: reduce) { .sp-tool-progress i, .is-running .sp-tool-mark.active { animation: none; } .sp-tool-chevron { transition: none; } }
-@media (max-width: 600px) { .sp-tool-toggle { padding-inline: 12px; gap: 8px; } .sp-tool-history { padding-inline: 12px; } }
+@media (prefers-reduced-motion: reduce) { .sp-tool-progress i, .is-running .sp-tool-mark.active { animation: none; } }
+@media (max-width: 600px) { .sp-tool-toggle { padding-inline: 12px; gap: 8px; } }
 .sp-agent-settings-button { margin-left: auto; border: 1px solid var(--sp-line-strong); border-radius: 8px; background: var(--sp-surface); padding: 7px 12px; cursor: pointer; font-size: 12px; }
 .sp-agent-settings-button:disabled { opacity: .5; cursor: default; }
 .sp-agent-fields { display: grid; gap: 12px; }

@@ -111,8 +111,9 @@ export default function CodeReview({ target, ...props }: ReviewProps & { target:
 
 function CodeReviewPanel({ target, onClose, onEditLockChange, notice }: ReviewProps & { target: Exclude<ReviewTarget, BrowserViewTarget> }) {
   const close = useRef<HTMLButtonElement>(null);
-  const focusKey = target.kind === "file" ? target.path : target.kind === "draft" ? target.id : target.language;
-  useEffect(() => { if (target.kind !== "draft") close.current?.focus(); }, [focusKey]);
+  // A draft keeps the caret where the user put it; everything else takes focus when a different thing is shown.
+  const focusKey = target.kind === "file" ? target.path : target.kind === "draft" ? null : target.language ?? "";
+  useEffect(() => { if (focusKey !== null) close.current?.focus(); }, [focusKey]);
   const title = target.kind !== "snippet" ? target.path : target.language ? `${target.language} snippet` : "Code snippet";
   return <aside className="sp-code-review" aria-label="Code review" onKeyDown={event => {
     if (event.key === "Escape") { event.stopPropagation(); onClose(); }

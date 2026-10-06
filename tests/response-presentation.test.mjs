@@ -47,3 +47,30 @@ test("intermediate markdown images/code remain intact in optional history", () =
   assert.equal(result.visible[0].content, "Saved and checked.");
   assert.deepEqual(presentResponses([part("empty", " \n", " \n")]).history, []);
 });
+
+test("a working run keeps every round it has written on screen, in order", () => {
+  // Watching a long task meant reading one sentence with everything else folded away, and the sentence changed each
+  // round, so there was nothing to follow. A finished turn still folds back to its answer.
+  const parts = [
+    part("1", "Reading the file first."),
+    part("2", "", "weighing the approach"),
+    part("3", "The sort was the slow part; switching to a binary search."),
+    part("4", "Done, and the browser loads it with no console errors."),
+  ];
+  // A round that only called a tool wrote nothing; it still belongs on screen, because its steps hang on it.
+  parts.splice(2, 0, { ...part("t1"), steps: [{ id: "s1", label: "Reading a file", state: "done" }] });
+  const live = presentResponses(parts, true);
+  assert.deepEqual(live.visible.map(p => p.steps?.[0]?.label ?? p.content.slice(0, 12)), ["Reading the ", "Reading a file", "The sort was", "Done, and th"]);
+  assert.deepEqual(live.visible.filter(part => part.content.trim()).map(part => part.content), [
+    "Reading the file first.",
+    "The sort was the slow part; switching to a binary search.",
+    "Done, and the browser loads it with no console errors.",
+  ]);
+  // Nothing is in both places: the rounds are on screen, so history keeps only the reasoning behind them.
+  assert.deepEqual(live.history.map(part => part.thinking), ["weighing the approach"]);
+  assert.ok(live.history.every(part => !part.content.trim()));
+
+  const finished = presentResponses(parts, false);
+  assert.deepEqual(finished.visible.map(part => part.content), ["Done, and the browser loads it with no console errors."]);
+  assert.equal(finished.history.length, 3, "the rounds that led there are history once the run ends");
+});

@@ -49,6 +49,36 @@ test("final summary preserves its time reserve by skipping both configured auxil
   assert.match(getAgentState(conversation.id).memory, /Extractive memory/);
 });
 
+test("a deliberating reducer still writes working memory: the budget leaves room, and a cut-off memory says where the rest is", async () => {
+  // The chat-title bug again, in the place where it is invisible. At 800 tokens a model that cannot switch
+  // deliberation off spent the whole budget before its first visible word, came back with finish_reason "length",
+  // and lib/context.ts set memory = "" - so long conversations quietly dropped to an extractive dump and nothing
+  // said so. The budget now leaves room; a memory that is still cut off keeps what arrived and names where the rest is.
+  const budgets = [];
+  const { root } = await setup((body, response) => {
+    if (body.stream) return reply(response, { content: "Done." });
+    const system = String(body.messages?.[0]?.content ?? "");
+    if (!/working memory/i.test(system)) return response.end(JSON.stringify({ choices: [{ message: { content: "Reduced evidence." } }] }));
+    budgets.push(Number(body.max_tokens ?? body.max_completion_tokens ?? 0));
+    const deliberation = "Weighing which constraints still matter. ".repeat(20);
+    return response.end(JSON.stringify({ choices: [{ message: { content: "The user wants the report; the search step failed", reasoning_content: deliberation }, finish_reason: "length" }] }));
+  });
+  saveHarnessSettings({ ...harnessSettings(), contextTokens: 16384, maxOutputTokens: 16384, reducerEndpoint: "test", reducerModel: "reducer-fixture" });
+  const conversation = createConversation("Deliberating reducer");
+  for (let i = 0; i < 30; i++) {
+    addMessage(conversation.id, "user", `Earlier requirement ${i}: ${"long historical note ".repeat(150)}`);
+    addMessage(conversation.id, "assistant", "Earlier evidence was reviewed.");
+  }
+  addMessage(conversation.id, "user", "Finish with the available evidence.");
+  await runChat(conversation.id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
+  assert.ok(budgets.length, "the working-memory reduction ran");
+  assert.ok(budgets.every(room => room >= 1600), `a deliberating model needs room before its answer: ${budgets}`);
+  const { memory } = getAgentState(conversation.id);
+  assert.match(memory, /The user wants the report/, "what the reducer managed to write is kept");
+  assert.match(memory, /history_recall still has the conversation in full/, "and the agent is told it is incomplete");
+  assert.doesNotMatch(memory, /Extractive memory/, "a truncated reduction is not a silent fallback");
+});
+
 test("the original run deadline still interrupts a closing stream without an auxiliary call or retry", async () => {
   const controller = new AbortController();
   const { root, provider } = await setup((body, response) => {

@@ -42,6 +42,9 @@ type Choice = { endpoint: string; model: string };
 type ComposerDraft = { text: string; attachments: Attachment[] };
 type RoutingDecision = { botId: string; question: string; attachments: Attachment[] };
 
+// One array for every composer with nothing attached. `?? []` would be a new array each render, and `send`
+// depends on it, so the whole send path - and the memoised turns hanging off it - rebuilt on every keystroke.
+const NO_ATTACHMENTS: Attachment[] = [];
 const CHOICE_KEY = "spark-chat.choice";
 
 /** JSON rather than a delimiter: model ids are free to contain anything. */
@@ -191,7 +194,7 @@ export default function Home() {
   const [composers, setComposers] = useState<Record<string, ComposerDraft>>({});
   const composerKey = activeId ?? `new-chat:${activeBotId}`;
   const draft = composers[composerKey]?.text ?? "";
-  const pending = composers[composerKey]?.attachments ?? [];
+  const pending = composers[composerKey]?.attachments ?? NO_ATTACHMENTS;
   const setDraft = useCallback((text: string) => setComposers(current => ({ ...current,
     [composerKey]: { text, attachments: current[composerKey]?.attachments ?? [] } })), [composerKey]);
   const setPending = useCallback((value: React.SetStateAction<Attachment[]>) => setComposers(current => ({ ...current,
@@ -603,7 +606,7 @@ export default function Home() {
       } catch (error) { if (navigation === navigationRef.current) setUploadError((error as Error).message); }
       finally { if (navigation === navigationRef.current) dispatch({ type: "loading", loading: false }); }
     },
-    [detachView, canLeaveEditor, showAutomaticReview, jumpToLatest],
+    [detachView, canLeaveEditor, showAutomaticReview, jumpToLatest, setActiveId],
   );
 
   const newConversation = useCallback(() => {
@@ -612,7 +615,7 @@ export default function Home() {
     detachView();
     setActiveId(null);
     inputRef.current?.focus();
-  }, [detachView, canLeaveEditor]);
+  }, [detachView, canLeaveEditor, setActiveId]);
   const selectBot = (id: string) => {
     if (!canLeaveEditor()) return;
     if (activeId) lastBotChats.current[activeBotId] = activeId;
@@ -652,7 +655,7 @@ export default function Home() {
         if (navigation === navigationRef.current) setUploadError((error as Error).message);
       }
     },
-    [canLeaveEditor, detachView, loadConversations, running],
+    [canLeaveEditor, detachView, loadConversations, running, setActiveId],
   );
 
   const commitRename = useCallback(
@@ -874,7 +877,7 @@ export default function Home() {
         }
       } catch { /* Last rendered data is still available. */ }
     }
-  }, [activeId, activeBot, activeBotId, bots, botSaving, choice, conversationLoading, delegation, historicalBotView, draft, loadConversations, pending, routingOffer, running, setDraft, setPending, jumpToLatest]);
+  }, [activeId, activeBot, activeBotId, bots, botSaving, choice, conversationLoading, delegation, historicalBotView, draft, loadConversations, pending, routingOffer, running, setDraft, setPending, jumpToLatest, setActiveId, showAutomaticReview]);
 
   // Stable handlers for the memoised turns. Continue always sends with the latest `send`, which changes per keystroke.
   const sendRef = useRef(send);

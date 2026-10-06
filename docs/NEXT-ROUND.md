@@ -3,6 +3,13 @@
 Found while building 1.2.0, verified, and not done — each is its own round. Ordered by what it
 would cost to be wrong about it.
 
+> **1.3.0 closed items 1, 2, 3 and the dependency warning in 6.** The backup runs daily, the
+> auxiliary budgets have room and say when they were cut off, the suite runs four files at a time
+> (and item 3's stated cause - fixed ports - turned out to be wrong; see
+> [RELEASE-1.3.0.md](RELEASE-1.3.0.md)), and the React warnings are gone. Item 4 (the tool catalog
+> setting the hardware requirement) and the rest of item 6 are still open, and item 5 is what the
+> 1.3.0 transcript work did. A new finding from 1.3.0 is at the end of this file.
+
 ---
 
 ## 1. The conversations have no backup, and the database has already corrupted once
@@ -100,3 +107,28 @@ its summary had scrolled out of reach. The summary is sticky now.
   sees lost history. The development run could say which one it is on.
 - **Eight React dependency warnings**, surfaced by the lint added in 1.2.0. Not known bugs, but the
   only place a tool is currently pointing.
+
+---
+
+# Found while building 1.3.0
+
+## The Playwright UI checks are not a gate on this machine
+
+While rebuilding the transcript, `scripts/ui-conversation-reset.mjs` was run three times against
+**unchanged 1.2.0 code**, before any edit: one pass, two failures. The first failure was read as
+evidence that the new transcript had broken something; it had not, and the baseline runs are what
+disproved it.
+
+**Why it matters:** a check that fails on code it has already passed cannot tell a regression from
+noise. Worse, it argues for the wrong fix — the first instinct was to revert a correct change.
+Every UI conclusion in 1.3.0 therefore rests on the 1000-odd node tests, `tsc` and `eslint`; the
+Playwright scripts were kept current with the markup but are not evidence either way.
+
+**What is not known:** which step is unstable. The failures were not captured with enough detail to
+name one, and the three runs were a baseline measurement, not a diagnosis. The next person to touch
+these should run one script twenty times on a clean tree and keep the logs before changing anything —
+if it is Electron start-up timing, a longer wait fixes all of them at once; if it is one locator,
+only that one needs work.
+
+Until then these scripts are a development aid, not a gate, and nothing should be reverted on their
+word alone.

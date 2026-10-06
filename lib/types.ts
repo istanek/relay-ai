@@ -194,6 +194,27 @@ export type ReviewAnswer =
 export type ReviewThresholds = { noulYes: number; noulNo: number; noulYesWithGap: number; choiceDecided: number; choiceConcern: number; problemLean?: number; leanMass?: number };
 /** Code-facing provenance of state.evidence, same order and length; stored next to the judgment, never sent to the reviewer. */
 export type EvidenceIndexEntry = { tool: string; message_id: string; tool_call_id: string | null; created: number; state: string; original_bytes: number; original_sha256: string; supplied_bytes: number; excerpted: boolean; action_excerpted: boolean; earlier_run?: boolean };
+/**
+ * What Jev decided over a recent window, counted from the receipts the runs already stored.
+ * Reasons are question ids turned into English (reviewReason); never criterion labels or detail
+ * text, both of which can quote the user's own task.
+ */
+export type ReviewWeek = {
+  /** Start of the window, epoch ms. */
+  since: number;
+  days: number;
+  /** Runs that finished in the window carrying a review. */
+  reviewed: number;
+  supported: number;
+  /** Routed back for a look: a concern, or a criterion the evidence leans against. */
+  needsReview: number;
+  /** Completed, but Jev could not verify the answer. */
+  notVerified: number;
+  /** The review itself did not run. */
+  unavailable: number;
+  /** What the held-back runs leaned against, most frequent first. */
+  reasons: { reason: string; runs: number }[];
+};
 export type SemanticReview = {
   criteria?: Record<string, string>;
   /** earlierRuns / earlierOmitted: results of the conversation's earlier runs supplied to a follow-up, and left out (lib/reviewEvidence.ts). */

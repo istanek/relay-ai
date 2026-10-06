@@ -99,3 +99,44 @@ test("no bundled bot pins a fallback language", () => {
     assert.doesNotMatch(bot.instructions, /\bdefault(?:s? to)?\s+(czech|english|slovak|german|french|spanish|polish)\b/i, bot.name);
   }
 });
+
+test("asking to change a bot reaches the tools too", () => {
+  // create_bot without a counterpart meant Spark could make a teammate and then not touch it again. The catalog
+  // is decided before the model sees anything, so the words for changing one have to be recognised as well.
+  for (const asked of ["can you change Emil bot instructions to English?", "uprav toho bota ať odpovídá anglicky",
+    "rename the research bot", "edit this bot's description", "přejmenuj bota Emil"]) {
+    assert.ok(wantsBotBuilding(asked), asked);
+  }
+  // Naming a bot and nothing else is out of reach: the catalog is decided before the model sees the message, and a
+  // Czech name arrives inflected ("Miu", "Emila"). Saying "bot" once is what makes the tools available.
+  assert.ok(!wantsBotBuilding("uprav Miu ať odpovídá anglicky"));
+  for (const not of ["change the file to English", "edit index.html", "rename this chat"]) {
+    assert.ok(!wantsBotBuilding(not), not);
+  }
+});
+
+test("update_bot changes only what it was given and keeps the rest", async () => {
+  const conversation = createConversation("Change a bot");
+  addMessage(conversation.id, "user", "can you change Emil bot instructions to English?");
+  await executeTool("create_bot", { name: "Emil", description: "Plánování cest.", instructions: "Jsi cestovní plánovač.",
+    avatar: "🧳", color: "#223344", teammates: [] }, { conversationId: conversation.id });
+  const before = bots().find(bot => bot.name === "Emil");
+
+  const seen = [];
+  const outcome = await executeTool("update_bot", { id: before.id, instructions: "You are a travel planner. Reply in the user's language." },
+    { conversationId: conversation.id, emit: event => seen.push(event.type) });
+  const after = bots().find(bot => bot.id === before.id);
+  assert.match(after.instructions, /You are a travel planner/);
+  assert.equal(after.description, before.description, "what was not named is kept, not invented");
+  assert.equal(after.avatar, before.avatar);
+  assert.match(outcome.detail, /^Updated Emil \(instructions\)/);
+  assert.ok(seen.includes("bots"), "the window reads the roster again");
+});
+
+test("changing a bot that is gone says so instead of creating one", async () => {
+  const conversation = createConversation("Change a bot");
+  addMessage(conversation.id, "user", "rename the travel bot");
+  const before = bots().length;
+  await assert.rejects(() => executeTool("update_bot", { id: "no-such-bot", name: "Ghost" }, { conversationId: conversation.id }), /no longer exists/i);
+  assert.equal(bots().length, before);
+});

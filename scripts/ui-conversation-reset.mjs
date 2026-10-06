@@ -128,8 +128,7 @@ try {
   // The user's report: delete a finished chat with one of four plan steps done.
   await open("partial");
   assert.match(await page.locator(".sp-agent-plan").innerText(), /1\/4 complete/);
-  await page.getByRole("button", { name: "Tool activity", exact: true }).click();
-  await page.getByRole("region", { name: "Tool history", exact: true }).waitFor();
+  await page.getByRole("region", { name: "Agent activity", exact: true }).getByText(/\d+ steps?$/).waitFor();
   await capture("partial-plan-before-delete.png");
   await input.fill("Unsent draft belongs to partial");
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();

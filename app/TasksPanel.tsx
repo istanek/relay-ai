@@ -29,6 +29,10 @@ export default function TasksPanel({ endpoints, choice, workspace, bot, initialT
   useEffect(() => {
     const controller = new AbortController(); void refresh(controller.signal);
     const timer = setInterval(() => void refresh(controller.signal), 3000);
+    // react-hooks/exhaustive-deps assumes a ref holds a DOM node and warns that the node will have changed.
+    // This one is a revision counter, and bumping whatever it holds *at cleanup time* is the whole point:
+    // a reply from the request this effect started must not be applied after the component moved on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     return () => { controller.abort(); clearInterval(timer); revision.current++; };
   }, [refresh]);
   useEffect(() => {

@@ -1,3 +1,4 @@
+import { backupDatabaseIfDue } from "./dbBackup";
 import { addMessage, createConversation, db, getRun, newId, recoverInterruptedRuns } from "./db";
 import { beginRun, stopRun } from "./runs";
 import { executeRun } from "./execution";
@@ -148,6 +149,9 @@ const shared = globalThis as typeof globalThis & {
 };
 export function tickTasks(now = Date.now()) {
   if (shared.sparkTaskStopped) return;
+  // The scheduler's tick is the app's regular heartbeat, which is what a daily copy needs: it costs nothing on the
+  // ticks where nothing is due, and an app opened once a day keeps a week of its conversations behind it.
+  backupDatabaseIfDue(now);
   recoverInterruptedRuns();
   reconcileTasks();
   const due = (task: ScheduledTask) => Math.min(task.run_requested || Infinity, task.enabled ? task.next_run : Infinity);

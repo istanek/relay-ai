@@ -1,19 +1,39 @@
 import type { BotHandoff, BotIdentity } from "./botTypes";
+import type { Attachment, ToolStageState } from "./types";
 
-export type ResponsePart = { id: string; bot: BotIdentity; content: string; thinking: string; handoff?: BotHandoff };
+/** One tool call as the transcript shows it. lib/chatTurns.ts builds Stage from this; defined here so the round
+ *  that made the call can carry it without the two modules importing each other. */
+export type ResponseStep = { id: string; label: string; detail?: string; icon?: string; state: ToolStageState; attachments?: Attachment[] };
 
-/** Keep conversation output separate from the agent's intermediate rounds.
+/**
+ * `steps` are the tool calls this round made, kept with the round that made them. The turn also collects every step
+ * in one list for the run record; this pairing is what lets the transcript read in the order things happened —
+ * what the agent said, what it then did, what it said next.
+ */
+export type ResponsePart = { id: string; bot: BotIdentity; content: string; thinking: string; handoff?: BotHandoff; steps?: ResponseStep[] };
+
+/**
+ * Keep conversation output separate from the agent's intermediate rounds.
  * A newly started empty round must not replace the latest meaningful update.
  * The original bot identity and all non-empty history remain available.
+ *
+ * While the run is still working, every round it has written stays on screen in the order it was written: watching
+ * a long task meant reading one sentence with everything the agent had said folded away behind "Run activity", and
+ * the sentence changed each round so there was nothing to follow. A finished turn folds back to its answer, with
+ * the rounds that led there in the history, because by then they are history.
  */
-export function presentResponses(parts: ResponsePart[]) {
+export function presentResponses(parts: ResponsePart[], live = false) {
   let latest = -1;
   parts.forEach((part, index) => { if (part.content.trim()) latest = index; });
-  const visible = parts.flatMap((part, index) => index === latest || part.handoff
-    ? [{ ...part, content: index === latest ? part.content : "", thinking: "" }]
+  // A round that only called a tool wrote nothing, and its steps hang on that wordless round: judging a round by its
+  // prose alone dropped it, and the steps with it. Live, a round counts if it said something or did something.
+  const shows = (part: ResponsePart, index: number) => live ? Boolean(part.content.trim() || part.steps?.length) : index === latest;
+  const visible = parts.flatMap((part, index) => shows(part, index) || part.handoff
+    ? [{ ...part, content: live || index === latest ? part.content : "", thinking: "" }]
     : []);
   const history = parts.flatMap((part, index) => {
-    const content = index === latest ? "" : part.content;
+    // Nothing is in both places: while live the rounds are on screen, so only the reasoning behind them is left here.
+    const content = live || index === latest ? "" : part.content;
     return content.trim() || part.thinking.trim() ? [{ id: part.id, bot: part.bot, content, thinking: part.thinking }] : [];
   });
   return { visible, history, activeMessageId: parts.at(-1)?.id };

@@ -52,7 +52,7 @@ export async function learnFromRun(conversationId: string, runId: string, worksp
   try {
     // Local models need time for a JSON answer; the run's outcome is already recorded, so only the "Remembering" stage waits.
     const text = await completeText(endpoint, model, PROMPT,
-      JSON.stringify({ bot: botId, request: memorySafeText(rows.find(row => row.role === "user")?.content || "").slice(0, 1500), evidence, existing }), combinedSignal(signal, 45000), 1200);
+      JSON.stringify({ bot: botId, request: memorySafeText(rows.find(row => row.role === "user")?.content || "").slice(0, 1500), evidence, existing }), combinedSignal(signal, 45000), 2000);
     const { lessons, retire } = parseLearning(text);
     let saved = 0, retired = 0;
     for (const candidate of lessons.slice(0, 3)) {

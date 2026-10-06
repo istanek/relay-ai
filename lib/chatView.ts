@@ -1,7 +1,7 @@
 import type { Attachment, Conversation, PlanStep, ReviewTarget, StreamEvent, TaskContract } from "./types";
 import type { BotIdentity } from "./botTypes";
 import { isBrowserScreenshot } from "./browserTypes";
-import { findActiveRun, newTurn, reconcileTurns, type ConversationSnapshot, type Turn } from "./chatTurns";
+import { findActiveRun, newTurn, reconcileTurns, type ConversationSnapshot, type Stage, type Turn } from "./chatTurns";
 import { keepIfEqual } from "./deepEqual";
 
 /**
@@ -81,11 +81,21 @@ function applyStreamEvent(state: ChatViewState, action: Extract<ChatViewAction, 
   switch (event.type) {
     case "code_preview": case "title": case "browser_view": return state;
     case "stage": return mapTurn(state, turnId, turn => {
+      // Kept twice on purpose, as lib/chatTurns.ts keeps it when a conversation is rebuilt from stored messages:
+      // the turn's flat list is the run record, and the same step rides with the round that was speaking when it
+      // started, which is what lets the transcript show it where it happened rather than in a box at the end.
+      const merge = (stage: Stage): Stage => ({ ...stage, state: event.state, detail: event.detail ?? stage.detail,
+        label: event.label || stage.label, icon: event.icon ?? stage.icon, attachments: event.attachments ?? stage.attachments });
       const existing = turn.stages.findIndex(stage => stage.id === event.id);
-      if (existing === -1) return event.state === "done" ? turn : { ...turn, stages: [...turn.stages, { ...event, botId: turn.responses?.at(-1)?.bot.id ?? fallbackBotId }] };
+      if (existing === -1) {
+        if (event.state === "done") return turn;
+        const step: Stage = { ...event, botId: turn.responses?.at(-1)?.bot.id ?? fallbackBotId };
+        return { ...turn, stages: [...turn.stages, step], responses: lastPart(turn, part => ({ ...part, steps: [...(part.steps ?? []), step] })) };
+      }
       const stages = [...turn.stages];
-      stages[existing] = { ...stages[existing], state: event.state, detail: event.detail ?? stages[existing].detail, label: event.label || stages[existing].label, icon: event.icon ?? stages[existing].icon, attachments: event.attachments ?? stages[existing].attachments };
-      return { ...turn, stages };
+      stages[existing] = merge(stages[existing]);
+      return { ...turn, stages, responses: turn.responses?.map(part => part.steps?.some(step => step.id === event.id)
+        ? { ...part, steps: part.steps.map(step => step.id === event.id ? merge(step) : step) } : part) };
     });
     case "thinking": return mapTurn(state, turnId, turn => ({ ...turn, thinking: turn.thinking + event.delta, responses: lastPart(turn, part => ({ ...part, thinking: part.thinking + event.delta })) }));
     case "delta": return mapTurn(state, turnId, turn => ({ ...turn, reply: turn.reply + event.text, responses: lastPart(turn, part => ({ ...part, content: part.content + event.text })) }));

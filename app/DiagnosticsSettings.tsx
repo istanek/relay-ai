@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import type { DiagnosticsReport } from "@/lib/diagnostics";
+import { reviewWeekLine } from "@/lib/reviewPresentation";
 import { LocalWindowLimits } from "./LocalWindowLimits";
 
 const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
@@ -98,6 +99,9 @@ export default function DiagnosticsSettings() {
         <dt>Bots</dt><dd>{report.counts.bots}</dd>
         <dt>Tasks</dt><dd>{report.counts.tasks.enabled} enabled, {report.counts.tasks.paused} paused <small>· scheduler {report.scheduler.running ? "running" : "not running"}</small></dd>
         <dt>Jev judgments</dt><dd>{report.counts.judgments}</dd>
+        {/* The lifetime count above says whether this has ever happened; this says whether the reviewer is
+            earning its place now. Reasons are question ids turned into English, never a criterion's own text. */}
+        <dt>Jev this week</dt><dd>{reviewWeekLine(report.review)}{report.review.reasons.length > 1 && <small>{report.review.reasons.slice(1).map(item => ` · ${item.reason} (${item.runs})`)}</small>}</dd>
         <dt>Memory notes</dt><dd>{report.counts.memories}</dd>
       </dl>
       <h3>Settings</h3>

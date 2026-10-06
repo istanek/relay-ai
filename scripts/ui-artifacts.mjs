@@ -198,7 +198,7 @@ try {
   await approval.getByRole("button", { name: "Approve once" }).click();
   await approval.getByText("index.html", { exact: true }).waitFor();
   await approval.getByRole("button", { name: "Approve once" }).click();
-  await page.getByRole("button", { name: "Tool activity" }).filter({ hasText: "Generating an image" }).waitFor();
+  await page.getByRole("region", { name: "Agent activity", exact: true }).getByText("Generating an image", { exact: true }).waitFor();
   await page.locator(".sp-receipt summary").click();
   await page.locator(".sp-run-steps").getByText("Generating an image", { exact: true }).waitFor();
   assert.ok(await page.locator(".sp-run-steps li").count() >= 3);

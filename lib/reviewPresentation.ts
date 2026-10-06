@@ -1,4 +1,4 @@
-import type { AgentRun, CoverageGap, ReviewAnswer, ReviewThresholds, SemanticReview, RunReceipt } from "./types";
+import type { AgentRun, CoverageGap, ReviewAnswer, ReviewThresholds, ReviewWeek, SemanticReview, RunReceipt } from "./types";
 import { blockingGaps } from "./reviewCoverage";
 
 /**
@@ -369,4 +369,25 @@ export function runNotice(run?: AgentRun, error?: string | null): { tone: "error
     return { tone: "neutral", title: "Limit reached", message: "See the details for the limit that stopped this run." };
   }
   return null;
+}
+
+/** A review question id as a line of English. criterion_3 is the task's third acceptance criterion, whose text stays out. */
+export function leanReason(id: string): string {
+  if (/^criterion_\d+$/.test(id)) return "an acceptance criterion was not shown to be met";
+  if (id === "addresses_request") return "the answer did not address what was asked";
+  if (id === "unsupported_completion") return "a completion claim no evidence supports";
+  if (id === "research_grounded") return "a claim the sources do not ground";
+  return id;
+}
+
+/** A review week in one line, for Diagnostics and for a report pasted into an issue. */
+export function reviewWeekLine(week: ReviewWeek): string {
+  if (!week.reviewed) return `No runs were reviewed in the last ${week.days} days.`;
+  const parts = [`${week.supported} verified`];
+  if (week.needsReview) parts.push(`${week.needsReview} held back`);
+  if (week.notVerified) parts.push(`${week.notVerified} not verified`);
+  if (week.unavailable) parts.push(`${week.unavailable} where the review did not run`);
+  const top = week.reasons[0];
+  return `${week.reviewed} run${week.reviewed === 1 ? "" : "s"} reviewed in ${week.days} days: ${parts.join(", ")}.`
+    + (top ? ` Most often: ${top.reason} (${top.runs}).` : "");
 }

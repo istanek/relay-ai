@@ -279,7 +279,7 @@ async function streamCompatible(messages: Message[], cfg: TurnConfig, options: S
 }
 
 export async function completeText(endpoint: Endpoint, model: string, system: string, input: string, signal?: AbortSignal, maxTokens = 800,
-  options: { allowTruncated?: boolean } = {}): Promise<string> {
+  options: { allowTruncated?: boolean; truncatedNote?: string } = {}): Promise<string> {
   if (endpoint.type === "anthropic") return completeAnthropic(endpoint, model, system, input, combinedSignal(signal, 60000), maxTokens);
   // Titles, summaries and lessons need no deliberation: each model's lowest level (glm cannot switch thinking off).
   const response = await request({ endpoint, model, maxTokens, enableThinking: false, temperature: 0.1, reasoningEffort: "off" }, [
@@ -291,6 +291,11 @@ export async function completeText(endpoint: Endpoint, model: string, system: st
   // A model that cannot be told to stop deliberating spends the budget before its first visible character, so
   // "length" with nothing to show means the caller must fall back. Where text did arrive, a caller that says it
   // can live with a cut-off line gets it: half a title beats the first seventy characters of the question.
-  if (data.choices?.[0]?.finish_reason === "length" && !(options.allowTruncated && content)) throw new Error("Summary was cut off; using an excerpt instead.");
+  if (data.choices?.[0]?.finish_reason === "length") {
+    if (!content || !(options.allowTruncated || options.truncatedNote)) throw new Error("Summary was cut off; using an excerpt instead.");
+    // A title is read as a title and a cut-off one is obvious. A summary is read as the whole evidence, so a caller
+    // whose output will be read that way supplies the line that says it is not, and where the rest still is.
+    return options.truncatedNote ? [content, options.truncatedNote].join("\n\n") : content;
+  }
   return content;
 }

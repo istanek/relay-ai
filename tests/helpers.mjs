@@ -1,15 +1,39 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join, resolve, relative, isAbsolute } from "node:path";
 import { createServer } from "node:http";
 
+const PREFIX = "spark-harness-test-";
+const DAY = 24 * 60 * 60 * 1000;
+let swept = false;
+
+/**
+ * A test killed mid-run never reaches its own cleanup, and its workspace stays. One interrupted suite leaves a
+ * few; months of them left 51 MB in 42 directories, the oldest from September. Each run sweeps what is older
+ * than a day - never the directories of a run in progress, which is what makes this safe beside a parallel run.
+ * A locked directory is skipped rather than failing the suite that happened to go first.
+ */
+function sweepStale(base) {
+  if (swept) return;
+  swept = true;
+  const stale = Date.now() - DAY;
+  try {
+    for (const entry of readdirSync(base)) {
+      if (!entry.startsWith(PREFIX)) continue;
+      const path = join(base, entry);
+      try { if (statSync(path).mtimeMs < stale) rmSync(path, { recursive: true, force: true }); } catch { /* In use or locked: the next run tries again. */ }
+    }
+  } catch { /* No .tmp yet. */ }
+}
+
 export function tempWorkspace() {
   const base = resolve(fileURLToPath(new URL("./.tmp/", import.meta.url)));
   mkdirSync(base, { recursive: true });
-  const path = mkdtempSync(join(base, "spark-harness-test-"));
+  sweepStale(base);
+  const path = mkdtempSync(join(base, PREFIX));
   return { path, cleanup() {
     const rel = relative(base, resolve(path));
-    if (!rel.startsWith("spark-harness-test-") || rel.includes("..") || isAbsolute(rel)) throw new Error("Unsafe test cleanup path.");
+    if (!rel.startsWith(PREFIX) || rel.includes("..") || isAbsolute(rel)) throw new Error("Unsafe test cleanup path.");
     rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   } };
 }

@@ -16,7 +16,7 @@ export const STAGE_LABELS: Record<string, string> = {
   view_image: "Viewing an image",
   web_search: "Searching the web", fetch_page: "Reading a page", obs_recall: "Recalling an earlier result",
   browser: "Using the browser",
-  list_files: "Looking through the workspace", read_file: "Reading a file", write_file: "Writing a file", create_bot: "Creating a bot",
+  list_files: "Looking through the workspace", read_file: "Reading a file", write_file: "Writing a file", create_bot: "Creating a bot", update_bot: "Changing a bot",
   run_command: "Running a command", edit_file: "Editing a file", search_files: "Searching files",
   update_plan: "Updating the plan", history_recall: "Recalling conversation history",
   set_task_contract: "Defining the task", verify_task: "Checking completion",
@@ -59,7 +59,7 @@ export const TOOL_GROUPS: { id: string; label: string; note: string; tools: stri
   // Its own group: adding it to research would change what toolsInGroups(["research"]) gives existing bots.
   { id: "browser", label: "Browser", note: "The built-in private browser: workspace pages, localhost apps and websites; console errors, screenshots, clicking and typing. Desktop app only.", tools: ["browser"] },
   { id: "images", label: "Image generation", note: "Generating images with the configured image service.", tools: ["generate_image"] },
-  { id: "team", label: "Team", note: "Handing off, delegating read-only work, scheduling tasks and creating a new teammate.", tools: ["handoff_to_bot", "delegate_tasks", "schedule_task", "create_bot"] },
+  { id: "team", label: "Team", note: "Handing off, delegating read-only work, scheduling tasks and creating a new teammate.", tools: ["handoff_to_bot", "delegate_tasks", "schedule_task", "create_bot", "update_bot"] },
   { id: "memory", label: "Memory and history", note: "Long-term notes, the shared profile, past chats and conversation history.", tools: ["memory", "user_profile", "history_recall", "session_search"] },
   { id: "planning", label: "Planning and checks", note: "The plan, the task contract and completion checks.", tools: ["update_plan", "set_task_contract", "verify_task"] },
   { id: "setup", label: "Setup and integrations", note: "MCP servers, skills and their installation.", tools: ["mcp_list_servers", "mcp_list_tools", "mcp_call", "install_mcp_server", "install_skill", "read_skill"] },

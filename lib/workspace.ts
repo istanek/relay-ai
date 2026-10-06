@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, lstatSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, lstatSync, writeFileSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { homedir } from "node:os";
@@ -10,6 +10,7 @@ import { boundedNumber } from "./limits";
 import { developmentEnvironment } from "./runtimePaths";
 import { runWindowsCommand } from "./windowsJob";
 import { rewriteChains } from "./powershellChains";
+import { replaceFile } from "./replaceFile";
 
 export const WORKSPACE_SETTING = "workspace.root";
 export const MAX_READ_BYTES = 2 * 1024 * 1024;
@@ -72,7 +73,7 @@ export function writeWorkspaceFile(path: string, content: string, root = workspa
   const temp = join(dirname(target), `.spark-${randomUUID()}.tmp`);
   try {
     writeFileSync(temp, content, { encoding: "utf8", flag: "wx" });
-    renameSync(temp, target);
+    replaceFile(temp, target);
   } finally {
     try { unlinkSync(temp); } catch { /* Renamed, or never created. */ }
   }
