@@ -1,4 +1,5 @@
 import { addMessage, appendRuntimeNote, getAgentState, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock, updateMessage } from "./db";
+import { responseLanguage } from "./responseLanguage";
 import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction } from "./context";
 import { availableTools } from "./tools";
 import { log } from "./log";
@@ -118,6 +119,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       + (guard.approved ? approvedHandoffInstruction(guard.approved, guard.repair) : ""); cfg.agentMemory = head.memory;
   };
   identity();
+  // Read once, from the history as it stood when the run began: the reminder that names it is part of the prompt
+  // head on llama.cpp, so re-reading it per request would move the head and throw away the prompt cache. The user's
+  // next turn is the next run, which is where a language switch takes effect.
+  cfg.responseLanguage = responseLanguage(rowsAtStart.filter(row => row.role === "user").map(row => row.content));
   const ledger: RunLedger = { promptTokens: 0, completionTokens: 0, generatedChars: 0, rounds: 0, toolCount: 0, contextTokens: 0, contextWindow: 0, servedModel: initialModel, modelsUsed: new Set([`${initialEndpoint.label}: ${initialModel}`]), speed: newSpeedLedger() };
   const discoveryStarted = performance.now();
   const capacity = await modelContext(initialEndpoint, initialModel, contextLimit(initialEndpoint), options.signal);

@@ -27,6 +27,10 @@ export type ContentPart = { type: "text"; text: string } | { type: "image_url"; 
 /** reasoning_content: an assistant turn's own reasoning, sent back only to local llama.cpp thinking templates and only when forced (lib/reasoningEcho.ts). */
 export type Message = { role: "system" | "user" | "assistant" | "tool"; content?: string | ContentPart[] | null; tool_calls?: ToolCall[]; tool_call_id?: string; name?: string; reasoning_content?: string };
 export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: boolean; temperature: number; maxTokens: number; contextTokens?: number; ollamaContext?: number; supportsThinking?: boolean; supportsImages?: boolean; systemMessagesFirst?: boolean; agentIdentity?: string; agentMemory?: string; skipAuxiliaryReduction?: boolean;
+  /** The language to answer in, read from the user's own messages at run start (lib/responseLanguage.ts). Fixed for
+   *  the run: it is part of the prompt head on a server that merges system messages, and a head that moves between a
+   *  run's requests costs the whole prompt cache. A new user turn is a new run, which is where it is read again. */
+  responseLanguage?: { code: string; name: string } | null;
   /** The run whose context block the history renders, and marks as indispensable (lib/runContext.ts). */
   runContext?: RunContextRef;
   /** Tokens the head spends stating the run's ceiling instead of this request's own limit (lib/llm.ts). Like the run

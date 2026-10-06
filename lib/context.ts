@@ -270,9 +270,10 @@ function contextWire(cfg: TurnConfig, workspace: string) {
   const head: Message = { role: "system", content: systemPrompt(workspace, (cfg.agentIdentity ?? "") + (cfg.agentMemory ?? "")) };
   // This transient reminder is included in token accounting but never written
   // into history as a fabricated user turn or inserted between call/result pairs.
-  // It is constant, so on llama.cpp, where it is merged into the head, the head stays stable too.
-  return (selected: Unit[], memory?: Message): Message[] => [head, ...(memory ? [memory] : []), ...selected.flatMap(unit => unit.messages),
-    { role: "system", content: responseLanguageReminder }];
+  // It names one language and changes only when the user switches, so on llama.cpp, where it is
+  // merged into the head, the head stays stable across a conversation's rounds.
+  const reminder: Message = { role: "system", content: responseLanguageReminder(cfg.responseLanguage) };
+  return (selected: Unit[], memory?: Message): Message[] => [head, ...(memory ? [memory] : []), ...selected.flatMap(unit => unit.messages), reminder];
 }
 
 /** The units no compaction drops: the latest user request, the complete last tool group and the current run's block. */

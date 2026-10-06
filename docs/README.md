@@ -11,6 +11,8 @@ the living document should be corrected.
 
 - [TECHNICAL-HANDOFF.md](TECHNICAL-HANDOFF.md): setup, code map, engineering
   rules, current release status and open work. Read first on a new machine.
+- [FEATURES.md](FEATURES.md): what the app does, for someone using it rather than
+  building it. Bots, tools, approvals, memory, schedules, models, and the limits.
 - [TESTING.md](TESTING.md): tester guide for the installed desktop app.
 - [RELEASING.md](RELEASING.md): building and publishing installers.
 

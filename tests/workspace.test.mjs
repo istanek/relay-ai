@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { readWorkspaceFile, writeWorkspaceFile, editWorkspaceFile, resolveInside, listWorkspace, searchWorkspace, runWorkspaceCommand } from "../lib/workspace.ts";
+import { readWorkspaceFile, writeWorkspaceFile, editWorkspaceFile, resolveInside, listWorkspace, searchWorkspace, runWorkspaceCommand, workspaceWeight } from "../lib/workspace.ts";
 import { replaceFile } from "../lib/replaceFile.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
@@ -119,4 +119,28 @@ test("a replace waits out a target another process is holding, and fails at once
   const started = performance.now();
   assert.throws(() => replaceFile(join(root, "never-written.txt"), join(root, "target.txt")), { code: "ENOENT" });
   assert.ok(performance.now() - started < 100, "a genuine failure does not wait");
+});
+
+test("a folder's weight answers where the megabytes went, without following anything out of the workspace", () => {
+  // The complaint this exists for: a 24 MB generated image looks exactly like a 4 kB note in a list
+  // of names, so "images/ grows without limit" is invisible until the disk is full.
+  const root = temp(), outside = temp();
+  writeWorkspaceFile("notes.md", "small", root);
+  writeWorkspaceFile("images/big.png", "x".repeat(40000), root);
+  writeWorkspaceFile("images/small.png", "x".repeat(100), root);
+  writeWorkspaceFile("images/nested/deeper.png", "x".repeat(5000), root);
+  const weight = workspaceWeight(".", root);
+  assert.equal(weight.files, 4);
+  assert.equal(weight.bytes, 5 + 40000 + 100 + 5000);
+  // A folder carries its whole subtree, so a heavy one shows without being opened.
+  assert.equal(weight.entries["images"] ?? weight.entries["images\\"], 45100);
+  assert.equal(weight.entries["notes.md"], 5);
+  assert.deepEqual(weight.largest.map(item => item.bytes), [40000, 5000, 100, 5]);
+  assert.equal(weight.limited, false);
+
+  // A junction out of the workspace is not counted: those bytes are not this folder's.
+  writeFileSync(join(outside, "huge.bin"), "y".repeat(100000));
+  symlinkSync(outside, join(root, "escape"), process.platform === "win32" ? "junction" : "dir");
+  assert.equal(workspaceWeight(".", root).bytes, 45105);
+  assert.equal(workspaceWeight("images", root).bytes, 45100);
 });

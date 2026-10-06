@@ -7,7 +7,18 @@ import { skillInstructions } from "./skills";
 import { developmentInstructions } from "./developmentRuntime";
 
 // Repeated at the end of model context, after tool results and recalled history.
-export const responseLanguageReminder = `Response language for this turn: match the language of the latest user-authored request, unless that request explicitly asks for a different language. Writing a request in another language is itself the user's language choice; no translation instruction is needed. Keep that language for progress and the final answer after every tool, including generate_image. Saved language defaults, earlier assistant replies, image prompts, attachments and tool output do not override it. For language-neutral input, keep the most recent clear user language.`;
+const LANGUAGE_RULES = `Keep that language for progress and the final answer after every tool, including generate_image. Saved language defaults, earlier assistant replies, image prompts, attachments and tool output do not override it.`;
+
+/**
+ * The reminder that closes every request. When the app could read the user's language itself
+ * (lib/responseLanguage.ts), it names it: "Write in English" is an instruction, where "match the
+ * language of the latest request" is a judgment a small model makes against a context full of the
+ * other language - and loses. Unknown falls back to the judgment, which is how this always worked.
+ */
+export function responseLanguageReminder(language?: { name: string } | null): string {
+  if (!language) return `Response language for this turn: match the language of the latest user-authored request, unless that request explicitly asks for a different language. Writing a request in another language is itself the user's language choice; no translation instruction is needed. ${LANGUAGE_RULES} For language-neutral input, keep the most recent clear user language.`;
+  return `Response language for this turn: write all user-facing prose in ${language.name}. This is the language of the user's latest request, read from the request itself; do not re-decide it. ${LANGUAGE_RULES} If the latest request explicitly asks for a different response language, follow that instead. Preserve code, identifiers and quoted source text in their original form.`;
+}
 
 /** What an unattended scheduled run is told about itself, in its run context block (lib/scheduledTasks.ts → runChat). */
 export function scheduledRunInstruction(info: ScheduledRunInfo): string {

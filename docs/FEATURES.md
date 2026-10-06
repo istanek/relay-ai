@@ -1,0 +1,224 @@
+# What RTX Spark AI does
+
+A guide for someone who is going to *use* the app. It says what is there, what it will ask you
+before doing, and where the limits are. For installing and configuring it, read the
+[README](../README.md); for how it is built, the [technical handoff](TECHNICAL-HANDOFF.md).
+
+Nothing here is aspirational. Where something is limited, the limit is named.
+
+---
+
+## In one paragraph
+
+It is a chat window with a team of agents behind it. They can read and write files in a folder you
+choose, run commands, search the web, read your Gmail, Drive and Calendar, generate images, browse
+pages, and hand work to each other. They run against whatever model service you point them at —
+a local llama.cpp server on this machine, Ollama, or a cloud endpoint. Everything is stored
+locally in SQLite; nothing goes anywhere you did not configure.
+
+---
+
+## The team
+
+Five bots come with a fresh profile. They are starting points, not fixtures — edit any of them,
+or make your own, up to 20.
+
+| | What it is for |
+|---|---|
+| **Spark** | Coordinator and generalist. Does simple things itself, plans the rest, and knows who to give each piece to. |
+| **Elon** | News and signal. Web and X.com, time-windowed digests, "what's new with X". Says what is confirmed and what is single-source. |
+| **Einstein** | Deep research. Papers, specifications, hard analysis. Bottom line first, with a stated confidence and what would change it. |
+| **Picaso** | Images and graphic design. Writes the prompt, generates, then *looks* at the result before handing it over. |
+| **Mia** | Code. Websites, scripts, debugging, builds. Records acceptance checks before it writes, and a change is done when the checks pass. |
+
+The row above the chat switches between them, and each keeps its own list of conversations.
+A bot has a name, an avatar, a specialty, personality instructions, optionally its own model and
+connection, and a list of teammates it is allowed to involve.
+
+**Spark can build bots for you.** Ask for one in conversation and it creates the profile — name,
+specialty, instructions, avatar, tools — and can edit an existing one. The tools for this join
+the catalog only when a conversation is about building a bot, so they cost nothing the rest of
+the time.
+
+### How work moves between them
+
+- **Handoff** (`handoff_to_bot`) passes the next round to a teammate, with the conversation so
+  far, under that teammate's own model and personality. One writer at a time. Serial, at most four
+  per run, and **every handoff asks you first**, showing who is taking over and why. Declining
+  keeps the original bot working.
+- **Delegation** (`delegate_tasks`) sends several bounded subtasks out at once. These workers are
+  **read-only** and return findings for the caller to weigh. Use it for research and second
+  opinions.
+
+Both limits are enforced in code, not by asking the model nicely.
+
+---
+
+## What the agents can actually do
+
+### Your files
+
+A working folder you choose at the bottom of the sidebar (a new install uses `Spark Workspace`
+in your home directory). Inside it the agents can list, read, search, write and edit files, and
+run commands.
+
+- Edits are exact-match replacements, not rewrites, so a long file is not re-emitted to change
+  one line. Windows line endings are handled: a file with CRLF stays CRLF.
+- Every write goes to a temporary file first and is renamed into place, so an interrupted write
+  never leaves half a file.
+- Nothing outside the working folder is reachable — including through symlinks.
+- Commands run under a Windows Job Object, so stopping a run stops its whole process tree.
+  Destructive commands pause for approval even in Auto mode.
+
+**Workspace browser** in the sidebar shows what is there. Clicking a file the agent changed opens
+it in a review panel beside the chat, with the diff, syntax highlighting and copy.
+
+### The web
+
+- **Web search** through Ollama's hosted search service (needs an Ollama account key; works
+  independently of the chat model).
+- **X.com search**, with a per-run cap on passes.
+- **Fetch a page** as text.
+- **A real browser** the agent drives — follows links, fills forms, reads what rendered. Requests
+  are policed at the network: the app's own server and your model servers are blocked outright,
+  and anything else can be set to ask. You see the page it is looking at.
+
+### Google Workspace
+
+Gmail, Drive and Docs, Calendar — **read and search only**. Nothing sends mail, edits a document
+or creates an event. Access is per-account and per-bot, and a bot may not forward one account's
+contents to another bot unless the task needs it.
+
+### Images
+
+Generate an image, then view it — the agent can look at what it produced and judge composition,
+text spelling and artifacts before handing it over. Generation costs money, so it asks before
+each one unless you have approved.
+
+### Skills and MCP servers
+
+Install a skill (a packaged set of instructions) or connect an MCP server, and its tools become
+available to the bots you give them to. The agent can install these itself, with your approval,
+from documentation it has actually read.
+
+---
+
+## Approvals: what it asks before doing
+
+Two modes, in **Settings → Agent → Coding approvals**:
+
+- **Auto** — tools run without asking, except the ones that always ask: paid actions, destructive
+  commands, handoffs, and anything reaching for your credentials.
+- **Ask** — every tool call stops and shows you the exact arguments.
+
+An approval card offers **Approve once**, **Approve and stop asking** and **Reject and stop**.
+"Approve and stop asking" switches to Auto from the card itself, without opening settings and
+without interrupting the waiting run — switching back to Ask is in settings. Approving never
+happens by accident: rejecting never changes the mode, and a card you have not answered survives
+switching to another chat and back. It does not survive restarting the app, because the run it
+belongs to does not either.
+
+When a run needs you, Windows shows a notification and the taskbar icon flashes.
+
+---
+
+## Watching a run
+
+While the agent works, the transcript shows each round as it is written, with the steps it took
+printed underneath the words that led to them — one line each, nothing to open. Tool images
+appear as they are produced. When the run finishes, the rounds fold back into the answer and the
+full list moves into **Run details**, together with: files changed, which acceptance checks
+passed, tokens and speed, and the full run record as a download.
+
+**Stop** ends a run at any point, and what it already did is kept. A run that hit its output
+limit or was held back by the reviewer offers **Continue**, which picks up from the partial answer
+— and when the reviewer held it, continues with what the reviewer actually said rather than the
+same generic sentence every run gets.
+
+---
+
+## Memory
+
+- **About you** — a profile the agents read. You write it; they can propose additions.
+- **Per-bot notes** — what a bot learned from its own runs, kept with that bot, visible and
+  editable in its profile.
+- **Conversation memory** — when a chat outgrows the model's context window, the app summarises
+  what it had to drop rather than silently forgetting it, and the full history stays searchable
+  (`history_recall`). Evidence from tools is kept whole in the database even when a summary of it
+  goes to the model (`obs_recall`).
+- **Search across sessions** — find something you discussed in another chat.
+
+---
+
+## Scheduled tasks
+
+Up to 100 saved tasks, each with a bot, a model, a prompt and a workspace. Run once at a time, on
+a repeating interval, or on a cron schedule with a timezone. A task's workspace is captured when
+you create it, so later settings changes do not redirect it. Three failures in a row pause a task
+until you resume it. History for each task shows its last 20 runs.
+
+---
+
+## The optional reviewer
+
+**Jev** is a second model that reads an answer against the evidence that produced it and judges
+whether the claims are supported. It is evidence, not authorization: it cannot approve anything,
+and an abstention is not an accusation. A run comes back as verified, held back for a look, not
+verified, or with the review unavailable — each said plainly, with its reason.
+
+**Settings → Diagnostics** now says what it caught in the last seven days: how many runs it
+verified, how many it held back, and the reason behind the held-back ones most often. A week it
+held nothing back is a week it cost tokens and changed nothing — that is a thing worth being able
+to see.
+
+---
+
+## Models
+
+Point the app at whatever you have:
+
+- **Local, in this app** — download a GGUF from Hugging Face and run it on a llama.cpp server the
+  app manages and restarts for you. For each model the library also shows how to run the same file
+  under Ollama, LM Studio, vLLM or SGLang if you would rather. Settings → Local models shows the
+  context window the server actually gave you and what limited it, and the measured speed of your
+  recent runs at each reasoning level.
+- **Ollama**, local or on your network, with bounded LAN discovery.
+- **Any OpenAI-compatible endpoint**, and Anthropic's API.
+
+The model picker is per bot, and remembers. Differences between backends — whether a server
+accepts a named tool choice, a thinking field, a reasoning budget — are detected once per endpoint
+and worked around, not configured by you. For local thinking models the reasoning level
+(Off / Low / Medium / High) is in the model menu.
+
+The app tells you the smallest context window a local model needs to work as an agent, because
+the tool definitions travel in every request.
+
+---
+
+## Your data
+
+Everything is in SQLite in your profile. Keys you save are encrypted with the operating system's
+key store (DPAPI on Windows, Keychain on macOS); `config.env` keeps only a marker.
+
+**The conversations back themselves up.** Once a day the database copies itself into
+`<profile>\backups\`, keeping the last seven. The copy is written under a temporary name and
+renamed only when it is complete, so an interrupted backup never replaces a good one.
+
+**Export** a chat from the chat menu, or set up **Obsidian** export: reports, notes and code
+reviews land in your vault under the bot that produced them, dated —
+`Agents/Einstein/Reports/2026-10-05 Plague in Siberia.md`. Exporting the same thing twice in a day
+gives `(2)`; nothing is overwritten.
+
+---
+
+## Known limits
+
+- **The installers are not signed.** Windows will show a SmartScreen warning.
+- **ARM64 has not been run natively.** The build is verified file by file, but nobody has started
+  it on an ARM machine.
+- **Google is read-only** and will stay that way until it is asked for.
+- **macOS builds** must be produced on a Mac; they are not made by the Windows pipeline.
+- **The agents' browser is the agent's**, not yours — it has no bookmarks, no profile, no sign-ins
+  carried over from Chrome.
+- **Nothing cleans the working folder.** Generated images in particular can be large, and the
+  workspace browser shows what is there, not what it costs.

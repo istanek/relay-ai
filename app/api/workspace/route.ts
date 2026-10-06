@@ -1,4 +1,4 @@
-import { listWorkspace, readWorkspaceFile, setWorkspaceRoot, workspaceRoot, writeWorkspaceFile, resolveInside } from "@/lib/workspace";
+import { listWorkspace, readWorkspaceFile, setWorkspaceRoot, workspaceRoot, workspaceWeight, writeWorkspaceFile, resolveInside } from "@/lib/workspace";
 import { db, getRun, listMessages, saveVerification } from "@/lib/db";
 import { isAbsolute, relative } from "node:path";
 import { sameOriginJson } from "@/lib/http";
@@ -45,7 +45,10 @@ export async function GET(request?: Request) {
           return command ? [{ id: row.id, output: JSON.stringify(command).slice(0, 64000) }] : [];
         } catch { return []; }
       }).slice(-100) : [];
-      return Response.json({ root, entries, commands, limited: entries.length >= 500, running: run?.status === "running" }, { headers: { "cache-control": "no-store" } });
+      // What the folder costs, alongside what is in it: a 24 MB generated image looks like a note in a list of names.
+      let weight = null;
+      try { weight = workspaceWeight(query.get("path") || ".", root); } catch { /* An unreadable folder still lists. */ }
+      return Response.json({ root, entries, weight, commands, limited: entries.length >= 500, running: run?.status === "running" }, { headers: { "cache-control": "no-store" } });
     }
     return Response.json(summary());
   } catch (error) { return Response.json({ error: (error as Error).message }, { status: 400 }); }
@@ -56,12 +59,32 @@ export async function POST(request: Request) {
   let folder = "";
   let browse = false;
 
+  let reveal = "";
+  let revealRun: string | null = null;
+
   try {
     const body = await request.json().catch(() => ({}));
     folder = String(body?.folder ?? "").trim();
     browse = Boolean(body?.browse);
+    reveal = String(body?.reveal ?? "").trim();
+    revealRun = body?.runId ? String(body.runId) : null;
   } catch {
     return Response.json({ error: "Expected a JSON body." }, { status: 400 });
+  }
+
+  // Deleting a user's own files is not this app's job; opening the folder where they are is the
+  // smallest thing that lets them do it. The folder is the browser's own - this run's workspace or
+  // the current one - and resolveInside is what keeps `reveal` from naming anywhere else.
+  if (reveal) {
+    try {
+      const pinned = revealRun ? getRun(revealRun) : null;
+      if (revealRun && !pinned) throw new Error("No such run.");
+      const open = (globalThis as { __sparkChatOpenFile?: (path: string) => Promise<string> }).__sparkChatOpenFile;
+      if (!open) throw new Error("Opening a folder requires the Spark desktop app.");
+      const error = await open(resolveInside(reveal, pinned?.workspace ?? workspaceRoot()));
+      if (error) throw new Error(error);
+      return Response.json({ opened: true });
+    } catch (error) { return Response.json({ error: (error as Error).message }, { status: 400 }); }
   }
 
   if (browse) {

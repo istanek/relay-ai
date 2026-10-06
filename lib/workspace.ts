@@ -166,6 +166,72 @@ export function listWorkspace(path = ".", depth = 3, root = workspaceRoot()): Wo
   return found;
 }
 
+/**
+ * What a folder costs, for the workspace browser.
+ *
+ * `listWorkspace` reports a folder as 0 bytes, because the agent's `list_files` must not walk a
+ * whole tree to answer a question about one directory. The browser has the opposite need: the
+ * complaint it exists to answer is "where did 128 MB go", and a 24 MB generated image looks exactly
+ * like a 4 kB note in a list of names. So this walks once, here, and nowhere near the tool path.
+ *
+ * `entries` is each immediate child's weight - a folder's whole subtree, a file its own size.
+ * `largest` is the heaviest files anywhere beneath, which is usually the answer on its own.
+ * The walk stops at WEIGHT_LIMIT entries and says so, so a folder someone pointed at a source tree
+ * cannot hang the panel.
+ */
+const WEIGHT_LIMIT = 50000;
+const LARGEST = 5;
+export type WorkspaceWeight = { bytes: number; files: number; entries: Record<string, number>; largest: { path: string; bytes: number }[]; limited: boolean };
+
+export function workspaceWeight(path = ".", root = workspaceRoot()): WorkspaceWeight {
+  const start = resolveInside(path, root);
+  const skip = new Set(["node_modules", ".git", ".next", "dist", "__pycache__", ".venv"]);
+  const largest: { path: string; bytes: number }[] = [];
+  let seen = 0, limited = false, files = 0;
+  const walk = (dir: string): number => {
+    let total = 0;
+    let names: string[];
+    try { names = readdirSync(dir); } catch { return 0; }
+    for (const entry of names) {
+      if (seen >= WEIGHT_LIMIT) { limited = true; return total; }
+      if (skip.has(entry)) continue;
+      const full = join(dir, entry);
+      let info;
+      try { info = lstatSync(full); } catch { continue; }
+      // A junction or symlink is not followed: its target may be outside the root, and counting it
+      // here would charge this folder for bytes it does not hold.
+      if (info.isSymbolicLink()) continue;
+      seen++;
+      if (info.isDirectory()) { total += walk(full); continue; }
+      if (!info.isFile()) continue;
+      files++;
+      total += info.size;
+      largest.push({ path: displayPath(full, root), bytes: info.size });
+      if (largest.length > LARGEST * 4) { largest.sort((a, b) => b.bytes - a.bytes); largest.length = LARGEST; }
+    }
+    return total;
+  };
+  const entries: Record<string, number> = {};
+  let names: string[] = [];
+  try { names = readdirSync(start).sort(); } catch { /* Unreadable: an empty weight is still an answer. */ }
+  let bytes = 0;
+  for (const entry of names) {
+    if (skip.has(entry)) continue;
+    const full = join(start, entry);
+    let info;
+    try { info = lstatSync(full); } catch { continue; }
+    if (info.isSymbolicLink()) continue;
+    if (info.isDirectory()) { const weight = walk(full); entries[displayPath(full, root)] = weight; bytes += weight; continue; }
+    if (!info.isFile()) continue;
+    seen++; files++; bytes += info.size;
+    entries[displayPath(full, root)] = info.size;
+    largest.push({ path: displayPath(full, root), bytes: info.size });
+  }
+  largest.sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path));
+  largest.length = Math.min(largest.length, LARGEST);
+  return { bytes, files, entries, largest, limited };
+}
+
 export function searchWorkspace(query: string, path = ".", root = workspaceRoot()) {
   if (!query) throw new Error("A literal search query is required.");
   const target = resolveInside(path, root), info = statSync(target);

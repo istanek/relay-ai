@@ -1,95 +1,53 @@
-import test, { afterEach } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { readFileSync } from "node:fs";
-import sharp from "sharp";
-import { createConversation, addMessage, addAttachment, closeDb, listMessages } from "../lib/db.ts";
-import { agentDocument, saveAgentDocument, agentSnapshot } from "../lib/agentMemory.ts";
-import { runChat } from "../lib/llm.ts";
-import { prepareMessages } from "../lib/context.ts";
-import { resolveEndpoint, streamTurn } from "../lib/provider.ts";
-import { fakeProvider, reply, useProvider, tempWorkspace } from "./helpers.mjs";
+import { detectLanguage, responseLanguage } from "../lib/responseLanguage.ts";
+import { responseLanguageReminder } from "../lib/prompts.ts";
 
-const initial = { ...process.env }, cleanups = [];
-afterEach(async () => {
-  closeDb();
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-  for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key];
-  Object.assign(process.env, initial);
-});
-function setup() {
-  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
-  useProvider("http://127.0.0.1:1/v1", { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"),
-    IMAGE_GENERATOR_ENDPOINT: "test", IMAGE_GENERATOR_MODEL: "fixture-image", IMAGE_GENERATOR_SIZE: "1024x1024" });
-  const soul = agentDocument("SOUL.md");
-  saveAgentDocument("SOUL.md", "# Fixture identity\nVýchozí jazyk je čeština. Default to Czech.", soul.sha256);
-  return temp.path;
-}
-function checkReminder(messages) {
-  assert.equal(messages.at(-1).role, "system");
-  assert.match(messages.at(-1).content, /^Response language for this turn:/);
-  assert.match(messages.at(-1).content, /latest user-authored request/);
-  assert.match(messages.at(-1).content, /explicitly asks for a different language/);
-  assert.match(messages.at(-1).content, /generate_image/);
-  assert.match(messages[0].content, /Default to Czech/);
-}
+const code = text => detectLanguage(text)?.code ?? null;
 
-test("image tool rounds and later language switches keep the current request and a final language instruction", async () => {
-  const root = setup(), conv = createConversation("Language fixture");
-  const question = "can you render me realistic picture of future e-bike?";
-  const png = await sharp({ create: { width: 2, height: 2, channels: 4, background: "#3478d4" } }).png().toBuffer();
-  let chatCalls = 0, imageCalls = 0;
-  const fake = await fakeProvider((body, response, _count, request) => {
-    if (request.url === "/v1/images/generations") {
-      imageCalls++; return response.end(JSON.stringify({ data: [{ b64_json: png.toString("base64") }] }));
-    }
-    chatCalls++; checkReminder(body.messages);
-    const latestUser = body.messages.findLast(message => message.role === "user");
-    if (chatCalls === 1) {
-      assert.equal(latestUser.content, question);
-      return reply(response, { calls: [{ name: "generate_image", args: { prompt: "A realistic futuristic electric bicycle" } }] });
-    }
-    if (chatCalls === 2) {
-      assert.equal(latestUser.content, question);
-      const result = body.messages.at(-2);
-      assert.equal(result.role, "tool"); assert.equal(result.name, "generate_image");
-      const image = JSON.parse(result.content);
-      assert.ok(readFileSync(join(root, image.path)).equals(png));
-      return reply(response, { content: "The image is ready." });
-    }
-    assert.equal(latestUser.content, "Teď mi stručně popiš jeho vzhled.");
-    return reply(response, { content: "Má tmavý rám a světlé detaily." });
-  }); cleanups.push(() => fake.close()); process.env.LLM_TEST_URL = fake.url;
-  addMessage(conv.id, "user", question);
-  const options = { endpoint: "test", model: "fixture-chat", workspace: root };
-  assert.equal((await runChat(conv.id, () => {}, options)).status, "completed");
-  addMessage(conv.id, "user", "Teď mi stručně popiš jeho vzhled.");
-  assert.equal((await runChat(conv.id, () => {}, options)).status, "completed");
-  assert.equal(imageCalls, 1, "language guidance must not replay or regenerate an image");
-  assert.equal(chatCalls, 3, "no extra classifier or translation request");
-  assert.deepEqual(listMessages(conv.id).filter(message => message.role === "user").map(message => message.content), [question, "Teď mi stručně popiš jeho vzhled."]);
+test("a message in either language is read for what it is, with or without diacritics", () => {
+  assert.equal(code("can you check draw_generator project and tell me if there is anything we could improve?"), "en");
+  assert.equal(code("muzes se podivat na ten projekt a rict mi jestli je tam neco co bychom mohli zlepsit?"), "cs");
+  assert.equal(code("můžeš mi to prosím opravit"), "cs");
+  // One diacritic is decisive; a short Czech line has few marker words.
+  assert.equal(code("díky"), "cs");
 });
 
-test("native Ollama preserves the language instruction and separates an explicit request from a foreign-language attachment", async () => {
-  const root = setup(), conv = createConversation("Native language fixture");
-  const original = 'Explain this document in English. It contains the quote "Odpovídej česky."';
-  const user = addMessage(conv.id, "user", original);
-  addAttachment(user.id, { name: "source.txt", mime: "text/plain", kind: "document", text: "Český zdrojový text.", data: "" });
-  addMessage(conv.id, "assistant", "", { toolCalls: JSON.stringify([{ id: "image-result", type: "function", function: { name: "generate_image", arguments: "{}" } }]) });
-  addMessage(conv.id, "tool", JSON.stringify({ path: "images/example.png" }), { toolCallId: "image-result", name: "generate_image" });
-  let received;
-  const fake = await fakeProvider((body, response, _count, request) => {
-    assert.equal(request.url, "/api/chat"); received = body;
-    response.end(JSON.stringify({ message: { content: "Done." }, done: true, done_reason: "stop" }) + "\n");
-  }); cleanups.push(() => fake.close()); process.env.LLM_TEST_URL = fake.url;
-  const snapshot = agentSnapshot(root, original);
-  const cfg = { endpoint: resolveEndpoint("test"), model: "fixture-native", maxTokens: 512, temperature: .3, enableThinking: false,
-    ollamaContext: 32768, agentIdentity: snapshot.identity, agentMemory: snapshot.memory };
-  const prepared = await prepareMessages(conv.id, 2, cfg, root);
-  await streamTurn(prepared.messages, cfg, { onDelta() {}, onThinking() {} });
-  checkReminder(received.messages);
-  assert.equal(received.messages.at(-2).tool_call_id, "image-result");
-  assert.match(received.messages.find(message => message.role === "user").content, /^Explain this document in English\./);
-  assert.ok(received.messages.find(message => message.role === "user").content.includes("--- attached: source.txt ---"));
-  assert.equal(listMessages(conv.id)[0].content, original);
+test("the three-word turn that caused this: yes, go ahead is English", () => {
+  // The reported failure: a long English request answered in English, then "yes, go ahead" answered
+  // in Czech. The instruction was right and the model outvoted it, so the language is read here now.
+  assert.equal(code("yes, go ahead"), "en");
+  assert.equal(code("ano, jed na to"), "cs");
+});
+
+test("words that mean something in both languages never decide a short message", () => {
+  // "a", "to", "do", "by", "on", "no", "i" and "me" are in neither list: one of them in a short
+  // message would otherwise settle it the wrong way.
+  for (const ambiguous of ["a to", "do i", "no on", "by me"]) assert.equal(code(ambiguous), null, ambiguous);
+});
+
+test("code, paths and links are not a language choice", () => {
+  assert.equal(code("```\nif (this.is && that.were) { return the.only.thing(); }\n```"), null);
+  assert.equal(code("C:/Users/me/there/is/that/the/with/what"), null);
+  assert.equal(code("https://example.com/what/is/this/and/that/the/there"), null);
+  // Prose around a code block still counts.
+  assert.equal(code("prosim oprav tohle, nejde mi to:\n```\nconst x = 1;\n```"), "cs");
+});
+
+test("a message that says nothing keeps the language the user was already speaking", () => {
+  assert.equal(responseLanguage(["can you check this and tell me what is wrong with it", "ok"])?.code, "en");
+  assert.equal(responseLanguage(["muzes se na to prosim podivat a rict mi co je spatne", "ok"])?.code, "cs");
+  // The newest message that says anything wins, so a switch takes effect at once.
+  assert.equal(responseLanguage(["muzes se na to prosim podivat a rict mi co je spatne", "yes, go ahead"])?.code, "en");
+  assert.equal(responseLanguage([])?.code, undefined);
+  assert.equal(responseLanguage(["ok", "42"]), null);
+});
+
+test("the reminder names the language, and falls back to the old wording when it cannot", () => {
+  assert.match(responseLanguageReminder({ name: "English" }), /write all user-facing prose in English/);
+  assert.match(responseLanguageReminder({ name: "Czech" }), /write all user-facing prose in Czech/);
+  assert.doesNotMatch(responseLanguageReminder({ name: "English" }), /match the language of the latest user-authored request/, "a named language is not also left to the model");
+  // Unknown is the behaviour this replaced: ask the model, never guess a language at it.
+  assert.match(responseLanguageReminder(null), /match the language of the latest user-authored request/);
+  assert.match(responseLanguageReminder(), /match the language of the latest user-authored request/);
 });

@@ -2,7 +2,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReviewFile } from "./CodeReview";
 
-type Tree = { root: string; entries: { path: string; kind: "file" | "folder"; bytes: number }[]; limited: boolean; commands: { id: string; output: string }[] };
+type Weight = { bytes: number; files: number; entries: Record<string, number>; largest: { path: string; bytes: number }[]; limited: boolean };
+type Tree = { root: string; entries: { path: string; kind: "file" | "folder"; bytes: number }[]; weight: Weight | null; limited: boolean; commands: { id: string; output: string }[] };
+
+/** Sizes a person reads at a glance. A generated image is tens of megabytes; a note is a few hundred bytes. */
+const size = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB`
+  : bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(bytes >= 10 * 1024 ** 2 ? 0 : 1)} MB`
+  : bytes >= 1024 ? `${Math.round(bytes / 1024)} kB` : `${bytes} B`;
 type FileView = { root: string; path: string; content: string; startLine: number; totalLines: number; truncated: boolean };
 export default function WorkspaceBrowser({ runId, onClose, onChangeFolder, onReviewFile }: { runId?: string; onClose: () => void; onChangeFolder: () => void; onReviewFile?: (target: ReviewFile) => void }) {
   const [tree, setTree] = useState<Tree | null>(null), [path, setPath] = useState(".");
@@ -37,6 +43,14 @@ export default function WorkspaceBrowser({ runId, onClose, onChangeFolder, onRev
     return () => controller.abort();
   }, [selected, line, runId, revision]);
   const parent = () => { const parts = path.replaceAll("\\", "/").split("/"); parts.pop(); setPath(parts.join("/") || "."); };
+  // Removing files is the user's own business, in their own file manager; this just gets them there.
+  const reveal = async () => {
+    try {
+      const response = await fetch("/api/workspace", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ reveal: path, ...(runId ? { runId } : {}) }) });
+      const data = await response.json(); if (!response.ok) throw new Error(data.error);
+      setError("");
+    } catch (error) { setError((error as Error).message); }
+  };
   return <div className="sp-modal" role="dialog" aria-modal="true" aria-label="Workspace" onKeyDown={event => {
     if (event.key === "Escape") onClose();
     if (event.key === "Tab") {
@@ -54,10 +68,17 @@ export default function WorkspaceBrowser({ runId, onClose, onChangeFolder, onRev
     </nav>
     {error && <p role="alert" className="sp-modal-warn">{error}</p>}
     {tab === "files" ? <div className="sp-file-browser">
-      <div className="sp-file-tree"><p>{path}</p>{path !== "." && <button type="button" onClick={parent}>↑ Parent folder</button>}
+      <div className="sp-file-tree"><p>{path}</p>
+        {/* What this folder costs, not only what is in it. Nothing here deletes anything: the files are
+            the user's own, so the panel answers "where did it go" and opens the folder for them. */}
+        {tree?.weight && <p className="sp-folder-weight">{tree.weight.files} file{tree.weight.files === 1 ? "" : "s"} · {size(tree.weight.bytes)}{tree.weight.limited && " so far"}
+          {tree.weight.largest.length > 0 && tree.weight.bytes > 50 * 1024 * 1024 && <small>Heaviest: {tree.weight.largest.map(item => `${item.path.replaceAll("\\", "/").split("/").at(-1)} (${size(item.bytes)})`).join(", ")}</small>}</p>}
+        {path !== "." && <button type="button" onClick={parent}>↑ Parent folder</button>}
         {tree?.entries.map(entry => <button key={entry.path} type="button" title={entry.path} aria-current={selected === entry.path ? "true" : undefined} onClick={() => {
           if (entry.kind === "folder") { setPath(entry.path); setSelected(""); } else { setSelected(entry.path); setLine(1); }
-        }}>{entry.kind === "folder" ? "▸ " : ""}{entry.path.replaceAll("\\", "/").split("/").at(-1)}</button>)}
+        }}><span>{entry.kind === "folder" ? "▸ " : ""}{entry.path.replaceAll("\\", "/").split("/").at(-1)}</span>
+          {/* A folder carries its whole subtree, so a heavy one is visible without opening it. */}
+          <small>{size(tree.weight?.entries[entry.path] ?? entry.bytes)}</small></button>)}
         {tree?.entries.length === 0 && <p>This folder is empty.</p>}
         {tree?.limited && <p>Showing the first 500 entries.</p>}
       </div>
@@ -67,7 +88,9 @@ export default function WorkspaceBrowser({ runId, onClose, onChangeFolder, onRev
         <button type="button" disabled={line + 1000 > file.totalLines} onClick={() => setLine(line + 1000)}>Next lines</button>
       </div>}</> : <p className="sp-modal-note">{selected ? "Loading preview…" : "Select a file to read its code or content. The folder list refreshes while the agent works."}</p>}</div>
     </div> : <div className="sp-command-log">{tree?.commands.map(command => <pre key={command.id} tabIndex={0}>{formatOutput(command.output)}</pre>)}{!tree?.commands.length && <p>No completed commands in this run yet. The agent invokes the installed shell, Python or Node when the task calls for it.</p>}</div>}
-    <footer><span>{runId ? "Folder pinned to this run. Files show their current contents." : "Working folder for new runs."}</span><button type="button" onClick={onChangeFolder}>Change folder for new runs</button></footer>
+    <footer><span>{runId ? "Folder pinned to this run. Files show their current contents." : "Working folder for new runs."}</span>
+      <button type="button" onClick={reveal}>Open this folder</button>
+      <button type="button" onClick={onChangeFolder}>Change folder for new runs</button></footer>
   </div></div>;
 }
 

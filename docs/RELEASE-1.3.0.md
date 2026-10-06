@@ -1,7 +1,12 @@
 # RTX SPARK AI 1.3.0
 
-Everything since [1.2.0](RELEASE-1.2.0.md). One change you watch happen, three that keep
-something from being lost, and a development round that paid for itself by finding a real bug.
+Everything since [1.2.0](RELEASE-1.2.0.md). One change you watch happen, four that keep something
+from being lost or wrong, and a development round that paid for itself by finding a real bug.
+
+> **Rebuilt in place.** The installers published first under this tag answered a short English turn
+> in Czech. The fix is in the section below, and the artifacts here replace the originals rather than
+> becoming a 1.3.1 — if you downloaded this release before the checksums shown in `SHA256SUMS.txt`,
+> download it again.
 
 ---
 
@@ -27,6 +32,30 @@ with it.
 
 `lib/responsePresentation.ts`, `lib/chatTurns.ts`, `lib/chatView.ts`, `app/TurnResponses.tsx`,
 `app/ActivityBar.tsx`.
+
+## It answers in the language you wrote in
+
+Ask in English, get English. Ask in Czech, get Czech. That is what the prompt always said, and it
+held until a turn was short: a long English request was answered in English, then **"yes, go ahead"**
+came back in Czech. The downloaded run record of that turn contains no Czech anywhere — not in the
+request, not in the objective, not in the acceptance checks. The instruction was right and the model
+simply decided otherwise.
+
+So the app no longer asks. It reads the language from the user's own messages in code and names it:
+the reminder that closes every request now says **"write all user-facing prose in English"** rather
+than "match the language of the latest request". An instruction, not a judgment to be outvoted.
+
+Czech and English are decided this way, because those are the two it is known to get right; anything
+else falls back to asking the model, exactly as before. Words that mean something in both languages —
+"a", "to", "do", "by", "on", "no", "i", "me" — are deliberately not used as evidence, so one of them
+in a short message cannot settle it the wrong way. Code, paths and links are not a language choice.
+A message that says nothing either way ("ok") keeps the language you were already speaking.
+
+The language is read once, when the run starts. It is part of the prompt head on a server that
+merges system messages, and a head that moves between a run's requests throws away the whole prompt
+cache — which is also how the first attempt at this was caught, by eight prefix-stability tests.
+
+`lib/responseLanguage.ts`, `lib/prompts.ts`, `lib/context.ts`, `lib/llm.ts`.
 
 ## The conversations are backed up
 
@@ -115,6 +144,16 @@ counters, not DOM nodes — say so where they are.
 months of that left 42 directories and 51 MB. Each run now sweeps what is older than a day, never
 touching a run in progress.
 
+**The workspace browser says what a folder costs**, not only what is in it: a size on every row, a
+folder's whole subtree on its own row, and the heaviest files named when a folder passes 50 MB. A
+24 MB generated image used to look exactly like a 4 kB note in a list of names. Nothing deletes
+anything — the files are yours — so there is an **Open this folder** button and your own file
+manager does the removing.
+
+**There is a guide to what the app does**, for someone who is going to use it rather than build it:
+[FEATURES.md](FEATURES.md), linked from both READMEs. `docs/` had 44 files about how things are
+built and none about what they do.
+
 ## What this release did not do
 
 The Playwright UI checks are not a gate on this machine. `scripts/ui-conversation-reset.mjs` was
@@ -125,5 +164,5 @@ diagnosed. [docs/NEXT-ROUND.md](NEXT-ROUND.md) says what the next person should 
 
 ## Verified
 
-Windows 11 ARM64. Production build, `eslint` (0 errors), `tsc --noEmit`, and 1014 of 1014 tests,
-twice, with the suite running four files at a time.
+Windows 11 ARM64. Production build, `eslint` (0 errors), `tsc --noEmit`, and the full suite with
+four files running at a time.
