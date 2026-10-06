@@ -56,3 +56,25 @@ test("an invalid model title is replaced on the chat stream and cannot overwrite
   await (await send(manual.id)).text();
   assert.equal(getConversation(manual.id).title, "My visualizer");
 });
+
+test("a deliberating model still gets a title: the budget leaves room, and a cut-off title beats the raw question", async () => {
+  // Reasoning a model cannot switch off is spent before its first visible character. At the old 400-token
+  // budget the reply came back empty with finish_reason "length", summariseTitle threw, and the chat kept the
+  // opening words of the question - which is what the sidebar was showing.
+  let mode = "deliberates";
+  await setup((body, response) => {
+    if (body.stream) return reply(response, { content: "Here is the report." });
+    const room = Number(body.max_tokens ?? body.max_completion_tokens ?? 0);
+    const thinking = "Weighing what this conversation is really about. ".repeat(20);
+    if (mode === "deliberates") {
+      return response.end(JSON.stringify(room < 1200
+        ? { choices: [{ message: { content: "", reasoning_content: thinking }, finish_reason: "length" }] }
+        : { choices: [{ message: { content: "Mor na Sibiři", reasoning_content: thinking }, finish_reason: "stop" }] }));
+    }
+    response.end(JSON.stringify({ choices: [{ message: { content: "Mor na Sibiři a jeho" }, finish_reason: "length" }] }));
+  });
+  const question = "hele, hodne tedka slysim o epidemii moru na sibiri, napis mi o tom report";
+  assert.equal(await summariseTitle(question, "Here is the report.", { endpoint: "test", model: "test" }), "Mor na Sibiři");
+  mode = "cut off";
+  assert.equal(await summariseTitle(question, "Here is the report.", { endpoint: "test", model: "test" }), "Mor na Sibiři a jeho");
+});

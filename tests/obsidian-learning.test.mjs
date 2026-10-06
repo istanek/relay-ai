@@ -17,25 +17,32 @@ function completed(root) { const conv = createConversation("Project / notes"), e
 
 test("Obsidian exports stable folder structure, readable source-chat links and preserved originals", () => {
   const { vault, root } = setup(), { conv, run } = completed(root); writeFileSync(join(root, "notes.md"), "# Notes\n\nUseful facts");
-  const result = exportObsidian({ kind: "file", file: "notes.md", root, runId: run.id }); assert.equal(result.files.length, 2); assert.ok(result.path.startsWith("Markdowns/"));
+  // Everything goes under the bot that produced it, by display name, and leads with the date so a folder sorts itself.
+  const result = exportObsidian({ kind: "file", file: "notes.md", root, runId: run.id }); assert.equal(result.files.length, 2);
+  assert.match(result.path, /^Agents\/Spark\/Markdowns\/\d{4}-\d{2}-\d{2} notes\.md$/);
   const note = readFileSync(join(vault, result.path), "utf8"); assert.match(note, /Source chat/); assert.match(note, /\.\.\/Chats\//); assert.match(note, /# Notes/);
-  const chat = readFileSync(join(vault, result.files.find(file => file.startsWith("Chats/"))), "utf8"); assert.match(chat, /Build project/); assert.ok(!chat.includes("PRIVATE REASONING")); assert.ok(!chat.includes("RAW TOOL SECRET"));
-  const second = exportObsidian({ kind: "file", file: "notes.md", root, runId: run.id }); assert.notEqual(second.path, result.path); assert.equal(readFileSync(join(vault, result.path), "utf8"), note);
-  for (const folder of OBSIDIAN_FOLDERS) assert.ok(existsSync(join(vault, folder)));
-  assert.ok(exportObsidian({ kind: "report", runId: run.id }).path.startsWith("Reports/")); assert.ok(exportObsidian({ kind: "chat", conversationId: conv.id }).path.startsWith("Chats/"));
+  const chat = readFileSync(join(vault, result.files.find(file => file.startsWith("Agents/Spark/Chats/"))), "utf8"); assert.match(chat, /Build project/); assert.ok(!chat.includes("PRIVATE REASONING")); assert.ok(!chat.includes("RAW TOOL SECRET"));
+  // A second export of the same file on the same day is a second note, not a correction of the first.
+  const second = exportObsidian({ kind: "file", file: "notes.md", root, runId: run.id }); assert.match(second.path, /notes \(2\)\.md$/); assert.equal(readFileSync(join(vault, result.path), "utf8"), note);
+  // Only the folders an export actually used are created; the vault is not seeded with six empty ones.
+  assert.ok(existsSync(join(vault, "Agents", "Spark", "Markdowns"))); assert.ok(!existsSync(join(vault, "Markdowns")));
+  assert.ok(OBSIDIAN_FOLDERS.includes("Agents"));
+  assert.ok(exportObsidian({ kind: "report", runId: run.id }).path.startsWith("Agents/Spark/Reports/")); assert.ok(exportObsidian({ kind: "chat", conversationId: conv.id }).path.startsWith("Agents/Spark/Chats/"));
 });
 
 test("Code review snapshots escape code fences; images are copied to linked Assets", () => {
   const { vault, root } = setup(); writeFileSync(join(root, "demo.js"), 'const text = "```";');
-  const result = exportObsidian({ kind: "file", file: "demo.js", root }); assert.ok(result.path.startsWith("Code reviews/")); assert.match(readFileSync(join(vault, result.path), "utf8"), /````js/);
+  // No chat and no run: there is no bot to file these under, so they land in the folder for exactly that.
+  const result = exportObsidian({ kind: "file", file: "demo.js", root }); assert.ok(result.path.startsWith("Agents/Unassigned/Code reviews/")); assert.match(readFileSync(join(vault, result.path), "utf8"), /````js/);
   const png = Buffer.from("89504e470d0a1a0a", "hex"); writeFileSync(join(root, "image.png"), png); const image = exportObsidian({ kind: "file", file: "image.png", root });
-  assert.deepEqual(readFileSync(join(vault, image.files.find(file => file.startsWith("Assets/")))), png); assert.match(readFileSync(join(vault, image.path), "utf8"), /!\[Exported image\]/);
+  assert.deepEqual(readFileSync(join(vault, image.files.find(file => file.startsWith("Agents/Unassigned/Assets/")))), png); assert.match(readFileSync(join(vault, image.path), "utf8"), /!\[Exported image\]/);
 });
 
 test("Obsidian rejects traversal, changed roots, secret files, escaped destination junctions and CSRF", async () => {
   const { vault, root, base } = setup(); writeFileSync(join(root, "doc.md"), "# Test"); writeFileSync(join(root, ".env"), "private");
   assert.throws(() => exportObsidian({ kind: "file", file: "../outside.txt", root })); assert.throws(() => exportObsidian({ kind: "file", file: ".env", root })); assert.throws(() => exportObsidian({ kind: "file", file: "doc.md", root: base }));
-  const outside = join(base, "outside"); mkdirSync(outside); symlinkSync(outside, join(vault, "Markdowns"), "junction"); assert.throws(() => exportObsidian({ kind: "file", file: "doc.md", root }), /outside/);
+  const outside = join(base, "outside"); mkdirSync(outside); mkdirSync(join(vault, "Agents", "Unassigned"), { recursive: true });
+  symlinkSync(outside, join(vault, "Agents", "Unassigned", "Markdowns"), "junction"); assert.throws(() => exportObsidian({ kind: "file", file: "doc.md", root }), /outside/);
   const request = new Request("http://localhost/api/obsidian", { method: "POST", headers: { "content-type": "application/json", origin: "https://foreign.example" }, body: JSON.stringify({ action: "save", vault }) }); assert.equal((await POST(request)).status, 403);
 });
 

@@ -122,6 +122,8 @@ function applyStreamEvent(state: ChatViewState, action: Extract<ChatViewAction, 
     case "context": return { ...state, contextInfo: event };
     case "error": return mapTurn(state, turnId, turn => ({ ...turn, error: event.message }));
     case "done": return mapTurn(state, turnId, turn => ({ ...turn, done: true }));
+    // The roster is not part of a conversation's view; the page reloads it when this arrives.
+    case "bots": return state;
     default: { const never: never = event; return never; }
   }
 }

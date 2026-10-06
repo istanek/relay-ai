@@ -1,0 +1,101 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { botBuildingRequested, wantsBotBuilding } from "../lib/botBuilding.ts";
+import { availableTools } from "../lib/tools.ts";
+import { executeTool } from "../lib/tools.ts";
+import { addMessage, closeDb, createConversation } from "../lib/db.ts";
+import { bots } from "../lib/bots.ts";
+import bundled from "../lib/defaultBots.ts";
+import { withOutputFolders } from "../lib/outputConventions.ts";
+
+afterEach(() => closeDb());
+const names = (conversationId) => availableTools(undefined, conversationId).map(tool => tool.function.name);
+
+test("asking for a bot is recognised in either language; describing a need is not", () => {
+  for (const asked of ["vytvoř cestovního bota", "vytvor mi bota na cestovani", "udělej nového agenta na rešerše",
+    "create a travel bot", "can you make me an agent for research", "add a new bot"]) {
+    assert.ok(wantsBotBuilding(asked), asked);
+  }
+  // Both halves are required, so ordinary talk about a bot does not drag the tool into every chat.
+  for (const not of ["potřebuju někoho na cestování", "co ten bot umí?", "ask the research bot about it",
+    "create a file called notes.md", "make a plan"]) {
+    assert.ok(!wantsBotBuilding(not), not);
+  }
+});
+
+test("the catalog carries create_bot only for a conversation that asked, and keeps it afterwards", () => {
+  const plain = createConversation("Ordinary chat");
+  addMessage(plain.id, "user", "Read big.txt and tell me what it holds.");
+  assert.ok(!names(plain.id).includes("create_bot"), "an ordinary chat pays nothing for a tool it will not use");
+  assert.ok(!names(undefined).includes("create_bot"), "neither does a catalog built without a conversation");
+
+  const asked = createConversation("New bot");
+  addMessage(asked.id, "user", "vytvoř cestovního bota");
+  assert.ok(names(asked.id).includes("create_bot"));
+  // The answer to the bot's first question says nothing about bots, and the tool has to survive it: otherwise the
+  // conversation could never get past asking. It also keeps the request prefix stable, which the caches rely on.
+  addMessage(asked.id, "user", "spíš plánovat cesty");
+  assert.ok(names(asked.id).includes("create_bot"));
+});
+
+test("create_bot saves a usable teammate and reports what it got", async () => {
+  const conversation = createConversation("New bot");
+  addMessage(conversation.id, "user", "vytvoř cestovního bota");
+  const before = bots().length;
+  const outcome = await executeTool("create_bot", {
+    name: "Cestovatel", description: "Plánování cest a hlídání cen.", instructions: "Jsi cestovní asistent. Odpovídej česky.",
+    avatar: "🧭", color: "#2f7d8f", teammates: [], tool_groups: ["research", "workspace"],
+  }, { conversationId: conversation.id });
+  assert.equal(outcome.detail, "Created Cestovatel");
+  assert.equal(outcome.result.pictureAvatar, false);
+  const saved = bots().find(bot => bot.name === "Cestovatel");
+  assert.ok(saved, "the bot is in the roster");
+  assert.equal(bots().length, before + 1);
+  // Named groups become a real toolset, so the new bot is not quietly given everything.
+  assert.ok(saved.tools.includes("web_search") && saved.tools.includes("read_file"));
+  assert.ok(!saved.tools.includes("run_command"));
+});
+
+test("a bot the roster would reject is reported, not half-created", async () => {
+  const conversation = createConversation("New bot");
+  addMessage(conversation.id, "user", "create a bot");
+  const before = bots().length;
+  await assert.rejects(() => executeTool("create_bot", { name: "Bad", description: "x", instructions: "y", avatar: "🙂", color: "blue", teammates: [] },
+    { conversationId: conversation.id }), /colou?r/i);
+  assert.equal(bots().length, before, "a rejected bot leaves the roster alone");
+});
+
+test("a bot that writes files is told where output belongs, once, and a reader is not", () => {
+  const spark = bundled.find(bot => bot.id === "spark");
+  assert.match(spark.instructions, /reports\//);
+  // scripts/bundle-bots.mjs applies it on every regeneration; twice must not say it twice.
+  assert.equal(spark.instructions.split("Where your output goes").length - 1, 1);
+  assert.equal(withOutputFolders("Just read things.", false), "Just read things.", "a bot with no write tools gets no rule it cannot follow");
+});
+
+test("create_bot gives the new teammate the same rule", async () => {
+  const conversation = createConversation("New bot");
+  addMessage(conversation.id, "user", "vytvoř cestovního bota");
+  await executeTool("create_bot", { name: "Poutník", description: "Cesty.", instructions: "Jsi cestovní asistent.",
+    avatar: "🧳", color: "#334455", teammates: [], tool_groups: ["editing"] }, { conversationId: conversation.id });
+  assert.match(bots().find(bot => bot.name === "Poutník").instructions, /reports\//);
+});
+
+test("creating a bot tells the window to read the roster again", async () => {
+  // Without this the bot is saved and invisible until the next start: the roster is fetched once on open.
+  const conversation = createConversation("New bot");
+  addMessage(conversation.id, "user", "vytvoř cestovního bota");
+  const seen = [];
+  await executeTool("create_bot", { name: "Kompas", description: "Cesty.", instructions: "Jsi průvodce.",
+    avatar: "🧭", color: "#445566", teammates: [] }, { conversationId: conversation.id, emit: event => seen.push(event.type) });
+  assert.ok(seen.includes("bots"), `expected a roster event, saw ${JSON.stringify(seen)}`);
+});
+
+test("no bundled bot pins a fallback language", () => {
+  // "user's language, default Czech" in three bots answered an English request in Czech until the final answer:
+  // the app's own rule says the language of the request, and a personality must not quietly outvote it for the
+  // short progress lines, where the text being written does not yet reveal which language was used.
+  for (const bot of bundled) {
+    assert.doesNotMatch(bot.instructions, /\bdefault(?:s? to)?\s+(czech|english|slovak|german|french|spanish|polish)\b/i, bot.name);
+  }
+});

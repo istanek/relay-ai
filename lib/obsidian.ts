@@ -1,7 +1,8 @@
 import { randomUUID, createHash } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync, unlinkSync } from "node:fs";
-import { isAbsolute, basename, extname, join, dirname, relative } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync, unlinkSync } from "node:fs";
+import { isAbsolute, basename, extname, dirname, relative } from "node:path";
 import { db, getConversation, getRun, getSetting, setSetting, listMessages, listAttachments } from "./db";
+import { getBot } from "./bots";
 import { agentJournalMetadata, listAgentMemories, memoryBotId, memorySafeText } from "./agentMemory";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { resolveInside, workspaceRoot } from "./workspace";
@@ -35,7 +36,9 @@ export function backupAgentRun(runId: string) {
       // memorySafeText masks key-named variables; maskKnownSecrets adds the MCP tokens and env values (lib/secretValues.ts).
       const content = restricted ? agentJournalMetadata(runId, botId) : maskKnownSecrets(memorySafeText(`---\nsource: RTX Spark AI\ntype: agent-history\nbot_id: ${JSON.stringify(botId)}\nrun_id: ${JSON.stringify(runId)}\nstatus: ${JSON.stringify(run.status)}\n---\n\n${journal.content}\n## Bot memory at task completion\n\n${notes.map(note => `### ${note.key}\n\n${note.value}\n\nScope: ${note.scope}\nSource conversation: ${note.source_conversation_id || "user settings"}\n`).join("\n") || "No saved notes."}\n`));
       const digest = createHash("sha256").update(content).digest("hex").slice(0, 16);
-      const folder = `Agents/${botId}/History`;
+      // The same folder an export writes to, so one bot is one folder in the vault rather than two - the id here and
+      // the display name there. The id remains the fallback for a bot that has since been deleted.
+      const folder = `Agents/${botFolderName(botId)}/History`;
       mkdirSync(resolveInside(folder, vault), { recursive: true });
       const file = `${folder}/${memoryBotId(runId)}-${digest}.md`, destination = resolveInside(file, vault);
       try { writeFileSync(destination, content, { flag: "wx", mode: 0o600 }); }
@@ -58,6 +61,8 @@ export function saveObsidianVault(value: unknown) {
   const path = realpathSync(value); setSetting(setting, path); return path;
 }
 const slug = (value: string) => value.replace(/[<>:"/\\|?*\x00-\x1f#\[\]]/g, "-").replace(/\s+/g, " ").trim().slice(0, 90).replace(/[. ]+$/, "") || "Untitled";
+/** A bot's folder in the vault: its display name, because a person browses these. The id when the bot is gone. */
+const botFolderName = (botId: string) => { try { return slug(getBot(botId).name); } catch { return slug(botId); } };
 const safeText = (value: string) => value.replace(/[\r\n]/g, " ");
 const fence = (code: string, language = "") => { const ticks = "`".repeat(Math.max(3, ...[...code.matchAll(/`+/g)].map(match => match[0].length + 1))); return `${ticks}${language}\n${code}\n${ticks}`; };
 const link = (from: string, to: string, label: string) => `[${label}](${relative(dirname(from), to).replaceAll("\\", "/").split("/").map(encodeURIComponent).join("/")})`;
@@ -71,9 +76,25 @@ export function exportObsidian(input: { kind: "chat" | "report" | "file"; conver
   const conversationId = run?.conversation_id || input.conversationId;
   const conversation = conversationId ? getConversation(conversationId) : null;
   if (conversationId && !conversation) throw new Error("No such chat.");
-  const created = new Date().toISOString(), suffix = `${created.replace(/[:.]/g, "-")} ${randomUUID().slice(0, 8)}`;
+  const created = new Date().toISOString();
   const files: { path: string; content: string | Buffer }[] = [];
-  const note = (folder: string, title: string) => `${folder}/${slug(title)} ${suffix}.md`;
+  // Everything an export writes lands under the bot that produced it, which is what the vault is browsed by. The
+  // display name rather than the id, because a person reads these folders; renaming a bot starts a new folder and
+  // leaves the old one, which is the honest outcome of a rename.
+  // A file exported with no chat and no run behind it has no bot to belong to, and "Unassigned" says that; slug()
+  // would answer "Untitled", which reads as a bot of that name.
+  const home = `Agents/${conversation ? botFolderName(conversation.bot_id) : "Unassigned"}`;
+  const day = created.slice(0, 10);
+  /** Writing uses flag "wx" and never replaces a note, so the name has to be free before the content is built. */
+  const unique = (folder: string, stem: string, extension: string) => {
+    for (let attempt = 1; attempt <= 50; attempt += 1) {
+      const candidate = `${folder}/${stem}${attempt === 1 ? "" : ` (${attempt})`}${extension}`;
+      if (!existsSync(resolveInside(candidate, vault))) return candidate;
+    }
+    // Fifty notes of one name in one day: fall back to what this used to do for every export.
+    return `${folder}/${stem} ${created.replace(/[:.]/g, "-")} ${randomUUID().slice(0, 8)}${extension}`;
+  };
+  const note = (folder: string, title: string) => unique(`${home}/${folder}`, `${day} ${slug(title)}`, ".md");
   const header = (category: string, title: string) => `---\nsource: RTX Spark AI\ntype: ${JSON.stringify(category)}\ncreated: ${JSON.stringify(created)}\n${conversation ? `chat_id: ${JSON.stringify(conversation.id)}\n` : ""}${run ? `run_id: ${JSON.stringify(run.id)}\n` : ""}---\n\n# ${safeText(title)}\n\n`;
   let chatPath = "";
   if (conversation) {
@@ -111,12 +132,14 @@ export function exportObsidian(input: { kind: "chat" | "report" | "file"; conver
     if (!stat.isFile() || stat.size > 20 * 1024 * 1024) throw new Error("Exports are limited to 20 MiB per file.");
     const bytes = readFileSync(path), digest = createHash("sha256").update(bytes).digest("hex");
     const image = [".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(ext), markdown = [".md", ".markdown"].includes(ext);
-    mainPath = note(image ? "Reports" : markdown ? "Markdowns" : "Code reviews", basename(path));
+    // A markdown file drops its extension, or the note is called notes.md.md; a code file keeps it, because
+    // "demo.js" is what the note is about and "demo" alone would not say which file.
+    mainPath = note(image ? "Reports" : markdown ? "Markdowns" : "Code reviews", markdown ? basename(path, ext) : basename(path));
     let body = header(image ? "image" : markdown ? "markdown" : "code-review", basename(path));
     if (chatPath) body += link(mainPath, chatPath, "Source chat") + "\n\n";
     body += `Source file: ${safeText(input.file)}\n\nSnapshot exported: ${created}\n\nSHA-256: ${digest}\n\n`;
     if (image) {
-      const asset = `Assets/${slug(basename(path, ext))} ${suffix}${ext}`;
+      const asset = unique(`${home}/Assets`, `${day} ${slug(basename(path, ext))}`, ext);
       files.push({ path: asset, content: bytes }); body += "!" + link(mainPath, asset, "Exported image");
     } else {
       if (bytes.length > 2 * 1024 * 1024 || bytes.includes(0)) throw new Error("Text exports are limited to 2 MiB UTF-8 files.");
@@ -128,7 +151,7 @@ export function exportObsidian(input: { kind: "chat" | "report" | "file"; conver
   if (!mainPath) throw new Error("Choose a saved chat or file to export.");
   if (files.reduce((total, file) => total + Buffer.byteLength(file.content), 0) > 32 * 1024 * 1024) throw new Error("This export exceeds 32 MiB. Export a smaller result.");
   // Validate every destination before writing. Never replace an existing note.
-  for (const folder of OBSIDIAN_FOLDERS) { const path = resolveInside(folder, vault); mkdirSync(path, { recursive: true }); resolveInside(folder, vault); }
+  for (const file of files) mkdirSync(dirname(resolveInside(file.path, vault)), { recursive: true });
   const completed: string[] = [];
   try { for (const file of files) { const path = resolveInside(file.path, vault); writeFileSync(path, file.content, { flag: "wx" }); completed.push(path); } }
   catch (error) { for (const path of completed) { try { unlinkSync(resolveInside(path, vault)); } catch { /* Keep the original error. */ } } throw error; }

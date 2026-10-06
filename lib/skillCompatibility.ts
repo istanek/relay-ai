@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { delimiter, extname, join } from "node:path";
 import { resolveInside } from "./workspace";
 import { findDevelopmentExecutable } from "./runtimePaths";

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<title>RTX SPARK AI</title>
+<!--
+  Shown while the local server starts, because until it answers there is nothing to show and the window
+  would otherwise stay missing for several seconds with no sign that anything is happening.
+
+  Self-contained on purpose: no fonts, no images, no script from anywhere. It has to render before the
+  thing that would serve them exists. The gradient and the two sparks are build/icon.png, sampled.
+-->
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: transparent; overflow: hidden; }
+  body {
+    display: flex; flex-direction: column; justify-content: center; gap: 22px;
+    padding: 36px 40px 32px;
+    border-radius: 16px;
+    background: linear-gradient(135deg, #5a86f8 0%, #8572e3 52%, #b277da 100%);
+    color: #fff;
+    font-family: Inter, "Segoe UI", Arial, Helvetica, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+    cursor: default;
+  }
+  .mark { display: flex; align-items: center; gap: 16px; }
+  .mark svg { width: 56px; height: 56px; fill: #fff; flex-shrink: 0; }
+  h1 { font-size: 21px; font-weight: 600; letter-spacing: 0.14em; line-height: 1.2; }
+  p { margin-top: 5px; font-size: 12.5px; line-height: 1.45; color: rgba(255, 255, 255, 0.82); }
+  .track { height: 4px; border-radius: 99px; background: rgba(255, 255, 255, 0.26); overflow: hidden; }
+  .bar {
+    height: 100%; width: 0%; border-radius: 99px; background: #fff;
+    transition: width 320ms cubic-bezier(0.22, 0.61, 0.36, 1);
+  }
+  footer { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .stage { font-size: 12px; color: rgba(255, 255, 255, 0.9); }
+  .version { font-size: 11px; color: rgba(255, 255, 255, 0.6); font-variant-numeric: tabular-nums; }
+  @media (prefers-reduced-motion: reduce) { .bar { transition: none; } }
+</style>
+</head>
+<body>
+  <div class="mark">
+    <svg viewBox="0 0 48 48" aria-hidden="true">
+      <path d="M19 4 L22.4 14.6 L33 18 L22.4 21.4 L19 32 L15.6 21.4 L5 18 L15.6 14.6 Z"/>
+      <path d="M34 27 L35.9 32.1 L41 34 L35.9 35.9 L34 41 L32.1 35.9 L27 34 L32.1 32.1 Z"/>
+    </svg>
+    <div>
+      <h1>RTX SPARK AI</h1>
+      <p>Your personal agent workspace</p>
+    </div>
+  </div>
+
+  <div>
+    <div class="track"><div class="bar" id="bar"></div></div>
+    <footer>
+      <span class="stage" id="stage">Starting…</span>
+      <span class="version" id="version"></span>
+    </footer>
+  </div>
+
+<script src="splash.js"></script>
+</body>
+</html>

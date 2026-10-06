@@ -290,6 +290,9 @@ export type StreamEvent =
   // The model's own one-line summary of what this conversation is about,
   // asked for once, after the first reply.
   | { type: "title"; title: string }
+  // The roster changed during this run (create_bot). The client reloads it; the bot itself is not sent,
+  // because a profile carries its avatar image and this only needs to say "look again".
+  | { type: "bots" }
   | { type: "run"; run: AgentRun }
   | { type: "plan"; steps: PlanStep[] }
   | { type: "contract"; contract: TaskContract }

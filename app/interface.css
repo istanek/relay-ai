@@ -102,7 +102,8 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-chat-reviewing .sp-stream { padding-inline: 24px; }
 .sp-chat-reviewing .sp-composer-wrap, .sp-chat-reviewing .sp-agent-plan, .sp-chat-reviewing .sp-context-note { width: calc(100% - 48px); }
 .sp-chat-reviewing .sp-composer-meta > span:first-child { display: none; }
-.sp-code-review { display: flex; flex-direction: column; width: 48%; min-width: 320px; max-width: 1000px; flex-shrink: 0; min-height: 0; background: var(--sp-surface); border-left: 1px solid var(--sp-line); overflow: hidden; }
+/* The same weight the stacked layout below already uses: at --sp-line the two panes ran into each other. */
+.sp-code-review { display: flex; flex-direction: column; width: 48%; min-width: 320px; max-width: 1000px; flex-shrink: 0; min-height: 0; background: var(--sp-surface); border-left: 1px solid var(--sp-line-strong); overflow: hidden; }
 .sp-review-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 17px 20px; border-bottom: 1px solid var(--sp-line); }
 .sp-review-header > div { min-width: 0; }
 .sp-review-header span { display: block; color: var(--sp-muted); font-size: 10px; margin-bottom: 4px; }
@@ -182,6 +183,8 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-run-outcome button { border: 0; padding: 3px; color: inherit; background: none; font-size: 11px; }
 .sp-receipt { border: 0; margin-top: 10px; padding-top: 0; font-size: 11px; line-height: 1.7; }
 .sp-receipt summary { padding: 3px 0; }
+/* Same reason as Run activity: a long step list closes from wherever you have scrolled to. */
+.sp-receipt[open] > summary { position: sticky; top: -1px; z-index: 2; background: var(--sp-panel); }
 .sp-receipt[open] { padding-bottom: 8px; }
 .sp-receipt p, .sp-receipt li { overflow-wrap: anywhere; }
 .sp-review-note { color: var(--sp-muted); font-size: 11px; }
@@ -223,7 +226,9 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-tool-history { background: var(--sp-surface); }
 .sp-tool-progress { background: var(--sp-selected); }
 .sp-tool-history li[data-state=error] strong, .sp-tool-history li[data-state=error] small { color: var(--sp-danger); }
-.sp-agent-plan { width: min(calc(100% - 68px), 780px); align-self: center; border: 0; padding: 7px 0; max-height: 130px; font-size: 11px; }
+/* The top border, which spark.css gives this and an earlier restyle removed here, is the only thing that ends the
+   transcript above it: without it the last line is cut off mid-sentence and reads as sliding underneath. */
+.sp-agent-plan { width: min(calc(100% - 68px), 780px); align-self: center; border: 0; border-top: 1px solid var(--sp-line-strong); padding: 7px 0; max-height: 130px; font-size: 11px; }
 .sp-context-note { font-size: 10px; color: var(--sp-muted); width: min(calc(100% - 68px), 780px); align-self: center; padding: 4px 0; }
 
 /* One composer surface, with tool capabilities in a small popover. */
@@ -567,7 +572,9 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-hub-format-filter button[aria-pressed=true] { color: var(--sp-accent); background: var(--sp-selected); border-color: var(--sp-accent); }
 .sp-hub-result-format { display: inline-block; color: var(--sp-accent); font-size: 11px; margin-top: 5px; }
 .sp-model-actions:empty { display: none; }
-.sp-tool-approval { border: 1px solid var(--sp-accent); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; background: var(--sp-surface); font-size: 13px; }
+/* The card is already pinned above the composer, but it could still grow past the window and take its own buttons
+   with it: a run waiting for an answer nobody could reach. It scrolls inside itself instead, and the buttons stay. */
+.sp-tool-approval { border: 1px solid var(--sp-accent); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; background: var(--sp-surface); font-size: 13px; max-height: min(58vh, 560px); overflow: auto; overscroll-behavior: contain; }
 .sp-tool-approval header, .sp-tool-approval footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .sp-tool-approval header > span, .sp-tool-approval p, .sp-tool-approval small { color: var(--sp-muted); }
 .sp-tool-approval small { display: block; overflow-wrap: anywhere; margin-bottom: 10px; }
@@ -575,7 +582,7 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-approval-arguments { max-height: min(32vh, 280px); overflow: auto; margin: 12px 0; }
 .sp-approval-arguments > div { margin-bottom: 12px; }
 .sp-approval-arguments pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, monospace; margin: 4px 0; }
-.sp-tool-approval footer { justify-content: flex-end; margin-top: 12px; }
+.sp-tool-approval footer { justify-content: flex-end; margin-top: 12px; position: sticky; bottom: -14px; padding: 10px 0 4px; background: var(--sp-surface); }
 .sp-tool-approval button { border: 1px solid var(--sp-line-strong); border-radius: 8px; padding: 8px 12px; background: var(--sp-surface); color: var(--sp-ink); cursor: pointer; }
 .sp-tool-approval .sp-approve-once { background: #7552dd; border-color: #7552dd; color: white; }
 .sp-tool-approval button:disabled { opacity: .55; cursor: wait; }
@@ -669,3 +676,6 @@ dl.sp-window-limits { display: grid; grid-template-columns: minmax(0, 1fr); gap:
 .sp-queued-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .sp-queued-now { border: 1px solid var(--sp-accent); border-radius: 7px; padding: 3px 10px; background: var(--sp-surface); color: var(--sp-accent); font-size: 12px; font-weight: 600; cursor: pointer; }
 .sp-queued-now:hover { background: var(--sp-selected); }
+/* Shown only when the open chat's folder and the chosen one have parted company. */
+.sp-workspace-pinned { margin: -4px 9px 6px; font-size: 10px; line-height: 1.45; color: var(--sp-muted); }
+.sp-workspace-pinned strong { font-weight: 500; color: var(--sp-ink); }

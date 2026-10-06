@@ -96,13 +96,31 @@ export function readWorkspaceFile(path: string, root = workspaceRoot(), startLin
     content: start === 1 && count >= lines.length ? text : lines.slice(start - 1, start - 1 + count).join("\n") };
 }
 
+/**
+ * The same text with the line endings the file uses. A Windows file holds \r\n and a model writing a multi-line
+ * old_text into a tool call reliably sends \n, so an edit that is correct to the character fails on bytes nobody
+ * can see, and the next attempt fails the same way. This is not fuzzy matching: the text still has to match
+ * exactly, once the invisible difference is removed.
+ */
+function withFileLineEndings(text: string, file: string): string {
+  const fileHasCrlf = file.includes("\r\n"), textHasCrlf = text.includes("\r\n");
+  if (fileHasCrlf === textHasCrlf) return text;
+  return fileHasCrlf ? text.replace(/\r?\n/g, "\r\n") : text.replace(/\r\n/g, "\n");
+}
+
 export function editWorkspaceFile(path: string, oldText: string, newText: string, root = workspaceRoot(), expectedHash?: string) {
   if (!oldText) throw new Error("old_text must not be empty. Use write_file to create a file.");
   const file = readWorkspaceFile(path, root);
-  const first = file.content.indexOf(oldText);
+  let needle = oldText, first = file.content.indexOf(needle);
+  if (first === -1) {
+    const adjusted = withFileLineEndings(oldText, file.content);
+    if (adjusted !== needle) { needle = adjusted; first = file.content.indexOf(needle); }
+  }
   if (first === -1) throw new Error("old_text was not found. Read the file again and copy its exact text.");
-  if (file.content.indexOf(oldText, first + 1) !== -1) throw new Error("old_text matches more than once. Include more surrounding text.");
-  return writeWorkspaceFile(path, file.content.slice(0, first) + newText + file.content.slice(first + oldText.length), root, expectedHash ?? file.sha256);
+  if (file.content.indexOf(needle, first + 1) !== -1) throw new Error("old_text matches more than once. Include more surrounding text.");
+  // The replacement takes the file's endings too, so an edit does not leave one block in the other convention.
+  const replacement = withFileLineEndings(newText, file.content);
+  return writeWorkspaceFile(path, file.content.slice(0, first) + replacement + file.content.slice(first + needle.length), root, expectedHash ?? file.sha256);
 }
 
 /** Large blocks can be replaced without echoing their old bytes into a tool call.

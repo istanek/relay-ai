@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, shell, safeStorage, powerMonitor } from "electron";
+import { app, BrowserWindow, Menu, Notification, dialog, shell, safeStorage, powerMonitor } from "electron";
 import { createServer } from "node:net";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -226,6 +226,34 @@ function installPageRenderer() {
  * calls this when the user asks to browse, and does without it when it is not
  * there - under `npm run dev` the path gets typed instead.
  */
+/**
+ * A paused run is silent: the window may be behind something else or minimised, and the agent waits until someone
+ * notices. Windows gets a notification and the taskbar button flashes; both are ignored while the window is the one
+ * being looked at, where the card is already on screen.
+ */
+function installApprovalAlert() {
+  globalThis.__sparkChatApprovalWaiting = (request) => {
+    try {
+      const window = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+      if (!window || window.isFocused()) return;
+      window.flashFrame(true);
+      window.once("focus", () => { if (!window.isDestroyed()) window.flashFrame(false); });
+      if (!Notification.isSupported()) return;
+      const what = { write_file: "write a file", edit_file: "edit a file", run_command: "run a command", mcp_call: "call an external tool",
+        ensure_runtime: "install a development runtime", install_skill: "install a skill", install_mcp_server: "add an MCP server",
+        handoff_to_bot: "hand the task to another bot", schedule_task: "schedule a task", browser: "send a browser request", create_bot: "create a bot" }[request?.tool];
+      const notification = new Notification({
+        title: "RTX SPARK AI is waiting",
+        body: what ? `The agent asks to ${what}.` : "The agent is waiting for your approval.",
+        icon: join(projectRoot, "build", "icon.png"),
+      });
+      // Clicking it is the point: it brings the window forward, where the card with the action is.
+      notification.on("click", () => { if (!window.isDestroyed()) { if (window.isMinimized()) window.restore(); window.show(); window.focus(); } });
+      notification.show();
+    } catch { /* A notification that cannot be shown must never hold up the run. */ }
+  };
+}
+
 function installFolderPicker() {
   globalThis.__sparkChatOpenFile = (path) => shell.openPath(path);
   globalThis.__sparkChatPickFolder = async (current) => {
@@ -307,6 +335,45 @@ function createWindow(url) {
   return window;
 }
 
+/**
+ * The window shown while the local server starts. Nothing can be served until it answers, so this is a
+ * file on disk with no script, font or image fetched from anywhere.
+ */
+function createSplash() {
+  try {
+    const splash = new BrowserWindow({
+      width: 460, height: 260, frame: false, transparent: true, resizable: false, movable: true,
+      alwaysOnTop: true, skipTaskbar: false, show: false, title: "RTX SPARK AI",
+      backgroundColor: "#00000000",
+      icon: join(projectRoot, "build", process.platform === "darwin" ? "icon.png" : "icon.ico"),
+      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+    });
+    splash.once("ready-to-show", () => {
+      splash.show();
+      tellSplash(splash, 0, "", app.getVersion());
+    });
+    void splash.loadFile(join(here, "splash.html"));
+    return splash;
+  } catch {
+    // A splash that cannot open is not a reason for the app not to start.
+    return null;
+  }
+}
+
+function tellSplash(splash, percent, label, version) {
+  if (!splash || splash.isDestroyed()) return;
+  const call = version
+    ? `window.sparkSplash?.version(${JSON.stringify(version)})`
+    : `window.sparkSplash?.set(${Number(percent)}, ${JSON.stringify(String(label))})`;
+  splash.webContents.executeJavaScript(call, true).catch(() => { /* The splash is already gone. */ });
+}
+
+function closeSplash(splash) {
+  if (!splash || splash.isDestroyed()) return;
+  // Long enough for the bar to finish its last move, short enough that nobody waits for it.
+  setTimeout(() => { if (!splash.isDestroyed()) splash.close(); }, 260);
+}
+
 function showFailure(error) {
   const window = new BrowserWindow({ width: 640, height: 320, title: "RTX SPARK AI" });
   mainWindow = window;
@@ -339,13 +406,21 @@ app.whenReady().then(async () => {
   installHtmlVerifier();
   installAgentBrowser();
   installFolderPicker();
+  installApprovalAlert();
   installSecureStorage();
 
+  const splash = createSplash();
   try {
     const url = await startServer();
+    tellSplash(splash, 70, "Opening the workspace…");
     desktopLog("info", "app.started", { url, version: app.getVersion(), packaged: app.isPackaged, arch: process.arch, electron: process.versions.electron, buildDir: process.env.SPARK_BUILD_DIR || ".next" });
-    createWindow(url);
+    const window = createWindow(url);
+    // The splash goes when there is something to replace it with, not a moment before: closing it on the
+    // server's first answer would leave an empty desktop while the first page renders.
+    window.once("ready-to-show", () => { tellSplash(splash, 100, "Ready"); closeSplash(splash); });
+    window.once("closed", () => closeSplash(splash));
   } catch (error) {
+    closeSplash(splash);
     desktopLog("error", "app.start_failed", { error: String(error?.message ?? error).slice(0, 500) });
     showFailure(error);
   }

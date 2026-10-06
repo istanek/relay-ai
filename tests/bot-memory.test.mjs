@@ -10,6 +10,7 @@ import { executeRun } from "../lib/execution.ts";
 import { agentSnapshot, forgetAgentMemory, listAgentJournal, listAgentMemories, putAgentMemory, recordAgentJournal, searchSessions } from "../lib/agentMemory.ts";
 import { learnFromRun, learningEnabled, setLearningEnabled } from "../lib/learning.ts";
 import { backupAgentRun, obsidianBackupStatus, saveObsidianVault, setObsidianAutoBackup } from "../lib/obsidian.ts";
+import { getBot } from "../lib/bots.ts";
 import { resolveEndpoint } from "../lib/provider.ts";
 
 const initial = { ...process.env }, cleanups = [];
@@ -77,14 +78,16 @@ test("handoff history and opt-in Obsidian snapshots include only each bot's own 
   assert.ok(!listAgentJournal("spark")[0].content.includes("Coder-only")); assert.ok(!listAgentJournal("coder")[0].content.includes("spark recorded answer"));
   saveObsidianVault(vault); assert.equal(backupAgentRun(entry.run.id).status, "disabled");
   setObsidianAutoBackup(true); const result = backupAgentRun(entry.run.id); assert.equal(result.status, "saved"); assert.equal(result.files.length, 2);
-  const coderFile = result.files.find(path => path.includes("/coder/")), content = readFileSync(join(vault, coderFile), "utf8");
+  // One bot is one folder in the vault, under the name shown in the app rather than its id, the same as an export.
+  const coderFolder = getBot("coder").name;
+  const coderFile = result.files.find(path => path.includes(`/${coderFolder}/`)), content = readFileSync(join(vault, coderFile), "utf8");
   assert.match(content, /Status: failed/); assert.match(content, /Exit 2/); assert.match(content, /Orange private coder/);
   for (const omitted of ["Violet private Spark", "PRIVATE REASONING", "RAW TOOL PAYLOAD", "spark recorded answer"]) assert.ok(!content.includes(omitted), omitted);
   assert.deepEqual(backupAgentRun(entry.run.id).files, result.files, "Repeating a backup must not create duplicates or overwrite notes");
   saveObsidianVault(""); assert.equal(backupAgentRun(entry.run.id).status, "not-configured"); assert.equal(getRun(entry.run.id).status, "failed");
   const otherVault = join(root, "other-vault"), outside = join(root, "outside"); mkdirSync(otherVault); mkdirSync(outside); symlinkSync(outside, join(otherVault, "Agents"), "junction");
   saveObsidianVault(otherVault); assert.equal(backupAgentRun(entry.run.id).status, "error"); assert.equal(obsidianBackupStatus().status, "error"); assert.equal(getRun(entry.run.id).status, "failed");
-  assert.ok(!existsSync(join(outside, "coder")));
+  assert.ok(!existsSync(join(outside, coderFolder)));
 });
 
 test("stopped and failed tasks always journal but never request supported lessons", async () => {

@@ -23,11 +23,11 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [conversationId, runId]);
-  const decide = async (approved: boolean) => {
+  const decide = async (approved: boolean, stopAsking = false) => {
     if (!request || busy) return;
     setBusy(true); setError("");
     try {
-      const response = await fetch("/api/tool-approvals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: request.id, runId, approved }) });
+      const response = await fetch("/api/tool-approvals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: request.id, runId, approved, ...(stopAsking ? { stopAsking: true } : {}) }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not save this decision.");
       setRequest(current => current?.id === request.id ? null : current);
@@ -39,6 +39,10 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
   const schedule = request.tool === "schedule_task" ? request.schedule : undefined;
   const browser = request.tool === "browser" ? request.browser : undefined;
   const site = browser ? siteName(browser.site) : "";
+  // "Stop asking me this" belongs where the question is asked. Not for a handoff, a schedule or a browser request:
+  // those are consents to one action, not a standing mode. Not for a risky action either - that pauses in Auto mode
+  // as well, so turning the mode off would not stop it and the button would be a lie.
+  const canStopAsking = !handoff && !schedule && !browser && !request.risk;
   const title = handoff ? "Transfer this task?" : schedule ? (schedule.timing === "Once" ? "Schedule this task?" : "Schedule this recurring task?") : browser ? "Allow this browser request?" : request.risk ? "Approval required even in Auto mode" : "Approval required";
   const subtitle = handoff ? `${handoff.from.name} → ${handoff.to.name}` : schedule ? (schedule.requestedBy.id === schedule.bot.id ? `${schedule.bot.name}'s Tasks` : `${schedule.requestedBy.name} → ${schedule.bot.name}'s Tasks`) : browser ? `${STAGE_LABELS.browser} · external site` : STAGE_LABELS[request.tool] || request.tool;
   return <section className="sp-tool-approval" aria-label="Approval required">
@@ -58,7 +62,10 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
       {Object.entries(request.args).map(([key, value]) => <div key={key}><strong>{key.replaceAll("_", " ")}</strong><pre>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</pre></div>)}
     </div></details></>}
     {error && <p role="alert">{error}</p>}
-    <footer><button type="button" disabled={busy} onClick={() => void decide(false)}>{handoff ? `Keep ${handoff.from.name}` : schedule ? "Don't schedule" : browser ? "Don't allow" : "Reject and stop"}</button><button type="button" className="sp-approve-once" disabled={busy} onClick={() => void decide(true)}>{busy ? "Saving…" : handoff ? `Transfer to ${handoff.to.name}` : schedule ? "Create task" : browser ? "Allow once" : "Approve once"}</button></footer>
+    {canStopAsking && <p className="sp-modal-note">Auto approval runs file writes, edits and commands directly. A command that reaches beyond the workspace still pauses. Settings &rarr; Agent changes it back.</p>}
+    <footer><button type="button" disabled={busy} onClick={() => void decide(false)}>{handoff ? `Keep ${handoff.from.name}` : schedule ? "Don't schedule" : browser ? "Don't allow" : "Reject and stop"}</button>
+      {canStopAsking && <button type="button" disabled={busy} onClick={() => void decide(true, true)}>Approve and stop asking</button>}
+      <button type="button" className="sp-approve-once" disabled={busy} onClick={() => void decide(true)}>{busy ? "Saving…" : handoff ? `Transfer to ${handoff.to.name}` : schedule ? "Create task" : browser ? "Allow once" : "Approve once"}</button></footer>
   </section>;
 }
 

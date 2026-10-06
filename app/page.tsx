@@ -102,6 +102,12 @@ type Workspace = { root: string; files: number; canBrowse: boolean };
 /** Just the last part of a path, for a button that has no room for the rest. */
 const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
+/** Two spellings of one folder: separators and, on Windows, letter case are not a difference. */
+const samePath = (left: string, right: string) => {
+  const shape = (value: string) => value.replace(/[\\/]+$/, "").split(/[\\/]+/).join("/");
+  return shape(left).localeCompare(shape(right), undefined, { sensitivity: "accent" }) === 0;
+};
+
 /** The saved file's full location for the tooltip, in the separators the workspace path already uses. */
 function savedLocation(path: string, root?: string) {
   if (!root) return path;
@@ -136,7 +142,7 @@ const CONTINUE_PROMPT = "Continue the previous task. First inspect the last acti
 
 type ChatTurnProps = {
   turn: Turn; bot: BotProfile; historical: boolean; canContinue: boolean;
-  onOpenBot: (botId: string) => void; onReviewFile: (target: ReviewTarget) => void; onOpenConversation: (id: string) => void; onContinue: () => void;
+  onOpenBot: (botId: string) => void; onReviewFile: (target: ReviewTarget) => void; onOpenConversation: (id: string) => void; onContinue: (brief?: string) => void;
 };
 
 /**
@@ -159,6 +165,8 @@ const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, on
 
 export default function Home() {
   const [bots, setBots] = useState<BotProfile[]>([DEFAULT_BOT]);
+  // Bumped when a run creates a bot, so the roster is read again instead of waiting for the next start.
+  const [botRevision, setBotRevision] = useState(0);
   const [activeBotId, setActiveBotId] = useState("spark");
   const activeBot = bots.find(bot => bot.id === activeBotId) ?? DEFAULT_BOT;
   const [botEditor, setBotEditor] = useState<BotProfile | "new" | null>(null);
@@ -289,10 +297,11 @@ export default function Home() {
     fetch("/api/bots", { signal: controller.signal }).then(response => { if (!response.ok) throw new Error(); return response.json(); }).then(data => {
       if (controller.signal.aborted) return;
       setBots(data.bots);
-      try { const saved = localStorage.getItem("spark-chat.bot"); if (data.bots.some((bot: BotProfile) => bot.id === saved)) setActiveBotId(saved!); } catch { /* Optional UI preference. */ }
+      // Only the first read restores the remembered bot: a reload mid-conversation must not switch the speaker.
+      if (botRevision === 0) try { const saved = localStorage.getItem("spark-chat.bot"); if (data.bots.some((bot: BotProfile) => bot.id === saved)) setActiveBotId(saved!); } catch { /* Optional UI preference. */ }
     }).catch(() => { if (!controller.signal.aborted) setUploadError("Could not load bots. Reload the app to retry."); });
     return () => controller.abort();
-  }, []);
+  }, [botRevision]);
 
   const rememberChoice = useCallback((picked: Choice) => {
     const raw = encodeChoice(picked);
@@ -797,6 +806,9 @@ export default function Home() {
         case "user_message":
           setQueued(current => current.filter(item => item.id !== event.queueId));
           break;
+        case "bots":
+          setBotRevision((value) => value + 1);
+          break;
         case "title":
           setConversations((current) =>
             current.map((item) =>
@@ -867,7 +879,8 @@ export default function Home() {
   // Stable handlers for the memoised turns. Continue always sends with the latest `send`, which changes per keystroke.
   const sendRef = useRef(send);
   useLayoutEffect(() => { sendRef.current = send; });
-  const continueTask = useCallback(() => void sendRef.current(CONTINUE_PROMPT), []);
+  // The receipt supplies a brief when its review is what held the run back; otherwise the usual sentence.
+  const continueTask = useCallback((brief?: string) => void sendRef.current(brief || CONTINUE_PROMPT), []);
   const openBotView = useCallback((botId: string) => { const id = activeIdRef.current; if (id) void openConversation(id, botId); }, [openConversation]);
   const openConversationById = useCallback((id: string) => void openConversation(id), [openConversation]);
 
@@ -1013,6 +1026,9 @@ export default function Home() {
   }, [activeId, activeBotId, conversationOwner, running, runId, showAutomaticReview, loadConversations]);
 
   const shownRun = [...turns].reverse().find(turn => turn.run)?.run;
+  // A chat keeps the folder its first run used, so changing the working folder leaves open chats where they were.
+  // The button above already shows the right path; what it cannot show is that the two have parted company.
+  const pinnedElsewhere = shownRun?.workspace && workspace?.root && !samePath(shownRun.workspace, workspace.root) ? workspace.root : "";
   const visibleTurns = useMemo(() => botConversationTurns(turns, activeBotId, conversationOwner), [turns, activeBotId, conversationOwner]);
   const lastVisibleTurnId = visibleTurns.at(-1)?.id;
   const incomingHandoff = turns.flatMap(turn => turn.responses ?? []).reverse().find(part => part.handoff?.to.id === activeBotId)?.handoff;
@@ -1121,6 +1137,7 @@ export default function Home() {
             <button type="button" className="sp-sidebar-workspace" aria-label="Browse workspace" onClick={() => setWorkspaceBrowserOpen(true)} title={shownRun?.workspace || workspace?.root || "Choose a working folder"}>
               <Glyph name="folder" /><span><strong>{(shownRun?.workspace || workspace?.root || "Workspace").split(/[\\/]/).filter(Boolean).at(-1)}</strong><small>{shownRun?.workspace || workspace?.root || "Choose a working folder"}</small></span>
             </button>
+            {pinnedElsewhere && <p className="sp-workspace-pinned">This chat stays where it started. New chats use <strong>{folderName(pinnedElsewhere)}</strong>.</p>}
             <button className="sp-agent-settings-button" aria-current={agentSettingsOpen ? "page" : undefined} type="button" onClick={() => { if (canLeaveEditor()) { setTasksOpen(false); setAgentSettingsOpen(true); } }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6M15 14v6" /></svg>Settings</button>
           </div>
         </nav>

@@ -234,10 +234,10 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
 /** The speaker: its toolset sizes the catalog, its id picks the turns whose reasoning goes back (lib/reasoningEcho.ts). */
 type ToolBot = NonNullable<Parameters<typeof availableTools>[0]> & { id?: string };
 /** The catalog the speaker will actually send; a bot with a limited toolset reserves less. */
-const toolTokenEstimate = (bot?: ToolBot) => Math.ceil(Buffer.byteLength(JSON.stringify(availableTools(bot))) / 3);
+const toolTokenEstimate = (bot?: ToolBot, conversationId?: string) => Math.ceil(Buffer.byteLength(JSON.stringify(availableTools(bot, conversationId))) / 3);
 /** The response room compaction keeps free for this speaker (lib/contextPolicy.ts), for the run.capacity log. */
-export const outputReserveFor = (cfg: TurnConfig, bot?: ToolBot) =>
-  plannedOutputReserve(cfg.contextTokens ?? contextLimit(cfg.endpoint), cfg.outputReserve ?? cfg.maxTokens, toolTokenEstimate(bot));
+export const outputReserveFor = (cfg: TurnConfig, bot?: ToolBot, conversationId?: string) =>
+  plannedOutputReserve(cfg.contextTokens ?? contextLimit(cfg.endpoint), cfg.outputReserve ?? cfg.maxTokens, toolTokenEstimate(bot, conversationId));
 const MEMORY_RESERVE_TOKENS = 1700;
 /** Less room than this for a rebuilt memory is not worth a summary (or an auxiliary request for one): the envelope then
  * keeps the contract, the plan and the pointer to history_recall. */
@@ -288,7 +288,7 @@ type Plan = { units: Unit[]; kept: (unit: Unit) => boolean; selected: Unit[]; om
  */
 function planContext(conversationId: string, cfg: TurnConfig, workspace: string, pressure: number, bot: ToolBot | undefined, hard?: number): Plan {
   const state = getAgentState(conversationId);
-  const limit = cfg.contextTokens ?? contextLimit(cfg.endpoint), toolTokens = toolTokenEstimate(bot);
+  const limit = cfg.contextTokens ?? contextLimit(cfg.endpoint), toolTokens = toolTokenEstimate(bot, conversationId);
   const budget = compactionBudget(limit, toolTokens, cfg.outputReserve ?? cfg.maxTokens, pressure);
   const ceiling = hard ?? Math.floor((limit - toolTokens - 1024 - 128) * pressure);
   const wire = contextWire(cfg, workspace);
@@ -393,7 +393,7 @@ function planContext(conversationId: string, cfg: TurnConfig, workspace: string,
 export function requiredInputReserve(conversationId: string, _requestIndex: number, cfg: TurnConfig, workspace: string, pressure = 1, bot?: ToolBot): number {
   assertGoogleConversationAccess(conversationId);
   const plan = planContext(conversationId, cfg, workspace, pressure, bot);
-  const toolTokens = toolTokenEstimate(bot), limit = cfg.contextTokens ?? contextLimit(cfg.endpoint);
+  const toolTokens = toolTokenEstimate(bot, conversationId), limit = cfg.contextTokens ?? contextLimit(cfg.endpoint);
   const framing = overheadOf(plan.selected.filter(plan.kept)), inputTokens = plan.base - framing;
   // Historical memory is optional: it gets what the input leaves after the response's planned reserve
   // (lib/contextPolicy.ts), or after 1k tokens when this request's limit is smaller, so a rebuilt memory never takes the
@@ -524,7 +524,7 @@ export async function prepareMessages(conversationId: string, requestIndex: numb
   signal?.throwIfAborted();
   assertGoogleConversationAccess(conversationId);
   const limit = cfg.contextTokens ?? contextLimit(cfg.endpoint);
-  const toolTokens = toolTokenEstimate(bot);
+  const toolTokens = toolTokenEstimate(bot, conversationId);
   const hard = Math.floor((limit - cfg.maxTokens - toolTokens - 1024) * pressure);
   if (hard < 1024) throw new Error(`The model/server's ${Math.round(limit / 1024)}k context is too small for the agent's tools and reply. Choose a model with more context, or reload the local server with a larger window in Settings.`);
   let plan = planContext(conversationId, cfg, workspace, pressure, bot, hard);

@@ -1,5 +1,8 @@
 .history { margin: 12px 0; color: var(--sp-muted); font-size: 12px; }
+/* An opened block can be taller than the window, and its only control was its first line: closing it again meant
+   scrolling back up to find it. It rides the top of the transcript instead, so it closes from wherever you are. */
 .history > summary { width: fit-content; max-width: 100%; cursor: pointer; padding: 6px 0; }
+.history[open] > summary { position: sticky; top: -1px; z-index: 2; background: var(--sp-panel); }
 .history > summary > span { font-size: 11px; color: var(--sp-faint); }
 .history > summary:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 3px; border-radius: 3px; }
 .entries { list-style: none; padding: 0 14px; margin: 6px 0 0; border-left: 2px solid var(--sp-line); max-height: min(50vh, 480px); overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }

@@ -69,7 +69,7 @@ export function createHandoffCallback(deps: HandoffDeps, round: HandoffRound): (
     // The recipient's model uses its own Reasoning choice as it stood when the run started, else its connection's.
     adoptHandoffCapacity(cfg, budget, ctx.settings.maxTokens, { endpoint: speaker.endpoint, model: speaker.model, capacity: nextCapacity,
       reasoning: runReasoning(speaker.endpoint, speaker.model, ctx.modelReasoning ?? modelReasoningSnapshot()) });
-    logCapacity(ledger.speed, ctx.runId, cfg, { discoveryMs, outputSetting: ctx.settings.maxTokens, outputCeiling: budget.outputCeiling, outputReserve: outputReserveFor(cfg, speaker.bot), modelMaxOutput: nextCapacity.maxOutputTokens });
+    logCapacity(ledger.speed, ctx.runId, cfg, { discoveryMs, outputSetting: ctx.settings.maxTokens, outputCeiling: budget.outputCeiling, outputReserve: outputReserveFor(cfg, speaker.bot, ctx.conversationId), modelMaxOutput: nextCapacity.maxOutputTokens });
     guard.approved = handoff; guard.pendingReply = true; guard.repair = false;
     ledger.modelsUsed.add(`${speaker.endpoint.label}: ${speaker.model}`); deps.identity();
     ctx.emit({ type: "handoff", messageId: round.storedId, handoff });

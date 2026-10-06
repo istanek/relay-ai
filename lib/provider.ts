@@ -278,7 +278,8 @@ async function streamCompatible(messages: Message[], cfg: TurnConfig, options: S
   return result;
 }
 
-export async function completeText(endpoint: Endpoint, model: string, system: string, input: string, signal?: AbortSignal, maxTokens = 800): Promise<string> {
+export async function completeText(endpoint: Endpoint, model: string, system: string, input: string, signal?: AbortSignal, maxTokens = 800,
+  options: { allowTruncated?: boolean } = {}): Promise<string> {
   if (endpoint.type === "anthropic") return completeAnthropic(endpoint, model, system, input, combinedSignal(signal, 60000), maxTokens);
   // Titles, summaries and lessons need no deliberation: each model's lowest level (glm cannot switch thinking off).
   const response = await request({ endpoint, model, maxTokens, enableThinking: false, temperature: 0.1, reasoningEffort: "off" }, [
@@ -286,6 +287,10 @@ export async function completeText(endpoint: Endpoint, model: string, system: st
   ], false, combinedSignal(signal, 60000));
   const data = await response.json();
   reportTaskResponseUsage(response, { promptTokens: data.usage?.prompt_tokens ?? data.timings?.prompt_n, completionTokens: data.usage?.completion_tokens ?? data.timings?.predicted_n });
-  if (data.choices?.[0]?.finish_reason === "length") throw new Error("Summary was cut off; using an excerpt instead.");
-  return String(data.choices?.[0]?.message?.content ?? "").trim();
+  const content = String(data.choices?.[0]?.message?.content ?? "").trim();
+  // A model that cannot be told to stop deliberating spends the budget before its first visible character, so
+  // "length" with nothing to show means the caller must fall back. Where text did arrive, a caller that says it
+  // can live with a cut-off line gets it: half a title beats the first seventy characters of the question.
+  if (data.choices?.[0]?.finish_reason === "length" && !(options.allowTruncated && content)) throw new Error("Summary was cut off; using an excerpt instead.");
+  return content;
 }

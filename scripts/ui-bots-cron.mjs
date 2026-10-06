@@ -69,7 +69,8 @@ try {
   const idle = () => page.waitForFunction(() => document.querySelector("textarea.sp-input")?.disabled === false);
   await botTab("Forge").click(); await page.getByRole("button", { name: "Configure Forge", exact: true }).click();
   await botDialog().getByLabel("Connection", { exact: true }).selectOption("test");
-  await botDialog().getByLabel("Model", { exact: true }).fill("code-model");
+  // A list of what the connection offers, not a text box: a typed name the provider does not have used to be accepted.
+  await botDialog().getByLabel("Model", { exact: true }).selectOption("code-model");
   await botDialog().getByLabel("Personality and instructions", { exact: true }).fill("You are Forge, a practical engineering partner. Verify implementation outcomes.");
   await capture("bot-settings.png");
   await botDialog().getByRole("button", { name: "Save bot", exact: true }).click(); await botDialog().waitFor({ state: "hidden" });

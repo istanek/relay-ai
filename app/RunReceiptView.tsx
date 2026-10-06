@@ -8,12 +8,12 @@ import type { AgentRun, Attachment, RunReceipt, RunStats, ToolStageState } from 
 import type { ReviewFile } from "./CodeReview";
 import { isMarkdown, isImage, OpenHtmlButton } from "./ArtifactPreview";
 type Stage = { id: string; label: string; detail?: string; state: ToolStageState; attachments?: Attachment[] };
-import { isReviewReason, reviewGapNotes, reviewRows, reviewSummary, runNotice } from "@/lib/reviewPresentation";
+import { continuationBrief, isReviewReason, reviewGapNotes, reviewRows, reviewSummary, runNotice } from "@/lib/reviewPresentation";
 
 const NO_STAGES: Stage[] = [];
 
 /** Memoised with ChatTurn: a long chat renders its receipts again only when that turn changes. */
-export default memo(function RunReceiptView({ run, stats, error, steps, stages = NO_STAGES, onContinue, onReviewFile, onOpenConversation }: { run?: AgentRun; stats?: RunStats | null; error?: string | null; steps: number; stages?: Stage[]; onContinue?: () => void; onReviewFile?: (target: ReviewFile) => void; onOpenConversation?: (id: string) => void }) {
+export default memo(function RunReceiptView({ run, stats, error, steps, stages = NO_STAGES, onContinue, onReviewFile, onOpenConversation }: { run?: AgentRun; stats?: RunStats | null; error?: string | null; steps: number; stages?: Stage[]; onContinue?: (brief?: string) => void; onReviewFile?: (target: ReviewFile) => void; onOpenConversation?: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   const receipt = useMemo(() => {
     try { return JSON.parse(run?.receipt || "null") as RunReceipt | null; } catch { return null; /* Retain the outcome even without a valid receipt. */ }
@@ -21,6 +21,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
   const sources = useMemo(() => Array.from(new Map((receipt?.sources ?? []).map(source => [source.url, source])).values()), [receipt]);
   const commands = useMemo(() => (receipt?.commands ?? []).filter(command => typeof command?.command === "string"), [receipt]);
   const verification = receipt?.verification, notice = runNotice(run, error), review = reviewSummary(receipt?.semanticReview);
+  const brief = useMemo(() => continuationBrief(receipt?.semanticReview), [receipt]);
   // tokensPerSecond divides by the whole run, tools and review included; the model's own rate is shown beside it when measured.
   const generation = typeof stats?.speed?.decodeTps === "number" ? stats.speed.decodeTps : null;
   if (!run && !stats && !error) return null;
@@ -40,7 +41,8 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
       {stats && <p className="sp-stats">{stats.model} on {stats.endpoint} · {stats.completionTokens} tokens{stats.estimated && " (estimated)"}{generation !== null
         ? <> · <span title={stats.speed?.decodeSource === "server" ? "Generation rate measured by the server" : "Generation rate measured in the app"}>{generation} tok/s generation</span> · <span title="Output tokens over the whole run time, tools included">{stats.tokensPerSecond} tok/s overall</span></>
         : ` · ${stats.tokensPerSecond} tok/s`} · {(stats.ms / 1000).toFixed(1)}s</p>}
-      {(notice || run?.status === "needs_review") && onContinue && <button type="button" className="sp-continue" onClick={onContinue}>Continue task</button>}
+      {/* A run the reviewer held back resumes with what the reviewer said, not with the same sentence every other run gets. */}
+      {(notice || run?.status === "needs_review") && onContinue && <button type="button" className="sp-continue" onClick={() => onContinue(brief ?? undefined)}>{brief ? "Continue and address the review" : "Continue task"}</button>}
       {receipt && <><p>{receipt.changes.length} file changes · {verification ? verification.passed ? `${verification.results.length} checks passed` : "Checks failed" : "No acceptance checks run"}</p>
     {receipt.task && <small>Recorded task {receipt.task.taskId} · attempt {receipt.task.attempt} · criteria version {receipt.task.contractVersion}</small>}
     {receipt.operations?.some(operation => ["executing", "outcome_unknown"].includes(operation.state)) && <p role="alert">An action has an unknown outcome. Writing is paused for this workspace until the original operation is reviewed; it will not be repeated automatically.</p>}

@@ -314,6 +314,35 @@ export function reviewGapNotes(review: SemanticReview): string[] {
   });
 }
 
+/**
+ * What to ask the agent for when a review is the reason a run waits, as the Continue button sends it.
+ *
+ * Continue used to send one fixed sentence whatever had happened, so a run held back by Jev was resumed without a
+ * word about what Jev was unhappy with: the agent carried on and could miss the same point again. The reviewer's
+ * own words go into the brief instead - the questions it leans against, where each leans, and the criteria the
+ * evidence did not show.
+ *
+ * Null when the review is not the thing to address: supported, unavailable, an abstention that leans nowhere, or an
+ * explained blocker, which the answer already states. Then Continue sends what it always sent.
+ */
+export function continuationBrief(review?: SemanticReview | null): string | null {
+  if (!review || review.status === "supported" || review.status === "unavailable") return null;
+  const answers = reviewAnswers(review);
+  if (answers.addresses_request?.decision === "explains_blocker") return null;
+  const leaning = negativeLeans(review);
+  const { notShown } = openQuestions(review, storedThresholds(review));
+  if (review.status !== "concern" && !leaning.length && !notShown.length) return null;
+
+  const parts = [
+    "Continue the previous task. The independent reviewer did not pass this result, so address its points first.",
+    leaning.length ? `It leans toward a problem on: ${leanList(review, leaning)}.` : "",
+    notShown.length ? `The evidence did not show: ${notShown.join("; ")}.` : "",
+    review.status === "concern" && review.detail ? `Its concern: ${review.detail}` : "",
+    "For each point either do the work it is missing, or show the evidence that it is already done - a file, a command's output, a source. Do not restate the previous answer as proof of itself. Say plainly what you could not settle.",
+  ];
+  return parts.filter(Boolean).join(" ");
+}
+
 /** Presentation only: keep inconclusive review distinct from an execution failure. */
 export function runNotice(run?: AgentRun, error?: string | null): { tone: "error" | "warning" | "neutral"; title: string; message: string } | null {
   if (run?.status === "failed") return { tone: "error", title: "Task failed", message: "The agent could not finish this task." };

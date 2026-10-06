@@ -29,8 +29,17 @@ export default function BotSettings({ bot, bots, endpoints, memory, onClose, onS
       <BotIconEditor bot={draft} disabled={busy} onChange={image => set("avatarImage", image)} />
       <label>Personality and instructions<textarea aria-label="Personality and instructions" required rows={4} maxLength={4000} value={draft.instructions} onChange={event => set("instructions", event.target.value)} /></label>
       <div className="sp-task-fields">
-        <label>Connection<select aria-label="Connection" value={draft.endpoint} onChange={event => { set("endpoint", event.target.value); set("model", endpoints.find(item => item.id === event.target.value)?.models[0] || ""); }}><option value="">Use app default</option>{draft.endpoint && !endpoints.some(item => item.id === draft.endpoint) && <option value={draft.endpoint}>{draft.endpoint} (unavailable)</option>}{endpoints.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-        <label>Model<input required={Boolean(draft.endpoint)} disabled={!draft.endpoint} list="bot-models" value={draft.model} onChange={event => set("model", event.target.value)} placeholder="App default" /><datalist id="bot-models">{endpoints.find(item => item.id === draft.endpoint)?.models.map(model => <option key={model} value={model} />)}</datalist></label>
+        {/* Choosing a connection used to fill in that connection's first model, which reads as the app having
+            picked one at random. It now clears the field: the next control is where the model is chosen. */}
+        <label>Connection<select aria-label="Connection" value={draft.endpoint} onChange={event => { set("endpoint", event.target.value); set("model", ""); }}><option value="">Use app default</option>{draft.endpoint && !endpoints.some(item => item.id === draft.endpoint) && <option value={draft.endpoint}>{draft.endpoint} (unavailable)</option>}{endpoints.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+        {/* A list of what the connection actually offers, not a text box with suggestions behind it: a typed name
+            that the provider does not have was accepted and only failed at the first request. A model saved
+            earlier and since withdrawn stays selectable, and says so, the same way an unavailable connection does. */}
+        <label>Model<select aria-label="Model" required={Boolean(draft.endpoint)} disabled={!draft.endpoint} value={draft.model} onChange={event => set("model", event.target.value)}>
+          <option value="">{draft.endpoint ? "Choose a model" : "App default"}</option>
+          {draft.model && !endpoints.find(item => item.id === draft.endpoint)?.models.includes(draft.model) && <option value={draft.model}>{draft.model} (not listed now)</option>}
+          {endpoints.find(item => item.id === draft.endpoint)?.models.map(model => <option key={model} value={model}>{model}</option>)}
+        </select></label>
       </div>
       <fieldset><legend>Collaboration</legend><label className="sp-bot-check"><input type="checkbox" checked={draft.handoffs} onChange={event => set("handoffs", event.target.checked)} />Allow this bot to hand the conversation to a teammate</label>
         <p className="sp-modal-note">Choose who this bot can hand off to or ask for a second opinion. Teammates use their own models. Parallel workers return read-only findings; the coordinator compares them and decides the next step.</p>
@@ -44,7 +53,9 @@ export default function BotSettings({ bot, bots, endpoints, memory, onClose, onS
           return <label key={group.id} className="sp-bot-check" title={group.note}><input type="checkbox" checked={whole} ref={element => { if (element) element.indeterminate = partial; }} onChange={event => set("tools", event.target.checked ? [...new Set([...selected, ...group.tools])] : selected.filter(tool => !group.tools.includes(tool)))} />{group.label} <small>· {group.tools.length}</small></label>;
         })}
       </fieldset>
-      <p className="sp-modal-note">Workspace, personal profile and approval settings are shared. Each bot keeps its own task history and learned notes. Existing schedules keep their saved model. Changes apply to new runs.</p>
+      {/* The approval mode was named here without being changeable here, next to "changes apply to new runs", which
+          together read as "you cannot change it now". It is one setting for every bot, and this says where it lives. */}
+      <p className="sp-modal-note">What is on this page applies to new runs; a run already working keeps the bot it started with. The workspace, your personal profile and approvals are shared by every bot — approvals are in Settings &rarr; Agent, or on the approval card itself. Each bot keeps its own task history and learned notes, and an existing schedule keeps its saved model.</p>
       {memory && <details className="sp-bot-memory"><summary>Memory &amp; history for {draft.name}</summary>{memory}</details>}
       </div>
       {error && <p role="alert" className="sp-modal-warn">{error}</p>}
