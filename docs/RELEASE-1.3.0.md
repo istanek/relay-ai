@@ -151,8 +151,11 @@ anything — the files are yours — so there is an **Open this folder** button 
 manager does the removing.
 
 **There is a guide to what the app does**, for someone who is going to use it rather than build it:
-[FEATURES.md](FEATURES.md), linked from both READMEs. `docs/` had 44 files about how things are
-built and none about what they do.
+[FEATURES.md](FEATURES.md). `docs/` had 44 files about how things are built and none about what they
+do. It is in **Settings → About** as well as the repository: `docs/` is the one folder the release
+audit keeps out of the installer, so a guide written for users was the one thing users could not
+read. It is bundled as source (`scripts/bundle-feature-guide.mjs`), which needs no exception to that
+audit, and a test fails if the two copies drift apart.
 
 ## What this release did not do
 

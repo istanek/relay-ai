@@ -30,6 +30,17 @@
 .version { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px 24px; padding-block: 18px; margin: 24px 0 18px; border-block: 1px solid var(--sp-line); font-size: 13px; }
 .version dt { color: var(--sp-muted); }
 .version dd { margin: 0; color: var(--sp-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+/* Eleven kilobytes of guide: folded by default so About stays a short card, and scrollable when open
+   rather than pushing the version and credit off the end of the panel. */
+.guide { margin-bottom: 18px; }
+.guide summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.guideBody { max-height: min(52vh, 560px); overflow-y: auto; overscroll-behavior: contain; margin-top: 12px;
+  padding-right: 10px; font-size: 13px; line-height: 1.6; }
+.guideBody h1 { font-size: 16px; }
+.guideBody h2 { font-size: 14px; margin-top: 22px; }
+.guideBody table { border-collapse: collapse; font-size: 12px; }
+.guideBody td, .guideBody th { border: 1px solid var(--sp-line); padding: 5px 8px; text-align: left; vertical-align: top; }
+.guideBody code { font-size: 12px; }
 .credit { margin: 0; color: var(--sp-muted); font-size: 12px; }
 @media (max-width: 560px) {
   .transfer { gap: 16px; }

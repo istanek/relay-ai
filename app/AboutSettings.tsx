@@ -1,12 +1,26 @@
+"use client";
+import { useState } from "react";
 import { version } from "../package.json";
+import { FEATURE_GUIDE } from "@/lib/featureGuide";
+import { renderMarkdown } from "@/lib/markdownRender";
 import styles from "./settingsExtras.module.css";
 
+/**
+ * The guide is bundled as source (scripts/bundle-feature-guide.mjs), not read from docs/: that folder
+ * is development material the release audit keeps out of the installer, so the people the guide is
+ * written for were the only ones who could not read it.
+ */
 export default function AboutSettings() {
+  const [guideOpen, setGuideOpen] = useState(false);
   return <section className={styles.about} aria-label="About RTX SPARK AI">
     <span className={styles.aboutMark} aria-hidden="true">✦</span>
     <h3 className={styles.aboutName}>RTX SPARK AI</h3>
     <p className={styles.aboutDescription}>Your personal agent workspace.</p>
     <dl className={styles.version}><dt>Software version</dt><dd>{version}</dd></dl>
+    <details className={styles.guide} open={guideOpen} onToggle={event => setGuideOpen(event.currentTarget.open)}>
+      <summary>What this app can do</summary>
+      {guideOpen && <div className={styles.guideBody}>{renderMarkdown(FEATURE_GUIDE, {})}</div>}
+    </details>
     <p className={styles.credit}>@Igor Stanek™</p>
   </section>;
 }
