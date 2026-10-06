@@ -1,6 +1,6 @@
 {
   "name": "spark-chat",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "main": "electron/main.js",
@@ -18,7 +18,8 @@
     "dist": "node scripts/release.mjs --win",
     "icon": "node scripts/make-icon.mjs",
     "dist:mac": "node scripts/release.mjs --mac",
-    "release:audit": "node scripts/release-audit.mjs"
+    "release:audit": "node scripts/release-audit.mjs",
+    "lint": "eslint ."
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",
@@ -26,7 +27,7 @@
     "cron-parser": "5.10.1",
     "highlight.js": "^11.11.1",
     "mammoth": "^1.11.0",
-    "next": "^16.3.5",
+    "next": "^16.3.8",
     "pdfjs-dist": "^6.2.108",
     "react": "19.2.6",
     "react-dom": "19.2.6",
@@ -38,12 +39,16 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "22.19.19",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
     "electron": "^44.4.1",
     "electron-builder": "^26.0.12",
-    "typescript": "5.9.3"
+    "eslint": "^10.12.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "typescript": "5.9.3",
+    "typescript-eslint": "^8.71.1"
   },
   "description": "Personal agent workspace for chat, research, files and scheduled tasks",
   "author": "Igor Stanek",
