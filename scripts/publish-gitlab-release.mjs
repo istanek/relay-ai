@@ -6,6 +6,13 @@
  * release for the tag with one asset link per file.
  *
  *   node scripts/publish-gitlab-release.mjs [--dry] [--notes docs/RELEASE-<version>.md]
+ *   node scripts/publish-gitlab-release.mjs --replace    rebuild of an already published version
+ *
+ * `--replace` is for the case where a published build has to be corrected and the owner decides
+ * against a new version number: it overwrites the stored files and updates the release description
+ * instead of refusing. The asset links keep their URLs, so they serve the new bytes. Whoever
+ * downloaded the old build keeps a different binary under the same version - that is the cost, and
+ * it is why this is a flag someone has to type rather than the default.
  *
  * The token is the credential Git already stores for the GitLab host
  * (`git credential fill`); it is used in request headers only and never printed
@@ -20,7 +27,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const args = process.argv.slice(2), dry = args.includes("--dry");
+const args = process.argv.slice(2), dry = args.includes("--dry"), replace = args.includes("--replace");
 const option = (name, fallback) => { const index = args.indexOf(name); return index >= 0 && args[index + 1] ? args[index + 1] : fallback; };
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const version = manifest.version, tag = `v${version}`;
@@ -76,7 +83,9 @@ console.log(`Project ${project.path_with_namespace} (id ${project.id}), tag ${ta
 const tags = await call(`/repository/tags/${encodeURIComponent(tag)}`).catch(() => null);
 if (!tags) { console.error(`Tag ${tag} is not on the remote yet. Push it first.`); process.exit(2); }
 const existing = await call(`/releases/${encodeURIComponent(tag)}`).catch(() => null);
-if (existing) { console.error(`Release ${tag} already exists (${existing.assets?.links?.length ?? 0} links). Releases are immutable here; bump the version instead.`); process.exit(2); }
+if (existing && !replace) { console.error(`Release ${tag} already exists (${existing.assets?.links?.length ?? 0} links). Releases are immutable here; bump the version instead, or pass --replace to overwrite this one deliberately.`); process.exit(2); }
+if (existing) console.log(`Replacing the published ${tag} (${existing.assets?.links?.length ?? 0} links): stored files are overwritten and whoever downloaded the old build has different bytes under the same version.`);
+if (!existing && replace) { console.error(`Release ${tag} does not exist, so there is nothing to replace. Publish it without --replace.`); process.exit(2); }
 
 // A file already stored under this version with the same content is not uploaded again (a retried publish resumes).
 const stored = new Map();
@@ -101,6 +110,10 @@ for (const file of files) {
   links.push({ name, url: `https://${host}/api/v4/projects/${project.id}${packagePath}`, link_type: name.endsWith(".exe") ? "package" : "other" });
 }
 const description = readFileSync(notesPath, "utf8");
-if (dry) { console.log(`would create release ${tag} "${manifest.productName ?? "RTX SPARK AI"} ${version}" with ${links.length} links`); process.exit(0); }
-const release = await call("/releases", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tag_name: tag, name: `RTX SPARK AI ${version}`, description, assets: { links } }) });
-console.log(`Release created: https://${host}/${project.path_with_namespace}/-/releases/${encodeURIComponent(tag)} (${release.assets?.links?.length ?? 0} links)`);
+if (dry) { console.log(`would ${existing ? "update" : "create"} release ${tag} "${manifest.productName ?? "RTX SPARK AI"} ${version}" with ${links.length} links`); process.exit(0); }
+// A replaced release keeps its links: their URLs are the package paths just overwritten, so they
+// already serve the new files. Only the description is rewritten, with whatever the notes now say.
+const release = existing
+  ? await call(`/releases/${encodeURIComponent(tag)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: `RTX SPARK AI ${version}`, description }) })
+  : await call("/releases", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tag_name: tag, name: `RTX SPARK AI ${version}`, description, assets: { links } }) });
+console.log(`Release ${existing ? "updated" : "created"}: https://${host}/${project.path_with_namespace}/-/releases/${encodeURIComponent(tag)} (${release.assets?.links?.length ?? 0} links)`);
