@@ -30,14 +30,37 @@ test("the installed build is read from the record the installer already wrote", 
   // It was written since the first version and read by nothing: the app installed llama.cpp once, used it
   // forever, and could not say which build that was.
   installed({ release: "b10360", arch: "arm64", backend: "cpu", installed: 1_700_000_000_000 });
-  assert.deepEqual(installedRuntime(), { release: "b10360", backend: "cpu", arch: "arm64", installed: 1_700_000_000_000 });
+  const record = installedRuntime();
+  assert.equal(record.managed, true);
+  assert.deepEqual({ release: record.release, backend: record.backend, arch: record.arch, installed: record.installed },
+    { release: "b10360", backend: "cpu", arch: "arm64", installed: 1_700_000_000_000 });
 });
 
-test("a hand-picked server, or a damaged record, simply has no build to report", () => {
+test("a hand-placed engine is still reported, because its owner has no other way to learn its version", async () => {
+  // The first version of this read only the installer's record, which made the whole section invisible to exactly
+  // the person who had put a llama-server in C:\llama themselves. Reported here: a user running that setup saw
+  // nothing at all where the engine build was supposed to be.
   installed(null);
-  assert.equal(installedRuntime(), null);
+  const unmanaged = installedRuntime();
+  assert.equal(unmanaged.managed, false, "there is an executable, it is simply not ours");
+  assert.equal(unmanaged.release, "", "its build comes from the running server, not from a file");
+  assert.ok(unmanaged.path.endsWith("llama-server.exe"));
+
+  // And it is never offered an in-place update: that folder is not this app's to replace.
+  globalThis.sparkRuntimeCatalog = { at: Date.now(), release: "b99999", backend: "cpu" };
+  assert.equal((await runtimeUpdateStatus()).updatable, false);
+  delete globalThis.sparkRuntimeCatalog;
+});
+
+test("a record that is not an official build is treated as no record", () => {
   installed({ release: "nightly-2026-10-06", arch: "arm64", backend: "cpu" });
-  assert.equal(installedRuntime(), null, "only official bNNNN builds are a version this can compare");
+  assert.equal(installedRuntime().managed, false, "only official bNNNN builds are a version this can compare");
+});
+
+test("with no executable at all there is nothing to report", () => {
+  const root = installed(null);
+  setSetting("models.llamaExecutable", join(root, "nowhere", "llama-server.exe"));
+  assert.equal(installedRuntime(), null);
 });
 
 test("a newer build is an update, the same build is not, and an unreadable catalog is neither", async () => {

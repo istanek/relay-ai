@@ -40,7 +40,7 @@ const statusLabel = (status: DownloadJob["status"]) => status === "completed" ? 
  * mounted, so switching keeps the search, the review and the polling.
  */
 
-type RuntimeUpdate = { installed: { release: string; backend: string; arch: string; installed: number } | null; latest: { release: string; backend: string } | null; updatable: boolean };
+type RuntimeUpdate = { installed: { release: string; backend: string; arch: string; installed: number; managed: boolean; path: string } | null; latest: { release: string; backend: string } | null; updatable: boolean };
 
 /**
  * Which llama.cpp build is installed, and whether a newer one is out.
@@ -63,7 +63,13 @@ function EngineBuild({ busy, onUpdate }: { busy: boolean; onUpdate: () => void }
   }, []);
   if (!state?.installed) return null;
   const { installed, latest, updatable } = state;
-  return <p className="sp-modal-note">Engine {installed.release}{installed.backend ? ` · ${installed.backend}` : ""}
+  const build = installed.release || "build unknown";
+  // A hand-placed llama-server is not this app's folder to replace: it can be identified and compared, and the
+  // offer is to install the managed runtime beside it, never to overwrite what someone put there themselves.
+  if (!installed.managed) return <p className="sp-modal-note">Engine {build}{installed.release ? "" : " · it has not reported one yet; start the local model"} · not installed by this app ({installed.path})
+    {latest && <> · newest is {latest.release}</>}
+    <small>Updating this one is yours to do, where you put it. <button type="button" className="sp-lm-link" disabled={busy} onClick={onUpdate}>Install the managed runtime instead</button> downloads a verified build into this app&apos;s own folder and switches to it; your folder is left alone, and from then on updates are a button here.</small></p>;
+  return <p className="sp-modal-note">Engine {build}{installed.backend ? ` · ${installed.backend}` : ""}
     {latest ? updatable
       ? <> · <strong>{latest.release} is available</strong> <button type="button" className="sp-lm-link" disabled={busy} onClick={onUpdate}>Update the engine</button><small>The new build installs beside this one and is used after the local model is restarted. A failed update leaves the working engine untouched.</small></>
       : " · up to date"

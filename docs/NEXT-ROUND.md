@@ -124,11 +124,36 @@ noise. Worse, it argues for the wrong fix — the first instinct was to revert a
 Every UI conclusion in 1.3.0 therefore rests on the 1000-odd node tests, `tsc` and `eslint`; the
 Playwright scripts were kept current with the markup but are not evidence either way.
 
-**What is not known:** which step is unstable. The failures were not captured with enough detail to
-name one, and the three runs were a baseline measurement, not a diagnosis. The next person to touch
-these should run one script twenty times on a clean tree and keep the logs before changing anything —
-if it is Electron start-up timing, a longer wait fixes all of them at once; if it is one locator,
-only that one needs work.
+**Measured, 2026-10-06.** Twenty runs of `scripts/ui-conversation-reset.mjs` against unchanged 1.4.0
+code: **11 passed, 9 failed**. It is not Electron start-up timing, and it is not spread across the
+script. Every one of the nine failed inside `clean()`, called from **one line — 147**:
 
-Until then these scripts are a development aid, not a gate, and nothing should be reverted on their
-word alone.
+```js
+await bot("Mia").click(); await bot("Elon").click(); await clean();
+```
+
+Three symptoms, one cause:
+
+| | |
+|---|---|
+| 5× | line 116: the empty chat still holds a plan, context note, activity, review or response |
+| 3× | line 115: the "What shall we work on?" heading never appeared, 15 s |
+| 1× | line 120: `Context ≈` still in the composer, from the previous run |
+
+All three say the same thing: after switching bots, the previous conversation's state is still on
+screen. `selectBot` (app/page.tsx) does not detach first — it switches `activeBotId` and then either
+opens that bot's last chat or starts a new one, and `openConversation` is asynchronous. Two switches
+in a row is one click arriving while the other's load is still in flight.
+
+**This looks like a race in the app, not a defect in the test.** The assertion is deliberate —
+"Empty chat must not retain a plan, task, activity, review, or response" — and 45 % is not noise. It
+should be reproduced against the running app before anything is changed, because the fix belongs in
+whichever state survives the switch, not in a longer wait in the script.
+
+The first attempt at this measurement failed for a reason worth recording: `SPARK_PLAYWRIGHT_MODULE`
+must point at `node_modules/playwright/index.mjs`. The CommonJS `index.js` gives `_electron ===
+undefined` through `import()`, and all twenty runs die identically at launch — which looks exactly
+like a broken suite and is not one.
+
+Until the race is fixed these scripts are a development aid, not a gate, and nothing should be
+reverted on their word alone.

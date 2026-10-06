@@ -39,7 +39,9 @@
     ".next-release/types/**/*.ts",
     ".next-release/dev/types/**/*.ts",
     ".next-check/types/**/*.ts",
-    ".next-check/dev/types/**/*.ts"
+    ".next-check/dev/types/**/*.ts",
+    ".next-handoff/types/**/*.ts",
+    ".next-handoff/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

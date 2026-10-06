@@ -191,16 +191,28 @@ async function install(signal: AbortSignal) {
  * not say from its own records which build that was. It matters here - reasoning budgets need b10360 or newer
  * (lib/reasoning.ts) - so a machine set up before that worked worse with nothing to explain why.
  */
-export type InstalledRuntime = { release: string; backend: string; arch: string; installed: number };
+export type InstalledRuntime = { release: string; backend: string; arch: string; installed: number; managed: boolean; path: string };
 
+/**
+ * `managed` is the difference that decides what can be offered. A runtime this app installed has its record beside
+ * it and a folder the app owns, so it can be replaced. A llama-server someone put in C:\\llama themselves has neither:
+ * the build can still be read from what the running server reported, but its folder is not this app's to overwrite.
+ * The first version of this read only the record, which made the whole section invisible to exactly the person who
+ * had hand-placed an engine and had no other way to learn its version.
+ */
 export function installedRuntime(): InstalledRuntime | null {
+  const exe = llamaExecutable();
   try {
-    const exe = llamaExecutable();
     if (!existsSync(/* turbopackIgnore: true */ exe)) return null;
     const record = JSON.parse(readFileSync(join(exe.slice(0, exe.lastIndexOf(sep)), "spark-runtime.json"), "utf8")) as Partial<InstalledRuntime>;
-    if (!record?.release || !/^b\d+$/.test(record.release)) return null;
-    return { release: record.release, backend: String(record.backend ?? ""), arch: String(record.arch ?? ""), installed: Number(record.installed) || 0 };
-  } catch { return null; }
+    if (record?.release && /^b\d+$/.test(record.release)) {
+      return { release: record.release, backend: String(record.backend ?? ""), arch: String(record.arch ?? ""), installed: Number(record.installed) || 0, managed: true, path: exe };
+    }
+  } catch { /* No record: a hand-placed engine, which the running server can still identify. */ }
+  if (!existsSync(/* turbopackIgnore: true */ exe)) return null;
+  // The build of a hand-placed engine comes from the running server, which runtimeUpdateStatus fills in: reading it
+  // here would mean importing the model connection, and that closes a cycle back through the tool catalog.
+  return { release: "", backend: "", arch: "", installed: 0, managed: false, path: exe };
 }
 
 /**
@@ -239,9 +251,19 @@ const buildNumber = (release: string) => Number(release.replace(/^b/, "")) || 0;
  * Everything is optional - offline, or on a machine with a hand-picked llama-server, this is simply quiet.
  */
 export async function runtimeUpdateStatus(signal?: AbortSignal) {
-  const installed = installedRuntime();
+  let installed = installedRuntime();
+  if (installed && !installed.release) {
+    // "b10360-48d22e295" -> b10360, from what the running server reported to /props. Imported here, inside an async
+    // function, because a static import would close a cycle through the tool catalog.
+    try {
+      const [{ seenBuild }, { llamaBaseUrl }] = await Promise.all([import("./reasoning"), import("./localModelConnection")]);
+      const reported = String(seenBuild(llamaBaseUrl()) ?? "").match(/^(b\d+)/);
+      if (reported) installed = { ...installed, release: reported[1] };
+    } catch { /* The server has not answered yet, or there is none: the build stays unknown. */ }
+  }
   const latest = await latestRuntime(signal);
-  return { installed, latest, updatable: Boolean(installed && latest && buildNumber(latest.release) > buildNumber(installed.release)) };
+  // A newer build is only an update for a runtime this app installed: someone else's folder is not ours to replace.
+  return { installed, latest, updatable: Boolean(installed?.managed && installed.release && latest && buildNumber(latest.release) > buildNumber(installed.release)) };
 }
 
 /**

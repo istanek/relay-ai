@@ -190,6 +190,10 @@ function serverKey(baseUrl: string): string {
 export function rememberBuild(baseUrl: string, buildInfo: unknown): void {
   buildSeen.set(serverKey(baseUrl), typeof buildInfo === "string" && buildInfo.trim() ? buildInfo.trim().slice(0, 64) : null);
 }
+/** The build a server last named in /props ("b10360-48d22e295"), null if it named none, undefined before it answered. */
+export function seenBuild(baseUrl: string): string | null | undefined {
+  return buildSeen.get(serverKey(baseUrl));
+}
 /** Whether a llama-server caps thinking per request, from the build it last named; undefined before it ever answered. */
 export function knownBudget(baseUrl: string): boolean | undefined {
   const key = serverKey(baseUrl);
