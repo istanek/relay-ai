@@ -254,6 +254,26 @@ function installApprovalAlert() {
   };
 }
 
+/**
+ * A schedule that stopped itself. Unlike an approval, nobody is waiting at the screen for this - that is the
+ * point of an unattended task - so it notifies whether or not the window has focus, and says which task and why.
+ */
+function installTaskPausedAlert() {
+  globalThis.__sparkChatTaskPaused = (paused) => {
+    try {
+      if (!Notification.isSupported()) return;
+      const window = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+      const notification = new Notification({
+        title: `Schedule paused: ${String(paused?.name ?? "a task").slice(0, 60)}`,
+        body: String(paused?.reason ?? "It failed too many times in a row.").slice(0, 200),
+        icon: join(projectRoot, "build", "icon.png"),
+      });
+      notification.on("click", () => { if (window && !window.isDestroyed()) { if (window.isMinimized()) window.restore(); window.show(); window.focus(); } });
+      notification.show();
+    } catch { /* A notification that cannot be shown must never hold up the scheduler. */ }
+  };
+}
+
 function installFolderPicker() {
   globalThis.__sparkChatOpenFile = (path) => shell.openPath(path);
   globalThis.__sparkChatPickFolder = async (current) => {
@@ -407,6 +427,7 @@ app.whenReady().then(async () => {
   installAgentBrowser();
   installFolderPicker();
   installApprovalAlert();
+  installTaskPausedAlert();
   installSecureStorage();
 
   const splash = createSplash();

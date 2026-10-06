@@ -249,7 +249,7 @@ input, select, textarea { accent-color: var(--sp-accent); }
 /* A sent chip carries the path too: room for a pasted screenshot's name and its path side by side. */
 .sp-turn .sp-chip { max-width: min(100%, 520px); }
 .sp-staged-error { color: var(--sp-danger); }
-.sp-composer-meta { display: flex; justify-content: space-between; gap: 12px; margin: 9px 3px 0; color: var(--sp-muted); font-size: 10px; }
+.sp-composer-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 9px 3px 0; color: var(--sp-muted); font-size: 10px; }
 /* Model picker: compact selection, pinned items, collapsed connections. */
 .sp-model-control { max-width: min(340px, 44vw); }
 .sp-model-trigger { min-width: 178px; max-width: 340px; border-color: var(--sp-line); background: var(--sp-surface); padding: 8px 12px; border-radius: 10px; gap: 10px; }
@@ -685,3 +685,8 @@ dl.sp-window-limits { display: grid; grid-template-columns: minmax(0, 1fr); gap:
 .sp-live-steps small { color: var(--sp-faint); overflow-wrap: anywhere; }
 .sp-live-steps [data-state=active] strong { color: var(--sp-ink); }
 .sp-live-steps [data-state=error] strong, .sp-live-steps [data-state=error] > span { color: var(--sp-danger); }
+/* Always visible, because the moment someone wants to change it is the moment a run is waiting. */
+.sp-approval-mode { border: 1px solid var(--sp-line); border-radius: 20px; padding: 1px 9px; background: none; color: var(--sp-muted); font: inherit; font-size: 11px; cursor: pointer; }
+.sp-approval-mode:hover:not(:disabled) { background: var(--sp-inset); color: var(--sp-ink); }
+.sp-approval-mode[aria-pressed=true] { border-color: var(--sp-accent); color: var(--sp-accent); }
+.sp-approval-mode:disabled { opacity: .6; cursor: wait; }

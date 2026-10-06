@@ -183,6 +183,85 @@ async function install(signal: AbortSignal) {
     }
   }
 }
+
+/**
+ * The build that is installed, read from the record `install()` writes beside the binary.
+ *
+ * Until 1.4.0 this file was written and never read: the app installed llama.cpp once, used it forever, and could
+ * not say from its own records which build that was. It matters here - reasoning budgets need b10360 or newer
+ * (lib/reasoning.ts) - so a machine set up before that worked worse with nothing to explain why.
+ */
+export type InstalledRuntime = { release: string; backend: string; arch: string; installed: number };
+
+export function installedRuntime(): InstalledRuntime | null {
+  try {
+    const exe = llamaExecutable();
+    if (!existsSync(/* turbopackIgnore: true */ exe)) return null;
+    const record = JSON.parse(readFileSync(join(exe.slice(0, exe.lastIndexOf(sep)), "spark-runtime.json"), "utf8")) as Partial<InstalledRuntime>;
+    if (!record?.release || !/^b\d+$/.test(record.release)) return null;
+    return { release: record.release, backend: String(record.backend ?? ""), arch: String(record.arch ?? ""), installed: Number(record.installed) || 0 };
+  } catch { return null; }
+}
+
+/**
+ * The newest official build this machine would install, or null when the catalog cannot be read.
+ *
+ * Answered from one cached look at the release list, because Settings asks whenever it is opened and upstream
+ * publishes several builds a day: a stale answer for an hour is better than a rate limit. Never installs
+ * anything - a new llama.cpp build can change how a model behaves, so updating stays the user's decision.
+ */
+const CATALOG_TTL = 3600_000;
+const catalog = globalThis as typeof globalThis & { sparkRuntimeCatalog?: { at: number; release: string; backend: string } | null };
+
+export async function latestRuntime(signal?: AbortSignal): Promise<{ release: string; backend: string } | null> {
+  if (!runtimeSupport("llama").automatic) return null;
+  if (catalog.sparkRuntimeCatalog && Date.now() - catalog.sparkRuntimeCatalog.at < CATALOG_TTL) return catalog.sparkRuntimeCatalog;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  signal?.addEventListener("abort", () => controller.abort(), { once: true });
+  try {
+    const response = await officialFetch("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10", controller.signal);
+    const releases = await response.json();
+    if (!Array.isArray(releases)) return null;
+    // The same choice the installer would make, so "newer available" never offers a build this machine cannot use.
+    const chosen = chooseWindowsAssets(releases, nativeArchitecture(), await cudaVersion(controller.signal).catch(() => null));
+    catalog.sparkRuntimeCatalog = { at: Date.now(), release: chosen.release, backend: chosen.backend };
+    return catalog.sparkRuntimeCatalog;
+  } catch { return null; }
+  finally { clearTimeout(timer); }
+}
+
+/** b10360 -> 10360, for comparing two official builds. */
+const buildNumber = (release: string) => Number(release.replace(/^b/, "")) || 0;
+
+/**
+ * What Settings shows about the engine: what is installed, what is newest, and whether that is an upgrade.
+ * Everything is optional - offline, or on a machine with a hand-picked llama-server, this is simply quiet.
+ */
+export async function runtimeUpdateStatus(signal?: AbortSignal) {
+  const installed = installedRuntime();
+  const latest = await latestRuntime(signal);
+  return { installed, latest, updatable: Boolean(installed && latest && buildNumber(latest.release) > buildNumber(installed.release)) };
+}
+
+/**
+ * Install the newest build even though one is already there.
+ *
+ * The download, checksum, architecture and `--version` checks are the first install's, unchanged: the new build
+ * goes into its own folder and the setting moves to it only once all of that passed, so a failed update leaves
+ * the working engine exactly where it was. A llama-server already running keeps its own executable until it is
+ * restarted, which is what the caller is told.
+ */
+export function startRuntimeUpdate() {
+  const current = manager();
+  if (current.promise) return nativeRuntimeStatus();
+  current.state = { phase: "checking", message: "Checking for a newer llama.cpp build", downloaded: 0, total: 0 };
+  const controller = new AbortController(); current.controller = controller;
+  current.promise = install(controller.signal).finally(() => { current.promise = undefined; current.controller = undefined; });
+  void current.promise.catch(() => {});
+  return nativeRuntimeStatus();
+}
+
 export function ensureLlamaRuntime(signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted();
   const current = manager();

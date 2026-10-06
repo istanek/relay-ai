@@ -141,8 +141,21 @@ function reconcileTasks() {
       : `Last run ${status}${reason ? `: ${reason}` : ""}. ${SCHEDULE_FAILURE_LIMIT - failures} more failure${SCHEDULE_FAILURE_LIMIT - failures === 1 ? "" : "s"} in a row will pause this schedule.`;
     db().prepare("UPDATE scheduled_tasks SET active_run=NULL,consecutive_failures=?,enabled=CASE WHEN ? THEN 0 ELSE enabled END,last_error=? WHERE id=? AND active_run=?")
       .run(failures, pause ? 1 : 0, message, task.id, task.active_run);
+    // A schedule that stops itself is the one thing nobody is watching for: the point of an unattended
+    // task is that you are not looking at the Tasks panel where it says "Paused". The desktop shell
+    // turns this into a notification; everywhere else it stays what it was, a line in the log.
+    if (pause) taskPaused({ name: task.name, reason: message });
   }
 }
+/**
+ * Told to the desktop shell, which decides whether to notify (electron/main.js). Nothing here depends on
+ * Electron: under `next dev`, in a test or on a server this is simply absent and the pause is logged as before.
+ */
+function taskPaused(paused: { name: string; reason: string }) {
+  try { (globalThis as { __sparkChatTaskPaused?: (paused: { name: string; reason: string }) => void }).__sparkChatTaskPaused?.(paused); }
+  catch { /* A notification that cannot be shown must never hold up the scheduler. */ }
+}
+
 const shared = globalThis as typeof globalThis & {
   sparkTaskTimer?: ReturnType<typeof setInterval>; sparkTaskStopped?: boolean;
   sparkTaskJobs?: Set<Promise<unknown>>; __sparkStopScheduler?: () => void;

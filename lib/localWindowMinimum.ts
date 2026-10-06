@@ -1,4 +1,4 @@
-import { tools } from "./tools";
+import { availableTools } from "./tools";
 import { systemPrompt } from "./prompts";
 
 /**
@@ -9,11 +9,16 @@ import { systemPrompt } from "./prompts";
  * create_bot and update_bot are left out for the same reason by a different route: they join a conversation only once
  * one has asked about a bot (lib/botBuilding.ts), so counting them here would raise the window every local model must
  * have for schemas almost no request carries. The conversation that does ask budgets them like any other tool.
+ *
+ * The rest is read from availableTools(), which is what requests actually send: an installation with no Google account
+ * and no MCP server does not carry their schemas, so it should not be told it needs a window to hold them. Measured on
+ * this catalog, counting them regardless cost about 3,300 tokens - the difference between needing a 16k local model and
+ * a 13k one. Connecting an account raises the figure again, honestly, because from then on the requests do carry it.
  */
 const OUTSIDE_THE_FLOOR = new Set(["browser", "create_bot", "update_bot"]);
 
 export function reservedInputTokens(): number {
-  const floorTools = tools.filter(tool => !OUTSIDE_THE_FLOOR.has(tool.function.name));
+  const floorTools = availableTools().filter(tool => !OUTSIDE_THE_FLOOR.has(tool.function.name));
   return Math.ceil((Buffer.byteLength(JSON.stringify(floorTools)) + Buffer.byteLength(systemPrompt("[workspace]"))) / 3) + 2048;
 }
 

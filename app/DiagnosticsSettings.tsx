@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import type { DiagnosticsReport } from "@/lib/diagnostics";
 import { reviewWeekLine } from "@/lib/reviewPresentation";
 import { LocalWindowLimits } from "./LocalWindowLimits";
@@ -50,6 +50,60 @@ function SpeedSection({ speed }: { speed: DiagnosticsReport["speed"] }) {
 }
 
 /** Where this app keeps its data, what it is connected to and what the log complained about, in one copyable report. Read-only; never shows a key. */
+
+type Backup = { name: string; bytes: number; created: number };
+
+/**
+ * The daily copies of the conversations, and the way back to one.
+ *
+ * 1.3.0 shipped the saving side and nothing that could use it: seven good copies could sit beside a
+ * database the app refused to open, with nothing in the interface mentioning them. Restoring replaces
+ * the live database, so it asks first, it refuses while a run is working, and the file it replaces is
+ * kept beside the new one rather than deleted.
+ */
+function BackupSection() {
+  const [backups, setBackups] = useState<Backup[] | null>(null);
+  const [busy, setBusy] = useState(""), [note, setNote] = useState(""), [failed, setFailed] = useState("");
+  const [confirming, setConfirming] = useState("");
+  const load = useCallback(async () => {
+    try {
+      const response = await fetch("/api/backups");
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not list the backups.");
+      setBackups(data.backups);
+    } catch (error) { setFailed((error as Error).message); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  const act = async (body: Record<string, unknown>, label: string) => {
+    setBusy(label); setFailed(""); setNote("");
+    try {
+      const response = await fetch("/api/backups", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "That did not work.");
+      setBackups(data.backups);
+      setNote(data.restored ? "Restored. Close and reopen the app to read the restored conversations; the database it replaced is kept beside it." : data.status === "saved" ? `Copied as ${data.file}.` : "Nothing to do.");
+    } catch (error) { setFailed((error as Error).message); }
+    finally { setBusy(""); setConfirming(""); }
+  };
+  return <>
+    <h3>Backups</h3>
+    <p className="sp-modal-note">A copy of the conversations is taken once a day and the last seven are kept. Restoring replaces the database in use; the one it replaces is kept beside it, so a restore of the wrong day is itself undoable.</p>
+    <div className="sp-diagnostics-actions">
+      <button type="button" onClick={() => void act({ action: "backup" }, "backup")} disabled={Boolean(busy)}>{busy === "backup" ? "Copying…" : "Back up now"}</button>
+    </div>
+    {note && <p role="status">{note}</p>}
+    {failed && <p role="alert">{failed}</p>}
+    {backups?.length ? <dl>{backups.map(backup => <Fragment key={backup.name}>
+      <dt>{backup.name.slice("spark-chat-".length, -3)}</dt>
+      <dd>{megabytes(backup.bytes)}<small> · {new Date(backup.created).toLocaleString()}</small>
+        {confirming === backup.name
+          ? <> <button type="button" onClick={() => void act({ action: "restore", name: backup.name }, backup.name)} disabled={Boolean(busy)}>{busy === backup.name ? "Restoring…" : "Replace the database"}</button> <button type="button" onClick={() => setConfirming("")}>Cancel</button></>
+          : <> <button type="button" onClick={() => { setConfirming(backup.name); setNote(""); setFailed(""); }} disabled={Boolean(busy)}>Restore</button></>}
+      </dd>
+    </Fragment>)}</dl> : <p className="sp-modal-note">{backups ? "No copy yet. One is taken the first time the app runs on a new day." : "Reading…"}</p>}
+  </>;
+}
+
 export default function DiagnosticsSettings() {
   const [report, setReport] = useState<DiagnosticsReport | null>(null);
   const [error, setError] = useState(""), [copied, setCopied] = useState(false), [loading, setLoading] = useState(false);
@@ -84,6 +138,7 @@ export default function DiagnosticsSettings() {
         <dt>Log</dt><dd>{report.profile.logFile ?? "logging is off"}</dd>
         <dt>Workspace</dt><dd>{report.profile.workspace}</dd>
       </dl>
+      <BackupSection />
       <h3>Connections</h3>
       {report.connections.length ? <table><thead><tr><th>Id</th><th>Label</th><th>Type</th><th>Host</th><th>Key</th><th>Reasoning</th><th>Context cap</th></tr></thead><tbody>
         {report.connections.map(connection => <tr key={connection.id}><td>{connection.id}</td><td>{connection.label}</td><td>{connection.type}</td><td>{connection.host}</td><td>{connection.hasKey ? "configured" : "none"}</td><td>{connection.reasoning}</td><td>{connection.contextCap ? connection.contextCap.toLocaleString("en-US") : "Agent setting"}</td></tr>)}

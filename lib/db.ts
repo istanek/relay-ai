@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentRun, ConversationDelegation, PlanStep, RunStats, RunStatus, TaskContract, Verification, RunReceipt } from "./types";
 import { migrateTaskSchema, finishTaskAttempt, taskTransaction } from "./taskSchema";
@@ -99,14 +99,46 @@ export function dbPath() {
   return process.env.SPARK_CHAT_DB ?? join(process.cwd(), "data", "spark-chat.db");
 }
 
+/**
+ * Open the database, or fail with the one fact that helps: there are backups, and here they are.
+ *
+ * This file has been corrupted once already. Until now that meant an unhandled throw at startup with seven good
+ * daily copies sitting in a folder nothing mentioned. The copies are listed here rather than restored: replacing
+ * a database is the user's decision, taken in Settings > Diagnostics, never a repair the app performs on the way
+ * past an error it does not understand.
+ *
+ * Read directly rather than through lib/dbBackup.ts, which needs a working database for its own settings row -
+ * and this runs precisely when there is not one.
+ */
+function openOrExplain(path: string): DatabaseSync {
+  let handle;
+  try {
+    // SQLite does not read the file to open it: a damaged one opens and fails on the first statement, so the
+    // journal mode this needs anyway is what proves the file is a database.
+    handle = new DatabaseSync(path);
+    handle.exec("PRAGMA journal_mode = WAL");
+    return handle;
+  } catch (error) {
+    try { handle?.close(); } catch { /* Nothing usable to close. */ }
+    let copies: string[] = [];
+    try {
+      copies = readdirSync(join(dirname(path), "backups")).filter(name => /^spark-chat-\d{4}-\d{2}-\d{2}\.db$/.test(name)).sort().reverse();
+    } catch { /* No backup folder: say so by saying nothing about copies. */ }
+    const reason = String((error as Error)?.message ?? error);
+    log("error", "db.open_failed", { path, reason: reason.slice(0, 200), backups: copies.length });
+    throw new Error(copies.length
+      ? `The conversation database could not be opened (${reason}). ${copies.length} backup${copies.length === 1 ? " is" : "s are"} available, the newest from ${copies[0].slice("spark-chat-".length, -3)}. Open Settings > Diagnostics to restore one; nothing is deleted.`
+      : `The conversation database could not be opened (${reason}). No backup was found beside it in ${join(dirname(path), "backups")}.`);
+  }
+}
+
 export function db(): DatabaseSync {
   if (globalForDb.sparkChatDb) return globalForDb.sparkChatDb;
 
   const path = dbPath();
   mkdirSync(dirname(path), { recursive: true });
 
-  const handle = new DatabaseSync(path);
-  handle.exec("PRAGMA journal_mode = WAL");
+  const handle = openOrExplain(path);
   handle.exec("PRAGMA foreign_keys = ON");
   // The one place that says which file holds the history; a wrong path here is otherwise invisible from outside the process.
   log("info", "db.opened", { path, cwd: process.cwd(), pages: (handle.prepare("PRAGMA page_count").get() as { page_count: number }).page_count });
@@ -704,6 +736,11 @@ const withoutBlock = (row: (AgentRun & { context_block?: string }) | undefined):
 
 export function getRun(id: string): AgentRun | null {
   return withoutBlock(db().prepare("SELECT * FROM runs WHERE id = ?").get(id) as AgentRun | undefined) ?? null;
+}
+
+/** Whether any run is working right now, for an action that must not replace the file one is writing into. */
+export function hasRunningRun(): boolean {
+  return Boolean(db().prepare("SELECT 1 FROM runs WHERE status = 'running' LIMIT 1").get());
 }
 
 export function listRuns(conversationId: string): AgentRun[] {

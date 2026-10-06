@@ -214,8 +214,10 @@ gives `(2)`; nothing is overwritten.
 ## Known limits
 
 - **The installers are not signed.** Windows will show a SmartScreen warning.
-- **ARM64 has not been run natively.** The build is verified file by file, but nobody has started
-  it on an ARM machine.
+- **Nothing automatically launches the packaged installer's app.** The release audit checks package
+  integrity and executes nothing — that is what `arm64NativeExecution: false` in its proof means, and
+  it says the same on x64. The app itself is developed and used on Windows ARM64 daily; what has no
+  check is the installed build starting from its own installer rather than from a development one.
 - **Google is read-only** and will stay that way until it is asked for.
 - **macOS builds** must be produced on a Mac; they are not made by the Windows pipeline.
 - **The agents' browser is the agent's**, not yours — it has no bookmarks, no profile, no sign-ins

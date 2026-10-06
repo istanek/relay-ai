@@ -15,9 +15,9 @@ be produced on a Mac or a macOS CI runner.
 What the app can do, for someone who is going to use it:
 [the feature guide](docs/FEATURES.md).
 
-Version **1.3.0**: [release notes](docs/RELEASE-1.3.0.md).
+Version **1.4.0**: [release notes](docs/RELEASE-1.4.0.md).
 Download the Windows x64 and ARM64 installers from the
-[GitLab release](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.3.0).
+[GitLab release](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.4.0).
 
 Continuing development on another computer: start with the
 [technical handoff](docs/TECHNICAL-HANDOFF.md) for setup, verification and remaining work.

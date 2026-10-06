@@ -6,7 +6,7 @@ import { runToolOperation } from "./toolOperations";
 import { backgroundLimitError, pollBackgroundCommand, startBackgroundCommand } from "./backgroundCommands";
 import { assertTaskContractMutable, recordTaskContract, markTaskAction } from "./taskCoordinator";
 import type { BotProfile, BotHandoff } from "./botTypes";
-import { RECALL_PAGE_BYTES, recall } from "./observations";
+import { RECALL_PAGE_BYTES, recall, splitHandle } from "./observations";
 import { listAttachments, listMessages, listObservations, saveContract, savePlan, saveVerification } from "./db";
 import { fetchPage, search, searchProvider } from "./search";
 import { editWorkspaceFile, editWorkspaceLines, listWorkspace, readWorkspaceFile, runWorkspaceCommand, searchWorkspace, workspaceRoot, writeWorkspaceFile } from "./workspace";
@@ -160,6 +160,24 @@ export const tools: ToolDefinition[] = [
 ];
 
 /** The catalog a speaker sees: the worker policy, service availability and, when the bot limits its tools, its allow-list. A bot that cannot hand off does not see handoff_to_bot. */
+/**
+ * The same file, already read in this run and unchanged since: the handle of that earlier result, or
+ * null. Matched on path, range and content hash, so a file edited between the two reads is read again.
+ * Only this run's own results count - a previous run's are not in the context this one is building.
+ */
+function earlierRead(context: ToolContext, file: { path: string; sha256: string; startLine: number }): string | null {
+  if (!context.runId) return null;
+  for (const row of listMessages(context.conversationId)) {
+    if (row.role !== "tool" || row.name !== "read_file" || row.run_id !== context.runId) continue;
+    const { handle, content } = splitHandle(row.content);
+    let earlier;
+    try { earlier = JSON.parse(content) as { path?: string; sha256?: string; startLine?: number; unchanged?: boolean }; } catch { continue; }
+    if (earlier.unchanged || earlier.path !== file.path || earlier.sha256 !== file.sha256 || earlier.startLine !== file.startLine) continue;
+    return `You already read this file in this run and it has not changed since. Its content is in that earlier result${handle ? `, and in ${handle} for obs_recall` : ""}.`;
+  }
+  return null;
+}
+
 export const availableTools = (bot?: Pick<BotProfile, "tools" | "handoffs" | "teammates">, conversationId?: string) => tools.filter(tool => {
   const name = tool.function.name;
   if (!workerToolAllowed(name)) return false;
@@ -357,6 +375,12 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     }
     case "read_file": {
       const file = readWorkspaceFile(args.path as string, root, args.start_line as number | undefined, args.max_lines as number | undefined);
+      const again = earlierRead(context, file);
+      // A run was observed reading the same 174 KB file four times, each read archived as its own
+      // observation and sent in full until a compaction step packed it. The second copy of an unchanged
+      // file is pure cost, so it is replaced by a pointer at the first - which is in this run's history
+      // and, when it was large enough to be archived, in obs_recall. Nothing is withheld.
+      if (again) return { result: { path: file.path, sha256: file.sha256, bytes: file.bytes, totalLines: file.totalLines, unchanged: true, note: again }, detail: `${file.path} - unchanged since your earlier read` };
       return { result: file, detail: `${file.path} - ${file.bytes} bytes` };
     }
     case "view_image": {

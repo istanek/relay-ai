@@ -18,7 +18,7 @@ import { POST as testConnection } from "../app/api/agent-settings/test/route.ts"
 import { GET as getModels } from "../app/api/models/route.ts";
 import { fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 import { contextFor } from "../lib/localModels.ts";
-import { minimumLocalWindow } from "../lib/localWindowMinimum.ts";
+import { minimumLocalWindow, reservedInputTokens } from "../lib/localWindowMinimum.ts";
 import { clearModelContextCache, modelContext } from "../lib/modelContext.ts";
 import { choiceDecision, noulDecision, onlyPartialReview, reviewGapNotes, reviewRows, reviewSummary } from "../lib/reviewPresentation.ts";
 import { evidenceCoverage, reviewGaps } from "../lib/reviewCoverage.ts";
@@ -156,27 +156,37 @@ test("the local connection's window: shown from LLAMA_MAX_CTX until saved, then 
   assert.deepEqual(mirrorLog(root).at(-1), { previous: 16384, window: null });
   payload.connections.endpoints[1].contextTokens = 16384;
   payload.connections.endpoints[0].contextTokens = 16384;
-  const cloudCap = await save(); assert.equal(cloudCap.status, 400); assert.match(cloudCap.body.error, /Each connection needs at least 31,000/);
+  // Derived like the route derives it: this save's output limit (16,384 above) plus what every request
+  // sends before any history, so the catalog growing or shrinking does not make this test wrong.
+  const perConnection = Math.ceil((16384 + reservedInputTokens()) / 1000) * 1000;
+  const cloudCap = await save(); assert.equal(cloudCap.status, 400);
+  assert.match(cloudCap.body.error, new RegExp(`Each connection needs at least ${perConnection.toLocaleString("en-US")}`));
   payload.connections.endpoints[0].contextTokens = null; payload.connections.endpoints[1].contextTokens = 8192;
-  const tooSmall = await save(); assert.equal(tooSmall.status, 400); assert.match(tooSmall.body.error, /local server window needs at least 16,000/);
+  const tooSmall = await save(); assert.equal(tooSmall.status, 400);
+  assert.match(tooSmall.body.error, new RegExp(`local server window needs at least ${minimumLocalWindow().toLocaleString("en-US")}`));
 });
 
 test("an LLAMA_MAX_CTX below the smallest local window is raised to it, so the field, the launch and every settings save agree", async () => {
   const root = setup(), config = process.env.SPARK_CHAT_CONFIG_FILE;
   localWindowEnv(root, "8192");
   writeFileSync(config, "LLAMA_MAX_CTX=8192\n");
-  assert.equal(minimumLocalWindow(), 16000, "the agent's tools, its system prompt and a short reply");
-  assert.equal(contextFor({ trainedContext: 262144 }), 16000, "the launch is not left too small for any request");
+  // The floor is read, not pinned: it is the agent's tools, its system prompt and a short reply, and the
+  // catalog an installation actually sends decides it (lib/localWindowMinimum.ts). What is under test is
+  // that a smaller requested window is raised to whatever that floor is, everywhere, consistently.
+  const floor = minimumLocalWindow();
+  assert.ok(floor > 8192 && floor % 1000 === 0, `a floor above the requested 8,192, in whole thousands: ${floor}`);
+  assert.equal(contextFor({ trainedContext: 262144 }), floor, "the launch is not left too small for any request");
   assert.equal(contextFor({ trainedContext: 8192 }), 8192, "never above what the model was trained for");
   const payload = await (await getSettings()).json(), local = payload.connections.endpoints[1];
-  assert.deepEqual([local.contextTokens, local.contextFrom, local.contextRequested], [16000, "LLAMA_MAX_CTX", 8192], "shown raised, with the value as written");
-  // Before, the field showed 8,192 and every save failed: "The local server window needs at least 16,000 tokens".
+  assert.deepEqual([local.contextTokens, local.contextFrom, local.contextRequested], [floor, "LLAMA_MAX_CTX", 8192], "shown raised, with the value as written");
+  // Before, the field showed 8,192 and every save failed: "The local server window needs at least N tokens".
   const saved = await saveSettings(request({ ...payload.settings, approvalMode: "ask", connections: payload.connections }));
   assert.equal(saved.status, 200, await saved.clone().text());
-  assert.match(readFileSync(config, "utf8"), /^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=16000$/m); assert.match(readFileSync(config, "utf8"), /^LLAMA_MAX_CTX=16000$/m);
-  assert.deepEqual(mirrorLog(root), [{ previous: 8192, window: 16000 }]);
+  assert.match(readFileSync(config, "utf8"), new RegExp(`^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=${floor}$`, "m"));
+  assert.match(readFileSync(config, "utf8"), new RegExp(`^LLAMA_MAX_CTX=${floor}$`, "m"));
+  assert.deepEqual(mirrorLog(root), [{ previous: 8192, window: floor }]);
   const after = (await (await getSettings()).json()).connections.endpoints[1];
-  assert.deepEqual([after.contextTokens, after.contextFrom, after.contextRequested], [16000, undefined, undefined]);
+  assert.deepEqual([after.contextTokens, after.contextFrom, after.contextRequested], [floor, undefined, undefined]);
   // Without a local connection there is nothing to copy: LLAMA_MAX_CTX keeps deciding the launch, untouched.
   writeFileSync(config, "LLAMA_MAX_CTX=65536\n"); process.env.LLAMA_MAX_CTX = "65536";
   const cloudOnly = { ...payload.connections, endpoints: [payload.connections.endpoints[0]] };

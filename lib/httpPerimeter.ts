@@ -30,6 +30,9 @@ const READ_POST: Policy = { methods: ["GET", "HEAD", "POST"], body: "json" };
  * to this app origin's authentication. */
 export const API_POLICIES: Record<string, Policy> = {
   "/api/accounts": READ_POST, "/api/agent-memory": READ_POST,
+  // Listing the daily copies, taking one, and putting one back: the restore replaces the live database, so it is
+  // a POST the user makes from Settings > Diagnostics and never a GET anything could follow into.
+  "/api/backups": READ_POST,
   "/api/agent-settings": READ_POST, "/api/agent-settings/test": JSON_POST,
   "/api/agent-settings/test-search": JSON_POST, "/api/artifacts": READ_POST,
   "/api/bots": READ_POST, "/api/bots/icon": READ_POST,
@@ -44,7 +47,9 @@ export const API_POLICIES: Record<string, Policy> = {
   "/api/model-choice": JSON_POST, "/api/model-library": READ_POST,
   "/api/model-recommendations": READ, "/api/models": READ,
   "/api/obsidian": READ_POST, "/api/tasks": READ_POST,
-  "/api/tasks/review": JSON_POST, "/api/tool-approvals": READ_POST,
+  "/api/tasks/review": JSON_POST,
+  // PATCH is the approval mode, switched from the composer either way (app/ApprovalMode.tsx).
+  "/api/tool-approvals": { methods: ["GET", "HEAD", "POST", "PATCH"], body: "json" },
   "/api/ui-preferences": { methods: ["GET", "HEAD", "PATCH"], body: "json" },
   "/api/upload": { methods: ["POST"], body: "multipart" },
   "/api/workspace": { methods: ["GET", "HEAD", "POST", "PATCH"], body: "json" },

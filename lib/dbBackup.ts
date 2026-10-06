@@ -1,6 +1,6 @@
-import { mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { db, dbPath, getSetting, setSetting } from "./db";
+import { closeDb, db, dbPath, getSetting, setSetting } from "./db";
 import { log } from "./log";
 
 /**
@@ -67,6 +67,38 @@ export function backupDatabase(options: { force?: boolean; now?: number } = {}):
   } catch (error) {
     log("warn", "db.backup_failed", { error: String((error as Error)?.message ?? error).slice(0, 200) });
     return { status: "failed", reason: "The copy could not be written. The database itself is untouched." };
+  }
+}
+
+
+/**
+ * Put a backup back.
+ *
+ * Taking copies and having no way to use them is a hope, not a safety net: 1.3.0 shipped the saving side and
+ * stopped there, so seven good copies could sit beside a database the app refused to open. This is the way back.
+ *
+ * Nothing is deleted. The database in place is moved aside under a dated name first, so a restore of the wrong
+ * day is itself undoable, and the restore is a plain file copy because the source is already a consistent
+ * `VACUUM INTO` image. The database is closed first and left closed: the next db() opens the restored file.
+ */
+export function restoreDatabase(name: string): { status: "restored" | "failed"; replaced?: string; reason?: string } {
+  if (dbPath() === ":memory:") return { status: "failed", reason: "This run uses an in-memory database." };
+  if (!/^spark-chat-\d{4}-\d{2}-\d{2}\.db$/.test(name)) return { status: "failed", reason: "Choose one of the listed backups." };
+  const source = join(backupFolder(), name);
+  if (!existsSync(source)) return { status: "failed", reason: `${name} is no longer there. Refresh the list.` };
+  try {
+    const live = dbPath(), aside = `${live}.replaced-${stamp(new Date())}-${Date.now()}`;
+    closeDb();
+    // The write-ahead log and shared-memory file belong to the database being replaced; left behind, SQLite would
+    // read them against the restored pages.
+    if (existsSync(live)) renameSync(live, aside);
+    for (const suffix of ["-wal", "-shm"]) { try { if (existsSync(live + suffix)) renameSync(live + suffix, aside + suffix); } catch { /* Gone already. */ } }
+    copyFileSync(source, live);
+    log("warn", "db.restored", { from: name, replaced: aside.split(/[\\/]/).pop() });
+    return { status: "restored", replaced: aside };
+  } catch (error) {
+    log("warn", "db.restore_failed", { from: name, error: String((error as Error)?.message ?? error).slice(0, 200) });
+    return { status: "failed", reason: "The database could not be replaced. Close the app and try again; nothing was deleted." };
   }
 }
 

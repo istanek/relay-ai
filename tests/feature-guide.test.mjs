@@ -1,14 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { generated, guideForApp, GUIDE_MODULE, GUIDE_SOURCE } from "../scripts/bundle-feature-guide.mjs";
-import { FEATURE_GUIDE } from "../lib/featureGuide.ts";
+import { generated, guideForApp, GUIDE_MODULE, GUIDE_SOURCE, notesSource } from "../scripts/bundle-feature-guide.mjs";
+import { FEATURE_GUIDE, RELEASE_NOTES } from "../lib/featureGuide.ts";
 
-test("the guide in the app is the guide in the repository", () => {
-  // docs/ is kept out of the installer by the release audit, so the guide is bundled as source. Two
-  // copies drift: this fails until scripts/bundle-feature-guide.mjs has been re-run after an edit.
-  assert.equal(readFileSync(GUIDE_MODULE, "utf8"), generated(readFileSync(GUIDE_SOURCE, "utf8")),
-    "docs/FEATURES.md changed: run `node scripts/bundle-feature-guide.mjs`");
+test("the guide and the release notes in the app are the ones in the repository", () => {
+  // docs/ is kept out of the installer by the release audit, so both are bundled as source. Two copies
+  // drift: this fails until scripts/bundle-feature-guide.mjs has been re-run after an edit.
+  assert.equal(readFileSync(GUIDE_MODULE, "utf8"), generated(readFileSync(GUIDE_SOURCE, "utf8"), readFileSync(notesSource(), "utf8")),
+    "docs/FEATURES.md or this version's release notes changed: run `node scripts/bundle-feature-guide.mjs`");
+});
+
+test("About carries this version's own notes, so an update can say what changed", () => {
+  const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+  assert.ok(notesSource().endsWith(`RELEASE-${version}.md`), "the notes follow the version in package.json");
+  assert.ok(RELEASE_NOTES.includes(`RTX SPARK AI ${version}`), "and they are this version's");
+  assert.doesNotMatch(RELEASE_NOTES, /\]\((?!https?:\/\/)[^)]+\)/, "no bundled link points at a repository file");
 });
 
 test("links that would go nowhere in the app become plain text, and web links survive", () => {

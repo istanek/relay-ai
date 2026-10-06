@@ -2,7 +2,7 @@ import { cancelDownload, checkModelDownload, checkModelImageSupport, prepareMode
 import { changeLocalModel, importLocalModel, listLocalModels } from "@/lib/localModels";
 import { deleteOfflineModel, setExternalModelVisible } from "@/lib/offlineModels";
 import { sameOriginJson } from "@/lib/http";
-import { cancelRuntimeSetup, startRuntimeSetup } from "@/lib/nativeRuntime";
+import { cancelRuntimeSetup, runtimeUpdateStatus, startRuntimeSetup, startRuntimeUpdate } from "@/lib/nativeRuntime";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
@@ -10,6 +10,8 @@ export async function GET(request: Request) {
     const q = new URL(request.url).searchParams;
     if (q.has("repo")) return Response.json(await hubManifest(q.get("repo")!, "main", request.signal));
     if (q.has("search")) return Response.json({ models: await searchHubModels(q.get("search")!, q.get("format") === "safetensors" ? "safetensors" : "gguf", q.get("author") || "", request.signal) });
+    // Which llama.cpp build is installed and whether a newer one exists. Cached upstream and never installs anything.
+    if (q.has("runtime")) return Response.json(await runtimeUpdateStatus(request.signal), { headers: { "cache-control": "no-store" } });
     return Response.json({ settings: librarySettings(), downloads: listDownloads(), externalModels: listLocalModels({ includeHiddenExternal: true }).filter(model => model.external) }, { headers: { "cache-control": "no-store" } });
   } catch (error) { return Response.json({ error: (error as Error).message }, { status: 400 }); }
 }
@@ -21,6 +23,8 @@ export async function POST(request: Request) {
     if (body.action === "hide-model" || body.action === "show-model") return Response.json(await changeLocalModel(() => setExternalModelVisible(String(body.file || ""), body.action === "show-model")));
     if (body.action === "install-runtime") return Response.json({ native: startRuntimeSetup() });
     if (body.action === "cancel-runtime") return Response.json({ native: cancelRuntimeSetup() });
+    // Deliberate: a newer llama.cpp build can change how a model behaves, so nothing updates on its own.
+    if (body.action === "update-runtime") return Response.json({ native: startRuntimeUpdate() });
     if (body.action === "settings") return Response.json({ settings: saveLibrarySettings(body) });
     if (body.action === "check-fit") return Response.json({ assessment: await checkModelDownload(String(body.repo || ""), String(body.revision || ""), body.format, body.file, request.signal, body.refresh === true) }, { headers: { "cache-control": "no-store" } });
     if (body.action === "check-image-support") return Response.json({ assessment: await checkModelImageSupport(String(body.file || ""), request.signal) }, { headers: { "cache-control": "no-store" } });

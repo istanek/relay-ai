@@ -39,6 +39,37 @@ const statusLabel = (status: DownloadJob["status"]) => status === "completed" ? 
  * place. Advanced: runtime, Hugging Face token, library folder and transfer history. Both views stay
  * mounted, so switching keeps the search, the review and the polling.
  */
+
+type RuntimeUpdate = { installed: { release: string; backend: string; arch: string; installed: number } | null; latest: { release: string; backend: string } | null; updatable: boolean };
+
+/**
+ * Which llama.cpp build is installed, and whether a newer one is out.
+ *
+ * Until 1.4.0 the engine was downloaded once and never looked at again: the record of which build it was got
+ * written beside the binary and read by nothing, so a machine set up months ago stayed there silently. It matters
+ * here - reasoning budgets need b10360 or newer - so the build is worth saying out loud.
+ *
+ * Updating is a button, never automatic: a new llama.cpp build can change how a model answers.
+ */
+function EngineBuild({ busy, onUpdate }: { busy: boolean; onUpdate: () => void }) {
+  const [state, setState] = useState<RuntimeUpdate | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/model-library?runtime=1", { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => { if (data) setState(data); })
+      .catch(() => { /* Offline, or a hand-picked server with no record: the line simply does not appear. */ });
+    return () => controller.abort();
+  }, []);
+  if (!state?.installed) return null;
+  const { installed, latest, updatable } = state;
+  return <p className="sp-modal-note">Engine {installed.release}{installed.backend ? ` · ${installed.backend}` : ""}
+    {latest ? updatable
+      ? <> · <strong>{latest.release} is available</strong> <button type="button" className="sp-lm-link" disabled={busy} onClick={onUpdate}>Update the engine</button><small>The new build installs beside this one and is used after the local model is restarted. A failed update leaves the working engine untouched.</small></>
+      : " · up to date"
+      : " · newest build unknown offline"}</p>;
+}
+
 export default function ModelLibrary({ onDownloaded, disabled = false, view = "get", onView, installed = [], onLoad, loadBlocked = "", onSummary, windowTokens = null }: {
   onDownloaded: () => void; disabled?: boolean;
   /** The Local models view shown; standalone the library shows Get models. "panel" moves focus into a view the clicked control leaves. */
@@ -319,6 +350,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
         <section className="sp-lm-card" aria-labelledby="sp-lm-runtime-title">
           <h3 id="sp-lm-runtime-title">Runtime</h3>
           <p>{host} · {settings?.runtimeInstalled ? "llama.cpp executable found" : "Native llama.cpp installs when needed"}</p>
+          <EngineBuild busy={disabled || busy || active} onUpdate={() => void post({ action: "update-runtime" }, "advanced")} />
           {settings?.native?.automatic && !settings.runtimeInstalled && !installing && <button type="button" disabled={disabled || busy || active} onClick={() => void post({ action: "install-runtime" }, "advanced")}>Set up native runtime</button>}
           {installStatus("advanced")}
           <label className="sp-agent-field"><span>llama-server executable</span><input aria-label="llama-server executable" value={exe} onChange={event => setExe(event.target.value)} /></label>

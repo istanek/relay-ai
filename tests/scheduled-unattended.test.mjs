@@ -54,6 +54,33 @@ test("a recurring schedule survives failures until three in a row, a reviewed an
   assert.equal(paused.enabled, 0, "a one-time task has no second chance"); assert.equal(paused.last_error, "Nope.");
 });
 
+test("a schedule that stops itself tells the shell, which is the only thing watching for it", async () => {
+  // The Tasks panel has said "Paused" all along, and the point of an unattended task is that nobody is
+  // looking at it. The desktop shell turns this into a notification (electron/main.js).
+  const told = [];
+  globalThis.__sparkChatTaskPaused = paused => told.push(paused);
+  try {
+    const { temp } = await setup((body, response) => reply(response, { content: "Digest complete." }));
+    let task = hourly();
+    task = finishedRun(temp, task, "failed", "Model endpoint returned 500.");
+    assert.deepEqual(told, [], "one failure is not a pause");
+    for (let index = 0; index < SCHEDULE_FAILURE_LIMIT - 1; index++) task = finishedRun(temp, task, "failed", "Model endpoint returned 500.");
+    assert.equal(task.enabled, 0);
+    assert.equal(told.length, 1, "told once, when it actually stopped");
+    assert.equal(told[0].name, task.name);
+    assert.match(told[0].reason, /Model endpoint returned 500/);
+  } finally { delete globalThis.__sparkChatTaskPaused; }
+});
+
+test("a scheduler with nothing listening pauses exactly as before", async () => {
+  delete globalThis.__sparkChatTaskPaused;
+  const { temp } = await setup((body, response) => reply(response, { content: "Digest complete." }));
+  let task = hourly();
+  for (let index = 0; index < SCHEDULE_FAILURE_LIMIT; index++) task = finishedRun(temp, task, "failed", "Still broken.");
+  assert.equal(task.enabled, 0);
+  assert.equal(task.last_error, "Still broken.");
+});
+
 test("a scheduled run is told it is unattended, how it repeats and when the previous run started; the interactive path is not", async () => {
   const bodies = [];
   const { temp } = await setup((body, response) => { bodies.push(body); reply(response, { content: "Digest complete." }); });

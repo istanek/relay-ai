@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { version } from "../package.json";
-import { FEATURE_GUIDE } from "@/lib/featureGuide";
+import { FEATURE_GUIDE, RELEASE_NOTES } from "@/lib/featureGuide";
 import { renderMarkdown } from "@/lib/markdownRender";
 import styles from "./settingsExtras.module.css";
 
@@ -12,6 +12,7 @@ import styles from "./settingsExtras.module.css";
  */
 export default function AboutSettings() {
   const [guideOpen, setGuideOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
   return <section className={styles.about} aria-label="About RTX SPARK AI">
     <span className={styles.aboutMark} aria-hidden="true">✦</span>
     <h3 className={styles.aboutName}>RTX SPARK AI</h3>
@@ -21,6 +22,11 @@ export default function AboutSettings() {
       <summary>What this app can do</summary>
       {guideOpen && <div className={styles.guideBody}>{renderMarkdown(FEATURE_GUIDE, {})}</div>}
     </details>
+    {/* After an update the app said nothing about what had changed, and this is the one place that knows the version. */}
+    {RELEASE_NOTES && <details className={styles.guide} open={notesOpen} onToggle={event => setNotesOpen(event.currentTarget.open)}>
+      <summary>What is new in {version}</summary>
+      {notesOpen && <div className={styles.guideBody}>{renderMarkdown(RELEASE_NOTES, {})}</div>}
+    </details>}
     <p className={styles.credit}>@Igor Stanek™</p>
   </section>;
 }

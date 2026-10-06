@@ -203,6 +203,29 @@ export function reviewRoute(review: Pick<SemanticReview, "status" | "answers" | 
 export const NOT_VERIFIED = "Jev: not verified";
 /** A completed review is not a guarantee. Keep every outcome visible without
  * turning an abstention or a service outage into an accusation about the answer. */
+/**
+ * How much of the run's tool evidence the review actually read. null when the receipt does not record
+ * it (written before evidenceBytes) or when there was nothing to shorten.
+ *
+ * Observed: a review given 17.7 kB of 180 kB answered "unclear" on whether a completion claim was
+ * supported, and the run came back "Jev: not verified". That reads as a judgment on the answer, and it
+ * is not one - the reviewer was asked whether the evidence supports a claim and shown a tenth of the
+ * evidence. A badge that cannot tell the two apart teaches the reader to ignore it.
+ */
+const THIN_COVERAGE = 0.25;
+const MEANINGFUL_EVIDENCE = 20000;
+
+export function evidenceShare(review: Pick<SemanticReview, "evidenceBytes">): number | null {
+  const bytes = review.evidenceBytes;
+  if (!bytes || !(bytes.original > MEANINGFUL_EVIDENCE) || !(bytes.supplied >= 0)) return null;
+  return bytes.supplied / bytes.original;
+}
+
+/** "17.7 kB of 180 kB" - the figures, so the reader can see it is a measurement and not an opinion. */
+function evidenceSize(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} kB` : `${bytes} B`;
+}
+
 export function reviewSummary(review?: SemanticReview | null): { label: string; detail: string; tone: "neutral" | "warning" | "unverified" } | null {
   if (!review) return null;
   if (review.status === "unavailable") return { label: "Jev: unavailable", detail: "The review did not run successfully. The answer has not been checked by Jev.", tone: "neutral" };
@@ -218,6 +241,14 @@ export function reviewSummary(review?: SemanticReview | null): { label: string; 
   const limited = review.gaps ? blockingGaps(review.gaps, Object.keys(reviewAnswers(review))).length > 0 : review.coverage === "excerpted";
   if (leaning.length) return { label: "Jev: possible concern", tone: "warning",
     detail: [`Leans toward a problem: ${leanList(review, leaning)}.`, ...parts, limited ? "Some inputs were shortened or omitted." : "", "Check the answer before relying on it."].filter(Boolean).join(" ") };
+  const share = evidenceShare(review);
+  // Uncertainty on a quarter of the evidence is about the evidence, not about the answer, and saying
+  // "not verified" for it spends the badge's credibility on something the answer did not do.
+  const bytes = review.evidenceBytes;
+  if (share !== null && bytes && share < THIN_COVERAGE && limited) {
+    return { label: "Jev: not enough evidence", tone: "neutral",
+      detail: `The review read ${Math.round(share * 100)} % of this run's tool results (${evidenceSize(bytes.supplied)} of ${evidenceSize(bytes.original)}) and did not reach a clear judgment on that. ${parts.join(" ")} This says nothing about the answer; it says the evidence did not fit.`.replace(/ +/g, " ").trim() };
+  }
   const why = `${parts.length ? parts.join(" ") : "Jev did not reach a clear judgment."}${limited ? " Some inputs were shortened or omitted." : ""}`;
   return { label: NOT_VERIFIED, detail: `${why} This is not a confirmed error or a verification pass.`, tone: "unverified" };
 }

@@ -109,6 +109,44 @@ function withFileLineEndings(text: string, file: string): string {
   return fileHasCrlf ? text.replace(/\r?\n/g, "\r\n") : text.replace(/\r\n/g, "\n");
 }
 
+/**
+ * Why an edit's old_text did not match, in terms the caller can act on.
+ *
+ * "Read the file again and copy its exact text" is true and useless: it was observed sending an agent
+ * to re-read a 174 KB file three times in one run, failing identically each time, because nothing told
+ * it *what* differed. The file is right here, so the mismatch can be located instead of guessed at.
+ *
+ * Lines are compared with their surrounding whitespace removed, which is how the common failures look -
+ * indentation lost on the way through a tool call, a trailing space, a block re-indented since it was
+ * read. Nothing is edited on that basis: the quoted file text is for the caller to copy, and the match
+ * itself stays exact. Whitespace is not noise in every language, and this code cannot tell which.
+ */
+const SHOW = 200;
+const LINES = /\r?\n/;
+const quote = (text: string) => JSON.stringify(text.length > SHOW ? `${text.slice(0, SHOW)}…` : text);
+
+export function describeMissingEdit(oldText: string, content: string): string {
+  const wanted = oldText.split(LINES), fileLines = content.split(LINES);
+  const from = wanted.findIndex(line => line.trim());
+  if (from === -1) return "old_text was not found: it is only whitespace. Copy a line that has text on it.";
+  const same = (a: string, b: string) => a.trim() === b.trim();
+  let best = { matched: 0, at: -1 };
+  for (let index = 0; index < fileLines.length; index++) {
+    if (!same(fileLines[index], wanted[from])) continue;
+    let matched = 0;
+    while (from + matched < wanted.length && index + matched < fileLines.length && same(fileLines[index + matched], wanted[from + matched])) matched++;
+    if (matched > best.matched) best = { matched, at: index };
+  }
+  if (best.at === -1) return `old_text was not found, and none of it is in the file: its first line ${quote(wanted[from].trim())} does not appear. Check the path, or read the file to see what is there.`;
+  const line = best.at + 1;
+  if (from + best.matched >= wanted.length) {
+    const actual = fileLines.slice(best.at, best.at + best.matched).join("\n");
+    return `old_text was not found, but the same text is at line ${line} with different whitespace. Copy it exactly as the file has it: ${quote(actual)}`;
+  }
+  const differs = best.at + best.matched;
+  return `old_text was not found. Its first ${best.matched} line${best.matched === 1 ? " matches" : "s match"} at line ${line}; line ${differs + 1} differs. The file has ${quote(fileLines[differs] ?? "")}, old_text has ${quote(wanted[from + best.matched])}.`;
+}
+
 export function editWorkspaceFile(path: string, oldText: string, newText: string, root = workspaceRoot(), expectedHash?: string) {
   if (!oldText) throw new Error("old_text must not be empty. Use write_file to create a file.");
   const file = readWorkspaceFile(path, root);
@@ -117,8 +155,12 @@ export function editWorkspaceFile(path: string, oldText: string, newText: string
     const adjusted = withFileLineEndings(oldText, file.content);
     if (adjusted !== needle) { needle = adjusted; first = file.content.indexOf(needle); }
   }
-  if (first === -1) throw new Error("old_text was not found. Read the file again and copy its exact text.");
-  if (file.content.indexOf(needle, first + 1) !== -1) throw new Error("old_text matches more than once. Include more surrounding text.");
+  if (first === -1) throw new Error(describeMissingEdit(oldText, file.content));
+  const second = file.content.indexOf(needle, first + 1);
+  if (second !== -1) {
+    const lineOf = (index: number) => file.content.slice(0, index).split(LINES).length;
+    throw new Error(`old_text matches more than once, at line ${lineOf(first)} and line ${lineOf(second)}. Include more surrounding text so only one place matches.`);
+  }
   // The replacement takes the file's endings too, so an edit does not leave one block in the other convention.
   const replacement = withFileLineEndings(newText, file.content);
   return writeWorkspaceFile(path, file.content.slice(0, first) + replacement + file.content.slice(first + needle.length), root, expectedHash ?? file.sha256);
