@@ -629,6 +629,12 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-diagnostics dt { color: var(--sp-muted); }
 .sp-diagnostics dd { margin: 0; overflow-wrap: anywhere; }
 .sp-diagnostics dd small { color: var(--sp-muted); }
+/* A backup row's Restore sat in a <dd> with no class and came out as a default button: a white rectangle
+   with an unreadable label on a dark panel. Reported as "white squares where the buttons should be". */
+.sp-diagnostics dd button { margin-left: 8px; border: 1px solid var(--sp-line-strong); border-radius: 7px;
+  padding: 3px 10px; background: var(--sp-surface); color: var(--sp-ink); font: inherit; font-size: 12px; cursor: pointer; }
+.sp-diagnostics dd button:hover:not(:disabled) { background: var(--sp-inset); }
+.sp-diagnostics dd button:disabled { opacity: .55; cursor: wait; }
 .sp-diagnostics table { border-collapse: collapse; width: 100%; font-size: 12px; }
 .sp-diagnostics th, .sp-diagnostics td { text-align: left; padding: 4px 10px 4px 0; border-bottom: 1px solid var(--sp-line); overflow-wrap: anywhere; }
 .sp-diagnostics-actions { display: flex; gap: 8px; }
@@ -690,3 +696,5 @@ dl.sp-window-limits { display: grid; grid-template-columns: minmax(0, 1fr); gap:
 .sp-approval-mode:hover:not(:disabled) { background: var(--sp-inset); color: var(--sp-ink); }
 .sp-approval-mode[aria-pressed=true] { border-color: var(--sp-accent); color: var(--sp-accent); }
 .sp-approval-mode:disabled { opacity: .6; cursor: wait; }
+/* The engine note is a sentence of its own, not a continuation of the build line it follows. */
+.sp-engine-note { display: block; margin-top: 4px; }

@@ -157,3 +157,50 @@ like a broken suite and is not one.
 
 Until the race is fixed these scripts are a development aid, not a gate, and nothing should be
 reverted on their word alone.
+
+---
+
+# Found while building 1.4.2
+
+## An attachment is paid for again on every turn, and can never shrink
+
+Verified against the code, not inferred. A user attached a 350 kB page, it became about 126,000
+tokens, and the next question in that chat cost the same again.
+
+| | |
+|---|---|
+| `lib/context.ts:175` | `messageUnits` re-reads the attachments table and re-inlines `file.text` in full on **every** request build. There is no first-turn-only path. |
+| `lib/observations.ts:21` | `archiveIfLarge` has exactly two call sites, both tool dispatch. The excerpting that makes a 2 MB tool result cheap after one compaction step **does not exist for attachments**. |
+| `lib/context.ts:178` | User-message units are built with no `pack` callback, so compaction's only lever is dropping the whole unit — message and attachment together. There is no intermediate summarised state. |
+| `lib/extract.ts:23` | No cap in tokens or characters on an attachment's text. The caps are byte caps on the uploaded file. |
+| `lib/context.ts:548` | Over the ceiling, `prepareMessages` **throws** rather than trimming. The user's remedy is to attach something smaller. |
+
+So the cost of an attachment over a conversation is binary: full price every turn, then zero when the
+unit is finally evicted — at which point it is reduced to a ~1,600-byte generic excerpt sharing one
+memory budget with every other dropped message (`lib/context.ts:491`). A cliff, not a taper.
+
+**Why it was not fixed in 1.4.2:** giving the user-message unit a `pack` means changing how context is
+assembled, which is the path every request takes. A wrong version of that is quiet — no test fails, the
+model simply receives less than the user gave it and answers worse. 1.4.2 made the cost visible
+(`lib/promptCost.ts`, the attachment chip) so the next round can be about reducing it with the problem
+already in plain sight.
+
+**Also open, smaller:** `estimateTokens` (`lib/context.ts:21`) counts a flat 4,096 tokens per image
+regardless of resolution, so both the chip warning and the activity line understate an image
+attachment. The text path is accurate — measured at 126,535 estimated against 353,721 wire characters.
+
+## What a prompt costs, measured
+
+For anyone sizing this work later. Same model (ThinkingCap-Qwen3.8-27B-Q4_K_M), same machine, cold
+cache, 56,606-token prompt, three runs per engine:
+
+| build | prompt reading | generation |
+|---|---|---|
+| b10360 | 335.7 tok/s | 17.8 tok/s |
+| b11457 | 358.8 tok/s | 18.6 tok/s |
+| b11461 | 443.3 tok/s | 18.7 tok/s |
+
+The rate falls sharply with prompt size: the same machine read 13,000-token prompts at about 635
+tok/s. A figure taken on a small prompt does not predict a large one, and a sample taken while the GPU
+is busy with another request measures contention rather than the engine — both mistakes were made and
+corrected while gathering these numbers.

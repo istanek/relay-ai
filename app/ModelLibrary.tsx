@@ -40,7 +40,7 @@ const statusLabel = (status: DownloadJob["status"]) => status === "completed" ? 
  * mounted, so switching keeps the search, the review and the polling.
  */
 
-type RuntimeUpdate = { installed: { release: string; backend: string; arch: string; installed: number; managed: boolean; path: string } | null; latest: { release: string; backend: string } | null; updatable: boolean };
+type RuntimeUpdate = { installed: { release: string; backend: string; arch: string; installed: number; managed: boolean; path: string } | null; latest: { release: string; backend: string; published?: string } | null; updatable: boolean };
 
 /**
  * Which llama.cpp build is installed, and whether a newer one is out.
@@ -51,8 +51,11 @@ type RuntimeUpdate = { installed: { release: string; backend: string; arch: stri
  *
  * Updating is a button, never automatic: a new llama.cpp build can change how a model answers.
  */
-function EngineBuild({ busy, onUpdate }: { busy: boolean; onUpdate: () => void }) {
+function EngineBuild({ busy, phase, onUpdate }: { busy: boolean; phase?: string; onUpdate: () => void }) {
   const [state, setState] = useState<RuntimeUpdate | null>(null);
+  // Read again when a setup ends: this line said b10360 and "not installed by this app" while the strip above it
+  // already said Ready, because it only ever read once. Reported after a successful install, with the old path
+  // still in the field below - which is worse than stale text, because saving that field would switch back.
   useEffect(() => {
     const controller = new AbortController();
     fetch("/api/model-library?runtime=1", { signal: controller.signal })
@@ -60,19 +63,24 @@ function EngineBuild({ busy, onUpdate }: { busy: boolean; onUpdate: () => void }
       .then(data => { if (data) setState(data); })
       .catch(() => { /* Offline, or a hand-picked server with no record: the line simply does not appear. */ });
     return () => controller.abort();
-  }, []);
+  }, [phase]);
   if (!state?.installed) return null;
   const { installed, latest, updatable } = state;
   const build = installed.release || "build unknown";
+  // Dates, not a verdict. Upstream ships several builds a day, so "up to date" is a claim with a shelf life of
+  // hours - reported as "the engine looks old" the morning after an install that was current when it ran.
+  const day = (value?: string | number) => { if (!value) return ""; const when = new Date(value); return Number.isNaN(when.getTime()) ? "" : when.toLocaleDateString(undefined, { day: "numeric", month: "short" }); };
+  const since = day(installed.installed || undefined), newest = latest ? `${latest.release}${day(latest.published) ? `, ${day(latest.published)}` : ""}` : "";
   // A hand-placed llama-server is not this app's folder to replace: it can be identified and compared, and the
   // offer is to install the managed runtime beside it, never to overwrite what someone put there themselves.
   if (!installed.managed) return <p className="sp-modal-note">Engine {build}{installed.release ? "" : " · it has not reported one yet; start the local model"} · not installed by this app ({installed.path})
     {latest && <> · newest is {latest.release}</>}
-    <small>Updating this one is yours to do, where you put it. <button type="button" className="sp-lm-link" disabled={busy} onClick={onUpdate}>Install the managed runtime instead</button> downloads a verified build into this app&apos;s own folder and switches to it; your folder is left alone, and from then on updates are a button here.</small></p>;
+    <small className="sp-engine-note">Updating this one is yours to do, where you put it. <button type="button" className="sp-lm-link" disabled={busy} onClick={onUpdate}>Install the managed runtime instead</button> downloads a verified build into this app&apos;s own folder and switches to it; your folder is left alone, and from then on updates are a button here.</small></p>;
   return <p className="sp-modal-note">Engine {build}{installed.backend ? ` · ${installed.backend}` : ""}
+    {since ? ` · installed ${since}` : ""}
     {latest ? updatable
-      ? <> · <strong>{latest.release} is available</strong> <button type="button" className="sp-lm-link" disabled={busy} onClick={onUpdate}>Update the engine</button><small>The new build installs beside this one and is used after the local model is restarted. A failed update leaves the working engine untouched.</small></>
-      : " · up to date"
+      ? <> · <strong>newest is {newest}</strong> <button type="button" className="sp-lm-link" disabled={busy} onClick={onUpdate}>Update the engine</button><small className="sp-engine-note">The new build installs beside this one and is used after the local model is restarted. A failed update leaves the working engine untouched. Upstream publishes several builds a day, so a gap of a few is normal and not a reason on its own.</small></>
+      : ` · newest is ${newest}, which is this one`
       : " · newest build unknown offline"}</p>;
 }
 
@@ -356,7 +364,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
         <section className="sp-lm-card" aria-labelledby="sp-lm-runtime-title">
           <h3 id="sp-lm-runtime-title">Runtime</h3>
           <p>{host} · {settings?.runtimeInstalled ? "llama.cpp executable found" : "Native llama.cpp installs when needed"}</p>
-          <EngineBuild busy={disabled || busy || active} onUpdate={() => void post({ action: "update-runtime" }, "advanced")} />
+          <EngineBuild busy={disabled || busy || active} phase={install?.phase} onUpdate={() => void post({ action: "update-runtime" }, "advanced")} />
           {settings?.native?.automatic && !settings.runtimeInstalled && !installing && <button type="button" disabled={disabled || busy || active} onClick={() => void post({ action: "install-runtime" }, "advanced")}>Set up native runtime</button>}
           {installStatus("advanced")}
           <label className="sp-agent-field"><span>llama-server executable</span><input aria-label="llama-server executable" value={exe} onChange={event => setExe(event.target.value)} /></label>

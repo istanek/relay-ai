@@ -43,8 +43,24 @@ function imageAttachment(name: string, mime: string, bytes: Buffer, note: string
   };
 }
 
+/**
+ * Said on the chip, before the message is sent: a document attachment is re-inlined in full into every request of
+ * the conversation (lib/context.ts), and it never shrinks - the packing that excerpts a large tool result does not
+ * apply to attachments. A 350 kB page became about 126,000 tokens and cost eleven minutes of prompt reading on
+ * every turn, with nothing anywhere saying so until the model had already been given it.
+ *
+ * The same bytes/3 rule estimateTokens uses, so the figure here and the one the activity line shows agree.
+ */
+const COSTLY_TOKENS = 20000;
+export function attachmentCostNote(text: string): string {
+  const tokens = Math.ceil(Buffer.byteLength(text, "utf8") / 3);
+  if (tokens < COSTLY_TOKENS) return "";
+  return `about ${Math.round(tokens / 1000)}k tokens, re-sent with every message in this chat`;
+}
+
 function documentAttachment(name: string, mime: string, text: string, note: string): Attachment {
-  return { id: newId(), name, mime, kind: "document", text, data: "", note };
+  const cost = attachmentCostNote(text);
+  return { id: newId(), name, mime, kind: "document", text, data: "", note: [note, cost].filter(Boolean).join(" · ") };
 }
 
 /** pdfjs ships an ESM legacy build that runs under Node without a DOM. */

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { addObservation, getObservation, getAgentState, listAttachments, listMessages, listRuns, markObservationsPacked, newestMessageId, restoreCompaction, runContextBlocks, saveCompaction, saveObservationSummary, saveReasoningFrom, type CompactionRecord } from "./db";
 import { excerpt } from "./limits";
+import { promptCost } from "./promptCost";
 import { project, splitHandle } from "./observations";
 import { completeText, contextLimit, resolveEndpoint, type Message, type ToolCall, type TurnConfig } from "./provider";
 import { systemPrompt, responseLanguageReminder } from "./prompts";
@@ -556,7 +557,11 @@ export async function prepareMessages(conversationId: string, requestIndex: numb
   const margin = overheadOf(selected.filter(indispensable(units))) + (cfg.limitOverhead ?? 0) + (memory ? ENVELOPE_TOKENS : 0);
   if (estimateTokens(messages) - margin > hard) throw new Error("Compacted context still exceeds its budget. Choose a larger context window.");
   const omittedMessages = omitted.reduce((n, unit) => n + unit.ids.length, 0);
-  emit?.({ type: "context", estimatedTokens, limit, omittedMessages });
+  // What this request will cost before its first token: the app has had both numbers all along and said neither,
+  // so a 126,000-token attachment read as six minutes of the word "Thinking".
+  let cost;
+  try { cost = promptCost(estimatedTokens, cfg.model, cfg.endpoint.label); } catch { /* Telemetry never holds up a request. */ }
+  emit?.({ type: "context", estimatedTokens, limit, omittedMessages, ...(cost ? { promptCost: cost } : {}) });
   // A step (or a restore) earlier in this request, before a note was told again or the closing answer was prepared, still
   // made this request's prompt: its telemetry reports the step.
   const record = getAgentState(conversationId).compaction, stepped = record?.atRequest === requestIndex;

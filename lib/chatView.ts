@@ -21,7 +21,9 @@ import { keepIfEqual } from "./deepEqual";
  * a function, so every action is structuredClone-able and the purity test can
  * replay them. useReducer has no precedent in this app; this is the first.
  */
-export type ContextInfo = { estimatedTokens: number; limit: number; omittedMessages: number };
+export type ContextInfo = { estimatedTokens: number; limit: number; omittedMessages: number;
+  /** Size and expected wait of a prompt large enough to say out loud; absent for an ordinary request. */
+  promptCost?: { tokens: number; seconds: number | null } };
 export type RoutingOffer = { bot: BotIdentity; reason: string; question: string; attachments: Attachment[] };
 export type ChatViewState = {
   openedConversation: Conversation | null; conversationLoading: boolean; turns: Turn[];

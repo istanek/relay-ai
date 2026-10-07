@@ -4,7 +4,7 @@ import { harnessSettings } from "./harnessSettings";
 import { systemMessagesFirst } from "./messageOrder";
 import { isWorker } from "./workerPolicy";
 import { turnLogFields, type TurnTelemetry } from "./turnTelemetry";
-import { reasoningFor, reasoningLabel, recordedLevelFor } from "./reasoning";
+import { reasoningFor, reasoningLabel, recordedLevelFor, rememberBuild, seenBuild } from "./reasoning";
 import { echoScope } from "./reasoningEcho";
 import type { PrepareShape } from "./context";
 import type { RunSpeed, RunStats } from "./types";
@@ -36,7 +36,8 @@ export const newSpeedLedger = (): SpeedLedger => ({ sources: [], contextSource: 
   prepareMs: 0, toolsMs: 0, reviewMs: 0, packedMax: 0, forcedPacking: 0, omittedMax: 0, compactions: 0 });
 
 // The build a server reported last in this process: a run's first capacity line is written before any reply.
-const builds = new Map<string, string>();
+// The build a server reported lives in one place (lib/reasoning.ts): it decides the shape of the next request as
+// well as this log line, and two copies of it drifted apart the moment the engine was swapped under a restart.
 // A request is logged once, even when a later failure reaches a second catch branch.
 const recorded = new WeakSet<TurnTelemetry>();
 const compact = (fields: Record<string, unknown>) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null && value !== undefined));
@@ -61,7 +62,7 @@ export function logCapacity(speed: SpeedLedger | undefined, runId: string | unde
     log("info", "run.capacity", compact({ runId, endpoint: cfg.endpoint.id, model: cfg.model, setting, cap: connection < setting ? connection : null, ctx, ctxSource,
       outputSetting: facts.outputSetting, outputCeiling: facts.outputCeiling, outputReserve: facts.outputReserve, modelMaxOutput: facts.modelMaxOutput, thinking: cfg.enableThinking,
       effort: cfg.ollamaContext && !cfg.supportsThinking ? "default" : reasoningLabel(reasoningFor(cfg).wire), reasoningSource: cfg.reasoningSource,
-      numCtx: cfg.ollamaContext, discoveryMs: whole(facts.discoveryMs), build: builds.get(cfg.endpoint.baseUrl), worker: isWorker() || null,
+      numCtx: cfg.ollamaContext, discoveryMs: whole(facts.discoveryMs), build: seenBuild(cfg.endpoint.baseUrl) ?? undefined, worker: isWorker() || null,
       // Whether the local template renders past reasoning ("run", "all"), and which turns the run sends back with theirs
       // (lib/reasoningEcho.ts), so the run.round cache figures can be compared with it on and off.
       pastReasoning: cfg.pastReasoning, echo: cfg.pastReasoning ? echoScope(cfg) ?? "none" : undefined, coldStart: facts.coldStart ? 1 : undefined }));
@@ -137,7 +138,7 @@ export function recordRound(speed: SpeedLedger | undefined, facts: RoundFacts): 
       if (shape.compacted) speed.compactions += 1;
     }
     const build = t.build && t.build !== speed.build ? t.build : undefined;
-    if (t.build) { speed.build = t.build; builds.set(cfg.endpoint.baseUrl, t.build); }
+    if (t.build) { speed.build = t.build; rememberBuild(cfg.endpoint.baseUrl, t.build); }
     const { src, ...timing } = turnLogFields(t);
     const argChars = (facts.turn?.toolCalls ?? []).reduce((sum, call) => sum + call.function.arguments.length, 0) + (facts.cutOff ?? []).reduce((sum, call) => sum + call.argumentChars, 0);
     log("info", "run.round", fitLine(compact({ runId: facts.runId, round: facts.round, kind: facts.kind, outcome: facts.outcome, model: cfg.model.slice(0, 64), src,

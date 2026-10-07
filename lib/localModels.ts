@@ -13,7 +13,7 @@ import type { ModelMemoryMetadata } from "./modelFitTypes";
 import { isModelWeightFile } from "./modelFiles";
 import { modelImageSupport, modelPathInside, preparedProjector, type ImageSupport } from "./modelVision";
 import { hiddenExternalModels, isExternalModel, modelPathKey } from "./localModelVisibility";
-import { rememberBuild } from "./reasoning";
+import { forgetBuild, rememberBuild } from "./reasoning";
 import { log } from "./log";
 export { llamaBaseUrl, llamaPort } from "./localModelConnection";
 
@@ -593,6 +593,10 @@ export async function loadLocalModel(file: string, { restore = false }: { restor
   current.pid = child.pid ?? null;
   current.file = model.file;
   current.launch = { ...plan, pid: current.pid, reported: null, slots: null };
+  // A restarted server keeps its URL but may be a different binary: the engine can have been updated since the last
+  // one ran. What the app remembered about the old build decides the shape of its next request, so it is dropped here
+  // and read again from the server that is actually listening now.
+  forgetBuild(llamaBaseUrl());
   log("info", "local_model.spawned", { model: model.name, pid: current.pid, port: llamaPort(), projector: Boolean(projector), restore,
     ctx: plan.ctx, ctxLimit: plan.limit, trained: plan.trained, kind: plan.kind, checkpointMinStep: plan.checkpointMinStep, ctxCheckpoints: plan.ctxCheckpoints });
 

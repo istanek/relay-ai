@@ -223,9 +223,9 @@ export function installedRuntime(): InstalledRuntime | null {
  * anything - a new llama.cpp build can change how a model behaves, so updating stays the user's decision.
  */
 const CATALOG_TTL = 3600_000;
-const catalog = globalThis as typeof globalThis & { sparkRuntimeCatalog?: { at: number; release: string; backend: string } | null };
+const catalog = globalThis as typeof globalThis & { sparkRuntimeCatalog?: { at: number; release: string; backend: string; published?: string } | null };
 
-export async function latestRuntime(signal?: AbortSignal): Promise<{ release: string; backend: string } | null> {
+export async function latestRuntime(signal?: AbortSignal): Promise<{ release: string; backend: string; published?: string } | null> {
   if (!runtimeSupport("llama").automatic) return null;
   if (catalog.sparkRuntimeCatalog && Date.now() - catalog.sparkRuntimeCatalog.at < CATALOG_TTL) return catalog.sparkRuntimeCatalog;
   const controller = new AbortController();
@@ -237,7 +237,10 @@ export async function latestRuntime(signal?: AbortSignal): Promise<{ release: st
     if (!Array.isArray(releases)) return null;
     // The same choice the installer would make, so "newer available" never offers a build this machine cannot use.
     const chosen = chooseWindowsAssets(releases, nativeArchitecture(), await cudaVersion(controller.signal).catch(() => null));
-    catalog.sparkRuntimeCatalog = { at: Date.now(), release: chosen.release, backend: chosen.backend };
+    // When it was published, not just which number it is: upstream ships several builds a day, so "newer exists" is
+    // true within hours of any install and says nothing about whether the gap is worth acting on.
+    const published = (releases as { tag_name?: string; published_at?: string }[]).find(item => item.tag_name === chosen.release)?.published_at;
+    catalog.sparkRuntimeCatalog = { at: Date.now(), release: chosen.release, backend: chosen.backend, ...(published ? { published } : {}) };
     return catalog.sparkRuntimeCatalog;
   } catch { return null; }
   finally { clearTimeout(timer); }

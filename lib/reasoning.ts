@@ -190,6 +190,17 @@ function serverKey(baseUrl: string): string {
 export function rememberBuild(baseUrl: string, buildInfo: unknown): void {
   buildSeen.set(serverKey(baseUrl), typeof buildInfo === "string" && buildInfo.trim() ? buildInfo.trim().slice(0, 64) : null);
 }
+/**
+ * Forget what a server said about itself, because it may not be the same program any more.
+ *
+ * The build is remembered per endpoint URL, and the local server keeps its URL across a restart - so after the
+ * engine was swapped for a newer one, the app went on believing the old build. That is not only a wrong line in
+ * the log: knownBudget() decides from it whether the server takes a per-request thinking budget, so a stale answer
+ * sends the wrong request shape until something happens to refresh it.
+ */
+export function forgetBuild(baseUrl: string): void {
+  buildSeen.delete(serverKey(baseUrl));
+}
 /** The build a server last named in /props ("b10360-48d22e295"), null if it named none, undefined before it answered. */
 export function seenBuild(baseUrl: string): string | null | undefined {
   return buildSeen.get(serverKey(baseUrl));

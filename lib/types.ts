@@ -317,7 +317,9 @@ export type StreamEvent =
   | { type: "run"; run: AgentRun }
   | { type: "plan"; steps: PlanStep[] }
   | { type: "contract"; contract: TaskContract }
-  | { type: "context"; estimatedTokens: number; limit: number; omittedMessages: number }
+  /** promptCost: size and expected wait of a prompt large enough to be worth saying out loud (lib/promptCost.ts).
+   *  Absent for an ordinary request, and its `seconds` is null where the provider reports no prompt/eval split. */
+  | { type: "context"; estimatedTokens: number; limit: number; omittedMessages: number; promptCost?: { tokens: number; seconds: number | null } }
   | { type: "error"; message: string }
   // A message the user typed while the agent worked, delivered at the start of a round (lib/steering.ts).
   | { type: "user_message"; messageId: string; queueId: string; content: string }
