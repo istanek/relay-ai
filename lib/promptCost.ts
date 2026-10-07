@@ -53,11 +53,3 @@ export function promptCost(estimatedTokens: number, model: string, endpointLabel
   const tps = typicalPrefillTps(model, endpointLabel);
   return { tokens: Math.round(estimatedTokens), seconds: tps ? Math.round(estimatedTokens / tps) : null };
 }
-
-/** "126k tokens · about 12 min to read" - the sentence the activity line shows instead of "Thinking". */
-export function promptCostLine(cost: { tokens: number; seconds: number | null }): string {
-  const tokens = cost.tokens >= 1000 ? `${Math.round(cost.tokens / 1000)}k tokens` : `${cost.tokens} tokens`;
-  if (cost.seconds === null) return `Reading the prompt · ${tokens}`;
-  const wait = cost.seconds < 90 ? `${cost.seconds} s` : `${Math.round(cost.seconds / 60)} min`;
-  return `Reading the prompt · ${tokens} · about ${wait} at this model's measured speed`;
-}

@@ -115,6 +115,20 @@ another large request, so it measured contention, not the engine. The controlled
 Worth stating plainly because the mistake is easy to repeat: a rate taken at 13,000 tokens does not
 predict one at 131,000, and a sample taken under load does not describe the thing being sampled.
 
+## Caught by the build, not by the tests
+
+The first attempt at the activity line imported its formatter from the module that reads the database,
+into `app/ActivityBar.tsx` - a client component. That pulled `node:fs` into the browser bundle and the
+production build failed with *"the chunking context does not support external modules"*.
+
+All 1,059 tests passed, `eslint` passed and `tsc` passed, because in Node `node:fs` is simply there.
+Only `next build` knows the difference between what runs on the server and what is shipped to the page.
+The formatter now lives beside the view type it formats (`lib/chatView.ts`); the query stays server-side.
+
+Worth recording because the same mistake was made and caught once already in 1.3.0, with `reviewWeek`.
+The lesson is about the gate, not the import: a release gate without `npm run build` cannot see this
+class of error at all.
+
 ## Verified
 
 Windows 11 ARM64. Production build, `eslint` (0 errors), `tsc --noEmit`, and the full suite with four

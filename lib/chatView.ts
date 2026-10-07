@@ -21,6 +21,20 @@ import { keepIfEqual } from "./deepEqual";
  * a function, so every action is structuredClone-able and the purity test can
  * replay them. useReducer has no precedent in this app; this is the first.
  */
+/**
+ * "Reading the prompt · 126k tokens · about 12 min" - the sentence the activity line shows instead of "Thinking".
+ *
+ * Here rather than beside the query that produces the figures (lib/promptCost.ts): that module reads the database,
+ * and app/ActivityBar.tsx is a client component. Importing it there pulled node:fs into the browser bundle and the
+ * production build failed - which the tests could not catch, because in Node node:fs is simply available.
+ */
+export function promptCostLine(cost: { tokens: number; seconds: number | null }): string {
+  const tokens = cost.tokens >= 1000 ? `${Math.round(cost.tokens / 1000)}k tokens` : `${cost.tokens} tokens`;
+  if (cost.seconds === null) return `Reading the prompt · ${tokens}`;
+  const wait = cost.seconds < 90 ? `${cost.seconds} s` : `${Math.round(cost.seconds / 60)} min`;
+  return `Reading the prompt · ${tokens} · about ${wait} at this model's measured speed`;
+}
+
 export type ContextInfo = { estimatedTokens: number; limit: number; omittedMessages: number;
   /** Size and expected wait of a prompt large enough to say out loud; absent for an ordinary request. */
   promptCost?: { tokens: number; seconds: number | null } };
