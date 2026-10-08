@@ -60,7 +60,18 @@ directions: everything readable is offered, and everything offered is readable.
 
 ComfyUI runs on the same machine and answers on a fixed address, so there was nothing to discover and
 a form to fill in anyway. The list now starts with it: **Settings → Accounts and MCP → ComfyUI**,
-`uvx hh-mcp-comfyui@latest` against `http://127.0.0.1:8188`, enabled.
+`uvx` against `http://127.0.0.1:8188`, enabled.
+
+**One thing it does not do is generate on its own.** `hh-mcp-comfyui` is a *runner*: `generate_image_from_text` loads a workflow file by name and
+posts it to ComfyUI. The package ships no workflows at all — four Python files and nothing else — and
+its default, `t2image_bizyair_flux.json`, is a BizyAir graph whose nodes a plain ComfyUI does not
+have. Until there is a workflow in its folder, both of its tools fail. Export one from ComfyUI in API
+format, drop it in the folder named under **Server settings**, and ask for it by `workflow_name`.
+
+That folder is now a real place. `COMFYUI_WORKFLOWS_DIR` defaulted to a directory *inside* the uv
+archive the package is unpacked into, which is replaced on the next start — a workflow left there
+would quietly disappear. It now points beside the server's own runtime, in the app's agent folder,
+and the exact path is in the field.
 
 Enabled means the agent is told it exists, so the first connection installs uv and the package into
 that server's own folder — the way any `uvx` server here does. That first connection is **Connect** in
@@ -75,9 +86,8 @@ and Connect by hand.
 uvx --with mcp[cli]==1.9.4 hh-mcp-comfyui==2025.7.1.1
 ```
 
-That is a correction to this release, made after it was first published, and the reason is worth
-reading before anyone copies the original line. The first version followed the project's own
-documentation and asked for `@latest`. The package asks for `mcp[cli]>=1.6.0` with no upper bound and
+The reason is worth reading before anyone copies the line from that project's own documentation,
+which asks for `@latest`. The package asks for `mcp[cli]>=1.6.0` with no upper bound and
 has not been released since 1 July 2025, so uv resolved the current SDK — `mcp` 2.3.0, where `FastMCP`
 became `MCPServer`. The server died on its first import, before it could say anything over the
 protocol, and every Connect ended in *"MCP error -32000: Connection closed"*.
@@ -87,9 +97,8 @@ On Windows ARM64 there was a second wall in front of that one. `mcp` 2.x pulls `
 back to building it from source and wanted Rust and OpenSSL. `mcp` 1.9.4 does not pull it at all, so
 the single pin clears both.
 
-The notes written an hour earlier said pinning was "worth doing for anyone who would rather decide
-when third-party code on their machine changes", and then shipped `@latest` anyway. An unmaintained
-package with an open-ended dependency is exactly the case that advice was about.
+An unmaintained package with an open-ended dependency is exactly the case for pinning: the version
+that works is the one that was tested against it, not whatever the dependency released last night.
 
 The address is a setting, not a secret, so Settings shows its current value and anyone running ComfyUI
 on another machine or port can change it (`publicEnv`, `lib/mcpServers.ts`). The workflows folder is
@@ -106,6 +115,34 @@ built-in is now a read-time merge and a profile that has configured nothing has 
 all. Editing or disabling ComfyUI stores a full copy, which the merge then leaves alone; removing it
 records the ID in `SPARK_MCP_HIDDEN`, so the delete is final. Both of those are the user's own writes,
 which is when writing the user's file is right.
+
+## A picture an MCP server makes is shown, not buried
+
+ComfyUI generates on the machine and the result stayed there: `mcp_call` replaced every image in a
+result with *"Binary content omitted from text context."*, and the one picture that mattered was a
+folder away. A generated image has been shown in the chat since 1.0; an MCP one was not, for no better
+reason than that nothing carried it across.
+
+Now it does. An image in a result is written into the workspace's `images/` and announced the way
+`generate_image` announces its own, so it gets the same chip, the same preview in the window and the
+same line in the run receipt. The model is handed the path, not the base64 — a picture inline costs a
+flat 4,096 tokens by the estimate this release spent its first half shrinking.
+
+Servers hand one over two ways and both are covered: an image content block, and — as ComfyUI's does,
+`return image_url` being the last line of its `server.py` — an address in the text.
+
+**An address is only fetched when it is on this machine**: `127.0.0.0/8`, `localhost`, `::1`. A result
+is external data, and a URL inside it is not authorization to make a request, so a server reachable
+elsewhere returns an address the model can pass on and the app leaves alone. What is fetched must
+answer with an `image/*` type, fit in 24 MiB, and *be* an image — the bytes are checked, so a server
+that sends `image/png` and a page of HTML writes nothing. At most four pictures come from one call,
+and anything that fails is listed as a failure rather than silently missing.
+
+`lib/mcpImages.ts`, `lib/mcpServers.ts`, `lib/tools.ts`, `lib/receipts.ts`, `tests/mcp-images.test.mjs`.
+
+Not covered, and worth knowing: a picture a shell command downloads is still invisible, because the
+receipt's file changes come from the tools that write files, and `run_command` reports its output
+rather than its effects. [NEXT-ROUND.md](NEXT-ROUND.md) carries the three ways to close that.
 
 ## A local MCP server that dies now says why
 
@@ -243,11 +280,12 @@ kept, and only the image bytes go.
 ## Verified
 
 Windows 11 ARM64. Production build, `eslint` (0 errors), `tsc --noEmit`,
-`node scripts/audit-source.mjs` (588 staged files, no private paths or credentials), **1,081 of 1,081
+`node scripts/audit-source.mjs` (589 staged files, no private paths or credentials), **1,090 of 1,090
 tests**, and **31 of 49** Playwright UI checks against a build of this commit, from a copy of the tree
-without a developer `.env.local`. An earlier run of the same suite gave 32; the difference is
-`ui-local-models-page`, which measured one pass and one failure in two runs of its own. The number
-here is the one this build produced, not the better of the two.
+without a developer `.env.local`. Two runs of the full suite against this build fail on exactly the
+same 18. An earlier build gave 32; the one that moved is `ui-local-models-page`, which measured one
+pass and one failure in two runs of its own. The number here is the one these builds produced, not
+the best of them.
 
 The 18 that fail are listed and accounted for above: six are drift the handoff already recorded, three
 need something this machine does not hand them, and the rest are in
@@ -257,7 +295,3 @@ differ by three, all three accounted for above.
 The only change after that run is this document, which `scripts/bundle-feature-guide.mjs` copies into
 Settings → About.
 
-**Re-cut 2026-10-07, same version.** The ComfyUI entry as first published could not connect; the fix
-is above, and `v1.5.0` and its installers were replaced rather than superseded by a 1.5.1, because
-nothing else had changed and the broken artifacts were an hour old. Checksums in the GitLab release
-are the ones to trust; the first pair is gone.

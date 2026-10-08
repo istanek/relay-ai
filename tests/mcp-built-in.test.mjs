@@ -22,7 +22,7 @@ function setup() {
 const comfy = () => mcpServers().find(server => server.id === "comfyui");
 
 test("a profile that has configured nothing already has ComfyUI", () => {
-  setup();
+  const root = setup();
   const server = comfy();
   assert.ok(server, "ComfyUI is in the list");
   assert.equal(server.enabled, true);
@@ -35,7 +35,9 @@ test("a profile that has configured nothing already has ComfyUI", () => {
   assert.equal(server.env.COMFYUI_API_BASE, "http://127.0.0.1:8188");
   assert.deepEqual(server.requiredEnv, [], "nothing to fill in");
   assert.deepEqual(server.publicEnv, ["COMFYUI_API_BASE", "COMFYUI_WORKFLOWS_DIR"]);
-  assert.ok(!("COMFYUI_WORKFLOWS_DIR" in server.env), "an empty setting is not passed to the process");
+  // The server runs the user's own workflows and ships none; this is where they go, next to its runtime rather than
+  // inside the throwaway uv archive it would otherwise use.
+  assert.equal(server.env.COMFYUI_WORKFLOWS_DIR, join(process.env.SPARK_AGENT_HOME || join(root, "agent"), "mcp", "comfyui", "workflows"));
   assert.equal(server.token, "");
 });
 
@@ -92,9 +94,12 @@ test("the address is shown and editable, and a blank field keeps it", async () =
   assert.equal(publicMcpServers().find(server => server.id === "comfyui").publicEnvValues.COMFYUI_API_BASE, "http://10.0.0.5:8188");
   await saveMcpServer({ ...shown, envPatch: { COMFYUI_API_BASE: "" } });
   assert.equal(comfy().env.COMFYUI_API_BASE, "http://10.0.0.5:8188", "a blank field keeps the saved value");
-  // A field left blank stays unset rather than passing an empty value to the server.
+  // A field left blank keeps what is there rather than passing an empty value to the server.
+  const workflows = comfy().env.COMFYUI_WORKFLOWS_DIR;
   await saveMcpServer({ ...shown, envPatch: { COMFYUI_WORKFLOWS_DIR: "" } });
-  assert.ok(!("COMFYUI_WORKFLOWS_DIR" in comfy().env));
+  assert.equal(comfy().env.COMFYUI_WORKFLOWS_DIR, workflows);
+  await saveMcpServer({ ...shown, envPatch: { COMFYUI_WORKFLOWS_DIR: "C:\workflows" } });
+  assert.equal(comfy().env.COMFYUI_WORKFLOWS_DIR, "C:\workflows", "and a folder of your own replaces it");
 });
 
 test("a credential cannot be declared a readable setting", async () => {

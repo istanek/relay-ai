@@ -23,6 +23,13 @@ export function buildReceipt(runId: string): RunReceipt {
     // A browser screenshot is a file the run saved in the workspace; the same picture again is the same file, listed once.
     if (message.name === "browser" && result.verified === true && typeof result.path === "string" && typeof result.sha256 === "string"
       && !receipt.changes.some(change => change.path === result.path && change.sha256 === result.sha256)) receipt.changes.push({ path: result.path, sha256: result.sha256, operation: "browser" });
+    // A picture an MCP server produced is a file this run saved, so it belongs with the rest of them: the receipt lists
+    // it and the chat shows it, the way a generated image is shown (lib/mcpImages.ts, lib/chatTurns.ts).
+    if (message.name === "mcp_call" && Array.isArray(result.pictures)) for (const picture of result.pictures) {
+      if (typeof picture?.path !== "string" || typeof picture?.sha256 !== "string") continue;
+      if (receipt.changes.some(change => change.path === picture.path && change.sha256 === picture.sha256)) continue;
+      receipt.changes.push({ path: picture.path, sha256: picture.sha256, operation: "mcp_call" });
+    }
     // A repeated background call only read the output of the copy already listed. A call that failed before it ran
     // (invalid arguments, a busy workspace, Stop) has only an error: it is among the failures, not a command that ran.
     if (message.name === "run_command" && !result.poll && typeof result.command === "string") receipt.commands.push({ command: result.command, exitCode: result.exitCode, timedOut: result.timedOut, cancelled: result.cancelled, ...(result.running ? { background: true } : {}) });

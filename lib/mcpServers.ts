@@ -8,7 +8,8 @@ import { saveConfigValues } from "./credentials";
 import { combinedSignal } from "./limits";
 import { prepareMcpLaunch } from "./mcpRuntime";
 import { isSecretMarker } from "./secretStore";
-import { BUILT_IN_MCP_SERVERS, EVERY_BUILT_IN_HIDDEN, hiddenBuiltInMcpServers, isBuiltInMcpServer } from "./mcpBuiltIn";
+import { builtInMcpServers, EVERY_BUILT_IN_HIDDEN, hiddenBuiltInMcpServers, isBuiltInMcpServer } from "./mcpBuiltIn";
+import { savePictures, type McpPicture } from "./mcpImages";
 
 export type McpServerConfig = { id: string; name: string; enabled: boolean; transport: "stdio" | "http" | "sse"; url: string; command: string; args: string[]; cwd: string; env: Record<string, string>; token: string; sourceUrl?: string; requiredEnv?: string[]; publicEnv?: string[]; authentication?: "none" | "bearer" | "oauth" };
 type Session = { client: Client; fingerprint: string; toolCount: number };
@@ -45,7 +46,7 @@ function storedMcpServers(): McpServerConfig[] {
 export function mcpServers(): McpServerConfig[] {
   const stored = storedMcpServers(), hidden = hiddenBuiltInMcpServers();
   if (hidden.includes(EVERY_BUILT_IN_HIDDEN)) return stored;
-  return [...stored, ...BUILT_IN_MCP_SERVERS.filter(server => !hidden.includes(server.id) && !stored.some(item => item.id === server.id)).map(server => structuredClone(server) as McpServerConfig)];
+  return [...stored, ...builtInMcpServers().filter(server => !hidden.includes(server.id) && !stored.some(item => item.id === server.id)).map(server => structuredClone(server) as McpServerConfig)];
 }
 /**
  * A server as it can be used now: a token or env value still marked as saved in the encrypted store (a start that could
@@ -212,19 +213,29 @@ export async function listMcpTools(id: string, signal?: AbortSignal) {
   return tools;
   } catch (error) { throw new Error(safeError(error)); }
 }
-export async function callMcpTool(id: string, tool: string, raw: string, signal?: AbortSignal) {
+/**
+ * `workspace` is where a picture in the result is saved (lib/mcpImages.ts). Without it - a check, a script - the
+ * behaviour is what it was: binary content is named and dropped. The saved files come back on `pictures` so the caller
+ * can announce them the way a generated image is announced.
+ */
+export async function callMcpTool(id: string, tool: string, raw: string, signal?: AbortSignal, workspace?: string) {
   let args; try { args = JSON.parse(raw); } catch { throw new Error("MCP arguments must be valid JSON."); }
   if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("MCP arguments must be a JSON object.");
   const session = await connection(id, signal);
   signal?.throwIfAborted();
+  let pictures: McpPicture[] = [];
   try {
     // No replay/retry of an uncertain external action.
     const result = await session.client.callTool({ name: tool, arguments: args }, undefined, { signal: combinedSignal(signal, 120000), timeout: 120000 });
-    const content = Array.isArray(result.content) ? result.content.map(block => block.type === "image" || block.type === "audio" ? { type: block.type, mimeType: block.mimeType, note: "Binary content omitted from text context." } : block) : [];
-    const output = { ...result, content, ...(result.isError ? { error: "The MCP tool reported an error." } : {}) };
+    const saved = Array.isArray(result.content) ? await savePictures(result.content, workspace, signal) : { content: [], pictures: [], failures: [] };
+    pictures = saved.pictures;
+    const output = { ...result, content: saved.content,
+      ...(saved.pictures.length ? { pictures: saved.pictures.map(({ path, sha256, bytes }) => ({ path, sha256, bytes })), note: "Pictures from this result are saved in the workspace and shown to the user; read one with view_image." } : {}),
+      ...(saved.failures.length ? { pictureFailures: saved.failures.map(failure => safeError(failure)) } : {}),
+      ...(result.isError ? { error: "The MCP tool reported an error." } : {}) };
     const serialized = JSON.stringify(output);
-    if (serialized.length > 500000) return { excerpt: serialized.slice(0, 500000), truncated: true, warning: "MCP result exceeded the text limit; narrow the request before relying on omitted details.", ...(result.isError ? { error: "The MCP tool reported an error." } : {}) };
-    return output;
+    if (serialized.length > 500000) return { output: { excerpt: serialized.slice(0, 500000), truncated: true, warning: "MCP result exceeded the text limit; narrow the request before relying on omitted details.", ...(result.isError ? { error: "The MCP tool reported an error." } : {}) }, pictures };
+    return { output, pictures };
   } catch (error) { throw new Error(safeError(error)); }
 }
 

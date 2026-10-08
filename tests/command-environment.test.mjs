@@ -152,7 +152,7 @@ test("a stdio MCP server gets the cleaned environment and only its own configure
   const fixture = desktop(), server = { name: "Environment check", transport: "stdio", command: "node", url: "", cwd: "" };
   await saveMcpServer({ ...server, id: "envcheck", enabled: true, args: [join(fixtures, "mcp-env-server.mjs"), fixture.marker], env: { FIXTURE_MCP_OWN: `own-${fixture.marker}` } });
   await saveMcpServer({ ...server, id: "other", enabled: false, args: [join(fixtures, "mcp-server.mjs")], env: { FIXTURE_OTHER_SERVER_KEY: fixture.app("other-server") } });
-  const result = await callMcpTool("envcheck", "environment", "{}");
+  const { output: result } = await callMcpTool("envcheck", "environment", "{}");
   const report = JSON.parse(result.content[0].text);
   assertClean(report, { ...fixture, forbidden: [...fixture.forbidden, "SPARK_MCP_SERVERS", "FIXTURE_OTHER_SERVER_KEY"] }, { FIXTURE_MCP_OWN: `own-${fixture.marker}` });
 });

@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { agentHome } from "./agentMemory";
 import type { McpServerConfig } from "./mcpServers";
 
 /**
@@ -25,6 +27,19 @@ export const BUILT_IN_MCP_SERVERS: readonly McpServerConfig[] = [{
 }];
 
 export const isBuiltInMcpServer = (id: string) => BUILT_IN_MCP_SERVERS.some(server => server.id === id);
+
+/**
+ * The definitions with the paths only a running app knows filled in. hh-mcp-comfyui runs *your* workflows and ships
+ * none of its own, and its default folder is inside the throwaway uv archive, so a workflow dropped there would be
+ * gone on the next start. This points it at the server's own folder next to its runtime, where it keeps.
+ */
+export function builtInMcpServers(): McpServerConfig[] {
+  const home = agentHome();
+  return BUILT_IN_MCP_SERVERS.map(server => {
+    if (server.id !== "comfyui" || !home) return server;
+    return { ...server, env: { ...server.env, COMFYUI_WORKFLOWS_DIR: join(home, "mcp", server.id, "workflows") } };
+  });
+}
 
 /**
  * The built-in servers the user removed: a comma-separated list of IDs, so `config.env` reads as what it is. `*` is

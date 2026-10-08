@@ -332,7 +332,15 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       const offset = Number(args.offset) || 0;
       return { result: { server: args.server, tools: found.slice(offset, offset + 20), total: found.length, nextOffset: offset + 20 < found.length ? offset + 20 : null }, detail: `${args.server}: ${found.length} tools` };
     }
-    case "mcp_call": return { result: await callMcpTool(String(args.server), String(args.tool), String(args.arguments), context.signal), detail: `${args.server} / ${args.tool}` };
+    case "mcp_call": {
+      const { output, pictures } = await callMcpTool(String(args.server), String(args.tool), String(args.arguments), context.signal, root);
+      // A picture an MCP server produced is announced like a generated one, so the chat shows it instead of leaving
+      // the user to open a folder (lib/mcpImages.ts).
+      for (const picture of pictures) if (context.runId && context.emit) publishCodeProgress({ id: `${context.runId}:${picture.path}`, runId: context.runId,
+        root, path: picture.path, content: "", phase: "saved", operation: "write", sha256: picture.sha256 }, context.emit);
+      const saved = pictures.length ? ` · ${pictures.length} image${pictures.length === 1 ? "" : "s"} saved` : "";
+      return { result: output, detail: `${args.server} / ${args.tool}${saved}` };
+    }
     case "read_skill": return { result: readSkill(String(args.id), args.file as string | undefined), detail: `Skill: ${args.file || "SKILL.md"}` };
     case "generate_image": {
       const file = await generateImage(args.prompt as string, root, context.signal);

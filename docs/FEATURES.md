@@ -106,6 +106,14 @@ from documentation it has actually read.
 its own; nothing is downloaded before that. If yours runs on another machine or port, change the
 address in the same place. You can also disable or remove it, and it stays gone.
 
+That server **runs your workflows and brings none of its own**, so until there is at least one
+workflow in the folder named under *Server settings*, its two tools have nothing to run. Export a
+workflow from ComfyUI in API format, drop the file there, and ask for it by name. The folder is
+beside the server's own runtime, so what you put in it survives the next start.
+
+Pictures a server returns are saved in the workspace and shown in the chat, the same as a generated
+one. An address the result points at is only fetched when it is on this machine.
+
 ---
 
 ## Approvals: what it asks before doing

@@ -20,7 +20,7 @@ const request = body => new Request("http://localhost/api/integrations", { metho
 
 test("MCP stdio connects, discovers actual schemas and calls tools without exposing environment values", async () => {
   setup(); await saveMcpServer(local); const tools = await listMcpTools("local"); assert.equal(tools[0].name, "echo"); assert.equal(tools[0].inputSchema.required[0], "text");
-  const result = await callMcpTool("local", "echo", '{"text":"hello"}'); assert.equal(result.content[0].text, "hello");
+  const result = await callMcpTool("local", "echo", '{"text":"hello"}'); assert.equal(result.output.content[0].text, "hello");
   assert.ok(!JSON.stringify(publicMcpServers()).includes("local-private-secret")); assert.deepEqual(publicMcpServers()[0].envNames, ["TEST_SECRET"]);
   assert.ok(availableTools().some(tool => tool.function.name === "mcp_call"));
   await saveMcpServer({ ...local, enabled: false, env: undefined }); await assert.rejects(listMcpTools("local"), /disabled/);

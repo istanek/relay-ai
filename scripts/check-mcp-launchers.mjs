@@ -29,7 +29,7 @@ try {
   for (const [id, command, args] of [["npm", "npx", ["--package", npm, "spark-mcp-fixture"]], ["python", "uvx", ["--from", python, "spark-mcp-fixture"]]]) {
     const result = await registerMcpFromAgent({ id, name: id + " fixture", transport: "stdio", command, args }, temp.path);
     assert.equal(result.connected, true, result.error); assert.equal(result.tools[0].name, "echo");
-    const called = await callMcpTool(id, "echo", JSON.stringify({ text: "Installed and connected" })); assert.equal(called.content[0].text, "Installed and connected");
+    const called = await callMcpTool(id, "echo", JSON.stringify({ text: "Installed and connected" })); assert.equal(called.output.content[0].text, "Installed and connected");
     console.log(`PASS: ${command} installed a local fixture package, completed MCP handshake and called echo on ${process.platform}/${process.arch}`);
     await disconnectMcp(id);
   }
