@@ -144,7 +144,15 @@ try {
   await pendingList(); pendingList = null;
   await page.waitForTimeout(150);
   assert.equal(await rail("partial").count(), 0, "A delayed sidebar response must not resurrect the deleted chat");
-  await bot("Mia").click(); await bot("Elon").click(); await clean();
+  // Clicking a bot is not "clear the view": selectBot opens that bot's last chat, or the first one it owns
+  // (app/page.tsx). Mia owns none of this fixture's conversations, so she is genuinely empty; Elon owns them all,
+  // so switching back to him lands on "other" now that "partial" is deleted. Asserting an empty chat there was
+  // asserting against the app working - it passed only when the snapshot fetch happened to be slower than the
+  // assertions, which measured 11 passes and 9 failures over twenty runs. The same two steps ten lines above
+  // already do it correctly: clean() for Mia, wait for the content for Elon.
+  await bot("Mia").click(); await clean();
+  await bot("Elon").click(); await page.getByText("other reply", { exact: true }).waitFor();
+  assert.equal(await rail("partial").count(), 0, "Switching bots must not bring the deleted chat back");
 
   // DELETE can finish after the user has already selected a different chat.
   await open("delete-race"); holdDelete = "delete-race";

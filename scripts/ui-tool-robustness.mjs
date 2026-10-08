@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { appWindow, fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
 
 /**
  * Tool robustness in the app's own window (tests/tool-robustness.test.mjs covers the rest without a window):
@@ -72,7 +72,7 @@ try {
   // An error in the main process goes to stderr, not to Electron's modal dialog on the desktop of whoever runs the check.
   writeFileSync(launcher, `process.on('uncaughtException', error => { console.error('[ui-tool-robustness]', error); }); const { app } = require('electron'); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
   app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env, timeout: 60000 });
-  const page = await app.firstWindow(); page.setDefaultTimeout(30000); page.on("pageerror", error => errors.push(error.message));
+  const page = await appWindow(app); page.setDefaultTimeout(30000); page.on("pageerror", error => errors.push(error.message));
   const box = page.getByRole("textbox", { name: "Message", exact: true });
   await box.waitFor();
   const capture = async name => {

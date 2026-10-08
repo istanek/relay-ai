@@ -101,6 +101,11 @@ Install a skill (a packaged set of instructions) or connect an MCP server, and i
 available to the bots you give them to. The agent can install these itself, with your approval,
 from documentation it has actually read.
 
+**ComfyUI is already there.** Settings > Accounts and MCP lists it, pointed at the usual
+`http://127.0.0.1:8188`. Start ComfyUI, choose Connect, and the app fetches what the server needs on
+its own; nothing is downloaded before that. If yours runs on another machine or port, change the
+address in the same place. You can also disable or remove it, and it stays gone.
+
 ---
 
 ## Approvals: what it asks before doing

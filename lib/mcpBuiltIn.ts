@@ -1,0 +1,32 @@
+import type { McpServerConfig } from "./mcpServers";
+
+/**
+ * The servers the app ships ready to use. ComfyUI runs on the user's own machine and answers on a fixed address, so
+ * there is nothing to fill in: the entry is there from the first start, and lib/mcpRuntime.ts installs uv and the
+ * package into that server's private folder on the first Connect. The address is a public setting, so Settings shows
+ * it and someone whose ComfyUI runs on another machine or port can change it there.
+ *
+ * They are merged into the list on every read rather than written into the configuration at startup: a profile that
+ * has configured nothing should have an untouched `config.env`, and `scripts/ui-keys-at-rest.mjs` checks that a start
+ * leaves every byte of it alone bar the key it migrates. Saving one stores a full copy, so an edit or a disable is
+ * kept; removing one records its ID in `SPARK_MCP_HIDDEN`, so a delete is final too.
+ */
+export const BUILT_IN_MCP_SERVERS: readonly McpServerConfig[] = [{
+  id: "comfyui", name: "ComfyUI", enabled: true, transport: "stdio",
+  url: "", command: "uvx", args: ["hh-mcp-comfyui@latest"], cwd: "",
+  env: { COMFYUI_API_BASE: "http://127.0.0.1:8188" }, token: "",
+  sourceUrl: "https://mcpservers.org/servers/zjf2671/hh-mcp-comfyui", requiredEnv: [],
+  // Shown in Settings with its value. COMFYUI_WORKFLOWS_DIR has none: the field is there to fill in, and an empty
+  // one is never passed to the process, so the server keeps its own default.
+  publicEnv: ["COMFYUI_API_BASE", "COMFYUI_WORKFLOWS_DIR"], authentication: "none",
+}];
+
+export const isBuiltInMcpServer = (id: string) => BUILT_IN_MCP_SERVERS.some(server => server.id === id);
+
+/**
+ * The built-in servers the user removed: a comma-separated list of IDs, so `config.env` reads as what it is. `*` is
+ * all of them, which the test runner sets so fixtures see the neutral profile they were written against - the same
+ * reason it sets SPARK_DEFAULT_TEAM=presets. tests/mcp-built-in.test.mjs clears it and checks the real behaviour.
+ */
+export const EVERY_BUILT_IN_HIDDEN = "*";
+export const hiddenBuiltInMcpServers = () => (process.env.SPARK_MCP_HIDDEN || "").split(",").map(id => id.trim()).filter(Boolean);

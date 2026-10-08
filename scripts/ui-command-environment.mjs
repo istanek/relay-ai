@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { appWindow, fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
 
 /**
  * A model's command in the real app (lib/commandEnvironment.ts). The profile's config.env holds the connection and Jev
@@ -55,7 +55,7 @@ try {
   // An error in the main process goes to stderr, not to Electron's modal dialog on the desktop of whoever runs the check.
   writeFileSync(launcher, `process.on('uncaughtException', error => { console.error('[ui-command-environment]', error); }); const { app } = require('electron'); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
   app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env, timeout: 60000 });
-  const page = await app.firstWindow(); page.setDefaultTimeout(30000); page.on("pageerror", error => errors.push(error.message));
+  const page = await appWindow(app); page.setDefaultTimeout(30000); page.on("pageerror", error => errors.push(error.message));
   const box = page.getByRole("textbox", { name: "Message", exact: true });
   await box.waitFor();
   // main.js recorded the launch before it loaded config.env: the key is in the server's environment, not in the launch's.

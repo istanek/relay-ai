@@ -37,5 +37,8 @@ if (chosen.length < all.length) console.log(`  ${chosen.length} of ${all.length}
 const child = spawn(process.execPath, ["--experimental-strip-types", "--import", "./tests/register.mjs", "--test", `--test-concurrency=${concurrency}`,
   ...(namePattern ? [`--test-name-pattern=${namePattern}`] : []), ...chosen.map(file => `tests/${file}`)], { stdio: "inherit", windowsHide: true,
   // A test that opens the database before its own setup must not write into data/spark-chat.db.
-  env: { ...process.env, SPARK_CHAT_DB: process.env.SPARK_CHAT_DB ?? ":memory:", SPARK_DEFAULT_TEAM: process.env.SPARK_DEFAULT_TEAM ?? "presets" } });
+  // SPARK_MCP_HIDDEN=* keeps the built-in MCP servers (lib/mcpBuiltIn.ts) out of the fixtures' profile, for the same
+  // reason as the presets: they pin the prompt head and the registry. tests/mcp-built-in.test.mjs clears it.
+  env: { ...process.env, SPARK_CHAT_DB: process.env.SPARK_CHAT_DB ?? ":memory:", SPARK_DEFAULT_TEAM: process.env.SPARK_DEFAULT_TEAM ?? "presets",
+    SPARK_MCP_HIDDEN: process.env.SPARK_MCP_HIDDEN ?? "*" } });
 child.on("exit", code => process.exit(code ?? 1));

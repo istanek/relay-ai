@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import sharp from "sharp";
-import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { appWindow, fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
 
 /**
  * Chat attachments as workspace files (lib/attachmentFiles.ts) in the real app. A picture chosen in the file picker
@@ -26,18 +26,28 @@ const PAGE_PROMPT = "Build a working HTML/CSS page from this screenshot.";
 let app;
 const errors = [], wire = [], output = join(root, "tests/.tmp/ui-attachment-files");
 
-/** The text the user typed in a request: the first text part of the newest user message that is not an app envelope. */
+/**
+ * The text the user typed in a request: the first text part of the newest user message that is neither an app
+ * envelope nor a tool's own result. `view_image` hands its picture back as a user message that says so itself -
+ * "This is the tool's visual result, not a new user request" (lib/context.ts) - and that is not something the
+ * user typed.
+ */
+const firstText = message => typeof message.content === "string" ? message.content : message.content?.find(part => part.type === "text")?.text ?? "";
 const typed = body => {
-  const message = body.messages.filter(item => item.role === "user" && !(typeof item.content === "string" && item.content.startsWith("["))).at(-1);
-  return typeof message?.content === "string" ? message.content : message?.content?.find(part => part.type === "text")?.text ?? "";
+  const message = body.messages.filter(item => item.role === "user" && !(typeof item.content === "string" && item.content.startsWith("["))
+    && !firstText(item).startsWith("Tool image evidence from")).at(-1);
+  return message ? firstText(message) : "";
 };
 const provider = await fakeProvider(async (body, response, _count, request) => {
   if (request.method === "GET") return response.end(JSON.stringify({ data: [{ id: "fixture-model" }] }));
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Attachment fixture" }, finish_reason: "stop" }] }));
   wire.push(body);
-  // The page request: look at the saved screenshot with view_image, then answer.
-  if (body.messages.some(message => message.role === "tool")) return reply(response, { content: "The page follows the screenshot." });
-  if (typed(body).startsWith(PAGE_PROMPT)) return reply(response, { calls: [{ name: "view_image", args: { path: "attachments/hero.png" } }] });
+  // The page request: look at the saved screenshot with view_image, then answer. It is that turn being answered
+  // that decides, not any tool result left in the history - since 1.5.0 a picture is packed rather than the turn
+  // carrying it dropped, so the first turn is still there when the next question arrives (lib/context.ts).
+  const pageTurn = typed(body).startsWith(PAGE_PROMPT);
+  if (pageTurn && body.messages.some(message => message.role === "tool")) return reply(response, { content: "The page follows the screenshot." });
+  if (pageTurn) return reply(response, { calls: [{ name: "view_image", args: { path: "attachments/hero.png" } }] });
   reply(response, { content: `Noted: ${typed(body).split("\n")[0]}` });
 }, { metadata: true });
 const freePort = async () => { const probe = createServer(); await new Promise(done => probe.listen(0, "127.0.0.1", done)); const { port } = probe.address(); await new Promise(done => probe.close(done)); return port; };
@@ -64,7 +74,7 @@ try {
   const launcher = join(temp.path, "launch.cjs");
   writeFileSync(launcher, `const { app } = require('electron'); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
   app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env, timeout: 60000 });
-  const page = await app.firstWindow(); page.setDefaultTimeout(30000); page.on("pageerror", error => errors.push(error.message));
+  const page = await appWindow(app); page.setDefaultTimeout(30000); page.on("pageerror", error => errors.push(error.message));
   await page.emulateMedia({ reducedMotion: "reduce" });
   const box = page.getByRole("textbox", { name: "Message", exact: true });
   await box.waitFor();
@@ -227,7 +237,8 @@ try {
   await settled();
   const where = wire.findLast(body => typed(body) === "Where is the screenshot now?");
   const againUser = where?.messages.find(message => message.role === "user" && Array.isArray(message.content) && message.content[0].text.startsWith("The same screenshot again."));
-  assert.ok(againUser?.content.some(part => part.type === "text" && part.text.endsWith(`saved as ${join(workspace, "attachments", pasted)})`)), JSON.stringify(againUser?.content.map(part => part.text ?? part.type)));
+  // Named, not necessarily last: a packed picture says where it is and then why its pixels are gone (lib/context.ts).
+  assert.ok(againUser?.content.some(part => part.type === "text" && part.text.includes(`saved as ${join(workspace, "attachments", pasted)})`)), JSON.stringify(againUser?.content.map(part => part.text ?? part.type)));
   assert.equal(await sentChip("hero.png").getAttribute("title"), `Saved in the workspace: ${join(workspace, "attachments", "hero.png")}`);
   assert.equal(await sentChip(again).getAttribute("title"), `Saved in the workspace: ${join(workspace, "attachments", pasted)}`);
   assert.ok(!existsSync(join(blocked, "attachments", "hero.png")));

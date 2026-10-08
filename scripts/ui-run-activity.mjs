@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import sharp from "sharp";
 import { desktopApiFetch } from "./desktop-api.mjs";
+import { appWindow } from "../tests/helpers.mjs";
 
 // Actual main.js, database, HTTP and renderer. Only the saved conversation data
 // is synthetic; no route/provider stubs, model calls or private history copies.
@@ -25,7 +26,7 @@ const proof = { sourceVersion: JSON.parse(readFileSync(join(root, "package.json"
 let app;
 try {
   app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env });
-  const page = await app.firstWindow(), errors = []; page.setDefaultTimeout(20000); page.on("pageerror", error => errors.push(error.message));
+  const page = await appWindow(app), errors = []; page.setDefaultTimeout(20000); page.on("pageerror", error => errors.push(error.message));
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
   const base = new URL(page.url()).origin, fetch = await desktopApiFetch(app, base);
   const api = async (path, body) => {

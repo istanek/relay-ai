@@ -110,55 +110,121 @@ its summary had scrolled out of reach. The summary is sticky now.
 
 ---
 
-# Found while building 1.3.0
+# The Playwright UI checks: 32 of 49, and why that was reported as 49
 
-## The Playwright UI checks are not a gate on this machine
+**Corrected 2026-10-07, the same day it was written.** This section opened with *"All 49 pass. They
+are a gate."* No run ever said that. The loop that produced it printed
 
-While rebuilding the transcript, `scripts/ui-conversation-reset.mjs` was run three times against
-**unchanged 1.2.0 code**, before any edit: one pass, two failures. The first failure was read as
-evidence that the new transcript had broken something; it had not, and the baseline runs are what
-disproved it.
+```bash
+timeout 900 node "$f" > "$S/$n.log" 2>&1; echo "$(printf '%-34s' "$n") exit=$?"
+```
 
-**Why it matters:** a check that fails on code it has already passed cannot tell a regression from
-noise. Worse, it argues for the wrong fix — the first instinct was to revert a correct change.
-Every UI conclusion in 1.3.0 therefore rests on the 1000-odd node tests, `tsc` and `eslint`; the
-Playwright scripts were kept current with the markup but are not evidence either way.
+and bash expands that line left to right: the command substitution runs `printf`, which sets `$?` to
+0, and `$?` is read after it. Forty-nine lines reporting `printf`. One line is enough to see it:
 
-**Measured, 2026-10-06.** Twenty runs of `scripts/ui-conversation-reset.mjs` against unchanged 1.4.0
-code: **11 passed, 9 failed**. It is not Electron start-up timing, and it is not spread across the
-script. Every one of the nine failed inside `clean()`, called from **one line — 147**:
+```bash
+$ bash -c 'false; echo "$(printf x) exit=$?"'
+x exit=0
+```
+
+A loop that uses the status (`if timeout 900 node "$f" …; then pass=…; else failed=…; fi`) gives
+**32 of 49** against a build of 1.5.0, after the repairs below.
+
+## What had to be repaired before a run meant anything
+
+1. **The splash window, since 1.3.0.** `createSplash` in `electron/main.js` (commit e63fa02) opens
+   before the server starts, and 21 scripts launch the real `electron/main.js` and then take
+   `app.firstWindow()`. That is the splash. It closes the moment the app window is ready, so the
+   script waits for a control on a page being torn down and fails with *"Target page, context or
+   browser has been closed"*. `tests/helpers.mjs` now exports `appWindow()`, which returns the window
+   on `http`, and those 21 scripts call it. Nothing about this is flaky: it failed every time, and
+   three releases reported it green.
+2. **TypeScript resolution.** Run them the way `scripts/test.mjs` runs the node tests:
+   `node --experimental-strip-types --import ./tests/register.mjs scripts/ui-*.mjs`. Without the
+   loader `lib/db.ts` cannot be imported at all — Node will not resolve `./taskSchema` to a `.ts`
+   file — so `ui-diagnostics-tools` dies before it starts.
+3. **A tree without a developer `.env.local`.** `ui-agent-browser`, `ui-browser`, `ui-http-perimeter`
+   and `ui-run-activity` assert its absence on purpose. The others do not, and silently run the app
+   against the author's own endpoints and model folder: `ui-smoke` then finds the folder it was told
+   would be missing, `ui-model-picker` counts 7 models where it wants 0. `TECHNICAL-HANDOFF.md`
+   already said to run them from a copy of the tree; this is what that line is for.
+4. **`SPARK_BUILD_DIR=.next-check`**, as every script's own usage line says. `ui-diagnostics-tools`
+   asserts the build the app reports, and `.next-handoff` is not one of the names it accepts.
+
+## What is still red
+
+- **Drift, already recorded in `TECHNICAL-HANDOFF.md`:** `ui-autonomy` (expects the task editor open
+  before "New task"), `ui-model-picker` (keyboard selection of a searched cloud model),
+  `ui-output-budget` (two advanced sections in Agent settings now), `ui-code-review`, `ui-session`,
+  `ui-run-activity`.
+- **Needs something this machine does not hand them:** `ui-real-services` (an authorized
+  `SPARK_REAL_CONFIG`; it is documented as never executed), `ui-packaged` (a packaged executable),
+  `ui-local-launcher` (a real `llama-server`).
+- **Not yet diagnosed:** `ui-artifacts`, `ui-bot-transfer`, `ui-delegated-routing`, `ui-design`,
+  `ui-diagnostics-tools` ("Team is on for Elon"), `ui-jev-review`, `ui-settings-transfer` ("invalid
+  file must leave stored bots unchanged", 5 against 4), `ui-smoke`. Several of these count bots or
+  name them, which is the shape of drift against the bundled team that replaced the presets
+  (`lib/defaultBots.ts`, 2026-09-23) — worth checking first, as one cause for several.
+
+**None of this is 1.5.0's doing, and that was measured rather than assumed.** The same 49 scripts, the
+same repairs, against a build of 1.4.2: **30 of 49**. Its 19 failures are a superset of 1.5.0's 17 —
+nothing fails here that does not fail there. `ui-keys-at-rest` and `ui-mcp-setup` are the two that
+1.5.0 fixes: the first because a built-in MCP server is merged into the list rather than written into
+`config.env` at startup, the second because its "no server is configured yet" now names the server
+under approval instead of counting.
+
+Along the way the comparison caught the one thing that *was* this release's doing.
+`ui-attachment-files` failed on 1.5.0 and passed on 1.4.2: its mock answered the picture question to
+any request whose history held a tool result, which only now survives compaction. Fixed, and the
+detail is in [RELEASE-1.5.0.md](RELEASE-1.5.0.md) — including the one assertion that had to be
+weakened for it.
+
+## The one assertion that really was wrong
+
+`scripts/ui-conversation-reset.mjs` line 147 read:
 
 ```js
 await bot("Mia").click(); await bot("Elon").click(); await clean();
 ```
 
-Three symptoms, one cause:
+Clicking a bot is not "clear the view". `selectBot` (app/page.tsx) opens that bot's last chat, or the
+first conversation in the sidebar that the bot owns. In this fixture **every conversation has
+`bot_id: "spark"`, and `bot("Elon")` is the bot with id `"spark"`** — so Mia owns none and is
+genuinely empty, while Elon owns them all. Switching back to Elon opens one of them.
 
-| | |
-|---|---|
-| 5× | line 116: the empty chat still holds a plan, context note, activity, review or response |
-| 3× | line 115: the "What shall we work on?" heading never appeared, 15 s |
-| 1× | line 120: `Context ≈` still in the composer, from the previous run |
+`clean()` was therefore asserting that the chat is empty while the app was correctly loading another
+conversation: a coin flip, measured at 11 passes and 9 failures over twenty runs. The script already
+had the correct pattern ten lines above — `clean()` after the Mia click, `waitFor` the content after
+the Elon click — and it now uses it. That script passes.
 
-All three say the same thing: after switching bots, the previous conversation's state is still on
-screen. `selectBot` (app/page.tsx) does not detach first — it switches `activeBotId` and then either
-opens that bot's last chat or starts a new one, and `openConversation` is asynchronous. Two switches
-in a row is one click arriving while the other's load is still in flight.
+## Four wrong conclusions, in order
 
-**This looks like a race in the app, not a defect in the test.** The assertion is deliberate —
-"Empty chat must not retain a plan, task, activity, review, or response" — and 45 % is not noise. It
-should be reproduced against the running app before anything is changed, because the fix belongs in
-whichever state survives the switch, not in a longer wait in the script.
+1. **"The suite is unreliable."** From three runs, one pass and two failures. Recorded in the 1.3.0
+   release notes as the reason the UI checks were not a gate.
+2. **"It is a race in the app."** From twenty runs correctly measured, but without asking whether the
+   assertion was warranted. Recorded in 1.4.1 and used to choose what to work on next.
+3. **"All 49 pass; they are a gate."** From a run whose exit status was never read. Written into this
+   section, into the 1.5.0 notes, and into corrections added to 1.3.0 and 1.4.1 — four documents
+   wrong from one unread number.
+4. Only the fourth pass ran them in a way that could report a failure, and 18 did.
 
-The first attempt at this measurement failed for a reason worth recording: `SPARK_PLAYWRIGHT_MODULE`
-must point at `node_modules/playwright/index.mjs`. The CommonJS `index.js` gives `_electron ===
-undefined` through `import()`, and all twenty runs die identically at launch — which looks exactly
-like a broken suite and is not one.
+Two lessons, and the second is the expensive one: an assertion that fails half the time is evidence
+about the assertion first and the code second — and **a green number nobody read is worse than a red
+one**, because the conclusions drawn from it have to be withdrawn too.
 
-Until the race is fixed these scripts are a development aid, not a gate, and nothing should be
-reverted on their word alone.
+## Running them
 
----
+```bash
+# From a copy of the tree without .env.local; node_modules may be a junction, but Turbopack
+# refuses to build through one, so build .next-check in the real tree and copy it in.
+SPARK_BUILD_DIR=.next-check npm run build
+
+SPARK_BUILD_DIR=.next-check SPARK_PLAYWRIGHT_MODULE=node_modules/playwright/index.mjs   node --experimental-strip-types --import ./tests/register.mjs scripts/ui-smoke.mjs
+```
+
+`SPARK_PLAYWRIGHT_MODULE` must point at `node_modules/playwright/index.mjs`. The CommonJS `index.js`
+gives `_electron === undefined` through `import()` and every run dies identically at launch, which
+looks exactly like a broken suite and is not one.
 
 # Found while building 1.4.2
 
@@ -204,3 +270,43 @@ The rate falls sharply with prompt size: the same machine read 13,000-token prom
 tok/s. A figure taken on a small prompt does not predict a large one, and a sample taken while the GPU
 is busy with another request measures contention rather than the engine — both mistakes were made and
 corrected while gathering these numbers.
+
+---
+
+# Found while building 1.5.0
+
+## Images are carried whole on every turn: resolved 2026-10-07
+
+1.5.0 gave a user message a `pack`, so compaction can excerpt an older attachment instead of dropping the
+turn. Pictures were left out of the first version: replacing the image parts of a packed turn with a line
+naming the file made `tests/attachment-files.test.mjs` fail with
+
+```
+Compacted context still exceeds its budget. Choose a larger context window.
+```
+
+— the run refusing to assemble *because* data had been removed from it. That is now understood and fixed,
+and pictures are packed like documents.
+
+**The cause was not in the image accounting.** `planContext` decided correctly; `compact()` then threw the
+decision away. It rebuilds the selection from a fresh `messageUnits()` call and never re-applied
+`plan.packs`, so every unit it rebuilt came back unpacked. Tool observations survived this because
+`markObservationsPacked` records their packing in the database, and the rebuild reads it back; a user
+unit's packing lives only in the plan, so it was lost. The final check then measured a prompt larger than
+the one the plan had sized: measured at `base: 13837` against `est: 26115`, a difference of 12,278 —
+exactly three images at the flat 4,096 tokens `estimateTokens` charges for one.
+
+`compact()` now re-applies the plan's packs when it rebuilds (`lib/context.ts`), and
+`tests/attachment-packing.test.mjs` has "a packed turn stays packed through a compaction step" so the two
+paths cannot drift apart again.
+
+**Still open:** a picture costs a flat 4,096 tokens in `estimateTokens` whatever its resolution, so the
+budget is wrong in both directions for small thumbnails and for large screenshots.
+
+## Two tests failed once in three full parallel runs
+
+`approvals-browser` ("Ask mode: requests the page sends by itself are cancelled and counted") and
+`keys-at-rest` ("a start that cannot read the store never lets a Settings save delete a stored key"),
+in the same run. Both passed alone immediately afterwards, and two further full runs were 1062/1062.
+So: 2 of 1062, once in three runs, under `--test-concurrency=4`. Not chased; recorded so that a second
+sighting is a pattern rather than a surprise.

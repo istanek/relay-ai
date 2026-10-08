@@ -1,5 +1,6 @@
 import { createCanvas } from "@napi-rs/canvas";
 import type { Attachment } from "./types";
+import { TEXT_EXTENSIONS as ATTACHMENT_TEXT_EXTENSIONS } from "./attachmentTypes";
 
 /**
  * What arrives from the composer, turned into something a model can read.
@@ -22,10 +23,9 @@ const MAX_SCAN_PAGES = 5;
 
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
-const TEXT_EXTENSIONS = new Set([
-  "txt", "md", "markdown", "csv", "tsv", "json", "yaml", "yml", "xml", "html",
-  "log", "ini", "cfg", "toml", "ts", "tsx", "js", "jsx", "py", "sql", "sh", "css",
-]);
+// One list, shared with the file picker (lib/attachmentTypes.ts): they had drifted, and the dialog hid half of
+// what this reads.
+const TEXT_EXTENSIONS = new Set<string>(ATTACHMENT_TEXT_EXTENSIONS);
 
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 

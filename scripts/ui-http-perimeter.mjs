@@ -3,6 +3,7 @@ import { createServer, request as httpRequest } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { appWindow } from "../tests/helpers.mjs";
 
 // Actual main.js + Next, no route stubs, model requests or OS clipboard changes.
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -35,7 +36,7 @@ const proof = { application: "electron/main.js", sourceVersion: JSON.parse(readF
 let app, receiver;
 try {
   app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env, timeout: 45000 });
-  const page = await app.firstWindow();
+  const page = await appWindow(app);
   page.setDefaultTimeout(30000);
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
   const origin = new URL(page.url()).origin;

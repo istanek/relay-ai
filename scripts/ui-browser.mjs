@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { classifyAction, decide } from "../lib/browserPolicy.ts";
+import { appWindow } from "../tests/helpers.mjs";
 
 /**
  * The built-in browser's main-process sessions (electron/browser-sessions.js),
@@ -377,7 +378,7 @@ const launch = async profile => {
   const ignoreDialogs = target => target.on("dialog", () => {});
   launched.context().on("page", ignoreDialogs);
   launched.context().pages().forEach(ignoreDialogs);
-  const page = await launched.firstWindow();
+  const page = await appWindow(launched);
   page.setDefaultTimeout(30000);
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
   return { launched, page, origin: new URL(page.url()).origin };

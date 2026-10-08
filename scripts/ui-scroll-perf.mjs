@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSy
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { appWindow, fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
 
 /**
  * Scroll, typing and streaming smoothness on a long conversation, measured in the
@@ -357,7 +357,7 @@ try {
   writeFileSync(launcher, `const { app } = require('electron'); app.commandLine.appendSwitch('enable-gpu-benchmarking'); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
   app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env, timeout: 60000 });
   step("Electron launched");
-  const page = await app.firstWindow(); page.setDefaultTimeout(60000); page.on("pageerror", error => errors.push(error.message));
+  const page = await appWindow(app); page.setDefaultTimeout(60000); page.on("pageerror", error => errors.push(error.message));
   const box = page.getByRole("textbox", { name: "Message", exact: true });
   await box.waitFor();
   const shell = await app.evaluate(({ app: electronApp, BrowserWindow }) => {

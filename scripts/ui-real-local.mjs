@@ -5,6 +5,7 @@ import { join, dirname, resolve, relative, isAbsolute } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { desktopApiFetch } from "./desktop-api.mjs";
+import { appWindow } from "../tests/helpers.mjs";
 
 // Real main.js/server/UI, with no provider configured and no response stubs.
 // This verifies local interactions only; it is not model/service validation.
@@ -33,7 +34,7 @@ const proof = { application: "electron/main.js", sourceVersion: JSON.parse(readF
 let app;
 try {
   app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env });
-  const page = await app.firstWindow(); page.setDefaultTimeout(20000); page.on("pageerror", error => errors.push(error.message));
+  const page = await appWindow(app); page.setDefaultTimeout(20000); page.on("pageerror", error => errors.push(error.message));
   await page.emulateMedia({ reducedMotion: "reduce" });
   const input = page.getByRole("textbox", { name: "Message", exact: true }); await input.waitFor();
   const base = new URL(page.url()).origin;

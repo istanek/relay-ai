@@ -38,6 +38,10 @@ export function reducerConfig() {
  * packed view is first sent (summarizeForCompaction): a view never changes afterwards. Full originals stay in SQLite;
  * summaries are supplementary, untrusted evidence. */
 const MAX_REDUCTIONS = 4;
+/** How much of a document attachment a packed turn keeps. Enough to recognise what it was and read its shape; the
+ *  whole of it stays one history_recall away. Dropping the turn instead — the only option before — took the user's
+ *  question with it, and the attachment was re-sent in full on every request until that happened. */
+const ATTACHMENT_KEEP_BYTES = 4000;
 /**
  * Both reductions ask for under 300 words, about 400 tokens. The old budget of 800 left 400 for deliberation,
  * and a model that cannot be told to stop deliberating spends that before its first visible word - the same
@@ -151,6 +155,10 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
   const envelope = (text: string): Message => ({ role: "user", content: `${RUN_CONTEXT_LABEL}\n${text}` });
   const note = (text: string): Message => ({ role: "user", content: `${NOTE_LABEL}\n${text}` });
   const blockUnit = (texts: string[], block: "current" | "earlier", key: string) => unitOf({ ids: [], key, user: false, packed: 0, messages: texts.map(envelope), block });
+  // The request being answered is never shortened. A kept unit is still packed when the window is otherwise
+  // impossible (the forced pass in planContext), so withholding `pack` here is what makes that true rather
+  // than a comment: an attachment the user just sent reaches the model whole or the request fails loudly.
+  const newestUserId = [...rows].reverse().find(row => row.role === "user")?.id;
   let pending = current && !current.runId && current.block ? current.block : undefined;
   if (pending !== undefined && !rows.some(row => row.id === current?.anchor)) {
     units.push(blockUnit([pending], "current", "block:current"));
@@ -171,17 +179,37 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
     if (earlier.length && row.role !== "user") units.push(blockUnit(earlier, "earlier", `block:${row.run_id}`));
     if (row.role === "user") {
       const files = attachments.filter(item => item.message_id === row.id);
+      const documents = files.filter(file => file.kind === "document");
       // A saved original is named where the model already reads about the attachment; a row without one (older
       // messages, the setting off, a failed save) renders exactly as before, so an existing prefix does not change.
-      const text = [row.content, ...files.filter(file => file.kind === "document").map(file => `\n--- attached: ${file.name}${file.workspace_path ? ` (saved as ${savedAt(row.run_id, file.workspace_path)})` : ""} ---\n${file.text}`)].join("\n");
+      const body = (pack: boolean) => [row.content, ...documents.map(file => {
+        const head = `\n--- attached: ${file.name}${file.workspace_path ? ` (saved as ${savedAt(row.run_id, file.workspace_path)})` : ""} ---\n`;
+        if (!pack || Buffer.byteLength(file.text, "utf8") <= ATTACHMENT_KEEP_BYTES) return `${head}${file.text}`;
+        return `${head}${excerpt(file.text, ATTACHMENT_KEEP_BYTES)}\n[This attachment is shown as an excerpt to make room. history_recall has this message in full.]`;
+      })].join("\n");
       const images = files.filter(file => file.kind === "image" && file.data);
-      // A note on a user row (an earlier steering message that the round's note follows) comes after it, in its unit.
-      units.push(unitOf({ ids: [row.id], key: row.id, user: true, packed: 0, ...(earlier.length ? { block: "earlier" as const } : {}), messages: [...earlier.map(envelope), { role: "user", content: images.length ? [
-        { type: "text", text }, ...images.flatMap(file => [
-          { type: "text" as const, text: `Image attachment: ${file.name} (attachment_id: ${file.id}${file.workspace_path ? `, saved as ${savedAt(row.run_id, file.workspace_path)}` : ""})` },
+      // A packed turn names its pictures instead of carrying them. One generated image is tens of megabytes of
+      // base64 re-sent on every request, and the alternative was never "keep the picture" - it was dropping the
+      // turn, question and all. view_image reads it back from the workspace when it is wanted again.
+      const imageParts = (pack: boolean) => images.flatMap(file => {
+        const where = file.workspace_path ? `, saved as ${savedAt(row.run_id, file.workspace_path)}` : "";
+        if (pack) return [{ type: "text" as const, text: `Image attachment: ${file.name} (attachment_id: ${file.id}${where}). Its pixels were left out to make room; view_image can open it again.` }];
+        return [
+          { type: "text" as const, text: `Image attachment: ${file.name} (attachment_id: ${file.id}${where})` },
           { type: "image_url" as const, image_url: { url: file.data } },
-        ]),
-      ] : text }, ...(row.runtime_note ? [note(row.runtime_note)] : [])] }));
+        ];
+      });
+      const render = (pack: boolean): Message[] => [...earlier.map(envelope), { role: "user", content: images.length
+        ? [{ type: "text", text: body(pack) }, ...imageParts(pack)]
+        : body(pack) }, ...(row.runtime_note ? [note(row.runtime_note)] : [])];
+      // A note on a user row (an earlier steering message that the round's note follows) comes after it, in its unit.
+      // Until now a user message had no pack, so compaction's only lever on a turn carrying a 126,000-token
+      // attachment was to drop the whole turn - the question with it. An excerpt is strictly better than that, and
+      // the full text stays one history_recall away. Only earlier turns get it: the newest user message is
+      // withheld above, because being indispensable does not protect a unit from the forced pack pass.
+      const shortens = row.id !== newestUserId && (images.length > 0 || documents.some(file => Buffer.byteLength(file.text, "utf8") > ATTACHMENT_KEEP_BYTES));
+      units.push(unitOf({ ids: [row.id], key: row.id, user: true, packed: 0, ...(earlier.length ? { block: "earlier" as const } : {}), messages: render(false),
+        ...(shortens ? { pack: () => ({ messages: render(true), packed: 0, handles: [], archives: [] }) } : {}) }));
     } else {
       const recorded: ToolCall[] = row.tool_calls ? JSON.parse(row.tool_calls) : [];
       if (!row.content && !recorded.length) continue;
@@ -466,7 +494,15 @@ async function compact(conversationId: string, requestIndex: number, cfg: TurnCo
   // The history as later requests render it from the stored state.
   const omittedKeys = new Set(plan.omitted.flatMap(keysOf)), fresh = plan.fresh;
   const units = messageUnits(conversationId, cfg.runContext, "stored", plan.echo, plan.workspace), isKept = indispensable(units);
-  const selected = units.filter(unit => isKept(unit) || !keysOf(unit).some(key => omittedKeys.has(key)));
+  // A tool unit's packing survives this rebuild because it is recorded in the database (markObservationsPacked
+  // above), so the fresh unit renders packed by itself. A user message's packing is only in the plan, so it has to
+  // be carried over by hand - exactly as planContext's own rebuild does. Without this the step quietly returns the
+  // attachment in full, and the request it was packed to fit no longer fits.
+  const planPacked = new Set(plan.packs.map(unit => unit.key));
+  const selected = units.filter(unit => isKept(unit) || !keysOf(unit).some(key => omittedKeys.has(key))).map(unit => {
+    const packing = planPacked.has(unit.key) ? unit.pack?.() : undefined;
+    return packing ? { ...unit, messages: packing.messages, packed: packing.packed, pack: undefined, packing } : unit;
+  });
   const state = getAgentState(conversationId);
   // A second step in one request (a refit after a note is told again) keeps the first one's account of the memory.
   let memory = omittedKeys.size ? state.memory : "", task = omittedKeys.size ? fresh.length ? compactedTask(state) : plan.task : "";

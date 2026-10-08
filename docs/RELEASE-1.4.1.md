@@ -46,10 +46,16 @@ rather than carried over**. If the result does not suit, the way back is to put 
 
 ## Also in this round
 
+> **Corrected 2026-10-07, then corrected again the same day.** The measurement below was right and
+> the conclusion was not: the assertion was asserting against the app working, and that one line is
+> fixed. But "the suite is a gate and all 49 pass", written here a few hours later, was itself
+> unmeasured — that run reported `printf`'s exit status rather than the scripts'. A run that is read
+> gives 32 of 49. See [RELEASE-1.5.0.md](RELEASE-1.5.0.md).
+
 The Playwright UI checks were measured rather than guessed at. Twenty runs of
 `scripts/ui-conversation-reset.mjs` against unchanged code: 11 passed, 9 failed, and every failure
 came from one line — a double bot switch — with three symptoms that all say the previous
-conversation's state is still on screen. That looks like a race in `selectBot`, not a defect in the
+conversation's state is still on screen. That was read as a race in `selectBot`, not a defect in the
 test, and it is written up with the numbers in [NEXT-ROUND.md](NEXT-ROUND.md) for its own round.
 
 Recorded there too: `SPARK_PLAYWRIGHT_MODULE` must point at `node_modules/playwright/index.mjs`. The

@@ -49,7 +49,9 @@ try {
   await settings.getByLabel("Coding approvals").selectOption("ask"); await settings.getByRole("button", { name: "Save settings", exact: true }).click(); await settings.waitFor({ state: "hidden" });
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Install the MCP server documented at " + provider.url + "/docs"); await page.getByRole("button", { name: "Send message" }).click();
   const approval = page.getByRole("region", { name: "Approval required" }); await approval.getByText("connected-fixture", { exact: true }).first().waitFor();
-  assert.equal((await (await sessionFetch(env, url + "/api/integrations")).json()).servers.length, 0); await shot("install-approval.png");
+  // Nothing is registered while the approval is pending. A fresh profile is no longer empty - it ships with
+  // ComfyUI (lib/mcpBuiltIn.ts) - so this asks about the server under approval, not about the count.
+  assert.ok(!(await (await sessionFetch(env, url + "/api/integrations")).json()).servers.some(server => server.id === "connected-fixture"), "the approval has not registered it yet"); await shot("install-approval.png");
   await approval.getByRole("button", { name: "Approve once" }).click(); await page.getByText("Server connected and echo tool discovered.", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Send message" }).waitFor();
   await page.getByRole("button", { name: "Settings", exact: true }).click(); await settings.getByRole("button", { name: "Accounts and MCP", exact: true }).click();

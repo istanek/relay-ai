@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { fakeProvider, reply } from "../tests/helpers.mjs";
+import { appWindow, fakeProvider, reply } from "../tests/helpers.mjs";
 
 /**
  * The model-facing `browser` tool in the actual app (electron/main.js with the
@@ -306,7 +306,7 @@ try {
   // Playwright attaches to every webContents, the agent's offscreen pages too; a listener leaves their dialogs alone.
   const ignoreDialogs = target => target.on("dialog", () => {});
   app.context().on("page", ignoreDialogs); app.context().pages().forEach(ignoreDialogs);
-  const page = await app.firstWindow();
+  const page = await appWindow(app);
   page.setDefaultTimeout(30000);
   const errors = []; page.on("pageerror", error => errors.push(error.message));
   const box = page.getByRole("textbox", { name: "Message", exact: true });

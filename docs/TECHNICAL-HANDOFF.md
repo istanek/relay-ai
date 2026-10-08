@@ -84,6 +84,14 @@ in the published installers.
   the "Response limit reached" notice but then finds two advanced sections in
   Agent settings, and `ui-code-review` and `ui-session` fail as before;
   `ui-run-activity` refuses to run beside a developer `.env.local`.
+
+  **2026-10-07.** A whole-suite run that reports each script's real exit status
+  gives **32 of 49** (`docs/RELEASE-1.5.0.md`; an earlier "49 of 49" came from a
+  loop that read `printf`'s status instead). Before that number meant anything,
+  21 scripts had to stop taking `app.firstWindow()`: 1.3.0 added the splash,
+  which is now the first window and closes as soon as the app window is ready.
+  `tests/helpers.mjs` exports `appWindow()` for this. The drift listed above is
+  unchanged and is still the largest group.
 - **Per-bot learning that actually saves.** Memory was already keyed by bot, but
   the post-run extractor almost never produced a lesson: it needed two results
   from an allowlist, an exact-case quote from a 1,800-character excerpt and a
@@ -1257,6 +1265,12 @@ not establish native x64/macOS behavior or the quality of a live external model.
   them from a tree without one (`git archive` into `tests/.tmp/<name>`, with
   that tree's own `.next-check/standalone` and `node_modules/electron/dist`
   copied in, since they launch `<root>/node_modules/electron/dist/electron.exe`).
+  The others do not refuse, and quietly run against the author's endpoints and
+  model folder instead, so the whole suite belongs in that copy. `node_modules`
+  can be a directory junction, but build `.next-check` in the real tree first:
+  Turbopack rejects a junction that leaves the project root. Run each script
+  with `--experimental-strip-types --import ./tests/register.mjs`, as
+  `scripts/test.mjs` does; without the loader `lib/db.ts` will not import.
 - Tests use local mock services and temporary DB/config/workspace. Paid inference,
   real user schedules and personal files are not necessary for regression checks.
 - Capture only the app's own surface with `webContents.capturePage()` for Electron

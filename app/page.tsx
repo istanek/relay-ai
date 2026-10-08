@@ -14,6 +14,7 @@ import BotRoutingPrompt from "./BotRoutingPrompt";
 import { DEFAULT_BOT, type BotProfile, type BotIdentity } from "@/lib/botTypes";
 import AgentSettings from "./AgentSettings";
 import ApprovalMode from "./ApprovalMode";
+import { ATTACHMENT_ACCEPT } from "@/lib/attachmentTypes";
 import AgentProfile from "./AgentProfile";
 import { ExportObsidianButton } from "./ObsidianSettings";
 import ModelPicker from "./ModelPicker";
@@ -1207,7 +1208,7 @@ export default function Home() {
                   }}
                   onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void (running ? queueDraft(event.ctrlKey || event.metaKey) : send()); } }} />
                 <div className="sp-composer-actions">
-                  <input ref={fileRef} type="file" multiple hidden accept="image/*,.pdf,.docx,.txt,.md,.csv,.json,.log,.xml,.yaml,.yml" onChange={event => void attachFiles(event.target.files)} />
+                  <input ref={fileRef} type="file" multiple hidden accept={ATTACHMENT_ACCEPT} onChange={event => void attachFiles(event.target.files)} />
                   <button type="button" className="sp-attach" onClick={() => fileRef.current?.click()} disabled={running || uploading || routingChecking} aria-label="Attach files" title="Attach files"><span aria-hidden="true">+</span></button>
                   {running && <button type="button" className="sp-send sp-queue" onClick={() => void queueDraft()} disabled={!draft.trim() || !runId}
                     aria-label="Queue message" title="Queue for the agent's next step"><span aria-hidden="true">↑</span></button>}

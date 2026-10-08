@@ -38,6 +38,19 @@ export function tempWorkspace() {
   } };
 }
 
+/**
+ * The app window, not the splash. `electron/main.js` opens a splash first and closes it once the app window is
+ * ready, so `firstWindow()` hands back a window that is about to disappear. The app window is the one on http.
+ */
+export async function appWindow(electronApp, timeout = 60000) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    for (const page of electronApp.windows()) if (!page.isClosed() && page.url().startsWith("http")) return page;
+    if (Date.now() >= deadline) throw new Error("the app window did not open");
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+}
+
 export async function fakeProvider(handler, { metadata = false } = {}) {
   const requests = [];
   const server = createServer(async (request, response) => {

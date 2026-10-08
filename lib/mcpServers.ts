@@ -8,8 +8,9 @@ import { saveConfigValues } from "./credentials";
 import { combinedSignal } from "./limits";
 import { prepareMcpLaunch } from "./mcpRuntime";
 import { isSecretMarker } from "./secretStore";
+import { BUILT_IN_MCP_SERVERS, EVERY_BUILT_IN_HIDDEN, hiddenBuiltInMcpServers, isBuiltInMcpServer } from "./mcpBuiltIn";
 
-export type McpServerConfig = { id: string; name: string; enabled: boolean; transport: "stdio" | "http" | "sse"; url: string; command: string; args: string[]; cwd: string; env: Record<string, string>; token: string; sourceUrl?: string; requiredEnv?: string[]; authentication?: "none" | "bearer" | "oauth" };
+export type McpServerConfig = { id: string; name: string; enabled: boolean; transport: "stdio" | "http" | "sse"; url: string; command: string; args: string[]; cwd: string; env: Record<string, string>; token: string; sourceUrl?: string; requiredEnv?: string[]; publicEnv?: string[]; authentication?: "none" | "bearer" | "oauth" };
 type Session = { client: Client; fingerprint: string; toolCount: number };
 const shared = globalThis as typeof globalThis & { sparkMcpSessions?: Map<string, Session>; sparkMcpConnecting?: Map<string, Promise<Session>>; sparkMcpOpening?: Map<string, Client>; sparkMcpErrors?: Map<string, string>; sparkMcpGenerations?: Map<string, number>; sparkMcpControllers?: Map<string, AbortController> };
 const sessions = () => shared.sparkMcpSessions ??= new Map();
@@ -36,8 +37,15 @@ class ManagedStdioTransport extends StdioClientTransport {
   }
 }
 
-export function mcpServers(): McpServerConfig[] {
+/** Only what has been configured: what a save writes back, without the built-ins it never stored. */
+function storedMcpServers(): McpServerConfig[] {
   try { const list = JSON.parse(Buffer.from(process.env.SPARK_MCP_SERVERS || "", "base64").toString("utf8")); return Array.isArray(list) ? list.slice(0, 16) : []; } catch { return []; }
+}
+/** The servers as the app has them: the configured ones, then the built-ins nobody has saved over or removed. */
+export function mcpServers(): McpServerConfig[] {
+  const stored = storedMcpServers(), hidden = hiddenBuiltInMcpServers();
+  if (hidden.includes(EVERY_BUILT_IN_HIDDEN)) return stored;
+  return [...stored, ...BUILT_IN_MCP_SERVERS.filter(server => !hidden.includes(server.id) && !stored.some(item => item.id === server.id)).map(server => structuredClone(server) as McpServerConfig)];
 }
 /**
  * A server as it can be used now: a token or env value still marked as saved in the encrypted store (a start that could
@@ -59,6 +67,9 @@ export function mcpRequirements(configured: McpServerConfig) {
 }
 export function publicMcpServers() {
   return mcpServers().map(usable).map(({ token, env, ...server }) => ({ ...server, tokenConfigured: Boolean(token), envNames: Object.keys(env),
+    // Addresses and other plain settings, so Settings can show and edit them. saveMcpServer keeps credential-shaped
+    // names out of this list, and every other environment value stays where it is.
+    publicEnvValues: Object.fromEntries((server.publicEnv || []).map(name => [name, env[name] ?? ""])),
     ...mcpRequirements({ ...server, token, env }),
     status: mcpRequirements({ ...server, token, env }).oauth ? "needs_oauth" : mcpRequirements({ ...server, token, env }).missing.length ? "needs_credentials" : sessions().has(server.id) ? "connected" : connecting().has(server.id) ? "connecting" : errors().has(server.id) ? "error" : "disconnected",
     error: errors().get(server.id) || "", tools: sessions().get(server.id)?.toolCount ?? 0 }));
@@ -76,9 +87,14 @@ export async function saveMcpServer(value: Record<string, unknown>, createOnly =
     args: [], env: previous?.env ?? {}, token: previous?.token ?? "", sourceUrl: text(value.sourceUrl ?? previous?.sourceUrl ?? "", "source URL"),
     requiredEnv: [], authentication: (value.authentication ?? previous?.authentication ?? "none") as McpServerConfig["authentication"] };
   if (!["none", "bearer", "oauth"].includes(server.authentication!)) throw new Error("Choose none, bearer or OAuth authentication.");
+  const names = (declared: unknown, what: string) => {
+    if (!Array.isArray(declared) || declared.length > 32 || declared.some(name => typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(name))) throw new Error(`Invalid ${what} names.`);
+    return [...new Set(declared as string[])];
+  };
   const requiredEnv = value.requiredEnv ?? previous?.requiredEnv ?? [];
-  if (!Array.isArray(requiredEnv) || requiredEnv.length > 32 || requiredEnv.some(name => typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(name))) throw new Error("Invalid required environment names.");
-  server.requiredEnv = [...new Set(requiredEnv)];
+  server.requiredEnv = names(requiredEnv, "required environment");
+  // A public value is readable in Settings, so a credential can never be declared one.
+  server.publicEnv = names(value.publicEnv ?? previous?.publicEnv ?? [], "server setting").filter(name => !/KEY|TOKEN|SECRET|PASSWORD/i.test(name));
   if (server.sourceUrl) { const source = new URL(server.sourceUrl); if (!["http:", "https:"].includes(source.protocol) || source.username || source.password) throw new Error("Use a public HTTP(S) documentation URL."); }
   if (!Array.isArray(value.args) || value.args.length > 64) throw new Error("Arguments must be a JSON array of up to 64 strings.");
   server.args = value.args.map(arg => { if (typeof arg !== "string" || arg.length > 4096 || arg.includes("\0")) throw new Error("Invalid process argument."); return arg; });
@@ -94,7 +110,7 @@ export async function saveMcpServer(value: Record<string, unknown>, createOnly =
     if (!value.envPatch || typeof value.envPatch !== "object" || Array.isArray(value.envPatch) || Object.keys(value.envPatch).length > 32) throw new Error("Invalid environment updates.");
     server.env = { ...server.env };
     for (const [name, secret] of Object.entries(value.envPatch)) {
-      if (!server.requiredEnv.includes(name) || typeof secret !== "string" || secret.length > 8192 || secret.includes("\0")) throw new Error("Invalid required environment update.");
+      if (!(server.requiredEnv!.includes(name) || server.publicEnv!.includes(name)) || typeof secret !== "string" || secret.length > 8192 || secret.includes("\0")) throw new Error("Invalid required environment update.");
       if (secret) server.env[name] = secret;
     }
   }
@@ -106,12 +122,17 @@ export async function saveMcpServer(value: Record<string, unknown>, createOnly =
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.hash) throw new Error("Use an HTTP(S) MCP URL without embedded credentials or fragments.");
     if (previous?.token && previous.url && new URL(previous.url).origin !== url.origin && !value.token && value.removeToken !== true) throw new Error("Server address changed. Re-enter or remove the token.");
   } else if (!server.command) throw new Error("Enter the MCP server executable.");
-  const next = previous ? list.map(item => item.id === id ? server : item) : [...list, server];
+  // A built-in that is edited becomes a stored server of its own; the merge then leaves it alone.
+  const stored = storedMcpServers();
+  const next = stored.some(item => item.id === id) ? stored.map(item => item.id === id ? server : item) : [...stored, server];
   saveConfigValues({ SPARK_MCP_SERVERS: Buffer.from(JSON.stringify(next)).toString("base64") });
   await disconnectMcp(id); errors().delete(id);
 }
 export async function removeMcpServer(id: string) {
-  saveConfigValues({ SPARK_MCP_SERVERS: Buffer.from(JSON.stringify(mcpServers().filter(server => server.id !== id))).toString("base64") });
+  // Removing a built-in has to be remembered, or the next read would merge it straight back in.
+  const hidden = hiddenBuiltInMcpServers();
+  saveConfigValues({ SPARK_MCP_SERVERS: Buffer.from(JSON.stringify(storedMcpServers().filter(server => server.id !== id))).toString("base64"),
+    ...(isBuiltInMcpServer(id) && !hidden.includes(id) ? { SPARK_MCP_HIDDEN: [...hidden, id].join(",") } : {}) });
   await disconnectMcp(id); errors().delete(id);
 }
 export async function disconnectMcp(id?: string) {

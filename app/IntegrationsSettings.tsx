@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import type { SkillCompatibility } from "@/lib/skillCompatibility";
 
-type Server = { id: string; name: string; enabled: boolean; transport: "stdio" | "http" | "sse"; url: string; command: string; args: string[]; cwd: string; tokenConfigured?: boolean; envNames?: string[]; status?: string; tools?: number; error?: string; requiredEnv?: string[]; authentication?: "none" | "bearer" | "oauth"; sourceUrl?: string; missing?: string[]; oauth?: boolean };
+type Server = { id: string; name: string; enabled: boolean; transport: "stdio" | "http" | "sse"; url: string; command: string; args: string[]; cwd: string; tokenConfigured?: boolean; envNames?: string[]; status?: string; tools?: number; error?: string; requiredEnv?: string[]; publicEnv?: string[]; publicEnvValues?: Record<string, string>; authentication?: "none" | "bearer" | "oauth"; sourceUrl?: string; missing?: string[]; oauth?: boolean };
 type Skill = { id: string; name: string; description: string; path: string; enabled: boolean; error: string; compatibility: SkillCompatibility | null; canDeleteFiles?: boolean };
 type Data = { servers: Server[]; skills: Skill[]; skillsHome: string; canBrowse: boolean };
 const emptyServer = (): Server => ({ id: `mcp_${Date.now().toString(36)}`, name: "", enabled: true, transport: "http", url: "", command: "", args: [], cwd: "" });
@@ -10,7 +10,7 @@ const emptyServer = (): Server => ({ id: `mcp_${Date.now().toString(36)}`, name:
 export default function IntegrationsSettings({ section }: { section: "mcp" | "skills" }) {
   const [data, setData] = useState<Data | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState(false), [notice, setNotice] = useState("");
   const [server, setServer] = useState<Server | null>(null), [args, setArgs] = useState("[]"), [env, setEnv] = useState(""), [token, setToken] = useState(""), [removeToken, setRemoveToken] = useState(false);
-  const [requiredValues, setRequiredValues] = useState<Record<string, string>>({});
+  const [requiredValues, setRequiredValues] = useState<Record<string, string>>({}), [publicValues, setPublicValues] = useState<Record<string, string>>({});
   const [path, setPath] = useState(""), [content, setContent] = useState(""), [mode, setMode] = useState("folder"), [preview, setPreview] = useState<{ id: string; file: string; content: string } | null>(null);
   const [expandedSkills, setExpandedSkills] = useState<string[]>([]), [removingSkill, setRemovingSkill] = useState<string | null>(null);
   const [showSkillImport, setShowSkillImport] = useState(false);
@@ -22,7 +22,8 @@ export default function IntegrationsSettings({ section }: { section: "mcp" | "sk
       if (value.servers) setData(value); return value;
     } catch (error) { setError((error as Error).message); return null; } finally { setBusy(false); }
   }
-  function edit(item: Server) { setServer(item); setArgs(JSON.stringify(item.args)); setEnv(""); setToken(""); setRequiredValues({}); setRemoveToken(false); setNotice(""); }
+  // Credentials start blank and a blank keeps them; a setting starts at its value, which is the point of showing it.
+  function edit(item: Server) { setServer(item); setArgs(JSON.stringify(item.args)); setEnv(""); setToken(""); setRequiredValues({}); setPublicValues({ ...item.publicEnvValues }); setRemoveToken(false); setNotice(""); }
   async function showSkill(id: string, file = "SKILL.md") { const result = await action({ action: "read-skill", id, file }); if (result) setPreview({ id, file, content: result.content }); }
   async function toggleSkill(skill: Skill, enabled: boolean) {
     setData(current => current && ({ ...current, skills: current.skills.map(item => item.id === skill.id ? { ...item, enabled } : item) }));
@@ -31,8 +32,8 @@ export default function IntegrationsSettings({ section }: { section: "mcp" | "sk
   async function saveServer() {
     if (!server) return;
     try {
-      const value = await action({ action: "save-mcp", server: { ...server, args: JSON.parse(args), ...(env.trim() ? { env: JSON.parse(env) } : {}), envPatch: requiredValues, token, removeToken } });
-      if (value) { setServer(null); setToken(""); setEnv(""); setRequiredValues({}); setNotice("Server saved. Connect to check its tools."); }
+      const value = await action({ action: "save-mcp", server: { ...server, args: JSON.parse(args), ...(env.trim() ? { env: JSON.parse(env) } : {}), envPatch: { ...publicValues, ...requiredValues }, token, removeToken } });
+      if (value) { setServer(null); setToken(""); setEnv(""); setRequiredValues({}); setPublicValues({}); setNotice("Server saved. Connect to check its tools."); }
     } catch { setError("Arguments must be a JSON array; environment must be a JSON object."); }
   }
   return <fieldset className="sp-integration-settings" disabled={busy}>
@@ -63,6 +64,7 @@ export default function IntegrationsSettings({ section }: { section: "mcp" | "sk
           <label className="sp-agent-field"><span>Bearer token</span><input type="password" autoComplete="new-password" value={token} placeholder={server.tokenConfigured ? "Saved · enter to replace" : "Optional"} onChange={event => setToken(event.target.value)} /></label>
           {server.tokenConfigured && <label className="sp-agent-field"><span>Remove saved token</span><input type="checkbox" checked={removeToken} onChange={event => setRemoveToken(event.target.checked)} /></label>}
         </>}
+        {!!server.publicEnv?.length && <div className="sp-agent-fields"><h3>Server settings</h3><p className="sp-modal-note">Plain settings this server reads, such as the address it talks to. Blank fields keep the saved value.</p>{server.publicEnv.map(name => <label className="sp-agent-field" key={name}><span>{name}</span><input autoComplete="off" spellCheck={false} aria-label={`MCP ${name}`} value={publicValues[name] ?? ""} placeholder={server.publicEnvValues?.[name] || "Not set"} onChange={event => setPublicValues(current => ({ ...current, [name]: event.target.value }))} /></label>)}</div>}
         {!!server.requiredEnv?.length && <div className="sp-agent-fields"><h3>Required server credentials</h3><p className="sp-modal-note">Values stay in this app's local configuration. Blank fields keep saved values.</p>{server.requiredEnv.map(name => <label className="sp-agent-field" key={name}><span>{name}</span><input type="password" autoComplete="new-password" aria-label={`MCP ${name}`} value={requiredValues[name] || ""} placeholder={server.envNames?.includes(name) ? "Saved — enter to replace" : "Required by this server"} onChange={event => setRequiredValues(current => ({ ...current, [name]: event.target.value }))} /></label>)}</div>}
         <div className="sp-integration-actions"><button type="button" onClick={() => void saveServer()}>Save server</button><button type="button" onClick={() => setServer(null)}>Cancel</button></div>
       </div>}

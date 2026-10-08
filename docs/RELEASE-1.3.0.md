@@ -159,6 +159,13 @@ audit, and a test fails if the two copies drift apart.
 
 ## What this release did not do
 
+> **Corrected 2026-10-07, then corrected again the same day.** The first correction read: "this was
+> wrong, the suite is sound and all 49 scripts pass." It was not measured — the loop behind it
+> reported `printf`'s exit status, not each script's. The one assertion it named was genuinely wrong
+> and is fixed, but the paragraph below was closer to the truth than its correction: a run that is
+> read gives 32 of 49, and 21 of the scripts had been dead since *this* release added the splash
+> window, which is what `app.firstWindow()` returns. See [RELEASE-1.5.0.md](RELEASE-1.5.0.md).
+
 The Playwright UI checks are not a gate on this machine. `scripts/ui-conversation-reset.mjs` was
 run three times against unchanged 1.2.0 code, before any edit to it: one pass, two failures. Every
 UI conclusion here therefore rests on the 1014 node tests, `tsc` and `eslint`; the Playwright
