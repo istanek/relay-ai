@@ -13,7 +13,10 @@ import type { McpServerConfig } from "./mcpServers";
  */
 export const BUILT_IN_MCP_SERVERS: readonly McpServerConfig[] = [{
   id: "comfyui", name: "ComfyUI", enabled: true, transport: "stdio",
-  url: "", command: "uvx", args: ["hh-mcp-comfyui@latest"], cwd: "",
+  // Pinned, both of them, and the first pin is why. hh-mcp-comfyui asks for `mcp[cli]>=1.6.0` with no upper bound and
+  // has not been released since 2025-07-01; the SDK moved on, and 1.5.0 shipped `@latest`, which resolved to an `mcp`
+  // whose FastMCP no longer takes the arguments this server passes it. The process died at startup every time.
+  url: "", command: "uvx", args: ["--with", "mcp[cli]==1.9.4", "hh-mcp-comfyui==2025.7.1.1"], cwd: "",
   env: { COMFYUI_API_BASE: "http://127.0.0.1:8188" }, token: "",
   sourceUrl: "https://mcpservers.org/servers/zjf2671/hh-mcp-comfyui", requiredEnv: [],
   // Shown in Settings with its value. COMFYUI_WORKFLOWS_DIR has none: the field is there to fill in, and an empty

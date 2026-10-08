@@ -50,7 +50,7 @@ rather than carried over**. If the result does not suit, the way back is to put 
 > the conclusion was not: the assertion was asserting against the app working, and that one line is
 > fixed. But "the suite is a gate and all 49 pass", written here a few hours later, was itself
 > unmeasured — that run reported `printf`'s exit status rather than the scripts'. A run that is read
-> gives 32 of 49. See [RELEASE-1.5.0.md](RELEASE-1.5.0.md).
+> gives 31 of 49. See [RELEASE-1.5.0.md](RELEASE-1.5.0.md).
 
 The Playwright UI checks were measured rather than guessed at. Twenty runs of
 `scripts/ui-conversation-reset.mjs` against unchanged code: 11 passed, 9 failed, and every failure

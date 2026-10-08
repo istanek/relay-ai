@@ -86,7 +86,7 @@ in the published installers.
   `ui-run-activity` refuses to run beside a developer `.env.local`.
 
   **2026-10-07.** A whole-suite run that reports each script's real exit status
-  gives **32 of 49** (`docs/RELEASE-1.5.0.md`; an earlier "49 of 49" came from a
+  gives **31 of 49** (`docs/RELEASE-1.5.0.md`; an earlier "49 of 49" came from a
   loop that read `printf`'s status instead). Before that number meant anything,
   21 scripts had to stop taking `app.firstWindow()`: 1.3.0 added the splash,
   which is now the first window and closes as soon as the app window is ready.

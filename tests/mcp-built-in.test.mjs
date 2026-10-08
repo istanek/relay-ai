@@ -29,7 +29,9 @@ test("a profile that has configured nothing already has ComfyUI", () => {
   assert.equal(server.transport, "stdio");
   // uvx is one of the two launchers lib/mcpRuntime.ts bootstraps, so the first Connect installs the package itself.
   assert.equal(server.command, "uvx");
-  assert.deepEqual(server.args, ["hh-mcp-comfyui@latest"]);
+  // Pinned: the server is unmaintained against a moving SDK, and an unpinned resolve is what broke 1.5.0.
+  assert.deepEqual(server.args, ["--with", "mcp[cli]==1.9.4", "hh-mcp-comfyui==2025.7.1.1"]);
+  assert.ok(!server.args.some(arg => arg.endsWith("@latest")), "nothing floats");
   assert.equal(server.env.COMFYUI_API_BASE, "http://127.0.0.1:8188");
   assert.deepEqual(server.requiredEnv, [], "nothing to fill in");
   assert.deepEqual(server.publicEnv, ["COMFYUI_API_BASE", "COMFYUI_WORKFLOWS_DIR"]);

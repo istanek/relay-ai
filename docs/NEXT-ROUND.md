@@ -110,7 +110,7 @@ its summary had scrolled out of reach. The summary is sticky now.
 
 ---
 
-# The Playwright UI checks: 32 of 49, and why that was reported as 49
+# The Playwright UI checks: 31 of 49, and why that was reported as 49
 
 **Corrected 2026-10-07, the same day it was written.** This section opened with *"All 49 pass. They
 are a gate."* No run ever said that. The loop that produced it printed
@@ -128,7 +128,7 @@ x exit=0
 ```
 
 A loop that uses the status (`if timeout 900 node "$f" …; then pass=…; else failed=…; fi`) gives
-**32 of 49** against a build of 1.5.0, after the repairs below.
+**31 of 49** against a build of 1.5.0, after the repairs below.
 
 ## What had to be repaired before a run meant anything
 
@@ -167,11 +167,14 @@ A loop that uses the status (`if timeout 900 node "$f" …; then pass=…; else 
   (`lib/defaultBots.ts`, 2026-09-23) — worth checking first, as one cause for several.
 
 **None of this is 1.5.0's doing, and that was measured rather than assumed.** The same 49 scripts, the
-same repairs, against a build of 1.4.2: **30 of 49**. Its 19 failures are a superset of 1.5.0's 17 —
-nothing fails here that does not fail there. `ui-keys-at-rest` and `ui-mcp-setup` are the two that
-1.5.0 fixes: the first because a built-in MCP server is merged into the list rather than written into
-`config.env` at startup, the second because its "no server is configured yet" now names the server
-under approval instead of counting.
+same repairs, against a build of 1.4.2: **30 of 49**. The two failure lists differ by three.
+`ui-keys-at-rest` and `ui-mcp-setup` fail only on 1.4.2; 1.5.0 fixes both — the first because a
+built-in MCP server is merged into the list rather than written into `config.env` at startup, the
+second because its "no server is configured yet" now names the server under approval instead of
+counting. `ui-local-models-page` fails only on 1.5.0, in one run of the suite and not the other, and
+one pass to one failure in two runs on its own: the 1.1.0 notes already list it among the scripts that
+can fail on a loaded machine, and it is the clearest candidate for the twenty-run treatment that would
+settle whether a flake is a flake.
 
 Along the way the comparison caught the one thing that *was* this release's doing.
 `ui-attachment-files` failed on 1.5.0 and passed on 1.4.2: its mock answered the picture question to

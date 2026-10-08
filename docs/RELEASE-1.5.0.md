@@ -69,10 +69,27 @@ happens on its own, and nothing is downloaded before it. Agent → Ask for appro
 call, including that one. If you would rather it never start by itself, turn it off in the same place
 and Connect by hand.
 
-`hh-mcp-comfyui` is a community server and the entry asks for `@latest`, which is how its own
-documentation sets it up: each Connect takes whatever that project published most recently. Pinning a
-version instead is one edit to the Arguments field, and worth doing for anyone who would rather decide
-when third-party code on their machine changes.
+`hh-mcp-comfyui` is a community server and the entry pins it, twice:
+
+```
+uvx --with mcp[cli]==1.9.4 hh-mcp-comfyui==2025.7.1.1
+```
+
+That is a correction to this release, made after it was first published, and the reason is worth
+reading before anyone copies the original line. The first version followed the project's own
+documentation and asked for `@latest`. The package asks for `mcp[cli]>=1.6.0` with no upper bound and
+has not been released since 1 July 2025, so uv resolved the current SDK — `mcp` 2.3.0, where `FastMCP`
+became `MCPServer`. The server died on its first import, before it could say anything over the
+protocol, and every Connect ended in *"MCP error -32000: Connection closed"*.
+
+On Windows ARM64 there was a second wall in front of that one. `mcp` 2.x pulls `pyjwt[crypto]`, and
+`cryptography` ships its last `win_arm64` wheel at 46.0.3 — 47 and later are x64 only — so uv fell
+back to building it from source and wanted Rust and OpenSSL. `mcp` 1.9.4 does not pull it at all, so
+the single pin clears both.
+
+The notes written an hour earlier said pinning was "worth doing for anyone who would rather decide
+when third-party code on their machine changes", and then shipped `@latest` anyway. An unmaintained
+package with an open-ended dependency is exactly the case that advice was about.
 
 The address is a setting, not a secret, so Settings shows its current value and anyone running ComfyUI
 on another machine or port can change it (`publicEnv`, `lib/mcpServers.ts`). The workflows folder is
@@ -90,7 +107,26 @@ all. Editing or disabling ComfyUI stores a full copy, which the merge then leave
 records the ID in `SPARK_MCP_HIDDEN`, so the delete is final. Both of those are the user's own writes,
 which is when writing the user's file is right.
 
-`lib/mcpBuiltIn.ts`, `lib/mcpServers.ts`, `app/IntegrationsSettings.tsx`, `tests/mcp-built-in.test.mjs`.
+## A local MCP server that dies now says why
+
+The same bug took an hour to find for a reason that had nothing to do with ComfyUI: the stdio
+transport's stderr was drained and discarded (`transport.stderr?.on("data", () => {})`). A local
+server that fails on startup writes its traceback there and nothing at all over the protocol, so the
+client reports "Connection closed" and the actual cause — `No module named 'mcp.server.fastmcp'` —
+goes in the bin.
+
+The last lines are now kept and carried on the error, through the same redaction that already covers
+exception text, so a configured key cannot ride out in a stack trace. Settings shows:
+
+```
+MCP error -32000: Connection closed — the server said: ModuleNotFoundError: No module named 'mcp.server.fastmcp'
+```
+
+`tests/mcp-errors.test.mjs` covers the three things that matter: the reason reaches the message, only
+the tail of a noisy server does, and a secret in its environment never does.
+
+`lib/mcpBuiltIn.ts`, `lib/mcpServers.ts`, `app/IntegrationsSettings.tsx`, `tests/mcp-built-in.test.mjs`,
+`tests/mcp-errors.test.mjs`.
 
 ## The 49 UI checks: what a run that is actually read says
 
@@ -111,7 +147,7 @@ $ bash -c 'false; echo "$(printf x) exit=$?"'
 x exit=0
 ```
 
-A loop that reads the status gives **32 of 49**, and getting there needed four repairs.
+A loop that reads the status gives **31 of 49**, and getting there needed four repairs.
 
 **The splash window had been breaking 21 of them since 1.3.0.** That release added the first screen
 (`createSplash`, `electron/main.js`); 21 scripts launch the real `electron/main.js` and take
@@ -131,11 +167,15 @@ already said to run them from a copy; this release found out why that line is th
 **Two assertions are 1.5.0's own doing.** `scripts/ui-attachment-files.mjs`, described below, and
 `scripts/ui-mcp-setup.mjs`, which checked that no MCP server is configured while an install waits for
 approval. A fresh profile is no longer empty — it lists ComfyUI — so that one now asks about the
-server under approval instead of counting. It was
-found by running the whole suite twice: once against this build and once against 1.4.2's, with the
-same scripts. 1.4.2 gives **30 of 49** and fails on the same list bar three. `ui-attachment-files`
-fails only here, which is how it was caught; `ui-keys-at-rest` and `ui-mcp-setup` fail only there,
-with nothing between the builds that touches them, so both are simply nondeterministic.
+server under approval instead of counting.
+
+Both were found by running the whole suite twice: once against this build and once against 1.4.2's,
+with the same scripts. 1.4.2 gives **30 of 49**, and the two failure lists differ by three.
+`ui-keys-at-rest` and `ui-mcp-setup` fail only there, and this release fixes both.
+`ui-local-models-page` fails only here, in one run of the suite and not the other, and one pass to one
+failure in two runs of its own — the 1.1.0 notes already list it among the scripts that can fail on a
+loaded machine. `ui-attachment-files` is the one this release genuinely broke, which is how the
+comparison earned its keep.
 
 What remains red, with the suite otherwise running: six scripts that
 [TECHNICAL-HANDOFF.md](TECHNICAL-HANDOFF.md) already records as drift against features that moved on
@@ -203,14 +243,21 @@ kept, and only the image bytes go.
 ## Verified
 
 Windows 11 ARM64. Production build, `eslint` (0 errors), `tsc --noEmit`,
-`node scripts/audit-source.mjs` (582 staged files, no private paths or credentials), **1,078 of 1,078
-tests**, and **32 of 49** Playwright UI checks against a build of this commit, from a copy of the tree
-without a developer `.env.local`.
+`node scripts/audit-source.mjs` (588 staged files, no private paths or credentials), **1,081 of 1,081
+tests**, and **31 of 49** Playwright UI checks against a build of this commit, from a copy of the tree
+without a developer `.env.local`. An earlier run of the same suite gave 32; the difference is
+`ui-local-models-page`, which measured one pass and one failure in two runs of its own. The number
+here is the one this build produced, not the better of the two.
 
-The 17 that fail are listed and accounted for above: six are drift the handoff already recorded, three
+The 18 that fail are listed and accounted for above: six are drift the handoff already recorded, three
 need something this machine does not hand them, and the rest are in
-[NEXT-ROUND.md](NEXT-ROUND.md). The same 49 against 1.4.2's build pass 30, and every one of this
-build's failures fails there too.
+[NEXT-ROUND.md](NEXT-ROUND.md). The same 49 against 1.4.2's build pass 30; the two failure lists
+differ by three, all three accounted for above.
 
 The only change after that run is this document, which `scripts/bundle-feature-guide.mjs` copies into
 Settings → About.
+
+**Re-cut 2026-10-07, same version.** The ComfyUI entry as first published could not connect; the fix
+is above, and `v1.5.0` and its installers were replaced rather than superseded by a 1.5.1, because
+nothing else had changed and the broken artifacts were an hour old. Checksums in the GitLab release
+are the ones to trust; the first pair is gone.

@@ -55,9 +55,13 @@ export function mcpServers(): McpServerConfig[] {
 function usable(server: McpServerConfig): McpServerConfig {
   return { ...server, token: isSecretMarker(server.token) ? "" : server.token, env: Object.fromEntries(Object.entries(server.env || {}).filter(([, value]) => !isSecretMarker(value))) };
 }
+/** Never let a configured secret reach a message, wherever the text came from - an exception or the server's own output. */
+function redact(text: string) {
+  for (const server of mcpServers()) for (const value of [server.token, ...Object.values(server.env)]) if (value && value.length >= 4) text = text.replaceAll(value, "[redacted]");
+  return text;
+}
 function safeError(error: unknown) {
-  let message = error instanceof Error ? error.message : String(error);
-  for (const server of mcpServers()) for (const value of [server.token, ...Object.values(server.env)]) if (value && value.length >= 4) message = message.replaceAll(value, "[redacted]");
+  let message = redact(error instanceof Error ? error.message : String(error));
   return message.slice(0, 600);
 }
 export function mcpRequirements(configured: McpServerConfig) {
@@ -158,7 +162,7 @@ async function connection(id: string, signal?: AbortSignal): Promise<Session> {
     const generation = generations().get(id);
     const controller = new AbortController(); controllers().set(id, controller);
     const setupSignal = combinedSignal(signal ? AbortSignal.any([signal, controller.signal]) : controller.signal, 300000);
-    const client = new Client({ name: "RTX-Spark-AI", version: "0.1.0" });
+    const client = new Client({ name: "RTX-Spark-AI", version: "0.1.0" }), stderr: string[] = [];
     opening().set(id, client);
     client.onerror = () => { /* Report through the active request, never log secret-bearing protocol messages. */ };
     client.onclose = () => { if (sessions().get(id)?.client === client) sessions().delete(id); };
@@ -172,11 +176,21 @@ async function connection(id: string, signal?: AbortSignal): Promise<Session> {
         ...(server.cwd ? { cwd: server.cwd } : {}), env: launch!.env, stderr: "pipe", maxBufferSize: 4 * 1024 * 1024,
       }) : server.transport === "sse" ? new SSEClientTransport(new URL(server.url), { requestInit: { headers: auth, redirect: "error" }, fetch: secureFetch })
         : new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers: auth, redirect: "error" }, fetch: secureFetch, reconnectionOptions: { maxRetries: 0, maxReconnectionDelay: 1000, initialReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1 } });
-      if (transport instanceof StdioClientTransport) transport.stderr?.on("data", () => {});
+      // A local server that dies on startup says why on stderr and nothing at all over the protocol, where the client
+      // reports only "Connection closed". Keep the last lines so the error can carry them.
+      if (transport instanceof StdioClientTransport) transport.stderr?.on("data", chunk => {
+        stderr.push(String(chunk));
+        while (stderr.length > 40) stderr.shift();
+      });
       await client.connect(transport, { timeout: server.transport === "stdio" ? 120000 : 15000, signal: setupSignal });
       if (generation !== generations().get(id) || JSON.stringify(mcpServers().find(item => item.id === id && item.enabled)) !== JSON.stringify(configured)) throw new Error("MCP configuration changed while connecting; connect again.");
       const session = { client, fingerprint, toolCount: 0 }; sessions().set(id, session); errors().delete(id); return session;
-    } catch (error) { await client.close().catch(() => {}); const detail = safeError(error); errors().set(id, detail); throw new Error(detail); }
+    } catch (error) {
+      await client.close().catch(() => {});
+      const said = redact(stderr.join("")).split(/[\r\n]+/).map(line => line.trim()).filter(Boolean).slice(-3).join(" · ").slice(0, 400);
+      const detail = said ? `${safeError(error)} — the server said: ${said}` : safeError(error);
+      errors().set(id, detail); throw new Error(detail);
+    }
     finally { if (opening().get(id) === client) opening().delete(id); if (controllers().get(id) === controller) controllers().delete(id); }
   })();
   connecting().set(id, promise);
