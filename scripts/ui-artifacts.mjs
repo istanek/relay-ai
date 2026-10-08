@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -34,7 +34,7 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
   return reply(response, { content: "Created **notes.md**, **index.html** and a generated image in your workspace." });
 }, { metadata: true });
 const env = { ...process.env, NODE_ENV: "production", HOSTNAME: "127.0.0.1",
-  SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"),
+  SPARK_MCP_HIDDEN: "*", SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"),
   SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path, LLAMA_MODEL_DIRS: join(temp.path, "external"),
   LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_TYPE: "openai", LLM_TEST_LABEL: "NVIDIA test",
   LLM_TEST_MODEL: "", LLM_MODEL: "test-model", OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false",
@@ -232,15 +232,24 @@ try {
   await panel.getByRole("button", { name: "Refresh code file", exact: true }).click();
   await panel.getByRole("heading", { name: "Project notes" }).waitFor();
   assert.equal(await panel.locator("table").count(), 1);
+  // Every note lives under its bot: Agents/<bot>/<folder>/<day> <name>.md (lib/obsidian.ts). Rather than pin that
+  // shape again, this reads the path the app reports and checks that the file is really there - which is the promise
+  // the status makes, and the only one that survives the layout changing.
+  const savedNote = async (where, folder) => {
+    const status = where.getByRole("status").filter({ hasText: `/${folder}/` });
+    await status.waitFor();
+    const path = (await status.innerText()).replace(/^.*?Saved:\s*/s, "").trim();
+    assert.match(path, new RegExp(`^Agents/[^/]+/${folder}/`), path);
+    assert.ok(existsSync(join(vault, ...path.split("/"))), `${path} is in the vault`);
+    return path;
+  };
   await panel.getByRole("button", { name: "Export to Obsidian", exact: true }).click();
-  await panel.getByRole("status").filter({ hasText: "Saved: Markdowns/" }).waitFor();
-  assert.ok(readdirSync(join(vault, "Markdowns")).length > 0);
+  await savedNote(panel, "Markdowns");
   await page.getByRole("button", { name: "Export chat", exact: true }).click();
-  await page.locator(".sp-topbar").getByRole("status").filter({ hasText: "Saved: Chats/" }).waitFor();
+  await savedNote(page.locator(".sp-topbar"), "Chats");
   const reportButton = page.getByRole("button", { name: "Export report to Obsidian", exact: true });
   if (!await reportButton.isVisible()) await page.locator(".sp-receipt summary").click();
-  await reportButton.click(); await page.locator(".sp-receipt").getByRole("status").filter({ hasText: "Saved: Reports/" }).waitFor();
-  assert.ok(readdirSync(join(vault, "Reports")).length > 0);
+  await reportButton.click(); await savedNote(page.locator(".sp-receipt"), "Reports");
   console.log("Obsidian Markdown, chat and report exports passed.");
   assert.equal(await page.evaluate(() => window.previewExecuted), undefined);
   await shot("markdown-preview-light.png");
@@ -299,6 +308,9 @@ try {
   await page.route("**/api/model-library?*", async route => {
     const q = new URL(route.request().url()).searchParams;
     if (q.has("repo")) return route.fulfill({ json: { repo: "unsloth/example", revision: "a".repeat(40), files: [{path: "example-Q4.gguf",bytes:1024*1024*8},{path:"model.safetensors",bytes:1024*1024*16}] } });
+    // The page also asks this route which runtimes exist (app/ModelLibrary.tsx); that is real local data, not a search,
+    // and answering it with a search result made the format assertion below read a request that never carried one.
+    if (q.has("runtime")) return route.fallback();
     assert.equal(q.get("format"), "gguf"); return route.fulfill({ json: { models: [{id:"unsloth/example",downloads:1000,gated:false}] } });
   });
   await settings.getByRole("textbox", { name: "Search Hugging Face" }).fill("example");

@@ -26,6 +26,9 @@ try {
   const fetch = (input, init = {}) => globalThis.fetch(input, { ...init, headers: { ...init.headers, "x-spark-desktop-session": token } });
   for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|OBSIDIAN_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(key)) delete env[key];
   Object.assign(env, {
+    // Written against the neutral presets, which a fresh profile stopped giving it when the bundled team arrived
+    // (lib/defaultBots.ts, 2026-09-23): the counts and the bot it edits are the presets'.
+    SPARK_DEFAULT_TEAM: "presets",
     NODE_ENV: "production", HOSTNAME: "127.0.0.1", PORT: String(port), SPARK_CHAT_DB: join(temp.path, "test.db"),
     SPARK_HTTP_TOKEN: token, SPARK_HTTP_ORIGIN: base,
     SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path,

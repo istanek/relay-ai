@@ -127,9 +127,15 @@ try {
   const limit = dialog.getByRole("checkbox", { name: "Limit this bot to selected tool groups", exact: true });
   await limit.waitFor(); assert.equal(await limit.isChecked(), true, "the bundled specialist is limited");
   await dialog.getByText(`18 of ${total} tools.`, { exact: false }).waitFor();
-  for (const [group, on] of [["Research", true], ["Workspace reading", true], ["Files and commands", false], ["Image generation", false], ["Team", true], ["Setup and integrations", false]]) {
+  // "Team" is the one group this bot only half has: it was whole when the bundle was exported (2026-09-23), and then
+  // create_bot and update_bot joined the group (lib/toolMetadata.ts) without joining the bot. The box is therefore
+  // indeterminate rather than checked, which is what the user sees and what this should assert.
+  for (const [group, on] of [["Research", true], ["Workspace reading", true], ["Files and commands", false], ["Image generation", false], ["Setup and integrations", false]]) {
     assert.equal(await dialog.getByRole("checkbox", { name: new RegExp(`^${group} `) }).isChecked(), on, `${group} is ${on ? "on" : "off"} for Elon`);
   }
+  const team = dialog.getByRole("checkbox", { name: /^Team / });
+  assert.equal(await team.isChecked(), false, "Team is not whole for Elon");
+  assert.equal(await team.evaluate(box => box.indeterminate), true, "and the part it does have shows as part of the group");
   await capture("bot-tools.png");
   await dialog.getByRole("checkbox", { name: /^Files and commands / }).check();
   await dialog.getByText(`22 of ${total} tools.`, { exact: false }).waitFor();
