@@ -123,3 +123,15 @@ test("the run receipt lists an MCP picture among the file changes, once each", a
   assert.deepEqual(buildReceipt(entry.run.id).changes,
     [{ path: output.pictures[0].path, sha256: output.pictures[0].sha256, operation: "mcp_call" }]);
 });
+
+test("a picture the run only looked at is recorded as viewed, not as a change", async () => {
+  const root = await setup();
+  const conversation = createConversation("Wallpaper"), entry = beginRun(conversation.id, root, "test", "test-model");
+  cleanups.push(() => { stopRun(entry.run.id); finishRun(entry.run.id, "completed"); entry.dispose(); });
+  const viewed = { path: "images/rtx-spark-4k-wallpaper.png", name: "rtx-spark-4k-wallpaper.png", mime: "image/png",
+    imageMime: "image/webp", width: 3840, height: 2160, sha256: "a".repeat(64), evidence: "Image pixels attached separately to this tool result." };
+  for (const _ of [0, 1]) addMessage(conversation.id, "tool", JSON.stringify(viewed), { name: "view_image", runId: entry.run.id, toolCallId: "call" });
+  const receipt = buildReceipt(entry.run.id);
+  assert.deepEqual(receipt.changes, [], "looking at a file changes nothing");
+  assert.deepEqual(receipt.viewed, [{ path: viewed.path, sha256: viewed.sha256 }], "and is listed once");
+});

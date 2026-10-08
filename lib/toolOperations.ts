@@ -126,6 +126,19 @@ export function releaseWorkspaceWriter(runId: string) {
   return true;
 }
 
+/**
+ * The user's way out of a reservation nothing else can clear. An action whose outcome was never confirmed holds the
+ * workspace on purpose, and `settleOperation` only ever hears from a background command that finished: when that
+ * confirmation never comes, nothing else releases it. The user says they have looked at what the action did, the rows
+ * stop blocking, and the record keeps that they were released rather than confirmed.
+ */
+export function releaseReviewedOperations(runId: string) {
+  const store = schema();
+  const changed = Number(store.prepare(`UPDATE tool_operations SET state='reviewed', ended=COALESCE(ended, ?), detail=?
+    WHERE run_id=? AND state IN ('executing','outcome_unknown')`).run(Date.now(), "Released by the user after review; the outcome was never confirmed.", runId).changes);
+  if (changed) { releaseWorkspaceWriter(runId); log("info", "workspace.released_by_user", { runId, operations: changed }); }
+  return changed;
+}
 export function operationsForRun(runId: string) {
   return schema().prepare("SELECT id,tool,state,started,ended,detail FROM tool_operations WHERE run_id=? ORDER BY started,id").all(runId) as { id: string; tool: string; state: string; started: number; ended: number | null; detail: string }[];
 }

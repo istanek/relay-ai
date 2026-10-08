@@ -11,9 +11,10 @@ export const isHtml = (path: string) => /\.html?$/i.test(path);
 export function artifactUrl(target: ReviewFile) {
   return `/api/artifacts?${new URLSearchParams({ file: target.path, root: target.root, ...(target.runId ? { runId: target.runId } : {}) })}`;
 }
-export function OpenHtmlButton({ target }: { target: ReviewFile }) {
+/** Hands the file to the desktop: a page opens in the browser, a picture in the image viewer. */
+export function OpenFileButton({ target }: { target: ReviewFile }) {
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
-  if (!isHtml(target.path)) return null;
+  if (!isHtml(target.path) && !isImage(target.path)) return null;
   return <span className="sp-open-artifact"><button type="button" disabled={busy} aria-label={`Open ${target.path} in default app`} onClick={async () => {
     setBusy(true); setError("");
     try {

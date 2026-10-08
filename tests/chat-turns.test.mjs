@@ -108,3 +108,18 @@ test("snapshotPreview follows the active run's draft, else the last finished art
   assert.deepEqual(snapshotPreview([finished], preview), { kind: "file", path: "notes.md", root: "C:\\ws", runId: "r1", sha256: "2" });
   assert.equal(snapshotPreview([], preview), null); assert.equal(snapshotPreview(undefined, undefined), null);
 });
+
+test("a run that wrote no document opens the picture it looked at", () => {
+  const opened = receipt => artifactFromRun(run("r1", "completed", { receipt: JSON.stringify(receipt) }));
+  const viewed = [{ path: "images/rtx-spark-4k-wallpaper.png", sha256: "9" }];
+  // The case this exists for: a render fetched by a command, which writes no change of its own.
+  assert.deepEqual(opened({ changes: [], viewed }), { kind: "file", path: "images/rtx-spark-4k-wallpaper.png", root: "C:\\ws", runId: "r1", sha256: "9" });
+  // A script the run wrote is not a document to show, so the picture still opens.
+  assert.equal(opened({ changes: [{ path: "comfy.ps1", sha256: "1", operation: "write_file" }], viewed }).path, "images/rtx-spark-4k-wallpaper.png");
+  // A document or an image the run wrote wins: that is its own work, not something it inspected.
+  assert.equal(opened({ changes: [{ path: "report.md", sha256: "2", operation: "write_file" }], viewed }).path, "report.md");
+  assert.equal(opened({ changes: [{ path: "images/hero.png", sha256: "3", operation: "generate_image" }], viewed }).path, "images/hero.png");
+  // The newest of several, and an old receipt without the field still opens nothing.
+  assert.equal(opened({ changes: [], viewed: [{ path: "a.png" }, { path: "b.png" }] }).path, "b.png");
+  assert.equal(opened({ changes: [] }), null);
+});

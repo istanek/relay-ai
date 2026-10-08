@@ -10,7 +10,7 @@ import { executeRun } from '../lib/execution.ts';
 import { bindRunToTask, taskContext, reserveTaskRound, recordTaskContract, recordTaskHandoff, markTaskAction, assertTaskContractMutable, recordTaskUsage, taskEvents } from '../lib/taskCoordinator.ts';
 import { approveCodingAction, approveBotHandoff, decideApproval, pendingApprovals } from '../lib/toolApprovals.ts';
 import { harnessSettings, saveHarnessSettings } from '../lib/harnessSettings.ts';
-import { acquireWorkspaceWriter, runToolOperation, operationsForRun } from '../lib/toolOperations.ts';
+import { acquireWorkspaceWriter, runToolOperation, operationsForRun, releaseReviewedOperations } from '../lib/toolOperations.ts';
 import { getBot, saveBot } from '../lib/bots.ts';
 import { botIdentity } from '../lib/botTypes.ts';
 import { POST as postChat } from '../app/api/chat/route.ts';
@@ -164,6 +164,22 @@ test('conversation deletion preserves uncertain operation evidence and the owned
   assert.equal(response.status,409);assert.throws(()=>deleteConversation(entry.run.conversation_id),/unknown outcome/);
   assert.ok(getConversation(entry.run.conversation_id));assert.ok(taskContext(entry.run.id));assert.equal(operationsForRun(entry.run.id)[0].state,'outcome_unknown');
   assert.equal(db().prepare('SELECT run_id FROM workspace_write_owners').get().run_id,entry.run.id);
+});
+
+test('the user can release a workspace an unconfirmed action reserved, and the record says who released it',async()=>{
+  const root=setup(),entry=start(createConversation('Uncertain work'),root);
+  await assert.rejects(runToolOperation('run_command',{command:'fixture'},entry.run.id,root,async()=>{throw new Error('Uncertain outcome');}),/Uncertain/);finish(entry,'failed');
+  // Nothing else clears this: settleOperation only hears from a background command that finished.
+  const blocked=start(createConversation('Blocked by it'),root);
+  assert.throws(()=>acquireWorkspaceWriter(blocked.run.id,root),/reserved/);
+  assert.equal(releaseReviewedOperations(entry.run.id),1);
+  assert.equal(operationsForRun(entry.run.id)[0].state,'reviewed');
+  assert.match(operationsForRun(entry.run.id)[0].detail,/Released by the user/);
+  assert.doesNotThrow(()=>acquireWorkspaceWriter(blocked.run.id,root),'the workspace is writable again');
+  assert.equal(releaseReviewedOperations(entry.run.id),0,'releasing twice changes nothing');
+  finish(blocked,'completed');
+  // And the evidence it was guarding can now be deleted, which it could not before.
+  assert.doesNotThrow(()=>deleteConversation(entry.run.conversation_id));
 });
 
 test('deleting a definitive conversation family cascades task data and removes only definitive operation metadata',async()=>{

@@ -1,6 +1,6 @@
 import { getRun } from "@/lib/db";
 import { workspaceRoot } from "@/lib/workspace";
-import { htmlArtifactPath, readImageArtifact } from "@/lib/artifacts";
+import { openableArtifactPath, readImageArtifact } from "@/lib/artifacts";
 import { sameOriginJson } from "@/lib/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,7 +22,7 @@ export async function POST(request: Request) {
   if (!sameOriginJson(request)) return Response.json({ error: "Expected same-origin JSON." }, { status: 403 });
   try {
     const body = await request.json();
-    const path = htmlArtifactPath(String(body.file || ""), rootFor(body.runId || null, body.root || null));
+    const path = openableArtifactPath(String(body.file || ""), rootFor(body.runId || null, body.root || null));
     const open = (globalThis as { __sparkChatOpenFile?: (path: string) => Promise<string> }).__sparkChatOpenFile;
     if (!open) throw new Error("Opening a file requires the Spark desktop app.");
     const error = await open(path);

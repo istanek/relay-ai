@@ -306,25 +306,21 @@ paths cannot drift apart again.
 **Still open:** a picture costs a flat 4,096 tokens in `estimateTokens` whatever its resolution, so the
 budget is wrong in both directions for small thumbnails and for large screenshots.
 
-## A picture a shell command makes is still invisible
+## A picture a shell command makes: resolved 2026-10-08
 
-1.5.0 made an MCP server's picture appear in the chat. One route is still dark: a file a shell command
-downloads or draws. The chips and the inline preview come from the run receipt's file changes
-(`lib/receipts.ts`), which are collected from the tools that write files — `write_file`, `edit_file`,
-`generate_image`, the browser's screenshot and now `mcp_call`. `run_command` reports what a command
-printed, not what it left behind, which is how a Qwen render fetched from ComfyUI's HTTP API ended up
-somewhere the user had to go and look for it.
+The chips and the panel come from the run receipt's file changes (`lib/receipts.ts`), collected from
+the tools that write files. `run_command` reports what a command printed, not what it left behind, so
+a render fetched from ComfyUI's HTTP API had no chip and opened nothing.
 
-Three ways to close it, in the order they appealed:
+Closed without a new tool and without lying in the receipt: a run now also records the pictures it
+*looked at* (`view_image`), under `viewed` rather than `changes`, and both the end-of-run chips and
+`artifactFromRun` read it. The three options weighed before that — a `show_image` tool, folding a read
+into `changes`, or having `run_command` report its file effects — all cost more than this and the last
+two are still worth considering if the receipt ever needs to describe what a command did.
 
-1. **`show_image(path)`** — an explicit "show the user this file". Says what actually happened, needs
-   no heuristic, and the agent decides. Costs one more tool in the catalog, which is prompt tokens on
-   every request and moves the hardware floor that counts the tools an installation sends.
-2. **Extend `view_image`** so looking at a picture also shows it. One line, covers every route, but it
-   would record a read as a write in the receipt, which is a lie about what the run did. A separate
-   signal would be needed, and that is most of the work in option 1 anyway.
-3. **Let `run_command` report the files it changed.** The most informative — you would see what a
-   command did — and the noisiest: one build writes thousands of files.
+What is still true: nothing surfaces a file a command wrote unless somebody looks at it. A run that
+downloads a picture and never calls `view_image` still shows nothing, which is the right default - the
+app does not scan the workspace for new files - but it does mean the agent has to look.
 
 ## Two tests failed once in three full parallel runs
 

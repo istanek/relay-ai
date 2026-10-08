@@ -6,13 +6,36 @@ import { memo, useMemo, useState } from "react";
 import { ExportObsidianButton } from "./ObsidianSettings";
 import type { AgentRun, Attachment, RunReceipt, RunStats, ToolStageState } from "@/lib/types";
 import type { ReviewFile } from "./CodeReview";
-import { isMarkdown, isImage, OpenHtmlButton } from "./ArtifactPreview";
+import { isMarkdown, isImage, OpenFileButton } from "./ArtifactPreview";
 type Stage = { id: string; label: string; detail?: string; state: ToolStageState; attachments?: Attachment[] };
 import { continuationBrief, isReviewReason, reviewGapNotes, reviewRows, reviewSummary, runNotice } from "@/lib/reviewPresentation";
 
 const NO_STAGES: Stage[] = [];
 
 /** Memoised with ChatTurn: a long chat renders its receipts again only when that turn changes. */
+/**
+ * The way out of a reservation nothing else clears. Only a background command that finishes settles an action on its
+ * own; when that confirmation never arrives, this is what releases the workspace, and the record keeps that the user
+ * released it rather than that the outcome was learned.
+ */
+function ReleaseWorkspace({ runId }: { runId: string }) {
+  const [busy, setBusy] = useState(false), [error, setError] = useState(""), [released, setReleased] = useState(false);
+  if (released) return <p role="status">Released. Writing in this workspace works again; the action stays in the record as reviewed, not confirmed.</p>;
+  return <div className="sp-run-outcome" data-tone="warning" role="alert">
+    <span className="sp-outcome-icon" aria-hidden="true">!</span>
+    <span><strong>An action has an unknown outcome.</strong><span> · Writing is paused for this workspace until you have looked at what it did; it will not be repeated automatically.</span></span>
+    <button type="button" disabled={busy} onClick={async () => {
+      setBusy(true); setError("");
+      try {
+        const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/release`, { method: "POST" });
+        const data = await response.json(); if (!response.ok) throw new Error(data.error);
+        setReleased(true);
+      } catch (cause) { setError((cause as Error).message); } finally { setBusy(false); }
+    }}>{busy ? "Releasing…" : "I have reviewed it · release"}</button>
+    {error && <small role="alert">{error}</small>}
+  </div>;
+}
+
 export default memo(function RunReceiptView({ run, stats, error, steps, stages = NO_STAGES, onContinue, onReviewFile, onOpenConversation }: { run?: AgentRun; stats?: RunStats | null; error?: string | null; steps: number; stages?: Stage[]; onContinue?: (brief?: string) => void; onReviewFile?: (target: ReviewFile) => void; onOpenConversation?: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   const receipt = useMemo(() => {
@@ -27,8 +50,18 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
   if (!run && !stats && !error) return null;
   return <div className="sp-run-result">
     {!!receipt?.changes.length && run && onReviewFile && <div className="sp-changed-files" aria-label="Changed files">{Array.from(new Map(receipt.changes.map(change => [change.path, change])).values()).map(change =>
-      <div className="sp-artifact-chip" key={change.path}><button type="button" className="sp-review-file" title={change.path} aria-label={`Review ${change.path}`} onClick={() => onReviewFile({ kind: "file", path: change.path, root: run.workspace, runId: run.id, sha256: change.sha256 })}><span aria-hidden="true">‹/›</span><span>{change.path}</span><small>{isMarkdown(change.path) || isImage(change.path) ? "Preview" : "Review"}</small></button><OpenHtmlButton target={{ kind: "file", path: change.path, root: run.workspace, runId: run.id }} /></div>
+      <div className="sp-artifact-chip" key={change.path}><button type="button" className="sp-review-file" title={change.path} aria-label={`Review ${change.path}`} onClick={() => onReviewFile({ kind: "file", path: change.path, root: run.workspace, runId: run.id, sha256: change.sha256 })}><span aria-hidden="true">‹/›</span><span>{change.path}</span><small>{isMarkdown(change.path) || isImage(change.path) ? "Preview" : "Review"}</small></button><OpenFileButton target={{ kind: "file", path: change.path, root: run.workspace, runId: run.id }} /></div>
     )}</div>}
+    {/* Pictures the run only looked at. They are not changes, so they get their own row rather than a wrong label, and
+        the same two buttons: open the panel, or hand the file to the image viewer. */}
+    {run && onReviewFile && (() => {
+      const written = new Set((receipt?.changes ?? []).map(change => change.path));
+      const seen = (receipt?.viewed ?? []).filter(picture => isImage(picture.path) && !written.has(picture.path));
+      if (!seen.length) return null;
+      return <div className="sp-changed-files" aria-label="Pictures">{Array.from(new Map(seen.map(picture => [picture.path, picture])).values()).map(picture =>
+        <div className="sp-artifact-chip" key={picture.path}><button type="button" className="sp-review-file" title={picture.path} aria-label={`Preview ${picture.path}`} onClick={() => onReviewFile({ kind: "file", path: picture.path, root: run.workspace, runId: run.id, sha256: picture.sha256 })}><span aria-hidden="true">▣</span><span>{picture.path}</span><small>Preview</small></button><OpenFileButton target={{ kind: "file", path: picture.path, root: run.workspace, runId: run.id }} /></div>
+      )}</div>;
+    })()}
     {notice && <div className="sp-run-outcome" data-tone={notice.tone} role="status"><span className="sp-outcome-icon" aria-hidden="true">{notice.tone === "error" ? "!" : notice.tone === "warning" ? "ⓘ" : "○"}</span><span><strong>{notice.title}</strong><span> · {notice.message}</span></span><button type="button" onClick={() => setOpen(value => !value)}>{open ? "Hide details" : "View details"}</button></div>}
     <details className="sp-receipt" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
       <summary>Run details{steps > 0 && ` · ${steps} step${steps === 1 ? "" : "s"}`}{review && <span className="sp-review-note" data-tone={review.tone} title={review.detail}>{review.label}</span>}</summary>
@@ -45,7 +78,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
       {(notice || run?.status === "needs_review") && onContinue && <button type="button" className="sp-continue" onClick={() => onContinue(brief ?? undefined)}>{brief ? "Continue and address the review" : "Continue task"}</button>}
       {receipt && <><p>{receipt.changes.length} file changes · {verification ? verification.passed ? `${verification.results.length} checks passed` : "Checks failed" : "No acceptance checks run"}</p>
     {receipt.task && <small>Recorded task {receipt.task.taskId} · attempt {receipt.task.attempt} · criteria version {receipt.task.contractVersion}</small>}
-    {receipt.operations?.some(operation => ["executing", "outcome_unknown"].includes(operation.state)) && <p role="alert">An action has an unknown outcome. Writing is paused for this workspace until the original operation is reviewed; it will not be repeated automatically.</p>}
+    {receipt.operations?.some(operation => ["executing", "outcome_unknown"].includes(operation.state)) && run && <ReleaseWorkspace runId={run.id} />}
     {receipt.contract && <div className="sp-receipt-contract">
       <strong>{receipt.contract.objective}</strong>
       <p>Agent-proposed acceptance criteria:</p>

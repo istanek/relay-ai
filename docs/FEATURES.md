@@ -114,6 +114,13 @@ beside the server's own runtime, so what you put in it survives the next start.
 Pictures a server returns are saved in the workspace and shown in the chat, the same as a generated
 one. An address the result points at is only fetched when it is on this machine.
 
+A finished run lists the pictures it made or looked at: click one to open it in the side panel, or
+**Open ↗** to open it in your own image viewer.
+
+If a run is interrupted while an action is still running, the app does not know whether that action
+happened, so it stops writing in that folder rather than repeat it. Open Run details on that run,
+check what it did, and choose **I have reviewed it · release**.
+
 ---
 
 ## Approvals: what it asks before doing

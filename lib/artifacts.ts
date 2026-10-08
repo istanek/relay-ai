@@ -53,8 +53,10 @@ export function saveBrowserScreenshot(bytes: Buffer, root: string) {
   throw new Error("Could not find a free name for the screenshot in screenshots/.");
 }
 
-export function htmlArtifactPath(path: string, root: string) {
+/** What the app will hand to the desktop to open: a page in the browser, a picture in the viewer, and nothing else. */
+const OPENABLE = [".html", ".htm", ".png", ".jpg", ".jpeg", ".webp", ".gif"];
+export function openableArtifactPath(path: string, root: string) {
   const target = resolveInside(path, root);
-  if (![".html", ".htm"].includes(extname(target).toLowerCase()) || !statSync(target).isFile()) throw new Error("Only HTML files in this workspace can be opened in the browser.");
+  if (!OPENABLE.includes(extname(target).toLowerCase()) || !statSync(target).isFile()) throw new Error("Only HTML pages and pictures in this workspace can be opened outside the app.");
   return target;
 }

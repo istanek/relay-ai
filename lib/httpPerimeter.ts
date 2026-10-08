@@ -58,7 +58,9 @@ export function apiPolicy(path: string): Policy | undefined {
   if (API_POLICIES[path]) return API_POLICIES[path];
   if (/^\/api\/conversations\/[a-zA-Z0-9_-]+$/.test(path)) return { methods: ["GET", "HEAD", "PATCH", "DELETE"], body: "json" };
   if (/^\/api\/runs\/[a-zA-Z0-9_-]+\/(receipt|workers|task)$/.test(path)) return READ;
-  if (/^\/api\/runs\/[a-zA-Z0-9_-]+\/stop$/.test(path)) return { methods: ["POST"], body: "none" };
+  // Stop, and the user's release of a workspace an unconfirmed action reserved (lib/toolOperations.ts). Both act on
+  // the run named in the path and carry nothing else.
+  if (/^\/api\/runs\/[a-zA-Z0-9_-]+\/(stop|release)$/.test(path)) return { methods: ["POST"], body: "none" };
 }
 
 const denied = (status: number, message: string) => Response.json({ error: message }, {

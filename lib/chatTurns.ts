@@ -51,10 +51,15 @@ export type ConversationSnapshot = { conversation: Conversation; messages: Store
 export function artifactFromRun(run: AgentRun): ReviewTarget | null {
   if (run.status === "running" || !run.receipt) return null;
   try {
-    const changes: { path: string; sha256?: string; operation?: string }[] = JSON.parse(run.receipt).changes ?? [];
+    const receipt = JSON.parse(run.receipt);
+    const changes: { path: string; sha256?: string; operation?: string }[] = receipt.changes ?? [];
     const own = changes.filter(item => item.operation !== "browser");
     const change = [...own].reverse().find(item => /\.(md|markdown|png|jpe?g|webp|gif)$/i.test(item.path)) ?? (changes.at(-1)?.operation === "browser" ? own.at(-1) : undefined);
-    return change ? { kind: "file", path: change.path, root: run.workspace, runId: run.id, sha256: change.sha256 } : null;
+    // No document of its own, but it looked at a picture: that is what the run has to show, and it is how a render
+    // fetched by a command reaches the panel at all. A written document still wins.
+    const viewed: { path: string; sha256?: string }[] = receipt.viewed ?? [];
+    const target = change ?? viewed.at(-1);
+    return target ? { kind: "file", path: target.path, root: run.workspace, runId: run.id, sha256: target.sha256 } : null;
   } catch { return null; }
 }
 

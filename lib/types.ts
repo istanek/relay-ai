@@ -244,6 +244,9 @@ export type RunReceipt = {
   status: RunStatus; objective: string; userRequest: string; workspace: string;
   error?: string;
   changes: { path: string; sha256: string; operation: string }[];
+  /** Pictures the run only looked at (view_image). Not changes - nothing was written - but they are what it had to
+   *  show when it wrote nothing, so the review panel falls back to the last of them (lib/chatTurns.ts). */
+  viewed?: { path: string; sha256?: string }[];
   /** background: left running by run_command (its run stops it), so the tool result has no exit code. */
   commands: { command: string; exitCode: number | null; timedOut: boolean; cancelled: boolean; background?: boolean }[];
   sources: { url: string; title: string }[];

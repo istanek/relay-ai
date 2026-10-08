@@ -11,7 +11,7 @@ export function buildReceipt(runId: string): RunReceipt {
   const messages = listMessages(run.conversation_id).filter(row => row.run_id === runId);
   const state = getAgentState(run.conversation_id);
   const receipt: RunReceipt = { status: run.status, objective: state.contract?.objective ?? "", userRequest: messages.find(row => row.role === "user")?.content ?? "",
-    workspace: run.workspace, ...(run.error ? { error: run.error } : {}), changes: [], commands: [], sources: [], failures: [], contract: state.contract,
+    workspace: run.workspace, ...(run.error ? { error: run.error } : {}), changes: [], viewed: [], commands: [], sources: [], failures: [], contract: state.contract,
     verification: state.verification, semanticReview: getJudgment(runId) ? JSON.parse(getJudgment(runId)!.response) : null, stats: run.stats ? JSON.parse(run.stats) : null,
     task: taskContext(runId), operations: operationsForRun(runId) };
   for (const message of messages) {
@@ -23,6 +23,10 @@ export function buildReceipt(runId: string): RunReceipt {
     // A browser screenshot is a file the run saved in the workspace; the same picture again is the same file, listed once.
     if (message.name === "browser" && result.verified === true && typeof result.path === "string" && typeof result.sha256 === "string"
       && !receipt.changes.some(change => change.path === result.path && change.sha256 === result.sha256)) receipt.changes.push({ path: result.path, sha256: result.sha256, operation: "browser" });
+    // What the run looked at but did not write. A picture it only viewed is still the one thing it has to show when
+    // it wrote nothing at all, and the panel opens it by path (lib/chatTurns.ts).
+    if (message.name === "view_image" && typeof result.path === "string" && result.imageMime
+      && !receipt.viewed!.some(seen => seen.path === result.path)) receipt.viewed!.push({ path: result.path, ...(typeof result.sha256 === "string" ? { sha256: result.sha256 } : {}) });
     // A picture an MCP server produced is a file this run saved, so it belongs with the rest of them: the receipt lists
     // it and the chat shows it, the way a generated image is shown (lib/mcpImages.ts, lib/chatTurns.ts).
     if (message.name === "mcp_call" && Array.isArray(result.pictures)) for (const picture of result.pictures) {

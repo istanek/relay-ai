@@ -140,9 +140,45 @@ and anything that fails is listed as a failure rather than silently missing.
 
 `lib/mcpImages.ts`, `lib/mcpServers.ts`, `lib/tools.ts`, `lib/receipts.ts`, `tests/mcp-images.test.mjs`.
 
-Not covered, and worth knowing: a picture a shell command downloads is still invisible, because the
-receipt's file changes come from the tools that write files, and `run_command` reports its output
-rather than its effects. [NEXT-ROUND.md](NEXT-ROUND.md) carries the three ways to close that.
+## A picture the run only looked at is one you can open
+
+The other half of the same complaint, and the one that took three attempts to understand. A render a
+shell command fetched is written by no tool the receipt knows, so it was never a *change* and never
+got a chip. The agent would call `view_image`, see it, and say "here it is" — and the picture really
+was in the window, as a thumbnail inside a collapsed gallery inside the collapsed run details. Two
+clicks deep and the size of a stamp is the same as not being there.
+
+A run now records what it looked at, separately from what it changed, and the end of the run carries a
+**Pictures** row beside **Changed files**: click it and the side panel opens the picture full width.
+A separate row rather than one list, because a file the run read is not a file the run changed, and
+the receipt should not say otherwise.
+
+**Open ↗ works for pictures too.** It was restricted to `.html` on both sides; it now also takes
+`.png`, `.jpg`, `.jpeg`, `.webp` and `.gif`, so a 4K render opens in the system viewer instead of a
+thumbnail. Nothing else changed: the same path check inside the workspace, the same desktop-only
+route (`openableArtifactPath`, formerly `htmlArtifactPath` — the old name would now be a lie).
+
+And when a run writes no document of its own, the panel opens the last picture it looked at by itself,
+so a render is on screen when the run ends rather than after a hunt. A written document still wins.
+
+`lib/receipts.ts`, `lib/chatTurns.ts`, `lib/artifacts.ts`, `app/RunReceiptView.tsx`,
+`app/ArtifactPreview.tsx`, `tests/chat-turns.test.mjs`, `tests/mcp-images.test.mjs`.
+
+## A locked workspace has a way out
+
+An action whose outcome was never confirmed reserves the workspace on purpose: it must not be replayed
+blind. What was missing was the way out. `settleOperation` is called from exactly one place — a
+background command finishing — so when that confirmation never arrives, because the app restarted or
+the process was killed, the reservation is permanent. Every later run in that folder is refused, and
+the conversation holding the evidence cannot be deleted either. The app said the action "must be
+reviewed first" and offered nothing to review it with.
+
+The alert now carries a button. **I have reviewed it · release** marks the operation `reviewed`,
+releases the workspace, and keeps in the record that the user released it — not that the outcome was
+learned, which nobody knows. Writing works again and the conversation can be deleted.
+
+`lib/toolOperations.ts`, `app/api/runs/[id]/release/route.ts`, `app/RunReceiptView.tsx`,
+`tests/task-lifecycle.test.mjs`.
 
 ## A local MCP server that dies now says why
 
@@ -280,17 +316,21 @@ kept, and only the image bytes go.
 ## Verified
 
 Windows 11 ARM64. Production build, `eslint` (0 errors), `tsc --noEmit`,
-`node scripts/audit-source.mjs` (589 staged files, no private paths or credentials), **1,090 of 1,090
-tests**, and **31 of 49** Playwright UI checks against a build of this commit, from a copy of the tree
-without a developer `.env.local`. Two runs of the full suite against this build fail on exactly the
-same 18. An earlier build gave 32; the one that moved is `ui-local-models-page`, which measured one
-pass and one failure in two runs of its own. The number here is the one these builds produced, not
-the best of them.
+`node scripts/audit-source.mjs` (592 staged files, no private paths or credentials), **1,093 of 1,093
+tests**, and **32 of 49** Playwright UI checks against a build of this commit, from a copy of the tree
+without a developer `.env.local`.
 
-The 18 that fail are listed and accounted for above: six are drift the handoff already recorded, three
+Two notes against tidiness. The suite's own perimeter check caught this release's new route before it
+shipped — *"Declare perimeter policy for /api/runs/test_id/release"* — which is the check doing its
+job. And one run between that fix and the final one showed a single failure that did not reproduce and
+was not captured; the repeat was clean. `ui-local-models-page` moved the UI count between 31 and 32
+across builds, measuring one pass and one failure in two runs of its own, and it is the first
+candidate for the twenty-run treatment in [NEXT-ROUND.md](NEXT-ROUND.md).
+
+The 17 that fail are listed and accounted for above: six are drift the handoff already recorded, three
 need something this machine does not hand them, and the rest are in
 [NEXT-ROUND.md](NEXT-ROUND.md). The same 49 against 1.4.2's build pass 30; the two failure lists
-differ by three, all three accounted for above.
+differ by the ones accounted for above.
 
 The only change after that run is this document, which `scripts/bundle-feature-guide.mjs` copies into
 Settings → About.

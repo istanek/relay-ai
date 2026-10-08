@@ -2,7 +2,7 @@
 
 import { createContext, useEffect, useMemo, useRef, useState } from "react";
 import hljs from "highlight.js/lib/common";
-import { isMarkdown, isImage, OpenHtmlButton, MarkdownPreview, ImagePreview } from "./ArtifactPreview";
+import { isMarkdown, isImage, OpenFileButton, MarkdownPreview, ImagePreview } from "./ArtifactPreview";
 import CodeEditor from "./CodeEditor";
 import { ExportObsidianButton } from "./ObsidianSettings";
 import BrowserView from "./BrowserView";
@@ -85,7 +85,7 @@ function FileReview({ target, onEditLockChange }: { target: ReviewFile; onEditLo
     <div className="sp-review-toolbar"><span>Current file</span><div>
       <button type="button" disabled={!file} onClick={() => { onEditLockChange(true); setEditing(true); }}>Edit file</button>
       {isMarkdown(target.path) && <button type="button" aria-pressed={preview} onClick={() => { setPreview(value => !value); load(1); }}>{preview ? "Source" : "Preview"}</button>}
-      <OpenHtmlButton target={target} />
+      <OpenFileButton target={target} />
       <ExportObsidianButton kind="file" file={target.path} root={target.root} runId={target.runId} disabled={!file} />
       <button type="button" onClick={() => load(request.line)} aria-label="Refresh code file">Refresh</button>
       {file && <CopyCodeButton key={`${file.sha256}:${file.startLine}`} content={file.content} label={file.totalLines > 1000 ? "Copy visible lines" : "Copy file code"} />}
