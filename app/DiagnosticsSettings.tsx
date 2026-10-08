@@ -153,6 +153,7 @@ export default function DiagnosticsSettings() {
         <dt>Runs</dt><dd>{Object.entries(report.counts.runs).map(([status, count]) => `${count} ${status}`).join(", ") || "none"}{report.counts.notVerified > 0 && <small> · {report.counts.notVerified} completed not verified by Jev</small>}</dd>
         <dt>Bots</dt><dd>{report.counts.bots}</dd>
         <dt>Tasks</dt><dd>{report.counts.tasks.enabled} enabled, {report.counts.tasks.paused} paused <small>· scheduler {report.scheduler.running ? "running" : "not running"}</small></dd>
+        {report.engine && <><dt>Engine</dt><dd>{report.engine.installed} <small>· installed {Math.max(0, Math.round((Date.now() - report.engine.installedAt) / 86_400_000))} days ago · {report.engine.latest} is newer{report.engine.published ? `, published ${new Date(report.engine.published).toLocaleDateString()}` : ""} · update it in Local models</small></dd></>}
         <dt>Jev judgments</dt><dd>{report.counts.judgments}</dd>
         {/* The lifetime count above says whether this has ever happened; this says whether the reviewer is
             earning its place now. Reasons are question ids turned into English, never a criterion's own text. */}

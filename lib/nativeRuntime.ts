@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { agentHome } from "./agentMemory";
 import { commandEnvironment } from "./commandEnvironment";
 import { getSetting, setSetting } from "./db";
+import { log } from "./log";
 
 type Asset = { name: string; size: number; digest: string; browser_download_url: string };
 type Release = { tag_name: string; draft?: boolean; prerelease?: boolean; assets: Asset[] };
@@ -267,6 +268,35 @@ export async function runtimeUpdateStatus(signal?: AbortSignal) {
   const latest = await latestRuntime(signal);
   // A newer build is only an update for a runtime this app installed: someone else's folder is not ours to replace.
   return { installed, latest, updatable: Boolean(installed?.managed && installed.release && latest && buildNumber(latest.release) > buildNumber(installed.release)) };
+}
+
+/** How long an engine check holds. Upstream ships several builds a day; asking once a day is already generous. */
+export const ENGINE_CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
+const ENGINE_CHECK = "engine.update_check";
+export type EngineCheck = { at: number; installed: string; installedAt: number; latest: string; published?: string };
+
+/** The last daily answer, for anything that wants to say the engine is behind without going to the network. */
+export function lastEngineCheck(): EngineCheck | null {
+  try { const raw = getSetting(ENGINE_CHECK); return raw ? JSON.parse(raw) as EngineCheck : null; } catch { return null; }
+}
+
+/**
+ * The daily "is the engine behind" check, from the scheduler's tick. Only a managed install that is genuinely behind
+ * is recorded; everything else clears the note, so a machine that updated stops being told it did not.
+ *
+ * What is stored is the install's own date, not only the build numbers: a newer build exists within hours of any
+ * install, so "newer exists" is not news. How long yours has been sitting there is.
+ */
+export async function checkEngineUpdate(now = Date.now(), signal?: AbortSignal) {
+  const previous = lastEngineCheck();
+  if (previous && now - previous.at < ENGINE_CHECK_EVERY_MS) return previous;
+  const status = await runtimeUpdateStatus(signal);
+  if (!status.updatable || !status.installed?.release || !status.latest?.release) { setSetting(ENGINE_CHECK, ""); return null; }
+  const check: EngineCheck = { at: now, installed: status.installed.release, installedAt: status.installed.installed,
+    latest: status.latest.release, ...(status.latest.published ? { published: status.latest.published } : {}) };
+  setSetting(ENGINE_CHECK, JSON.stringify(check));
+  log("info", "runtime.behind", { installed: check.installed, latest: check.latest, installedDaysAgo: Math.round((now - check.installedAt) / 86_400_000) });
+  return check;
 }
 
 /**

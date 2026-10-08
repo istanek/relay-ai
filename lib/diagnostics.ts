@@ -6,6 +6,7 @@ import { envKey, readConfig } from "./provider";
 import { harnessSettings } from "./harnessSettings";
 import { workspaceRoot } from "./workspace";
 import { schedulerRunning } from "./scheduledTasks";
+import { lastEngineCheck } from "./nativeRuntime";
 import { bots } from "./bots";
 import type { ReviewWeek, RunSpeed, RunStats } from "./types";
 import { describeLocalWindow, type LocalWindowFacts, type WindowLimit } from "./localWindow";
@@ -34,6 +35,8 @@ export type DiagnosticsReport = {
   /** The local llama-server window: its inputs (lib/localWindow.ts), the window the agent uses and what limits it. */
   localServer: (LocalWindowFacts & { window: number; launch: number; limits: WindowLimit[]; memoryFit: number | null; reloadNeeded: boolean }) | null;
   scheduler: { running: boolean };
+  /** The daily engine check (lib/nativeRuntime.ts): null when the installed build is current, unmanaged or unknown. */
+  engine: { installed: string; installedAt: number; latest: string; published?: string } | null;
   /** What Jev decided over the last seven days: whether the reviewer is earning its place now, not ever. */
   review: ReviewWeek;
   speed: { models: SpeedModel[]; recent: SpeedRun[] };
@@ -234,6 +237,7 @@ export function diagnosticsReport(local: LocalWindowFacts | null = null): Diagno
     settings: { approvalMode: settings.approvalMode, typeSafeEnabled: settings.typeSafeEnabled, typeSafeModel: settings.typeSafeModel, contextTokens: settings.contextTokens, maxOutputTokens: settings.maxOutputTokens, maxRunSeconds: settings.maxRunSeconds, defaultModel: config.defaultModel || "" },
     localServer: local && view ? { ...local, window: view.window, launch: view.launch.tokens, limits: view.limits, memoryFit: view.memoryFit, reloadNeeded: view.reloadNeeded } : null,
     scheduler: { running: schedulerRunning() },
+    engine: (() => { const check = lastEngineCheck(); return check ? { installed: check.installed, installedAt: check.installedAt, latest: check.latest, ...(check.published ? { published: check.published } : {}) } : null; })(),
     review: reviewWeek(),
     speed: speedReport(),
     recentLog: recentLogEntries(logFile),

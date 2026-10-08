@@ -4,7 +4,8 @@ import { beginRun, stopRun } from "./runs";
 import { executeRun } from "./execution";
 import { resolveEndpoint } from "./provider";
 import { ensureWorkspace, workspaceRoot } from "./workspace";
-import { localModelChanging } from "./localModels";
+import { llamaPort, localModelChanging, localServerState } from "./localModels";
+import { classifyFailure } from "./failures";
 import type { ScheduledRunInfo, ScheduledTask } from "./taskTypes";
 import { getBot } from "./bots";
 import { nextCron } from "./cronSchedule";
@@ -159,7 +160,54 @@ function taskPaused(paused: { name: string; reason: string }) {
 const shared = globalThis as typeof globalThis & {
   sparkTaskTimer?: ReturnType<typeof setInterval>; sparkTaskStopped?: boolean;
   sparkTaskJobs?: Set<Promise<unknown>>; __sparkStopScheduler?: () => void;
+  sparkLocalProbe?: { at: number; running: boolean }; sparkLocalProbeBusy?: boolean; sparkEngineCheckBusy?: boolean;
 };
+
+/** Often enough that a model which died is noticed while the user works, rarely enough to stay free. */
+const PROBE_EVERY_MS = 30_000;
+/** Older than this says nothing about now, and silence is never read as "the server is down". */
+const PROBE_FRESH_MS = 60_000;
+
+/**
+ * Nothing else asks after the local server unless Settings is open on it, so a model that stopped is discovered when
+ * the user next looks rather than when it happens. `localServerState` already reports the loss once and reads the
+ * server's own build and window (lib/localModels.ts); calling it here is what makes that reporting happen with
+ * Settings closed, and leaves an answer for the claim below.
+ */
+function refreshLocalServer(now: number) {
+  if (shared.sparkLocalProbeBusy) return;
+  const probe = shared.sparkLocalProbe;
+  if (probe && now - probe.at < PROBE_EVERY_MS) return;
+  shared.sparkLocalProbeBusy = true;
+  void localServerState()
+    .then(state => { shared.sparkLocalProbe = { at: Date.now(), running: state.running }; })
+    .catch(error => log("warn", "local_model.probe_failed", describeError(error)))
+    .finally(() => { shared.sparkLocalProbeBusy = false; });
+}
+
+/**
+ * The engine itself, once a day. Upstream ships several builds a day, so this is not about being newest: it is so that
+ * an install left behind for months is said somewhere the user passes, instead of being found by accident. Imported
+ * here rather than at the top, because lib/nativeRuntime.ts reaches the tool catalog through its own dynamic imports.
+ */
+function refreshEngineBuild(now: number) {
+  if (shared.sparkEngineCheckBusy) return;
+  shared.sparkEngineCheckBusy = true;
+  void import("./nativeRuntime")
+    .then(({ checkEngineUpdate }) => checkEngineUpdate(now))
+    .catch(error => log("warn", "runtime.check_failed", describeError(error)))
+    .finally(() => { shared.sparkEngineCheckBusy = false; });
+}
+
+/** Only a recent probe that found nothing counts. Without one, the task is claimed exactly as it was before. */
+function localServerDown(baseUrl: string, now: number) {
+  const probe = shared.sparkLocalProbe;
+  if (!probe || probe.running || now - probe.at > PROBE_FRESH_MS) return false;
+  try {
+    const url = new URL(baseUrl);
+    return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) && Number(url.port) === llamaPort();
+  } catch { return false; }
+}
 export function tickTasks(now = Date.now()) {
   if (shared.sparkTaskStopped) return;
   // The scheduler's tick is the app's regular heartbeat, which is what a daily copy needs: it costs nothing on the
@@ -167,15 +215,25 @@ export function tickTasks(now = Date.now()) {
   backupDatabaseIfDue(now);
   recoverInterruptedRuns();
   reconcileTasks();
+  refreshLocalServer(now);
+  refreshEngineBuild(now);
   const due = (task: ScheduledTask) => Math.min(task.run_requested || Infinity, task.enabled ? task.next_run : Infinity);
   for (const task of scheduledTasks().sort((a, b) => due(a) - due(b) || a.created - b.created)) {
+    // A task whose model is not loaded is left where it is rather than started and failed: its occurrence is not
+    // consumed, nothing is written, and it runs by itself when the model is back.
+    if (localServerDown(resolveEndpoint(task.endpoint).baseUrl, now)) { log("info", "task.waiting_for_model", { taskId: task.id }); continue; }
     const claimed = claimTask(task.id, now);
     if (!claimed) continue;
     const { entry, info } = claimed;
     const jobs = shared.sparkTaskJobs ??= new Set();
     const work = executeRun(entry, undefined, { scheduled: info }).catch(error => {
+      const detail = String(error);
       log("error", "task.run_failed", { taskId: task.id, runId: entry.run.id, ...describeError(error) });
-      db().prepare("UPDATE scheduled_tasks SET enabled=0,last_error=? WHERE id=?").run(String(error), task.id);
+      // A service that was not there is not a reason to throw the schedule away: the task keeps its next occurrence
+      // and says what happened. Everything else still disables it, because a task that cannot work should not keep
+      // trying on its own.
+      if (classifyFailure(detail).class === "transient") db().prepare("UPDATE scheduled_tasks SET last_error=? WHERE id=?").run(detail, task.id);
+      else db().prepare("UPDATE scheduled_tasks SET enabled=0,last_error=? WHERE id=?").run(detail, task.id);
     }).finally(() => { jobs.delete(work); reconcileTasks(); });
     jobs.add(work);
     break;

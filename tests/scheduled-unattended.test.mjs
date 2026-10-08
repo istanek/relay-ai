@@ -104,3 +104,33 @@ test("a scheduled run is told it is unattended, how it repeats and when the prev
   assert.match(scheduledRunInstruction({ name: "Once", recurring: false, intervalMinutes: 0, cron: "", timezone: "UTC", startedAt: 0, previousRunAt: 1 }), /It runs once\. The previous run started 1970-01-01T00:00:00\.001Z\./);
   void temp;
 });
+
+test("a task whose local model is not loaded waits instead of burning its occurrence", async () => {
+  const { provider } = await setup();
+  // The scheduler only skips on a recent probe that found nothing; without one it claims exactly as before.
+  process.env.LLAMA_PORT = String(new URL(provider.url).port);
+  const task = hourly({ next_run: Date.now() - 1000 });
+  globalThis.sparkLocalProbe = { at: Date.now(), running: false };
+  tickTasks(Date.now()); await settleTasks();
+  let current = scheduledTasks().find(item => item.id === task.id);
+  assert.equal(current.active_run, null, "nothing was started");
+  assert.equal(current.enabled, 1, "and the schedule is untouched");
+  assert.equal(current.next_run, task.next_run, "its occurrence was not consumed");
+  assert.equal(current.consecutive_failures, 0, "a run that never happened is not a failure");
+  // The model comes back and the same occurrence runs, with no help from the user.
+  globalThis.sparkLocalProbe = { at: Date.now(), running: true };
+  tickTasks(Date.now()); await settleTasks();
+  current = scheduledTasks().find(item => item.id === task.id);
+  assert.ok(current.next_run > task.next_run, "the occurrence was taken once the server answered");
+  delete globalThis.sparkLocalProbe;
+});
+
+test("a probe that is stale, or that found the server running, changes nothing", async () => {
+  const { provider } = await setup();
+  process.env.LLAMA_PORT = String(new URL(provider.url).port);
+  const task = hourly({ next_run: Date.now() - 1000 });
+  globalThis.sparkLocalProbe = { at: Date.now() - 10 * 60_000, running: false };
+  tickTasks(Date.now()); await settleTasks();
+  assert.ok(scheduledTasks().find(item => item.id === task.id).next_run > task.next_run, "silence is not read as a dead server");
+  delete globalThis.sparkLocalProbe;
+});

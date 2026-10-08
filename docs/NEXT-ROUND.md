@@ -3,27 +3,24 @@
 Ordered by what it costs to leave alone, not by what is interesting to build. Each item says where
 the detail lives; the sections below and the dated findings at the end of this file are the evidence.
 
-**Closed since this file was written.** 1.3.0 did the daily backup, gave the auxiliary calls room and
+**Closed since this file was written.** Nothing watched the models: the scheduler's tick now asks
+`localServerState()` every thirty seconds, so a local server that stopped is reported when it happens
+rather than when somebody opens Settings; a due task whose local model is not loaded waits instead of
+being started, failed and counted against its schedule; and a daily check records how long the
+installed llama.cpp build has been sitting there, which Diagnostics shows (`checkEngineUpdate`,
+`lib/nativeRuntime.ts`). 1.3.0 did the daily backup, gave the auxiliary calls room and
 made them say when they were cut off (`truncatedNote`, `lib/context.ts`), got the suite running four
 files at a time, and put a run's steps into the transcript while it works
 (`app/TurnResponses.tsx`). 1.5.0 added the button that releases a workspace an unconfirmed action
 reserved. Those are gone from the list rather than ticked, so what is left reads as work.
 
-1. **Nothing watches the models.** `restoreLocalModel()` runs once at startup and that is all;
-   polling exists only while Settings → Local models is open. A local server that died is noticed by
-   nobody, a months-old engine build is noticed by the user, and a scheduled task whose model is not
-   running fails once and **disables itself** — which loses the intent, not just the run. The
-   scheduler's five-second tick (`lib/scheduledTasks.ts`) is already the app's heartbeat and already
-   carries the daily backup; this belongs on it. A `/props` call is free. Checking for a newer engine
-   build is a network request and belongs on a daily interval, like the backup.
-
-2. **Seventeen of the 49 UI checks are red.** Six are drift the handoff records, three need something
+1. **Seventeen of the 49 UI checks are red.** Six are drift the handoff records, three need something
    this machine does not hand them, and eight have no diagnosis. Several of those eight count or name
    bots, which is the shape of drift against the bundled team that replaced the presets
    (`lib/defaultBots.ts`, 2026-09-23) — worth checking first, as one cause for several. Leaving a
    third of the gate red is how the next regression hides.
 
-3. **Voice.** Input first and push-to-talk only: whisper.cpp as a managed binary, which
+2. **Voice.** Input first and push-to-talk only: whisper.cpp as a managed binary, which
    `lib/nativeRuntime.ts` already knows how to download, pin and verify, and the microphone through
    `getUserMedia` — Electron needs no native module for either. Then voice activity detection, then
    output. Output should be a **command provider** (`{ type: command, command: "… {input_path} {output_path}" }`)
@@ -33,29 +30,29 @@ reserved. Those are gone from the list rather than ticked, so what is left reads
    hatch is exactly that shell command. Its TTS streams per sentence, so speech starts on sentence
    one instead of after the answer.
 
-4. **A finished run folds everything away.** While it works, the steps print into the transcript.
+3. **A finished run folds everything away.** While it works, the steps print into the transcript.
    The moment it finishes they collapse into `Run details`, and a picture the run looked at is a
    thumbnail inside a collapsed gallery inside that. 1.5.0 pulled the pictures out into their own row;
    the steps themselves are still behind a closed `<details>` the moment they stop moving.
 
-5. **The tool catalog decides the hardware requirement** — detail below.
+4. **The tool catalog decides the hardware requirement** — detail below.
 
-6. **Deleting a chat should offer to forget what was learned from it** — detail below, under the
+5. **Deleting a chat should offer to forget what was learned from it** — detail below, under the
    dated findings.
 
-7. **An image costs a flat 4,096 tokens** whatever its resolution (`estimateTokens`, `lib/context.ts`).
+6. **An image costs a flat 4,096 tokens** whatever its resolution (`estimateTokens`, `lib/context.ts`).
    It mattered less when pictures rarely reached the context; 1.5.0 made them flow.
 
-8. **Check the auxiliary budgets on a model that cannot stop deliberating.** The budgets have room
+7. **Check the auxiliary budgets on a model that cannot stop deliberating.** The budgets have room
    and say when they were cut off, so the silent half is fixed. What was never done is the
    measurement: a long conversation on such a model, watching for `source: "extractive"` where
    `"reducer"` was expected.
 
-9. **Run `ui-local-models-page` twenty times.** It moved the suite's count between 31 and 32 across
+8. **Run `ui-local-models-page` twenty times.** It moved the suite's count between 31 and 32 across
    builds and gave one pass and one failure in two runs of its own. Cheap, and it settles a number
    that has already been quoted wrongly once.
 
-10. **The smaller things** — detail below.
+9. **The smaller things** — detail below.
 
 ---
 

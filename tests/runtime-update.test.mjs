@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeDb, setSetting } from "../lib/db.ts";
-import { chooseWindowsAssets, installedRuntime, runtimeUpdateStatus } from "../lib/nativeRuntime.ts";
+import { checkEngineUpdate, chooseWindowsAssets, installedRuntime, lastEngineCheck, runtimeUpdateStatus } from "../lib/nativeRuntime.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];
 afterEach(() => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
-  closeDb();
+  closeDb(); delete globalThis.sparkRuntimeCatalog;
   for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
   Object.assign(process.env, original);
 });
@@ -86,4 +86,40 @@ test("the build offered is one this machine could actually install", () => {
   assert.equal(chosen.release, "b11000");
   assert.equal(chosen.backend, "cpu");
   assert.throws(() => chooseWindowsAssets([release("b11000")], "riscv64", null), /No native Windows build/);
+});
+
+/** The newest build, without going to GitHub: latestRuntime reads this cache before it reaches the network. */
+const upstream = (release, published) => { globalThis.sparkRuntimeCatalog = { at: Date.now(), release, backend: "cpu", ...(published ? { published } : {}) }; };
+
+test("the daily check records how long the installed engine has been sitting there, not only that a newer one exists", async () => {
+  const day = 86_400_000, installedAt = Date.now() - 40 * day;
+  installed({ release: "b10360", arch: "arm64", backend: "cpu", installed: installedAt });
+  upstream("b11903", "2026-10-01T00:00:00Z");
+  const check = await checkEngineUpdate(Date.now());
+  // "Newer exists" is true within hours of any install; the install's own age is what says whether to act.
+  assert.deepEqual({ installed: check.installed, latest: check.latest, installedAt: check.installedAt },
+    { installed: "b10360", latest: "b11903", installedAt });
+  assert.equal(check.published, "2026-10-01T00:00:00Z");
+  assert.deepEqual(lastEngineCheck(), check, "and anything can read it without touching the network");
+});
+
+test("the check holds for a day, and clears itself once the engine is current", async () => {
+  const now = Date.now();
+  installed({ release: "b10360", arch: "arm64", backend: "cpu", installed: now - 86_400_000 });
+  upstream("b11903");
+  await checkEngineUpdate(now);
+  upstream("b12000");
+  assert.equal((await checkEngineUpdate(now + 3_600_000)).latest, "b11903", "an hour later it does not ask again");
+  // The user updated: the note goes, rather than telling a current install that it is behind.
+  installed({ release: "b12000", arch: "arm64", backend: "cpu", installed: now });
+  upstream("b12000");
+  assert.equal(await checkEngineUpdate(now + 2 * 86_400_000), null);
+  assert.equal(lastEngineCheck(), null);
+});
+
+test("a hand-placed engine is never called behind, because replacing it was never ours to offer", async () => {
+  installed(null);
+  upstream("b12000");
+  assert.equal(await checkEngineUpdate(Date.now()), null);
+  assert.equal(lastEngineCheck(), null);
 });
