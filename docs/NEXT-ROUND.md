@@ -322,6 +322,25 @@ What is still true: nothing surfaces a file a command wrote unless somebody look
 downloads a picture and never calls `view_image` still shows nothing, which is the right default - the
 app does not scan the workspace for new files - but it does mean the agent has to look.
 
+## Deleting a chat looks final and leaves what the bot learned from it
+
+Asked by the user, 2026-10-08, after deleting a run and being told its details back by the agent.
+
+The behaviour is right and the impression is wrong. `agent_memories` keeps `source_conversation_id`
+and `source_message_id` as `ON DELETE SET NULL`, so a deleted conversation leaves its memories behind
+and only forgets where they came from — which is the whole point of a memory that outlives a chat.
+`deleteConversation` also calls `exportAgentMemories()`, writing them out to
+`agent/MEMORY.md` and `agent/bots/<bot>/MEMORY.md`. The journal (`agent_journal`) does cascade with
+the run, and so do the messages and receipts; the workspace files are never touched.
+
+Nothing in the delete dialog says any of this. Someone who deletes a chat to get rid of what was in it
+has not got rid of what was learned from it, and finds out when the agent quotes it back.
+
+Worth doing: say it in the confirmation, and offer "also forget what was learned here" as a checkbox.
+Settings → Identity & memory can already remove entries one at a time (`forget`), but only if you know
+to look, and the entries are keyed by what was learned rather than by the chat they came from — so
+the offer has to be made at deletion, while the link still exists.
+
 ## Two tests failed once in three full parallel runs
 
 `approvals-browser` ("Ask mode: requests the page sends by itself are cancelled and counted") and
