@@ -9,8 +9,8 @@ import { commandEnvironment } from "./commandEnvironment";
 import { getSetting, setSetting } from "./db";
 import { log } from "./log";
 
-type Asset = { name: string; size: number; digest: string; browser_download_url: string };
-type Release = { tag_name: string; draft?: boolean; prerelease?: boolean; assets: Asset[] };
+export type Asset = { name: string; size: number; digest: string; browser_download_url: string };
+export type Release = { tag_name: string; draft?: boolean; prerelease?: boolean; assets: Asset[] };
 export type RuntimeInstall = { phase: "idle" | "checking" | "downloading" | "extracting" | "verifying" | "ready" | "failed" | "cancelled"; message: string; downloaded: number; total: number; backend?: string; release?: string; error?: string };
 const globalRuntime = globalThis as typeof globalThis & { sparkNativeRuntime?: { state: RuntimeInstall; promise?: Promise<string>; controller?: AbortController } };
 const manager = () => globalRuntime.sparkNativeRuntime ??= { state: { phase: "idle", message: "", downloaded: 0, total: 0 } };
@@ -38,7 +38,7 @@ function command(exe: string, args: string[], signal: AbortSignal, env?: NodeJS.
   return new Promise((resolveCommand, reject) => execFile(exe, args, { windowsHide: true, timeout, signal, maxBuffer: 1024 * 1024, env }, (error, stdout, stderr) => error ? reject(new Error(signal.aborted ? "Runtime setup cancelled." : `${exe.endsWith("llama-server.exe") ? "llama-server" : "Runtime helper"} could not run: ${String(stderr || error.message).slice(-1200)}`)) : resolveCommand(stdout + stderr)));
 }
 const powerShell = () => join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-async function cudaVersion(signal: AbortSignal) {
+export async function cudaVersion(signal: AbortSignal) {
   try {
     const output = await command("nvidia-smi", [], signal);
     const version = output.match(/CUDA(?: UMD)? Version:\s*(\d+)\.(\d+)/i);
@@ -75,13 +75,28 @@ export function chooseWindowsAssets(releases: Release[], arch: string, cuda: num
   }
   throw new Error(cuda === null ? `No verified native Windows ${arch} CPU release is available.` : `No verified native Windows ${arch} CUDA release matches this driver. Update the NVIDIA driver or choose your own compatible llama-server executable.`);
 }
-async function officialFetch(address: string, signal: AbortSignal) {
+/**
+ * What to say when GitHub says no. The catalog is read unauthenticated, which is sixty requests an hour from this
+ * address and shared by everything that asks: the engine installer, the speech installer and the background watcher.
+ * Running out looks exactly like being banned - a 403 with no body worth reading - so the headers are what separates
+ * "wait seven minutes" from "something is wrong", and saying which one it is costs nothing.
+ */
+function githubRefusal(response: Response) {
+  const reset = Number(response.headers.get("x-ratelimit-reset")) * 1000;
+  if ((response.status === 403 || response.status === 429) && response.headers.get("x-ratelimit-remaining") === "0") {
+    const minutes = Number.isFinite(reset) ? Math.max(1, Math.ceil((reset - Date.now()) / 60_000)) : 0;
+    return `GitHub is rate-limiting this machine${minutes ? `; it resets in about ${minutes} minute${minutes === 1 ? "" : "s"}` : ""}. Setup can be retried then.`;
+  }
+  return `The download returned HTTP ${response.status}. Retry later, or point the app at a build you already have.`;
+}
+
+export async function officialFetch(address: string, signal: AbortSignal) {
   let url = new URL(address);
   for (let redirects = 0; redirects < 6; redirects++) {
     if (url.protocol !== "https:" || url.username || url.password || !["api.github.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"].includes(url.hostname)) throw new Error("Unexpected runtime download host.");
     const response = await fetch(url, { redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(1800000)]), headers: { "user-agent": "RTX-Spark-runtime-installer", accept: "application/vnd.github+json" } });
     if ([301,302,303,307,308].includes(response.status)) { const location = response.headers.get("location"); await response.body?.cancel(); if (!location) throw new Error("Missing runtime download location."); url = new URL(location, url); continue; }
-    if (!response.ok) { await response.body?.cancel(); throw new Error(`Official runtime download returned HTTP ${response.status}. Retry later or choose an existing llama-server executable.`); }
+    if (!response.ok) { await response.body?.cancel(); throw new Error(githubRefusal(response)); }
     return response;
   }
   throw new Error("Too many runtime download redirects.");
