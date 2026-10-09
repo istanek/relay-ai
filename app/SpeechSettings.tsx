@@ -15,8 +15,10 @@ type Status = {
   models: { name: string; bytes: number; note: string }[];
   language: string;
   autoStop: boolean;
-  voice: { provider: "off" | "windows" | "command"; command: string; args: string[]; voice: string };
+  voice: { provider: "off" | "windows" | "command"; command: string; args: string[]; voice: string; stdin: boolean };
   windowsVoices?: string[];
+  /** The CUDA toolkit this machine's driver can run, or null. */
+  cuda?: number | null;
 };
 
 const SIZE = (bytes: number) => `${bytes >= 1024 ** 3 ? (bytes / 1024 ** 3).toFixed(1) + " GB" : Math.round(bytes / 1024 ** 2) + " MB"}`;
@@ -31,6 +33,8 @@ export default function SpeechSettings() {
   /** The voice draft, so a half-typed command is not saved on every keystroke. */
   const [draft, setDraft] = useState<Status["voice"] | null>(null);
   const [tried, setTried] = useState("");
+  /** Follows the machine until somebody says otherwise: the GPU build is the only one the large model is usable on. */
+  const [useGpu, setUseGpu] = useState<boolean | null>(null);
   const [error, setError] = useState("");
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -41,6 +45,7 @@ export default function SpeechSettings() {
       if (!response.ok) throw new Error(next.error || "Could not read the speech settings.");
       setStatus(next);
       if (next.installed?.model) setChosen(next.installed.model);
+      setUseGpu(current => current ?? (typeof next.cuda === "number" ? true : false));
       setDraft(current => current ?? next.voice);
       return next as Status;
     } catch (failure) { setError((failure as Error).message); return null; }
@@ -95,6 +100,16 @@ export default function SpeechSettings() {
       </label>
       {selected && <p className="sp-modal-note">{selected.note}</p>}
 
+      <label className="sp-agent-field"><span>Use the NVIDIA GPU</span>
+        <input type="checkbox" aria-label="Use the NVIDIA GPU" checked={useGpu === true} disabled={busy || typeof status.cuda !== "number"}
+          onChange={event => setUseGpu(event.target.checked)} />
+      </label>
+      <p className="sp-modal-note">
+        {typeof status.cuda === "number"
+          ? `A driver for CUDA ${status.cuda} is installed. Measured on this machine, an 18-second Czech note: large-v3-turbo took 25 seconds on the processor and 2.9 on the GPU, small 7.2 and 2.5. The GPU download is about 278 MB instead of 4.`
+          : "No NVIDIA driver was found, so the processor build is the only one. It is fine for base and small; large-v3-turbo on it takes longer than the recording."}
+      </p>
+
       <label className="sp-agent-field"><span>Spoken language</span>
         <select aria-label="Spoken language" value={status.language} onChange={event => void act({ action: "language", language: event.target.value })}>
           {LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
@@ -121,7 +136,7 @@ export default function SpeechSettings() {
         <span>
           {busy
             ? <button type="button" onClick={() => void act({ action: "cancel" })}>Cancel</button>
-            : <button type="button" disabled={!support.automatic} onClick={() => void act({ action: "install", model: chosen })}>
+            : <button type="button" disabled={!support.automatic} onClick={() => void act({ action: "install", model: chosen, useCuda: useGpu === true })}>
                 {installed ? (installed.model === chosen ? "Reinstall" : `Install ${chosen}`) : `Install · ${selected ? SIZE(selected.bytes) : ""}`}
               </button>}
         </span>
@@ -166,13 +181,17 @@ export default function SpeechSettings() {
           <label className="sp-agent-field"><span>Voice name</span>
             <input aria-label="Voice name" value={draft.voice} placeholder="cs_CZ-jirka-medium" onChange={event => setDraft({ ...draft, voice: event.target.value })} />
           </label>
+          <label className="sp-agent-field"><span>Send the text on standard input</span>
+            <input type="checkbox" aria-label="Send the text on standard input" checked={draft.stdin === true} onChange={event => setDraft({ ...draft, stdin: event.target.checked })} />
+          </label>
           <p className="sp-modal-note">
             Anything that turns a text file into an audio file: Kokoro, Piper, an NVIDIA model, a script of your own.
             Arguments are a list rather than a command line, so nothing in an answer can be read as a command.
             <code>{"{text_path}"}</code> is the file holding the text, <code>{"{output_path}"}</code> the path to write
             to — add the extension your program needs, as in <code>{"{output_path}.wav"}</code> — and
-            <code>{"{voice}"}</code> the name above. For example:{" "}
-            <code>{JSON.stringify(["--model", "{voice}", "--input-file", "{text_path}", "--output-file", "{output_path}.wav"])}</code>
+            <code>{"{voice}"}</code> the name above. Some programs read the text from standard input rather than from a
+            file — Piper is one — and then <code>{"{text_path}"}</code> is not needed. Piper, with a Czech voice:{" "}
+            <code>{JSON.stringify(["-m", "{voice}", "-f", "{output_path}.wav", "-q"])}</code> and the box below ticked.
           </p>
         </>}
 

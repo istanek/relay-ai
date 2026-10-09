@@ -51,6 +51,13 @@ export function installedWhisper(): InstalledWhisper | null {
   } catch { return null; }
 }
 
+/**
+ * Whether this machine has a driver the CUDA build could use. Asked only when Settings opens, because it starts
+ * nvidia-smi: the composer has no use for it, and a second of a tool's startup is not worth a checkbox nobody is
+ * looking at.
+ */
+export const speechGpu = (signal?: AbortSignal) => cudaVersion(signal ?? AbortSignal.timeout(8_000)).catch(() => null);
+
 export function speechStatus() {
   return {
     install: manager().state, installed: installedWhisper(), support: whisperSupport(),

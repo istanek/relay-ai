@@ -66,10 +66,20 @@ test("a provider that fails, or writes nothing, says so rather than returning si
   await assert.rejects(() => speak("Anything."), /wrote no audio/);
 });
 
+test("a provider that reads standard input needs no text file", async () => {
+  profile();
+  // Piper has no input-file option at all - it reads the text from stdin - which is how this came to exist.
+  saveVoiceSettings({ provider: "command", command: process.execPath, voice: "Fixture", stdin: true,
+    args: [fixture, "--stdin", "--out", `${OUTPUT_PATH}.wav`, "--voice", "{voice}"] });
+  const spoken = await speak("Ahoj Martine.");
+  assert.equal(spoken.audio.subarray(44).toString("utf8"), "[Fixture] Ahoj Martine.", "the text arrived on stdin");
+});
+
 test("a command provider has to say where the text comes from and where the audio goes", async () => {
   profile();
   const base = { provider: "command", command: process.execPath, voice: "" };
   assert.throws(() => saveVoiceSettings({ ...base, args: [fixture, "--out", OUTPUT_PATH] }), /\{text_path\}/);
+  assert.equal(saveVoiceSettings({ ...base, stdin: true, args: [fixture, "--out", `${OUTPUT_PATH}.wav`] }).stdin, true, "unless the text goes on stdin");
   assert.throws(() => saveVoiceSettings({ ...base, args: [fixture, "--in", TEXT_PATH] }), /\{output_path\}/);
   assert.throws(() => saveVoiceSettings({ ...base, command: "", args: [TEXT_PATH, OUTPUT_PATH] }), /the program that speaks/);
   // A path with separators must be absolute and real; a bare name is left to PATH, as an MCP server's is.

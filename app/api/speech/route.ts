@@ -1,4 +1,4 @@
-import { cancelSpeechSetup, speechStatus, startSpeechSetup } from "@/lib/speechInstall";
+import { cancelSpeechSetup, speechGpu, speechStatus, startSpeechSetup } from "@/lib/speechInstall";
 import { AUTO_STOP, LANGUAGE, speechLanguage, stopsOnSilence } from "@/lib/transcribe";
 import { saveVoiceSettings, voiceSettings, windowsVoices } from "@/lib/speak";
 import { setSetting } from "@/lib/db";
@@ -11,8 +11,10 @@ const state = () => ({ ...speechStatus(), language: speechLanguage(), autoStop: 
 
 export async function GET(request: Request) {
   // Only when Settings asks: naming the installed voices starts PowerShell, which the composer has no use for.
-  const voices = new URL(request.url).searchParams.get("voices") === "1" ? await windowsVoices(request.signal) : undefined;
-  return Response.json({ ...state(), ...(voices ? { windowsVoices: voices } : {}) }, { headers: { "cache-control": "no-store" } });
+  // Settings asks for both; the composer asks for neither, and both start a process to answer.
+  const detail = new URL(request.url).searchParams.get("voices") === "1";
+  const [voices, cuda] = detail ? await Promise.all([windowsVoices(request.signal), speechGpu(request.signal)]) : [undefined, undefined];
+  return Response.json({ ...state(), ...(voices ? { windowsVoices: voices } : {}), ...(detail ? { cuda } : {}) }, { headers: { "cache-control": "no-store" } });
 }
 
 export async function POST(request: Request) {
@@ -21,7 +23,7 @@ export async function POST(request: Request) {
     const body = await request.json();
     // Installing is deliberate and never automatic: it is up to 1.6 GB, and nothing downloads because a button
     // happened to be on screen.
-    if (body.action === "install") { startSpeechSetup(String(body.model || "base")); return Response.json(state()); }
+    if (body.action === "install") { startSpeechSetup(String(body.model || "base"), { useCuda: body.useCuda === true }); return Response.json(state()); }
     if (body.action === "cancel") { cancelSpeechSetup(); return Response.json(state()); }
     if (body.action === "auto-stop") { setSetting(AUTO_STOP, body.autoStop === false ? "off" : "on"); return Response.json(state()); }
     if (body.action === "voice") return Response.json({ ...state(), voice: saveVoiceSettings(body.voice || {}) });

@@ -21,9 +21,9 @@ import { speechHome } from "./speechInstall";
  * machine, speaks only English; it is a way to see the feature work, not the reason to use it.
  */
 export type VoiceProvider = "off" | "windows" | "command";
-export type VoiceSettings = { provider: VoiceProvider; command: string; args: string[]; voice: string };
+export type VoiceSettings = { provider: VoiceProvider; command: string; args: string[]; voice: string; stdin: boolean };
 
-const PROVIDER = "speech.voiceProvider", COMMAND = "speech.voiceCommand", ARGS = "speech.voiceArgs", VOICE = "speech.voiceName";
+const PROVIDER = "speech.voiceProvider", COMMAND = "speech.voiceCommand", ARGS = "speech.voiceArgs", VOICE = "speech.voiceName", STDIN = "speech.voiceStdin";
 /** What the arguments may carry. Anything else is passed through untouched. */
 export const TEXT_PATH = "{text_path}", OUTPUT_PATH = "{output_path}", VOICE_NAME = "{voice}";
 
@@ -34,6 +34,9 @@ export function voiceSettings(): VoiceSettings {
   return {
     provider: provider === "windows" || provider === "command" ? provider : "off",
     command: getSetting(COMMAND) || "", args, voice: getSetting(VOICE) || "",
+    // Piper, which is the obvious thing to point this at, has no input-file option at all: it reads the text from
+    // standard input. Found by trying to use it. A provider that works that way does not need {text_path}.
+    stdin: getSetting(STDIN) === "on",
   };
 }
 
@@ -52,10 +55,10 @@ export function saveVoiceSettings(input: Partial<VoiceSettings>): VoiceSettings 
       if (!existsSync(next.command)) throw new Error("That program is not there.");
     }
     if (!next.args.some(value => value.includes(OUTPUT_PATH))) throw new Error(`One argument must contain ${OUTPUT_PATH}, where the program writes the audio.`);
-    if (!next.args.some(value => value.includes(TEXT_PATH))) throw new Error(`One argument must contain ${TEXT_PATH}, the file holding the text to speak.`);
+    if (!next.stdin && !next.args.some(value => value.includes(TEXT_PATH))) throw new Error(`One argument must contain ${TEXT_PATH}, or the text has to go on standard input.`);
   }
   setSetting(PROVIDER, next.provider); setSetting(COMMAND, next.command.trim());
-  setSetting(ARGS, JSON.stringify(next.args)); setSetting(VOICE, next.voice.trim());
+  setSetting(ARGS, JSON.stringify(next.args)); setSetting(VOICE, next.voice.trim()); setSetting(STDIN, next.stdin ? "on" : "off");
   return voiceSettings();
 }
 
@@ -133,8 +136,10 @@ export async function speak(text: string, { signal }: { signal?: AbortSignal } =
       : [settings.command, settings.args.map(value => value.split(TEXT_PATH).join(textPath).split(OUTPUT_PATH).join(stem).split(VOICE_NAME).join(settings.voice))];
 
     await new Promise<void>((accept, reject) => {
-      execFile(file, args, { timeout: 180_000, maxBuffer: 1024 * 1024, windowsHide: true, signal, env: environment },
+      const child = execFile(file, args, { timeout: 180_000, maxBuffer: 1024 * 1024, windowsHide: true, signal, env: environment },
         error => error ? reject(new Error(`The voice did not answer: ${String(error.message).slice(-300)}`)) : accept());
+      // The file is written either way, so a provider can take the text from whichever it prefers.
+      if (settings.provider === "command" && settings.stdin) { child.stdin?.end(spoken, "utf8"); }
     });
     if (!existsSync(outputPath) || !statSync(outputPath).size) throw new Error("The voice wrote no audio.");
     const audio = readFileSync(outputPath);
