@@ -3,7 +3,7 @@ import { createServer, request as httpRequest } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { appWindow } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory } from "../tests/helpers.mjs";
 
 // Actual main.js + Next, no route stubs, model requests or OS clipboard changes.
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -14,7 +14,7 @@ mkdirSync(profile, { recursive: true }); mkdirSync(workspace);
 const env = { ...process.env };
 for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete env[name];
 Object.assign(env, { NODE_ENV: "production", SPARK_CHAT_PROFILE: profile, SPARK_CHAT_DB: join(profile, "spark-chat.db"), SPARK_CHAT_CONFIG_FILE: join(profile, "config.env"), SPARK_AGENT_HOME: join(profile, "agent"), AGENT_WORKSPACE: workspace,
-  SPARK_BUILD_DIR: process.env.SPARK_BUILD_DIR || ".next-perimeter", AGENT_AUTO_LEARN: "false", OLLAMA_LAN_DISCOVERY: "false", LLAMA_MODEL_DIRS: join(output, "no-models"), LLM_ENDPOINTS: "unconfigured", LLM_UNCONFIGURED_URL: "http://127.0.0.1:9/v1", LLM_UNCONFIGURED_TYPE: "openai", IMAGE_GENERATOR_ENDPOINT: "" });
+  SPARK_BUILD_DIR: buildDirectory(root, ".next-perimeter"), AGENT_AUTO_LEARN: "false", OLLAMA_LAN_DISCOVERY: "false", LLAMA_MODEL_DIRS: join(output, "no-models"), LLM_ENDPOINTS: "unconfigured", LLM_UNCONFIGURED_URL: "http://127.0.0.1:9/v1", LLM_UNCONFIGURED_TYPE: "openai", IMAGE_GENERATOR_ENDPOINT: "" });
 delete env.ELECTRON_RUN_AS_NODE;
 // A stand-in CDN: the verifier may load public GET subresources. Chromium maps the
 // fixture's public host names to loopback ports, so no request leaves this machine.

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFile
 import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { appWindow, fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory, fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
 
 /**
  * Keys at rest in the real app (lib/secretStore.ts), with the real safeStorage (DPAPI on Windows) on a temporary
@@ -68,7 +68,7 @@ const plainOnDisk = path => { const text = readFileSync(path, "utf8"); return te
 const env = { ...process.env };
 for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete env[name];
 for (const name of ["ELECTRON_RUN_AS_NODE", "PORT", "HOSTNAME"]) delete env[name];
-Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: process.env.SPARK_BUILD_DIR || ".next-check", SPARK_CHAT_PROFILE: profile, SPARK_DEFAULT_TEAM: "presets",
+Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: buildDirectory(root, ".next-check"), SPARK_CHAT_PROFILE: profile, SPARK_DEFAULT_TEAM: "presets",
   SPARK_CHAT_DB: join(profile, "spark-chat.db"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: workspace, LLAMA_MODEL_DIRS: join(temp.path, "external"),
   LLAMA_PORT: String(await freePort()), OLLAMA_LAN_DISCOVERY: "false", AGENT_AUTO_LEARN: "false" });
 const launcher = join(temp.path, "launch.cjs");

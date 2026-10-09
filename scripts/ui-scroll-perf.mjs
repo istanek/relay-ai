@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSy
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { appWindow, fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory, fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
 
 /**
  * Scroll, typing and streaming smoothness on a long conversation, measured in the
@@ -19,7 +19,7 @@ import { appWindow, fakeProvider, reply, tempWorkspace } from "../tests/helpers.
  * SPARK_PERF_SCROLL_PX (15000), SPARK_PERF_SCROLL_SPEED (px/s, 3000), SPARK_PERF_SKIP_PROFILE=1.
  */
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const BUILD = process.env.SPARK_BUILD_DIR || ".next-check";
+const BUILD = buildDirectory(root, ".next-check");
 const SEED_TURNS = 38;
 
 // --- deterministic fixture text ---------------------------------------------

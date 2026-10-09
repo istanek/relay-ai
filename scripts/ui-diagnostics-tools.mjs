@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { appWindow, tempWorkspace } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory, tempWorkspace } from "../tests/helpers.mjs";
 
 /**
  * 1.0.6 surfaces: the Diagnostics tab shows the build and connections without a
@@ -51,7 +51,7 @@ try {
   const speedChat = await seedSpeedRuns(join(temp.path, "test.db"));
   const env = { ...process.env };
   for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete env[name];
-  Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: process.env.SPARK_BUILD_DIR || ".next-preview", SPARK_CHAT_PROFILE: join(temp.path, "profile"),
+  Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: buildDirectory(root, ".next-preview"), SPARK_CHAT_PROFILE: join(temp.path, "profile"),
     SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path,
     LLAMA_MODEL_DIRS: join(temp.path, "external"), LLAMA_PORT: "18091", OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false",
     LLM_ENDPOINTS: "test,local_llama", LLM_TEST_URL: "http://127.0.0.1:9/v1", LLM_TEST_LABEL: "Fixture", LLM_TEST_TYPE: "openai", LLM_TEST_KEY: "fixture-key-1234567890", LLM_TEST_CONTEXT_TOKENS: "131072", LLM_MODEL: "fixture-model",

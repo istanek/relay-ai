@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { classifyAction, decide } from "../lib/browserPolicy.ts";
-import { appWindow } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory } from "../tests/helpers.mjs";
 
 /**
  * The built-in browser's main-process sessions (electron/browser-sessions.js),
@@ -50,7 +50,7 @@ const workspace = join(output, "workspace"), outside = join(output, "outside");
 mkdirSync(workspace, { recursive: true }); mkdirSync(outside);
 const env = { ...process.env };
 for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete env[name];
-Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: process.env.SPARK_BUILD_DIR || ".next-check", AGENT_WORKSPACE: workspace, AGENT_AUTO_LEARN: "false", OLLAMA_LAN_DISCOVERY: "false",
+Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: buildDirectory(root, ".next-check"), AGENT_WORKSPACE: workspace, AGENT_AUTO_LEARN: "false", OLLAMA_LAN_DISCOVERY: "false",
   TYPESAFE_ENABLED: "false", LLAMA_MODEL_DIRS: join(output, "no-models"), LLAMA_PORT: "18093", LLM_ENDPOINTS: "unconfigured", LLM_UNCONFIGURED_URL: "http://127.0.0.1:9/v1", LLM_UNCONFIGURED_TYPE: "openai", IMAGE_GENERATOR_ENDPOINT: "" });
 delete env.ELECTRON_RUN_AS_NODE;
 const profileEnv = name => ({ ...env, SPARK_CHAT_PROFILE: join(output, name), SPARK_CHAT_DB: join(output, name, "spark-chat.db"), SPARK_CHAT_CONFIG_FILE: join(output, name, "config.env"), SPARK_AGENT_HOME: join(output, name, "agent") });

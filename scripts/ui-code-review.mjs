@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { buildDirectory, fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
 import { SESSION_HEADER, sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
@@ -39,7 +39,7 @@ async function start() {
   usedPorts.add(port); url = `http://127.0.0.1:${port}`;
   let log = "", ready = false;
   Object.assign(env, standaloneSession(url).env);
-  server = spawn(process.execPath, [join(root, process.env.SPARK_BUILD_DIR || ".next", "standalone/server.js")], {
+  server = spawn(process.execPath, [join(root, buildDirectory(root, ".next"), "standalone/server.js")], {
     cwd: root, env: { ...env, PORT: String(port) }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"]
   });
   server.stdout.on("data", chunk => log += chunk); server.stderr.on("data", chunk => log += chunk);

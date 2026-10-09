@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { fakeProvider, jevAnswers, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { buildDirectory, fakeProvider, jevAnswers, reply, tempWorkspace } from "../tests/helpers.mjs";
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 // Fully isolated fixtures: no real API keys, chats or paid model requests.
@@ -59,7 +59,7 @@ try {
   const probe = createServer(); await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve)); const port = probe.address().port; await new Promise(resolve => probe.close(resolve)); url = `http://127.0.0.1:${port}`;
   let log = "";
   Object.assign(env, standaloneSession(url).env);
-  server = spawn(process.execPath, [join(root, process.env.SPARK_BUILD_DIR || ".next", "standalone/server.js")], { cwd: root, env: { ...env, PORT: String(port) }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  server = spawn(process.execPath, [join(root, buildDirectory(root, ".next"), "standalone/server.js")], { cwd: root, env: { ...env, PORT: String(port) }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   server.stdout.on("data", data => log += data); server.stderr.on("data", data => log += data);
   let ready = false;
   for (let i = 0; i < 100; i++) { if (server.exitCode !== null) throw new Error(log); try { if ((await sessionFetch(env, url)).ok) { ready = true; break; } } catch {} await new Promise(resolve => setTimeout(resolve, 100)); }

@@ -5,7 +5,7 @@ import { createServer } from "node:net";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
+import { buildDirectory, fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
 import { ggufHeader, qwen3next } from "../tests/ggufFixture.mjs";
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
@@ -37,7 +37,7 @@ try {
   writeFileSync(join(env.SPARK_AGENT_HOME,"models/local-fixture.gguf"),ggufHeader(qwen3next()));
   Object.assign(env, standaloneSession(base).env);
   server = spawn(process.execPath,["--import",pathToFileURL(join(root,"tests/fixtures/local-model-runtime.mjs")).href,
-    join(root,process.env.SPARK_BUILD_DIR || ".next-preview","standalone/server.js")],{cwd:temp.path,env,windowsHide:true,stdio:["ignore","pipe","pipe"]});
+    join(root,buildDirectory(root, ".next-preview"),"standalone/server.js")],{cwd:temp.path,env,windowsHide:true,stdio:["ignore","pipe","pipe"]});
   server.stdout.on("data",bytes => log += bytes); server.stderr.on("data",bytes => log += bytes);
   let ready = false;
   for (let i=0;i<150;i++) { if(server.exitCode !== null) throw new Error(log); try { if((await sessionFetch(env, base)).ok) { ready=true; break; } } catch {} await new Promise(resolve=>setTimeout(resolve,100)); }

@@ -5,7 +5,7 @@ import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
+import { buildDirectory, fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
@@ -24,7 +24,7 @@ try {
   for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD/.test(key)) delete env[key];
   Object.assign(env, standaloneSession(`http://127.0.0.1:${port}`).env);
   let log = "";
-  server = spawn(process.execPath, [join(root, process.env.SPARK_BUILD_DIR || ".next", "standalone/server.js")], { cwd: root, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  server = spawn(process.execPath, [join(root, buildDirectory(root, ".next"), "standalone/server.js")], { cwd: root, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   server.stdout.on("data", chunk => log += chunk); server.stderr.on("data", chunk => log += chunk);
   const url = `http://127.0.0.1:${port}`;
   for (let count = 0; count < 100; count++) {

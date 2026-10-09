@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { appWindow, fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory, fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
 
 /**
  * A model's command in the real app (lib/commandEnvironment.ts). The profile's config.env holds the connection and Jev
@@ -45,7 +45,7 @@ try {
     "LLM_MODEL=fixture-model", "LLM_CONTEXT_TOKENS=32768", "LLM_MAX_TOKENS=1024", `TYPESAFE_API_KEY=${jev}`, "TYPESAFE_ENABLED=false", ""].join("\n"));
   const env = { ...process.env };
   for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete env[name];
-  Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: process.env.SPARK_BUILD_DIR || ".next-check", SPARK_CHAT_PROFILE: profile, SPARK_DEFAULT_TEAM: "presets",
+  Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: buildDirectory(root, ".next-check"), SPARK_CHAT_PROFILE: profile, SPARK_DEFAULT_TEAM: "presets",
     SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: workspace, LLAMA_MODEL_DIRS: join(temp.path, "external"),
     LLAMA_PORT: String(await freePort()), OLLAMA_LAN_DISCOVERY: "false", AGENT_AUTO_LEARN: "false", FIXTURE_TOOL_HOME: tool });
   // Electron itself would run as plain Node with it; lib/commandEnvironment.ts drops it too (tests/command-environment.test.mjs).

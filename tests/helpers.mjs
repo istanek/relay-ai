@@ -147,3 +147,43 @@ export function buildReviewScenario({ db, beginRun }, scenario, workspace, endpo
   }
   return { conv, entry };
 }
+
+/**
+ * The build a UI check runs against, refused when it predates the code.
+ *
+ * The scripts name five different default build directories between them - `.next`, `.next-preview`, `.next-check`,
+ * `.next-handoff`, `.next-perimeter` - and a tree that has built several keeps the old ones. Run a check without
+ * `SPARK_BUILD_DIR` and it quietly measures whichever of those it names, however old it is.
+ *
+ * That is not hypothetical. `ui-settings-footer` defaults to `.next-preview`; on the machine this was written on that
+ * folder held a build from six days earlier, so the check counted 13 settings sections and passed while the source had
+ * 14. A green against code that no longer exists is worse than a red, because it is believed.
+ *
+ * So the BUILD_ID is compared with the newest file the build is made from. `scripts/` and `tests/` are deliberately
+ * not in that list: a check or a fixture changes without the bundle needing to.
+ */
+export function buildDirectory(root, fallback) {
+  const chosen = process.env.SPARK_BUILD_DIR || fallback;
+  const buildId = join(root, chosen, "BUILD_ID");
+  let built;
+  try { built = statSync(buildId).mtimeMs; }
+  catch { throw new Error(`No build in ${chosen}. Run: SPARK_BUILD_DIR=${chosen} npm run build`); }
+  let newest = 0, newestPath = "";
+  const walk = path => {
+    for (const item of readdirSync(path, { withFileTypes: true })) {
+      if (item.name === "node_modules" || item.name.startsWith(".")) continue;
+      const target = join(path, item.name);
+      if (item.isDirectory()) { walk(target); continue; }
+      const at = statSync(target).mtimeMs;
+      if (at > newest) { newest = at; newestPath = target; }
+    }
+  };
+  for (const source of ["app", "lib", "electron", "public"]) {
+    try { walk(join(root, source)); } catch { /* A tree without one of these is fine. */ }
+  }
+  if (newest > built) {
+    const minutes = Math.round((newest - built) / 60_000);
+    throw new Error(`${chosen} was built before ${relative(root, newestPath)} changed (${minutes} minute${minutes === 1 ? "" : "s"} older). Run: SPARK_BUILD_DIR=${chosen} npm run build`);
+  }
+  return chosen;
+}

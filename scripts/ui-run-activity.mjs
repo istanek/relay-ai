@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import sharp from "sharp";
 import { desktopApiFetch } from "./desktop-api.mjs";
-import { appWindow } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory } from "../tests/helpers.mjs";
 
 // Actual main.js, database, HTTP and renderer. Only the saved conversation data
 // is synthetic; no route/provider stubs, model calls or private history copies.
@@ -17,7 +17,7 @@ await sharp({ create: { width: 72, height: 48, channels: 3, background: "#38bdf8
 const env = { ...process.env };
 for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|OBSIDIAN_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(key)) delete env[key];
 Object.assign(env, { NODE_ENV: "production", SPARK_CHAT_PROFILE: profile, SPARK_CHAT_DB: join(profile, "test.db"), SPARK_CHAT_CONFIG_FILE: join(profile, "config.env"), SPARK_AGENT_HOME: join(profile, "agent"), AGENT_WORKSPACE: workspace,
-  SPARK_BUILD_DIR: process.env.SPARK_BUILD_DIR || ".next-mailfix", AGENT_AUTO_LEARN: "false", OLLAMA_LAN_DISCOVERY: "false", LLAMA_MODEL_DIRS: join(output, "no-models"), LLM_ENDPOINTS: "unconfigured", LLM_UNCONFIGURED_URL: "http://127.0.0.1:9/v1", LLM_UNCONFIGURED_TYPE: "openai", IMAGE_GENERATOR_ENDPOINT: "" });
+  SPARK_BUILD_DIR: buildDirectory(root, ".next-mailfix"), AGENT_AUTO_LEARN: "false", OLLAMA_LAN_DISCOVERY: "false", LLAMA_MODEL_DIRS: join(output, "no-models"), LLM_ENDPOINTS: "unconfigured", LLM_UNCONFIGURED_URL: "http://127.0.0.1:9/v1", LLM_UNCONFIGURED_TYPE: "openai", IMAGE_GENERATOR_ENDPOINT: "" });
 delete env.ELECTRON_RUN_AS_NODE;
 const launcher = join(output, "launch.cjs");
 writeFileSync(launcher, `const {app}=require('electron'); app.on('browser-window-created',(_e,w)=>{w.show=()=>{};w.showInactive=()=>{};w.webContents.setBackgroundThrottling(false);}); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);

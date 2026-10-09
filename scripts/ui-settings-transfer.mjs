@@ -6,7 +6,7 @@ import { createServer } from "node:net";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
+import { buildDirectory, fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
 
 // Real desktop controls, downloads and file selection against disposable data only.
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
@@ -35,7 +35,7 @@ try {
     OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false", LLM_ENDPOINTS: "test",
     LLM_TEST_URL: provider.url, LLM_TEST_TYPE: "openai", LLM_TEST_LABEL: "Fixture provider", LLM_MODEL: "test-model", LLAMA_MODEL_DIRS: join(temp.path, "no-models"),
   });
-  server = spawn(process.execPath, [join(root, process.env.SPARK_BUILD_DIR || ".next-handoff", "standalone/server.js")], { cwd: temp.path, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  server = spawn(process.execPath, [join(root, buildDirectory(root, ".next-handoff"), "standalone/server.js")], { cwd: temp.path, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   server.stdout.on("data", data => log += data); server.stderr.on("data", data => log += data);
   let ready = false;
   for (let i = 0; i < 150; i++) { if (server.exitCode !== null) throw new Error(log); try { if ((await fetch(base)).ok) { ready = true; break; } } catch { /* Startup. */ } await new Promise(resolve => setTimeout(resolve, 100)); }
@@ -123,7 +123,7 @@ try {
   await page.getByRole("button", { name: "About", exact: true }).click(); await about.getByText(version, { exact: true }).waitFor();
   await capture("about-mobile-dark.png");
   assert.deepEqual(errors, []);
-  writeFileSync(join(output, "proof.json"), JSON.stringify({ passed: true, version, buildDirectory: process.env.SPARK_BUILD_DIR || ".next-handoff", nativeControls: true, metadataProvider: "local fixture", inferenceRequests: false, clipboardWritten: false, checks: ["manifest version in About", "native export download", "keyboard file chooser", "invalid JSON recovery", "explicitly confirmed copy import", "imported tasks paused", "400px narrow layout"] }, null, 2));
+  writeFileSync(join(output, "proof.json"), JSON.stringify({ passed: true, version, buildDirectory: buildDirectory(root, ".next-handoff"), nativeControls: true, metadataProvider: "local fixture", inferenceRequests: false, clipboardWritten: false, checks: ["manifest version in About", "native export download", "keyboard file chooser", "invalid JSON recovery", "explicitly confirmed copy import", "imported tasks paused", "400px narrow layout"] }, null, 2));
   console.log(`PASS: About displays manifest version ${version}; separated light/dark transfer cards, keyboard file picker, native export, invalid JSON recovery, confirmed copy import with paused tasks, and 400px layout with a long filename. Isolated data/mock provider only. Screenshots: ${output}`);
 } catch (error) {
   console.error(log.slice(-4000)); if (app) { const page = await app.firstWindow(); console.error((await page.locator("body").innerText()).slice(-6000)); console.error(errors); } throw error;
