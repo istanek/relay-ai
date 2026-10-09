@@ -154,6 +154,7 @@ export default function DiagnosticsSettings() {
         <dt>Bots</dt><dd>{report.counts.bots}</dd>
         <dt>Tasks</dt><dd>{report.counts.tasks.enabled} enabled, {report.counts.tasks.paused} paused <small>· scheduler {report.scheduler.running ? "running" : "not running"}</small></dd>
         {report.engine && <><dt>Engine</dt><dd>{report.engine.installed} <small>· installed {Math.max(0, Math.round((Date.now() - report.engine.installedAt) / 86_400_000))} days ago · {report.engine.latest} is newer{report.engine.published ? `, published ${new Date(report.engine.published).toLocaleDateString()}` : ""} · update it in Local models</small></dd></>}
+        {report.floor && <><dt>Every request carries</dt><dd>{report.floor.reserved.toLocaleString()} tokens <small>{` · ${report.floor.tools.toLocaleString()} of tools, ${report.floor.prompt.toLocaleString()} of instructions, ${report.floor.envelope.toLocaleString()} for the run · smallest local model ${report.floor.minimum.toLocaleString()}`}{report.floor.fits ? `, which leaves ${report.floor.headroom.toLocaleString()} of a ${report.floor.fits / 1024}k window for the conversation` : ""}{` · largest: ${report.floor.largest.map(tool => `${tool.name} ${tool.tokens}`).join(", ")}`}</small></dd></>}
         <dt>Jev judgments</dt><dd>{report.counts.judgments}</dd>
         {/* The lifetime count above says whether this has ever happened; this says whether the reviewer is
             earning its place now. Reasons are question ids turned into English, never a criterion's own text. */}

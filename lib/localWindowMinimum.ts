@@ -31,3 +31,29 @@ export function reservedInputTokens(): number {
 export function minimumLocalWindow(): number {
   return Math.ceil((reservedInputTokens() + 1024) / 1000) * 1000;
 }
+
+/**
+ * What the floor is made of, so that adding a tool is a decision rather than a drift.
+ *
+ * The number on its own says nothing about whether it matters. Local models come in a handful of window sizes - 8k,
+ * 16k, 32k, 128k - so the floor only costs anything when it crosses one of them, and between crossings a few hundred
+ * tokens either way change nothing at all. What this is for is seeing the crossing coming: the breakdown says how
+ * much room is left before the next model class is lost, and tests/on-demand-tools.test.mjs fails if it goes.
+ */
+export const MODEL_CLASSES = [8192, 16384, 32768, 131072] as const;
+
+export function catalogBreakdown() {
+  const floorTools = availableTools().filter(tool => !OUTSIDE_THE_FLOOR.has(tool.function.name));
+  const tools = Math.ceil(Buffer.byteLength(JSON.stringify(floorTools)) / 3);
+  const prompt = Math.ceil(Buffer.byteLength(systemPrompt("[workspace]")) / 3);
+  const reserved = reservedInputTokens(), minimum = minimumLocalWindow();
+  // The smallest window a model actually ships with that this still fits inside, and what is left there for history.
+  const fits = MODEL_CLASSES.find(size => size >= minimum) ?? null;
+  return {
+    tools, prompt, envelope: 2048, reserved, minimum, fits,
+    headroom: fits === null ? 0 : fits - reserved,
+    largest: floorTools
+      .map(tool => ({ name: tool.function.name, tokens: Math.ceil(Buffer.byteLength(JSON.stringify(tool)) / 3) }))
+      .sort((a, b) => b.tokens - a.tokens).slice(0, 5),
+  };
+}

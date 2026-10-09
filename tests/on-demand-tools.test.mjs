@@ -80,3 +80,18 @@ test("x_search ships only where it is configured", () => {
   process.env.X_SEARCH_ENDPOINT = "xai";
   assert.equal(availableTools(undefined, id).some(tool => tool.function.name === "x_search"), true);
 });
+
+test("the floor stays inside a 16k model, with room left for a conversation", async () => {
+  const { catalogBreakdown, MODEL_CLASSES } = await import("../lib/localWindowMinimum.ts");
+  chat("Hello.");
+  const floor = catalogBreakdown();
+  assert.equal(floor.tools + floor.prompt + floor.envelope, floor.reserved, "the parts add up to the whole");
+  assert.ok(floor.largest.length === 5 && floor.largest[0].tokens >= floor.largest[4].tokens);
+
+  // The number on its own says nothing: local models come in a handful of window sizes, so the floor only costs
+  // something when it crosses one. This is the crossing that matters. Measured 2026-10-09: 11,628 reserved, a floor
+  // of 13,000, and 4,756 tokens of a 16k window left for the conversation.
+  assert.equal(floor.fits, 16_384, `the floor needs a ${floor.minimum} window, which is past a 16k model`);
+  assert.ok(floor.headroom >= 2_000, `only ${floor.headroom} tokens of a 16k window are left for history`);
+  assert.deepEqual([...MODEL_CLASSES], [8192, 16384, 32768, 131072]);
+});

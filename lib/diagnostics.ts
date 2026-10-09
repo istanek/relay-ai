@@ -14,6 +14,7 @@ import { reviewSummary } from "./reviewPresentation";
 import { reviewWeek } from "./reviewWeek";
 import { configPath, protectionNote, secretProtection } from "./secretStore";
 import { knownSecretValues } from "./secretValues";
+import { catalogBreakdown } from "./localWindowMinimum";
 
 /**
  * What a support conversation needs first: where this app keeps its data,
@@ -37,6 +38,8 @@ export type DiagnosticsReport = {
   scheduler: { running: boolean };
   /** The daily engine check (lib/nativeRuntime.ts): null when the installed build is current, unmanaged or unknown. */
   engine: { installed: string; installedAt: number; latest: string; published?: string } | null;
+  /** What every request carries before any history, and the smallest local model that leaves room for one. */
+  floor: { tools: number; prompt: number; envelope: number; reserved: number; minimum: number; fits: number | null; headroom: number; largest: { name: string; tokens: number }[] };
   /** What Jev decided over the last seven days: whether the reviewer is earning its place now, not ever. */
   review: ReviewWeek;
   speed: { models: SpeedModel[]; recent: SpeedRun[] };
@@ -238,6 +241,7 @@ export function diagnosticsReport(local: LocalWindowFacts | null = null): Diagno
     localServer: local && view ? { ...local, window: view.window, launch: view.launch.tokens, limits: view.limits, memoryFit: view.memoryFit, reloadNeeded: view.reloadNeeded } : null,
     scheduler: { running: schedulerRunning() },
     engine: (() => { const check = lastEngineCheck(); return check ? { installed: check.installed, installedAt: check.installedAt, latest: check.latest, ...(check.published ? { published: check.published } : {}) } : null; })(),
+    floor: catalogBreakdown(),
     review: reviewWeek(),
     speed: speedReport(),
     recentLog: recentLogEntries(logFile),
