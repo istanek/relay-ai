@@ -3,6 +3,11 @@
 Ordered by what it costs to leave alone, not by what is interesting to build. Each item says where
 the detail lives; the sections below and the dated findings at the end of this file are the evidence.
 
+**Closed on 2026-10-09.** A finished run no longer folds away what it did: the steps stay as one line under
+the answer, and the list opens in place. Deleting a chat now says what it leaves behind and offers to forget
+what was learned there, which is the finding from 2026-10-08 at the end of this file. Both are gone from the
+list rather than ticked.
+
 **Closed since this file was written.** Nothing watched the models: the scheduler's tick now asks
 `localServerState()` every thirty seconds, so a local server that stopped is reported when it happens
 rather than when somebody opens Settings; a due task whose local model is not loaded waits instead of
@@ -54,43 +59,57 @@ reserved. Those are gone from the list rather than ticked, so what is left reads
      on sentence one. It is a different shape - a stream rather than a file - and not worth building
      until the file version is in daily use.
 
-3. **A finished run folds everything away.** While it works, the steps print into the transcript.
-   The moment it finishes they collapse into `Run details`, and a picture the run looked at is a
-   thumbnail inside a collapsed gallery inside that. 1.5.0 pulled the pictures out into their own row;
-   the steps themselves are still behind a closed `<details>` the moment they stop moving.
+3. **The tool catalog still decides the hardware requirement, and the suite is why** — detail below.
 
-4. **The tool catalog decides the hardware requirement** — detail below.
-
-5. **Deleting a chat should offer to forget what was learned from it** — detail below, under the
-   dated findings.
-
-6. **An image costs a flat 4,096 tokens** whatever its resolution (`estimateTokens`, `lib/context.ts`).
+4. **An image costs a flat 4,096 tokens** whatever its resolution (`estimateTokens`, `lib/context.ts`).
    It mattered less when pictures rarely reached the context; 1.5.0 made them flow.
 
-7. **Check the auxiliary budgets on a model that cannot stop deliberating.** The budgets have room
+5. **Check the auxiliary budgets on a model that cannot stop deliberating.** The budgets have room
    and say when they were cut off, so the silent half is fixed. What was never done is the
    measurement: a long conversation on such a model, watching for `source: "extractive"` where
    `"reducer"` was expected.
 
-8. **Run `ui-local-models-page` twenty times.** It moved the suite's count between 31 and 32 across
+6. **Run `ui-local-models-page` twenty times.** It moved the suite's count between 31 and 32 across
    builds and gave one pass and one failure in two runs of its own. Cheap, and it settles a number
    that has already been quoted wrongly once.
 
-9. **The smaller things** — detail below.
+7. **The smaller things** — detail below.
 
 ---
 
-## The tool catalog decides the hardware requirement
+## The tool catalog still decides the hardware requirement, and the suite is why
 
 `lib/localWindowMinimum.ts` computes the smallest local window an agent can work in from the
-**whole** catalog. Every tool added raises what every local model must have, whether or not anyone
-uses it — `create_bot` raised it by a thousand tokens before being excluded, and `browser` was
-excluded before that.
+**whole** catalog: 11,628 reserved tokens today, a floor of 13,000. Every tool added raises what
+every local model must have, whether or not anyone uses it, and the catalog grows on its own as MCP
+servers, skills and Google tools arrive.
 
-The catalog grows on its own: MCP servers, skills, Google tools. `create_bot` is now the working
-example of a tool that joins the catalog only when a conversation needs it
-(`lib/botBuilding.ts`); the same shape generalises, and it is what other harnesses do once their
-catalogs outgrow the window. `OUTSIDE_THE_FLOOR` is the hand-maintained version of the same idea.
+**Tried, 2026-10-09, and mostly rejected.** The plan was to generalise what `create_bot` does — join
+the catalog only when a conversation asks. That generalisation exists now, named and tested
+(`lib/onDemandTools.ts`), and `OUTSIDE_THE_FLOOR` reads from it instead of being the
+hand-maintained copy this section used to complain about. What it did not find is much to
+generalise:
+
+- `install_mcp_server` (687 tokens) and `install_skill` (260) were in it for an afternoon, and took
+  the floor to 12,000. They came out. Bot building can be word-gated because "bot" is the word
+  people use; nobody asks to "install an MCP server", they ask to "connect ComfyUI" or "add
+  Obsidian", and that list of names cannot be written down. A gate that misses is a capability the
+  agent denies having.
+- `schedule_task` (479) fails a different test: "shall I run this every morning?" is worth offering.
+- `x_search` (327) was not a gating problem at all but a missing one, and is fixed: it ships only
+  where it is configured, like `generate_image`. 11,955 reserved tokens to 11,628 — and the floor
+  did not move, because it rounds to whole thousands.
+
+**What actually keeps the floor up.** The suite pins the catalog's weight in six places. Removing
+one 327-token tool broke nine assertions across five files: scenarios placed on an edge that a
+lighter catalog moves them off. Each is fixable by saying what catalog it is measured against, which
+is what was done — but it means any serious reduction costs a day of re-tuning context tests before
+it can be believed, and that cost, more than any individual tool, is why this has never come down.
+
+**Where the remaining weight is.** Not in the number of tools but in their schemas: the catalog is
+24 tools and 6,233 tokens, and the five largest are a quarter of it. Shortening a description is
+prose with behaviour attached to it, so it wants measuring one tool at a time against a real run,
+not a sweep.
 
 ## The smaller things
 
@@ -328,9 +347,12 @@ What is still true: nothing surfaces a file a command wrote unless somebody look
 downloads a picture and never calls `view_image` still shows nothing, which is the right default - the
 app does not scan the workspace for new files - but it does mean the agent has to look.
 
-## Deleting a chat looks final and leaves what the bot learned from it
+## Deleting a chat looks final and leaves what the bot learned from it — fixed 2026-10-09
 
 Asked by the user, 2026-10-08, after deleting a run and being told its details back by the agent.
+A chat that taught something now asks before it goes, names the notes and offers to forget them;
+one that taught nothing is deleted without a question, as it always was. The rest of this section is
+why, and is still true.
 
 The behaviour is right and the impression is wrong. `agent_memories` keeps `source_conversation_id`
 and `source_message_id` as `ON DELETE SET NULL`, so a deleted conversation leaves its memories behind
