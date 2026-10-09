@@ -14,22 +14,28 @@ files at a time, and put a run's steps into the transcript while it works
 (`app/TurnResponses.tsx`). 1.5.0 added the button that releases a workspace an unconfirmed action
 reserved. Those are gone from the list rather than ticked, so what is left reads as work.
 
-1. **Nine of the 49 UI checks are red, and none of them is a mystery any more.** Measured
-   2026-10-09, whole suite, clean tree, `SPARK_BUILD_DIR=.next-check`: **40 of 49**. What is left:
+1. **Two of the 49 UI checks are red, and neither can run on this machine.** Measured 2026-10-09,
+   whole suite, clean tree, `SPARK_BUILD_DIR=.next-check`: **46 of 49**, from 31 that morning.
+   `ui-packaged` needs a packaged executable and `ui-real-services` an authorized
+   `SPARK_REAL_CONFIG`; both are documented as never executed here. `ui-desktop-feedback` was red in
+   that run and is not a third: it had already passed, and `tempWorkspace`'s cleanup threw EBUSY on a
+   cache file Electron had not released yet, which replaced its result. Fixed, and the same shape was
+   the one red in the node suite the same day.
 
-   - **Drift the handoff records (6):** `ui-autonomy`, `ui-code-review`, `ui-model-picker`,
-     `ui-output-budget`, `ui-run-activity`, `ui-session`. The UI moved; the scripts did not. Each is
-     an afternoon of reading an assertion against what the screen now does.
-   - **Needs something this machine does not hand them (2):** `ui-packaged` (a packaged executable)
-     and `ui-real-services` (an authorized `SPARK_REAL_CONFIG`; documented as never executed).
-   - **One flake (1):** `ui-smoke`, which passes about half the time — its own section below.
+   **`ui-smoke` passes.** It is in the suite above and green, after the eleven checks that never set
+   `LLAMA_MODEL_DIRS` got one. Its own section below is kept because the story in it - a check that
+   passes about half the time, and why that was worth saying out loud - is still the right story about
+   measurement; the half-the-time part is no longer true.
 
-   The eight that had no diagnosis are gone: seven were repaired, and the eighth, `ui-local-launcher`,
-   was two separate things and neither was what this file claimed. The line saying it needed a real
-   `llama-server` was wrong — the script does not mention one. It spawned `Start-Local-Fix.cmd` by its
-   bare name, which `cmd /c` finds in the working directory only while `NoDefaultCurrentDirectoryInExePath`
-   is unset, and Git Bash sets it; and under that, it needs a `.next-preview` build present, because
-   that is what the launcher it drives starts. Both settled: it passes.
+   **What the six "drift" checks turned out to be.** Four were not drift at all. The model moved onto
+   the bot, so `ui-session` waited for a POST to `/api/model-choice` that nothing makes any more, and
+   `ui-model-picker` chose a model from a connection that existed only in its own browser mock, which
+   `saveBot` then refused. `ui-code-review` asserted that copying code does not open the review panel
+   while the panel was already open, because a run that writes a file opens its review by itself.
+   `ui-run-activity` built a handoff without the `approved` flag `lib/db.ts` requires, so no bot had
+   taken the task over and it then asserted the recipient's answer in the sender's view. Only
+   `ui-autonomy` (the task editor is behind "New task" now) and `ui-output-budget` (two
+   `.sp-advanced` sections, and a `recover_output` round that did not exist) were the simple kind.
 
 2. **Voice: dictation is in, the rest is not.** The microphone button in the composer, whisper.cpp
    installed into the profile, Settings > Voice, and `scripts/ui-dictation.mjs` over the whole chain.
@@ -97,7 +103,7 @@ catalogs outgrow the window. `OUTSIDE_THE_FLOOR` is the hand-maintained version 
 
 ---
 
-# The Playwright UI checks: 31 of 49 on 2026-10-07, 40 of 49 on 2026-10-09
+# The Playwright UI checks: 31 of 49 on 2026-10-07, 46 of 49 on 2026-10-09
 
 **Corrected 2026-10-07, the same day it was written.** This section opened with *"All 49 pass. They
 are a gate."* No run ever said that. The loop that produced it printed
@@ -145,8 +151,7 @@ the number in this file is now the number of scripts that run.
 
 ## What is still red
 
-**Superseded by the 2026-10-09 run; kept because the categories below are what the repairs were aimed
-at.** `ui-artifacts`, `ui-bot-transfer`, `ui-delegated-routing`, `ui-design`, `ui-diagnostics-tools`,
+**Superseded by the 2026-10-09 run, which left two.** `ui-artifacts`, `ui-bot-transfer`, `ui-delegated-routing`, `ui-design`, `ui-diagnostics-tools`,
 `ui-jev-review` and `ui-settings-transfer` were repaired and are green. `ui-local-launcher` was
 diagnosed and is green. `ui-smoke` is a flake, not a diagnosis. Item 1 at the top of this file holds
 the current list.
