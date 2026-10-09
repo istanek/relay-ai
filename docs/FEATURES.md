@@ -95,6 +95,21 @@ Generate an image, then view it — the agent can look at what it produced and j
 text spelling and artifacts before handing it over. Generation costs money, so it asks before
 each one unless you have approved.
 
+### Dictation
+
+Click the microphone in the composer, say it, click again. The words are added to whatever is already
+in the box, so speaking is one more way to write a message rather than a mode you have to leave.
+
+Recognition runs on this machine with whisper.cpp, installed from **Settings > Voice**: the recording
+never leaves the computer, nothing is kept once the words come back, and it works with no network at
+all once the model is downloaded. Three models are offered with their sizes — `base` (141 MB) is the
+default, `small` (465 MB) hears Czech and accents noticeably better, and `large-v3-turbo` (1.5 GB) is
+the most accurate and about as slow as the recording on a CPU-only machine. All three are
+multilingual; the language can be set or left to be detected per recording.
+
+The app asks for the microphone the first time, and that is the only new thing it can reach: its
+window is allowed the clipboard and audio, and nothing else — the camera is refused by the same rule.
+
 ### Skills and MCP servers
 
 Install a skill (a packaged set of instructions) or connect an MCP server, and its tools become

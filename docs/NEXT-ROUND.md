@@ -20,15 +20,21 @@ reserved. Those are gone from the list rather than ticked, so what is left reads
    (`lib/defaultBots.ts`, 2026-09-23) — worth checking first, as one cause for several. Leaving a
    third of the gate red is how the next regression hides.
 
-2. **Voice.** Input first and push-to-talk only: whisper.cpp as a managed binary, which
-   `lib/nativeRuntime.ts` already knows how to download, pin and verify, and the microphone through
-   `getUserMedia` — Electron needs no native module for either. Then voice activity detection, then
-   output. Output should be a **command provider** (`{ type: command, command: "… {input_path} {output_path}" }`)
-   rather than a built-in engine, so Kokoro, Piper or an NVIDIA model are configuration instead of
-   code. Hermes (`%LOCALAPPDATA%\hermes`) is worth reading first: whisper.cpp plus a Silero VAD model,
-   both pinned by URL and SHA-256 and fetched on first use, and a TTS provider registry whose escape
-   hatch is exactly that shell command. Its TTS streams per sentence, so speech starts on sentence
-   one instead of after the answer.
+2. **Voice: dictation is in, the rest is not.** The microphone button in the composer, whisper.cpp
+   installed into the profile, Settings > Voice, and `scripts/ui-dictation.mjs` over the whole chain.
+   What is left, in order:
+
+   - **Czech is unmeasured.** Every pinned model is multilingual and the language setting defaults to
+     detecting per recording, but the only accuracy measured on this machine is English: there is no
+     Czech voice here to synthesise a sample with, and nobody's microphone was recorded to make one.
+     Dictate a paragraph on `base`, then on `small`, and keep whichever earns its 487 MB.
+   - **Voice activity detection**, so a recording ends when the sentence does rather than on a second
+     click. Hermes (`%LOCALAPPDATA%\hermes`) pins a Silero VAD model by URL and SHA-256 and fetches it
+     on first use, which is the shape `lib/speechInstall.ts` already has.
+   - **Output**, and it should be a **command provider**
+     (`{ type: command, command: "… {input_path} {output_path}" }`) rather than a built-in engine, so
+     Kokoro, Piper or an NVIDIA model are configuration instead of code. Hermes' TTS streams per
+     sentence, so speech starts on sentence one instead of after the answer.
 
 3. **A finished run folds everything away.** While it works, the steps print into the transcript.
    The moment it finishes they collapse into `Run details`, and a picture the run looked at is a
@@ -99,6 +105,11 @@ x exit=0
 
 A loop that uses the status (`if timeout 900 node "$f" …; then pass=…; else failed=…; fi`) gives
 **31 of 49** against a build of 1.5.0, after the repairs below.
+
+**And "49" was one too many, which does not change any of the above.** It came from counting
+`scripts/ui-*.mjs`, and one of those files is `ui-standalone-session.mjs`, a helper the checks import
+rather than a check anybody runs. There were 48. `scripts/ui-dictation.mjs` makes it 49 for real, so
+the number in this file is now the number of scripts that run.
 
 ## What had to be repaired before a run meant anything
 
