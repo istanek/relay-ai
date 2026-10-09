@@ -57,6 +57,17 @@ const voiceKey = (provider: string) => (process.env[voiceKeyName(provider)] ?? "
  */
 const scoped = (name: string, provider: string) => `${name}.${provider}`;
 
+/**
+ * OpenAI's voices are a fixed list it publishes, so they are here rather than fetched: there is no endpoint that
+ * returns them, and nobody should have to type "shimmer" from memory. ElevenLabs' are per account, so those are
+ * asked for with the key (`listVoices`).
+ */
+export const OPENAI_VOICES = ["marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer", "verse"] as const;
+/** The older models speak a smaller set; offering a voice they refuse is a 400 at the first answer. */
+const TTS1_VOICES = new Set(["alloy", "ash", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer"]);
+export const OPENAI_MODELS = ["gpt-4o-mini-tts", "tts-1", "tts-1-hd"] as const;
+export const ELEVENLABS_MODELS = ["eleven_multilingual_v2", "eleven_turbo_v2_5", "eleven_flash_v2_5"] as const;
+
 /** What each service answers to when nothing else is said. */
 export const VOICE_DEFAULTS: Record<string, { model: string; voice: string; baseUrl: string }> = {
   openai: { model: "gpt-4o-mini-tts", voice: "alloy", baseUrl: "https://api.openai.com/v1" },
@@ -193,7 +204,9 @@ async function service(settings: VoiceSettings, spoken: string, signal?: AbortSi
   const openai = settings.provider === "openai";
   const url = openai ? `${base}/audio/speech` : `${base}/text-to-speech/${encodeURIComponent(settings.voice)}`;
   const started = Date.now();
-  const response = await fetch(url, {
+  let response: Response;
+  try {
+    response = await fetch(url, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -204,17 +217,61 @@ async function service(settings: VoiceSettings, spoken: string, signal?: AbortSi
       : { text: spoken, model_id: settings.model }),
     // Long enough for a paragraph on a slow link, short enough that a wedged service does not hold the run.
     signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(120_000)]),
-  });
+    });
+  } catch (error) {
+    // A blocked host, a proxy, no network: "fetch failed" on its own tells somebody nothing about what to try next.
+    if ((error as Error).name === "TimeoutError") throw new Error(`${new URL(url).host} did not answer within two minutes.`);
+    throw new Error(`Could not reach ${new URL(url).host}: ${(error as Error).message}. Check the address, a proxy, or whether this network allows it.`);
+  }
   if (!response.ok) {
-    // What the service said, not what we guessed: an expired key and an unknown voice look the same otherwise.
-    const detail = (await response.text().catch(() => "")).slice(0, 300).replace(/\s+/g, " ").trim();
-    throw new Error(`The voice service answered HTTP ${response.status}${detail ? `: ${detail}` : ""}.`);
+    // What the service said, not what we guessed - an expired key and an unknown voice look the same otherwise - but
+    // the sentence out of its JSON rather than the JSON. A wall of it ends up in a chat message, where it wraps badly
+    // and buries the one line that says what to do.
+    const body = (await response.text().catch(() => "")).trim();
+    let detail = "";
+    try {
+      const parsed = JSON.parse(body) as { error?: { message?: string } | string; detail?: { message?: string } | string; message?: string };
+      const found = typeof parsed.error === "string" ? parsed.error : parsed.error?.message
+        ?? (typeof parsed.detail === "string" ? parsed.detail : parsed.detail?.message) ?? parsed.message;
+      if (found) detail = String(found);
+    } catch { detail = body; }
+    detail = detail.replace(/\s+/g, " ").trim().slice(0, 200);
+    throw new Error(`${new URL(url).host} answered HTTP ${response.status}${detail ? `: ${detail}` : ""}`);
   }
   const audio = Buffer.from(await response.arrayBuffer());
   if (!audio.length) throw new Error("The voice service returned no audio.");
   const ms = Date.now() - started;
   log("info", "speech.spoken", { provider: settings.provider, characters: spoken.length, bytes: audio.length, ms });
   return { audio, type: response.headers.get("content-type")?.split(";")[0]?.trim() || sniff(audio), ms };
+}
+
+/**
+ * The voices this key can use. OpenAI's are the published list; ElevenLabs' come from the account, because they are
+ * whatever that account has made or saved - a voice id is not something to copy out of a web page by hand.
+ */
+export async function listVoices(provider: VoiceProvider, signal?: AbortSignal): Promise<{ id: string; label: string }[]> {
+  if (provider === "openai") {
+    const model = voiceSettings("openai").model;
+    const older = model === "tts-1" || model === "tts-1-hd";
+    return OPENAI_VOICES.filter(id => !older || TTS1_VOICES.has(id))
+      .map(id => ({ id, label: id === "marin" || id === "cedar" ? `${id} · best quality` : id }));
+  }
+  if (provider !== "elevenlabs") return [];
+  const settings = voiceSettings("elevenlabs");
+  const key = (process.env[voiceKeyName("elevenlabs")] ?? "").trim();
+  if (!key) return [];
+  try {
+    const response = await fetch(`${settings.baseUrl.replace(/\/+$/, "")}/voices`, {
+      headers: { "xi-api-key": key },
+      signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(20_000)]),
+    });
+    if (!response.ok) return [];
+    const body = await response.json() as { voices?: { voice_id?: string; name?: string; labels?: Record<string, string> }[] };
+    return (body.voices ?? []).filter(voice => voice.voice_id).map(voice => ({
+      id: String(voice.voice_id),
+      label: [voice.name, voice.labels?.language, voice.labels?.accent].filter(Boolean).join(" · ") || String(voice.voice_id),
+    }));
+  } catch { return []; }
 }
 
 export async function speak(text: string, { signal }: { signal?: AbortSignal } = {}): Promise<Spoken> {

@@ -1,6 +1,6 @@
 import { cancelSpeechSetup, speechGpu, speechStatus, startSpeechSetup } from "@/lib/speechInstall";
 import { AUTO_STOP, LANGUAGE, SPEAK_ANSWERS, speaksAnswers, speechLanguage, stopsOnSilence } from "@/lib/transcribe";
-import { saveVoiceSettings, VOICE_DEFAULTS, voiceSettings, voiceSettingsByProvider, windowsVoices } from "@/lib/speak";
+import { ELEVENLABS_MODELS, listVoices, OPENAI_MODELS, saveVoiceSettings, VOICE_DEFAULTS, voiceSettings, voiceSettingsByProvider, windowsVoices } from "@/lib/speak";
 import { setSetting } from "@/lib/db";
 import { sameOriginJson } from "@/lib/http";
 
@@ -12,14 +12,17 @@ const state = () => ({
   // What each service answers to, and what each one has stored, so choosing one in Settings shows its own voice
   // rather than a blank form or the last provider's name.
   voiceDefaults: VOICE_DEFAULTS, voices: voiceSettingsByProvider(),
+  voiceModels: { openai: [...OPENAI_MODELS], elevenlabs: [...ELEVENLABS_MODELS] },
 });
 
 export async function GET(request: Request) {
   // Only when Settings asks: naming the installed voices starts PowerShell, which the composer has no use for.
   // Settings asks for both; the composer asks for neither, and both start a process to answer.
   const detail = new URL(request.url).searchParams.get("voices") === "1";
-  const [voices, cuda] = detail ? await Promise.all([windowsVoices(request.signal), speechGpu(request.signal)]) : [undefined, undefined];
-  return Response.json({ ...state(), ...(voices ? { windowsVoices: voices } : {}), ...(detail ? { cuda } : {}) }, { headers: { "cache-control": "no-store" } });
+  const [voices, cuda, choices] = detail
+    ? await Promise.all([windowsVoices(request.signal), speechGpu(request.signal), listVoices(voiceSettings().provider, request.signal)])
+    : [undefined, undefined, undefined];
+  return Response.json({ ...state(), ...(voices ? { windowsVoices: voices } : {}), ...(detail ? { cuda, voiceChoices: choices } : {}) }, { headers: { "cache-control": "no-store" } });
 }
 
 export async function POST(request: Request) {
@@ -32,7 +35,11 @@ export async function POST(request: Request) {
     if (body.action === "cancel") { cancelSpeechSetup(); return Response.json(state()); }
     if (body.action === "speak-answers") { setSetting(SPEAK_ANSWERS, body.speakAnswers === true ? "on" : "off"); return Response.json(state()); }
     if (body.action === "auto-stop") { setSetting(AUTO_STOP, body.autoStop === false ? "off" : "on"); return Response.json(state()); }
-    if (body.action === "voice") return Response.json({ ...state(), voice: saveVoiceSettings(body.voice || {}) });
+    if (body.action === "voice") {
+      const voice = saveVoiceSettings(body.voice || {});
+      // The voices this key can use, straight after it is saved: ElevenLabs cannot be asked before there is one.
+      return Response.json({ ...state(), voice, voiceChoices: await listVoices(voice.provider, request.signal) });
+    }
     if (body.action === "language") {
       const language = String(body.language || "auto");
       if (!/^(auto|[a-z]{2})$/.test(language)) throw new Error("Unknown transcription language.");

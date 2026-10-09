@@ -18,6 +18,9 @@ type Status = {
   speakAnswers: boolean;
   voiceDefaults: Record<string, { model: string; voice: string; baseUrl: string }>;
   voices: Record<string, Status["voice"]>;
+  /** What the chosen service can speak with: OpenAI's published list, or the voices this ElevenLabs key has. */
+  voiceChoices?: { id: string; label: string }[];
+  voiceModels?: Record<string, string[]>;
   voice: { provider: "off" | "windows" | "openai" | "elevenlabs" | "command"; command: string; args: string[]; voice: string; stdin: boolean; model: string; baseUrl: string; keyConfigured: boolean };
   windowsVoices?: string[];
   /** The CUDA toolkit this machine's driver can run, or null. */
@@ -188,15 +191,24 @@ export default function SpeechSettings() {
               onChange={event => setDraft({ ...draft, key: event.target.value })} />
           </label>
           <label className="sp-agent-field"><span>Model</span>
-            <input aria-label="Voice model" value={draft.model} onChange={event => setDraft({ ...draft, model: event.target.value })} />
+            <select aria-label="Voice model" value={draft.model} onChange={event => { setDraft({ ...draft, model: event.target.value }); void read(); }}>
+              {(status.voiceModels?.[draft.provider] ?? []).concat(status.voiceModels?.[draft.provider]?.includes(draft.model) || !draft.model ? [] : [draft.model])
+                .map(model => <option key={model} value={model}>{model}</option>)}
+            </select>
           </label>
-          <label className="sp-agent-field"><span>{draft.provider === "openai" ? "Voice" : "Voice ID"}</span>
-            <input aria-label="Service voice" value={draft.voice} onChange={event => setDraft({ ...draft, voice: event.target.value })} />
+          <label className="sp-agent-field"><span>Voice</span>
+            {(status.voiceChoices ?? []).length > 0
+              ? <select aria-label="Service voice" value={draft.voice} onChange={event => setDraft({ ...draft, voice: event.target.value })}>
+                  {(status.voiceChoices ?? []).concat((status.voiceChoices ?? []).some(choice => choice.id === draft.voice) || !draft.voice ? [] : [{ id: draft.voice, label: draft.voice }])
+                    .map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+                </select>
+              : <input aria-label="Service voice" value={draft.voice} onChange={event => setDraft({ ...draft, voice: event.target.value })} />}
           </label>
+          {draft.provider === "elevenlabs" && !(status.voiceChoices ?? []).length && <p className="sp-modal-note">Save the key and the voices from your library are listed here.</p>}
           <p className="sp-modal-note">
             {draft.provider === "openai"
-              ? "OpenAI's voices: alloy, ash, ballad, coral, echo, fable, onyx, nova, sage, shimmer, verse. gpt-4o-mini-tts speaks Czech well."
-              : "The voice ID from your ElevenLabs voice library. eleven_multilingual_v2 speaks Czech well."}
+              ? "gpt-4o-mini-tts speaks Czech well."
+              : "eleven_multilingual_v2 speaks Czech well."}
           </p>
           <p className="sp-modal-note">
             <strong>This one leaves the machine.</strong> Every answer that is read is sent to {draft.provider === "openai" ? "OpenAI" : "ElevenLabs"} to
@@ -279,6 +291,10 @@ export default function SpeechSettings() {
   }
 
   async function tryVoice() {
+    // Test speaks with what is saved, so an API key typed but not saved would be tested as the key that was there
+    // before it - which is exactly how a fixture key left in a configuration file came to be sent to OpenAI.
+    await save();
+    if (!draft) return;
     setTried("Reading…");
     setError("");
     try {

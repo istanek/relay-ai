@@ -248,7 +248,9 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-speak svg { width: 13px; height: 13px; fill: currentColor; }
 .sp-speak:hover:not(:disabled) { background: var(--sp-inset); color: var(--sp-ink); }
 .sp-speak[data-state="playing"] { color: var(--sp-accent); }
-.sp-speak-error { color: var(--sp-danger); font-size: 11px; }
+/* A service error lands in a message row beside Copy; without a width of its own it pushes the row apart. */
+.sp-speak-error { flex: 1 1 100%; min-width: 0; color: var(--sp-danger); font-size: 11px; overflow-wrap: anywhere; }
+.sp-message-actions { flex-wrap: wrap; }
 .sp-send { margin-left: auto; padding: 0; display: grid; place-items: center; width: 33px; height: 33px; border: 0; border-radius: 9px; background: var(--sp-accent); box-shadow: none; color: var(--sp-surface); font-size: 21px; font-weight: 400; }
 .sp-send:hover:not(:disabled) { background: var(--sp-accent-hover); box-shadow: none; }
 .sp-send:disabled { background: var(--sp-ink); opacity: .4; }

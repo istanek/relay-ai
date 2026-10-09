@@ -20,7 +20,11 @@ afterEach(() => {
 function profile() {
   const temp = tempWorkspace();
   cleanups.push(() => { closeDb(); temp.cleanup(); });
-  Object.assign(process.env, { SPARK_CHAT_DB: join(temp.path, "db.sqlite"), SPARK_AGENT_HOME: join(temp.path, "agent") });
+  // SPARK_CHAT_CONFIG_FILE as well, and not optional: without it configPath() falls back to .env.local in the working
+  // directory, so a test that saves a key writes it into the developer's own configuration - which happened, and the
+  // app then started with a fixture key in its environment and used it against the real service.
+  Object.assign(process.env, { SPARK_CHAT_DB: join(temp.path, "db.sqlite"), SPARK_AGENT_HOME: join(temp.path, "agent"),
+    SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env") });
   return temp.path;
 }
 
@@ -104,6 +108,18 @@ test("an empty answer, and one nobody would sit through, are both refused", asyn
   fakeVoice();
   await assert.rejects(() => speak("   "), /nothing to read/);
   await assert.rejects(() => speak("a".repeat(MAX_SPOKEN + 1)), /too long to read/);
+});
+
+test("a saved key is written to this profile's configuration and nowhere else", async () => {
+  const { existsSync, readFileSync } = await import("node:fs");
+  const root = profile();
+  saveVoiceSettings({ provider: "openai", model: "m", voice: "v", baseUrl: "https://api.openai.com/v1", key: "sk-fixture-key" });
+  const here = join(root, "config.env");
+  assert.equal(existsSync(here), true, "the profile's own file");
+  assert.match(readFileSync(here, "utf8"), /SPEECH_OPENAI_KEY=/);
+  // The one that must never be touched: the developer configuration in the working directory.
+  const outside = join(process.cwd(), ".env.local");
+  if (existsSync(outside)) assert.doesNotMatch(readFileSync(outside, "utf8"), /^SPEECH_(OPENAI|ELEVENLABS)_KEY=/m);
 });
 
 test("a service speaks over HTTP, with its key never leaving the machine in the settings", async () => {
