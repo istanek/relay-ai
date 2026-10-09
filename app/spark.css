@@ -1321,6 +1321,86 @@
   cursor: default;
 }
 
+/*
+ * Dictation, beside Attach and built like it. While recording the button grows
+ * to carry the elapsed time, because the one question somebody has mid-sentence
+ * is how long they have been talking, and the ring around it follows the level
+ * the worklet is measuring - evidence the microphone is live, which a static
+ * red dot is not.
+ */
+.sp-dictate {
+  --sp-dictate-level: 0;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 46px;
+  height: 46px;
+  padding: 0 12px;
+  border: 1px solid var(--sp-line-strong);
+  border-radius: 12px;
+  background: var(--sp-bg);
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--sp-muted);
+}
+
+.sp-dictate svg {
+  width: 17px;
+  height: 17px;
+  fill: var(--sp-muted);
+}
+
+.sp-dictate:hover:not(:disabled) svg {
+  fill: var(--sp-ink);
+}
+
+.sp-dictate:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.sp-dictate[data-state="recording"] {
+  border-color: var(--sp-danger);
+  color: var(--sp-danger);
+  /* The second ring is the level: nothing at silence, visible at a spoken word. */
+  box-shadow: 0 0 0 1px var(--sp-danger), 0 0 0 calc(2px + 6px * var(--sp-dictate-level)) var(--sp-danger-bg);
+  transition: box-shadow 90ms linear;
+}
+
+.sp-dictate[data-state="recording"] svg {
+  fill: var(--sp-danger);
+}
+
+.sp-dictate-working {
+  font-size: 17px;
+  line-height: 1;
+}
+
+.sp-dictate-error {
+  flex: 1 0 100%;
+  order: 9;
+  margin-top: 6px;
+  color: var(--sp-danger);
+  font-size: 12.5px;
+}
+
+/* Announced, not shown: the recording state for a screen reader. */
+.sp-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-dictate[data-state="recording"] { transition: none; }
+}
+
 .sp-input {
   flex: 1;
   min-height: 46px;

@@ -1,0 +1,104 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { ICONS } from "@/lib/icons";
+import { startRecording, transcribeRecording, type Recorder } from "./recordAudio";
+
+/**
+ * The composer's dictation button. Click to start, click again to stop: a key held down would be push-to-talk, and
+ * push-to-talk is for a sentence, not for the paragraph somebody dictates when they would rather not type it. Escape
+ * throws the recording away without transcribing it.
+ *
+ * The transcript is appended to whatever is already in the box rather than replacing it, so speaking is one more way
+ * to add to a draft rather than a mode the composer is in.
+ */
+type Phase = "idle" | "recording" | "working";
+
+const seconds = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+
+export default function Dictation({ disabled, onText, onNeedsSetup }: { disabled?: boolean; onText: (text: string) => void; onNeedsSetup?: () => void }) {
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [level, setLevel] = useState(0);
+  const [elapsed, setElapsed] = useState(0);
+  const [error, setError] = useState("");
+  const recorder = useRef<Recorder | null>(null);
+  const started = useRef(0);
+
+  useEffect(() => {
+    if (phase !== "recording") return;
+    const timer = setInterval(() => setElapsed(Date.now() - started.current), 250);
+    return () => clearInterval(timer);
+  }, [phase]);
+
+  // The microphone must not outlive the composer, however the page leaves.
+  useEffect(() => () => recorder.current?.cancel(), []);
+
+  async function begin() {
+    setError("");
+    try {
+      started.current = Date.now(); setElapsed(0); setLevel(0);
+      recorder.current = await startRecording(setLevel);
+      setPhase("recording");
+    } catch (failure) {
+      recorder.current = null;
+      const name = (failure as DOMException)?.name;
+      setError(name === "NotAllowedError" ? "Microphone access was refused. Allow it for this app and try again."
+        : name === "NotFoundError" ? "No microphone was found."
+        : (failure as Error).message || "The microphone could not be opened.");
+    }
+  }
+
+  async function finish() {
+    const current = recorder.current;
+    if (!current) return;
+    recorder.current = null;
+    setPhase("working");
+    try {
+      const recording = await current.stop();
+      if (!recording) { setPhase("idle"); return; }
+      const text = await transcribeRecording(recording.blob);
+      if (text) onText(text);
+      else setError("Nothing was heard in that recording.");
+      setPhase("idle");
+    } catch (failure) {
+      const message = (failure as Error).message || "Transcription failed.";
+      setError(message);
+      // The one failure with somewhere to go: the runtime is a download away, and Settings is where it happens.
+      if (/not set up yet|Reinstall speech/.test(message)) onNeedsSetup?.();
+      setPhase("idle");
+    }
+  }
+
+  function abandon() {
+    recorder.current?.cancel();
+    recorder.current = null;
+    setPhase("idle"); setError("");
+  }
+
+  const recording = phase === "recording";
+  return (
+    <>
+      <button
+        type="button"
+        className="sp-dictate"
+        data-state={phase}
+        // A quiet room reads about 0.02 and a spoken word peaks near 0.5; the ring is evidence the microphone is live,
+        // not a meter anybody reads a number off.
+        style={recording ? { "--sp-dictate-level": Math.min(1, level * 2.2) } as React.CSSProperties : undefined}
+        disabled={disabled || phase === "working"}
+        aria-label={recording ? "Stop dictating" : "Dictate a message"}
+        aria-pressed={recording}
+        title={recording ? `Recording ${seconds(elapsed)} · click to transcribe · Esc to discard` : "Dictate a message"}
+        onKeyDown={event => { if (event.key === "Escape" && recording) { event.preventDefault(); abandon(); } }}
+        onClick={() => void (recording ? finish() : begin())}
+      >
+        {phase === "working"
+          ? <span className="sp-dictate-working" aria-hidden="true">…</span>
+          : <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS.microphone} /></svg>}
+        {recording && <span className="sp-dictate-time" aria-hidden="true">{seconds(elapsed)}</span>}
+      </button>
+      {recording && <span className="sp-visually-hidden" role="status">Recording. Click the microphone again to transcribe.</span>}
+      {error && <span className="sp-dictate-error" role="alert">{error}</span>}
+    </>
+  );
+}

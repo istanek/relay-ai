@@ -7,6 +7,7 @@ import AgentProfile from "./AgentProfile";
 import IntegrationsSettings from "./IntegrationsSettings";
 import AccountsSettings from "./AccountsSettings";
 import ObsidianSettings from "./ObsidianSettings";
+import SpeechSettings from "./SpeechSettings";
 import DevelopmentSettings from "./DevelopmentSettings";
 import { useUiPreferences } from "./UiPreferences";
 import BotTransfer from "./BotTransfer";
@@ -64,7 +65,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
   }, [section]);
   const [expandedConnection, setExpandedConnection] = useState<string | null>(null);
   const ui = useUiPreferences();
-  const sections = [["connections", "Connections"], ["local", "Local models"], ["images", "Image generator"], ["services", "Jev, X & search"], ["agent", "Agent"], ["transfer", "Bots & tasks transfer"], ["identity", "Identity & memory"], ["mcp", "Accounts and MCP"], ["skills", "Skills"], ["obsidian", "Obsidian"], ["appearance", "Appearance"], ["diagnostics", "Diagnostics"], ["about", "About"]];
+  const sections = [["connections", "Connections"], ["local", "Local models"], ["images", "Image generator"], ["speech", "Voice"], ["services", "Jev, X & search"], ["agent", "Agent"], ["transfer", "Bots & tasks transfer"], ["identity", "Identity & memory"], ["mcp", "Accounts and MCP"], ["skills", "Skills"], ["obsidian", "Obsidian"], ["appearance", "Appearance"], ["diagnostics", "Diagnostics"], ["about", "About"]];
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [typeSafeKey, setTypeSafeKey] = useState("");
@@ -222,6 +223,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
           <details className="sp-advanced"><summary>API route</summary><label className="sp-agent-field"><span>Path after the connection's base URL</span><input aria-label="Image API route" value={connections.imagePath || "/images/generations"} onChange={event => setConnections({ ...connections, imagePath: event.target.value })} /></label><p className="sp-modal-note">Uses the Images API with prompt, n and size. The server must support this model and route. A chat-completions URL expects a different request format.</p></details>
           <p className="sp-modal-note">After saving, ask for an image in any chat. Generation can incur provider charges.</p>
         </div>}
+        {tab === "speech" && <SpeechSettings />}
         {tab === "identity" && <AgentProfile workspace={workspace} onOpenConversation={onOpenConversation} />}
         {tab === "appearance" && <div className="sp-appearance">
           <p className="sp-modal-note">Choose how Spark looks. Your preference is saved automatically.</p>
@@ -339,7 +341,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
         <span>{dirty ? "Other sections have unsaved changes." : "Model changes apply immediately."}</span>
         <div className="sp-footer-actions">{dirty && <button type="button" className="is-primary" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button>}
           <button type="button" className={dirty ? undefined : "is-primary"} onClick={onClose}>Done</button></div>
-      </> : ["identity", "appearance", "mcp", "skills", "obsidian", "transfer", "diagnostics", "about"].includes(tab) ? <><span>{tab === "about" ? "" : tab === "diagnostics" ? "Read-only. Copy the report when asking for help." : tab === "appearance" ? "Appearance is saved automatically." : tab === "transfer" ? "Review compatibility before importing." : "Each section has its own Save control."}</span><button type="button" onClick={onClose}>Done</button></> : <><span>{keyProtection === "os" ? "Keys are stored encrypted in this profile, never in an export." : "Keys are stored in the app's local configuration."}</span><button type="button" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button></>}</footer>
+      </> : ["identity", "appearance", "mcp", "skills", "obsidian", "speech", "transfer", "diagnostics", "about"].includes(tab) ? <><span>{tab === "about" ? "" : tab === "diagnostics" ? "Read-only. Copy the report when asking for help." : tab === "appearance" ? "Appearance is saved automatically." : tab === "speech" ? "Recognition runs on this machine. Nothing is sent anywhere." : tab === "transfer" ? "Review compatibility before importing." : "Each section has its own Save control."}</span><button type="button" onClick={onClose}>Done</button></> : <><span>{keyProtection === "os" ? "Keys are stored encrypted in this profile, never in an export." : "Keys are stored in the app's local configuration."}</span><button type="button" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button></>}</footer>
     </div>
   </section>;
 }

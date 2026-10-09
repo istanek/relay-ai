@@ -14,6 +14,7 @@ import BotRoutingPrompt from "./BotRoutingPrompt";
 import { DEFAULT_BOT, type BotProfile, type BotIdentity } from "@/lib/botTypes";
 import AgentSettings from "./AgentSettings";
 import ApprovalMode from "./ApprovalMode";
+import Dictation from "./Dictation";
 import { ATTACHMENT_ACCEPT } from "@/lib/attachmentTypes";
 import AgentProfile from "./AgentProfile";
 import { ExportObsidianButton } from "./ObsidianSettings";
@@ -1210,6 +1211,11 @@ export default function Home() {
                 <div className="sp-composer-actions">
                   <input ref={fileRef} type="file" multiple hidden accept={ATTACHMENT_ACCEPT} onChange={event => void attachFiles(event.target.files)} />
                   <button type="button" className="sp-attach" onClick={() => fileRef.current?.click()} disabled={running || uploading || routingChecking} aria-label="Attach files" title="Attach files"><span aria-hidden="true">+</span></button>
+                  {/* Dictation adds to the draft rather than replacing it, and stays available while the agent runs:
+                      what gets queued for the next step is as worth speaking as what starts a task. */}
+                  <Dictation disabled={conversationLoading || routingChecking}
+                    onText={text => { setDraft(draft.trim() ? `${draft.trim()} ${text}` : text); inputRef.current?.focus(); }}
+                    onNeedsSetup={() => { setTasksOpen(false); setSettingsSection({ id: "speech" }); setAgentSettingsOpen(true); }} />
                   {running && <button type="button" className="sp-send sp-queue" onClick={() => void queueDraft()} disabled={!draft.trim() || !runId}
                     aria-label="Queue message" title="Queue for the agent's next step"><span aria-hidden="true">↑</span></button>}
                   <button type="button" className="sp-send" onClick={() => running ? void stop() : void send()}

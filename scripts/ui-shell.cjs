@@ -3,10 +3,20 @@ const { app, BrowserWindow } = require('electron');
 // "A JavaScript error occurred in the main process" dialog popping up on the desktop of whoever runs the checks.
 process.on('uncaughtException', error => { console.error('[ui-shell]', error); });
 app.setPath('userData', process.env.SPARK_UI_PROFILE);
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   const window = new BrowserWindow({ width: 1360, height: 1000, show: false, webPreferences: { backgroundThrottling: false, contextIsolation: true, nodeIntegration: false } });
   // Read once: requests still in flight while the check closes the app would otherwise touch a destroyed window.
   const contentsId = window.webContents.id;
+
+  // The same permission rule the real shell applies (electron/http-session.js), so a check that reaches for the
+  // microphone tests the app's own policy rather than Electron's default of allowing whatever is asked for.
+  const { appPermissionAllowed } = await import('../electron/app-permissions.js');
+  const appOrigin = process.env.SPARK_UI_URL ? new URL(process.env.SPARK_UI_URL).origin : '';
+  const ask = (contents, permission, origin, details) =>
+    appPermissionAllowed({ known: contents?.id === contentsId, permission, origin, appOrigin, details });
+  window.webContents.session.setPermissionCheckHandler((contents, permission, origin, details) => ask(contents, permission, origin, details));
+  window.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) =>
+    callback(ask(contents, permission, details.requestingUrl ? new URL(details.requestingUrl).origin : '', details)));
   if (process.env.SPARK_HTTP_TOKEN && process.env.SPARK_HTTP_ORIGIN) {
     const origin = process.env.SPARK_HTTP_ORIGIN;
     window.webContents.session.webRequest.onBeforeSendHeaders((details, callback) => {

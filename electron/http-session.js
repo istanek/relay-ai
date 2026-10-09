@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { session } from "electron";
+import { appPermissionAllowed } from "./app-permissions.js";
 
 export const SESSION_HEADER = "x-spark-desktop-session";
 export function createDesktopHttpSession(origin) {
@@ -14,9 +15,11 @@ export function createDesktopHttpSession(origin) {
 export function trustedAppSession(http) {
   const isolated = session.fromPartition(`spark-app-${randomUUID()}`);
   const clients = new Set();
-  const canCopy = (contents, permission, origin) => permission === "clipboard-sanitized-write" && clients.has(contents?.id) && origin === http.origin;
-  isolated.setPermissionCheckHandler((contents, permission, origin) => canCopy(contents, permission, origin));
-  isolated.setPermissionRequestHandler((contents, permission, callback, details) => callback(canCopy(contents, permission, details.requestingUrl ? new URL(details.requestingUrl).origin : "")));
+  // The rule itself is in electron/app-permissions.js, which imports nothing and is tested on its own.
+  const allowed = (contents, permission, origin, details) =>
+    appPermissionAllowed({ known: clients.has(contents?.id), permission, origin, appOrigin: http.origin, details });
+  isolated.setPermissionCheckHandler((contents, permission, origin, details) => allowed(contents, permission, origin, details));
+  isolated.setPermissionRequestHandler((contents, permission, callback, details) => callback(allowed(contents, permission, details.requestingUrl ? new URL(details.requestingUrl).origin : "", details)));
   isolated.on("will-download", (event, item, contents) => {
     // Explicit bot/receipt exports use same-app blob URLs. A hidden reader or
     // arbitrary remote page never gains a download capability from this session.

@@ -237,6 +237,12 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-composer-actions { display: flex; align-items: center; gap: 7px; padding: 5px 11px 10px; }
 .sp-attach { width: 30px; height: 30px; background: none; border: 0; border-radius: 7px; color: var(--sp-muted); font-size: 22px; font-weight: 300; }
 .sp-attach:hover:not(:disabled) { background: var(--sp-inset); }
+/* Dictation, sized like Attach beside it; recording widens it by the elapsed time it then carries. */
+.sp-dictate { min-width: 30px; height: 30px; padding: 0 7px; gap: 5px; border: 0; border-radius: 7px; background: none; font-size: 11px; }
+.sp-dictate svg { width: 15px; height: 15px; }
+.sp-dictate:hover:not(:disabled) { background: var(--sp-inset); }
+.sp-dictate[data-state="recording"] { background: var(--sp-danger-bg); box-shadow: 0 0 0 calc(1px + 4px * var(--sp-dictate-level)) var(--sp-danger-bg); }
+.sp-dictate-error { font-size: 11px; }
 .sp-send { margin-left: auto; padding: 0; display: grid; place-items: center; width: 33px; height: 33px; border: 0; border-radius: 9px; background: var(--sp-accent); box-shadow: none; color: var(--sp-surface); font-size: 21px; font-weight: 400; }
 .sp-send:hover:not(:disabled) { background: var(--sp-accent-hover); box-shadow: none; }
 .sp-send:disabled { background: var(--sp-ink); opacity: .4; }
