@@ -41,9 +41,15 @@ try {
   };
   const create = async title => (await api("/api/conversations", { title, bot_id: "spark" })).conversation;
   const complete = await create("Activity grouping fixture"), reasoningOnly = await create("Thinking-only fixture"), budget = await create("Attempt budget fixture");
-  await app.evaluate((_electron, { complete, reasoningOnly, budget, workspace }) => {
+  // The bot the task is handed to, taken from the team this profile actually has rather than written down here. The
+  // fixture named a bot id of its own ("coder", called Mia); the bundled team that replaced the presets gives that id
+  // to Picaso, so this was asserting a pairing no profile has had since 2026-09-23.
+  const recipient = (await api("/api/bots")).bots.find(bot => bot.id !== "spark");
+  assert.ok(recipient, "the team has a second bot to hand the task to");
+  await app.evaluate((_electron, { complete, reasoningOnly, budget, workspace, recipient }) => {
     const db = globalThis.sparkChatDb, now = Date.now();
-    const spark = { id: "spark", name: "Spark", avatar: "S", color: "#a78bfa" }, mia = { id: "coder", name: "Mia", avatar: "M", color: "#fb923c" };
+    const spark = { id: "spark", name: "Spark", avatar: "S", color: "#a78bfa" };
+    const mia = { id: recipient.id, name: recipient.name, avatar: recipient.avatar, color: recipient.color };
     const insert = db.prepare("INSERT INTO messages(id,conversation_id,role,content,created,run_id,reasoning,state,bot_snapshot,tool_calls,tool_call_id,name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
     for (const conversation of [complete, reasoningOnly, budget]) {
       const isBudget = conversation.id === budget.id, runId = `${conversation.id}-run`;
@@ -61,31 +67,55 @@ try {
       for (let i = 0; i < 40; i++) row("assistant", "", `Synthetic reasoning round ${i + 1}.`);
       if (conversation.id === complete.id) {
         const handoff = { from: spark, to: mia, reason: "Synthetic delegation fixture" }, callId = `${conversation.id}-handoff`;
-        row("assistant", "Handing the fixture to Mia.", "", spark, { calls: JSON.stringify([{ id: callId, function: { name: "handoff_to_bot" } }]) });
-        row("tool", JSON.stringify({ handoff }), "", spark, { callId, name: "handoff_to_bot" });
+        row("assistant", `Handing the fixture to ${mia.name}.`, "", spark, { calls: JSON.stringify([{ id: callId, function: { name: "handoff_to_bot" } }]) });
+        // approved: the flag lib/db.ts requires before it treats a handoff as one - without it the conversation
+        // still belongs to the sender, which is why this fixture was a state the app never writes.
+        row("tool", JSON.stringify({ handoff, approved: true }), "", spark, { callId, name: "handoff_to_bot" });
         row("assistant", "Fixture finished with a meaningful final answer.", "Synthetic final-round reasoning.", mia);
         row("assistant", "  ", "", mia); // Empty trailing rounds must not erase the final answer.
+        // What a real handoff leaves behind: recordTaskHandoff (lib/taskCoordinator.ts) moves the conversation to
+        // the recipient. Without this the fixture was a state the app never produces, and opening it showed the
+        // sender's view - where botConversationTurns correctly filters the recipient's answer out.
+        // And the task ledger the owner is derived from (conversationHandoffOwners, lib/db.ts), plus the column
+        // recordTaskHandoff moves. Together these are what a real transfer leaves behind.
+        db.prepare("INSERT INTO agent_tasks(id,conversation_id,owner_bot_id,state,round_limit,rounds_used,created,updated) VALUES(?,?,?,?,?,?,?,?)").run(`${conversation.id}-task`, conversation.id, mia.id, "completed", 80, 43, now, now);
+        db.prepare("INSERT INTO task_attempts(run_id,task_id,work_key,attempt_no,state,started,ended) VALUES(?,?,?,?,?,?,?)").run(runId, `${conversation.id}-task`, "parent", 1, "completed", now, now + 1000);
+        db.prepare("UPDATE conversations SET bot_id=? WHERE id=?").run(mia.id, conversation.id);
       }
     }
-  }, { complete, reasoningOnly, budget, workspace });
-  const open = async conversation => {
+  }, { complete, reasoningOnly, budget, workspace, recipient });
+  const open = async (conversation, bot) => {
     await page.reload();
+    // A handed-over conversation belongs to the recipient and the sidebar lists the active bot's chats, so
+    // the user picks that bot first - which is where the app already is when the handoff happens live.
+    if (bot) await page.getByRole("button", { name: bot.name, exact: true }).first().click();
     await page.locator(`[data-conversation-id="${conversation.id}"] > button`).click();
     await page.locator(".sp-turn").waitFor();
   };
-  await open(complete);
+  await open(complete, recipient);
   const history = page.locator('details[aria-label="Run activity"]');
   assert.equal(await history.count(), 1);
   assert.equal(await history.evaluate(node => node.open), false);
   assert.equal(await page.locator(".sp-bot-response").count(), 1);
-  assert.equal(await page.locator(".sp-bot-response").getAttribute("data-bot-id"), "coder");
-  assert.equal(await page.locator(".sp-bot-response .sp-author strong").innerText(), "Mia");
+  assert.equal(await page.locator(".sp-bot-response").getAttribute("data-bot-id"), recipient.id);
+  assert.equal(await page.locator(".sp-bot-response .sp-author strong").innerText(), recipient.name);
   assert.match(await page.locator(".sp-bot-response .sp-reply").innerText(), /meaningful final answer/);
-  assert.equal(await page.locator(".sp-handoff").count(), 1);
+  // In the recipient's view the transfer is the banner at the top of the chat, not a row inside the turn: the
+  // turns before the takeover are the sender's, and botConversationTurns cuts them (lib/botConversationView.ts).
+  await page.locator(".sp-delegated-context").filter({ hasText: "Task from Spark" }).waitFor();
   assert.equal(await page.getByText("Synthetic reasoning round 40.", { exact: true }).count(), 0, "Collapsed history is not mounted");
   await capture("collapsed-chat.png");
+  // The rounds that led to that answer are the sender's work, and so is the Run activity holding them: the
+  // recipient's view starts at the takeover. Spark's view of the same conversation is where they are.
+  await page.getByRole("button", { name: "View Spark history", exact: true }).click();
+  await page.locator(".sp-delegated-context").filter({ hasText: "Task transferred to" }).waitFor();
+  // 41: Spark's own first update and the 40 rounds of thinking behind it. The 43 this expected counted the whole
+  // conversation, which no view has shown since turns were filtered per bot. The summary carries the number
+  // whether or not the list is open, so it is read before the click rather than racing the render after it.
+  assert.match(await history.locator("summary").innerText(), /41 entries/);
   await history.locator("summary").click();
-  assert.equal(await history.locator("li").count(), 43);
+  await history.locator("li").first().waitFor();
+  assert.equal(await history.locator("li").count(), 41);
   await history.getByText("Synthetic reasoning round 40.", { exact: true }).waitFor();
   const earlierImage = history.getByRole("img", { name: "Earlier image", exact: true });
   await earlierImage.waitFor();
@@ -94,14 +124,15 @@ try {
   await page.getByRole("region", { name: "Code content", exact: true }).getByText("history-code-fixture", { exact: false }).waitFor();
   proof.checks.collapsedRoundsFinalIdentityAndEarlierArtifacts = true;
   await capture("expanded-activity-code-review.png");
-  await open(complete); assert.equal(await history.evaluate(node => node.open), false);
+  await open(complete, recipient); assert.equal(await history.evaluate(node => node.open), false);
   proof.checks.reopenedHistoryCollapsedByDefault = true;
-  await open(reasoningOnly);
+  // Owned by Spark, and the sidebar lists the active bot's chats, so say whose chat to open.
+  await open(reasoningOnly, { name: "Spark" });
   assert.equal(await page.locator(".sp-bot-response,.sp-author").count(), 0);
   assert.equal(await history.count(), 1); assert.equal(await history.evaluate(node => node.open), false);
   proof.checks.fortyThinkingRoundsProduceNoEmptyAvatars = true;
   await capture("thinking-only-collapsed.png");
-  await open(budget);
+  await open(budget, { name: "Spark" });
   await page.locator(".sp-receipt > summary").click();
   const oversight = page.locator('[aria-label="Live task oversight"]');
   await oversight.getByText("Task: Paused · 21 / 80 shared model requests", { exact: true }).waitFor();
