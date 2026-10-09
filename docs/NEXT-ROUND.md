@@ -14,11 +14,22 @@ files at a time, and put a run's steps into the transcript while it works
 (`app/TurnResponses.tsx`). 1.5.0 added the button that releases a workspace an unconfirmed action
 reserved. Those are gone from the list rather than ticked, so what is left reads as work.
 
-1. **Seventeen of the 49 UI checks are red.** Six are drift the handoff records, three need something
-   this machine does not hand them, and eight have no diagnosis. Several of those eight count or name
-   bots, which is the shape of drift against the bundled team that replaced the presets
-   (`lib/defaultBots.ts`, 2026-09-23) — worth checking first, as one cause for several. Leaving a
-   third of the gate red is how the next regression hides.
+1. **Nine of the 49 UI checks are red, and none of them is a mystery any more.** Measured
+   2026-10-09, whole suite, clean tree, `SPARK_BUILD_DIR=.next-check`: **40 of 49**. What is left:
+
+   - **Drift the handoff records (6):** `ui-autonomy`, `ui-code-review`, `ui-model-picker`,
+     `ui-output-budget`, `ui-run-activity`, `ui-session`. The UI moved; the scripts did not. Each is
+     an afternoon of reading an assertion against what the screen now does.
+   - **Needs something this machine does not hand them (2):** `ui-packaged` (a packaged executable)
+     and `ui-real-services` (an authorized `SPARK_REAL_CONFIG`; documented as never executed).
+   - **One flake (1):** `ui-smoke`, which passes about half the time — its own section below.
+
+   The eight that had no diagnosis are gone: seven were repaired, and the eighth, `ui-local-launcher`,
+   was two separate things and neither was what this file claimed. The line saying it needed a real
+   `llama-server` was wrong — the script does not mention one. It spawned `Start-Local-Fix.cmd` by its
+   bare name, which `cmd /c` finds in the working directory only while `NoDefaultCurrentDirectoryInExePath`
+   is unset, and Git Bash sets it; and under that, it needs a `.next-preview` build present, because
+   that is what the launcher it drives starts. Both settled: it passes.
 
 2. **Voice: dictation is in, the rest is not.** The microphone button in the composer, whisper.cpp
    installed into the profile, Settings > Voice, and `scripts/ui-dictation.mjs` over the whole chain.
@@ -86,7 +97,7 @@ catalogs outgrow the window. `OUTSIDE_THE_FLOOR` is the hand-maintained version 
 
 ---
 
-# The Playwright UI checks: 31 of 49, and why that was reported as 49
+# The Playwright UI checks: 31 of 49 on 2026-10-07, 40 of 49 on 2026-10-09
 
 **Corrected 2026-10-07, the same day it was written.** This section opened with *"All 49 pass. They
 are a gate."* No run ever said that. The loop that produced it printed
@@ -134,18 +145,18 @@ the number in this file is now the number of scripts that run.
 
 ## What is still red
 
+**Superseded by the 2026-10-09 run; kept because the categories below are what the repairs were aimed
+at.** `ui-artifacts`, `ui-bot-transfer`, `ui-delegated-routing`, `ui-design`, `ui-diagnostics-tools`,
+`ui-jev-review` and `ui-settings-transfer` were repaired and are green. `ui-local-launcher` was
+diagnosed and is green. `ui-smoke` is a flake, not a diagnosis. Item 1 at the top of this file holds
+the current list.
+
 - **Drift, already recorded in `TECHNICAL-HANDOFF.md`:** `ui-autonomy` (expects the task editor open
   before "New task"), `ui-model-picker` (keyboard selection of a searched cloud model),
   `ui-output-budget` (two advanced sections in Agent settings now), `ui-code-review`, `ui-session`,
   `ui-run-activity`.
 - **Needs something this machine does not hand them:** `ui-real-services` (an authorized
-  `SPARK_REAL_CONFIG`; it is documented as never executed), `ui-packaged` (a packaged executable),
-  `ui-local-launcher` (a real `llama-server`).
-- **Not yet diagnosed:** `ui-artifacts`, `ui-bot-transfer`, `ui-delegated-routing`, `ui-design`,
-  `ui-diagnostics-tools` ("Team is on for Elon"), `ui-jev-review`, `ui-settings-transfer` ("invalid
-  file must leave stored bots unchanged", 5 against 4), `ui-smoke`. Several of these count bots or
-  name them, which is the shape of drift against the bundled team that replaced the presets
-  (`lib/defaultBots.ts`, 2026-09-23) — worth checking first, as one cause for several.
+  `SPARK_REAL_CONFIG`; it is documented as never executed), `ui-packaged` (a packaged executable).
 
 **None of this is 1.5.0's doing, and that was measured rather than assumed.** The same 49 scripts, the
 same repairs, against a build of 1.4.2: **30 of 49**. The two failure lists differ by three.
@@ -197,6 +208,14 @@ about the assertion first and the code second — and **a green number nobody re
 one**, because the conclusions drawn from it have to be withdrawn too.
 
 ## Running them
+
+**Pass `SPARK_BUILD_DIR`.** The scripts name five different default build directories between them,
+and a tree that has built several keeps the old ones, so a check run without it can measure a build
+from last week and pass against code that no longer exists. That is not hypothetical:
+`ui-settings-footer` counted 13 settings sections against a `.next-preview` from six days earlier
+while the source had 14, and the green was reported. `buildDirectory()` in `tests/helpers.mjs` now
+refuses a build older than the newest file under `app/`, `lib/`, `electron/` or `public/` and says
+which file and by how much, so the mistake fails loudly instead of passing quietly.
 
 ```bash
 # From a copy of the tree without .env.local; node_modules may be a junction, but Turbopack
