@@ -105,3 +105,46 @@ test("an empty answer, and one nobody would sit through, are both refused", asyn
   await assert.rejects(() => speak("   "), /nothing to read/);
   await assert.rejects(() => speak("a".repeat(MAX_SPOKEN + 1)), /too long to read/);
 });
+
+test("a service speaks over HTTP, with its key never leaving the machine in the settings", async () => {
+  const { fakeProvider } = await import("./helpers.mjs");
+  const { voiceKeyName } = await import("../lib/speak.ts");
+  profile();
+  let seen = null;
+  const service = await fakeProvider((body, response, _count, request) => {
+    seen = { url: request.url, auth: request.headers.authorization || "", xi: request.headers["xi-api-key"] || "", body };
+    response.writeHead(200, { "content-type": "audio/mpeg" });
+    response.end(Buffer.from("ID3spoken"));
+  });
+  cleanups.push(() => void service.close());
+
+  // The key goes in once and never comes back; what is reported is that there is one.
+  const saved = saveVoiceSettings({ provider: "openai", model: "gpt-4o-mini-tts", voice: "alloy", baseUrl: service.url, key: "sk-fixture-key" });
+  assert.equal(saved.keyConfigured, true);
+  assert.equal(Object.values(saved).includes("sk-fixture-key"), false, "the key is not in the settings");
+  assert.equal(process.env[voiceKeyName("openai")], "sk-fixture-key");
+
+  const spoken = await speak("Ahoj Martine.");
+  assert.equal(spoken.type, "audio/mpeg");
+  assert.equal(spoken.audio.toString("utf8"), "ID3spoken");
+  assert.match(seen.url, /\/audio\/speech$/);
+  assert.equal(seen.auth, "Bearer sk-fixture-key");
+  assert.deepEqual({ model: seen.body.model, voice: seen.body.voice, input: seen.body.input }, { model: "gpt-4o-mini-tts", voice: "alloy", input: "Ahoj Martine." });
+
+  // ElevenLabs puts the voice in the path and the key in its own header.
+  saveVoiceSettings({ provider: "elevenlabs", model: "eleven_multilingual_v2", voice: "abc123", baseUrl: service.url, key: "el-fixture-key" });
+  await speak("Ahoj.");
+  assert.match(seen.url, /\/text-to-speech\/abc123$/);
+  assert.equal(seen.xi, "el-fixture-key");
+  assert.equal(seen.body.model_id, "eleven_multilingual_v2");
+});
+
+test("a service has to be named, reachable over TLS, and hold a key", async () => {
+  profile();
+  const base = { provider: "openai", model: "gpt-4o-mini-tts", voice: "alloy", key: "sk-x" };
+  assert.throws(() => saveVoiceSettings({ ...base, baseUrl: "http://api.openai.com/v1" }), /https/);
+  assert.throws(() => saveVoiceSettings({ ...base, baseUrl: "https://user:pass@api.openai.com/v1" }), /https/);
+  assert.throws(() => saveVoiceSettings({ ...base, baseUrl: "https://api.openai.com/v1", model: " " }), /Name the model/);
+  assert.throws(() => saveVoiceSettings({ ...base, baseUrl: "https://api.openai.com/v1", voice: " " }), /Name the voice/);
+  assert.throws(() => saveVoiceSettings({ provider: "elevenlabs", model: "m", voice: "v", baseUrl: "https://api.elevenlabs.io/v1" }), /API key/);
+});

@@ -16,11 +16,12 @@ type Status = {
   language: string;
   autoStop: boolean;
   speakAnswers: boolean;
-  voice: { provider: "off" | "windows" | "command"; command: string; args: string[]; voice: string; stdin: boolean };
+  voiceDefaults: Record<string, { model: string; voice: string; baseUrl: string }>;
+  voices: Record<string, Status["voice"]>;
+  voice: { provider: "off" | "windows" | "openai" | "elevenlabs" | "command"; command: string; args: string[]; voice: string; stdin: boolean; model: string; baseUrl: string; keyConfigured: boolean };
   windowsVoices?: string[];
   /** The CUDA toolkit this machine's driver can run, or null. */
   cuda?: number | null;
-  piper: { offered: { id: string; label: string; bytes: number }[]; installed: string[]; install: { phase: string; message: string; downloaded: number; total: number; error?: string } };
 };
 
 const SIZE = (bytes: number) => `${bytes >= 1024 ** 3 ? (bytes / 1024 ** 3).toFixed(1) + " GB" : Math.round(bytes / 1024 ** 2) + " MB"}`;
@@ -33,11 +34,10 @@ export default function SpeechSettings() {
   const [status, setStatus] = useState<Status | null>(null);
   const [chosen, setChosen] = useState("base");
   /** The voice draft, so a half-typed command is not saved on every keystroke. */
-  const [draft, setDraft] = useState<Status["voice"] | null>(null);
+  const [draft, setDraft] = useState<(Status["voice"] & { key?: string }) | null>(null);
   const [tried, setTried] = useState("");
   /** Follows the machine until somebody says otherwise: the GPU build is the only one the large model is usable on. */
   const [useGpu, setUseGpu] = useState<boolean | null>(null);
-  const [wantedVoice, setWantedVoice] = useState("");
   /** The argument list as typed, not as parsed: a half-typed "[" is not JSON, and parsing on every keystroke meant
    *  the field could never be edited at all - it rejected the first character and stayed at its old value. */
   const [argsText, setArgsText] = useState<string | null>(null);
@@ -53,7 +53,6 @@ export default function SpeechSettings() {
       if (next.installed?.model) setChosen(next.installed.model);
       setUseGpu(current => current ?? (typeof next.cuda === "number" ? true : false));
       setDraft(current => current ?? next.voice);
-      setWantedVoice(current => current || next.piper?.offered?.[0]?.id || "");
       return next as Status;
     } catch (failure) { setError((failure as Error).message); return null; }
   }, []);
@@ -62,7 +61,7 @@ export default function SpeechSettings() {
 
   // Polled only while something is happening: a download has a number that moves, and an idle page should not ask.
   useEffect(() => {
-    const busy = status && (BUSY.includes(status.install.phase) || ["downloading", "extracting", "verifying"].includes(status.piper?.install?.phase ?? ""));
+    const busy = status && BUSY.includes(status.install.phase);
     if (busy && !timer.current) timer.current = setInterval(() => void read(), 700);
     if (!busy && timer.current) { clearInterval(timer.current); timer.current = null; }
     return () => { if (timer.current) { clearInterval(timer.current); timer.current = null; } };
@@ -154,33 +153,6 @@ export default function SpeechSettings() {
       </p>
 
       <h3>Reading answers aloud</h3>
-      {(() => {
-        const piper = status.piper, running = ["downloading", "extracting", "verifying"].includes(piper.install.phase);
-        const done = piper.installed.includes(wantedVoice);
-        const size = piper.offered.find(entry => entry.id === wantedVoice)?.bytes ?? 0;
-        return <>
-          <label className="sp-agent-field"><span>Install a voice</span>
-            <select aria-label="Voice to install" value={wantedVoice} disabled={running} onChange={event => setWantedVoice(event.target.value)}>
-              {piper.offered.map(entry => <option key={entry.id} value={entry.id}>{entry.label}{piper.installed.includes(entry.id) ? " · installed" : ` · ${SIZE(entry.bytes)}`}</option>)}
-            </select>
-          </label>
-          <div className="sp-agent-field"><span />
-            <span>
-              {running
-                ? <button type="button" onClick={() => void act({ action: "cancel-voice" })}>Cancel</button>
-                : <button type="button" onClick={() => void act({ action: "install-voice", voice: wantedVoice })}>{done ? "Reinstall" : `Install · ${SIZE(size + 22_477_236)}`}</button>}
-            </span>
-          </div>
-          {running && <p className="sp-modal-note" role="status">{piper.install.message}{piper.install.total ? ` · ${Math.min(100, Math.round(100 * piper.install.downloaded / piper.install.total))}%` : ""}</p>}
-          {piper.install.phase === "failed" && piper.install.error && <p className="sp-modal-note" role="alert">{piper.install.error}</p>}
-          <p className="sp-modal-note">
-            Downloads Piper and the voice into this profile and fills in everything below — nothing to configure.
-            Both are checked against a pinned SHA-256. Piper speaks Czech well and runs on the processor;
-            a sentence takes about two seconds.
-          </p>
-        </>;
-      })()}
-
       <label className="sp-agent-field"><span>Read answers aloud automatically</span>
         <input type="checkbox" aria-label="Read answers aloud automatically" checked={status.speakAnswers === true}
           onChange={event => void act({ action: "speak-answers", speakAnswers: event.target.checked })} />
@@ -191,15 +163,53 @@ export default function SpeechSettings() {
         it. Without this, every reply still has its own <strong>Read aloud</strong> button beside Copy.
       </p>
 
-      <details className="sp-advanced"><summary>Use a different program</summary>
       {draft && <>
         <label className="sp-agent-field"><span>Voice</span>
-          <select aria-label="Voice provider" value={draft.provider} onChange={event => setDraft({ ...draft, provider: event.target.value as Status["voice"]["provider"] })}>
+          <select aria-label="Voice provider" value={draft.provider} onChange={event => {
+            const provider = event.target.value as Status["voice"]["provider"];
+            // A service with empty boxes looks broken and saves as an error; its own answers go in when it is picked.
+            // Each provider keeps its own voice, model and address, so switching shows that one's - not the last
+            // one's name handed to a service that has never heard of it.
+            const stored = status.voices?.[provider];
+            setDraft({ ...draft, ...(stored ?? {}), provider, key: "" });
+          }}>
             <option value="off">Off</option>
-            <option value="windows">Windows voice</option>
+            <option value="openai">OpenAI</option>
+            <option value="elevenlabs">ElevenLabs</option>
+            <option value="windows">Windows voice (free, offline, poor)</option>
             <option value="command">A program on this machine</option>
           </select>
         </label>
+
+        {(draft.provider === "openai" || draft.provider === "elevenlabs") && <>
+          <label className="sp-agent-field"><span>API key</span>
+            <input aria-label="Voice API key" type="password" autoComplete="off" value={draft.key ?? ""}
+              placeholder={draft.keyConfigured ? "Saved — type a new one to replace it" : draft.provider === "openai" ? "sk-..." : "Your ElevenLabs key"}
+              onChange={event => setDraft({ ...draft, key: event.target.value })} />
+          </label>
+          <label className="sp-agent-field"><span>Model</span>
+            <input aria-label="Voice model" value={draft.model} onChange={event => setDraft({ ...draft, model: event.target.value })} />
+          </label>
+          <label className="sp-agent-field"><span>{draft.provider === "openai" ? "Voice" : "Voice ID"}</span>
+            <input aria-label="Service voice" value={draft.voice} onChange={event => setDraft({ ...draft, voice: event.target.value })} />
+          </label>
+          <p className="sp-modal-note">
+            {draft.provider === "openai"
+              ? "OpenAI's voices: alloy, ash, ballad, coral, echo, fable, onyx, nova, sage, shimmer, verse. gpt-4o-mini-tts speaks Czech well."
+              : "The voice ID from your ElevenLabs voice library. eleven_multilingual_v2 speaks Czech well."}
+          </p>
+          <p className="sp-modal-note">
+            <strong>This one leaves the machine.</strong> Every answer that is read is sent to {draft.provider === "openai" ? "OpenAI" : "ElevenLabs"} to
+            be spoken, and billed by them. Listening stays here either way — only speaking goes out.
+          </p>
+          <details className="sp-advanced"><summary>Service address</summary>
+            <label className="sp-agent-field"><span>Base URL</span>
+              <input aria-label="Voice base URL" value={draft.baseUrl} onChange={event => setDraft({ ...draft, baseUrl: event.target.value })} />
+            </label>
+            <p className="sp-modal-note">For an API-compatible service that is not {draft.provider === "openai" ? "OpenAI" : "ElevenLabs"} itself.</p>
+          </details>
+          {draft.keyConfigured && <div className="sp-agent-field"><span /><span><button type="button" onClick={() => void save({ removeKey: true })}>Remove the saved key</button></span></div>}
+        </>}
 
         {draft.provider === "windows" && <>
           <label className="sp-agent-field"><span>Which voice</span>
@@ -216,6 +226,7 @@ export default function SpeechSettings() {
         </>}
 
         {draft.provider === "command" && <>
+          <p className="sp-modal-note">Anything that turns a text file into an audio file, run on this machine.</p>
           <label className="sp-agent-field"><span>Program</span>
             <input aria-label="Voice program" value={draft.command} placeholder="piper" onChange={event => setDraft({ ...draft, command: event.target.value })} />
           </label>
@@ -251,21 +262,19 @@ export default function SpeechSettings() {
           </span>
         </div>
       </>}
-      </details>
-      {draft && draft.provider !== "off" && <div className="sp-agent-field"><span /><span><button type="button" onClick={() => void tryVoice()}>Test the voice</button></span></div>}
       {tried && <p className="sp-modal-note" role="status">{tried}</p>}
     </div>
   );
 
-  async function save() {
+  async function save(extra: { removeKey?: boolean } = {}) {
     if (!draft) return;
     setTried("");
     setError("");
     try {
-      const response = await fetch("/api/speech", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "voice", voice: draft }) });
+      const response = await fetch("/api/speech", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "voice", voice: { ...draft, ...extra } }) });
       const next = await response.json();
       if (!response.ok) throw new Error(next.error || "That voice could not be saved.");
-      setStatus(next); setDraft(next.voice); setTried("Saved.");
+      setStatus(next); setDraft(next.voice); setArgsText(null); setTried("Saved.");
     } catch (failure) { setError((failure as Error).message); }
   }
 

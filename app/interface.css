@@ -344,6 +344,13 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-agent-field input[type=checkbox] { width: 15px; height: 15px; padding: 0; background: none; accent-color: var(--sp-accent); }
 .sp-agent-field:has(input[type=checkbox]) { display: flex; flex-direction: row-reverse; align-items: center; justify-content: flex-end; gap: 9px; }
 .sp-agent-field input[type=checkbox] { margin: 0; }
+/* Settings buttons that carry no class of their own fell back to the browser's, which in the dark theme is a pale
+   box among dark ones. The same shape the Accounts, MCP and Skills panels use, so a button looks like a button
+   wherever it is. */
+.sp-agent-fields button:not([class]) { width: fit-content; padding: 8px 12px; background: var(--sp-surface); color: var(--sp-muted); border: 1px solid var(--sp-line-strong); border-radius: 8px; font-size: 12px; cursor: pointer; }
+.sp-agent-fields button:not([class]):hover:not(:disabled) { color: var(--sp-accent); border-color: var(--sp-accent); background: var(--sp-selected); }
+.sp-agent-fields button:not([class]):disabled { opacity: .5; cursor: default; }
+.sp-agent-fields > details > summary { cursor: pointer; color: var(--sp-muted); font-size: 12px; }
 .sp-field-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
 .sp-modal-note { font-size: 12px; line-height: 1.7; margin: 4px 0 6px; }
 .sp-settings-body h3 { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--sp-line); font-size: 14px; }

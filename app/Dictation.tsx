@@ -8,10 +8,12 @@ import { startRecording, transcribeRecording, type Recorder } from "./recordAudi
  * The composer's dictation button. Click to start, click again to stop - or press F4, so dictating never means
  * reaching for the mouse.
  *
- * F4 rather than a letter, which was the first ask. The composer has focus almost all the time and a letter key
- * belongs to it: binding "c" would mean it could not be typed, and a binding that only works when the text box is
- * not focused is worse than none, because it fails exactly when somebody is mid-sentence. A function key types
- * nothing, so it can be taken anywhere. Ctrl+Shift+M does the same for anyone whose keyboard buries F4.
+ * C, asked for twice, and F4 before it - which was worse to reach than it looked on paper.
+ *
+ * A printable letter cannot be taken everywhere: while the composer has focus, "c" is the letter c, and an app whose
+ * main control is a text box cannot have that both ways. So C works wherever you are not typing - the transcript, the
+ * sidebar, a settings page - and Ctrl+Shift+M works everywhere including inside the box. Pressing Escape in an empty
+ * composer gives the key back by moving focus out of it.
  *
  * A key held down would be push-to-talk, and push-to-talk is for a sentence, not for the paragraph somebody dictates
  * when they would rather not type it. Escape throws a recording away without transcribing it.
@@ -52,7 +54,11 @@ export default function Dictation({ disabled, onText, onNeedsSetup }: { disabled
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
-      const asked = event.key === "F4" || ((event.ctrlKey || event.metaKey) && event.shiftKey && (event.key === "M" || event.key === "m"));
+      const typing = (target => target instanceof HTMLElement
+        && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)))(event.target);
+      const plainC = !event.ctrlKey && !event.metaKey && !event.altKey && (event.key === "c" || event.key === "C") && !typing;
+      const chord = (event.ctrlKey || event.metaKey) && event.shiftKey && (event.key === "M" || event.key === "m");
+      const asked = plainC || chord;
       if (asked) {
         event.preventDefault();
         if (disabled || phaseRef.current === "working") return;
@@ -60,7 +66,11 @@ export default function Dictation({ disabled, onText, onNeedsSetup }: { disabled
         return;
       }
       // Only while something is being recorded: Escape belongs to whatever else is open the rest of the time.
-      if (event.key === "Escape" && phaseRef.current === "recording") { event.preventDefault(); abandon(); }
+      if (event.key === "Escape" && phaseRef.current === "recording") { event.preventDefault(); abandon(); return; }
+      // An empty composer gives C back: Escape steps out of the box, and the letter becomes the shortcut again.
+      if (event.key === "Escape" && typing && event.target instanceof HTMLTextAreaElement && !event.target.value) {
+        event.target.blur();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -132,7 +142,7 @@ export default function Dictation({ disabled, onText, onNeedsSetup }: { disabled
         disabled={disabled || phase === "working"}
         aria-label={recording ? "Stop dictating" : "Dictate a message"}
         aria-pressed={recording}
-        title={recording ? `Recording ${seconds(elapsed)} · click or F4 to transcribe · Esc to discard` : "Dictate a message · F4"}
+        title={recording ? `Recording ${seconds(elapsed)} · click or C to transcribe · Esc to discard` : "Dictate a message · C, or Ctrl+Shift+M while typing"}
         onKeyDown={event => { if (event.key === "Escape" && recording) { event.preventDefault(); abandon(); } }}
         onClick={() => void (recording ? finish() : begin())}
       >

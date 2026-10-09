@@ -4,45 +4,114 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { isAbsolute, join, sep } from "node:path";
 import { commandEnvironment } from "./commandEnvironment";
 import { getSetting, setSetting } from "./db";
+import { saveConfigValues, validateApiKey } from "./credentials";
 import { log } from "./log";
 import { speechHome } from "./speechInstall";
 
 /**
  * Reading an answer out loud, by handing the text to something that turns it into a file.
  *
- * There is no built-in engine and there is not going to be one. The good voices - Kokoro, Piper, an NVIDIA model -
- * are each a Python environment and a model download with their own opinions, and a release that picked one would be
- * picking it for everybody and pinning it for ever. So the provider is configuration: an executable, its arguments,
- * and two placeholders for the file it reads and the file it writes. That is the same shape as an MCP server
- * (lib/mcpServers.ts), down to being a list of arguments rather than a shell line - a command template with the
- * user's text pasted into it is a shell injection with extra steps, and the text here is whatever a model just wrote.
+ * Four providers, because the honest answer to "which voice" depends on what you mind paying with.
  *
- * Windows ships a synthesiser, so there is something to hear before any of that is set up. It is robotic and, on this
- * machine, speaks only English; it is a way to see the feature work, not the reason to use it.
+ * `openai` and `elevenlabs` are services: an API key, and the answer leaves this machine to be read. They are here
+ * because the offline ones are not good enough to listen to - a local Piper voice was shipped for a day and the first
+ * person to hear it said so in one word - and because a key in a field is less setup than a model download.
+ *
+ * `windows` is the synthesiser Windows ships: free, offline, and worse. It is a way to hear the feature work.
+ *
+ * `command` is anything else that turns text into audio - Kokoro, Piper, an NVIDIA model, a script. It stays because
+ * a release that picks one local engine picks it for everybody and pins it for ever. It is an executable and a list
+ * of arguments rather than a shell line: a command template with the text pasted into it is a shell injection with
+ * extra steps, and the text here is whatever a model just wrote.
  */
-export type VoiceProvider = "off" | "windows" | "command";
-export type VoiceSettings = { provider: VoiceProvider; command: string; args: string[]; voice: string; stdin: boolean };
+export type VoiceProvider = "off" | "windows" | "openai" | "elevenlabs" | "command";
+export type VoiceSettings = {
+  provider: VoiceProvider;
+  /** The command provider's program, its arguments, and whether the text goes on its standard input. */
+  command: string; args: string[]; stdin: boolean;
+  /** A voice name: a Windows voice, an OpenAI voice, an ElevenLabs voice id, or whatever {voice} means to a program. */
+  voice: string;
+  /** The service's model, and where to reach it. Both have sensible defaults; the base URL is for an OpenAI-compatible
+   *  service that is not OpenAI. */
+  model: string; baseUrl: string;
+  /** Whether a key is stored for the chosen service. The key itself never comes back out. */
+  keyConfigured: boolean;
+};
 
-const PROVIDER = "speech.voiceProvider", COMMAND = "speech.voiceCommand", ARGS = "speech.voiceArgs", VOICE = "speech.voiceName", STDIN = "speech.voiceStdin";
+const PROVIDER = "speech.voiceProvider", COMMAND = "speech.voiceCommand", ARGS = "speech.voiceArgs", VOICE = "speech.voiceName",
+  STDIN = "speech.voiceStdin", MODEL = "speech.voiceModel", BASE = "speech.voiceBaseUrl";
+
+/**
+ * The key lives where every other key does: encrypted in the profile's store with a marker in config.env
+ * (lib/secretStore.ts), never in SQLite, never returned to the browser, and kept out of what a model's commands can
+ * read (lib/commandEnvironment.ts). One name per service, so switching between them does not throw the other away.
+ */
+const KEY_NAMES: Record<string, string> = { openai: "SPEECH_OPENAI_KEY", elevenlabs: "SPEECH_ELEVENLABS_KEY" };
+export const voiceKeyName = (provider: string) => KEY_NAMES[provider] ?? "";
+const voiceKey = (provider: string) => (process.env[voiceKeyName(provider)] ?? "").trim();
+
+/**
+ * A voice name means something different to each provider - "alloy" to OpenAI, "Microsoft Zira Desktop" to Windows,
+ * a file path to Piper - so each keeps its own. Sharing one field meant switching provider carried the last one's
+ * name across, and Windows was asked for a voice called "alloy".
+ */
+const scoped = (name: string, provider: string) => `${name}.${provider}`;
+
+/** What each service answers to when nothing else is said. */
+export const VOICE_DEFAULTS: Record<string, { model: string; voice: string; baseUrl: string }> = {
+  openai: { model: "gpt-4o-mini-tts", voice: "alloy", baseUrl: "https://api.openai.com/v1" },
+  elevenlabs: { model: "eleven_multilingual_v2", voice: "21m00Tcm4TlvDq8ikWAM", baseUrl: "https://api.elevenlabs.io/v1" },
+};
 /** What the arguments may carry. Anything else is passed through untouched. */
 export const TEXT_PATH = "{text_path}", OUTPUT_PATH = "{output_path}", VOICE_NAME = "{voice}";
 
-export function voiceSettings(): VoiceSettings {
-  const provider = getSetting(PROVIDER);
+/** `as` reads another provider's stored voice without switching to it, which is what Settings shows when you pick it. */
+export function voiceSettings(as?: VoiceProvider): VoiceSettings {
+  const provider = as ?? getSetting(PROVIDER);
   let args: string[] = [];
   try { const stored = JSON.parse(getSetting(ARGS) || "[]"); if (Array.isArray(stored)) args = stored.map(String); } catch { /* A damaged list reads as none. */ }
+  const chosen: VoiceProvider = ["windows", "openai", "elevenlabs", "command"].includes(provider ?? "") ? provider as VoiceProvider : "off";
+  const fallback = VOICE_DEFAULTS[chosen];
   return {
-    provider: provider === "windows" || provider === "command" ? provider : "off",
-    command: getSetting(COMMAND) || "", args, voice: getSetting(VOICE) || "",
-    // Piper, which is the obvious thing to point this at, has no input-file option at all: it reads the text from
-    // standard input. Found by trying to use it. A provider that works that way does not need {text_path}.
+    provider: chosen,
+    command: getSetting(COMMAND) || "", args,
+    voice: getSetting(scoped(VOICE, chosen)) || fallback?.voice || "",
+    // A program that reads its text from standard input rather than from a file - Piper is one - needs no {text_path}.
     stdin: getSetting(STDIN) === "on",
+    model: getSetting(scoped(MODEL, chosen)) || fallback?.model || "",
+    baseUrl: getSetting(scoped(BASE, chosen)) || fallback?.baseUrl || "",
+    keyConfigured: Boolean(voiceKey(chosen)),
   };
 }
 
-export function saveVoiceSettings(input: Partial<VoiceSettings>): VoiceSettings {
+/**
+ * `key` is write-only: it is saved where keys go and never read back. `removeKey` clears the one for this provider.
+ */
+/** Every provider's stored voice, so choosing one in Settings shows what it had rather than a blank form. */
+export const voiceSettingsByProvider = () => Object.fromEntries(
+  (["windows", "openai", "elevenlabs", "command"] as const).map(provider => [provider, voiceSettings(provider)]));
+
+export function saveVoiceSettings(input: Partial<VoiceSettings> & { key?: string; removeKey?: boolean }): VoiceSettings {
   const next = { ...voiceSettings(), ...input };
-  if (!["off", "windows", "command"].includes(next.provider)) throw new Error("Unknown voice provider.");
+  if (!["off", "windows", "openai", "elevenlabs", "command"].includes(next.provider)) throw new Error("Unknown voice provider.");
+  if (next.provider === "openai" || next.provider === "elevenlabs") {
+    if (!next.model.trim()) throw new Error("Name the model that speaks the text.");
+    if (!next.voice.trim()) throw new Error("Name the voice.");
+    const base = next.baseUrl.trim();
+    try {
+      const url = new URL(base);
+      // A key is sent with every request, so it goes over TLS - or to this machine, where an API-compatible server of
+      // one's own can live and nothing leaves. No credentials smuggled into the address either way.
+      const loopback = url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+      if ((url.protocol !== "https:" && !loopback) || url.username || url.password) throw new Error("x");
+    } catch { throw new Error("The service address must be an https:// URL, or http:// on this machine."); }
+    if (typeof input.key === "string" && input.key.trim()) {
+      saveConfigValues({ [voiceKeyName(next.provider)]: validateApiKey(input.key) });
+    } else if (input.removeKey) {
+      saveConfigValues({ [voiceKeyName(next.provider)]: "" }, [voiceKeyName(next.provider)]);
+    }
+    if (!voiceKey(next.provider)) throw new Error("Add the API key for this service.");
+  }
   if (!Array.isArray(next.args) || next.args.length > 64 || next.args.some(value => typeof value !== "string" || value.length > 1024)) {
     throw new Error("Voice arguments must be a list of up to 64 short strings.");
   }
@@ -58,7 +127,10 @@ export function saveVoiceSettings(input: Partial<VoiceSettings>): VoiceSettings 
     if (!next.stdin && !next.args.some(value => value.includes(TEXT_PATH))) throw new Error(`One argument must contain ${TEXT_PATH}, or the text has to go on standard input.`);
   }
   setSetting(PROVIDER, next.provider); setSetting(COMMAND, next.command.trim());
-  setSetting(ARGS, JSON.stringify(next.args)); setSetting(VOICE, next.voice.trim()); setSetting(STDIN, next.stdin ? "on" : "off");
+  setSetting(ARGS, JSON.stringify(next.args)); setSetting(STDIN, next.stdin ? "on" : "off");
+  setSetting(scoped(VOICE, next.provider), next.voice.trim());
+  setSetting(scoped(MODEL, next.provider), next.model.trim());
+  setSetting(scoped(BASE, next.provider), next.baseUrl.trim());
   return voiceSettings();
 }
 
@@ -109,12 +181,49 @@ function sniff(audio: Buffer): string {
   return "application/octet-stream";
 }
 
+/**
+ * The two services, which are one request each. Nothing of the answer is kept here; it is sent to be read and the
+ * audio comes straight back - the one place in this feature where the text leaves the machine, which Settings says
+ * plainly beside the choice.
+ */
+async function service(settings: VoiceSettings, spoken: string, signal?: AbortSignal): Promise<Spoken> {
+  const key = (process.env[voiceKeyName(settings.provider)] ?? "").trim();
+  if (!key) throw new Error("Add the API key for this service in Settings.");
+  const base = settings.baseUrl.replace(/\/+$/, "");
+  const openai = settings.provider === "openai";
+  const url = openai ? `${base}/audio/speech` : `${base}/text-to-speech/${encodeURIComponent(settings.voice)}`;
+  const started = Date.now();
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...(openai ? { authorization: `Bearer ${key}` } : { "xi-api-key": key }),
+    },
+    body: JSON.stringify(openai
+      ? { model: settings.model, voice: settings.voice, input: spoken, response_format: "mp3" }
+      : { text: spoken, model_id: settings.model }),
+    // Long enough for a paragraph on a slow link, short enough that a wedged service does not hold the run.
+    signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(120_000)]),
+  });
+  if (!response.ok) {
+    // What the service said, not what we guessed: an expired key and an unknown voice look the same otherwise.
+    const detail = (await response.text().catch(() => "")).slice(0, 300).replace(/\s+/g, " ").trim();
+    throw new Error(`The voice service answered HTTP ${response.status}${detail ? `: ${detail}` : ""}.`);
+  }
+  const audio = Buffer.from(await response.arrayBuffer());
+  if (!audio.length) throw new Error("The voice service returned no audio.");
+  const ms = Date.now() - started;
+  log("info", "speech.spoken", { provider: settings.provider, characters: spoken.length, bytes: audio.length, ms });
+  return { audio, type: response.headers.get("content-type")?.split(";")[0]?.trim() || sniff(audio), ms };
+}
+
 export async function speak(text: string, { signal }: { signal?: AbortSignal } = {}): Promise<Spoken> {
   const settings = voiceSettings();
   if (settings.provider === "off") throw new Error("No voice is set up yet. Choose one in Settings.");
   const spoken = text.trim();
   if (!spoken) throw new Error("There is nothing to read.");
   if (spoken.length > MAX_SPOKEN) throw new Error("That is too long to read aloud.");
+  if (settings.provider === "openai" || settings.provider === "elevenlabs") return service(settings, spoken, signal);
 
   // Beside the runtime, like the recordings: both files live for one call and are deleted in a finally.
   const folder = join(speechHome(), ".voice");

@@ -1092,23 +1092,20 @@ export default function Home() {
    */
   const watchedRuns = useRef(new Set<string>());
   const spokenTurns = useRef(new Set<string>());
-  const speakAnswers = useRef(false);
-  useEffect(() => {
-    let live = true;
-    void fetch("/api/speech", { cache: "no-store" }).then(response => response.json())
-      .then(status => { if (live) speakAnswers.current = status.speakAnswers === true; })
-      .catch(() => { /* Off, as it is by default. */ });
-    return () => { live = false; };
-  }, [settingsRevision]);
   useEffect(() => { if (running && runId) { watchedRuns.current.add(runId); stopSpeaking(); } }, [running, runId]);
   useEffect(() => {
-    if (!speakAnswers.current || running) return;
+    if (running) return;
     const turn = visibleTurns.at(-1);
     if (!turn?.done || !turn.run?.id || !watchedRuns.current.has(turn.run.id)) return;
     const answer = (turn.responses ?? []).filter(part => part.content.trim()).at(-1);
     if (!answer || spokenTurns.current.has(answer.id)) return;
     spokenTurns.current.add(answer.id);
-    void speakText(answer.id, answer.content).catch(() => { /* The button on that message says what went wrong. */ });
+    // Asked for now rather than remembered from a page load: the setting is changed in a panel this component never
+    // hears from, and a cached "off" meant turning it on did nothing until the whole app was restarted. One small
+    // loopback request per finished run, and it is always the answer the user just gave.
+    void fetch("/api/speech", { cache: "no-store" }).then(response => response.json())
+      .then(status => { if (status.speakAnswers === true) return speakText(answer.id, answer.content); })
+      .catch(() => { /* The Read aloud button on that message says what went wrong. */ });
   }, [running, visibleTurns]);
   const incomingHandoff = turns.flatMap(turn => turn.responses ?? []).reverse().find(part => part.handoff?.to.id === activeBotId)?.handoff;
   const turnsBeforeTakeover = Math.max(0, handoffTakeoverIndex(turns, activeBotId));
@@ -1296,7 +1293,7 @@ export default function Home() {
                     aria-label={running ? "Stop agent" : "Send message"} title={running ? "Stop agent" : "Send message"}><span aria-hidden="true">{running ? stopping || !runId ? "…" : "■" : "↑"}</span></button>
                 </div>
               </div>
-              <div className="sp-composer-meta"><span>{routingChecking ? <span role="status">Checking for a specialist…</span> : running ? "Enter queues for the next step · Ctrl+Enter sends now · ■ stops" : "Enter to send · Shift+Enter for a new line · F4 dictates"}</span><ApprovalMode /><span title={contextInfo ? `Approximately ${contextInfo.estimatedTokens.toLocaleString()} / ${contextInfo.limit.toLocaleString()} tokens` : undefined}>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span></div>
+              <div className="sp-composer-meta"><span>{routingChecking ? <span role="status">Checking for a specialist…</span> : running ? "Enter queues for the next step · Ctrl+Enter sends now · ■ stops" : "Enter to send · Shift+Enter for a new line · C dictates (Esc leaves the box)"}</span><ApprovalMode /><span title={contextInfo ? `Approximately ${contextInfo.estimatedTokens.toLocaleString()} / ${contextInfo.limit.toLocaleString()} tokens` : undefined}>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span></div>
             </div>}
           </div>
           {reviewTarget && <CodeReview target={reviewTarget} onClose={closeReview} onEditLockChange={onEditLockChange} notice={reviewNotice} />}

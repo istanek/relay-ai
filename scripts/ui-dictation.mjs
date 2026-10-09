@@ -83,11 +83,11 @@ function wavFrom(body) {
 
 const microphone = () => page.getByRole("button", { name: "Dictate a message", exact: true });
 const recordFor = async (ms, name, byKey = false) => {
-  if (byKey) await page.keyboard.press("F4"); else await microphone().click();
+  if (byKey) await page.keyboard.press("c"); else await microphone().click();
   await page.locator('.sp-dictate[data-state="recording"]').waitFor();
   await page.waitForTimeout(ms);
   if (name) await shot(name);
-  if (byKey) await page.keyboard.press("F4"); else await page.getByRole("button", { name: "Stop dictating", exact: true }).click();
+  if (byKey) await page.keyboard.press("c"); else await page.getByRole("button", { name: "Stop dictating", exact: true }).click();
 };
 
 try {
@@ -127,7 +127,10 @@ try {
   // Now the real route, with nothing installed in this profile: the failure has somewhere to send you.
   await page.unroute("**/api/speech/transcribe");
   await page.getByLabel("Message", { exact: true }).fill("");
-  // The same recording, started and stopped from the keyboard: dictating should never mean finding the button.
+  // The same recording from the keyboard. C is a letter while the composer has focus, so Escape steps out of an
+  // empty box first - which is the way back to the shortcut, and the thing worth checking about it.
+  await page.getByLabel("Message", { exact: true }).press("Escape");
+  await page.waitForFunction(() => document.activeElement?.tagName !== "TEXTAREA");
   await recordFor(700, undefined, true);
   const settings = page.getByRole("region", { name: "Settings", exact: true });
   await settings.getByRole("heading", { name: "Voice", exact: true }).waitFor();
@@ -162,9 +165,14 @@ try {
   await aloud.click();
   await page.waitForFunction(() => document.querySelector('input[aria-label="Read answers aloud automatically"]')?.checked === true);
 
-  // The provider fields are behind "Use a different program" now: one button installs a voice, and only somebody
-  // bringing their own program opens this.
-  await settings.getByText("Use a different program", { exact: true }).click();
+  await settings.getByLabel("Voice provider", { exact: true }).selectOption("windows");
+  await settings.getByRole("button", { name: "Save voice", exact: true }).click();
+  await settings.getByText("Saved.", { exact: true }).waitFor();
+  // A service wants a key, and refuses without one rather than failing later at the first answer.
+  await settings.getByLabel("Voice provider", { exact: true }).selectOption("openai");
+  await settings.getByRole("button", { name: "Save voice", exact: true }).click();
+  await settings.getByText(/Add the API key/).waitFor();
+  assert.equal(await settings.getByLabel("Voice API key", { exact: true }).getAttribute("type"), "password");
   await settings.getByLabel("Voice provider", { exact: true }).selectOption("windows");
   await settings.getByRole("button", { name: "Save voice", exact: true }).click();
   await settings.getByText("Saved.", { exact: true }).waitFor();
