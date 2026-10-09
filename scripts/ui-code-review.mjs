@@ -81,6 +81,12 @@ try {
   const close = panel.getByRole("button", { name: "Close code review" });
   const code = panel.locator(".sp-review-source");
   const blocks = page.locator(".sp-code");
+  // A run that wrote a file opens its review by itself now (snapshotPreview, app/page.tsx), so the panel is up
+  // before anything here clicks anything. Closed first, or "Copy must not open review" below is answered by
+  // the run rather than by the copy.
+  await panel.waitFor();
+  await close.click();
+  await panel.waitFor({ state: "detached" });
   assert.equal(await blocks.count(), 3);
   await input.fill("Keep this unsent draft while I review.");
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
@@ -149,7 +155,8 @@ try {
   await close.click();
   await page.getByRole("button", { name: "Browse workspace" }).click();
   const workspace = page.getByRole("dialog", { name: "Workspace", exact: true });
-  await workspace.getByRole("button", { name: "long.ts", exact: true }).click();
+  // The row carries the size beside the name now ("long.ts 30 kB"), so an exact name no longer matches it.
+  await workspace.getByRole("button", { name: "long.ts" }).click();
   await workspace.getByRole("button", { name: "Open in review" }).click();
   await workspace.waitFor({ state: "hidden" });
   await panel.getByText("Lines 1–1000 of 1100", { exact: true }).waitFor();

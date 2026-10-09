@@ -58,10 +58,14 @@ async function pick(model) {
   await page.getByRole("button", { name: "Model", exact: true }).click();
   const picker = page.getByRole("dialog", { name: "Choose model" });
   await picker.getByLabel("Search models").fill(model);
-  const saved = page.waitForResponse(response => response.url().endsWith("/api/model-choice") && response.request().method() === "POST");
+  // Choosing a model writes it to the active bot (saveBotModel, app/page.tsx); /api/model-choice is only the
+  // app-default path and is not touched here, so waiting for it waited for nothing.
+  const saved = page.waitForResponse(response => response.url().endsWith("/api/bots") && response.request().method() === "POST");
   await picker.getByRole("option", { name: model, exact: true }).click();
   assert.equal((await saved).status(), 200);
-  assert.deepEqual((await (await sessionFetch(env, `${url}/api/models`)).json()).savedChoice, { endpoint: "test", model });
+  // Where the choice now lives: on the bot, not in the app default that /api/models reports as savedChoice.
+  const owner = (await (await sessionFetch(env, `${url}/api/bots`)).json()).bots.find(bot => bot.id === "spark");
+  assert.deepEqual({ endpoint: owner.endpoint, model: owner.model }, { endpoint: "test", model });
 }
 async function open(id) {
   await page.locator(`[data-conversation-id="${id}"] > .sp-rail-item`).click();

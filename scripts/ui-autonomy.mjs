@@ -58,6 +58,8 @@ try {
   let releaseModels; const discovery = new Promise(resolve => releaseModels = resolve);
   await page.route("**/api/models", async route => { await discovery; await route.continue(); });
   await page.reload(); await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  // The panel opens on the task list now; the editor is behind "New task". It used to be open on arrival.
+  await page.getByRole("button", { name: "New task", exact: true }).click();
   assert.equal(await page.getByRole("combobox", { name: /^Connection/ }).inputValue(), "");
   await page.getByLabel("Task name", { exact: true }).fill("Draft during discovery");
   releaseModels();
