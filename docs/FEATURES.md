@@ -117,6 +117,19 @@ multilingual; the language can be set or left to be detected per recording.
 The app asks for the microphone the first time, and that is the only new thing it can reach: its
 window is allowed the clipboard and audio, and nothing else — the camera is refused by the same rule.
 
+### Reading answers aloud
+
+Every reply has a **Read aloud** button beside Copy. The audio is made when you press it and thrown
+away when it stops; nothing is kept.
+
+Windows' own synthesiser is there with no setup, so you can hear it working straight away — it is
+robotic, and on most machines it speaks only English. For a real voice, point **Settings > Voice** at
+a program: Kokoro, Piper, an NVIDIA model, or a script of your own. You give it the program, its
+arguments as a list, and three placeholders — `{text_path}` for the file holding the text,
+`{output_path}` for the audio to write (add the extension your program needs,
+`{output_path}.wav`), and `{voice}` for the voice name. It is a list rather than a command line, so
+nothing in an answer can be read as a command.
+
 ### Skills and MCP servers
 
 Install a skill (a packaged set of instructions) or connect an MCP server, and its tools become

@@ -37,18 +37,22 @@ reserved. Those are gone from the list rather than ticked, so what is left reads
    `ui-autonomy` (the task editor is behind "New task" now) and `ui-output-budget` (two
    `.sp-advanced` sections, and a `recover_output` round that did not exist) were the simple kind.
 
-2. **Voice: only the speaking half is left.** The microphone button, whisper.cpp in the profile,
-   Settings > Voice, silence detection at both ends, and `scripts/ui-dictation.mjs` over the chain.
-   What is left:
+2. **Voice: one measurement left, and only you can make it.** The microphone button, whisper.cpp in
+   the profile, silence detection at both ends, a Read aloud button on every reply, and a voice
+   provider that is a program rather than a built-in engine. `scripts/ui-dictation.mjs` drives the
+   whole chain in the real window, including the Windows synthesiser.
 
-   - **Czech is unmeasured, and only you can measure it.** Every pinned model is multilingual and the
-     language defaults to detecting per recording, but the only accuracy measured here is English:
-     this machine has no Czech voice to synthesise a sample with, and nobody's microphone was recorded
-     to make one. Dictate a paragraph on `base`, then on `small`, and keep whichever earns its 487 MB.
-   - **Output**, as a **command provider** (`{ type: command, command: "… {input_path} {output_path}" }`)
-     rather than a built-in engine, so Kokoro, Piper or an NVIDIA model are configuration instead of
-     code. Hermes' TTS streams per sentence, so speech starts on sentence one instead of after the
-     answer.
+   - **Czech is unmeasured.** Every pinned model is multilingual and the language defaults to
+     detecting per recording, but the only accuracy measured here is English: this machine has no
+     Czech voice to synthesise a sample with, and nobody's microphone was recorded to make one.
+     Dictate a paragraph on `base`, then on `small`, and keep whichever earns its 487 MB.
+   - **And the voice that reads Czech back is a download away, not a build.** Windows' synthesiser
+     speaks English here; Settings > Voice takes a program, so Piper with a Czech model is
+     configuration. Worth doing once and writing down what the arguments were.
+   - **Per-sentence streaming**, if reading long answers becomes something you do rather than
+     something you tried. Today the whole answer is synthesised before anything plays; Hermes starts
+     on sentence one. It is a different shape - a stream rather than a file - and not worth building
+     until the file version is in daily use.
 
 3. **A finished run folds everything away.** While it works, the steps print into the transcript.
    The moment it finishes they collapse into `Run details`, and a picture the run looked at is a

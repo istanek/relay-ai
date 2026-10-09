@@ -940,6 +940,7 @@ proposals/reference material, not a list of implemented features.
 | Skills/MCP and managed development tools | `lib/skills.ts`, `lib/skillCompatibility.ts`, `lib/skillInstall.ts`, `lib/mcpRuntime.ts`, `lib/mcpSetup.ts`, `lib/developmentRuntime.ts` |
 | Google accounts and read tools | `app/AccountsSettings.tsx`, `app/api/accounts/route.ts`, `lib/googleWorkspace.ts`, `lib/googleCredentialStore.ts`, `lib/googleWorkspaceTools.ts`, `lib/googleWorkspacePolicy.ts` |
 | Dictation and the speech runtime | `lib/speechRuntime.ts` (which build, which model), `lib/speechInstall.ts` (download and verify into the profile), `lib/transcribe.ts` (run whisper-cli), `app/recordAudio.ts` + `public/dictation-worklet.js` (the microphone), `app/Dictation.tsx`, `app/SpeechSettings.tsx` |
+| Reading an answer aloud | `lib/speak.ts` (the provider: Windows' synthesiser, or a program with `{text_path}`/`{output_path}`/`{voice}`), `app/SpeakButton.tsx`, `app/api/speech/speak/route.ts`; the silence detector that ends a recording is `lib/endpointing.ts` |
 | What the app's own window may ask the OS for | `electron/app-permissions.js` (clipboard write and audio, nothing else), applied by `electron/http-session.js` and `scripts/ui-shell.cjs` |
 | Packaging and private-data checks | `scripts/release.mjs`, `scripts/release-audit.mjs`, `scripts/audit-source.mjs` |
 
