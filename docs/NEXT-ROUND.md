@@ -311,6 +311,35 @@ Settings → Identity & memory can already remove entries one at a time (`forget
 to look, and the entries are keyed by what was learned rather than by the chat they came from — so
 the offer has to be made at deletion, while the link still exists.
 
+## ui-smoke: the staged model-folder failure no longer shows
+
+The last of the eight, and the only one left undiagnosed. With the folder scan staged to fail
+(`scanFails`, a 500 on `/api/local-models`), clicking **Refresh local models** used to raise
+"Could not scan the model folder." in Settings; it does not now, and `getByRole("alert")` finds
+nothing at all.
+
+What has been ruled out: the file-row assertion further down was a separate, real drift and is fixed
+(rows carry their size, so an exact name matched nothing). Widening the route glob to catch
+`?status=1` was tried and reverted - it made the step pass once and fail the next time, which is a
+sign the staging is racing something rather than missing a request.
+
+What to do next: log the requests *after* the Refresh click, not cumulatively, and find out whether
+the button still re-fetches the list at all or only polls status. If it only polls, the check is
+staging a failure on a request the button no longer makes, and the fix is to stage it where the page
+actually reads the folder.
+
+## Opening a worker chat shows an empty one first
+
+Measured 2026-10-08 while repairing `ui-delegated-routing`. Opening a delegated worker from the
+sidebar fetches its snapshot **three** times and shows nothing until a fourth: clicking the bot and
+clicking the chat are two navigations, the stale-snapshot guard in `app/page.tsx` drops the first (as
+it should), and the transcript lands on the next refresh. For a second or so the panel says "What
+shall we work on?" under a header that says a task is running there.
+
+Harmless for a read-only session that live-updates anyway, which is why it is here and not in the
+list. Worth a look if the guard can keep the navigation it is about to supersede, or if opening a
+worker can reuse the snapshot the parent already has.
+
 ## Two tests failed once in three full parallel runs
 
 `approvals-browser` ("Ask mode: requests the page sends by itself are cancelled and counted") and

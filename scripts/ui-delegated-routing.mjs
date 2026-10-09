@@ -113,6 +113,10 @@ try {
   assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "Stop agent", exact: true }).count(), 0);
   assert.equal(await rail(parent.id).count(), 0, "Worker belongs only to its own bot's sidebar");
+  // The worker's transcript arrives with a later snapshot than the click that opened it: opening the bot and opening
+  // the chat are two navigations, the stale-snapshot guard in app/page.tsx drops the first, and the steps land on the
+  // next refresh. count() takes an instant reading and auto-waits for nothing, so wait for them before counting.
+  await page.locator('.sp-live-steps li[data-state="active"]').first().waitFor();
   assert.equal(await page.locator('.sp-live-steps li[data-state="active"]').count(), 1);
   assert.equal(await page.locator('.sp-live-steps li[data-state="queued"]').count(), 3);
   const work = snapshots.get(child.id).messages[1];

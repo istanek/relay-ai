@@ -292,7 +292,9 @@ smoke: try {
   await page.unroute(`**/api/conversations/${firstId}`); await firstRow.locator(".sp-rail-item").click();
   await page.getByRole("button", { name: "Browse workspace", exact: true }).click();
   const workspaceDialog = page.getByRole("dialog", { name: "Workspace", exact: true });
-  await workspaceDialog.getByRole("button", { name: "ui-result.txt", exact: true }).click();
+  // Each row carries its size now, so its text is the file name and its size, and an exact name
+  // matches nothing. Filtering on the name keeps it off another file without pinning a size that changes.
+  await workspaceDialog.getByRole("button").filter({ hasText: "ui-result.txt" }).click();
   await workspaceDialog.locator("pre code").filter({ hasText: "UI smoke verified" }).waitFor();
   assert.ok((await workspaceDialog.locator(".sp-workspace-root").innerText()).includes(temp.path));
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));

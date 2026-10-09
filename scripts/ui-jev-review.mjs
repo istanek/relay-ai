@@ -102,8 +102,10 @@ try {
       await page.locator(".sp-jev-review").getByText(/not a confirmed error or a verification pass/).waitFor();
       assert.equal(await page.getByRole("button", { name: "Continue task", exact: true }).count(), 0, "a completed run offers no Continue");
       await shot("not-verified-receipt-light.png");
-      // The step list in Run details says the same in words.
-      await page.locator('.sp-run-steps li[data-state="unverified"]').getByText("Not verified", { exact: true }).waitFor();
+      // The step list in Run details says the same in words. It does not repeat the badge's "Jev: not verified"
+      // (lib/reviewPresentation.ts): the state carries the mark and the detail says what was and was not judged.
+      await page.locator('.sp-run-steps li[data-state="unverified"]')
+        .getByText(/neither a verification pass nor a confirmed error/).waitFor();
       // The downloaded run record says the same as the badge.
       const record = await (await sessionFetch(env, url + await page.getByRole("link", { name: "Download full run record", exact: true }).getAttribute("href"))).json();
       assert.deepEqual([record.run.status, record.run.review.label], ["completed", "Jev: not verified"]);
@@ -119,7 +121,9 @@ try {
       await page.locator(".sp-run-outcome").getByText(reason, { exact: false }).waitFor();
       await shot("leaning-dark.png");
       await page.locator(".sp-run-outcome").getByRole("button", { name: "View details", exact: true }).click();
-      await page.getByRole("button", { name: "Continue task", exact: true }).waitFor();
+      // A lean gives continuationBrief something to hand the next run, so the button carries it instead of saying
+      // only "Continue task" (lib/reviewPresentation.ts).
+      await page.getByRole("button", { name: "Continue and address the review", exact: true }).waitFor();
       // The run's reason is the lean, on the Jev step and in the run record, and Run details does not repeat it as an error.
       assert.equal((await (await reviewStep("warning")).locator("small").first().textContent()).trim(), reason);
       await page.locator(".sp-jev-criteria").getByText("Unclear, leaning Flagged", { exact: true }).waitFor();
@@ -143,7 +147,7 @@ try {
       await page.locator(".sp-run-outcome").getByText(reason, { exact: false }).waitFor();
       assert.equal(await badge.getAttribute("title"), "Leans toward a problem: All tests pass (leaning Unmet). Check the answer before relying on it.");
       await page.locator(".sp-run-outcome").getByRole("button", { name: "View details", exact: true }).click();
-      await page.getByRole("button", { name: "Continue task", exact: true }).waitFor();
+      await page.getByRole("button", { name: "Continue and address the review", exact: true }).waitFor();
       assert.equal((await (await reviewStep("warning")).locator("small").first().textContent()).trim(), reason);
       await page.locator(".sp-jev-criteria").getByText("Unclear, leaning Unmet", { exact: true }).waitFor();
       await page.locator(".sp-jev-criteria").getByText("Not shown by evidence 50 % · Unmet 45 % · Met 5 % · confidence 0.20", { exact: true }).waitFor();
@@ -222,7 +226,7 @@ try {
   await tasks.getByRole("button", { name: /· completed · Jev: not verified$/ }).waitFor();
   await shot("tasks-dark.png");
   assert.deepEqual(errors, []);
-  console.log("PASS: not verified (completed, badge with its reason, a neutral ? on the Jev step and Not verified in Tool history, no banner or Continue), leaning on a noul, on a request fit split across both ways to miss it and on a criterion whose \"not shown\" ranks first (needs review with a banner naming where it leans; the step and the run record give the same reason, no separate error line), a claim at 0.62 between step R's margin and today's 0.70 completes not verified, supported (✓), unavailable (!) and concern are distinct; concern -> repair -> partial review completes not verified and keeps the concern step (!) after reopening; the run record, Diagnostics and the Tasks history say the same and a not verified scheduled run counts as delivered; historical reload and both themes checked; a reasoning-only cutoff recovers and writes the file with a visible recovery record.");
+  console.log("PASS: not verified (completed, badge with its reason, a neutral ? on the Jev step and its reason in Tool history, no banner or Continue), leaning on a noul, on a request fit split across both ways to miss it and on a criterion whose \"not shown\" ranks first (needs review with a banner naming where it leans; the step and the run record give the same reason, no separate error line), a claim at 0.62 between step R's margin and today's 0.70 completes not verified, supported (✓), unavailable (!) and concern are distinct; concern -> repair -> partial review completes not verified and keeps the concern step (!) after reopening; the run record, Diagnostics and the Tasks history say the same and a not verified scheduled run counts as delivered; historical reload and both themes checked; a reasoning-only cutoff recovers and writes the file with a visible recovery record.");
 } catch (error) { if (app) await shot("failure.png").catch(() => {}); throw error; }
 finally {
   if (app) await app.close(); if (server?.exitCode === null) { const stopped = once(server, "exit"); server.kill(); await stopped; } await provider.close(); temp.cleanup();

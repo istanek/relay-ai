@@ -109,7 +109,9 @@ try {
   const reviewStep = page.locator(".sp-run-steps li").filter({ hasText: "Reviewing the answer with Jev" });
   assert.deepEqual([await reviewStep.getAttribute("data-state"), (await reviewStep.locator("small").first().textContent()).trim()], ["warning", leanReason]);
   assert.equal(await page.locator(".sp-run-error-detail").count(), 0);
-  await page.getByRole("button", { name: "Continue task", exact: true }).waitFor();
+  // This fixture's review leans toward a problem, so continuationBrief has something to hand the next run and the
+  // button says so (lib/reviewPresentation.ts). "Continue task" is the label when there is no brief to carry.
+  await page.getByRole("button", { name: "Continue and address the review", exact: true }).waitFor();
   await page.getByRole("button", { name: "Hide details" }).click();
   fixture = "failed"; await row.click(); await page.locator('.sp-run-outcome[data-tone="error"]').waitFor();
   assert.equal(await page.locator(".sp-run-outcome").count(), 1);
