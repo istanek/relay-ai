@@ -59,7 +59,9 @@ reserved. Those are gone from the list rather than ticked, so what is left reads
      on sentence one. It is a different shape - a stream rather than a file - and not worth building
      until the file version is in daily use.
 
-3. **The tool catalog still decides the hardware requirement, and the suite is why** — detail below.
+3. **The tool catalog decides the hardware requirement, and the requirement is a 16k model** — the
+   number is now measured, visible in Diagnostics and guarded by a test. Detail below; what is left
+   is a judgement call about whether 16k is acceptable, not a task.
 
 4. **An image costs a flat 4,096 tokens** whatever its resolution (`estimateTokens`, `lib/context.ts`).
    It mattered less when pictures rarely reached the context; 1.5.0 made them flow.
@@ -106,10 +108,23 @@ lighter catalog moves them off. Each is fixable by saying what catalog it is mea
 is what was done — but it means any serious reduction costs a day of re-tuning context tests before
 it can be believed, and that cost, more than any individual tool, is why this has never come down.
 
-**Where the remaining weight is.** Not in the number of tools but in their schemas: the catalog is
-24 tools and 6,233 tokens, and the five largest are a quarter of it. Shortening a description is
-prose with behaviour attached to it, so it wants measuring one tool at a time against a real run,
-not a sweep.
+**Where it actually sits, and why trimming is not the lever.** 11,628 reserved tokens - 7,179 of
+tools, 2,401 of instructions, 2,048 for the run - a floor of 13,000. Local models ship in a handful
+of window sizes (8k, 16k, 32k, 128k), so the floor costs nothing until it crosses one: today it is
+inside a 16k model with 4,756 tokens left for the conversation. The 8k class would need the whole
+thing under 6,976, which with a 2,401-token system prompt means a catalog a third of its size. That
+is a different product, not a trim.
+
+So the work was to stop it drifting instead of to shave it. `catalogBreakdown()` is in Diagnostics -
+tools, instructions, envelope, the floor, and the five largest tools - so adding one is a visible
+decision; and `tests/on-demand-tools.test.mjs` fails when the headroom in a 16k window falls below
+2,000 tokens, which is about four more large tools. Seeing the crossing coming is the whole point,
+because crossing one is the only time this costs anything.
+
+**What is left is a judgement, not a task.** Either a 16k model is an acceptable requirement, in
+which case this is done and the guard keeps it so, or it is not - and then the honest answer is a
+smaller system prompt and a smaller agent, decided deliberately rather than by trimming
+descriptions one at a time.
 
 ## The smaller things
 
