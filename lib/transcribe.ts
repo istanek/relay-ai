@@ -24,6 +24,12 @@ const MIN_AUDIO_BYTES = 44 + AUDIO_RATE / 5 * 2; // A header and a fifth of a se
 
 export const LANGUAGE = "speech.language";
 export const AUTO_STOP = "speech.autoStop";
+export const SPEAK_ANSWERS = "speech.speakAnswers";
+/**
+ * Whether a finished answer is read out without being asked. Off unless turned on: a voice that starts talking by
+ * itself is a thing somebody chooses, not a default to discover in a quiet office.
+ */
+export const speaksAnswers = () => getSetting(SPEAK_ANSWERS) === "on";
 /** Whether a recording ends itself when the sentence does (lib/endpointing.ts). On unless turned off. */
 export const stopsOnSilence = () => getSetting(AUTO_STOP) !== "off";
 /** `auto` detects per recording, which is what someone who dictates in two languages needs and costs one pass. */

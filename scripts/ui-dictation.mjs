@@ -156,6 +156,12 @@ try {
 
   // Reading an answer out loud, through the synthesiser Windows ships - the one provider that needs no download,
   // which is why it is here rather than a mock: what comes back is real audio made by this machine.
+  // Reading answers without being asked is a choice, and it is kept.
+  const aloud = settings.getByLabel("Read answers aloud automatically", { exact: true });
+  assert.equal(await aloud.isChecked(), false, "off until somebody turns it on");
+  await aloud.click();
+  await page.waitForFunction(() => document.querySelector('input[aria-label="Read answers aloud automatically"]')?.checked === true);
+
   // The provider fields are behind "Use a different program" now: one button installs a voice, and only somebody
   // bringing their own program opens this.
   await settings.getByText("Use a different program", { exact: true }).click();

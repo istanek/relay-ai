@@ -7,6 +7,7 @@ import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns
 import { keepIfEqual } from "@/lib/deepEqual";
 import { chatViewReducer, EMPTY_CHAT_VIEW, type RoutingOffer } from "@/lib/chatView";
 import { stepSummary } from "@/lib/responsePresentation";
+import { speakText, stopSpeaking } from "./speakPlayer";
 import TasksPanel from "./TasksPanel";
 import BotAvatar from "./BotAvatar";
 import BotSettings from "./BotSettings";
@@ -1080,6 +1081,35 @@ export default function Home() {
   const pinnedElsewhere = shownRun?.workspace && workspace?.root && !samePath(shownRun.workspace, workspace.root) ? workspace.root : "";
   const visibleTurns = useMemo(() => botConversationTurns(turns, activeBotId, conversationOwner), [turns, activeBotId, conversationOwner]);
   const lastVisibleTurnId = visibleTurns.at(-1)?.id;
+
+  /**
+   * Reading a finished answer out loud, when Settings > Voice says to.
+   *
+   * Only an answer this window watched arrive: `watchedRuns` is filled while a run is running, so opening an old chat
+   * reads nothing back at you, and neither does a reload. Each message is read once - `spokenTurns` outlives
+   * re-renders and conversation switches - and a new run stops whatever is still talking, because by then the answer
+   * being read is the previous question's.
+   */
+  const watchedRuns = useRef(new Set<string>());
+  const spokenTurns = useRef(new Set<string>());
+  const speakAnswers = useRef(false);
+  useEffect(() => {
+    let live = true;
+    void fetch("/api/speech", { cache: "no-store" }).then(response => response.json())
+      .then(status => { if (live) speakAnswers.current = status.speakAnswers === true; })
+      .catch(() => { /* Off, as it is by default. */ });
+    return () => { live = false; };
+  }, [settingsRevision]);
+  useEffect(() => { if (running && runId) { watchedRuns.current.add(runId); stopSpeaking(); } }, [running, runId]);
+  useEffect(() => {
+    if (!speakAnswers.current || running) return;
+    const turn = visibleTurns.at(-1);
+    if (!turn?.done || !turn.run?.id || !watchedRuns.current.has(turn.run.id)) return;
+    const answer = (turn.responses ?? []).filter(part => part.content.trim()).at(-1);
+    if (!answer || spokenTurns.current.has(answer.id)) return;
+    spokenTurns.current.add(answer.id);
+    void speakText(answer.id, answer.content).catch(() => { /* The button on that message says what went wrong. */ });
+  }, [running, visibleTurns]);
   const incomingHandoff = turns.flatMap(turn => turn.responses ?? []).reverse().find(part => part.handoff?.to.id === activeBotId)?.handoff;
   const turnsBeforeTakeover = Math.max(0, handoffTakeoverIndex(turns, activeBotId));
   const botStatus = (botId: string) => {

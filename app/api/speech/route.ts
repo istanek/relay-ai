@@ -1,5 +1,5 @@
 import { cancelSpeechSetup, speechGpu, speechStatus, startSpeechSetup } from "@/lib/speechInstall";
-import { AUTO_STOP, LANGUAGE, speechLanguage, stopsOnSilence } from "@/lib/transcribe";
+import { AUTO_STOP, LANGUAGE, SPEAK_ANSWERS, speaksAnswers, speechLanguage, stopsOnSilence } from "@/lib/transcribe";
 import { saveVoiceSettings, voiceSettings, windowsVoices } from "@/lib/speak";
 import { cancelVoiceSetup, installedVoices, PIPER_VOICES, startVoiceSetup, voiceInstallState } from "@/lib/voiceInstall";
 import { setSetting } from "@/lib/db";
@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const state = () => ({
-  ...speechStatus(), language: speechLanguage(), autoStop: stopsOnSilence(), voice: voiceSettings(),
+  ...speechStatus(), language: speechLanguage(), autoStop: stopsOnSilence(), voice: voiceSettings(), speakAnswers: speaksAnswers(),
   // The voices this can install by itself, which ones are already here, and how a running install is going.
   piper: { offered: PIPER_VOICES.map(entry => ({ id: entry.id, label: entry.label, bytes: entry.model.bytes })), installed: installedVoices(), install: voiceInstallState() },
 });
@@ -30,6 +30,7 @@ export async function POST(request: Request) {
     // happened to be on screen.
     if (body.action === "install") { startSpeechSetup(String(body.model || "base"), { useCuda: body.useCuda === true }); return Response.json(state()); }
     if (body.action === "cancel") { cancelSpeechSetup(); return Response.json(state()); }
+    if (body.action === "speak-answers") { setSetting(SPEAK_ANSWERS, body.speakAnswers === true ? "on" : "off"); return Response.json(state()); }
     if (body.action === "auto-stop") { setSetting(AUTO_STOP, body.autoStop === false ? "off" : "on"); return Response.json(state()); }
     if (body.action === "voice") return Response.json({ ...state(), voice: saveVoiceSettings(body.voice || {}) });
     // One button instead of four fields: downloads Piper and a voice, both pinned, and writes the settings itself.

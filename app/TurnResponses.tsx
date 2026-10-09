@@ -60,7 +60,7 @@ function TurnResponses({ parts, done, onOpenBot }: { parts: ResponsePart[]; done
       {part.content.trim() && <>
         <div className="sp-author"><BotAvatar bot={part.bot} /><strong>{part.bot.name}</strong>{!done && part.id === activeMessageId && <small>Working</small>}</div>
         <div className={`sp-reply${!done && part.id === activeMessageId ? " streaming" : ""}`}><ResponseText content={part.content} live={!done && part.id === activeMessageId} /></div>
-        <div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" /><SpeakButton content={part.content} /></div>
+        <div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" /><SpeakButton id={part.id} content={part.content} /></div>
       </>}
       {/* What the round did, under what it said, while the run is working; the pairing comes from lib/chatTurns.ts.
           A finished turn shows them once for the whole turn instead (StepHistory, app/page.tsx), because by then the

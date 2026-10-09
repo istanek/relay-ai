@@ -15,6 +15,7 @@ type Status = {
   models: { name: string; bytes: number; note: string }[];
   language: string;
   autoStop: boolean;
+  speakAnswers: boolean;
   voice: { provider: "off" | "windows" | "command"; command: string; args: string[]; voice: string; stdin: boolean };
   windowsVoices?: string[];
   /** The CUDA toolkit this machine's driver can run, or null. */
@@ -179,6 +180,16 @@ export default function SpeechSettings() {
           </p>
         </>;
       })()}
+
+      <label className="sp-agent-field"><span>Read answers aloud automatically</span>
+        <input type="checkbox" aria-label="Read answers aloud automatically" checked={status.speakAnswers === true}
+          onChange={event => void act({ action: "speak-answers", speakAnswers: event.target.checked })} />
+      </label>
+      <p className="sp-modal-note">
+        An answer is read when it finishes, in the voice chosen above. Only answers that arrive while you are
+        watching — opening an old chat reads nothing back at you — and each one once. Asking the next question stops
+        it. Without this, every reply still has its own <strong>Read aloud</strong> button beside Copy.
+      </p>
 
       <details className="sp-advanced"><summary>Use a different program</summary>
       {draft && <>
