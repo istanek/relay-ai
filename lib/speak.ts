@@ -63,10 +63,20 @@ const scoped = (name: string, provider: string) => `${name}.${provider}`;
  * asked for with the key (`listVoices`).
  */
 export const OPENAI_VOICES = ["marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer", "verse"] as const;
-/** The older models speak a smaller set; offering a voice they refuse is a 400 at the first answer. */
-const TTS1_VOICES = new Set(["alloy", "ash", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer"]);
+/**
+ * The older models speak a smaller set, and OpenAI refuses the rest with a 400 at the first answer - which is what
+ * happened, with tts-1 asked for a voice only gpt-4o-mini-tts has. Which voices go with which model is therefore not
+ * a note in the interface but a rule here, enforced on save and used to build the list.
+ */
+const TTS1_VOICES = ["alloy", "ash", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer"] as const;
+export const openaiVoicesFor = (model: string): string[] =>
+  model === "tts-1" || model === "tts-1-hd" ? [...TTS1_VOICES] : [...OPENAI_VOICES];
 export const OPENAI_MODELS = ["gpt-4o-mini-tts", "tts-1", "tts-1-hd"] as const;
 export const ELEVENLABS_MODELS = ["eleven_multilingual_v2", "eleven_turbo_v2_5", "eleven_flash_v2_5"] as const;
+
+/** Which voices each OpenAI model speaks, so the list in Settings follows the model without asking the server. */
+export const OPENAI_VOICE_CHOICES: Record<string, string[]> =
+  Object.fromEntries(OPENAI_MODELS.map(model => [model, openaiVoicesFor(model)]));
 
 /** What each service answers to when nothing else is said. */
 export const VOICE_DEFAULTS: Record<string, { model: string; voice: string; baseUrl: string }> = {
@@ -108,6 +118,12 @@ export function saveVoiceSettings(input: Partial<VoiceSettings> & { key?: string
   if (next.provider === "openai" || next.provider === "elevenlabs") {
     if (!next.model.trim()) throw new Error("Name the model that speaks the text.");
     if (!next.voice.trim()) throw new Error("Name the voice.");
+    if (next.provider === "openai" && next.baseUrl.trim().startsWith("https://api.openai.com")) {
+      const allowed = openaiVoicesFor(next.model.trim());
+      if (!allowed.includes(next.voice.trim())) {
+        throw new Error(`${next.model.trim()} speaks ${allowed.join(", ")} — not ${next.voice.trim()}.`);
+      }
+    }
     const base = next.baseUrl.trim();
     try {
       const url = new URL(base);
@@ -251,9 +267,7 @@ async function service(settings: VoiceSettings, spoken: string, signal?: AbortSi
  */
 export async function listVoices(provider: VoiceProvider, signal?: AbortSignal): Promise<{ id: string; label: string }[]> {
   if (provider === "openai") {
-    const model = voiceSettings("openai").model;
-    const older = model === "tts-1" || model === "tts-1-hd";
-    return OPENAI_VOICES.filter(id => !older || TTS1_VOICES.has(id))
+    return openaiVoicesFor(voiceSettings("openai").model)
       .map(id => ({ id, label: id === "marin" || id === "cedar" ? `${id} · best quality` : id }));
   }
   if (provider !== "elevenlabs") return [];

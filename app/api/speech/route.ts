@@ -1,6 +1,6 @@
 import { cancelSpeechSetup, speechGpu, speechStatus, startSpeechSetup } from "@/lib/speechInstall";
 import { AUTO_STOP, LANGUAGE, SPEAK_ANSWERS, speaksAnswers, speechLanguage, stopsOnSilence } from "@/lib/transcribe";
-import { ELEVENLABS_MODELS, listVoices, OPENAI_MODELS, saveVoiceSettings, VOICE_DEFAULTS, voiceSettings, voiceSettingsByProvider, windowsVoices } from "@/lib/speak";
+import { ELEVENLABS_MODELS, listVoices, OPENAI_MODELS, OPENAI_VOICE_CHOICES, saveVoiceSettings, VOICE_DEFAULTS, voiceSettings, voiceSettingsByProvider, windowsVoices } from "@/lib/speak";
 import { setSetting } from "@/lib/db";
 import { sameOriginJson } from "@/lib/http";
 
@@ -13,6 +13,9 @@ const state = () => ({
   // rather than a blank form or the last provider's name.
   voiceDefaults: VOICE_DEFAULTS, voices: voiceSettingsByProvider(),
   voiceModels: { openai: [...OPENAI_MODELS], elevenlabs: [...ELEVENLABS_MODELS] },
+  // Which voices each OpenAI model speaks: the list in Settings follows the model straight away, rather than a
+  // save later, which is how tts-1 came to be asked for a voice only gpt-4o-mini-tts has.
+  openaiVoices: OPENAI_VOICE_CHOICES,
 });
 
 export async function GET(request: Request) {

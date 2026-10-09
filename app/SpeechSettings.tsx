@@ -21,6 +21,7 @@ type Status = {
   /** What the chosen service can speak with: OpenAI's published list, or the voices this ElevenLabs key has. */
   voiceChoices?: { id: string; label: string }[];
   voiceModels?: Record<string, string[]>;
+  openaiVoices?: Record<string, string[]>;
   voice: { provider: "off" | "windows" | "openai" | "elevenlabs" | "command"; command: string; args: string[]; voice: string; stdin: boolean; model: string; baseUrl: string; keyConfigured: boolean };
   windowsVoices?: string[];
   /** The CUDA toolkit this machine's driver can run, or null. */
@@ -191,18 +192,28 @@ export default function SpeechSettings() {
               onChange={event => setDraft({ ...draft, key: event.target.value })} />
           </label>
           <label className="sp-agent-field"><span>Model</span>
-            <select aria-label="Voice model" value={draft.model} onChange={event => { setDraft({ ...draft, model: event.target.value }); void read(); }}>
+            <select aria-label="Voice model" value={draft.model} onChange={event => {
+              const model = event.target.value;
+              // A voice the new model does not speak is a 400 at the first answer, so it moves with the model.
+              const allowed = draft.provider === "openai" ? status.openaiVoices?.[model] : undefined;
+              setDraft({ ...draft, model, ...(allowed && !allowed.includes(draft.voice) ? { voice: allowed[0] } : {}) });
+            }}>
               {(status.voiceModels?.[draft.provider] ?? []).concat(status.voiceModels?.[draft.provider]?.includes(draft.model) || !draft.model ? [] : [draft.model])
                 .map(model => <option key={model} value={model}>{model}</option>)}
             </select>
           </label>
           <label className="sp-agent-field"><span>Voice</span>
-            {(status.voiceChoices ?? []).length > 0
-              ? <select aria-label="Service voice" value={draft.voice} onChange={event => setDraft({ ...draft, voice: event.target.value })}>
-                  {(status.voiceChoices ?? []).concat((status.voiceChoices ?? []).some(choice => choice.id === draft.voice) || !draft.voice ? [] : [{ id: draft.voice, label: draft.voice }])
-                    .map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
-                </select>
-              : <input aria-label="Service voice" value={draft.voice} onChange={event => setDraft({ ...draft, voice: event.target.value })} />}
+            {(() => {
+              // OpenAI's are known from the model alone; ElevenLabs' come from the account, with the key.
+              const choices = draft.provider === "openai"
+                ? (status.openaiVoices?.[draft.model] ?? []).map(id => ({ id, label: id === "marin" || id === "cedar" ? `${id} · best quality` : id }))
+                : (status.voiceChoices ?? []);
+              if (!choices.length) return <input aria-label="Service voice" value={draft.voice} onChange={event => setDraft({ ...draft, voice: event.target.value })} />;
+              const shown = choices.some(choice => choice.id === draft.voice) || !draft.voice ? choices : [...choices, { id: draft.voice, label: draft.voice }];
+              return <select aria-label="Service voice" value={draft.voice} onChange={event => setDraft({ ...draft, voice: event.target.value })}>
+                {shown.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+              </select>;
+            })()}
           </label>
           {draft.provider === "elevenlabs" && !(status.voiceChoices ?? []).length && <p className="sp-modal-note">Save the key and the voices from your library are listed here.</p>}
           <p className="sp-modal-note">

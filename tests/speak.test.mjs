@@ -113,7 +113,7 @@ test("an empty answer, and one nobody would sit through, are both refused", asyn
 test("a saved key is written to this profile's configuration and nowhere else", async () => {
   const { existsSync, readFileSync } = await import("node:fs");
   const root = profile();
-  saveVoiceSettings({ provider: "openai", model: "m", voice: "v", baseUrl: "https://api.openai.com/v1", key: "sk-fixture-key" });
+  saveVoiceSettings({ provider: "openai", model: "gpt-4o-mini-tts", voice: "alloy", baseUrl: "https://api.openai.com/v1", key: "sk-fixture-key" });
   const here = join(root, "config.env");
   assert.equal(existsSync(here), true, "the profile's own file");
   assert.match(readFileSync(here, "utf8"), /SPEECH_OPENAI_KEY=/);
@@ -163,4 +163,22 @@ test("a service has to be named, reachable over TLS, and hold a key", async () =
   assert.throws(() => saveVoiceSettings({ ...base, baseUrl: "https://api.openai.com/v1", model: " " }), /Name the model/);
   assert.throws(() => saveVoiceSettings({ ...base, baseUrl: "https://api.openai.com/v1", voice: " " }), /Name the voice/);
   assert.throws(() => saveVoiceSettings({ provider: "elevenlabs", model: "m", voice: "v", baseUrl: "https://api.elevenlabs.io/v1" }), /API key/);
+});
+
+test("a voice the chosen model cannot speak is refused here, not by OpenAI", async () => {
+  const { openaiVoicesFor, OPENAI_VOICE_CHOICES } = await import("../lib/speak.ts");
+  profile();
+  const base = { provider: "openai", baseUrl: "https://api.openai.com/v1", key: "sk-fixture-key" };
+  // Measured against the real thing: tts-1 answered 400 with exactly this list, for a voice only the newer model has.
+  assert.deepEqual(openaiVoicesFor("tts-1"), ["alloy", "ash", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer"]);
+  assert.equal(openaiVoicesFor("tts-1-hd").includes("marin"), false);
+  assert.equal(openaiVoicesFor("gpt-4o-mini-tts").includes("marin"), true);
+  assert.equal(openaiVoicesFor("gpt-4o-mini-tts").includes("cedar"), true);
+  assert.deepEqual(Object.keys(OPENAI_VOICE_CHOICES).sort(), ["gpt-4o-mini-tts", "tts-1", "tts-1-hd"]);
+
+  assert.throws(() => saveVoiceSettings({ ...base, model: "tts-1", voice: "marin" }), /tts-1 speaks .*not marin/);
+  assert.equal(saveVoiceSettings({ ...base, model: "tts-1", voice: "nova" }).voice, "nova");
+  assert.equal(saveVoiceSettings({ ...base, model: "gpt-4o-mini-tts", voice: "cedar" }).voice, "cedar");
+  // Another service behind an OpenAI-compatible address has its own voices; only OpenAI's own list is enforced.
+  assert.equal(saveVoiceSettings({ ...base, baseUrl: "https://voices.example.com/v1", model: "tts-1", voice: "anything" }).voice, "anything");
 });
