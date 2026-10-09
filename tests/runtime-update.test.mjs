@@ -123,3 +123,20 @@ test("a hand-placed engine is never called behind, because replacing it was neve
   assert.equal(await checkEngineUpdate(Date.now()), null);
   assert.equal(lastEngineCheck(), null);
 });
+
+test("with nothing of ours installed, the daily check never reaches the network", async () => {
+  // GitHub's catalog is read unauthenticated: sixty requests an hour for this whole machine, shared by the engine
+  // installer, the speech installer and this. A fresh profile asking on every start - which is every UI check, and
+  // every new install - spent that budget on an answer the next line threw away.
+  const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
+  Object.assign(process.env, { SPARK_CHAT_DB: join(temp.path, "db.sqlite"), SPARK_AGENT_HOME: join(temp.path, "agent") });
+  const before = globalThis.fetch;
+  let asked = 0;
+  globalThis.fetch = (...args) => { asked += 1; return before(...args); };
+  cleanups.push(() => { globalThis.fetch = before; });
+  try {
+    assert.equal(await checkEngineUpdate(Date.now()), null);
+    assert.equal(asked, 0, "nothing installed, nothing asked");
+    assert.equal(lastEngineCheck(), null);
+  } finally { globalThis.fetch = before; }
+});

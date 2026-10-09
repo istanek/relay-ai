@@ -305,6 +305,11 @@ export function lastEngineCheck(): EngineCheck | null {
 export async function checkEngineUpdate(now = Date.now(), signal?: AbortSignal) {
   const previous = lastEngineCheck();
   if (previous && now - previous.at < ENGINE_CHECK_EVERY_MS) return previous;
+  // Nothing installed by us, nothing to be behind: asked before the network, because the catalog is read
+  // unauthenticated and that budget is sixty an hour for this whole machine - the engine installer, the speech
+  // installer and this. A fresh profile that asks on every start spends it on an answer it then throws away.
+  const current = installedRuntime();
+  if (!current?.managed) { setSetting(ENGINE_CHECK, ""); return null; }
   const status = await runtimeUpdateStatus(signal);
   if (!status.updatable || !status.installed?.release || !status.latest?.release) { setSetting(ENGINE_CHECK, ""); return null; }
   const check: EngineCheck = { at: now, installed: status.installed.release, installedAt: status.installed.installed,
