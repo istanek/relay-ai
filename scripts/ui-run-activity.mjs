@@ -153,6 +153,29 @@ try {
   await page.getByRole("button", { name: "Save settings", exact: true }).click(); await page.getByRole("region", { name: "Settings", exact: true }).waitFor({ state: "hidden" });
   assert.equal((await api("/api/agent-settings")).settings.maxRounds, 0);
   proof.checks.explicitAndAutomaticAttemptSettingsPersist = true;
+  // Deleting a chat that taught the bot something says so, and offers to forget it. A chat that taught nothing goes
+  // without a question, as it always has.
+  await app.evaluate((_electron, { conversation }) => {
+    const db = globalThis.sparkChatDb, now = Date.now();
+    db.prepare("INSERT INTO agent_memories(id,bot_id,scope,key,value,author,source_conversation_id,created,updated) VALUES(?,?,?,?,?,?,?,?,?)")
+      .run(`${conversation.id}-note`, "spark", "global", "deploy-host", "builds run on the ARM box", "agent", conversation.id, now, now);
+  }, { conversation: reasoningOnly });
+  await page.reload();
+  await page.getByRole("button", { name: `Delete ${complete.title}`, exact: true }).click();
+  await page.getByRole("dialog", { name: "Delete chat", exact: true }).waitFor({ state: "detached", timeout: 2000 }).catch(() => {});
+  assert.equal(await page.getByRole("dialog", { name: "Delete chat", exact: true }).count(), 0, "a chat that taught nothing is deleted without a question");
+  const confirm = page.getByRole("dialog", { name: "Delete chat", exact: true });
+  await page.getByRole("button", { name: `Delete ${reasoningOnly.title}`, exact: true }).click();
+  await confirm.waitFor();
+  await confirm.getByText("deploy-host", { exact: false }).waitFor();
+  await confirm.getByLabel("Also forget what was learned here", { exact: true }).click();
+  await confirm.getByRole("button", { name: "Delete and forget", exact: true }).click();
+  await confirm.waitFor({ state: "detached" });
+  await page.locator(`[data-conversation-id="${reasoningOnly.id}"]`).waitFor({ state: "detached" });
+  assert.equal((await api(`/api/agent-memory?workspace=${encodeURIComponent(workspace)}`)).memories?.some(note => note.key === "deploy-host") ?? false, false,
+    "what that chat taught went with it");
+  proof.checks.deletingAChatOffersToForgetWhatItTaught = true;
+
   assert.deepEqual(errors, []); proof.passed = true;
   console.log(`PASS actual native UI/API: collapsed repeated rounds, final bot attribution, earlier image/code, task budget labels and Auto settings. Synthetic history, no model calls. Evidence: ${output}`);
 } catch (error) { proof.error = String(error); throw error; }

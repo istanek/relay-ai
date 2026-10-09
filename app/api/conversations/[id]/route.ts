@@ -20,12 +20,19 @@ export const dynamic = "force-dynamic";
 
 type Context = { params: Promise<{ id: string }> };
 
-export async function GET(_request: Request, context: Context) {
+export async function GET(request: Request, context: Context) {
   const { id } = await context.params;
 
   const conversation = getConversation(id);
   if (!conversation) {
     return Response.json({ error: "No such conversation." }, { status: 404 });
+  }
+  // What this chat taught, asked for on its own: the delete control has to know before it deletes, and the whole
+  // snapshot is far more than that question needs.
+  if (new URL(request.url).searchParams.get("memories") === "1") {
+    const { conversationMemories } = await import("@/lib/agentMemory");
+    const learned = conversationMemories(conversationFamily(id));
+    return Response.json({ memories: learned.length, keys: learned.slice(0, 5).map(row => row.key) }, { headers: { "cache-control": "no-store" } });
   }
 
   if (!activeRun(id)) repairInterruptedCalls(id);
@@ -124,10 +131,10 @@ export async function PATCH(request: Request, context: Context) {
   return Response.json({ conversation: getConversation(id) });
 }
 
-export async function DELETE(_request: Request, context: Context) {
+export async function DELETE(request: Request, context: Context) {
   const { id } = await context.params;
   if (getConversationDelegation(id)) return Response.json({ error: "Delegated worker chats are read-only. Manage this chat from its parent." }, { status: 409 });
-  const { removeJournalFiles, exportAgentMemories } = await import("@/lib/agentMemory");
+  const { removeJournalFiles, exportAgentMemories, forgetConversationMemories } = await import("@/lib/agentMemory");
   const family = conversationFamily(id);
   if (family.some(member => activeRun(member))) return Response.json({ error: "Stop the running agent and its workers before deleting this conversation." }, { status: 409 });
   const runs = family.flatMap(member => listRuns(member));
@@ -136,7 +143,9 @@ export async function DELETE(_request: Request, context: Context) {
   }
   for (const run of runs) releaseWorkspaceWriter(run.id);
   for (const member of family) removeJournalFiles(member);
+  // Before the delete: source_conversation_id is ON DELETE SET NULL, so afterwards there is nothing left to match on.
+  const forgotten = new URL(request.url).searchParams.get("forget") === "1" ? forgetConversationMemories(family) : 0;
   deleteConversation(id);
   exportAgentMemories();
-  return Response.json({ ok: true });
+  return Response.json({ ok: true, forgotten });
 }

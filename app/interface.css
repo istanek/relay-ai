@@ -502,6 +502,14 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-markdown-preview img, .sp-image-preview img { max-width: 100%; height: auto; object-fit: contain; }
 .sp-image-preview { flex: 1; overflow: auto; min-height: 0; padding: 24px; }
 .sp-run-steps { display: grid; gap: 12px; list-style: none; padding: 0; margin: 20px 0; }
+/* A finished run's steps: one quiet line under the answer, the list one click away and not mounted until then. */
+.sp-done-steps > summary { display: inline-flex; align-items: center; gap: 6px; margin: 10px 0 0; padding: 3px 7px; border-radius: 6px; color: var(--sp-muted); font-size: 11px; cursor: pointer; list-style: none; }
+.sp-done-steps > summary::-webkit-details-marker { display: none; }
+.sp-done-steps > summary::before { content: "›"; display: inline-block; transition: transform 120ms ease; }
+.sp-done-steps[open] > summary::before { transform: rotate(90deg); }
+.sp-done-steps > summary:hover { background: var(--sp-inset); color: var(--sp-ink); }
+.sp-done-steps .sp-run-steps { margin: 10px 0 4px; font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { .sp-done-steps > summary::before { transition: none; } }
 .sp-run-steps li { display: flex; gap: 10px; align-items: flex-start; }
 .sp-run-steps li > span { color: var(--sp-accent); width: 18px; }.sp-run-steps strong { font-weight: 500; }
 .sp-run-steps small { display: block; overflow-wrap: anywhere; }.sp-run-steps [data-state=error] { color: #c44b50; }

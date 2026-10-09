@@ -3,9 +3,10 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ICONS, type IconName } from "@/lib/icons";
 import { sseData } from "@/lib/sse";
-import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns, type ConversationSnapshot, type Turn } from "@/lib/chatTurns";
+import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns, type ConversationSnapshot, type Stage, type Turn } from "@/lib/chatTurns";
 import { keepIfEqual } from "@/lib/deepEqual";
 import { chatViewReducer, EMPTY_CHAT_VIEW, type RoutingOffer } from "@/lib/chatView";
+import { stepSummary } from "@/lib/responsePresentation";
 import TasksPanel from "./TasksPanel";
 import BotAvatar from "./BotAvatar";
 import BotSettings from "./BotSettings";
@@ -26,7 +27,7 @@ import RunReceiptView from "./RunReceiptView";
 import LocalModelsPage, { type LocalView } from "./LocalModelsPage";
 import ToolApproval from "./ToolApproval";
 import type { OfflineModel as LocalModel } from "@/lib/offlineModels";
-import TurnResponses from "./TurnResponses";
+import TurnResponses, { StepRows } from "./TurnResponses";
 import { botConversationTurns, handoffTakeoverIndex } from "@/lib/botConversationView";
 import CodeReview, { CodeReviewContext, CopyCodeButton, type ReviewTarget } from "./CodeReview";
 import { BrowserViewButton } from "./BrowserView";
@@ -156,6 +157,26 @@ type ChatTurnProps = {
  * tick; a long chat must not render with it, because each reply is markdown with highlighted code (0.35-0.42 s for
  * 40 long turns, scripts/ui-scroll-perf.mjs). A turn renders again only when the reducer gives it a new object.
  */
+/**
+ * What a finished turn did, in one line under its answer, with the list one click away in place.
+ *
+ * It used to vanish: the steps were on screen while the run worked and then only a count in the summary of a closed
+ * "Run details", which also holds the receipt, the review and the task ledger - three clicks and a lot of scrolling
+ * from the answer they explain. They are a turn's rather than a round's, because by the time a turn is finished the
+ * rounds that made them are themselves folded into the run history.
+ *
+ * The rows are not in the page until the line is opened: forty turns of steps is what made this fold in the first
+ * place, and a chat that renders them all is what scripts/ui-scroll-perf.mjs measures.
+ */
+function StepHistory({ stages }: { stages: Stage[] }) {
+  const [open, setOpen] = useState(false);
+  if (!stages.length) return null;
+  return <details className="sp-done-steps" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{stepSummary(stages)}</summary>
+    {open && <StepRows steps={stages} />}
+  </details>;
+}
+
 const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, onOpenBot, onReviewFile, onOpenConversation, onContinue }: ChatTurnProps) {
   const parts = useMemo(() => turn.responses?.length ? turn.responses : [{ id: turn.id, bot, content: turn.reply, thinking: turn.thinking }],
     [turn.responses, turn.id, turn.reply, turn.thinking, bot]);
@@ -163,6 +184,7 @@ const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, on
     {turn.question && <div className="sp-prompt"><p className="sp-said">{turn.question}</p><div className="sp-message-actions"><CopyCodeButton content={turn.question} label="Copy prompt" /></div></div>}
     <AttachmentChips items={turn.attachments} root={turn.run?.workspace} />
     <TurnResponses parts={parts} done={turn.done || historical} onOpenBot={onOpenBot} />
+    {(turn.done || historical) && <StepHistory stages={turn.stages} />}
 
     {!historical && <RunReceiptView onReviewFile={onReviewFile} onOpenConversation={onOpenConversation} run={turn.run} stats={turn.stats} error={turn.error} steps={turn.stages.length} stages={turn.stages}
       onContinue={canContinue ? onContinue : undefined} />}
@@ -178,6 +200,9 @@ export default function Home() {
   const [botEditor, setBotEditor] = useState<BotProfile | "new" | null>(null);
   const [botSaving, setBotSaving] = useState(false);
   const [taskToEdit, setTaskToEdit] = useState<string | undefined>();
+  /** A chat whose deletion is waiting to be confirmed, because it taught the active bot something. */
+  const [chatToDelete, setChatToDelete] = useState<{ id: string; title: string; memories: number; keys: string[] } | null>(null);
+  const [forgetToo, setForgetToo] = useState(false);
   const lastBotChats = useRef<Record<string, string>>({});
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const conversationListRevision = useRef(0);
@@ -634,12 +659,12 @@ export default function Home() {
   };
 
   const removeConversation = useCallback(
-    async (id: string) => {
+    async (id: string, forget = false) => {
       if (running) return;
       if (!canLeaveEditor()) return;
       const navigation = navigationRef.current;
       try {
-        const response = await fetch(`/api/conversations/${id}`, { method: "DELETE" });
+        const response = await fetch(`/api/conversations/${id}${forget ? "?forget=1" : ""}`, { method: "DELETE" });
         if (!response.ok) throw new Error("Could not delete this chat. Try again.");
         conversationListRevision.current += 1;
         setConversations(current => current.filter(item => item.id !== id));
@@ -890,6 +915,24 @@ export default function Home() {
   const openBotView = useCallback((botId: string) => { const id = activeIdRef.current; if (id) void openConversation(id, botId); }, [openConversation]);
   const openConversationById = useCallback((id: string) => void openConversation(id), [openConversation]);
 
+  /**
+   * Deleting a chat does not unlearn what it taught: `agent_memories` keeps its rows and only forgets where they
+   * came from, which is the point of a memory that outlives a chat - and a surprise to anybody who deleted the chat
+   * to be rid of what was in it. So a chat that taught something asks first and offers to forget it too. One that
+   * taught nothing has nothing to say, and goes straight away as it always did.
+   */
+  const askToRemove = useCallback(async (id: string, title: string) => {
+    if (running || !canLeaveEditor()) return;
+    let learned = { memories: 0, keys: [] as string[] };
+    try {
+      const response = await fetch(`/api/conversations/${id}?memories=1`, { cache: "no-store" });
+      if (response.ok) learned = await response.json();
+    } catch { /* Unreadable: delete as before rather than block on a count. */ }
+    if (!learned.memories) { void removeConversation(id); return; }
+    setForgetToo(false);
+    setChatToDelete({ id, title, memories: learned.memories, keys: learned.keys || [] });
+  }, [running, canLeaveEditor, removeConversation]);
+
   useEffect(() => {
     const timer = setInterval(() => void loadConversations(), 2000);
     return () => clearInterval(timer);
@@ -1127,7 +1170,7 @@ export default function Home() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => void removeConversation(conversation.id)}
+                      onClick={() => void askToRemove(conversation.id, conversation.title)}
                       disabled={running}
                       aria-label={`Delete ${conversation.title}`}
                     >
@@ -1241,6 +1284,31 @@ export default function Home() {
           <code className="sp-delete-model-path">{deleteCandidate.deleteDirectory || deleteCandidate.file}</code>
           {deleteError && <p role="alert" className="sp-modal-warn">{deleteError}</p>}
           <footer><button type="button" disabled={localBusy === "delete"} onClick={() => setDeleteCandidate(null)}>Cancel</button><button type="button" className="sp-delete-model-confirm" disabled={localBusy === "delete"} onClick={() => void deleteModel()}>{localBusy === "delete" ? "Removing…" : deleteCandidate.external ? "Hide from list" : "Delete model files"}</button></footer>
+        </div>
+      </div>}
+      {chatToDelete && <div className="sp-modal" role="dialog" aria-modal="true" aria-label="Delete chat">
+        <div className="sp-modal-card">
+          <header><h2>Delete this chat?</h2><button type="button" aria-label="Close delete confirmation" onClick={() => setChatToDelete(null)}>×</button></header>
+          <p><strong>{chatToDelete.title}</strong></p>
+          <p className="sp-modal-note">
+            The messages and the run records go. Files in the workspace stay where they are, and so does what the bot
+            learned here — a memory outlives the chat it came from, which is what makes it a memory.
+          </p>
+          <label className="sp-agent-field"><span>Also forget what was learned here</span>
+            <input type="checkbox" aria-label="Also forget what was learned here" checked={forgetToo} onChange={event => setForgetToo(event.target.checked)} />
+          </label>
+          <p className="sp-modal-note">
+            {chatToDelete.memories} {chatToDelete.memories === 1 ? "note" : "notes"} came from this chat
+            {chatToDelete.keys.length > 0 && <>: {chatToDelete.keys.join(", ")}{chatToDelete.memories > chatToDelete.keys.length ? ", …" : ""}</>}.
+            They can also be removed one at a time in Settings › Identity &amp; memory — but only from here can they be
+            found by the chat they came from, because deleting it clears that link.
+          </p>
+          <footer>
+            <button type="button" onClick={() => setChatToDelete(null)}>Cancel</button>
+            <button type="button" className="sp-delete-model-confirm" onClick={() => { const target = chatToDelete; setChatToDelete(null); void removeConversation(target.id, forgetToo); }}>
+              {forgetToo ? "Delete and forget" : "Delete chat"}
+            </button>
+          </footer>
         </div>
       </div>}
       {routingOffer && <BotRoutingPrompt current={activeBot} suggested={routingOffer.bot} reason={routingOffer.reason}

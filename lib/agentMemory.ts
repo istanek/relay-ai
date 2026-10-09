@@ -99,6 +99,30 @@ export function putAgentMemory(input: { scope: "global" | "workspace"; key: stri
     .run(id, botId, scope, key, value, source ? "agent" : "user", source?.conversationId ?? null, message?.id ?? null, previous?.created ?? now, now);
   exportAgentMemories(botId); return db().prepare("SELECT * FROM agent_memories WHERE id = ?").get(id) as AgentMemoryEntry;
 }
+/**
+ * What a conversation taught, counted by the bot that learned it.
+ *
+ * `source_conversation_id` is `ON DELETE SET NULL`, which is the right default - a memory that outlives the chat it
+ * came from is the whole point of having one - but it means the link is gone the moment the chat is. So the count has
+ * to be taken before the delete, and the offer to forget made there.
+ */
+export function conversationMemories(conversationIds: readonly string[]): { id: string; botId: string; key: string }[] {
+  if (!conversationIds.length) return [];
+  const marks = conversationIds.map(() => "?").join(",");
+  return (db().prepare(`SELECT id, bot_id, key FROM agent_memories WHERE source_conversation_id IN (${marks}) ORDER BY updated DESC`)
+    .all(...conversationIds) as { id: string; bot_id: string; key: string }[]).map(row => ({ id: row.id, botId: row.bot_id, key: row.key }));
+}
+
+/** Forgets exactly those, and rewrites the MEMORY.md files of every bot that lost one. */
+export function forgetConversationMemories(conversationIds: readonly string[]): number {
+  const found = conversationMemories(conversationIds);
+  if (!found.length) return 0;
+  const marks = conversationIds.map(() => "?").join(",");
+  const removed = db().prepare(`DELETE FROM agent_memories WHERE source_conversation_id IN (${marks})`).run(...conversationIds);
+  for (const botId of new Set(found.map(row => row.botId))) exportAgentMemories(botId);
+  return Number(removed.changes);
+}
+
 export function forgetAgentMemory(id: string, workspace: string, expectedUpdated: number, botId = "spark") {
   const result = db().prepare("DELETE FROM agent_memories WHERE id = ? AND updated = ? AND bot_id = ? AND (scope = 'global' OR scope = ?)").run(id, expectedUpdated, memoryBotId(botId), scopeFor(workspace));
   if (!result.changes) throw new Error("Memory was not found or changed. Refresh before deleting it.");

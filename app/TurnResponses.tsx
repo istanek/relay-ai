@@ -41,6 +41,16 @@ const ResponseText = memo(function ResponseText({ content, live = false }: { con
   return useMemo(() => live ? renderMarkdown(shown, COMPONENTS) : finished.get(shown), [shown, live]);
 });
 
+/** The rows themselves, shared by the live list and the folded one so they cannot drift apart. */
+export function StepRows({ steps }: { steps: NonNullable<ResponsePart["steps"]> }) {
+  return <ol className="sp-run-steps" aria-label="Steps">
+    {steps.map(step => <li key={step.id} data-state={step.state}>
+      <span aria-hidden="true">{step.state === "active" ? "◌" : step.state === "queued" ? "○" : step.state === "done" ? "✓" : step.state === "unverified" ? "?" : "!"}</span>
+      <div><strong>{step.label}</strong>{step.detail && <small>{step.detail}</small>}<StageAttachments attachments={step.attachments} /></div>
+    </li>)}
+  </ol>;
+}
+
 function TurnResponses({ parts, done, onOpenBot }: { parts: ResponsePart[]; done: boolean; onOpenBot?: (botId: string) => void }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   // Live: every round the agent has written stays on screen, in order. Finished: the answer, with the rest in history.
@@ -52,14 +62,10 @@ function TurnResponses({ parts, done, onOpenBot }: { parts: ResponsePart[]; done
         <div className={`sp-reply${!done && part.id === activeMessageId ? " streaming" : ""}`}><ResponseText content={part.content} live={!done && part.id === activeMessageId} /></div>
         <div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" /><SpeakButton content={part.content} /></div>
       </>}
-      {/* What the round did, under what it said, while the run is working. A finished turn folds these into its
-          receipt instead, so an old chat stays short; the pairing comes from lib/chatTurns.ts. */}
-      {!done && part.steps?.length ? <ol className="sp-run-steps sp-live-steps" aria-label="Steps">
-        {part.steps.map(step => <li key={step.id} data-state={step.state}>
-          <span aria-hidden="true">{step.state === "active" ? "◌" : step.state === "queued" ? "○" : step.state === "done" ? "✓" : step.state === "unverified" ? "?" : "!"}</span>
-          <div><strong>{step.label}</strong>{step.detail && <small>{step.detail}</small>}<StageAttachments attachments={step.attachments} /></div>
-        </li>)}
-      </ol> : null}
+      {/* What the round did, under what it said, while the run is working; the pairing comes from lib/chatTurns.ts.
+          A finished turn shows them once for the whole turn instead (StepHistory, app/page.tsx), because by then the
+          rounds that made them are themselves folded into the run history above. */}
+      {!done && part.steps?.length ? <div className="sp-live-steps"><StepRows steps={part.steps} /></div> : null}
       {part.handoff && <div className="sp-handoff" role="status"><BotAvatar bot={part.handoff.from} /><span>{part.handoff.from.name} → {part.handoff.to.name}<small>{part.handoff.reason}</small></span><BotAvatar bot={part.handoff.to} />{onOpenBot && <button type="button" onClick={() => onOpenBot(part.handoff!.to.id)}>Open {part.handoff.to.name} task</button>}</div>}
     </section>)}
     {history.length > 0 && <details className={styles.history} aria-label="Run activity" open={historyOpen} onToggle={event => setHistoryOpen(event.currentTarget.open)}>

@@ -123,3 +123,18 @@ test("a run that wrote no document opens the picture it looked at", () => {
   assert.equal(opened({ changes: [], viewed: [{ path: "a.png" }, { path: "b.png" }] }).path, "b.png");
   assert.equal(opened({ changes: [] }), null);
 });
+
+test("a finished round says in one line what it did", async () => {
+  const { stepSummary } = await import("../lib/responsePresentation.ts");
+  const step = (id, label, state = "done") => ({ id, label, state });
+  assert.equal(stepSummary([]), "");
+  assert.equal(stepSummary([step("a", "Read file")]), "1 step · Read file");
+  // Repeats say less than the count does, so each label appears once, in the order it happened.
+  assert.equal(stepSummary([step("a", "Read file"), step("b", "Read file"), step("c", "Search the web")]),
+    "3 steps · Read file · Search the web");
+  assert.equal(stepSummary([step("a", "One"), step("b", "Two"), step("c", "Three"), step("d", "Four")]),
+    "4 steps · One · Two · Three · …");
+  // A failure is the one thing worth saying before the list is opened.
+  assert.equal(stepSummary([step("a", "Run command", "error"), step("b", "Write file")]),
+    "2 steps · Run command · Write file · 1 failed");
+});

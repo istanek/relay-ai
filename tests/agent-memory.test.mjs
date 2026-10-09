@@ -238,3 +238,38 @@ test("direct Google settings require an engine ID and keep their key private", a
   assert.equal((await saveSettings(request({ ...saved.settings, connections: { ...saved.connections, searchProvider: "duckduckgo", removeGoogleKey: true } }))).status, 200);
   assert.equal(connectionSettings().googleKeyConfigured, false);
 });
+
+test("a chat's notes can be found by the chat, and forgotten with it", async () => {
+  const { conversationMemories, forgetConversationMemories, listAgentMemories, putAgentMemory } = await import("../lib/agentMemory.ts");
+  const { createConversation, deleteConversation, closeDb } = await import("../lib/db.ts");
+  const { tempWorkspace } = await import("./helpers.mjs");
+  const temp = tempWorkspace();
+  const before = { ...process.env };
+  try {
+    Object.assign(process.env, { SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_AGENT_HOME: join(temp.path, "agent") });
+    const taught = createConversation("Taught something", "spark");
+    const other = createConversation("Taught something else", "spark");
+    putAgentMemory({ scope: "global", key: "deploy-host", value: "builds run on the ARM box" }, temp.path, { conversationId: taught.id });
+    putAgentMemory({ scope: "global", key: "review-rule", value: "two approvals" }, temp.path, { conversationId: taught.id });
+    putAgentMemory({ scope: "global", key: "unrelated", value: "kept" }, temp.path, { conversationId: other.id });
+
+    assert.deepEqual(conversationMemories([taught.id]).map(row => row.key).sort(), ["deploy-host", "review-rule"]);
+    assert.deepEqual(conversationMemories([]).length, 0);
+
+    // Deleting without forgetting leaves them, which is the behaviour that surprised somebody: the link goes, the
+    // note stays, and the bot quotes it back.
+    deleteConversation(other.id);
+    assert.equal(listAgentMemories(temp.path, "", "spark").some(row => row.key === "unrelated"), true);
+    assert.deepEqual(conversationMemories([other.id]), [], "and it can no longer be found by its chat");
+
+    assert.equal(forgetConversationMemories([taught.id]), 2);
+    const left = listAgentMemories(temp.path, "", "spark").map(row => row.key);
+    assert.deepEqual(left.sort(), ["unrelated"], "only what that chat taught is gone");
+    assert.equal(forgetConversationMemories([taught.id]), 0, "and asking again removes nothing");
+  } finally {
+    closeDb();
+    for (const key of Object.keys(process.env)) if (!(key in before)) delete process.env[key];
+    Object.assign(process.env, before);
+    temp.cleanup();
+  }
+});

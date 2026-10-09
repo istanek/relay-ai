@@ -346,6 +346,17 @@ try {
   await page.getByRole("button", { name: "Review notes.md", exact: true }).click();
   await panel.getByRole("heading", { name: "Project notes" }).waitFor();
   await shot("markdown-preview-dark.png");
+  // A finished run keeps what it did under the answer: one line, and the list one click away in place rather than
+  // a count inside a closed Run details. The rows are not in the page until it is opened.
+  const steps = page.locator("details.sp-done-steps").first();
+  await steps.waitFor();
+  assert.match(await steps.locator("summary").innerText(), /step/);
+  assert.equal(await steps.locator("li").count(), 0, "the rows wait until the line is opened");
+  await steps.locator("summary").click();
+  await steps.locator("li").first().waitFor();
+  assert.ok(await steps.locator("li").count() >= 1);
+  await shot("finished-run-steps.png");
+
   assert.deepEqual(errors, []);
   console.log("Artifacts UI passed: live tool details, configured image tool and automatic image preview, Markdown preview/source, safe HTML, default-app action, preserved draft, HF runtime filters, light/dark rendering.");
 } catch (error) { if (app && page) await shot("test-failure.png").catch(() => {}); console.error({ error: String(error), errors }); throw error; }

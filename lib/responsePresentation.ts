@@ -38,3 +38,20 @@ export function presentResponses(parts: ResponsePart[], live = false) {
   });
   return { visible, history, activeMessageId: parts.at(-1)?.id };
 }
+
+/**
+ * What a finished round did, in one line. A run's steps used to disappear the moment it stopped - they were on screen
+ * while it worked and then only a count inside a closed "Run details", which is three clicks from the answer they
+ * explain. They stay now, folded into this; the list itself is one click, in place.
+ *
+ * Distinct labels in the order they happened, because "Read file · Read file · Read file" says less than "Read file"
+ * and a number does the counting.
+ */
+export function stepSummary(steps: readonly ResponseStep[], limit = 3): string {
+  if (!steps.length) return "";
+  const labels: string[] = [];
+  for (const step of steps) if (step.label && !labels.includes(step.label)) labels.push(step.label);
+  const failed = steps.filter(step => step.state === "error").length;
+  const shown = labels.slice(0, limit).join(" · ") + (labels.length > limit ? " · …" : "");
+  return `${steps.length} step${steps.length === 1 ? "" : "s"}${shown ? ` · ${shown}` : ""}${failed ? ` · ${failed} failed` : ""}`;
+}
