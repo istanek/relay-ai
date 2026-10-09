@@ -140,3 +140,51 @@ test("with nothing of ours installed, the daily check never reaches the network"
     assert.equal(lastEngineCheck(), null);
   } finally { globalThis.fetch = before; }
 });
+
+test("a new engine build removes the one it replaced, unless a server is still running out of it", async () => {
+  const { runtimeHome, sweepSupersededRuntimes, binaryInUse } = await import("../lib/nativeRuntime.ts");
+  const { chmodSync, existsSync, mkdirSync } = await import("node:fs");
+  const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
+  Object.assign(process.env, { SPARK_CHAT_DB: join(temp.path, "db.sqlite"), SPARK_AGENT_HOME: join(temp.path, "agent") });
+  const build = name => {
+    const path = join(runtimeHome(), name);
+    mkdirSync(path, { recursive: true });
+    writeFileSync(join(path, "llama-server.exe"), "MZ");
+    writeFileSync(join(path, "ggml-cuda.dll"), "MZ");
+    writeFileSync(join(path, "spark-runtime.json"), "{}");
+    return path;
+  };
+  const keep = build("b11461-cuda-13.4-arm64-095e63d8"), old = build("b11457-cuda-13.4-arm64-84c2ef89");
+  // Named right but not this installer's work: no record, or no server in it.
+  const half = join(runtimeHome(), "b11000-cpu-arm64-deadbeef"); mkdirSync(half);
+  const stranger = join(runtimeHome(), "my-own-build"); mkdirSync(stranger); writeFileSync(join(stranger, "spark-runtime.json"), "{}");
+
+  sweepSupersededRuntimes(keep);
+  assert.equal(existsSync(keep), true, "the new build");
+  assert.equal(existsSync(old), false, "the one it replaced");
+  assert.equal(existsSync(half), true, "a folder with no record");
+  assert.equal(existsSync(stranger), true, "a folder this installer did not name");
+
+  // 370 MB apiece and nothing removed them: two were found side by side on the machine this was written on. The one
+  // case where that is right is a server still running out of the old folder - startRuntimeUpdate leaves it running
+  // until it is restarted, so deleting the DLLs it has not loaded yet would break a working server.
+  //
+  // What `binaryInUse` actually asks is whether the file can be opened for writing, because Windows maps a running
+  // image without write sharing. A running llama-server cannot be started from a test, so what stands in for it here
+  // is the same refusal from the same call: a read-only executable, which gives the EPERM a running one gives EBUSY.
+  const busy = build("b11458-cuda-13.4-arm64-aabbccdd"), busyExe = join(busy, "llama-server.exe");
+  chmodSync(busyExe, 0o444);
+  try {
+    assert.equal(binaryInUse(busyExe), true, "an executable that cannot be opened for writing reads as in use");
+    sweepSupersededRuntimes(keep);
+    assert.equal(existsSync(busy), true, "a build whose server is up is skipped whole");
+    assert.equal(existsSync(join(busy, "ggml-cuda.dll")), true, "including the libraries beside it, which are not locked");
+  } finally { chmodSync(busyExe, 0o666); }
+  assert.equal(binaryInUse(busyExe), false, "and it is taken once the server has stopped");
+  sweepSupersededRuntimes(keep);
+  assert.equal(existsSync(busy), false);
+
+  // A path that is not there is not in use; everything else is, because a file this cannot open is one it must not
+  // delete.
+  assert.equal(binaryInUse(join(runtimeHome(), "absent.exe")), false);
+});

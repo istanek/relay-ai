@@ -68,9 +68,14 @@ $callback = [SparkLauncherWindows+EnumProc] {
 [void][SparkLauncherWindows]::EnumWindows($callback, [IntPtr]::Zero)
 [pscustomobject]@{ processes=$processes; windows=@($windows.ToArray()) } | ConvertTo-Json -Depth 5 -Compress
 `);
+// Named by its full path rather than by its bare name. `cmd /c Start-Local-Fix.cmd` finds it in the working
+// directory only while `NoDefaultCurrentDirectoryInExePath` is unset, and Git Bash sets it - so run from one
+// shell and this check drove the real launcher, run from another and it died in a second on "is not recognized
+// as an internal or external command". It is the same file through the same cmd.exe either way.
+const launcherCmd = join(root, 'Start-Local-Fix.cmd');
 const proof = { launcher: 'Start-Local-Fix.cmd', profile, sourceVersion: JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version, routeStubs: false, modelCalls: false, clipboardWritten: false, nativeVisibility: false, hiddenInstanceRecovery: false, passed: false, snapshots: [] };
 let stdout = '', stderr = '', second, secondClosed;
-const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'Start-Local-Fix.cmd'], { cwd: root, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', launcherCmd], { cwd: root, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
 child.stdout.on('data', data => { stdout += data; });
 child.stderr.on('data', data => { stderr += data; });
 const closed = new Promise(resolve => { child.once('close', (code, signal) => resolve({ code, signal })); child.once('error', error => resolve({ error: error.message })); });
@@ -109,7 +114,7 @@ try {
   const hidden = await snapshot();
   assert.equal(hidden.windows.find(window => window.handle === ready.handle)?.visible, false, 'The test hides only its own app window.');
   proof.hiddenWindow = hidden.windows.find(window => window.handle === ready.handle);
-  second = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'Start-Local-Fix.cmd'], { cwd: root, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  second = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', launcherCmd], { cwd: root, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   second.stdout.on('data', data => { stdout += data; }); second.stderr.on('data', data => { stderr += data; });
   secondClosed = new Promise(resolve => { second.once('close', (code, signal) => resolve({ code, signal })); second.once('error', error => resolve({ error: error.message })); });
   proof.secondLauncherPid = second.pid;

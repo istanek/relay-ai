@@ -8,7 +8,7 @@ import { agentHome } from "./agentMemory";
 import { commandEnvironment } from "./commandEnvironment";
 import { getSetting, setSetting } from "./db";
 import { log } from "./log";
-import { assertNativePE, cudaVersion, extractRuntimeZip, nativeArchitecture, officialFetch, saveVerifiedRuntime } from "./nativeRuntime";
+import { assertNativePE, binaryInUse, cudaVersion, extractRuntimeZip, nativeArchitecture, officialFetch, saveVerifiedRuntime } from "./nativeRuntime";
 import { chooseWhisperAssets, isWhisperModel, WHISPER_MODELS, whisperSupport, type WhisperModelName } from "./speechRuntime";
 
 /**
@@ -129,8 +129,13 @@ export function sweepSupersededBuilds(keep: string) {
     const path = join(root, entry.name);
     if (!entry.isDirectory() || path === keep || !/^b\d+-[a-z0-9.-]+-(arm64|x64)-[a-f0-9]{8}$/.test(entry.name)) continue;
     if (lstatSync(path).isSymbolicLink() || !existsSync(join(path, "spark-whisper.json"))) continue;
+    // whisper-cli runs for a second and exits, but a transcription can be in flight while Settings installs another
+    // model. Deleting around a locked executable would take the DLLs beside it and fail that transcription.
+    let cli = "";
+    try { cli = findCli(path); } catch { continue; } // Not the shape this installer leaves behind: not ours to delete.
+    if (binaryInUse(cli)) { log("info", "speech.build_in_use", { build: entry.name }); continue; }
     try { rmSync(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); log("info", "speech.removed_build", { build: entry.name }); }
-    catch { /* Still in use or locked; the next install tries again. */ }
+    catch { /* Still locked; the next install tries again. */ }
   }
 }
 

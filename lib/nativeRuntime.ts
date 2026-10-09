@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statfsSync, writeFileSync, rmSync, lstatSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statfsSync, writeFileSync, rmSync, lstatSync } from "node:fs";
 import { open, unlink } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
@@ -155,6 +155,43 @@ function findServer(folder: string): string {
   const visit = (path: string, depth: number) => { if (depth > 5) return; for (const item of readdirSync(/* turbopackIgnore: true */ path, { withFileTypes: true })) { const target = join(path,item.name); if (item.isSymbolicLink()) throw new Error("Unexpected runtime link."); if (item.isDirectory()) visit(target, depth + 1); else if (item.name === "llama-server.exe") found.push(target); } };
   visit(folder,0); if (found.length !== 1) throw new Error("The official package does not contain exactly one llama-server executable."); return found[0];
 }
+/**
+ * Whether a binary is being run right now. Windows keeps a running image open for writing, so asking to open it that
+ * way is a direct answer rather than a guess about who started what: no process list, no pid to keep, and it is right
+ * about a server this app started and one somebody started by hand alike.
+ *
+ * Anything other than "not there" counts as in use. A file this cannot open is a file it must not delete.
+ */
+export function binaryInUse(path: string) {
+  try { closeSync(openSync(/* turbopackIgnore: true */ path, "r+")); return false; }
+  catch (error) { return (error as NodeJS.ErrnoException).code !== "ENOENT"; }
+}
+
+/**
+ * The builds this install replaced. Each llama.cpp CUDA build is around 370 MB and nothing removed the last one, so
+ * updating the engine twice quietly cost a gigabyte in the profile - found with two sitting side by side on the
+ * machine this was written on.
+ *
+ * The rules are `sweepSupersededBuilds`' in lib/speechInstall.ts, with one more that matters here: a llama-server may
+ * be running out of the folder being removed, and `startRuntimeUpdate` deliberately leaves it running until it is
+ * restarted. Deleting around it would strip the backend DLLs it has not loaded yet while its own locked executable
+ * survived, which is worse than leaving the folder alone. So a build whose server is up is skipped whole, and the next
+ * update - after that server has stopped - takes it.
+ */
+export function sweepSupersededRuntimes(keep: string) {
+  const root = runtimeHome();
+  for (const entry of readdirSync(/* turbopackIgnore: true */ root, { withFileTypes: true })) {
+    const path = join(root, entry.name);
+    if (!entry.isDirectory() || path === keep || !/^b\d+-[a-z0-9.-]+-(arm64|x64)-[a-f0-9]{8}$/.test(entry.name)) continue;
+    if (lstatSync(path).isSymbolicLink() || !existsSync(join(path, "spark-runtime.json"))) continue;
+    let exe = "";
+    try { exe = findServer(path); } catch { continue; } // Not the shape this installer leaves behind: not ours to delete.
+    if (binaryInUse(exe)) { log("info", "runtime.build_in_use", { build: entry.name }); continue; }
+    try { rmSync(/* turbopackIgnore: true */ path, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); log("info", "runtime.removed_build", { build: entry.name }); }
+    catch { /* An antivirus lock; the next update tries again. */ }
+  }
+}
+
 async function install(signal: AbortSignal) {
   const current = manager(), savedPath = getSetting("models.llamaExecutable"), arch = nativeArchitecture();
   const update = (value: Partial<RuntimeInstall>) => { Object.assign(current.state,value); signal.throwIfAborted(); };
@@ -189,6 +226,7 @@ async function install(signal: AbortSignal) {
     writeFileSync(join(content,"spark-runtime.json"),JSON.stringify({release:selected.release,arch,backend:selected.backend,assets:selected.assets.map(a=>({name:a.name,digest:a.digest})),installed:Date.now()}));
     renameSync(content,destination);
     const installed = join(destination,exe.slice(content.length + 1)); setSetting("models.llamaExecutable",installed);
+    sweepSupersededRuntimes(destination);
     update({phase:"ready",message:`Ready · Windows ${arch} · ${selected.backend}`}); return installed;
   } catch (error) {
     current.state.phase = signal.aborted ? "cancelled" : "failed"; current.state.error = signal.aborted ? "Runtime setup cancelled." : (error as Error).message; current.state.message = current.state.error; throw error;

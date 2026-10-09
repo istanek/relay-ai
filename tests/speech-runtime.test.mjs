@@ -136,7 +136,8 @@ test("a new build removes the one it replaced, and nothing else in the folder", 
     Object.assign(process.env, { SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_AGENT_HOME: join(temp.path, "agent") });
     const build = name => {
       const path = join(speechHome(), name);
-      mkdirSync(path, { recursive: true });
+      mkdirSync(join(path, "Release"), { recursive: true });
+      writeFileSync(join(path, "Release", "whisper-cli.exe"), "MZ");
       writeFileSync(join(path, "spark-whisper.json"), "{}");
       return path;
     };
@@ -146,6 +147,8 @@ test("a new build removes the one it replaced, and nothing else in the folder", 
     const stranger = join(speechHome(), "notes"); mkdirSync(stranger); writeFileSync(join(stranger, "spark-whisper.json"), "{}");
     // Named right but with no record: an interrupted install, not a build. Left alone rather than guessed about.
     const half = join(speechHome(), "b5300-cpu-arm64-deadbeef"); mkdirSync(half);
+    // Named right, with a record, but no executable in it: not the shape this installer leaves behind either.
+    const empty = join(speechHome(), "b5200-cpu-arm64-feedface"); mkdirSync(empty); writeFileSync(join(empty, "spark-whisper.json"), "{}");
 
     sweepSupersededBuilds(keep);
     assert.equal(existsSync(keep), true, "the new build");
@@ -153,6 +156,7 @@ test("a new build removes the one it replaced, and nothing else in the folder", 
     assert.equal(existsSync(join(speechHome(), ".audio")), true, "the scratch folder");
     assert.equal(existsSync(stranger), true, "a folder this installer did not name");
     assert.equal(existsSync(half), true, "a folder with no record");
+    assert.equal(existsSync(empty), true, "a folder with no executable");
   } finally {
     closeDb();
     for (const key of Object.keys(process.env)) if (!(key in before)) delete process.env[key];
