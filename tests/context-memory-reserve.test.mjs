@@ -121,7 +121,7 @@ for (const pressure of [1, 0.65]) {
 // from the 1,024-token margin, so a small response keeps the room the same input gave it without the framing.
 test("run block and note framing takes no response room below 1 KiB, comes from memory, and above 1 KiB leaves the margin whole", async () => {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
-  useProvider("http://127.0.0.1:1/v1");
+  useProvider("http://127.0.0.1:1/v1", { X_SEARCH_ENDPOINT: "test" });
   Object.assign(process.env, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_MCP_SERVERS: "" });
   const conversation = createConversation("Envelope framing");
   const request = addMessage(conversation.id, "user", "Summarize the pasted rows.\n" + "Row: measurement 42 units, status ok.\n".repeat(200));

@@ -30,8 +30,9 @@ import { googleAccountsForBot, assertGoogleToolAccess, recordGoogleSource, asser
 // The runner (lib/browserTool.ts) is loaded on its first call: it reaches the local model modules, which reach this
 // catalog through lib/localWindowMinimum.ts, so a static import would be a cycle that reads the catalog half-built.
 import { browserAvailable } from "./browserGuidance";
-import { botBuildingRequested } from "./botBuilding";
+import { ON_DEMAND_NAMES, onDemandToolsFor } from "./onDemandTools";
 import { withOutputFolders } from "./outputConventions";
+import { xSearchConfigured } from "./xSearch";
 import { getBot, saveBot } from "./bots";
 import { botIdentity } from "./botTypes";
 import { generateBotIcon } from "./botIconGeneration";
@@ -178,23 +179,31 @@ function earlierRead(context: ToolContext, file: { path: string; sha256: string;
   return null;
 }
 
-export const availableTools = (bot?: Pick<BotProfile, "tools" | "handoffs" | "teammates">, conversationId?: string) => tools.filter(tool => {
+export const availableTools = (bot?: Pick<BotProfile, "tools" | "handoffs" | "teammates">, conversationId?: string) => {
+  // Read once for the whole catalog rather than once per tool, because building a catalog is on the way to every
+  // request. Empty unless one of these is in play (lib/onDemandTools.ts).
+  const onDemand = onDemandToolsFor(conversationId);
+  return tools.filter(tool => {
   const name = tool.function.name;
   if (!workerToolAllowed(name)) return false;
   if (bot?.tools && !bot.tools.includes(name)) return false;
-  // Rare and deliberate, and a definition travels with every request: it joins the catalog only once a
-  // conversation has asked for a bot, and then stays for the rest of it. See lib/botBuilding.ts.
-  if (name === "create_bot" || name === "update_bot") return botBuildingRequested(conversationId);
+  // Rare and deliberate, and a definition travels with every request: these join the catalog only once a
+  // conversation has asked for them, and then stay for the rest of it. See lib/onDemandTools.ts.
+  if (ON_DEMAND_NAMES.has(name)) return onDemand.has(name);
   if (name === "handoff_to_bot" && bot && (!bot.handoffs || !bot.teammates.length)) return false;
   if (name === "google_list_accounts") return googleAccountsForBot().length > 0;
   const googleService = googleToolService(name);
   if (googleService) return googleAccountsForBot().some(account => account.services.includes(googleService));
   if (name === "generate_image") return Boolean(process.env.IMAGE_GENERATOR_ENDPOINT);
+  // Its own description said "may require configuration in Settings"; an installation that has none was carrying the
+  // schema of a tool that could only fail, and paying for it in every request and in the local window floor.
+  if (name === "x_search") return xSearchConfigured();
   if (name === "mcp_call" || name === "mcp_list_tools") return mcpServers().some(server => server.enabled);
   if (name === "read_skill") return skillRegistry().some(skill => skill.enabled);
   if (name === "browser") return browserAvailable();
   return true;
-});
+  });
+};
 
 function validate(value: unknown, schema: Schema, at: string): void {
   if (schema.type === "object") {

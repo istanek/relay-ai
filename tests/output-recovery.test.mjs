@@ -22,7 +22,7 @@ afterEach(async () => {
 async function setup(handler) {
   const temp = tempWorkspace(); cleanup.push(() => temp.cleanup());
   const provider = await fakeProvider(handler); cleanup.push(() => provider.close());
-  useProvider(provider.url, { LLM_CONTEXT_TOKENS: "32768", LLM_MAX_TOKENS: "4096", LLM_ENABLE_THINKING: "true", LLM_CHAT_TEMPLATE_KWARGS: "1", LLM_THINK_FIELD: "1", AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent") });
+  useProvider(provider.url, { X_SEARCH_ENDPOINT: "test", LLM_CONTEXT_TOKENS: "32768", LLM_MAX_TOKENS: "4096", LLM_ENABLE_THINKING: "true", LLM_CHAT_TEMPLATE_KWARGS: "1", LLM_THINK_FIELD: "1", AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent") });
   return { root: temp.path, provider };
 }
 function fixtureConversation() {

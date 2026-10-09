@@ -68,7 +68,7 @@ async function scriptedConversation({ llama, env = {}, runs, between, ctx = 2621
   const provider = await scriptedProvider({ llama, ctx, reject, afterReply: () => clock.advance(61000),
     runs: runs ?? [firstRunSteps({ steer: steer ? () => queueMessage(conversationId, activeRun(conversationId).id, STEER_MESSAGE) : undefined }), FOLLOWUP_STEPS] });
   cleanups.push(() => provider.close());
-  useProvider(provider.url, { LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200",
+  useProvider(provider.url, { X_SEARCH_ENDPOINT: "test", LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200",
     AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_LOG_DIR: "", SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "", ...env });
   conversationId = createConversation("Prefix stability").id;
   await send(conversationId, FIRST_REQUEST);
@@ -247,7 +247,7 @@ async function pastedRun({ ctx, paste, read, steer = false, llama = true, path, 
     { label: "final answer", reply: { content: "The file has many rows." } },
   ]] });
   cleanups.push(() => provider.close());
-  useProvider(provider.url, { LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200",
+  useProvider(provider.url, { X_SEARCH_ENDPOINT: "test", LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200",
     AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_LOG_DIR: "", SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "" });
   conversationId = createConversation("Pasted context").id;
   let request = "Read big.txt and tell me what it holds. Context pasted below.\n" + rows(paste, 90000).slice(0, paste * 1024);

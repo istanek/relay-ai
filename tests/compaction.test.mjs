@@ -42,7 +42,7 @@ async function scripted({ ctx, llama = true }) {
   let conversationId = "";
   const provider = await scriptedProvider({ llama, ctx, runs: [firstRunSteps({ steer: () => queueMessage(conversationId, activeRun(conversationId).id, STEER_MESSAGE) }), FOLLOWUP_STEPS] });
   cleanups.push(() => provider.close());
-  useProvider(provider.url, { LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200",
+  useProvider(provider.url, { X_SEARCH_ENDPOINT: "test", LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200",
     AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_LOG_DIR: logs, SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "" });
   Object.assign(process.env, REDUCER); // after useProvider, which clears the reducer
   conversationId = createConversation("Compaction").id;
@@ -222,7 +222,8 @@ test("a step that would not shrink the prompt is not taken while the request fit
 
 function setup() {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
-  useProvider("http://127.0.0.1:1/v1");
+  // With X search configured, so the catalog these window measurements are tuned against is the full one.
+  useProvider("http://127.0.0.1:1/v1", { X_SEARCH_ENDPOINT: "test" });
   Object.assign(process.env, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_MCP_SERVERS: "", SPARK_LOG_DIR: join(temp.path, "logs") });
   return temp.path;
 }

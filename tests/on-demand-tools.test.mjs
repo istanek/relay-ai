@@ -1,0 +1,82 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { closeDb, createConversation, addMessage } from "../lib/db.ts";
+import { ON_DEMAND_NAMES, ON_DEMAND_TOOLS, onDemandToolsFor } from "../lib/onDemandTools.ts";
+import { availableTools } from "../lib/tools.ts";
+import { minimumLocalWindow } from "../lib/localWindowMinimum.ts";
+import { tempWorkspace } from "./helpers.mjs";
+
+const original = { ...process.env }, cleanups = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+  closeDb();
+  for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
+  Object.assign(process.env, original);
+});
+
+function chat(...said) {
+  const temp = tempWorkspace();
+  cleanups.push(() => { closeDb(); temp.cleanup(); });
+  Object.assign(process.env, { SPARK_CHAT_DB: join(temp.path, "db.sqlite"), SPARK_AGENT_HOME: join(temp.path, "agent") });
+  const conversation = createConversation("On-demand", "spark");
+  for (const text of said) addMessage(conversation.id, "user", text);
+  return conversation.id;
+}
+
+test("every name held back is a tool that exists", () => {
+  // A typo here would remove a tool from every catalog for ever, and nothing else would notice: the gate would
+  // simply never match a name nothing is called.
+  const real = new Set(availableTools(undefined, chat("Create a bot, install an MCP server and add a skill.")).map(tool => tool.function.name));
+  for (const name of ON_DEMAND_NAMES) assert.equal(real.has(name), true, `${name} is a real tool`);
+  assert.ok(ON_DEMAND_TOOLS.every(entry => entry.names.length && entry.why.length > 10));
+});
+
+test("a conversation that asked for none of them carries none of them", () => {
+  const id = chat("Summarise this file and tell me what changed.");
+  assert.deepEqual([...onDemandToolsFor(id)], []);
+  const names = availableTools(undefined, id).map(tool => tool.function.name);
+  for (const held of ON_DEMAND_NAMES) assert.equal(names.includes(held), false, held);
+  // And a catalog built for no conversation at all is the same one, which is what the window floor is measured on.
+  assert.deepEqual([...onDemandToolsFor()], []);
+  assert.deepEqual([...onDemandToolsFor("no-such-conversation")], []);
+});
+
+test("asking brings the tool, in either language", () => {
+  assert.deepEqual([...onDemandToolsFor(chat("Make me a travel bot."))].sort(), ["create_bot", "update_bot"]);
+  assert.deepEqual([...onDemandToolsFor(chat("uprav bota Miu ať odpovídá anglicky"))].sort(), ["create_bot", "update_bot"]);
+});
+
+test("talking about one without asking for it does not bring it", () => {
+  // The cost of missing is that the agent says it cannot, and saying the word again fixes it. The cost of matching
+  // too eagerly is the tax this exists to avoid, paid by every chat that mentions the subject in passing.
+  assert.deepEqual([...onDemandToolsFor(chat("Which bots are working right now?"))], []);
+  assert.deepEqual([...onDemandToolsFor(chat("The server crashed again."))], []);
+});
+
+test("a tool stays for the rest of the conversation once it has appeared", () => {
+  // Otherwise it would vanish the moment the user answered the first question about what they just asked for - and
+  // the request prefix, which the model caches, would change every turn.
+  const id = chat("Make me a travel bot.", "Yes, that one.", "Thanks.");
+  assert.deepEqual([...onDemandToolsFor(id)].sort(), ["create_bot", "update_bot"]);
+});
+
+test("what is held back is not counted against the smallest local model", () => {
+  const id = chat("Make me a travel bot.");
+  const asked = availableTools(undefined, id).map(tool => tool.function.name);
+  assert.equal(asked.includes("create_bot"), true, "the conversation that asked carries it");
+  const plain = availableTools(undefined, chat("Hello.")).map(tool => tool.function.name);
+  assert.equal(plain.includes("create_bot"), false, "the one that did not, does not");
+  // The floor is the catalog without them. It is asserted as a range rather than a number: the point is that it
+  // tracks what requests actually carry, not that it equals any particular figure on this machine today.
+  const floor = minimumLocalWindow();
+  assert.ok(floor >= 8_000 && floor <= 13_000, `the floor is ${floor}`);
+});
+
+test("x_search ships only where it is configured", () => {
+  const id = chat("Hello.");
+  delete process.env.X_SEARCH_ENDPOINT;
+  assert.equal(availableTools(undefined, id).some(tool => tool.function.name === "x_search"), false);
+  process.env.X_SEARCH_ENDPOINT = "xai";
+  assert.equal(availableTools(undefined, id).some(tool => tool.function.name === "x_search"), true);
+});

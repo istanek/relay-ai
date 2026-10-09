@@ -115,8 +115,10 @@ export function useProvider(url, extra = {}) {
   delete process.env.TYPESAFE_BASE_URL;
   delete process.env.SPARK_CHAT_CONFIG_FILE;
   process.env.TYPESAFE_ENABLED = "false";
-  delete process.env.X_SEARCH_ENDPOINT;
-  delete process.env.X_SEARCH_MODEL;
+  // Off unless the caller asked for it. A scenario tuned to a particular catalog weight asks, because x_search now
+  // ships only where it is configured (lib/tools.ts) and its schema is 327 tokens of that weight.
+  if (!("X_SEARCH_ENDPOINT" in extra)) delete process.env.X_SEARCH_ENDPOINT;
+  if (!("X_SEARCH_MODEL" in extra)) delete process.env.X_SEARCH_MODEL;
 }
 
 /**

@@ -33,6 +33,8 @@ test("every catalog tool belongs to exactly one group, so a group checkbox is a 
 
 test("a bot's allow-list narrows the catalog it sees, a bot that cannot hand off does not see handoff_to_bot, and workers still only read", () => {
   setup(); useProvider("http://127.0.0.1:1/v1");
+  // x_search ships only where it is configured, so this says so rather than asserting a tool the profile cannot use.
+  process.env.X_SEARCH_ENDPOINT = "xai";
   const all = names(availableTools());
   assert.ok(all.includes("write_file") && all.includes("handoff_to_bot"));
   const research = { tools: toolsInGroups(["research", "workspace", "team"]), handoffs: true, teammates: ["coder"] };
