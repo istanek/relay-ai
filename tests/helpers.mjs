@@ -33,8 +33,15 @@ export function tempWorkspace() {
   const path = mkdtempSync(join(base, PREFIX));
   return { path, cleanup() {
     const rel = relative(base, resolve(path));
+    // Still a hard error: deleting the wrong path is a bug, not a condition.
     if (!rel.startsWith(PREFIX) || rel.includes("..") || isAbsolute(rel)) throw new Error("Unsafe test cleanup path.");
-    rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    // A folder Windows will not release is a condition, and it was failing checks that had already finished.
+    // Electron keeps a handle on its cache journal for a moment after it exits, and the throw from here
+    // replaced the result of everything the check had just proved - ui-desktop-feedback went red on a run
+    // whose own PASS line is in the log above the stack. Left for sweepStale, which takes it a day later and
+    // already ignores the same refusal.
+    try { rmSync(path, { recursive: true, force: true, maxRetries: 30, retryDelay: 150 }); }
+    catch (error) { console.warn(`Left ${rel} behind: ${error.code || error.message}`); }
   } };
 }
 
