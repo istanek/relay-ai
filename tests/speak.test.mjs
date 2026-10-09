@@ -1,0 +1,97 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { closeDb } from "../lib/db.ts";
+import { MAX_SPOKEN, OUTPUT_PATH, saveVoiceSettings, speak, TEXT_PATH, voiceSettings } from "../lib/speak.ts";
+import { speechHome } from "../lib/speechInstall.ts";
+import { tempWorkspace } from "./helpers.mjs";
+
+const fixture = fileURLToPath(new URL("./fixtures/fake-voice.mjs", import.meta.url));
+const original = { ...process.env }, cleanups = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+  closeDb();
+  for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
+  Object.assign(process.env, original);
+});
+
+function profile() {
+  const temp = tempWorkspace();
+  cleanups.push(() => { closeDb(); temp.cleanup(); });
+  Object.assign(process.env, { SPARK_CHAT_DB: join(temp.path, "db.sqlite"), SPARK_AGENT_HOME: join(temp.path, "agent") });
+  return temp.path;
+}
+
+/** The fixture provider, wired the way somebody would wire Piper or Kokoro. */
+const fakeVoice = (extra = []) => saveVoiceSettings({
+  provider: "command", command: process.execPath,
+  args: [fixture, "--in", TEXT_PATH, "--out", `${OUTPUT_PATH}.wav`, "--voice", "{voice}", ...extra],
+  voice: "Fixture",
+});
+
+test("nothing speaks until a provider is chosen", async () => {
+  profile();
+  assert.equal(voiceSettings().provider, "off");
+  await assert.rejects(() => speak("Anything at all."), /No voice is set up/);
+});
+
+test("the text and the output path reach the program, and the audio comes back", async () => {
+  profile();
+  fakeVoice();
+  // Text that would be a disaster through a shell. It is a file the provider reads, so it is a sentence.
+  const said = 'Hello. $(whoami) `id` "quoted" & | > ; rm -rf / and a dash.';
+  const spoken = await speak(said);
+  assert.equal(spoken.type, "audio/wav");
+  assert.equal(spoken.audio.toString("latin1", 0, 4), "RIFF");
+  assert.equal(spoken.audio.subarray(44).toString("utf8"), `[Fixture] ${said}`, "the program was handed the text, not a command line");
+  assert.ok(spoken.ms >= 0);
+});
+
+test("the files it writes do not outlive the call", async () => {
+  const root = profile();
+  fakeVoice();
+  await speak("One sentence.");
+  const folder = join(speechHome(), ".voice");
+  assert.deepEqual(existsSync(folder) ? readdirSync(folder) : [], [], "neither the text nor the audio is left behind");
+  assert.ok(root.length > 0);
+});
+
+test("a provider that fails, or writes nothing, says so rather than returning silence", async () => {
+  profile();
+  fakeVoice(["--fail"]);
+  await assert.rejects(() => speak("Anything."), /The voice did not answer/);
+  fakeVoice(["--empty"]);
+  await assert.rejects(() => speak("Anything."), /wrote no audio/);
+});
+
+test("a command provider has to say where the text comes from and where the audio goes", async () => {
+  profile();
+  const base = { provider: "command", command: process.execPath, voice: "" };
+  assert.throws(() => saveVoiceSettings({ ...base, args: [fixture, "--out", OUTPUT_PATH] }), /\{text_path\}/);
+  assert.throws(() => saveVoiceSettings({ ...base, args: [fixture, "--in", TEXT_PATH] }), /\{output_path\}/);
+  assert.throws(() => saveVoiceSettings({ ...base, command: "", args: [TEXT_PATH, OUTPUT_PATH] }), /the program that speaks/);
+  // A path with separators must be absolute and real; a bare name is left to PATH, as an MCP server's is.
+  assert.throws(() => saveVoiceSettings({ ...base, command: "voices\\piper.exe", args: [TEXT_PATH, OUTPUT_PATH] }), /full path/);
+  assert.throws(() => saveVoiceSettings({ ...base, command: join(process.cwd(), "no-such-voice.exe"), args: [TEXT_PATH, OUTPUT_PATH] }), /not there/);
+  assert.equal(saveVoiceSettings({ ...base, command: "piper", args: [TEXT_PATH, OUTPUT_PATH] }).command, "piper");
+});
+
+test("the settings refuse what they cannot store", async () => {
+  profile();
+  assert.throws(() => saveVoiceSettings({ provider: "sing" }), /Unknown voice provider/);
+  assert.throws(() => saveVoiceSettings({ provider: "off", args: Array.from({ length: 65 }, () => "x") }), /up to 64/);
+  assert.throws(() => saveVoiceSettings({ provider: "off", args: ["x".repeat(1025)] }), /up to 64/);
+  // "off" keeps whatever was configured, so turning the voice off and on again does not retype it.
+  fakeVoice();
+  assert.equal(saveVoiceSettings({ provider: "off" }).command, process.execPath);
+  assert.equal(voiceSettings().args.includes("--voice"), true);
+});
+
+test("an empty answer, and one nobody would sit through, are both refused", async () => {
+  profile();
+  fakeVoice();
+  await assert.rejects(() => speak("   "), /nothing to read/);
+  await assert.rejects(() => speak("a".repeat(MAX_SPOKEN + 1)), /too long to read/);
+});

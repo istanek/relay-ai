@@ -1,15 +1,18 @@
 import { cancelSpeechSetup, speechStatus, startSpeechSetup } from "@/lib/speechInstall";
 import { AUTO_STOP, LANGUAGE, speechLanguage, stopsOnSilence } from "@/lib/transcribe";
+import { saveVoiceSettings, voiceSettings, windowsVoices } from "@/lib/speak";
 import { setSetting } from "@/lib/db";
 import { sameOriginJson } from "@/lib/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const state = () => ({ ...speechStatus(), language: speechLanguage(), autoStop: stopsOnSilence() });
+const state = () => ({ ...speechStatus(), language: speechLanguage(), autoStop: stopsOnSilence(), voice: voiceSettings() });
 
-export async function GET() {
-  return Response.json(state(), { headers: { "cache-control": "no-store" } });
+export async function GET(request: Request) {
+  // Only when Settings asks: naming the installed voices starts PowerShell, which the composer has no use for.
+  const voices = new URL(request.url).searchParams.get("voices") === "1" ? await windowsVoices(request.signal) : undefined;
+  return Response.json({ ...state(), ...(voices ? { windowsVoices: voices } : {}) }, { headers: { "cache-control": "no-store" } });
 }
 
 export async function POST(request: Request) {
@@ -21,6 +24,7 @@ export async function POST(request: Request) {
     if (body.action === "install") { startSpeechSetup(String(body.model || "base")); return Response.json(state()); }
     if (body.action === "cancel") { cancelSpeechSetup(); return Response.json(state()); }
     if (body.action === "auto-stop") { setSetting(AUTO_STOP, body.autoStop === false ? "off" : "on"); return Response.json(state()); }
+    if (body.action === "voice") return Response.json({ ...state(), voice: saveVoiceSettings(body.voice || {}) });
     if (body.action === "language") {
       const language = String(body.language || "auto");
       if (!/^(auto|[a-z]{2})$/.test(language)) throw new Error("Unknown transcription language.");

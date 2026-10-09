@@ -15,6 +15,8 @@ type Status = {
   models: { name: string; bytes: number; note: string }[];
   language: string;
   autoStop: boolean;
+  voice: { provider: "off" | "windows" | "command"; command: string; args: string[]; voice: string };
+  windowsVoices?: string[];
 };
 
 const SIZE = (bytes: number) => `${bytes >= 1024 ** 3 ? (bytes / 1024 ** 3).toFixed(1) + " GB" : Math.round(bytes / 1024 ** 2) + " MB"}`;
@@ -26,16 +28,20 @@ const LANGUAGES: [string, string][] = [["auto", "Detect for each recording"], ["
 export default function SpeechSettings() {
   const [status, setStatus] = useState<Status | null>(null);
   const [chosen, setChosen] = useState("base");
+  /** The voice draft, so a half-typed command is not saved on every keystroke. */
+  const [draft, setDraft] = useState<Status["voice"] | null>(null);
+  const [tried, setTried] = useState("");
   const [error, setError] = useState("");
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const read = useCallback(async () => {
     try {
-      const response = await fetch("/api/speech", { cache: "no-store" });
+      const response = await fetch("/api/speech?voices=1", { cache: "no-store" });
       const next = await response.json();
       if (!response.ok) throw new Error(next.error || "Could not read the speech settings.");
       setStatus(next);
       if (next.installed?.model) setChosen(next.installed.model);
+      setDraft(current => current ?? next.voice);
       return next as Status;
     } catch (failure) { setError((failure as Error).message); return null; }
   }, []);
@@ -124,6 +130,85 @@ export default function SpeechSettings() {
         The download is the model plus a few megabytes of runtime, from Hugging Face and the whisper.cpp releases, both
         checked against a pinned SHA-256. Installing a different model removes the one it replaces.
       </p>
+
+      <h3>Reading answers aloud</h3>
+      {draft && <>
+        <label className="sp-agent-field"><span>Voice</span>
+          <select aria-label="Voice provider" value={draft.provider} onChange={event => setDraft({ ...draft, provider: event.target.value as Status["voice"]["provider"] })}>
+            <option value="off">Off</option>
+            <option value="windows">Windows voice</option>
+            <option value="command">A program on this machine</option>
+          </select>
+        </label>
+
+        {draft.provider === "windows" && <>
+          <label className="sp-agent-field"><span>Which voice</span>
+            <select aria-label="Windows voice" value={draft.voice} onChange={event => setDraft({ ...draft, voice: event.target.value })}>
+              <option value="">Default</option>
+              {(status.windowsVoices || []).map(entry => { const [name, culture] = entry.split("|"); return <option key={name} value={name}>{name}{culture ? ` · ${culture}` : ""}</option>; })}
+            </select>
+          </label>
+          <p className="sp-modal-note">
+            The synthesiser Windows ships. It needs no download and it sounds like it: it is here so there is something
+            to hear before a real voice is set up. It speaks the languages whose voices Windows has installed, which on
+            many machines is English only — for anything else, use a program below.
+          </p>
+        </>}
+
+        {draft.provider === "command" && <>
+          <label className="sp-agent-field"><span>Program</span>
+            <input aria-label="Voice program" value={draft.command} placeholder="piper" onChange={event => setDraft({ ...draft, command: event.target.value })} />
+          </label>
+          <label className="sp-agent-field"><span>Arguments (JSON array)</span>
+            <input aria-label="Voice arguments" value={JSON.stringify(draft.args)}
+              onChange={event => { try { const parsed = JSON.parse(event.target.value); if (Array.isArray(parsed)) setDraft({ ...draft, args: parsed.map(String) }); } catch { /* Half-typed JSON is not an error yet. */ } }} />
+          </label>
+          <label className="sp-agent-field"><span>Voice name</span>
+            <input aria-label="Voice name" value={draft.voice} placeholder="cs_CZ-jirka-medium" onChange={event => setDraft({ ...draft, voice: event.target.value })} />
+          </label>
+          <p className="sp-modal-note">
+            Anything that turns a text file into an audio file: Kokoro, Piper, an NVIDIA model, a script of your own.
+            Arguments are a list rather than a command line, so nothing in an answer can be read as a command.
+            <code>{"{text_path}"}</code> is the file holding the text, <code>{"{output_path}"}</code> the path to write
+            to — add the extension your program needs, as in <code>{"{output_path}.wav"}</code> — and
+            <code>{"{voice}"}</code> the name above. For example:{" "}
+            <code>{JSON.stringify(["--model", "{voice}", "--input-file", "{text_path}", "--output-file", "{output_path}.wav"])}</code>
+          </p>
+        </>}
+
+        <div className="sp-agent-field"><span />
+          <span>
+            <button type="button" onClick={() => void save()}>Save voice</button>{" "}
+            {draft.provider !== "off" && <button type="button" onClick={() => void tryVoice()}>Test</button>}
+          </span>
+        </div>
+        {tried && <p className="sp-modal-note" role="status">{tried}</p>}
+      </>}
     </div>
   );
+
+  async function save() {
+    if (!draft) return;
+    setTried("");
+    setError("");
+    try {
+      const response = await fetch("/api/speech", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "voice", voice: draft }) });
+      const next = await response.json();
+      if (!response.ok) throw new Error(next.error || "That voice could not be saved.");
+      setStatus(next); setDraft(next.voice); setTried("Saved.");
+    } catch (failure) { setError((failure as Error).message); }
+  }
+
+  async function tryVoice() {
+    setTried("Reading…");
+    setError("");
+    try {
+      const response = await fetch("/api/speech/speak", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "This is how answers will sound." }) });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || "The voice did not answer.");
+      const audio = new Audio(URL.createObjectURL(await response.blob()));
+      audio.onended = () => URL.revokeObjectURL(audio.src);
+      await audio.play();
+      setTried("Played. Save the voice to keep it.");
+    } catch (failure) { setTried(""); setError((failure as Error).message); }
+  }
 }

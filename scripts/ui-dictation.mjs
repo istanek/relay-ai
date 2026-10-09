@@ -153,6 +153,27 @@ try {
   await shot("voice-settings.png");
   console.log("A missing runtime opens Settings > Voice, which offers all three models and keeps the spoken language.");
 
+  // Reading an answer out loud, through the synthesiser Windows ships - the one provider that needs no download,
+  // which is why it is here rather than a mock: what comes back is real audio made by this machine.
+  await settings.getByLabel("Voice provider", { exact: true }).selectOption("windows");
+  await settings.getByRole("button", { name: "Save voice", exact: true }).click();
+  await settings.getByText("Saved.", { exact: true }).waitFor();
+  let spokenBytes = 0;
+  // From the header, not the body: the page reads the body as a blob and Playwright cannot have it twice.
+  page.on("response", response => {
+    if (response.url().endsWith("/api/speech/speak") && response.ok()) spokenBytes = Number(response.headers()["content-length"] || 0);
+  });
+  await settings.getByRole("button", { name: "Test", exact: true }).click();
+  await settings.getByText(/^Played\./).waitFor();
+  assert.ok(spokenBytes > 20_000, `the synthesiser returned audio (${spokenBytes} bytes)`);
+  await shot("voice-settings-speaking.png");
+  console.log(`A voice reads answers: ${Math.round(spokenBytes / 1024)} kB of audio from the Windows synthesiser.`);
+
+  await page.reload();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await settings.getByRole("button", { name: "Voice", exact: true }).click();
+  assert.equal(await settings.getByLabel("Voice provider", { exact: true }).inputValue(), "windows", "the voice is kept");
+
   // The same permission that opened the microphone must not open the camera.
   const camera = await page.evaluate(async () => {
     try { const stream = await navigator.mediaDevices.getUserMedia({ video: true }); for (const track of stream.getTracks()) track.stop(); return "allowed"; }

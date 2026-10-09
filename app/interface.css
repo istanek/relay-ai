@@ -243,6 +243,12 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-dictate:hover:not(:disabled) { background: var(--sp-inset); }
 .sp-dictate[data-state="recording"] { background: var(--sp-danger-bg); box-shadow: 0 0 0 calc(1px + 4px * var(--sp-dictate-level)) var(--sp-danger-bg); }
 .sp-dictate-error { font-size: 11px; }
+/* Reading an answer out loud, beside Copy and built like it. */
+.sp-speak { display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; border: 0; border-radius: 6px; background: none; color: var(--sp-muted); font: inherit; font-size: 11px; cursor: pointer; }
+.sp-speak svg { width: 13px; height: 13px; fill: currentColor; }
+.sp-speak:hover:not(:disabled) { background: var(--sp-inset); color: var(--sp-ink); }
+.sp-speak[data-state="playing"] { color: var(--sp-accent); }
+.sp-speak-error { color: var(--sp-danger); font-size: 11px; }
 .sp-send { margin-left: auto; padding: 0; display: grid; place-items: center; width: 33px; height: 33px; border: 0; border-radius: 9px; background: var(--sp-accent); box-shadow: none; color: var(--sp-surface); font-size: 21px; font-weight: 400; }
 .sp-send:hover:not(:disabled) { background: var(--sp-accent-hover); box-shadow: none; }
 .sp-send:disabled { background: var(--sp-ink); opacity: .4; }

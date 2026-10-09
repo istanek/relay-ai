@@ -50,6 +50,7 @@ export const API_POLICIES: Record<string, Policy> = {
   // Setting up the speech runtime, and the recording itself. The recording is multipart for the same reason an
   // attachment is: it is a file, and this is the one body shape the perimeter lets a file through in.
   "/api/speech": READ_POST, "/api/speech/transcribe": { methods: ["POST"], body: "multipart" },
+  "/api/speech/speak": JSON_POST,
   "/api/tasks": READ_POST,
   "/api/tasks/review": JSON_POST,
   // PATCH is the approval mode, switched from the composer either way (app/ApprovalMode.tsx).
@@ -117,6 +118,7 @@ export function responseSecurityHeaders(development = process.env.NODE_ENV === "
   return {
     "x-content-type-options": "nosniff", "x-frame-options": "DENY",
     "referrer-policy": "no-referrer", "cross-origin-opener-policy": "same-origin",
-    "content-security-policy": `default-src 'self'; script-src 'self' 'unsafe-inline'${development ? " 'unsafe-eval'" : ""}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'${development ? " ws: wss:" : ""}; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
+    // media-src: a spoken answer comes back as bytes and is played from a blob URL, which default-src would refuse.
+    "content-security-policy": `default-src 'self'; script-src 'self' 'unsafe-inline'${development ? " 'unsafe-eval'" : ""}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'${development ? " ws: wss:" : ""}; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
   };
 }

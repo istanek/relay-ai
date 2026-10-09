@@ -6,6 +6,7 @@ import { presentResponses, type ResponsePart } from "@/lib/responsePresentation"
 import BotAvatar from "./BotAvatar";
 import CodeBlock from "./CodeBlock";
 import { CopyCodeButton } from "./CodeReview";
+import SpeakButton from "./SpeakButton";
 import StageAttachments from "./StageAttachments";
 import styles from "./turnResponses.module.css";
 
@@ -49,7 +50,7 @@ function TurnResponses({ parts, done, onOpenBot }: { parts: ResponsePart[]; done
       {part.content.trim() && <>
         <div className="sp-author"><BotAvatar bot={part.bot} /><strong>{part.bot.name}</strong>{!done && part.id === activeMessageId && <small>Working</small>}</div>
         <div className={`sp-reply${!done && part.id === activeMessageId ? " streaming" : ""}`}><ResponseText content={part.content} live={!done && part.id === activeMessageId} /></div>
-        <div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" /></div>
+        <div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" /><SpeakButton content={part.content} /></div>
       </>}
       {/* What the round did, under what it said, while the run is working. A finished turn folds these into its
           receipt instead, so an old chat stays short; the pairing comes from lib/chatTurns.ts. */}
