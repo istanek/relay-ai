@@ -19,6 +19,7 @@ type Status = {
   windowsVoices?: string[];
   /** The CUDA toolkit this machine's driver can run, or null. */
   cuda?: number | null;
+  piper: { offered: { id: string; label: string; bytes: number }[]; installed: string[]; install: { phase: string; message: string; downloaded: number; total: number; error?: string } };
 };
 
 const SIZE = (bytes: number) => `${bytes >= 1024 ** 3 ? (bytes / 1024 ** 3).toFixed(1) + " GB" : Math.round(bytes / 1024 ** 2) + " MB"}`;
@@ -35,6 +36,10 @@ export default function SpeechSettings() {
   const [tried, setTried] = useState("");
   /** Follows the machine until somebody says otherwise: the GPU build is the only one the large model is usable on. */
   const [useGpu, setUseGpu] = useState<boolean | null>(null);
+  const [wantedVoice, setWantedVoice] = useState("");
+  /** The argument list as typed, not as parsed: a half-typed "[" is not JSON, and parsing on every keystroke meant
+   *  the field could never be edited at all - it rejected the first character and stayed at its old value. */
+  const [argsText, setArgsText] = useState<string | null>(null);
   const [error, setError] = useState("");
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -47,6 +52,7 @@ export default function SpeechSettings() {
       if (next.installed?.model) setChosen(next.installed.model);
       setUseGpu(current => current ?? (typeof next.cuda === "number" ? true : false));
       setDraft(current => current ?? next.voice);
+      setWantedVoice(current => current || next.piper?.offered?.[0]?.id || "");
       return next as Status;
     } catch (failure) { setError((failure as Error).message); return null; }
   }, []);
@@ -55,7 +61,7 @@ export default function SpeechSettings() {
 
   // Polled only while something is happening: a download has a number that moves, and an idle page should not ask.
   useEffect(() => {
-    const busy = status && BUSY.includes(status.install.phase);
+    const busy = status && (BUSY.includes(status.install.phase) || ["downloading", "extracting", "verifying"].includes(status.piper?.install?.phase ?? ""));
     if (busy && !timer.current) timer.current = setInterval(() => void read(), 700);
     if (!busy && timer.current) { clearInterval(timer.current); timer.current = null; }
     return () => { if (timer.current) { clearInterval(timer.current); timer.current = null; } };
@@ -147,6 +153,34 @@ export default function SpeechSettings() {
       </p>
 
       <h3>Reading answers aloud</h3>
+      {(() => {
+        const piper = status.piper, running = ["downloading", "extracting", "verifying"].includes(piper.install.phase);
+        const done = piper.installed.includes(wantedVoice);
+        const size = piper.offered.find(entry => entry.id === wantedVoice)?.bytes ?? 0;
+        return <>
+          <label className="sp-agent-field"><span>Install a voice</span>
+            <select aria-label="Voice to install" value={wantedVoice} disabled={running} onChange={event => setWantedVoice(event.target.value)}>
+              {piper.offered.map(entry => <option key={entry.id} value={entry.id}>{entry.label}{piper.installed.includes(entry.id) ? " · installed" : ` · ${SIZE(entry.bytes)}`}</option>)}
+            </select>
+          </label>
+          <div className="sp-agent-field"><span />
+            <span>
+              {running
+                ? <button type="button" onClick={() => void act({ action: "cancel-voice" })}>Cancel</button>
+                : <button type="button" onClick={() => void act({ action: "install-voice", voice: wantedVoice })}>{done ? "Reinstall" : `Install · ${SIZE(size + 22_477_236)}`}</button>}
+            </span>
+          </div>
+          {running && <p className="sp-modal-note" role="status">{piper.install.message}{piper.install.total ? ` · ${Math.min(100, Math.round(100 * piper.install.downloaded / piper.install.total))}%` : ""}</p>}
+          {piper.install.phase === "failed" && piper.install.error && <p className="sp-modal-note" role="alert">{piper.install.error}</p>}
+          <p className="sp-modal-note">
+            Downloads Piper and the voice into this profile and fills in everything below — nothing to configure.
+            Both are checked against a pinned SHA-256. Piper speaks Czech well and runs on the processor;
+            a sentence takes about two seconds.
+          </p>
+        </>;
+      })()}
+
+      <details className="sp-advanced"><summary>Use a different program</summary>
       {draft && <>
         <label className="sp-agent-field"><span>Voice</span>
           <select aria-label="Voice provider" value={draft.provider} onChange={event => setDraft({ ...draft, provider: event.target.value as Status["voice"]["provider"] })}>
@@ -175,9 +209,13 @@ export default function SpeechSettings() {
             <input aria-label="Voice program" value={draft.command} placeholder="piper" onChange={event => setDraft({ ...draft, command: event.target.value })} />
           </label>
           <label className="sp-agent-field"><span>Arguments (JSON array)</span>
-            <input aria-label="Voice arguments" value={JSON.stringify(draft.args)}
-              onChange={event => { try { const parsed = JSON.parse(event.target.value); if (Array.isArray(parsed)) setDraft({ ...draft, args: parsed.map(String) }); } catch { /* Half-typed JSON is not an error yet. */ } }} />
+            <input aria-label="Voice arguments" value={argsText ?? JSON.stringify(draft.args)}
+              onChange={event => {
+                setArgsText(event.target.value);
+                try { const parsed = JSON.parse(event.target.value); if (Array.isArray(parsed)) setDraft({ ...draft, args: parsed.map(String) }); } catch { /* Still being typed. */ }
+              }} />
           </label>
+          {argsText !== null && (() => { try { const parsed = JSON.parse(argsText); if (!Array.isArray(parsed)) throw new Error(); return null; } catch { return <p className="sp-modal-note" role="alert">That is not a list yet, so the arguments below are the last complete one.</p>; } })()}
           <label className="sp-agent-field"><span>Voice name</span>
             <input aria-label="Voice name" value={draft.voice} placeholder="cs_CZ-jirka-medium" onChange={event => setDraft({ ...draft, voice: event.target.value })} />
           </label>
@@ -201,8 +239,10 @@ export default function SpeechSettings() {
             {draft.provider !== "off" && <button type="button" onClick={() => void tryVoice()}>Test</button>}
           </span>
         </div>
-        {tried && <p className="sp-modal-note" role="status">{tried}</p>}
       </>}
+      </details>
+      {draft && draft.provider !== "off" && <div className="sp-agent-field"><span /><span><button type="button" onClick={() => void tryVoice()}>Test the voice</button></span></div>}
+      {tried && <p className="sp-modal-note" role="status">{tried}</p>}
     </div>
   );
 

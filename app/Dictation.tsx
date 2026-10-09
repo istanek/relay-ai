@@ -5,9 +5,16 @@ import { ICONS } from "@/lib/icons";
 import { startRecording, transcribeRecording, type Recorder } from "./recordAudio";
 
 /**
- * The composer's dictation button. Click to start, click again to stop: a key held down would be push-to-talk, and
- * push-to-talk is for a sentence, not for the paragraph somebody dictates when they would rather not type it. Escape
- * throws the recording away without transcribing it.
+ * The composer's dictation button. Click to start, click again to stop - or press F4, so dictating never means
+ * reaching for the mouse.
+ *
+ * F4 rather than a letter, which was the first ask. The composer has focus almost all the time and a letter key
+ * belongs to it: binding "c" would mean it could not be typed, and a binding that only works when the text box is
+ * not focused is worse than none, because it fails exactly when somebody is mid-sentence. A function key types
+ * nothing, so it can be taken anywhere. Ctrl+Shift+M does the same for anyone whose keyboard buries F4.
+ *
+ * A key held down would be push-to-talk, and push-to-talk is for a sentence, not for the paragraph somebody dictates
+ * when they would rather not type it. Escape throws a recording away without transcribing it.
  *
  * The transcript is appended to whatever is already in the box rather than replacing it, so speaking is one more way
  * to add to a draft rather than a mode the composer is in.
@@ -34,6 +41,31 @@ export default function Dictation({ disabled, onText, onNeedsSetup }: { disabled
 
   // The microphone must not outlive the composer, however the page leaves.
   useEffect(() => () => recorder.current?.cancel(), []);
+
+  /**
+   * Ctrl+Shift+M starts and stops it, and Escape throws a recording away. On the window rather than the button,
+   * because the point is not having to find the button; the handler reads the phase through a ref so the listener
+   * does not have to be replaced every time the phase changes.
+   */
+  const phaseRef = useRef<Phase>("idle");
+  phaseRef.current = phase;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const asked = event.key === "F4" || ((event.ctrlKey || event.metaKey) && event.shiftKey && (event.key === "M" || event.key === "m"));
+      if (asked) {
+        event.preventDefault();
+        if (disabled || phaseRef.current === "working") return;
+        void (phaseRef.current === "recording" ? finish() : begin());
+        return;
+      }
+      // Only while something is being recorded: Escape belongs to whatever else is open the rest of the time.
+      if (event.key === "Escape" && phaseRef.current === "recording") { event.preventDefault(); abandon(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- begin/finish/abandon are stable for this component's life.
+  }, [disabled]);
 
   useEffect(() => {
     let live = true;
@@ -100,7 +132,7 @@ export default function Dictation({ disabled, onText, onNeedsSetup }: { disabled
         disabled={disabled || phase === "working"}
         aria-label={recording ? "Stop dictating" : "Dictate a message"}
         aria-pressed={recording}
-        title={recording ? `Recording ${seconds(elapsed)} · click to transcribe · Esc to discard` : "Dictate a message"}
+        title={recording ? `Recording ${seconds(elapsed)} · click or F4 to transcribe · Esc to discard` : "Dictate a message · F4"}
         onKeyDown={event => { if (event.key === "Escape" && recording) { event.preventDefault(); abandon(); } }}
         onClick={() => void (recording ? finish() : begin())}
       >

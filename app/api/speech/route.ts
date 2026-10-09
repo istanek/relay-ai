@@ -1,13 +1,18 @@
 import { cancelSpeechSetup, speechGpu, speechStatus, startSpeechSetup } from "@/lib/speechInstall";
 import { AUTO_STOP, LANGUAGE, speechLanguage, stopsOnSilence } from "@/lib/transcribe";
 import { saveVoiceSettings, voiceSettings, windowsVoices } from "@/lib/speak";
+import { cancelVoiceSetup, installedVoices, PIPER_VOICES, startVoiceSetup, voiceInstallState } from "@/lib/voiceInstall";
 import { setSetting } from "@/lib/db";
 import { sameOriginJson } from "@/lib/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const state = () => ({ ...speechStatus(), language: speechLanguage(), autoStop: stopsOnSilence(), voice: voiceSettings() });
+const state = () => ({
+  ...speechStatus(), language: speechLanguage(), autoStop: stopsOnSilence(), voice: voiceSettings(),
+  // The voices this can install by itself, which ones are already here, and how a running install is going.
+  piper: { offered: PIPER_VOICES.map(entry => ({ id: entry.id, label: entry.label, bytes: entry.model.bytes })), installed: installedVoices(), install: voiceInstallState() },
+});
 
 export async function GET(request: Request) {
   // Only when Settings asks: naming the installed voices starts PowerShell, which the composer has no use for.
@@ -27,6 +32,9 @@ export async function POST(request: Request) {
     if (body.action === "cancel") { cancelSpeechSetup(); return Response.json(state()); }
     if (body.action === "auto-stop") { setSetting(AUTO_STOP, body.autoStop === false ? "off" : "on"); return Response.json(state()); }
     if (body.action === "voice") return Response.json({ ...state(), voice: saveVoiceSettings(body.voice || {}) });
+    // One button instead of four fields: downloads Piper and a voice, both pinned, and writes the settings itself.
+    if (body.action === "install-voice") { startVoiceSetup(String(body.voice || "")); return Response.json(state()); }
+    if (body.action === "cancel-voice") { cancelVoiceSetup(); return Response.json(state()); }
     if (body.action === "language") {
       const language = String(body.language || "auto");
       if (!/^(auto|[a-z]{2})$/.test(language)) throw new Error("Unknown transcription language.");

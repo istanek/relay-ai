@@ -1266,7 +1266,7 @@ export default function Home() {
                     aria-label={running ? "Stop agent" : "Send message"} title={running ? "Stop agent" : "Send message"}><span aria-hidden="true">{running ? stopping || !runId ? "…" : "■" : "↑"}</span></button>
                 </div>
               </div>
-              <div className="sp-composer-meta"><span>{routingChecking ? <span role="status">Checking for a specialist…</span> : running ? "Enter queues for the next step · Ctrl+Enter sends now · ■ stops" : "Enter to send · Shift+Enter for a new line"}</span><ApprovalMode /><span title={contextInfo ? `Approximately ${contextInfo.estimatedTokens.toLocaleString()} / ${contextInfo.limit.toLocaleString()} tokens` : undefined}>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span></div>
+              <div className="sp-composer-meta"><span>{routingChecking ? <span role="status">Checking for a specialist…</span> : running ? "Enter queues for the next step · Ctrl+Enter sends now · ■ stops" : "Enter to send · Shift+Enter for a new line · F4 dictates"}</span><ApprovalMode /><span title={contextInfo ? `Approximately ${contextInfo.estimatedTokens.toLocaleString()} / ${contextInfo.limit.toLocaleString()} tokens` : undefined}>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span></div>
             </div>}
           </div>
           {reviewTarget && <CodeReview target={reviewTarget} onClose={closeReview} onEditLockChange={onEditLockChange} notice={reviewNotice} />}

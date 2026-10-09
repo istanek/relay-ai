@@ -82,12 +82,12 @@ function wavFrom(body) {
 }
 
 const microphone = () => page.getByRole("button", { name: "Dictate a message", exact: true });
-const recordFor = async (ms, name) => {
-  await microphone().click();
+const recordFor = async (ms, name, byKey = false) => {
+  if (byKey) await page.keyboard.press("F4"); else await microphone().click();
   await page.locator('.sp-dictate[data-state="recording"]').waitFor();
   await page.waitForTimeout(ms);
   if (name) await shot(name);
-  await page.getByRole("button", { name: "Stop dictating", exact: true }).click();
+  if (byKey) await page.keyboard.press("F4"); else await page.getByRole("button", { name: "Stop dictating", exact: true }).click();
 };
 
 try {
@@ -127,7 +127,8 @@ try {
   // Now the real route, with nothing installed in this profile: the failure has somewhere to send you.
   await page.unroute("**/api/speech/transcribe");
   await page.getByLabel("Message", { exact: true }).fill("");
-  await recordFor(700);
+  // The same recording, started and stopped from the keyboard: dictating should never mean finding the button.
+  await recordFor(700, undefined, true);
   const settings = page.getByRole("region", { name: "Settings", exact: true });
   await settings.getByRole("heading", { name: "Voice", exact: true }).waitFor();
   await settings.getByText("Not installed yet.", { exact: true }).waitFor();
@@ -155,6 +156,9 @@ try {
 
   // Reading an answer out loud, through the synthesiser Windows ships - the one provider that needs no download,
   // which is why it is here rather than a mock: what comes back is real audio made by this machine.
+  // The provider fields are behind "Use a different program" now: one button installs a voice, and only somebody
+  // bringing their own program opens this.
+  await settings.getByText("Use a different program", { exact: true }).click();
   await settings.getByLabel("Voice provider", { exact: true }).selectOption("windows");
   await settings.getByRole("button", { name: "Save voice", exact: true }).click();
   await settings.getByText("Saved.", { exact: true }).waitFor();
