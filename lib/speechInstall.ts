@@ -9,7 +9,7 @@ import { commandEnvironment } from "./commandEnvironment";
 import { getSetting, setSetting } from "./db";
 import { log } from "./log";
 import { assertNativePE, cudaVersion, extractRuntimeZip, nativeArchitecture, officialFetch, saveVerifiedRuntime } from "./nativeRuntime";
-import { chooseWhisperAssets, WHISPER_MODELS, whisperSupport, type WhisperModelName } from "./speechRuntime";
+import { chooseWhisperAssets, isWhisperModel, WHISPER_MODELS, whisperSupport, type WhisperModelName } from "./speechRuntime";
 
 /**
  * Installing whisper.cpp, which is the llama.cpp installer's shape with two differences: the model is a separate
@@ -50,7 +50,11 @@ export function installedWhisper(): InstalledWhisper | null {
 }
 
 export function speechStatus() {
-  return { install: manager().state, installed: installedWhisper(), support: whisperSupport() };
+  return {
+    install: manager().state, installed: installedWhisper(), support: whisperSupport(),
+    // The sizes are the point: the choice is between a download and an accuracy, and the page should say both.
+    models: Object.entries(WHISPER_MODELS).map(([name, pin]) => ({ name, bytes: pin.bytes, note: pin.note })),
+  };
 }
 
 /**
@@ -112,6 +116,24 @@ const findCli = (root: string): string => {
   return cli;
 };
 
+/**
+ * The build this one replaced, removed once the new one is the setting. Switching from `base` to `large-v3-turbo`
+ * otherwise leaves the old model sitting in the profile, and at 1.6 GB apiece that is not a rounding error. Only
+ * folders this installer named, only directly beneath its own root, never the one just installed, and never the
+ * `.audio` scratch folder; anything it cannot delete - an antivirus lock, a transcription still reading it - is left
+ * where it is and swept by the next successful install.
+ */
+export function sweepSupersededBuilds(keep: string) {
+  const root = speechHome();
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const path = join(root, entry.name);
+    if (!entry.isDirectory() || path === keep || !/^b\d+-[a-z0-9.-]+-(arm64|x64)-[a-f0-9]{8}$/.test(entry.name)) continue;
+    if (lstatSync(path).isSymbolicLink() || !existsSync(join(path, "spark-whisper.json"))) continue;
+    try { rmSync(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); log("info", "speech.removed_build", { build: entry.name }); }
+    catch { /* Still in use or locked; the next install tries again. */ }
+  }
+}
+
 async function install(model: WhisperModelName, useCuda: boolean, signal: AbortSignal) {
   const current = manager(), arch = nativeArchitecture();
   const update = (value: Partial<SpeechInstall>) => { Object.assign(current.state, value); signal.throwIfAborted(); };
@@ -157,6 +179,7 @@ async function install(model: WhisperModelName, useCuda: boolean, signal: AbortS
     const installed = join(destination, cli.slice(content.length + 1));
     setSetting(EXECUTABLE, installed);
     setSetting(MODEL, join(destination, "models", pin.file));
+    sweepSupersededBuilds(destination);
     log("info", "speech.installed", { release: selected.release, backend: selected.backend, arch, model });
     update({ phase: "ready", message: `Ready · Windows ${arch} · ${selected.backend}` });
     return installed;
@@ -175,7 +198,8 @@ async function install(model: WhisperModelName, useCuda: boolean, signal: AbortS
 }
 
 /** One setup at a time; a second caller joins the first rather than downloading the same archive twice. */
-export function startSpeechSetup(model: WhisperModelName = "base", { useCuda = false } = {}) {
+export function startSpeechSetup(model: string = "base", { useCuda = false } = {}) {
+  if (!isWhisperModel(model)) throw new Error("Unknown speech model.");
   const current = manager();
   if (current.job) return current.state;
   const controller = new AbortController();

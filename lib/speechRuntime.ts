@@ -40,20 +40,29 @@ export function chooseWhisperAssets(releases: Release[], arch: string, cuda: num
 }
 
 /**
- * The model, pinned by content. Upstream serves these from a Hugging Face revision rather than the release, so the
- * commit is part of the address: a tag that moves would otherwise change what "base" means underneath us. `base` is
- * the smallest model that is usefully accurate on dictation, and the one to start from before offering a choice.
+ * The models, pinned by content. Upstream serves these from a Hugging Face revision rather than the release, so the
+ * commit is part of the address: a tag that moves would otherwise change what "base" means underneath us. Every one of
+ * them is multilingual - the `.en` variants are deliberately absent - because the first thing anybody here dictates is
+ * Czech, and an English-only model would transcribe it as nonsense that looks like English.
+ *
+ * Three, because each answers a different complaint. `base` is the default and the one measured on this machine. The
+ * step up matters most for languages the small models are weakest at, which is to say not English.
  */
+const COMMIT = "5359861c739e955e79d9a303bcbc70fb988958b1";
+const model = (file: string, sha256: string, bytes: number, note: string) =>
+  ({ file, url: `https://huggingface.co/ggerganov/whisper.cpp/resolve/${COMMIT}/${file}`, sha256, bytes, note });
+
 export const WHISPER_MODELS = {
-  base: {
-    file: "ggml-base.bin",
-    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin",
-    sha256: "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
-    bytes: 147_951_465,
-  },
+  base: model("ggml-base.bin", "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe", 147_951_465,
+    "Fast everywhere, accurate on clear English dictation. Weaker on Czech and on names."),
+  small: model("ggml-small.bin", "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b", 487_601_967,
+    "Noticeably better on Czech and on accents, still faster than real time on a recent machine."),
+  "large-v3-turbo": model("ggml-large-v3-turbo.bin", "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69", 1_624_555_275,
+    "The most accurate of the three. On the CPU build expect it to take about as long as the recording."),
 } as const;
 
 export type WhisperModelName = keyof typeof WHISPER_MODELS;
+export const isWhisperModel = (name: string): name is WhisperModelName => Object.hasOwn(WHISPER_MODELS, name);
 
 /** Where a downloaded model goes, beside the runtime it is read by rather than inside the unpacked build. */
 export const whisperModelHome = (home: string) => `${home}/models`;

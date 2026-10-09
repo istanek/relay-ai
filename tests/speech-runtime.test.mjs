@@ -124,3 +124,51 @@ test("the installed build is read from the record at its root, not from beside t
     temp.cleanup();
   }
 });
+
+test("a new build removes the one it replaced, and nothing else in the folder", async () => {
+  const { speechHome, sweepSupersededBuilds } = await import("../lib/speechInstall.ts");
+  const { closeDb } = await import("../lib/db.ts");
+  const { tempWorkspace } = await import("./helpers.mjs");
+  const { existsSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const temp = tempWorkspace();
+  const before = { ...process.env };
+  try {
+    Object.assign(process.env, { SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_AGENT_HOME: join(temp.path, "agent") });
+    const build = name => {
+      const path = join(speechHome(), name);
+      mkdirSync(path, { recursive: true });
+      writeFileSync(join(path, "spark-whisper.json"), "{}");
+      return path;
+    };
+    const keep = build("b5500-cpu-arm64-aabbccdd"), old = build("b5454-cuda-13.4-arm64-12345678");
+    // Not ours to delete: the scratch folder transcription writes into, and a folder nobody here named.
+    mkdirSync(join(speechHome(), ".audio"), { recursive: true });
+    const stranger = join(speechHome(), "notes"); mkdirSync(stranger); writeFileSync(join(stranger, "spark-whisper.json"), "{}");
+    // Named right but with no record: an interrupted install, not a build. Left alone rather than guessed about.
+    const half = join(speechHome(), "b5300-cpu-arm64-deadbeef"); mkdirSync(half);
+
+    sweepSupersededBuilds(keep);
+    assert.equal(existsSync(keep), true, "the new build");
+    assert.equal(existsSync(old), false, "the one it replaced");
+    assert.equal(existsSync(join(speechHome(), ".audio")), true, "the scratch folder");
+    assert.equal(existsSync(stranger), true, "a folder this installer did not name");
+    assert.equal(existsSync(half), true, "a folder with no record");
+  } finally {
+    closeDb();
+    for (const key of Object.keys(process.env)) if (!(key in before)) delete process.env[key];
+    Object.assign(process.env, before);
+    temp.cleanup();
+  }
+});
+
+test("every offered model is multilingual, because the first thing dictated here is Czech", async () => {
+  const names = Object.keys(WHISPER_MODELS);
+  assert.deepEqual(names, ["base", "small", "large-v3-turbo"]);
+  for (const [name, pin] of Object.entries(WHISPER_MODELS)) {
+    assert.equal(pin.file.endsWith(".en.bin"), false, name);
+    assert.match(pin.url, new RegExp(`^https://huggingface\.co/ggerganov/whisper\.cpp/resolve/[0-9a-f]{40}/${pin.file.replace(".", "\.")}$`));
+    assert.match(pin.sha256, /^[a-f0-9]{64}$/, name);
+    assert.ok(pin.bytes > 10 * 1024 ** 2, name);
+    assert.ok(pin.note.length > 20, name);
+  }
+});

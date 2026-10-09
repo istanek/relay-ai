@@ -46,7 +46,11 @@ export const API_POLICIES: Record<string, Policy> = {
   "/api/local-models/window": READ_POST, "/api/local-models/speed": READ,
   "/api/model-choice": JSON_POST, "/api/model-library": READ_POST,
   "/api/model-recommendations": READ, "/api/models": READ,
-  "/api/obsidian": READ_POST, "/api/tasks": READ_POST,
+  "/api/obsidian": READ_POST,
+  // Setting up the speech runtime, and the recording itself. The recording is multipart for the same reason an
+  // attachment is: it is a file, and this is the one body shape the perimeter lets a file through in.
+  "/api/speech": READ_POST, "/api/speech/transcribe": { methods: ["POST"], body: "multipart" },
+  "/api/tasks": READ_POST,
   "/api/tasks/review": JSON_POST,
   // PATCH is the approval mode, switched from the composer either way (app/ApprovalMode.tsx).
   "/api/tool-approvals": { methods: ["GET", "HEAD", "POST", "PATCH"], body: "json" },
