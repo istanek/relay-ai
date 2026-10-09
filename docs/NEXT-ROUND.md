@@ -311,22 +311,20 @@ Settings → Identity & memory can already remove entries one at a time (`forget
 to look, and the entries are keyed by what was learned rather than by the chat they came from — so
 the offer has to be made at deletion, while the link still exists.
 
-## ui-smoke: the staged model-folder failure no longer shows
+## ui-smoke stages a folder-scan failure that only sometimes shows
 
-The last of the eight, and the only one left undiagnosed. With the folder scan staged to fail
-(`scanFails`, a 500 on `/api/local-models`), clicking **Refresh local models** used to raise
-"Could not scan the model folder." in Settings; it does not now, and `getByRole("alert")` finds
-nothing at all.
+With the scan staged to fail (`scanFails`, a 500 on `/api/local-models`), clicking **Refresh local
+models** is supposed to raise "Could not scan the model folder." Sometimes it does and sometimes
+`getByRole("alert")` finds nothing at all. Measured across four runs: the step failed, then passed
+with a widened route glob, then failed again with it, then passed with the glob reverted. The glob
+was a guess and is gone; what is left is a check whose staging races the page.
 
-What has been ruled out: the file-row assertion further down was a separate, real drift and is fixed
-(rows carry their size, so an exact name matched nothing). Widening the route glob to catch
-`?status=1` was tried and reverted - it made the step pass once and fail the next time, which is a
-sign the staging is racing something rather than missing a request.
+The file-row assertion below it was a separate and real drift, and is fixed: rows carry their size,
+so an exact name matched nothing.
 
-What to do next: log the requests *after* the Refresh click, not cumulatively, and find out whether
-the button still re-fetches the list at all or only polls status. If it only polls, the check is
-staging a failure on a request the button no longer makes, and the fix is to stage it where the page
-actually reads the folder.
+What to measure next: the requests issued *after* the Refresh click, not the cumulative list, and
+whether the button still re-fetches the list or only polls status. A check that passes half the time
+is evidence about the check first - that lesson is already in this file, a few sections up.
 
 ## Opening a worker chat shows an empty one first
 
