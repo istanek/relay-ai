@@ -14,6 +14,7 @@ type Status = {
   support: { automatic: boolean; reason: string };
   models: { name: string; bytes: number; note: string }[];
   language: string;
+  autoStop: boolean;
 };
 
 const SIZE = (bytes: number) => `${bytes >= 1024 ** 3 ? (bytes / 1024 ** 3).toFixed(1) + " GB" : Math.round(bytes / 1024 ** 2) + " MB"}`;
@@ -94,6 +95,16 @@ export default function SpeechSettings() {
         </select>
       </label>
       <p className="sp-modal-note">Detection costs a fraction of a second per recording. Naming the language is faster and a little more accurate when you always dictate in the same one.</p>
+
+      <label className="sp-agent-field"><span>Stop when I stop speaking</span>
+        <input type="checkbox" aria-label="Stop when I stop speaking" checked={status.autoStop !== false}
+          onChange={event => void act({ action: "auto-stop", autoStop: event.target.checked })} />
+      </label>
+      <p className="sp-modal-note">
+        The recording ends after about a second and a half of silence. It measures the room first, so a fan or an open
+        window raises the bar rather than ending every recording — but a quiet voice in a loud room can still be cut
+        short. The microphone button always stops it too, and Esc throws a recording away.
+      </p>
 
       {busy && <p className="sp-modal-note" role="status">{install.message}{install.total ? ` · ${progress}%` : ""}</p>}
       {install.phase === "failed" && install.error && <p className="sp-modal-note" role="alert">{install.error}</p>}

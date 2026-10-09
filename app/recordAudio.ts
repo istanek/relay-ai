@@ -8,6 +8,8 @@
  * Nothing is kept here either. The samples live in an array until the recording stops, go up as one request, and are
  * dropped; there is no MediaRecorder blob in a cache and nothing written to disk on this side.
  */
+import { blockLevel, createEndpointer } from "@/lib/endpointing";
+
 export const AUDIO_RATE = 16_000;
 
 export type Recording = { blob: Blob; seconds: number };
@@ -51,7 +53,11 @@ async function toTargetRate(samples: Float32Array<ArrayBuffer>, from: number) {
   return (await offline.startRendering()).getChannelData(0).slice();
 }
 
-export async function startRecording(onLevel?: (level: number) => void): Promise<Recorder> {
+/**
+ * `onLevel` is for the button's ring. `onSilence` is called once, when the detector decides the sentence is
+ * over - the caller stops and transcribes; passing nothing keeps the recording open until it is stopped by hand.
+ */
+export async function startRecording(onLevel?: (level: number) => void, onSilence?: () => void): Promise<Recorder> {
   const stream = await navigator.mediaDevices.getUserMedia({
     // Dictation into a laptop, not a studio: the browser's own cleanup is better than anything done afterwards.
     audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -70,11 +76,17 @@ export async function startRecording(onLevel?: (level: number) => void): Promise
     source.connect(collector); collector.connect(silence); silence.connect(context.destination);
 
     const blocks: Float32Array[] = [];
-    let total = 0;
+    let total = 0, ended = false;
+    const endpointer = onSilence ? createEndpointer() : null;
     collector.port.onmessage = event => {
       const block = new Float32Array(event.data as ArrayBuffer);
       blocks.push(block); total += block.length;
       if (onLevel) { let peak = 0; for (const sample of block) peak = Math.max(peak, Math.abs(sample)); onLevel(peak); }
+      // The detector reads loudness, not samples: one RMS per block, and it never sees the recording itself.
+      if (endpointer && !ended && endpointer.feed(blockLevel(block), block.length / AUDIO_RATE * 1000) === "stopped") {
+        ended = true;
+        onSilence!();
+      }
     };
 
     const close = async () => {

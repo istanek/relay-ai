@@ -23,6 +23,8 @@ export default function Dictation({ disabled, onText, onNeedsSetup }: { disabled
   const [error, setError] = useState("");
   const recorder = useRef<Recorder | null>(null);
   const started = useRef(0);
+  // Read once, and only here: the composer should not fetch the speech settings on every page load.
+  const autoStop = useRef(true);
 
   useEffect(() => {
     if (phase !== "recording") return;
@@ -33,11 +35,21 @@ export default function Dictation({ disabled, onText, onNeedsSetup }: { disabled
   // The microphone must not outlive the composer, however the page leaves.
   useEffect(() => () => recorder.current?.cancel(), []);
 
+  useEffect(() => {
+    let live = true;
+    void fetch("/api/speech", { cache: "no-store" }).then(response => response.json())
+      .then(status => { if (live) autoStop.current = status.autoStop !== false; })
+      .catch(() => { /* The default stands; the first recording says the rest. */ });
+    return () => { live = false; };
+  }, []);
+
   async function begin() {
     setError("");
     try {
       started.current = Date.now(); setElapsed(0); setLevel(0);
-      recorder.current = await startRecording(setLevel);
+      // The detector ends the recording where the sentence does; the button is still there for a long dictation with
+      // pauses in it, and for anyone whose room it reads wrongly.
+      recorder.current = await startRecording(setLevel, () => { if (autoStop.current) void finish(); });
       setPhase("recording");
     } catch (failure) {
       recorder.current = null;

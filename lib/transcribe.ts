@@ -23,6 +23,9 @@ export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 const MIN_AUDIO_BYTES = 44 + AUDIO_RATE / 5 * 2; // A header and a fifth of a second; below that there is nothing to hear.
 
 export const LANGUAGE = "speech.language";
+export const AUTO_STOP = "speech.autoStop";
+/** Whether a recording ends itself when the sentence does (lib/endpointing.ts). On unless turned off. */
+export const stopsOnSilence = () => getSetting(AUTO_STOP) !== "off";
 /** `auto` detects per recording, which is what someone who dictates in two languages needs and costs one pass. */
 export const speechLanguage = () => {
   const saved = getSetting(LANGUAGE) || "auto";
@@ -95,7 +98,14 @@ export async function transcribe(wav: Buffer, { language = speechLanguage(), sig
   try {
     writeFileSync(path, wav);
     const output = await new Promise<string>((accept, reject) => {
-      execFile(installed.path, ["-m", installed.modelPath, "-f", path, "-l", language, "-t", String(threads()), "-np", "-nt", "-sns"],
+      // --vad when the model is there, which is what keeps a pause from being transcribed. Measured on this machine:
+      // 69 seconds of two sentences with a minute of room tone between them gave a third sentence nobody said -
+      // "This is where the fox jumps over the lazy dog" - and took 3,403 ms. With VAD: the two real sentences, and
+      // 1,552 ms. An install from before this was pinned has no model and simply does not pass the flag.
+      //
+      // The padding is not the default 30 ms, which clipped "The" off the start of an utterance in the same test.
+      const vad = installed.vadPath ? ["--vad", "--vad-model", installed.vadPath, "--vad-speech-pad-ms", "200"] : [];
+      execFile(installed.path, ["-m", installed.modelPath, "-f", path, "-l", language, "-t", String(threads()), "-np", "-nt", "-sns", ...vad],
         // Generous: the CPU build does five seconds of speech in about a second, but a cold model load on a busy
         // machine is slower, and a timeout that fires on a long dictation would lose the whole recording.
         { timeout: 300_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true, signal, env: commandEnvironment() },

@@ -1,12 +1,12 @@
 import { cancelSpeechSetup, speechStatus, startSpeechSetup } from "@/lib/speechInstall";
-import { LANGUAGE, speechLanguage } from "@/lib/transcribe";
+import { AUTO_STOP, LANGUAGE, speechLanguage, stopsOnSilence } from "@/lib/transcribe";
 import { setSetting } from "@/lib/db";
 import { sameOriginJson } from "@/lib/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const state = () => ({ ...speechStatus(), language: speechLanguage() });
+const state = () => ({ ...speechStatus(), language: speechLanguage(), autoStop: stopsOnSilence() });
 
 export async function GET() {
   return Response.json(state(), { headers: { "cache-control": "no-store" } });
@@ -20,6 +20,7 @@ export async function POST(request: Request) {
     // happened to be on screen.
     if (body.action === "install") { startSpeechSetup(String(body.model || "base")); return Response.json(state()); }
     if (body.action === "cancel") { cancelSpeechSetup(); return Response.json(state()); }
+    if (body.action === "auto-stop") { setSetting(AUTO_STOP, body.autoStop === false ? "off" : "on"); return Response.json(state()); }
     if (body.action === "language") {
       const language = String(body.language || "auto");
       if (!/^(auto|[a-z]{2})$/.test(language)) throw new Error("Unknown transcription language.");

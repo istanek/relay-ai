@@ -9,7 +9,7 @@ import { commandEnvironment } from "./commandEnvironment";
 import { getSetting, setSetting } from "./db";
 import { log } from "./log";
 import { assertNativePE, binaryInUse, cudaVersion, extractRuntimeZip, nativeArchitecture, officialFetch, saveVerifiedRuntime } from "./nativeRuntime";
-import { chooseWhisperAssets, isWhisperModel, WHISPER_MODELS, whisperSupport, type WhisperModelName } from "./speechRuntime";
+import { chooseWhisperAssets, isWhisperModel, WHISPER_MODELS, WHISPER_VAD, whisperSupport, type WhisperModelName } from "./speechRuntime";
 
 /**
  * Installing whisper.cpp, which is the llama.cpp installer's shape with two differences: the model is a separate
@@ -21,9 +21,9 @@ import { chooseWhisperAssets, isWhisperModel, WHISPER_MODELS, whisperSupport, ty
 export const speechHome = () => join(agentHome() || join(tmpdir(), `spark-chat-ephemeral-${process.pid}`), "runtimes", "whisper.cpp");
 
 export type SpeechInstall = { phase: "idle" | "checking" | "downloading" | "extracting" | "verifying" | "ready" | "failed" | "cancelled"; message: string; downloaded: number; total: number; backend?: string; release?: string; error?: string };
-export type InstalledWhisper = { release: string; backend: string; arch: string; installed: number; model: string; path: string; modelPath: string };
+export type InstalledWhisper = { release: string; backend: string; arch: string; installed: number; model: string; path: string; modelPath: string; vadPath: string };
 
-const EXECUTABLE = "speech.whisperExecutable", MODEL = "speech.whisperModel";
+const EXECUTABLE = "speech.whisperExecutable", MODEL = "speech.whisperModel", VAD = "speech.vadModel";
 const shared = globalThis as typeof globalThis & { sparkSpeechInstall?: { state: SpeechInstall; job?: Promise<string>; controller?: AbortController } };
 const manager = () => shared.sparkSpeechInstall ??= { state: { phase: "idle", message: "", downloaded: 0, total: 0 } };
 
@@ -37,7 +37,7 @@ const manager = () => shared.sparkSpeechInstall ??= { state: { phase: "idle", me
 export function installedWhisper(): InstalledWhisper | null {
   const path = getSetting(EXECUTABLE);
   if (!path || !existsSync(path)) return null;
-  const modelPath = getSetting(MODEL);
+  const modelPath = getSetting(MODEL), vadPath = getSetting(VAD);
   const root = resolve(speechHome()) + sep, full = resolve(path);
   if (!full.startsWith(root)) return null;
   const folder = join(root, full.slice(root.length).split(sep)[0]);
@@ -45,7 +45,9 @@ export function installedWhisper(): InstalledWhisper | null {
     const record = JSON.parse(readFileSync(join(folder, "spark-whisper.json"), "utf8"));
     if (!/^b\d+$/.test(String(record.release))) return null;
     return { release: record.release, backend: String(record.backend), arch: String(record.arch), installed: Number(record.installed) || 0,
-      model: String(record.model), path, modelPath: modelPath && existsSync(modelPath) ? modelPath : "" };
+      model: String(record.model), path, modelPath: modelPath && existsSync(modelPath) ? modelPath : "",
+      // Older installs have none; transcription simply does not pass --vad then.
+      vadPath: vadPath && existsSync(vadPath) ? vadPath : "" };
   } catch { return null; }
 }
 
@@ -176,6 +178,12 @@ async function install(model: WhisperModelName, useCuda: boolean, signal: AbortS
     const modelPath = join(models, pin.file);
     await saveVerifiedModel(await modelFetch(pin.url, signal), modelPath, pin, signal, bytes => { current.state.downloaded += bytes; });
 
+    // 865 kB beside a model of hundreds, so it is never a separate decision: what it buys is a pause transcribed as
+    // a pause (lib/speechRuntime.ts).
+    update({ phase: "downloading", message: `Downloading ${WHISPER_VAD.file}`, downloaded: 0, total: WHISPER_VAD.bytes });
+    const vadPath = join(models, WHISPER_VAD.file);
+    await saveVerifiedModel(await modelFetch(WHISPER_VAD.url, signal), vadPath, WHISPER_VAD, signal, bytes => { current.state.downloaded += bytes; });
+
     signal.throwIfAborted();
     const destination = join(speechHome(), `${selected.release}-${selected.backend}-${arch}-${randomUUID().slice(0, 8)}`);
     writeFileSync(join(content, "spark-whisper.json"), JSON.stringify({ release: selected.release, arch, backend: selected.backend, model,
@@ -184,6 +192,7 @@ async function install(model: WhisperModelName, useCuda: boolean, signal: AbortS
     const installed = join(destination, cli.slice(content.length + 1));
     setSetting(EXECUTABLE, installed);
     setSetting(MODEL, join(destination, "models", pin.file));
+    setSetting(VAD, join(destination, "models", WHISPER_VAD.file));
     sweepSupersededBuilds(destination);
     log("info", "speech.installed", { release: selected.release, backend: selected.backend, arch, model });
     update({ phase: "ready", message: `Ready · Windows ${arch} · ${selected.backend}` });

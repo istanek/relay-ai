@@ -138,6 +138,18 @@ try {
   await settings.getByText(/about as long as the recording/).waitFor();
   await settings.getByLabel("Spoken language", { exact: true }).selectOption("cs");
   await page.waitForFunction(() => document.querySelector('select[aria-label="Spoken language"]')?.value === "cs");
+  // Ending the recording where the sentence ends is on by default and can be turned off; the detector itself is
+  // lib/endpointing.ts and is measured there, because Chromium's fake microphone plays an unbroken tone and never
+  // falls silent for it to notice.
+  const silence = settings.getByLabel("Stop when I stop speaking", { exact: true });
+  assert.equal(await silence.isChecked(), true);
+  // click, not uncheck: the box is controlled by the saved setting, so it stays checked until the POST answers.
+  await silence.click();
+  await page.waitForFunction(() => document.querySelector('input[aria-label="Stop when I stop speaking"]')?.checked === false);
+  await page.reload();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await settings.getByRole("button", { name: "Voice", exact: true }).click();
+  assert.equal(await silence.isChecked(), false, "and the choice is kept");
   await shot("voice-settings.png");
   console.log("A missing runtime opens Settings > Voice, which offers all three models and keeps the spoken language.");
 

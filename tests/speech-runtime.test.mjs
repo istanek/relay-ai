@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { chooseWhisperAssets, WHISPER_MODELS, whisperSupport } from "../lib/speechRuntime.ts";
+import { chooseWhisperAssets, WHISPER_MODELS, WHISPER_VAD, whisperSupport } from "../lib/speechRuntime.ts";
 
 const HOST = "https://github.com/ggml-org/whisper.cpp/releases/download";
 const asset = (tag, name, extra = {}) => ({ name, size: 4 * 1024 * 1024, digest: `sha256:${"a".repeat(64)}`,
@@ -174,5 +174,38 @@ test("every offered model is multilingual, because the first thing dictated here
     assert.match(pin.sha256, /^[a-f0-9]{64}$/, name);
     assert.ok(pin.bytes > 10 * 1024 ** 2, name);
     assert.ok(pin.note.length > 20, name);
+  }
+});
+
+test("the silence model is pinned the same way, and reported only once it is there", async () => {
+  assert.match(WHISPER_VAD.url, /^https:\/\/huggingface\.co\/ggml-org\/whisper-vad\/resolve\/[0-9a-f]{40}\/ggml-silero-v5\.1\.2\.bin$/);
+  assert.match(WHISPER_VAD.sha256, /^[a-f0-9]{64}$/);
+  assert.equal(WHISPER_VAD.bytes, 885_098);
+
+  const { installedWhisper, speechHome } = await import("../lib/speechInstall.ts");
+  const { setSetting, closeDb } = await import("../lib/db.ts");
+  const { tempWorkspace } = await import("./helpers.mjs");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const temp = tempWorkspace();
+  const before = { ...process.env };
+  try {
+    Object.assign(process.env, { SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_AGENT_HOME: join(temp.path, "agent") });
+    const build = join(speechHome(), "b5454-cpu-arm64-73c69a09");
+    mkdirSync(join(build, "Release"), { recursive: true }); mkdirSync(join(build, "models"));
+    const exe = join(build, "Release", "whisper-cli.exe"), model = join(build, "models", "ggml-base.bin");
+    writeFileSync(exe, "MZ"); writeFileSync(model, "ggml");
+    writeFileSync(join(build, "spark-whisper.json"), JSON.stringify({ release: "b5454", arch: "arm64", backend: "cpu", model: "base", installed: 1 }));
+    setSetting("speech.whisperExecutable", exe); setSetting("speech.whisperModel", model);
+
+    // An install from before the silence model was pinned: transcription simply does not pass --vad.
+    setSetting("speech.vadModel", join(build, "models", WHISPER_VAD.file));
+    assert.equal(installedWhisper().vadPath, "", "a path that is not there is not reported");
+    writeFileSync(join(build, "models", WHISPER_VAD.file), "silero");
+    assert.equal(installedWhisper().vadPath, join(build, "models", WHISPER_VAD.file));
+  } finally {
+    closeDb();
+    for (const key of Object.keys(process.env)) if (!(key in before)) delete process.env[key];
+    Object.assign(process.env, before);
+    temp.cleanup();
   }
 });
