@@ -39,7 +39,7 @@ smoke: try {
   const probe = createServer(); await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve));
   const port = probe.address().port; await new Promise(resolve => probe.close(resolve));
   const env = { ...process.env, HOSTNAME: "127.0.0.1", PORT: String(port), NODE_ENV: "production",
-    SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), AGENT_WORKSPACE: temp.path,
+    SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), AGENT_WORKSPACE: temp.path, LLAMA_MODEL_DIRS: join(temp.path, "no-models"),
     LLM_ENDPOINTS: "test", LLM_TEST_URL: model.url, LLM_TEST_LABEL: "Test model", LLM_TEST_TYPE: "openai", LLM_TEST_KEY: "", LLM_TEST_MODEL: "",
     LLM_MODEL: "test-model", LLM_CONTEXT_TOKENS: "32768", LLM_MAX_TOKENS: "1024", TYPESAFE_ENABLED: "false", X_SEARCH_ENDPOINT: "", REDUCER_ENDPOINT: "", REDUCER_MODEL: "", OLLAMA_LAN_DISCOVERY: "false" };
   for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD/i.test(name)) delete env[name];

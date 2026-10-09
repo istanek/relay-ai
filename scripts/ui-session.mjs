@@ -18,7 +18,7 @@ const provider = await fakeProvider((body, response, _count, request) => {
 }, { metadata: true });
 const env = { ...process.env, NODE_ENV: "production", HOSTNAME: "127.0.0.1",
   SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"),
-  SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path,
+  SPARK_AGENT_HOME: join(temp.path, "agent"), LLAMA_MODEL_DIRS: join(temp.path, "no-models"), AGENT_WORKSPACE: temp.path,
   LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_LABEL: "Test provider", LLM_TEST_TYPE: "openai",
   LLM_TEST_MODEL: "", LLM_MODEL: "first-model", OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false",
   REDUCER_ENDPOINT: "", REDUCER_MODEL: "", X_SEARCH_ENDPOINT: "" };

@@ -23,7 +23,7 @@ const provider = await fakeProvider((body, response, _count, request) => {
 }, { metadata: true });
 const env = { ...process.env, NODE_ENV: "production", HOSTNAME: "127.0.0.1",
   SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"),
-  SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path,
+  SPARK_AGENT_HOME: join(temp.path, "agent"), LLAMA_MODEL_DIRS: join(temp.path, "no-models"), AGENT_WORKSPACE: temp.path,
   LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_TYPE: "openai", LLM_TEST_LABEL: "Test model",
   LLM_TEST_MODEL: "", LLM_MODEL: "test-model", OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false",
   REDUCER_ENDPOINT: "", REDUCER_MODEL: "", X_SEARCH_ENDPOINT: "" };
@@ -83,7 +83,8 @@ try {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("region", { name: "Settings", exact: true });
   await settings.getByRole("button", { name: "Agent", exact: true }).click();
-  await settings.locator(".sp-advanced > summary").click();
+  // Named, because the Agent tab has two <details class="sp-advanced"> now; the budgets are under this one.
+  await settings.getByRole("group").filter({ hasText: "Advanced settings" }).locator("> summary").click();
   assert.equal(await settings.getByLabel("Generation per response (tokens)", { exact: true }).inputValue(), "1200");
   await settings.getByRole("button", { name: "Restore recommended limits", exact: true }).click();
   assert.equal(await settings.getByLabel("Generation per response (tokens)", { exact: true }).inputValue(), "16384");
@@ -101,8 +102,16 @@ try {
   const review = page.getByRole("complementary", { name: "Code review" });
   await review.locator(".sp-review-source").waitFor();
   assert.equal(await review.locator(".sp-review-source").textContent(), source);
-  const requests = provider.requests.filter(body => body.stream);
-  assert.deepEqual(requests.map(body => body.max_tokens), [1200, 16384, 16384]);
+  const budgets = provider.requests.filter(body => body.stream).map(body => body.max_tokens);
+  // Which limit each round asked for, not how many rounds there were. The run that hits the limit now takes two:
+  // the cut-off answer, then the harness's own recover_output retry (lib/outputRecovery.ts), which did not exist
+  // when this expected exactly [1200, 16384, 16384]. How many rounds the loop takes is the loop's business; what
+  // this check is about is that everything before the save used the configured 1,200 and everything after it the
+  // restored 16,384.
+  const raised = budgets.indexOf(16384);
+  assert.ok(raised > 0, `the first run used the configured limit: ${budgets}`);
+  assert.deepEqual([...new Set(budgets.slice(0, raised))], [1200], `before the save: ${budgets}`);
+  assert.deepEqual([...new Set(budgets.slice(raised))], [16384], `after the save: ${budgets}`);
   await shot("output-limit-recovered.png");
   assert.deepEqual(errors, []);
   console.log("Output budget UI: explicit response-limit notice, 1200-to-16k settings save, Continue task, preserved draft, complete file and code review passed with isolated mock inference.");

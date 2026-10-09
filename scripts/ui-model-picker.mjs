@@ -18,8 +18,16 @@ try {
   const probe = createServer(); await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve));
   const port = probe.address().port; await new Promise(resolve => probe.close(resolve));
   const env = { ...process.env, NODE_ENV: "production", HOSTNAME: "127.0.0.1", PORT: String(port),
-    SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path,
-    LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_LABEL: "Ollama · 192.168.1.94", LLM_TEST_TYPE: "openai", LLM_MODEL: longModel,
+    SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), LLAMA_MODEL_DIRS: join(temp.path, "no-models"), AGENT_WORKSPACE: temp.path,
+    // All four the route mock below shows, configured for real. Choosing a model now writes it to the active bot,
+    // and saveBot resolves the endpoint - so a model from an endpoint that exists only in the browser mock can
+    // never stick, and the keyboard assertion below could not have passed since that landed. The list the picker
+    // draws is still the mock's; this is only so the choice can be saved.
+    LLM_ENDPOINTS: "local,test,lan2,nvidia", LLM_MODEL: longModel,
+    LLM_LOCAL_URL: provider.url, LLM_LOCAL_LABEL: "Local (llama.cpp)", LLM_LOCAL_TYPE: "openai",
+    LLM_TEST_URL: provider.url, LLM_TEST_LABEL: "Ollama · 192.168.1.94", LLM_TEST_TYPE: "openai",
+    LLM_LAN2_URL: provider.url, LLM_LAN2_LABEL: "Ollama · 192.168.1.235", LLM_LAN2_TYPE: "openai",
+    LLM_NVIDIA_URL: provider.url, LLM_NVIDIA_LABEL: "NVIDIA Inference", LLM_NVIDIA_TYPE: "openai",
     OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", X_SEARCH_ENDPOINT: "" };
   for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD/.test(key)) delete env[key];
   Object.assign(env, standaloneSession(`http://127.0.0.1:${port}`).env);
@@ -43,11 +51,15 @@ try {
   ] } }));
   await page.reload(); await page.getByRole("button", { name: "Model", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Choose model" });
+  // Only the model list. The dialog also carries the reasoning-effort select, and its seven native <option>
+  // elements have the same ARIA role as a model row - so an unscoped count here read 7 where it wanted 0 and
+  // blamed the machine's model folder.
+  const options = dialog.locator(".sp-model-options");
   await dialog.getByText("Offline", { exact: true }).waitFor();
-  assert.equal(await dialog.getByRole("option").count(), 0);
+  assert.equal(await options.getByRole("option").count(), 0);
   await dialog.getByRole("button", { name: "Expand Ollama · 192.168.1.94", exact: true }).click();
   await dialog.getByRole("button", { name: "Expand Ollama · 192.168.1.235", exact: true }).click();
-  assert.equal(await dialog.getByRole("option").count(), 18);
+  assert.equal(await options.getByRole("option").count(), 18);
   const cloud = dialog.getByRole("group", { name: "NVIDIA Inference", exact: true });
   await cloud.getByRole("button", { name: "Expand NVIDIA Inference", exact: true }).click();
   assert.equal(await cloud.getByRole("option").count(), 246);
@@ -57,11 +69,11 @@ try {
   await local.getByRole("button", { name: "Collapse Ollama · 192.168.1.94", exact: true }).click();
   assert.equal(await local.getByRole("option").count(), 0);
   assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
-  assert.ok(await dialog.getByRole("option").evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth)));
+  assert.ok(await options.getByRole("option").evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth)));
   await dialog.getByLabel("Search models").fill("192.168.1.235"); assert.equal(await dialog.getByRole("group").count(), 1);
   await dialog.getByLabel("Search models").fill("QWEN3.6");
   assert.equal(await dialog.getByRole("group").count(), 3);
-  assert.equal(await dialog.getByRole("option").count(), 5, "partial names find local and cloud models, including collapsed groups");
+  assert.equal(await options.getByRole("option").count(), 5, "partial names find local and cloud models, including collapsed groups");
   assert.equal(await cloud.getByRole("option").count(), 1);
   await cloud.getByRole("button", { name: "Collapse NVIDIA Inference", exact: true }).click();
   assert.equal(await cloud.getByRole("option").count(), 0);
@@ -70,6 +82,9 @@ try {
   await dialog.getByLabel("Search models").press("ArrowDown"); await page.keyboard.press("Enter");
   await dialog.waitFor({ state: "hidden" });
   const selected = page.getByRole("button", { name: "Model", exact: true });
+  // The dialog hides on the click; the choice is a round trip to /api/bots, because the model lives on the bot.
+  // Reading the trigger straight after the dialog closed was a race this check used to lose.
+  await page.waitForFunction(() => document.querySelector(".sp-model-current strong")?.textContent?.includes("grok-4.6"));
   assert.match(await selected.textContent(), /grok-4.6/); assert.match(await selected.textContent(), /NVIDIA Inference/);
   await selected.click();
   assert.equal(await cloud.getByRole("option").count(), 0, "large groups reopen collapsed even with a selected model");
