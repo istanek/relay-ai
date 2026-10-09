@@ -97,8 +97,15 @@ each one unless you have approved.
 
 ### Dictation
 
-Click the microphone in the composer, say it, click again. The words are added to whatever is already
-in the box, so speaking is one more way to write a message rather than a mode you have to leave.
+Click the microphone in the composer and say it. The recording ends about a second and a half after
+you stop talking; clicking again ends it immediately, and Esc throws it away. The words are added to
+whatever is already in the box, so speaking is one more way to write a message rather than a mode you
+have to leave.
+
+The silence detection measures the room before it listens for you, so a fan or an open window raises the
+bar rather than ending every recording — but a quiet voice in a loud room can still be cut short, and
+**Settings > Voice** turns it off. A pause in the middle of a long dictation is transcribed as a pause
+rather than as words nobody said.
 
 Recognition runs on this machine with whisper.cpp, installed from **Settings > Voice**: the recording
 never leaves the computer, nothing is kept once the words come back, and it works with no network at
