@@ -12,3 +12,13 @@
 .entries header strong { color: var(--sp-ink); font-size: 12px; }
 .entries header span { font-size: 11px; }
 .thinking { margin: 8px 0 0; font: inherit; white-space: pre-wrap; line-height: 1.6; color: var(--sp-muted); }
+/* A round the run took back while the user was reading it. It stays where it was, folded and dimmed, so the text does
+   not vanish mid-sentence; the replacement is written underneath. */
+.withdrawn { margin: 4px 0 14px; color: var(--sp-muted); font-size: 13px; border-left: 3px solid var(--sp-warn, #b4791f); padding-left: 14px; }
+.withdrawn > summary { cursor: pointer; padding: 6px 0; color: var(--sp-ink); font-weight: 600; }
+.withdrawn > summary > span { color: var(--sp-muted); font-weight: 400; }
+.withdrawn > summary:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 3px; border-radius: 3px; }
+.withdrawn :global(.sp-reply) { opacity: 0.75; }
+/* The reviewer flagged the answer above and a correction follows it. Said once, where the answer ends. */
+.corrected { margin: 10px 0 0; padding: 8px 12px; font-size: 13px; line-height: 1.55; color: var(--sp-ink);
+  border-left: 3px solid var(--sp-warn, #b4791f); background: color-mix(in srgb, var(--sp-warn, #b4791f) 9%, transparent); border-radius: 0 7px 7px 0; }

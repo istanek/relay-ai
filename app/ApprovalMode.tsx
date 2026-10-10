@@ -30,7 +30,6 @@ export default function ApprovalMode() {
   if (!mode) return null;
   const next = mode === "auto" ? "ask" : "auto";
   return <button type="button" className="sp-approval-mode" disabled={busy} aria-pressed={mode === "ask"}
-    title={mode === "auto" ? "The agent acts without asking, except for paid, destructive and handover actions. Click to be asked for every tool call." : "The agent asks before every tool call. Click to let it act without asking."}
     onClick={async () => {
       setBusy(true);
       try {

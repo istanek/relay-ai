@@ -23,6 +23,6 @@ export default function CodeBlock({ children, node: _node, ...rest }: React.Comp
       {reviewable && review && <button type="button" onClick={open} aria-label="Open code review">Review code <span aria-hidden="true">↗</span></button>}
       <CopyCodeButton content={text(children)} label={reviewable ? "Copy code" : "Copy text"} />
     </div></div>
-    <pre ref={ref} {...rest} onClick={reviewable ? () => { if (!window.getSelection()?.toString()) open(); } : undefined} title={reviewable ? "Click to review code" : undefined}>{children}</pre>
+    <pre ref={ref} {...rest} onClick={reviewable ? () => { if (!window.getSelection()?.toString()) open(); } : undefined}>{children}</pre>
   </div>;
 }

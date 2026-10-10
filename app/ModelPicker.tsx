@@ -75,11 +75,11 @@ export default function ModelPicker({ endpoints, localServer, choice, disabled, 
     const connection = shownEndpoints?.find(item => item.id === model.endpoint), online = Boolean(connection?.models.includes(model.model));
     const selected = Boolean(choice && sameModel(choice, model)), isPinned = preferences.pinnedModels.some(item => sameModel(item, model));
     return <div className="sp-model-row" key={JSON.stringify(model)}>
-      <button type="button" role="option" aria-label={model.model} aria-selected={selected} disabled={!online || running} title={`${model.model}\n${connection?.label || model.endpoint}${online ? "" : unavailableLabel(connection)}${running && online ? "\nThe model can change once the running task ends." : ""}`} className="sp-model-option" onClick={() => { onChange(model); close(true); }}>
+      <button type="button" role="option" aria-label={model.model} aria-selected={selected} disabled={!online || running} className="sp-model-option" onClick={() => { onChange(model); close(true); }}>
         <span><strong>{modelDisplayName(model.model)}</strong>{isPinnedGroup && <small>{connection?.label || model.endpoint}{online ? "" : unavailableLabel(connection)}</small>}</span>
         <span className="sp-model-check" aria-hidden="true">{selected ? "✓" : ""}</span>
       </button>
-      <button type="button" className="sp-model-pin" aria-label={`${isPinned ? "Unpin" : "Pin"} ${model.model} on ${connection?.label || model.endpoint}`} title={isPinned ? "Unpin model" : "Pin model"} aria-pressed={isPinned} disabled={saving || (!isPinned && preferences.pinnedModels.length >= 100)} onClick={() => void update({ pinnedModels: isPinned ? preferences.pinnedModels.filter(item => !sameModel(item, model)) : [...preferences.pinnedModels, model] })}>
+      <button type="button" className="sp-model-pin" aria-label={`${isPinned ? "Unpin" : "Pin"} ${model.model} on ${connection?.label || model.endpoint}`} aria-pressed={isPinned} disabled={saving || (!isPinned && preferences.pinnedModels.length >= 100)} onClick={() => void update({ pinnedModels: isPinned ? preferences.pinnedModels.filter(item => !sameModel(item, model)) : [...preferences.pinnedModels, model] })}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.3.9-4.6 4.5 1.1 6.3L12 17.4l-5.6 3 1.1-6.3L3 9.6l6.2-.9Z" /></svg>
       </button>
     </div>;
@@ -88,7 +88,7 @@ export default function ModelPicker({ endpoints, localServer, choice, disabled, 
   const reasoningNotes = [reasoning?.note ?? "", runActive ? "A task is running: this applies from the next message." : ""].filter(Boolean);
   return <div className="sp-model-control" ref={root} onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) close(); }}>
     <button type="button" ref={trigger} className="sp-model-trigger" aria-label="Model" aria-haspopup="dialog" aria-expanded={open} aria-controls={id} aria-describedby={choice ? `${id}-current` : undefined} disabled={disabled}
-      title={choice ? `${choice.model} · ${endpoint?.label || choice.endpoint}${reasoning?.marker ? ` · ${reasoning.marker}` : ""}` : "Choose a model"} onClick={() => { setQuery(""); setExpanded({}); setOpen(value => !value); }}>
+ onClick={() => { setQuery(""); setExpanded({}); setOpen(value => !value); }}>
       <span className="sp-model-mark" aria-hidden="true">◈</span><span className="sp-model-current"><strong>{choice ? modelDisplayName(choice.model) : endpoints ? "Choose a model" : "Finding models…"}</strong>
         <small id={`${id}-current`}><span className="sp-model-endpoint">{choice ? `${endpoint?.label || choice.endpoint}${available ? "" : unavailableLabel(endpoint)}` : "Local and cloud models"}</span>
           {reasoning?.marker && <span className="sp-model-reasoning-mark"> · {reasoning.marker}</span>}</small></span><span aria-hidden="true">⌄</span>
@@ -98,7 +98,7 @@ export default function ModelPicker({ endpoints, localServer, choice, disabled, 
       {reasoning && choice && <div className="sp-model-reasoning">
         <div className="sp-model-reasoning-row">
           <label htmlFor={`${id}-reasoning`}>Reasoning</label>
-          <span className="sp-model-reasoning-target" title={choice.model}>{modelDisplayName(choice.model)}</span>
+          <span className="sp-model-reasoning-target">{modelDisplayName(choice.model)}</span>
           {/* Not disabled while saving: a focused control that turns disabled loses keyboard focus. */}
           <select id={`${id}-reasoning`} value={shownReasoning} disabled={reasoning.disabled} aria-describedby={reasoningNotes.length ? reasoningNotes.map((_, index) => `${id}-reasoning-note-${index}`).join(" ") : undefined} onChange={event => setPendingReasoning({ model: choice, value: event.target.value })}>
             {reasoning.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -114,7 +114,7 @@ export default function ModelPicker({ endpoints, localServer, choice, disabled, 
           const isExpanded = Boolean(group.models.length && (expanded[group.id] ?? Boolean(filter)));
           const listId = `${id}-${group.id}`;
           return <div role="group" aria-label={group.label} key={group.id} className={`sp-model-group${group.total ? "" : " is-offline"}`}>
-            <button type="button" className="sp-model-group-title" aria-expanded={isExpanded} aria-controls={listId} aria-label={`${isExpanded ? "Collapse" : "Expand"} ${group.label}`} title={group.error || undefined} disabled={!group.models.length} onClick={() => setExpanded(current => ({ ...current, [group.id]: !isExpanded }))}>
+            <button type="button" className="sp-model-group-title" aria-expanded={isExpanded} aria-controls={listId} aria-label={`${isExpanded ? "Collapse" : "Expand"} ${group.label}`} disabled={!group.models.length} onClick={() => setExpanded(current => ({ ...current, [group.id]: !isExpanded }))}>
               <span className="sp-model-chevron" aria-hidden="true">›</span><span className="sp-model-server">{group.label}</span><small>{localStatus(group)?.loading ? "Loading…" : group.total ? `${filter ? `${group.models.length} of ${group.total}` : group.total} models` : group.error ? "Offline" : "No models"}</small>
             </button>
             {onManageLocal && localStatus(group) && <button type="button" className="sp-model-group-manage" onClick={() => { close(); onManageLocal(); }}>Manage local models</button>}

@@ -25,7 +25,10 @@ test("toTurns groups every assistant round and tool call under the preceding use
     ["call-1", "Reading a file", "docs", "done", "notes.md - 12 bytes", "spark"], ["call-2", "Running mystery_tool", "search", "error", undefined, "spark"]]);
   assert.equal(first.reply, "Final answer", "Rejected drafts never reach the visible reply.");
   assert.equal(first.thinking, "thinking...");
-  assert.deepEqual(first.responses.map(part => [part.id, part.content, part.thinking]), [["m1", "", "thinking..."], ["m3", "Final answer", ""]]);
+  // A rejected draft is not the reply, but it was on screen before the run took it back, so it comes back folded.
+  assert.deepEqual(first.responses.map(part => [part.id, part.content, part.thinking]),
+    [["m1", "", "thinking..."], ["m2", "Rejected draft", ""], ["m3", "Final answer", ""]]);
+  assert.deepEqual(first.responses.map(part => Boolean(part.withdrawn)), [false, true, false]);
   assert.equal(second.done, false, "A running run keeps its turn open."); assert.equal(second.run.status, "running");
   assert.deepEqual(second.responses.map(part => part.bot.id), ["spark"], "An active empty round is shown with the default bot until its speaker arrives.");
 });

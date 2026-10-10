@@ -23,7 +23,7 @@ function setup() {
   const conversation = createConversation("Completion", "spark");
   const entry = beginRun(conversation.id, temp.path, "test", "test-model");
   cleanups.push(() => { finishRun(entry.run.id, "stopped"); entry.dispose(); });
-  const events = [], calls = { retract: 0, identity: 0 };
+  const events = [], calls = { retract: 0, identity: 0, corrected: [] };
   const ctx = { conversationId: conversation.id, runId: entry.run.id, root: temp.path, emit: event => events.push(event), settings: readConfig(), roster: bots(), maxRounds: 8, summaryReserveMs: 1000, summaryTimeReached: () => false, progress: new RunProgress() };
   const speaker = { bot: getBot(), endpoint: resolveEndpoint("test"), model: "test-model", handoffs: 0 };
   const guard = { pendingReply: false, repair: false, repairs: 0 };
@@ -31,7 +31,7 @@ function setup() {
   const verdict = { finalReason: "", closingStatus: "budget_exhausted", status: "completed", stagnating: false };
   const ledger = { promptTokens: 0, completionTokens: 0, generatedChars: 0, rounds: 0, toolCount: 0, contextTokens: 0, contextWindow: 0, servedModel: "test-model", modelsUsed: new Set(["Test: test-model"]) };
   const deps = { ctx, speaker, guard, counters, verdict, ledger, identity: () => calls.identity++ };
-  const round = (content, extra = {}) => ({ round: 0, storedId: "stored-1", content, retractCandidate: () => calls.retract++, ...extra });
+  const round = (content, extra = {}) => ({ round: 0, storedId: "stored-1", content, retractCandidate: () => calls.retract++, markCorrected: reason => calls.corrected.push(reason), ...extra });
   return { temp, conversation, entry, events, calls, ctx, speaker, guard, verdict, ledger, deps, round, rows: () => listMessages(conversation.id) };
 }
 
@@ -118,7 +118,7 @@ test("a failed verification while the run is stagnating closes the attempt as ne
   assert.equal(halted.calls.retract, 0, "An aborted verification rethrows before the answer is retracted."); assert.equal(halted.ledger.toolCount, 1);
 });
 
-test("a reviewer outage leaves a completed run completed, while a concern retracts once and then needs review", async () => {
+test("a reviewer outage leaves a completed run completed, while a concern adds one correction round and then needs review", async () => {
   const outage = setup();
   const down = await fakeProvider((_body, response) => { response.writeHead(503); response.end("busy"); }); cleanups.push(() => down.close());
   Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: down.url });
@@ -130,11 +130,17 @@ test("a reviewer outage leaves a completed run completed, while a concern retrac
   const flagged = setup(); // setup() resets the provider environment, so the reviewer settings are applied again below.
   const jev = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, { unsupported_completion: .95 }, "jev-test")))); cleanups.push(() => jev.close());
   Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: jev.url });
-  assert.equal(await evaluateFinalAnswer(flagged.deps, flagged.round("Everything passed.")), "continue", "The first concern retracts the answer for one repair.");
-  assert.equal(flagged.calls.retract, 1); assert.equal(flagged.verdict.status, "completed");
+  assert.equal(await evaluateFinalAnswer(flagged.deps, flagged.round("Everything passed.")), "continue", "The first concern buys one more round.");
+  // The answer is NOT taken back any more: it stays where the reader is looking and the correction is appended under
+  // it. Measured over the owner's log, retracting it bought nothing - 8 retractions, not one clean repair.
+  assert.equal(flagged.calls.retract, 0, "a concern never withdraws the answer");
+  assert.equal(flagged.calls.corrected.length, 1, "it marks the answer instead, so the reader sees why a correction follows");
+  assert.match(flagged.calls.corrected[0], /^Jev flagged this answer; the correction follows\./);
+  assert.equal(flagged.verdict.status, "completed");
   assert.equal(await evaluateFinalAnswer(flagged.deps, flagged.round("Everything passed, really.", { storedId: "stored-2" })), "break");
   assert.equal(flagged.verdict.status, "needs_review"); assert.match(flagged.verdict.finalReason, /completion claim without supporting evidence/);
-  assert.match(flagged.verdict.repairNote ?? "", /reviewer flagged: Jev flagged a completion claim without supporting evidence\. Correct the flagged claims/, "The retraction leaves the model a plain-language repair note with the reviewer's reason.");
+  assert.match(flagged.verdict.repairNote ?? "", /flagged your previous answer: Jev flagged a completion claim without supporting evidence\./, "The repair round is told the reviewer's reason in plain words.");
+  assert.match(flagged.verdict.repairNote ?? "", /stays on the user's screen - do not write it again\. Add a correction below it/, "and that it is adding to an answer, not replacing one.");
   const projected = JSON.parse(flagged.rows().at(-1).content);
   assert.deepEqual(Object.keys(projected).sort(), ["coverage", "decisions", "detail", "status"], "The model-facing row is a projection, not the full receipt.");
   assert.equal(projected.decisions.unsupported_completion, "yes");

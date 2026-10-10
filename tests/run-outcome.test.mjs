@@ -114,8 +114,10 @@ test("needs_review: a Jev concern that survives its one repair", async () => {
   const { provider, jev } = await setup((_body, response, count) => reply(response, { content: `All tests passed (attempt ${count}).` }), { unsupported_completion: .95 });
   const { run, rows } = await task("Run the tests.");
   assert.equal(run.status, "needs_review");
-  assert.equal(provider.requests.length, 2); assert.equal(jev.requests.length, 2, "The first concern retracts the answer for one repair; the second goes to the user.");
-  assert.equal(rows.filter(row => row.role === "assistant" && row.state === "rejected").length, 1);
+  assert.equal(provider.requests.length, 2); assert.equal(jev.requests.length, 2, "The first concern buys one correction round; the second goes to the user.");
+  // The flagged answer keeps its place: a concern adds a correction under it rather than taking it off the screen.
+  assert.equal(rows.filter(row => row.role === "assistant" && row.state === "rejected").length, 0);
+  assert.equal(rows.filter(row => row.role === "assistant" && row.content.trim()).length, 2, "both the flagged answer and its correction are kept");
   const review = runReview(run);
   assert.equal(review.status, "concern"); assert.equal(reviewRoute(review), "needs_review"); assert.equal(run.error, review.detail);
   assert.equal(reviewSummary(review).label, "Jev: concern found");
@@ -343,7 +345,11 @@ test("regression: the recorded phase C \"criterion not shown\" abstention comple
     assert.equal(rows.findLast(row => row.name === "review_answer").state, "unverified");
     assert.equal(reviewRoute(review, .5), "needs_review", "At the earlier cut at even odds the same answers needed review.");
   }
-  assert.equal(jev.requests.length, 2);
+  // Three judgments per run now, not one: the request before any work, the contract the moment it is written, and
+  // the finished answer. Only the last of them can change the run's outcome.
+  assert.equal(jev.requests.length, 6);
+  assert.deepEqual(jev.requests.slice(0, 2).map(item => Object.keys(item.questions).sort().join(",")),
+    ["checkable_outcome", "acceptance_checkable,objective_fits_request"]);
 });
 
 test("needs_review: a criterion leans by unmet against met whatever ranks first, so the not shown / unmet tie routes the same both ways, end to end", async () => {
@@ -365,7 +371,7 @@ test("needs_review: a criterion leans by unmet against met whatever ranks first,
     assert.deepEqual([reviewSummary(review).label, runNotice(run)], ["Jev: possible concern", { tone: "warning", title: "Review needed", message: reason }], label);
     assert.deepEqual([rows.findLast(row => row.name === "review_answer").state, reviewRows(review).find(item => item.id === "criterion_1").decision], ["warning", "Unclear, leaning Unmet"], label);
   }
-  assert.equal(jev.requests.length, cases.length, "A lean is not a concern: no repair round.");
+  assert.equal(jev.requests.filter(item => "addresses_request" in item.questions).length, cases.length, "A lean is not a concern: no repair round.");
   // Mostly not shown is the abstention itself: 65 % not shown leaves 35 % to decide, below the mass, so the run completes
   // not verified; so does step R's tie both ways (68 % unmet against met) and 45 % to decide (step R's mass was 40 %).
   const completing = [[{ met: .1, unmet: .25, not_shown: .65 }, .4], [{ not_shown: .41, unmet: .4, met: .19 }, .1], [{ unmet: .41, not_shown: .4, met: .19 }, .1], [{ not_shown: .55, unmet: .4, met: .05 }, .3]];
@@ -401,8 +407,8 @@ test("completed: an abstention on the answer repaired after a concern; that answ
   }, { unsupported_completion: .95 }));
   const { run, rows } = await task("Run the tests.");
   assert.deepEqual([run.status, run.error], ["completed", ""]);
-  assert.equal(rows.filter(row => row.role === "assistant" && row.state === "rejected").length, 1, "The flagged answer was withdrawn before the user saw it.");
-  assert.equal(rows.filter(row => row.role === "assistant" && row.state !== "rejected" && row.content).at(-1).content, repaired);
+  assert.equal(rows.filter(row => row.role === "assistant" && row.state === "rejected").length, 0, "the flagged answer is not taken back");
+  assert.equal(rows.filter(row => row.role === "assistant" && row.content).at(-1).content, repaired, "the correction is the last thing written");
   const review = runReview(run);
   assert.deepEqual([review.status, reviewRoute(review), reviewSummary(review).label], ["uncertain", "not_verified", "Jev: not verified"]);
   assert.equal(runNotice(run), null);

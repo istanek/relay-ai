@@ -70,7 +70,7 @@ export default function TasksPanel({ endpoints, choice, workspace, bot, initialT
           {!active && <button disabled={busy} type="button" onClick={() => setDeleting(task.id)}>Delete task</button>}
         </div>
         {deleting === task.id && <p>Delete this schedule? Saved chats remain. <button disabled={busy} type="button" onClick={() => void action({ action: "delete", id: task.id })}>Confirm delete</button> <button type="button" onClick={() => setDeleting(null)}>Cancel</button></p>}
-        {!!task.history.length && <details><summary>Recent runs ({task.history.length})</summary><ul>{task.history.map(run => { const review = reviewSummary(runReview(run)); return <li key={run.id}><button type="button" title={review?.detail} onClick={() => onOpenConversation(run.conversation_id)}>{new Date(run.started).toLocaleString()} · {run.status.replaceAll("_", " ")}{review ? ` · ${review.label}` : ""}</button></li>; })}</ul></details>}
+        {!!task.history.length && <details><summary>Recent runs ({task.history.length})</summary><ul>{task.history.map(run => { const review = reviewSummary(runReview(run)); return <li key={run.id}><button type="button" onClick={() => onOpenConversation(run.conversation_id)}>{new Date(run.started).toLocaleString()} · {run.status.replaceAll("_", " ")}{review ? ` · ${review.label}` : ""}</button></li>; })}</ul></details>}
       </article>;
     })}</div>
   </section>;

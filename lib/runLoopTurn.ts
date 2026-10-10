@@ -30,8 +30,8 @@ export function recordStreamRecovery(error: InterruptedModelStreamError, ctx: Ru
   ledger.rounds++; ledger.promptTokens += error.result.promptTokens; ledger.completionTokens += error.result.completionTokens;
   // This request has not returned any executable calls. Earlier completed
   // tools remain in history; never replay them or salvage truncated JSON.
-  updateMessage(round.storedId, round.content, round.reasoning, "", "rejected");
-  ctx.emit({ type: "replace_reply", text: round.earlierProse, rejectedMessageId: round.storedId });
+  updateMessage(round.storedId, round.content, round.reasoning, "", "rejected", "Replaced: the provider interrupted this response.");
+  ctx.emit({ type: "replace_reply", text: round.earlierProse, rejectedMessageId: round.storedId, reason: "Replaced: the provider interrupted this response." });
   if (ctx.runId) endCodeProgress(ctx.runId, ctx.emit);
   const detail = "The provider interrupted the response. Its incomplete text and tool calls were discarded. Continuing once from the last completed action; earlier actions will not be replayed.";
   const id = `stream_recovery_${round.storedId}`;

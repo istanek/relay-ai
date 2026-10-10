@@ -115,7 +115,15 @@ function applyStreamEvent(state: ChatViewState, action: Extract<ChatViewAction, 
     });
     case "thinking": return mapTurn(state, turnId, turn => ({ ...turn, thinking: turn.thinking + event.delta, responses: lastPart(turn, part => ({ ...part, thinking: part.thinking + event.delta })) }));
     case "delta": return mapTurn(state, turnId, turn => ({ ...turn, reply: turn.reply + event.text, responses: lastPart(turn, part => ({ ...part, content: part.content + event.text })) }));
-    case "replace_reply": return mapTurn(state, turnId, turn => ({ ...turn, reply: event.text, responses: turn.responses?.filter(part => part.id !== event.rejectedMessageId) }));
+    // The withdrawn round is marked, never removed. Deleting it was the answer disappearing from under the reader
+    // mid-sentence; now it folds up with the reason and the replacement is written below it.
+    case "replace_reply": return mapTurn(state, turnId, turn => ({ ...turn, reply: event.text,
+      responses: turn.responses?.map(part => part.id === event.rejectedMessageId && part.content.trim()
+        ? { ...part, withdrawn: event.reason || "Withdrawn during the run" } : part)
+        .filter(part => part.id !== event.rejectedMessageId || part.content.trim()) }));
+    // Flagged, not withdrawn: the round keeps its text and its place, and the correction arrives as the next round.
+    case "correction": return mapTurn(state, turnId, turn => ({ ...turn,
+      responses: turn.responses?.map(part => part.id === event.messageId ? { ...part, corrected: event.reason } : part) }));
     case "speaker": return mapTurn(state, turnId, turn => ({ ...turn, responses: [...(turn.responses ?? []), { id: event.messageId, bot: event.bot, content: "", thinking: "" }] }));
     // A frame without its payload is dropped, not thrown: the reducer runs inside render, beyond the SSE loop's try/catch.
     case "handoff": {

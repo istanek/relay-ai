@@ -5,6 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { closeDb, createConversation, getConversation, renameConversation, addMessage, updateMessage, listRuns, finishRun, deleteConversation } from "../lib/db.ts";
 import { agentDocument, saveAgentDocument, agentSnapshot, putAgentMemory, listAgentMemories, forgetAgentMemory, searchSessions, recordAgentJournal, removeJournalFiles } from "../lib/agentMemory.ts";
 import { executeTool } from "../lib/tools.ts";
+import { EVIDENCE_BUDGET } from "../lib/typesafe.ts";
 import { beginRun } from "../lib/runs.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 import { POST as saveProfile } from "../app/api/agent-memory/route.ts";
@@ -40,7 +41,9 @@ test("partial-review presentation never hides genuine concerns, uncertainty or f
 });
 
 test("automatic chat titles also work after partial Jev review and cannot overwrite a manual rename", async () => {
-  const root = setup(); writeFileSync(join(root, "evidence.txt"), "Evidence ".repeat(3000));
+  const root = setup();
+  // Larger than the reviewer is ever shown, so the review is genuinely one made on excerpts (lib/typesafe.ts).
+  writeFileSync(join(root, "evidence.txt"), "Evidence ".repeat(Math.ceil(EVIDENCE_BUDGET / 9) + 2000));
   const jev = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, {}, "jev-test"))));
   cleanups.push(() => jev.close()); Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-only", TYPESAFE_BASE_URL: jev.url });
   let manuallyRename = "";

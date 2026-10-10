@@ -1,4 +1,4 @@
-import { suggestBot, type BotRoutingRequest } from "@/lib/botRouting";
+import { judgedSuggestion, suggestBot, type BotRoutingRequest } from "@/lib/botRouting";
 import { sameOriginJson } from "@/lib/http";
 
 export const runtime = "nodejs";
@@ -18,7 +18,9 @@ export async function POST(request: Request) {
       || body.conversationId !== undefined && (typeof body.conversationId !== "string" || !body.conversationId || body.conversationId.length > 100)) {
       return Response.json({ error: "Provide a bot and a bounded message to check for a teammate." }, { status: 400, headers });
     }
-    return Response.json({ checkedBotId: body.botId, suggestion: suggestBot(body as BotRoutingRequest) }, { headers });
+    // The words first, because they are free and deterministic; the reviewer only where they said nothing.
+    const suggestion = suggestBot(body as BotRoutingRequest) ?? await judgedSuggestion(body as BotRoutingRequest, request.signal);
+    return Response.json({ checkedBotId: body.botId, suggestion }, { headers });
   } catch (error) {
     return Response.json({ error: error instanceof SyntaxError ? "Expected a JSON body." : error instanceof Error ? error.message : "Could not check the available teammates." }, { status: 400, headers });
   }

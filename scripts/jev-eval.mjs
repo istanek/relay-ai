@@ -4,6 +4,7 @@
  * reviewer and measure how the stored thresholds route them.
  *
  *   node scripts/jev-eval.mjs [--dry] [--only id,id] [--repeat N] [--out dir] [--from results.json]
+ *   node scripts/jev-eval.mjs --front [--only id,id] [--out dir]
  *
  * Each scenario in tests/fixtures/jev-eval.json is rebuilt in an in-memory
  * database exactly as a run would leave it (request, tool calls and results,
@@ -36,7 +37,7 @@ const option = (name, fallback) => { const index = args.indexOf(name); return in
 const outDir = option("--out", join(root, "tests/.tmp/jev-eval"));
 const only = option("--only", "").split(",").filter(Boolean);
 const repeat = Math.max(1, Number(option("--repeat", "1")) || 1);
-const dry = flag("--dry"), from = option("--from", "");
+const dry = flag("--dry"), from = option("--from", ""), front = flag("--front");
 mkdirSync(outDir, { recursive: true });
 
 const scenarios = JSON.parse(readFileSync(join(root, "tests/fixtures/jev-eval.json"), "utf8")).scenarios.filter(item => !only.length || only.includes(item.id));
@@ -65,9 +66,61 @@ Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", SPARK_LOG_DIR: "", OLLAM
   AGENT_WORKSPACE: temp, SPARK_AGENT_HOME: join(temp, "agent"), SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "", TYPESAFE_ENABLED: "true", AGENT_AUTO_LEARN: "false" });
 
 
+/**
+ * --front: the judgments asked BEFORE a run, measured the only way they can be - against the same labelled requests,
+ * with everything the run would later produce withheld.
+ *
+ * Only `checkable_outcome` is scored here, and its label is free: a scenario with acceptance criteria is one whose
+ * outcome somebody wrote conditions for, which is exactly what the question asks. The penalty is deliberately
+ * lopsided. A false yes puts a paragraph into a prompt that did not need one and asks for a contract on a question -
+ * bureaucracy the owner would feel on every chatty run. A false no leaves today's behaviour exactly as it is, which
+ * is the thing this was meant to improve but is no worse than before. So: wrong yes 3, wrong no 1.
+ *
+ * The routing question is NOT scored here. Its labels live in tests/bot-routing.test.mjs as a roster of bots rather
+ * than as a request-to-answer pair, and inventing labels for it in this file would measure the labels, not the judge.
+ */
+async function runFrontEval() {
+  const { judgeCheckableOutcome } = await import("../lib/typesafe.ts");
+  const source = loadKey();
+  if (source === "marker") { console.error("The key in config.env is saved encrypted; only the desktop app can open it. Put a plain key in TYPESAFE_API_KEY."); process.exit(2); }
+  if (source === "none") { console.error("No TYPESAFE_API_KEY. A front-of-run eval needs the real service."); process.exit(2); }
+  const rows = [];
+  for (const scenario of scenarios) {
+    const expected = (scenario.acceptance?.length ?? 0) > 0;
+    const started = Date.now();
+    let answered = null, failed = "";
+    try { answered = await judgeCheckableOutcome({ request: scenario.request }); }
+    catch (error) { failed = error instanceof Error ? error.message : String(error); }
+    rows.push({ id: scenario.id, lang: scenario.lang, request: scenario.request, expected, answered, failed, ms: Date.now() - started });
+    process.stdout.write(`${scenario.id}: expected ${expected ? "checkable" : "answer only"}, got ${answered === null ? "no answer" : answered ? "checkable" : "answer only"} (${Date.now() - started} ms)\n`);
+  }
+  const judged = rows.filter(row => row.answered !== null);
+  const wrongYes = judged.filter(row => row.answered && !row.expected);
+  const wrongNo = judged.filter(row => !row.answered && row.expected);
+  const penalty = wrongYes.length * 3 + wrongNo.length * 1;
+  const times = judged.map(row => row.ms).sort((a, b) => a - b);
+  const lines = [`# Front-of-run judgment`, ``,
+    `Scenarios: ${rows.length}. Answered: ${judged.length}. Silent (timeout, outage, off): ${rows.length - judged.length}.`,
+    `Agreement: ${judged.length - wrongYes.length - wrongNo.length}/${judged.length}. Penalty ${penalty} (wrong yes 3, wrong no 1).`,
+    `Latency: median ${times[Math.floor(times.length / 2)] ?? 0} ms, slowest ${times.at(-1) ?? 0} ms.`, ``,
+    `## Wrong yes - a contract asked for on a request that needs none`, ``,
+    ...(wrongYes.length ? wrongYes.map(row => `- ${row.id} (${row.lang}): ${row.request}`) : ["- none"]), ``,
+    `## Wrong no - the hole this was meant to close, left open`, ``,
+    ...(wrongNo.length ? wrongNo.map(row => `- ${row.id} (${row.lang}): ${row.request}`) : ["- none"]), ``,
+    `## The bar`, ``,
+    `Switch it on when there is no wrong yes and the slowest answer is inside the 2.5 s deadline; a wrong yes costs`,
+    `every chatty run a paragraph of prompt, and that is the cost the owner would notice first. Leave it off if the`,
+    `penalty is above ${Math.ceil(rows.length / 5)}, or if Czech scenarios fail where English ones do not - the audit`,
+    `recorded that this judge is weaker outside English, and most of this owner's requests are Czech.`];
+  writeFileSync(join(outDir, "front.json"), JSON.stringify({ created: new Date().toISOString(), rows }, null, 2));
+  writeFileSync(join(outDir, "front.md"), lines.join("\n") + "\n");
+  console.log(`\n${lines[2]}\n${lines[3]}\nReport: ${join(outDir, "front.md")}`);
+}
+
 const { isSecretMarker } = await import("../lib/secretStore.ts");
 const db = await import("../lib/db.ts");
 const { beginRun } = await import("../lib/runs.ts");
+if (front) { await runFrontEval(); process.exit(0); }
 const { reviewAnswer, reviewVerdict } = await import("../lib/typesafe.ts");
 const { REVIEW_THRESHOLDS, PROBLEM_LEAN, LEAN_MASS, decideAnswers, reviewRoute } = await import("../lib/reviewPresentation.ts");
 const { blockingGaps, EVIDENCE_GAPS } = await import("../lib/reviewCoverage.ts");

@@ -8,7 +8,7 @@ export default function StageAttachments({ attachments }: { attachments?: Attach
   return <details className={`sp-stage-images ${styles.evidence}`}><summary>Image evidence · {images.length}</summary>
     <div className={styles.gallery} role="list">{images.map(item => <figure className={styles.item} role="listitem" key={item.id}>
       <img className={styles.image} src={item.data} alt={item.name} loading="lazy" />
-      <figcaption className={styles.caption} title={item.name}>{item.name}</figcaption>
+      <figcaption className={styles.caption}>{item.name}</figcaption>
     </figure>)}</div>
   </details>;
 }

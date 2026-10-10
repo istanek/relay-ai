@@ -418,3 +418,27 @@ worker can reuse the snapshot the parent already has.
 in the same run. Both passed alone immediately afterwards, and two further full runs were 1062/1062.
 So: 2 of 1062, once in three runs, under `--test-concurrency=4`. Not chased; recorded so that a second
 sighting is a pattern rather than a surprise.
+
+## Brána po úklidu tooltipů a hlasu (2026-10-10)
+
+Padesát skriptů (`ui-read-aloud.mjs` je nový), build `.next-preview`. Ve vývojovém stromu
+**39 z 50**; jedenáct červených, ani jedna z nich kvůli změně. Po doběhnutí a doměření:
+**48 z 50**, zbylé dvě jsou ty, které tenhle stroj nikdy neuměl.
+
+| co padalo | proč | jak to dopadlo |
+| --- | --- | --- |
+| `ui-agent-browser`, `ui-browser`, `ui-http-perimeter`, `ui-local-launcher`, `ui-real-local`, `ui-run-activity` | `assert` při importu, že v kořeni není `.env.local` (hlídky z 22. 9. až 1. 10., soubory nezměněné) | všech šest **zeleně** v čisté kopii |
+| `ui-local-models-page` | ve vývojovém stromu padá opakovaně na zakázaném *Refresh*: test na řádku 542 nastaví `server.loading` a hned na 545 klikne na tlačítko, které je podle `LocalModelsPage.tsx:43` při načítání schválně zakázané. Aplikace čte `.env.local` jako fallback (`configPath()`), takže vidí skutečnou `LLAMA_*` konfiguraci uživatele | **zeleně** v čisté kopii; stejný kód, stejný test |
+| `ui-bots-cron`, `ui-mcp-setup` | stroj během nich usnul — Kernel-Power „entering Modern Standby, Reason: Lid“ 14:29:18 → „exiting“ 15:35:58, a přes noc ještě 12 h 53 min | obě **zeleně** samostatně |
+| `ui-packaged`, `ui-real-services` | zabalené `.exe` / autorizovaný `SPARK_REAL_CONFIG` | zůstávají, jak tenhle soubor píše výš |
+
+**Čistá kopie `C:\Code\spark-chat-check` je teď poprvé skutečně použitelná.** Měla `node_modules`
+jako symlink na hlavní strom; Turbopack takový odkaz odmítá („Symlink [project]/node_modules is
+invalid, it points out of the filesystem root“) a build v ní nikdy neprošel — zůstaly po něm dva
+zaseknuté procesy `next build` a `.next-check` bez `BUILD_ID`. `npm ci` to nespraví: `playwright`
+není v `package.json` a `electron` si nestáhl binárku. Co funguje: zrcadlo stromu robocopy s `/MIR`
+(bez `.env.local`), `node_modules` zkopírované doopravdy (928 MB, 30 428 souborů) a build
+s `SPARK_BUILD_DIR=.next-check` předaným **jak `next build`, tak `scripts/bundle.mjs`** — bez toho
+druhého nemá `standalone` statické JS a renderer se vůbec nehydratuje, takže každé kliknutí v testu
+tiše nic nedělá. `next build --webpack` jako náhrada neprojde: generované typy rout v
+`.next-check/types/app/api/*/route.ts` chtějí `Request | NextRequest` tam, kde route má `request?`.

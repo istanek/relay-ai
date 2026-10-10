@@ -73,10 +73,10 @@ export default function RunningModelCard({ server, models, busy, failure, facts,
   return <section className={`sp-lm-now is-${state}`} aria-label="Running model">
     <div className="sp-lm-now-head">
       <span className="sp-lm-state"><i aria-hidden="true" />{label}</span>
-      <p className="sp-local-status" role="status" title={serving && server?.pid ? `llama-server process ${server.pid}` : undefined}>{status}</p>
+      <p className="sp-local-status" role="status">{status}</p>
       {(reloadable || stoppable) && <div className="sp-lm-now-actions">
-        {reloadable && <button type="button" className={summary?.reload || imagesWaiting ? "sp-lm-primary" : undefined} disabled={changing || Boolean(blocked)} title={reason || undefined} aria-describedby={describedBy} onClick={() => loaded && onReload(loaded)}>Reload</button>}
-        {stoppable && <button type="button" disabled={busy === "stop" || busy === "delete" || Boolean(blocked)} title={blocked || undefined} aria-describedby={describedBy} onClick={onStop}>Stop</button>}
+        {reloadable && <button type="button" className={summary?.reload || imagesWaiting ? "sp-lm-primary" : undefined} disabled={changing || Boolean(blocked)} aria-describedby={describedBy} onClick={() => loaded && onReload(loaded)}>Reload</button>}
+        {stoppable && <button type="button" disabled={busy === "stop" || busy === "delete" || Boolean(blocked)} aria-describedby={describedBy} onClick={onStop}>Stop</button>}
       </div>}
     </div>
     {blocked && <small className="sp-lm-reason" id={reasonId}>{blocked}</small>}

@@ -98,12 +98,12 @@ try {
   const speedText = await speedTable.innerText();
   for (const expected of [/fixture-local/, /fixture-cloud/, /42\.5 tok\/s/, /88\.2 tok\/s/, /2,000 tok\/s/, /262,144 · Agent setting/, /80%/, /70%/, /850 ms/, /2\.4 s/]) assert.match(speedText, expected);
   const cloud = speedTable.locator("tr", { hasText: "fixture-cloud" });
-  assert.equal(await cloud.getByTitle("Not reported by this provider", { exact: true }).count(), 2, "prefill and cache reuse are dashes for the cloud model");
-  assert.equal(await speedTable.locator("tr", { hasText: "fixture-local" }).getByTitle("Not reported by this provider", { exact: true }).count(), 0);
+  assert.equal(await cloud.locator('[data-missing="not-reported"]').count(), 2, "prefill and cache reuse are dashes for the cloud model");
+  assert.equal(await speedTable.locator("tr", { hasText: "fixture-local" }).locator('[data-missing="not-reported"]').count(), 0);
   // The thinking budget a level sent and the thinking it produced, per model and level.
   assert.match(await speedTable.locator("tr", { hasText: "fixture-local" }).innerText(), /Low, budget 1,024[\s\S]*536 · max 1,024/);
-  assert.equal(await cloud.getByTitle("No thinking counted: the model did not think, or its provider does not report it", { exact: true }).count(), 1);
-  assert.equal(await cloud.getByTitle("Measured in the app from the first streamed token", { exact: true }).count(), 1);
+  assert.equal(await cloud.locator('[data-missing="no-thinking"]').count(), 1);
+  assert.equal(await cloud.locator('td[data-source="client"]').count(), 1, "the cloud row says the app measured generation");
   await diagnostics.getByText("Recent runs", { exact: true }).click();
   const recent = diagnostics.getByRole("table", { name: "Recent runs", exact: true });
   await recent.waitFor();

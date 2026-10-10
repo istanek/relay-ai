@@ -120,8 +120,8 @@ export default function BrowserView({ target, onClose }: { target: BrowserViewTa
   return <aside ref={panel} className="sp-code-review" aria-label="Agent browser" onKeyDown={event => {
     if (event.key === "Escape") { event.stopPropagation(); onClose(); }
   }}>
-    <header className="sp-review-header"><div><span>Agent browser · View only</span><h2 title={title}>{title}</h2></div>
-      <button type="button" onClick={onClose} aria-label="Close the browser view" title="Close the view; the agent keeps its browser session">&times;</button>
+    <header className="sp-review-header"><div><span>Agent browser · View only</span><h2>{title}</h2></div>
+      <button type="button" onClick={onClose} aria-label="Close the browser view">&times;</button>
     </header>
     <div className={styles.bar}>
       {scope && <span className={styles.scope} data-scope={scope}>{SCOPES[scope]}</span>}
@@ -150,7 +150,7 @@ export default function BrowserView({ target, onClose }: { target: BrowserViewTa
  * panel, and the run's later pages do not bring it back by themselves, so this is how the user asks for it again.
  */
 export function BrowserViewButton({ onOpen }: { onOpen: () => void }) {
-  return <button type="button" className={styles.reopen} onClick={onOpen} title="Show what the agent's browser shows now">
+  return <button type="button" className={styles.reopen} onClick={onOpen}>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS.globe} /></svg>Agent browser
   </button>;
 }

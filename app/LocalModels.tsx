@@ -110,7 +110,7 @@ export default function LocalModelImageSupport({ model, disabled = false, suppor
     <span className={styles.label} data-ready={enabled || ready ? "true" : undefined}>{label}{ready && support.bytes ? ` · ${size(support.bytes)}` : ""}</span>
     <p>{note}</p>
     {support?.canPrepare && !preparing && <button type="button" disabled={disabled || busy || assessment?.diskEnough === false || assessment?.status === "not-recommended" && !accepted}
-      title={disabled ? "Wait for running work and model changes to finish." : undefined} onClick={() => void prepare()}>{busy ? "Checking image component…" : "Prepare image support"}</button>}
+ onClick={() => void prepare()}>{busy ? "Checking image component…" : "Prepare image support"}</button>}
     {assessment && <div className={styles.warning} role="note">
       <strong>{assessment.title}</strong>
       {assessment.imageComponent && <p>Image component: {size(assessment.imageComponent.bytes)}</p>}

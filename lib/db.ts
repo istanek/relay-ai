@@ -700,9 +700,16 @@ export function listAttachments(messageIds: string[]): AttachmentRow[] {
     .all(...messageIds) as unknown as AttachmentRow[];
 }
 
-export function updateMessage(id: string, content: string, reasoning = "", toolCalls = "", state = "done") {
-  db().prepare("UPDATE messages SET content = ?, reasoning = ?, tool_calls = ?, state = ? WHERE id = ?")
-    .run(content, reasoning, toolCalls, state, id);
+export function updateMessage(id: string, content: string, reasoning = "", toolCalls = "", state = "done", detail?: string) {
+  // `detail` is only written when the caller has something to say about the row - today, why a round was withdrawn,
+  // so a reopened chat can give the same reason the reader saw live instead of a generic one.
+  if (detail === undefined) {
+    db().prepare("UPDATE messages SET content = ?, reasoning = ?, tool_calls = ?, state = ? WHERE id = ?")
+      .run(content, reasoning, toolCalls, state, id);
+    return;
+  }
+  db().prepare("UPDATE messages SET content = ?, reasoning = ?, tool_calls = ?, state = ?, detail = ? WHERE id = ?")
+    .run(content, reasoning, toolCalls, state, detail, id);
 }
 
 /** Close unfinished call groups after a crash; never replay an uncertain action. */

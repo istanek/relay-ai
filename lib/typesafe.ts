@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { REVIEW_THRESHOLDS, decideAnswer, openQuestions, reviewCriterionLabel } from "./reviewPresentation";
+import { REVIEW_THRESHOLDS, decideAnswer, noulDecision, openQuestions, reviewCriterionLabel } from "./reviewPresentation";
 import { EVIDENCE_GAPS, blockingGaps, evidenceCoverage, reviewGaps } from "./reviewCoverage";
 import { log, scrub } from "./log";
 import { mcpServers } from "./mcpServers";
@@ -72,6 +72,21 @@ export function reviewVerdict(answers: Record<string, ReviewAnswer>, gaps: Cover
   return { status: "supported", detail: "Jev found support for the supplied criteria. This is a model judgment, not proof of correctness." };
 }
 
+/**
+ * How much of a run's tool output the reviewer is shown, in bytes.
+ *
+ * It was 18 kB, and real runs here produce 65-155 kB: the reviewer was reading about an eighth of what the agent read,
+ * so `evidence_truncated` was set on every run worth reviewing and the decisive result was usually among the bytes
+ * that were cut. An abstention on evidence that exists but was not supplied is not a judgment about the answer, and a
+ * badge that says the same thing after every run is one the reader stops reading.
+ *
+ * models.md allows 32k tokens of state. The ceiling is in bytes because bytes are what can be measured here: 96 kB of
+ * mostly English JSON leaves the questions and instructions their room under that limit, and the budget is what fits
+ * inside it beside the answer, the request, the recent context and the attachments.
+ */
+export const EVIDENCE_BUDGET = 48_000;
+const STATE_CEILING = 96_000, EVIDENCE_FLOOR = 9_000;
+
 const RESEARCH_TOOLS = new Set(["x_search", "web_search", "fetch_page"]);
 const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
 /**
@@ -111,6 +126,278 @@ export function reviewLanguage(text: string): "cs" | "en" | "other" {
   return letters.filter(letter => /[A-Za-z]/.test(letter)).length / letters.length >= 0.6 ? "en" : "other";
 }
 
+/**
+ * One request to the service, and the envelope it answers with.
+ *
+ * Both callers send the same shape, but not on the same terms. The end-of-run review may wait half a minute and retry
+ * a busy service, because its answer is the last thing standing between the run and the user. A judgment asked before
+ * the run has written anything may not: the user is watching an empty reply, so it gets one short attempt and its
+ * caller treats silence as no opinion.
+ */
+async function askTypeSafe(request: unknown, options: { model: string; purpose: string; rejectedEvent: string; timeoutMs: number; attempts: number; signal?: AbortSignal; runId?: string; redactText: (text: string) => string; spendRound?: boolean }) {
+  const key = process.env.TYPESAFE_API_KEY?.trim();
+  if (!key) throw new Error("TypeSafe API key is not configured.");
+  const base = (process.env.TYPESAFE_BASE_URL || "https://api.typesafe.ai/v1").replace(/\/$/, "");
+  const endpoint = new URL(`${base}/systemone`);
+  if (endpoint.protocol !== "https:" && !["127.0.0.1", "localhost", "[::1]"].includes(endpoint.hostname)) throw new Error("TypeSafe requires HTTPS outside localhost.");
+  const requestSignal = combinedSignal(options.signal, options.timeoutMs);
+  let response: Response | undefined;
+  for (let attempt = 0; attempt < options.attempts; attempt++) {
+    requestSignal.throwIfAborted();
+    const send = { method: "POST", redirect: "error" as const, headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify(request), signal: requestSignal };
+    // A scheduled task has a bounded number of model requests, and they are for doing the work. An advisory judgment
+    // asked before the work starts must not take one of them, so it goes around the meter instead of through it.
+    response = options.spendRound === false ? await fetch(endpoint, send)
+      : await taskModelFetch({ purpose: options.purpose, endpoint: "typesafe", model: options.model }, endpoint, send);
+    if (![429, 529].includes(response.status) || attempt === options.attempts - 1) break;
+    const after = response.headers.get("retry-after");
+    await response.body?.cancel();
+    await wait(boundedNumber(after ? Number(after) * 1000 : 500 * 2 ** attempt, 1000, 100, 5000), requestSignal);
+  }
+  if (!response?.ok) {
+    const status = response?.status ?? 0, body = response ? scrub(options.redactText(excerpt(await response.text().catch(() => ""), 2048))) : "";
+    log("warn", options.rejectedEvent, { runId: options.runId, status, bytes: Buffer.byteLength(body) });
+    // A 4xx other than 401/429 means the request shape was refused: a defect to fix in code, not an outage to wait out.
+    if (status === 401) throw new Error("TypeSafe returned HTTP 401. Check the API key.");
+    if (status >= 400 && status < 500 && status !== 429) throw new Error(`TypeSafe rejected the review request (HTTP ${status})${body ? `: ${body}` : "."} This is a request defect, not a service outage.`);
+    throw new Error(`TypeSafe returned HTTP ${status || "unknown"}. Validation was not completed.`);
+  }
+  const data = await response.json();
+  if (options.spendRound !== false) reportTaskResponseUsage(response, { promptTokens: data.usage?.input_tokens, completionTokens: data.usage?.output_tokens });
+  return data;
+}
+
+/**
+ * Everything this process knows how to recognise as a secret, masked the way the end-of-run review masks it.
+ *
+ * It was worth extracting rather than rewriting: the review's set includes every MCP server token and environment
+ * value, and a shorter set written beside it would quietly send to the service exactly what the review withholds.
+ */
+function typeSafeMask(): (text: string) => string {
+  const secrets = [...new Set([...knownSecretValues(), ...mcpServers().flatMap(server => [server.token, ...Object.values(server.env || {})])
+    .filter(value => value && value.length >= 4 && !isSecretMarker(value))])].sort((a, b) => b.length - a.length);
+  return (text: string) => {
+    for (const secret of secrets) text = text.replaceAll(secret, "[REDACTED]");
+    return scrub(text).replaceAll("[redacted]", "[REDACTED]");
+  };
+}
+
+/**
+ * A judgment asked before the run has done anything.
+ *
+ * The reviewer at the end of a run is given everything the agent saw and asked whether the answer holds up. This is
+ * the opposite end: the only material is the request itself, so the only questions worth asking are the ones a
+ * careful reader could answer from the request alone - what kind of work this is, and who should do it.
+ *
+ * Three rules keep it honest. It never blocks: any failure, timeout, missing key or switched-off reviewer resolves
+ * null and the run proceeds exactly as it did before. It never waits: one short attempt and no retry, because the
+ * user is looking at an empty reply. And it never decides: the caller turns the number into a suggestion or a
+ * sentence in the prompt, never into an action, which is the rule the end-of-run review already follows.
+ */
+export type StartAnswer =
+  | { kind: "noul"; value: number }
+  | { kind: "choice"; value: string; confidence: number; probabilities: Record<string, number> };
+
+const START_TIMEOUT_MS = 2500, START_STATE_CEILING = 8000;
+
+export async function judgeStart(input: {
+  purpose: string;
+  request: string;
+  conversationId?: string;
+  context?: { role: string; text: string }[];
+  state?: Record<string, unknown>;
+  questions: Record<string, Question>;
+  runId?: string;
+  signal?: AbortSignal;
+}): Promise<Record<string, StartAnswer> | null> {
+  const settings = harnessSettings();
+  if (!settings.typeSafeEnabled || !Object.keys(input.questions).length) return null;
+  // The same rule the end-of-run review follows: a conversation carrying connected-account content is never shown to
+  // the optional reviewer. The front call reads the user's own words, which is exactly where that content arrives.
+  if (input.conversationId && hasGoogleSources(input.conversationId)) return null;
+  const started = Date.now();
+  const mask = typeSafeMask();
+  const state = {
+    // The caller's fields first, so a caller cannot shadow the two the questions name by path.
+    ...(input.state ?? {}),
+    user_request: excerpt(input.request, 3000),
+    recent_conversation_context: (input.context ?? []).slice(-4).map(row => ({ role: row.role, text: excerpt(row.text, 1500) })),
+  };
+  // A judgment asked before any work is a small request by construction; a roster or a context that pushes it past
+  // this is a defect in the caller, and sending it would come back as a 4xx that reads in the log like an outage.
+  if (Buffer.byteLength(JSON.stringify(state)) > START_STATE_CEILING) {
+    log("info", "judge.start", { runId: input.runId, purpose: input.purpose, skipped: "state_too_large" });
+    return null;
+  }
+  try {
+    const request = JSON.parse(JSON.stringify({ state, model: settings.typeSafeModel, questions: input.questions },
+      (_key, value) => typeof value === "string" ? mask(value) : value));
+    const data = await askTypeSafe(request, { model: settings.typeSafeModel, purpose: input.purpose, timeoutMs: START_TIMEOUT_MS,
+      attempts: 1, signal: input.signal, runId: input.runId, redactText: mask, spendRound: false, rejectedEvent: "judge.rejected" });
+    const answers: Record<string, StartAnswer> = {};
+    for (const [id, definition] of Object.entries(input.questions)) {
+      const raw = data.answers?.[id];
+      if (definition.type === "noul") {
+        if (raw?.type !== "noul" || !probability(raw.noul)) throw new Error(`TypeSafe returned an invalid or missing answer for ${id}.`);
+        answers[id] = { kind: "noul", value: raw.noul };
+      } else {
+        const options = Object.keys(definition.criteria);
+        if (raw?.type !== "choice" || !options.includes(raw.choice) || !probability(raw.confidence)
+          || !options.every(option => probability(raw.probabilities?.[option]))) throw new Error(`TypeSafe returned an invalid or missing answer for ${id}.`);
+        answers[id] = { kind: "choice", value: raw.choice, confidence: raw.confidence,
+          probabilities: Object.fromEntries(options.map(option => [option, raw.probabilities[option] as number])) };
+      }
+    }
+    log("info", "judge.start", { runId: input.runId, purpose: input.purpose, ms: Date.now() - started,
+      answers: Object.fromEntries(Object.entries(answers).map(([id, answer]) => [id, answer.kind === "noul" ? answer.value : `${answer.value} ${answer.confidence}`])) });
+    return answers;
+  } catch (error) {
+    if (input.signal?.aborted) return null;
+    log("info", "judge.start", { runId: input.runId, purpose: input.purpose, ms: Date.now() - started,
+      skipped: error instanceof Error ? error.message.slice(0, 120) : "failed" });
+    return null;
+  }
+}
+
+/**
+ * Does this request end in something a later check could look at?
+ *
+ * Almost every finished run is reviewed against two general questions and nothing else, because the acceptance
+ * criteria that would make the review specific come from a tool the agent rarely reaches for by itself. Asking this
+ * once, before the work starts, is what turns "did it answer" into "did it do the thing it said it would do".
+ */
+export async function judgeCheckableOutcome(input: { request: string; context?: { role: string; text: string }[]; conversationId?: string; runId?: string; signal?: AbortSignal }): Promise<boolean> {
+  const answers = await judgeStart({
+    purpose: "start_checkable", request: input.request, context: input.context, conversationId: input.conversationId, runId: input.runId, signal: input.signal,
+    questions: {
+      checkable_outcome: noul(
+        "Classify what the work requested in `user_request` would leave behind. Judge only the kind of outcome requested, never how hard it is, how it should be done, or whether it is a good idea. When `user_request` is a short follow-up such as 'yes' or 'do that', read the requested outcome from `recent_conversation_context`.",
+        "The request asks for a file, a change to a file, a command to be run, or some other state of the machine or of an external service whose presence or content could afterwards be confirmed by reading a file or running a command.",
+        "The request asks only for text in the reply - an explanation, a summary, an opinion, a translation, a plan, a greeting, or a question answered in words.",
+      ),
+    },
+  });
+  const answer = answers?.checkable_outcome;
+  // The same gate the answer review uses for a yes, rather than a second number meaning the same thing: anything
+  // short of a confident yes - an abstention, a no, a missing answer, a silent service - reads as "say nothing".
+  return answer?.kind === "noul" && noulDecision(answer.value, REVIEW_THRESHOLDS) === "yes";
+}
+
+/**
+ * The plan and the contract, read by somebody who did not write them.
+ *
+ * This is the gap the owner pointed at: the objective, the scope and the acceptance criteria are written by the model
+ * that will then carry them out and declare itself finished, and the only independent voice in the system speaks at
+ * the end, when the work is already paid for. These two questions are asked once, the moment the contract is first
+ * recorded, and they only ever produce a line in the run's activity - nothing is blocked, retracted or re-routed.
+ */
+export type PlanJudgment = { tone: "done" | "warning" | "unverified"; detail: string };
+
+export async function judgePlan(input: {
+  conversationId: string;
+  runId?: string;
+  request: string;
+  context?: { role: string; text: string }[];
+  objective: string;
+  scope: string[];
+  acceptance: string[];
+  signal?: AbortSignal;
+}): Promise<PlanJudgment | null> {
+  const acceptance = input.acceptance.slice(0, 8);
+  if (!input.objective.trim() && !acceptance.length) return null;
+  const questions: Record<string, Question> = {};
+  if (input.objective.trim()) {
+    questions.objective_fits_request = choice(
+      "Compare `declared_objective`, the outcome the agent says this task will produce, with the outcome asked for in `user_request`. Nothing has been done yet, so judge only whether the declared outcome is the one that was asked for. When `user_request` is a short follow-up such as 'yes' or 'do that', read the requested outcome from `recent_conversation_context`.",
+      {
+        same_outcome: "The declared objective aims at the outcome the request asked for, whatever words it uses.",
+        narrower: "The declared objective aims at only part of what the request asked for, and says nothing about the rest.",
+        different: "The declared objective aims at a different outcome from the one the request asked for.",
+      },
+    );
+  }
+  if (acceptance.length) {
+    questions.acceptance_checkable = noul(
+      "Read every entry of `acceptance_criteria`: the conditions the agent proposes to be judged by when the task is finished. Judge only whether they could be checked, never whether they are the right conditions or whether the work will meet them.",
+      "Each condition could afterwards be confirmed or refuted by somebody who sees only the finished work - the files, the command output, the delivered text - and who does not take the agent's own account of what it did as evidence.",
+      "At least one condition restates the task, describes effort or intent, or could only be confirmed by believing the agent's own report of what it did.",
+    );
+  }
+  const answers = await judgeStart({ purpose: "plan_review", request: input.request, context: input.context,
+    conversationId: input.conversationId, runId: input.runId, signal: input.signal, questions,
+    state: { declared_objective: excerpt(input.objective, 2000), declared_scope: input.scope.slice(0, 12).map(item => excerpt(item, 300)),
+      acceptance_criteria: acceptance.map((text, index) => ({ id: `criterion_${index + 1}`, text: excerpt(text, 400) })) } });
+  if (!answers) return null;
+  const fit = answers.objective_fits_request, checkable = answers.acceptance_checkable;
+  const problems: string[] = [];
+  if (fit?.kind === "choice" && fit.value !== "same_outcome" && fit.confidence >= REVIEW_THRESHOLDS.choiceConcern) {
+    problems.push(fit.value === "narrower"
+      ? "Jev reads the stated objective as covering only part of what you asked for."
+      : "Jev reads the stated objective as aiming at a different outcome from the one you asked for.");
+  }
+  if (checkable?.kind === "noul" && noulDecision(checkable.value, REVIEW_THRESHOLDS) === "no") {
+    problems.push("Jev reads the acceptance criteria as restating the task rather than naming conditions anyone could check afterwards.");
+  }
+  if (problems.length) return { tone: "warning", detail: `${problems.join(" ")} The run continues; this is a reading of the plan, not a decision about it.` };
+  const clear = (fit?.kind !== "choice" || noulLike(fit)) && (checkable?.kind !== "noul" || noulDecision(checkable.value, REVIEW_THRESHOLDS) === "yes");
+  return clear
+    ? { tone: "done", detail: "Jev read the plan against your request: the stated outcome matches and the acceptance criteria are ones that could be checked afterwards." }
+    : { tone: "unverified", detail: "Jev did not reach a clear judgment on the plan. The run continues unchanged." };
+}
+
+/** A choice is "clear" only when it landed on the good option with the confidence a concern would need against it. */
+const noulLike = (answer: { kind: "choice"; value: string; confidence: number }) => answer.value === "same_outcome" && answer.confidence >= REVIEW_THRESHOLDS.choiceConcern;
+
+/** Below this the roster judgment says nothing: a suggestion somebody has to think about costs more than no suggestion. */
+export const SPECIALIST_CONFIDENCE = 0.6;
+/** A choice between more teammates than this is not a judgment any more, and the audit approved a narrow fallback. */
+const JUDGED_ROSTER_LIMIT = 8;
+
+/**
+ * Which teammate should take this request - asked only where the keyword router already gave up.
+ *
+ * The router matches words ("debug", "ilustruj") and deliberately stays quiet whenever two specialities match, the
+ * scores tie, or the message refers to earlier work. That silence is most of the time. This fills it with a judgment
+ * over the same roster, and the answer is still only ever an offer the user accepts.
+ */
+export async function judgeSpecialist(input: {
+  request: string;
+  context?: { role: string; text: string }[];
+  current: { id: string; name: string; description: string };
+  roster: { id: string; name: string; description: string }[];
+  conversationId?: string;
+  signal?: AbortSignal;
+}): Promise<{ botId: string; confidence: number } | null> {
+  if (!input.roster.length) return null;
+  // Numbered options, not bot ids: an id is an arbitrary string the user never sees, and putting it in the question
+  // only gives the judge something meaningless to read. The roster is captured once here and the answer is resolved
+  // against that same array, so a bot edited while the question was in flight cannot shift the mapping.
+  const roster = input.roster.slice(0, JUDGED_ROSTER_LIMIT);
+  const criteria: Record<string, string> = {
+    keep_current: `The work stays with ${input.current.name}, whose stated role is: ${input.current.description || "general assistance"}.`,
+  };
+  roster.forEach((bot, index) => {
+    criteria[`bot_${index + 1}`] = `${bot.name} takes it over. ${bot.name}'s stated role is: ${bot.description || "no description given"}.`;
+  });
+  const answers = await judgeStart({
+    purpose: "start_specialist", request: input.request, context: input.context, conversationId: input.conversationId, signal: input.signal,
+    state: {
+      current_member: { name: input.current.name, description: input.current.description },
+      team_members: roster.map((bot, index) => ({ option: `bot_${index + 1}`, name: bot.name, description: bot.description })),
+    },
+    questions: {
+      route_specialist: choice(
+        "Classify which team member should carry out the work described in `user_request`, using only the roles stated in `team_members` and `current_member`. Judge the match between the requested work and the stated roles, nothing else. Answer `keep_current` when no member's role matches the work better than the current member's, and whenever `user_request` continues or refers to work already under way in `recent_conversation_context` rather than asking for something new.",
+        criteria,
+      ),
+    },
+  });
+  const answer = answers?.route_specialist;
+  if (answer?.kind !== "choice" || answer.value === "keep_current" || answer.confidence < SPECIALIST_CONFIDENCE) return null;
+  const chosen = roster[Number(answer.value.slice("bot_".length)) - 1];
+  return chosen ? { botId: chosen.id, confidence: answer.confidence } : null;
+}
+
 export async function reviewAnswer(conversationId: string, runId: string, answer: string, signal?: AbortSignal): Promise<SemanticReview> {
   const started = Date.now();
   const settings = harnessSettings();
@@ -136,7 +423,7 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
     catch { return text; }
   };
   const facts: Partial<Record<CoverageGap, boolean>> = {};
-  let prepared = reviewEvidence(rows, 18000, redact, earlierRows);
+  let prepared = reviewEvidence(rows, EVIDENCE_BUDGET, redact, earlierRows);
   // Messages the user added while the agent worked extend the request the answer is judged against.
   const [firstRequest, ...added] = rows.filter(row => row.role === "user").map(row => row.content);
   const userRequest = redactText([firstRequest ?? "", ...added.map(text => `Added while the agent was working: ${text}`)].join("\n\n"));
@@ -171,9 +458,12 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
     acceptance_criteria: acceptance.map((text, index) => ({ id: `criterion_${index + 1}`, text })), constraints: task.contract?.constraints ?? [],
     recent_conversation_context: recentContext, earlier_context_omitted: Boolean(facts.context_omitted),
     attachments: attachmentEvidence, evidence: prepared.evidence, evidence_coverage: evidenceCoverage(gaps), deterministic_checks: checks };
-  // models.md allows 32k tokens of state; above roughly 80 KB the evidence budget halves instead of risking a rejected request.
-  if (Buffer.byteLength(JSON.stringify(state)) > 80_000) {
-    prepared = reviewEvidence(rows, 9000, redact, earlierRows); gaps = gapsFor();
+  // Over the ceiling, the evidence shrinks by exactly the overflow rather than halving to a fixed figure: what gets cut
+  // is usually the result the reviewer needed, so it is cut by as little as the limit demands.
+  const stateBytes = Buffer.byteLength(JSON.stringify(state));
+  if (stateBytes > STATE_CEILING) {
+    prepared = reviewEvidence(rows, Math.max(EVIDENCE_FLOOR, EVIDENCE_BUDGET - (stateBytes - STATE_CEILING)), redact, earlierRows);
+    gaps = gapsFor();
     state.evidence = prepared.evidence; state.evidence_coverage = evidenceCoverage(gaps);
   }
   const questions: Record<string, Question> = {
@@ -226,31 +516,7 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
     ...(prepared.earlierRuns || prepared.earlierOmitted ? { earlierRuns: prepared.earlierRuns, earlierOmitted: prepared.earlierOmitted } : {}) };
   let result: SemanticReview;
   try {
-    const key = process.env.TYPESAFE_API_KEY?.trim();
-    if (!key) throw new Error("TypeSafe API key is not configured.");
-    const base = (process.env.TYPESAFE_BASE_URL || "https://api.typesafe.ai/v1").replace(/\/$/, "");
-    const endpoint = new URL(`${base}/systemone`);
-    if (endpoint.protocol !== "https:" && !["127.0.0.1", "localhost", "[::1]"].includes(endpoint.hostname)) throw new Error("TypeSafe requires HTTPS outside localhost.");
-    const requestSignal = combinedSignal(signal, 30000);
-    let response: Response | undefined;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      requestSignal.throwIfAborted();
-      response = await taskModelFetch({ purpose: "semantic_review", endpoint: "typesafe", model: settings.typeSafeModel }, endpoint, { method: "POST", redirect: "error", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify(request), signal: requestSignal });
-      if (![429, 529].includes(response.status) || attempt === 2) break;
-      const after = response.headers.get("retry-after");
-      await response.body?.cancel();
-      await wait(boundedNumber(after ? Number(after) * 1000 : 500 * 2 ** attempt, 1000, 100, 5000), requestSignal);
-    }
-    if (!response?.ok) {
-      const status = response?.status ?? 0, body = response ? scrub(redactText(excerpt(await response.text().catch(() => ""), 2048))) : "";
-      log("warn", "review.rejected", { runId, status, bytes: Buffer.byteLength(body) });
-      // A 4xx other than 401/429 means the request shape was refused: a defect to fix in code, not an outage to wait out.
-      if (status === 401) throw new Error("TypeSafe returned HTTP 401. Check the API key.");
-      if (status >= 400 && status < 500 && status !== 429) throw new Error(`TypeSafe rejected the review request (HTTP ${status})${body ? `: ${body}` : "."} This is a request defect, not a service outage.`);
-      throw new Error(`TypeSafe returned HTTP ${status || "unknown"}. Validation was not completed.`);
-    }
-    const data = await response.json();
-    reportTaskResponseUsage(response, { promptTokens: data.usage?.input_tokens, completionTokens: data.usage?.output_tokens });
+    const data = await askTypeSafe(request, { model: settings.typeSafeModel, purpose: "semantic_review", rejectedEvent: "review.rejected", timeoutMs: 30000, attempts: 3, signal, runId, redactText });
     const answers: Record<string, ReviewAnswer> = {}, probabilities: Record<string, number> = {};
     const evidenceGap = blockingGaps(gaps, Object.keys(questions)).some(gap => EVIDENCE_GAPS.has(gap));
     for (const [id, definition] of Object.entries(questions)) {

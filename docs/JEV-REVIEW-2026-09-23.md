@@ -527,3 +527,80 @@ aplikace ho otevírá s 1 343 stránkami (`db.opened` v logu). Poučení je zaps
 v paměti projektu: soubory profilu diagnostikovat jen čtením nebo výstupem od
 uživatele, nikdy zápisem. Živé posudky Jeva tedy v profilu existují; přečíst je půjde
 z uživatelovy strany (`judgments`), ne z agentova prostředí.
+
+## Rozpočet důkazů zvětšen (2026-10-09)
+
+Vlastník hlásil, že Jev „pořád ukazuje, že to nemůžu verifikovat“. V logu profilu za
+7.–9. 10. je 23 posudků: 12 `uncertain`, 7 `supported`, 4 `concern` a **žádný**
+`unavailable` (všech šest `unavailable` řádků v logu je z 2. a 5. 10.). Klíč i endpoint
+jsou tedy v pořádku; problém je, co Jev vidí.
+
+`reviewAnswer` dávala hodnotiteli 18 kB textu nástrojových výsledků, zatímco skutečné běhy
+tady mají 65–155 kB (`evidenceBytes` 11 173 / 93 617, 13 658 / 124 679, 17 009 / 155 547,
+14 146 / 91 604). Jev tedy četl 11–17 % toho, co četl agent, dostal `evidence_truncated`
+a na `unsupported_completion` i `research_grounded` odpovídal „unclear“ 0,31–0,42 —
+poctivě, protože rozhodující výsledek byl mezi odřezanými bajty. Zdržení se nad důkazem,
+který existuje, ale nebyl předán, není výrok o odpovědi.
+
+- `EVIDENCE_BUDGET` 18 000 → 48 000 B, strop stavu 80 000 → 96 000 B (models.md dovoluje
+  32k tokenů stavu; 96 kB většinou anglického JSON nechává otázkám a instrukcím místo).
+- Nad stropem se rozpočet zmenší **přesně o přetečení** (s podlahou 9 000 B) místo dřívějšího
+  skoku na 9 000 B: řeže se tolik, kolik limit vyžaduje, ne víc.
+- Testy teď velikost fixtur odvozují z `EVIDENCE_BUDGET` (`services`, `agent-memory`), aby se
+  od konstanty znovu tiše neodpojily.
+
+**Co to neřeší.** Běh se 155 kB výstupů se do 32k tokenů stavu nevejde nikdy, a
+`reviewVerdict` vrací `uncertain` při *jakékoliv* blokující mezeře, i když jsou všechny
+soudy příznivé („Partial review: … checked only excerpts“). Pro výzkumné běhy tedy odznak
+„Jev: not verified“ zůstane. Je to vlastníkovo rozhodnutí z 25. 9. (Jev je důkaz, ne
+autorizace), takže se tu nemění; změnit by se dala buď formulace odznaku pro ten případ,
+nebo hranice, od které je zkrácení blokující.
+
+- Ověřeno 2026-10-09/10: 1157/1157 testů, typecheck, a proti čerstvým buildům celá UI brána:
+  48 z 50 skriptů zeleně, zbylé dva (`ui-packaged`, `ui-real-services`) jsou ty, které tenhle stroj
+  nikdy neuměl (viz NEXT-ROUND.md). Fixtura `repaired-partial` v `ui-jev-review` má delší log
+  (rozpočet se zvětšil) a hledá novou větu opravné poznámky.
+
+## Jev na začátku běhu (2026-10-10)
+
+Vlastníkova otázka: „nepoužíváme toho Jeva špatně, není lepší ho nasadit na začátek, aby
+rozděloval úkoly?" Rozdělovat úkoly neumí — API vrací jen `noul` (pravděpodobnost ano) a
+`choice` (jedna z voleb, které mu dodáme), nikdy volný text, takže vymyslet a pojmenovat
+podúkoly zůstává hlavnímu modelu. Ale měření v profilu dalo za pravdu tomu, na co ukazoval:
+ze 105 běhů se delegace nespustila ani jednou, `set_task_contract` padl 4×, `verify_task` 1×,
+a **47 z 54 posudků nemělo jediné akceptační kritérium** — závěrečný soudce se tedy skoro
+vždycky ptal jen na dvě obecné otázky, protože na začátku nikdo neurčil, co znamená „hotovo".
+
+Postaveno, všechno poradní a fail-open (`judgeStart`, `lib/typesafe.ts`): 2,5 s deadline,
+jeden pokus bez retry, nikdy nevyhodí výjimku, **nespotřebuje kolo úlohy** (jde mimo
+`taskModelFetch`), maskuje stejnou sadu tajemství jako závěrečný posudek včetně MCP tokenů,
+a neodešle konverzaci s obsahem z připojeného účtu — stejné pravidlo, jaké `reviewAnswer`
+drží od začátku. Vlastní události v logu `judge.start` a `judge.rejected`, aby se počet
+`review.rejected` nezačal tiše míchat s něčím jiným.
+
+1. **`checkable_outcome`** (noul, na začátku běhu). Končí tenhle požadavek něčím, co půjde
+   potom zkontrolovat? Při jistém ano přibude do run bloku odstavec, ať se napíše kontrakt
+   dřív než první zápisový nástroj. Práh je sdílený `NOUL_YES` (0,80), ne druhé číslo o tomtéž.
+   Neptá se při resume, při existujícím kontraktu, u workera, pod 40 znaků a u bota, který
+   `set_task_contract` v nástrojích nemá.
+2. **`route_specialist`** (choice, před odesláním z composeru). Jen tam, kde `suggestBot`
+   mlčí — `lib/botRouting.ts:routingRoster` je teď jeden filtr pro slova i pro soudce, takže
+   oprávnění nemůžou platit pro jedno a ne pro druhé. Volby jsou číslované (`bot_1`…), ne id;
+   `instructions` bota se neposílají; roster je omezený na 8; práh jistoty 0,60; výsledek je
+   nabídka, kterou potvrzuje uživatel. Přesně ten „záložní návrh specialisty" z 23. 9. výš.
+3. **`objective_fits_request` + `acceptance_checkable`** (ve chvíli, kdy vznikne kontrakt).
+   To, na co ukazoval nejvíc: plán píše tentýž model, který ho pak plní a sám o sobě řekne,
+   že je hotovo. Výsledek je **krok v aktivitě běhu** s důvodem, nic víc — neblokuje, nestahuje
+   odpověď, nemění verdikt. První řez schválně nekrmí odpověď zpátky do modelu.
+
+**Nezměřeno.** Fáze C měřila 43 scénářů typu „hotový běh"; o schopnosti soudit dopředu
+neříká nic, a bod 11 téhle zprávy varuje, že mimo angličtinu je slabší — zatímco většina
+zdejších zadání je česká. Proto `node scripts/jev-eval.mjs --front`: pustí `checkable_outcome`
+nad těmi 43 označenými zadáními (label je zadarmo — scénář s akceptačními kritérii je ten,
+jehož výsledek šlo podmínit), s asymetrickou penalizací (zbytečné ano 3, chybějící ano 1)
+a s napsanou laťkou. Routovací otázka tam schválně není: její štítky mají jinou podobu a
+vymýšlet je v tom skriptu by měřilo štítky, ne soudce.
+
+- Ověřeno 2026-10-10: 1165/1165 testů (8 nových v `tests/run-start-judgment.test.mjs`),
+  typecheck, a proti čerstvému `.next-preview` Electron `ui-jev-review`, `ui-smoke`
+  a `ui-read-aloud`. Eval `--front` **nepuštěn**: potřebuje nešifrovaný klíč a stojí peníze.

@@ -7,6 +7,7 @@ import { getSetting, setSetting } from "./db";
 import { saveConfigValues, validateApiKey } from "./credentials";
 import { log } from "./log";
 import { speechHome } from "./speechInstall";
+import { MAX_SPOKEN } from "./speechChunks";
 
 /**
  * Reading an answer out loud, by handing the text to something that turns it into a file.
@@ -191,8 +192,8 @@ export async function windowsVoices(signal?: AbortSignal): Promise<string[]> {
   });
 }
 
-/** Longer than anybody wants read to them in one go, and far longer than a model's answer. */
-export const MAX_SPOKEN = 20_000;
+/** Longer than anybody wants read to them in one go; the browser applies the same limit (lib/speechChunks.ts). */
+export { MAX_SPOKEN };
 
 export type Spoken = { audio: Buffer; type: string; ms: number };
 

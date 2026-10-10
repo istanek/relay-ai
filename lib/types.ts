@@ -309,7 +309,8 @@ export type StreamEvent =
   // Where the kiosk sent one finished answer card, a chat sends the reply a
   // token at a time. Everything else in this union is unchanged.
   | { type: "delta"; text: string }
-  | { type: "replace_reply"; text: string; rejectedMessageId?: string }
+  | { type: "replace_reply"; text: string; rejectedMessageId?: string; reason?: string }
+  | { type: "correction"; messageId: string; reason: string }
   | { type: "stats"; stats: RunStats }
   // The model's own one-line summary of what this conversation is about,
   // asked for once, after the first reply.

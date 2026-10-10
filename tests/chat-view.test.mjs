@@ -46,7 +46,7 @@ test("a fresh request clears plan and contract, Continue keeps them, and switchi
   assert.deepEqual(added.turns, [{ id: "turn-1", question: "Q", attachments: [], stages: [], thinking: "", reply: "", stats: null, error: null, done: false }]); assert.equal(added.running, true);
 });
 
-test("stream events update only their turn: stages merge by id, text accumulates on the last speaker, replace_reply drops the rejected part", () => {
+test("stream events update only their turn: stages merge by id, text accumulates on the last speaker, replace_reply marks the rejected part withdrawn", () => {
   let state = started();
   state = stream(state, { type: "stage", id: "s1", label: "Reading a file", icon: "docs", state: "active" });
   assert.deepEqual(state.turns[0].stages.map(stage => [stage.id, stage.botId, stage.state]), [["s1", "spark", "active"]], "A stage before any speaker is attributed to the sending bot.");
@@ -67,8 +67,16 @@ test("stream events update only their turn: stages merge by id, text accumulates
   assert.ok(state.turns[0].stages.some(stage => stage.id === "s1"));
   state = stream(state, { type: "speaker", messageId: "m2", bot: spark }); state = stream(state, { type: "delta", text: "Draft" });
   assert.equal(state.turns[0].responses[1].content, "Draft");
-  state = stream(state, { type: "replace_reply", text: "Hello world", rejectedMessageId: "m2" });
-  assert.equal(state.turns[0].reply, "Hello world"); assert.deepEqual(state.turns[0].responses.map(part => part.id), ["m1"]);
+  // A withdrawn round is kept and marked, never removed: the user was reading it, and deleting it was the text
+  // disappearing mid-sentence. presentResponses folds it away and the replacement is written below it.
+  state = stream(state, { type: "replace_reply", text: "Hello world", rejectedMessageId: "m2", reason: "Replaced after review: an unsupported claim." });
+  assert.equal(state.turns[0].reply, "Hello world"); assert.deepEqual(state.turns[0].responses.map(part => part.id), ["m1", "m2"]);
+  assert.equal(state.turns[0].responses[1].withdrawn, "Replaced after review: an unsupported claim.");
+  assert.equal(state.turns[0].responses[1].content, "Draft", "The withdrawn text is still there to be folded away.");
+  // A round that wrote nothing has nothing to fold: it goes, so an empty bubble is not left behind.
+  state = stream(state, { type: "speaker", messageId: "m3", bot: spark });
+  state = stream(state, { type: "replace_reply", text: "Hello world", rejectedMessageId: "m3" });
+  assert.deepEqual(state.turns[0].responses.map(part => part.id), ["m1", "m2"]);
   state = stream(state, { type: "stats", stats: { ms: 1, promptTokens: 1, completionTokens: 1, tokensPerSecond: 1, estimated: false, model: "m", endpoint: "test" } });
   state = stream(state, { type: "error", message: "boom" });
   assert.equal(state.turns[0].stats.model, "m"); assert.equal(state.turns[0].error, "boom"); assert.equal(state.turns[0].done, false, "error does not end the turn by itself.");

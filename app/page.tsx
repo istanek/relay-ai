@@ -7,7 +7,7 @@ import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns
 import { keepIfEqual } from "@/lib/deepEqual";
 import { chatViewReducer, EMPTY_CHAT_VIEW, type RoutingOffer } from "@/lib/chatView";
 import { stepSummary } from "@/lib/responsePresentation";
-import { speakText, stopSpeaking } from "./speakPlayer";
+import { speakingId, speakText, stopSpeaking } from "./speakPlayer";
 import TasksPanel from "./TasksPanel";
 import BotAvatar from "./BotAvatar";
 import BotSettings from "./BotSettings";
@@ -128,13 +128,12 @@ function AttachmentChips({ items, onRemove, root }: { items: Attachment[]; onRem
   return (
     <ul className="sp-chips">
       {items.map((item) => (
-        <li key={item.id} className="sp-chip" title={item.path ? `Saved in the workspace: ${savedLocation(item.path, item.savedIn ?? root)}`
-          : item.saveError ? `Not saved in the workspace. ${item.saveError} The attachment was still sent.` : undefined}>
+        <li key={item.id} className="sp-chip">
           <Glyph name={item.kind === "image" ? "photo" : "docs"} />
           <span>{item.name}</span>
           {item.note && <em>{item.note}</em>}
           {item.path && <small className="sp-chip-path">{item.path}</small>}
-          {!item.path && item.saveError && <small className="sp-chip-path" data-tone="warning">not saved to workspace</small>}
+          {!item.path && item.saveError && <small className="sp-chip-path" data-tone="warning">not saved to workspace · {item.saveError}</small>}
           {onRemove && (
             <button type="button" onClick={() => onRemove(item.id)} aria-label={`Remove ${item.name}`}>
               &times;
@@ -1094,19 +1093,33 @@ export default function Home() {
   const spokenTurns = useRef(new Set<string>());
   useEffect(() => { if (running && runId) { watchedRuns.current.add(runId); stopSpeaking(); } }, [running, runId]);
   useEffect(() => {
-    if (running) return;
     const turn = visibleTurns.at(-1);
-    if (!turn?.done || !turn.run?.id || !watchedRuns.current.has(turn.run.id)) return;
-    const answer = (turn.responses ?? []).filter(part => part.content.trim()).at(-1);
+    if (!turn?.run?.id || !watchedRuns.current.has(turn.run.id)) return;
+    const parts = turn.responses ?? [];
+    // A round is finished when a later one has opened, or when the run has stopped. Waiting for the whole run meant
+    // waiting through the reviewer and any repair round as well: measured on one of the owner's own runs, the text
+    // stopped moving 13 seconds before the first word was spoken, and none of those 13 seconds were the voice's.
+    const finished = turn.done ? parts.length - 1 : parts.length - 2;
+    // Only a round that answered: a round that called a tool wrote a preamble ("let me look at the file"), and
+    // hearing that read out as if it were the answer is worse than waiting. A round's own tool calls ride with it
+    // (lib/chatTurns.ts), so their absence is what marks the round that spoke.
+    const answer = parts.slice(0, finished + 1)
+      .filter(part => part.content.trim() && !part.withdrawn && !part.steps?.length).at(-1);
     if (!answer || spokenTurns.current.has(answer.id)) return;
     spokenTurns.current.add(answer.id);
     // Asked for now rather than remembered from a page load: the setting is changed in a panel this component never
     // hears from, and a cached "off" meant turning it on did nothing until the whole app was restarted. One small
-    // loopback request per finished run, and it is always the answer the user just gave.
+    // loopback request per finished round, and it is always an answer the user just watched arrive.
     void fetch("/api/speech", { cache: "no-store" }).then(response => response.json())
       .then(status => { if (status.speakAnswers === true) return speakText(answer.id, answer.content); })
       .catch(() => { /* The Read aloud button on that message says what went wrong. */ });
   }, [running, visibleTurns]);
+  // An answer that is taken back while it is being read stops being read. The replacement is a later round, so the
+  // effect above picks it up on its own once it is finished - the reader hears the correction, not the retraction.
+  useEffect(() => {
+    const speaking = speakingId();
+    if (speaking && visibleTurns.at(-1)?.responses?.some(part => part.id === speaking && part.withdrawn)) stopSpeaking();
+  }, [visibleTurns]);
   const incomingHandoff = turns.flatMap(turn => turn.responses ?? []).reverse().find(part => part.handoff?.to.id === activeBotId)?.handoff;
   const turnsBeforeTakeover = Math.max(0, handoffTakeoverIndex(turns, activeBotId));
   const botStatus = (botId: string) => {
@@ -1178,10 +1191,9 @@ export default function Home() {
                     className="sp-rail-item"
                     onClick={() => { setTasksOpen(false); void openConversation(conversation.id, activeBotId); }}
                     disabled={running && !runId}
-                    title={conversation.delegation ? `${conversation.title} · Delegated from ${conversation.delegation.parentTitle}` : conversation.title}
                   >
                     <BotAvatar bot={activeBot} />
-                    <span>{conversation.title}</span>{conversation.delegation && <small className="sp-worker-badge" aria-label="Delegated session" title={`Delegated from ${conversation.delegation.parentTitle}`}>↳</small>}{conversation.running && <small className="sp-background-dot" title="Agent is running" aria-label="Agent is running">●</small>}
+                    <span>{conversation.title}</span>{conversation.delegation && <small className="sp-worker-badge" aria-label="Delegated session">↳</small>}{conversation.running && <small className="sp-background-dot" aria-label="Agent is running">●</small>}
                   </button>
                   {!conversation.delegation && <span className="sp-rail-tools">
                     <button
@@ -1190,7 +1202,6 @@ export default function Home() {
                         setRenameDraft(conversation.title);
                         setRenaming(conversation.id);
                       }}
-                      title="Rename chat"
                       aria-label={`Rename ${conversation.title}`}
                     >
                       <Glyph name="pencil" />
@@ -1210,7 +1221,7 @@ export default function Home() {
           </div>
           <div className="sp-rail-bottom">
 
-            <button type="button" className="sp-sidebar-workspace" aria-label="Browse workspace" onClick={() => setWorkspaceBrowserOpen(true)} title={shownRun?.workspace || workspace?.root || "Choose a working folder"}>
+            <button type="button" className="sp-sidebar-workspace" aria-label="Browse workspace" onClick={() => setWorkspaceBrowserOpen(true)}>
               <Glyph name="folder" /><span><strong>{(shownRun?.workspace || workspace?.root || "Workspace").split(/[\\/]/).filter(Boolean).at(-1)}</strong><small>{shownRun?.workspace || workspace?.root || "Choose a working folder"}</small></span>
             </button>
             {pinnedElsewhere && <p className="sp-workspace-pinned">This chat stays where it started. New chats use <strong>{folderName(pinnedElsewhere)}</strong>.</p>}
@@ -1219,7 +1230,7 @@ export default function Home() {
         </nav>
 
         <main className="sp-main">
-          <div className="sp-bot-bar"><nav className="sp-bot-tabs" aria-label="Bots">{bots.map(bot => { const status = botStatus(bot.id); return <button key={bot.id} type="button" aria-label={bot.name} aria-pressed={activeBotId === bot.id} disabled={botSaving || (running && !runId)} onClick={() => selectBot(bot.id)} title={bot.description}><BotAvatar bot={bot} /><span>{bot.name}</span>{status === "working" && <span className="sp-bot-working" role="img" aria-label="Bot is working" title="Working" />}{status === "completed" && <span className="sp-bot-completed" role="img" aria-label="Bot completed its latest task" title="Latest task completed">✓</span>}</button>; })}<button type="button" onClick={() => setBotEditor("new")} disabled={botSaving}>+ Bot</button></nav><button className="sp-bot-configure" type="button" disabled={botSaving} onClick={() => setBotEditor(activeBot)} aria-label={`Configure ${activeBot.name}`}>Bot settings</button></div>
+          <div className="sp-bot-bar"><nav className="sp-bot-tabs" aria-label="Bots">{bots.map(bot => { const status = botStatus(bot.id); return <button key={bot.id} type="button" aria-label={bot.name} aria-pressed={activeBotId === bot.id} disabled={botSaving || (running && !runId)} onClick={() => selectBot(bot.id)}><BotAvatar bot={bot} /><span>{bot.name}</span>{status === "working" && <span className="sp-bot-working" role="img" aria-label="Bot is working" />}{status === "completed" && <span className="sp-bot-completed" role="img" aria-label="Bot completed its latest task">✓</span>}</button>; })}<button type="button" onClick={() => setBotEditor("new")} disabled={botSaving}>+ Bot</button></nav><button className="sp-bot-configure" type="button" disabled={botSaving} onClick={() => setBotEditor(activeBot)} aria-label={`Configure ${activeBot.name}`}>Bot settings</button></div>
           {!agentSettingsOpen && !tasksOpen && <BotTasks key={activeBotId} botId={activeBotId} onOpen={openBotTasks} />}
       {tasksOpen && <TasksPanel key={`${activeBotId}:${taskToEdit || "list"}`} bot={activeBot} initialTaskId={taskToEdit} endpoints={endpoints ?? []} choice={choice} workspace={workspace?.root} onClose={() => setTasksOpen(false)} onOpenConversation={id => { if (canLeaveEditor()) { setTasksOpen(false); void openConversation(id); } }} />}
       {agentSettingsOpen && <AgentSettings onBotsImported={setBots} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setAgentSettingsOpen(false); void openConversation(id); }} localModels={localModelsPanel} localConnection={localConnection} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} section={settingsSection} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { catalogRequest.current?.abort(); setLocalConnection(null); setSettingsRevision(value => value + 1); }} />}
@@ -1227,7 +1238,7 @@ export default function Home() {
           <div className="sp-panel">
             {delegation && <div className="sp-delegated-session" role="region" aria-label="Delegated session">
               <div><strong>Delegated session · Read-only</strong><small>{running ? "Live work updates here. " : ""}Continue or stop this task in the parent chat.</small></div>
-              <button type="button" onClick={() => void openConversation(delegation.parentConversationId)} title={delegation.parentTitle}>← Back to parent chat</button>
+              <button type="button" onClick={() => void openConversation(delegation.parentConversationId)}>← Back to parent chat</button>
             </div>}
             {!historicalBotView && <ActivityBar key={`${activeId || "new-chat"}:${activeBotId}`} turns={visibleTurns} running={running} elapsed={elapsed} promptCost={contextInfo?.promptCost} />}
             {incomingHandoff && <div className="sp-delegated-context"><div><strong>Task from {incomingHandoff.from.name}</strong><small>{turnsBeforeTakeover > 0 ? `${turnsBeforeTakeover} earlier ${turnsBeforeTakeover === 1 ? "turn stays" : "turns stay"} in ${incomingHandoff.from.name}'s history. ` : ""}The original request, work and task history remain available to {activeBot.name}.</small></div><button type="button" onClick={() => activeId && void openConversation(activeId, incomingHandoff.from.id)}>View {incomingHandoff.from.name} history</button></div>}
@@ -1264,8 +1275,8 @@ export default function Home() {
                   {uploading && <p className="sp-staged-note">Reading…</p>}{uploadError && <p className="sp-staged-error" role="alert">{uploadError}</p>}
                 </div>}
                 {queued.length > 0 && <div className="sp-queued" role="list" aria-label="Queued messages">
-                  {queued.map(item => <div key={item.id} className="sp-queued-item" role="listitem"><span className="sp-queued-label">Queued</span><span className="sp-queued-text">{item.content}</span><button type="button" aria-label="Remove queued message" title="Remove" onClick={() => void removeQueued(item.id)}>×</button></div>)}
-                  <div className="sp-queued-footer"><small>{activeBot.name} reads {queued.length === 1 ? "this" : "these"} at the next step.</small><button type="button" className="sp-queued-now" onClick={() => void sendNow()} title="Interrupt the current step and continue the task with this message (Ctrl+Enter)">Send now</button></div>
+                  {queued.map(item => <div key={item.id} className="sp-queued-item" role="listitem"><span className="sp-queued-label">Queued</span><span className="sp-queued-text">{item.content}</span><button type="button" aria-label="Remove queued message" onClick={() => void removeQueued(item.id)}>×</button></div>)}
+                  <div className="sp-queued-footer"><small>{activeBot.name} reads {queued.length === 1 ? "this" : "these"} at the next step.</small><button type="button" className="sp-queued-now" onClick={() => void sendNow()}>Send now</button></div>
                 </div>}
                 <textarea ref={inputRef} className="sp-input" rows={1} value={draft} aria-label="Message" placeholder={running ? `Add to the task, ${activeBot.name} reads it at the next step…` : "Ask anything, or work on a file…"} disabled={conversationLoading || routingChecking}
                   onChange={event => setDraft(event.target.value)}
@@ -1280,20 +1291,20 @@ export default function Home() {
                   onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void (running ? queueDraft(event.ctrlKey || event.metaKey) : send()); } }} />
                 <div className="sp-composer-actions">
                   <input ref={fileRef} type="file" multiple hidden accept={ATTACHMENT_ACCEPT} onChange={event => void attachFiles(event.target.files)} />
-                  <button type="button" className="sp-attach" onClick={() => fileRef.current?.click()} disabled={running || uploading || routingChecking} aria-label="Attach files" title="Attach files"><span aria-hidden="true">+</span></button>
+                  <button type="button" className="sp-attach" onClick={() => fileRef.current?.click()} disabled={running || uploading || routingChecking} aria-label="Attach files"><span aria-hidden="true">+</span></button>
                   {/* Dictation adds to the draft rather than replacing it, and stays available while the agent runs:
                       what gets queued for the next step is as worth speaking as what starts a task. */}
                   <Dictation disabled={conversationLoading || routingChecking}
                     onText={text => { setDraft(draft.trim() ? `${draft.trim()} ${text}` : text); inputRef.current?.focus(); }}
                     onNeedsSetup={() => { setTasksOpen(false); setSettingsSection({ id: "speech" }); setAgentSettingsOpen(true); }} />
                   {running && <button type="button" className="sp-send sp-queue" onClick={() => void queueDraft()} disabled={!draft.trim() || !runId}
-                    aria-label="Queue message" title="Queue for the agent's next step"><span aria-hidden="true">↑</span></button>}
+                    aria-label="Queue message"><span aria-hidden="true">↑</span></button>}
                   <button type="button" className="sp-send" onClick={() => running ? void stop() : void send()}
                     disabled={running ? stopping || !runId : botSaving || conversationLoading || uploading || routingChecking || (!draft.trim() && !pending.length) || (!activeBot.model && !choice)}
-                    aria-label={running ? "Stop agent" : "Send message"} title={running ? "Stop agent" : "Send message"}><span aria-hidden="true">{running ? stopping || !runId ? "…" : "■" : "↑"}</span></button>
+                    aria-label={running ? "Stop agent" : "Send message"}><span aria-hidden="true">{running ? stopping || !runId ? "…" : "■" : "↑"}</span></button>
                 </div>
               </div>
-              <div className="sp-composer-meta"><span>{routingChecking ? <span role="status">Checking for a specialist…</span> : running ? "Enter queues for the next step · Ctrl+Enter sends now · ■ stops" : "Enter to send · Shift+Enter for a new line · C dictates (Esc leaves the box)"}</span><ApprovalMode /><span title={contextInfo ? `Approximately ${contextInfo.estimatedTokens.toLocaleString()} / ${contextInfo.limit.toLocaleString()} tokens` : undefined}>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span></div>
+              <div className="sp-composer-meta"><span>{routingChecking ? <span role="status">Checking for a specialist…</span> : running ? "Enter queues for the next step · Ctrl+Enter sends now · ■ stops" : "Enter to send · Shift+Enter for a new line · C dictates (Esc leaves the box)"}</span><ApprovalMode /><span>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span></div>
             </div>}
           </div>
           {reviewTarget && <CodeReview target={reviewTarget} onClose={closeReview} onEditLockChange={onEditLockChange} notice={reviewNotice} />}

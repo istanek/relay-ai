@@ -51,6 +51,7 @@ export default function Dictation({ disabled, onText, onNeedsSetup }: { disabled
    */
   const phaseRef = useRef<Phase>("idle");
   phaseRef.current = phase;
+  const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
@@ -62,6 +63,10 @@ export default function Dictation({ disabled, onText, onNeedsSetup }: { disabled
       if (asked) {
         event.preventDefault();
         if (disabled || phaseRef.current === "working") return;
+        // Take the focus as well as the key. Chromium only paints a focus ring once it decides the keyboard is in
+        // use, so the first press of C lit up whatever had been clicked last - usually Settings - as if the key had
+        // done something there. The ring belongs on the button that just started listening.
+        button.current?.focus();
         void (phaseRef.current === "recording" ? finish() : begin());
         return;
       }
@@ -133,6 +138,7 @@ export default function Dictation({ disabled, onText, onNeedsSetup }: { disabled
   return (
     <>
       <button
+        ref={button}
         type="button"
         className="sp-dictate"
         data-state={phase}
@@ -142,7 +148,6 @@ export default function Dictation({ disabled, onText, onNeedsSetup }: { disabled
         disabled={disabled || phase === "working"}
         aria-label={recording ? "Stop dictating" : "Dictate a message"}
         aria-pressed={recording}
-        title={recording ? `Recording ${seconds(elapsed)} · click or C to transcribe · Esc to discard` : "Dictate a message · C, or Ctrl+Shift+M while typing"}
         onKeyDown={event => { if (event.key === "Escape" && recording) { event.preventDefault(); abandon(); } }}
         onClick={() => void (recording ? finish() : begin())}
       >

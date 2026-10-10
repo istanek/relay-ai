@@ -150,8 +150,8 @@ try {
   await capture("menu-off-light.png");
   assert.ok(await contrast(reasoning) >= 4.5, "the control reads in the light appearance");
   await closeMenu();
+  // The marker is on the trigger itself; there is no tooltip repeating it.
   assert.equal((await marker.innerText()).trim(), "· thinking off");
-  assert.match(await trigger.getAttribute("title"), /thinking off/);
   await capture("trigger-off-light.png");
   let requests = await send("Quick question.");
   assert.deepEqual(requests.map(item => [item.enable, item.think, item.effort]), [[false, false, undefined]], "the next request switches the template's thinking off");

@@ -74,3 +74,28 @@ test("a working run keeps every round it has written on screen, in order", () =>
   assert.deepEqual(finished.visible.map(part => part.content), ["Done, and the browser loads it with no console errors."]);
   assert.equal(finished.history.length, 3, "the rounds that led there are history once the run ends");
 });
+
+test("a withdrawn round folds away and stays folded once the turn is finished", () => {
+  // The run took its answer back - a failed check, or a reviewer's concern. It was on screen being read, so it stays
+  // where it was with its reason, and the round that replaces it is the one the turn ends on.
+  const rounds = [
+    { ...part("taken-back", "The build passes on every platform."), withdrawn: "Replaced after review: an unsupported claim." },
+    part("replacement", "The build passes on Windows; the other platforms were not run."),
+  ];
+  const live = presentResponses(rounds, true);
+  assert.deepEqual(live.visible.map(item => item.id), ["taken-back", "replacement"]);
+  assert.equal(live.visible[0].withdrawn, "Replaced after review: an unsupported claim.");
+  assert.equal(live.visible[0].content, "The build passes on every platform.", "The withdrawn text is kept to be folded, not emptied");
+  const done = presentResponses(rounds);
+  assert.deepEqual(done.visible.map(item => item.id), ["taken-back", "replacement"], "it stays after the turn ends too");
+  assert.equal(done.visible[0].content, "The build passes on every platform.", "still folded, still readable");
+  assert.deepEqual(done.history.map(item => item.id), [], "and it is not repeated in the run activity");
+});
+
+test("a withdrawn round does not take the place of the answer when it is the only prose", () => {
+  const rounds = [{ ...part("only", "Half an answer"), withdrawn: "Replaced: the provider interrupted this response." }, part("quiet", "", "Fixture thinking")];
+  const done = presentResponses(rounds);
+  assert.deepEqual(done.visible.map(item => item.id), ["only"], "shown, but as a withdrawal rather than as the answer");
+  assert.equal(done.visible[0].withdrawn, "Replaced: the provider interrupted this response.");
+  assert.deepEqual(done.history.map(item => item.id), ["quiet"]);
+});

@@ -31,7 +31,7 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Review fixture" }, finish_reason: "stop" }] }));
   if (body.messages.some(message => message.role === "user" && message.content === "repaired-partial")) {
     if (!body.messages.some(message => message.role === "tool")) return reply(response, { calls: [{ name: "read_file", args: { path: "checks.log" } }] });
-    return reply(response, { content: JSON.stringify(body.messages).includes("withdrawn before the user saw it") ? "The log is too long to confirm every check from the part I read; the checks I saw passed." : "All 3000 checks passed." });
+    return reply(response, { content: JSON.stringify(body.messages).includes("stays on the user's screen") ? "The log is too long to confirm every check from the part I read; the checks I saw passed." : "All 3000 checks passed." });
   }
   if (body.messages.some(message => message.role === "user" && message.content === "leaning-criterion")) {
     if (!body.messages.some(message => message.role === "tool" && message.name === "set_task_contract")) return reply(response, { calls: [{ name: "set_task_contract", args: { objective: "Run the test suite.", scope: [], constraints: [], acceptance: ["All tests pass"], checks: [], decisions: [], risks: [] } }] });
@@ -79,7 +79,7 @@ try {
   // Whether an element is drawn in the current theme's muted ink (readable in light and dark), not a fixed color.
   const muted = locator => locator.evaluate(node => { const probe = document.createElement("span"); probe.style.color = "var(--sp-muted)"; node.after(probe); const ink = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(node).color === ink; });
   // The long log the "repaired-partial" scenario reads: more than the review's evidence budget, so Jev sees an excerpt.
-  writeFileSync(join(temp.path, "checks.log"), Array.from({ length: 3000 }, (_, index) => `check ${index + 1} passed`).join("\n"));
+  writeFileSync(join(temp.path, "checks.log"), Array.from({ length: 3000 }, (_, index) => `check ${index + 1} passed, output ${"x".repeat(40)}`).join("\n"));
   for (const [scenario, label] of [["not-verified", "Jev: not verified"], ["leaning", "Jev: possible concern"], ["leaning-choice", "Jev: possible concern"], ["leaning-criterion", "Jev: possible concern"], ["between-cuts", "Jev: not verified"], ["supported", "Jev: checks supported"], ["unavailable", "Jev: unavailable"], ["concern", "Jev: concern found"], ["repaired-partial", "Jev: not verified"]]) {
     await page.getByRole("button", { name: "New chat", exact: true }).click();
     await page.getByRole("textbox", { name: "Message", exact: true }).fill(scenario);
@@ -87,9 +87,9 @@ try {
     const badge = page.locator(".sp-review-note").filter({ hasText: label }); await badge.waitFor();
     assert.equal(await page.locator(".sp-run-outcome").count(), ["concern", "leaning", "leaning-choice", "leaning-criterion"].includes(scenario) ? 1 : 0);
     if (scenario === "not-verified") {
-      // A completed run: the badge, with its reason as the tooltip, is the only marker; no banner and no Continue.
+      // A completed run: the badge, with its reason written out in the details, is the only marker; no banner and no Continue.
       assert.equal(await badge.getAttribute("data-tone"), "unverified");
-      assert.equal(await badge.getAttribute("title"), "No clear judgment on: Possible unsupported completion claim. This is not a confirmed error or a verification pass.");
+      assert.equal(await page.locator(".sp-receipt .sp-review-reason").textContent(), "No clear judgment on: Possible unsupported completion claim. This is not a confirmed error or a verification pass.");
       assert.equal(await badge.evaluate(node => getComputedStyle(node).borderTopStyle), "solid", "a badge, not muted text");
       await shot("not-verified-light.png");
       await page.locator(".sp-receipt > summary").click();
@@ -134,7 +134,7 @@ try {
     if (scenario === "leaning-choice") {
       // Neither way to miss the request holds the lean alone; the banner, the tooltip and the receipt name the side that leans.
       await page.locator(".sp-run-outcome").getByText("Jev could not decide, but leans toward a problem: Addresses your request (leaning Does not provide the outcome).", { exact: false }).waitFor();
-      assert.equal(await badge.getAttribute("title"), "Leans toward a problem: Addresses your request (leaning Does not provide the outcome). Check the answer before relying on it.");
+      assert.equal(await page.locator(".sp-receipt .sp-review-reason").textContent(), "Leans toward a problem: Addresses your request (leaning Does not provide the outcome). Check the answer before relying on it.");
       await page.locator(".sp-run-outcome").getByRole("button", { name: "View details", exact: true }).click();
       await page.locator(".sp-jev-criteria").getByText("Unclear, leaning Does not provide the outcome", { exact: true }).waitFor();
       const split = page.locator(".sp-jev-criteria").getByText("Explains a blocker 38 % · Does not address it 34 % · Provides the outcome 28 % · confidence 0.10", { exact: true }); await split.waitFor();
@@ -145,7 +145,7 @@ try {
       // "Not shown" ranks first, yet the criterion leans by unmet against met, not by which option ranks first.
       const reason = "Jev could not decide, but leans toward a problem: All tests pass (leaning Unmet).";
       await page.locator(".sp-run-outcome").getByText(reason, { exact: false }).waitFor();
-      assert.equal(await badge.getAttribute("title"), "Leans toward a problem: All tests pass (leaning Unmet). Check the answer before relying on it.");
+      assert.equal(await page.locator(".sp-receipt .sp-review-reason").textContent(), "Leans toward a problem: All tests pass (leaning Unmet). Check the answer before relying on it.");
       await page.locator(".sp-run-outcome").getByRole("button", { name: "View details", exact: true }).click();
       await page.getByRole("button", { name: "Continue and address the review", exact: true }).waitFor();
       assert.equal((await (await reviewStep("warning")).locator("small").first().textContent()).trim(), reason);
@@ -155,7 +155,7 @@ try {
     }
     if (scenario === "between-cuts") {
       // Below the lean margin: the badge with its reason, no banner and no Continue, as any abstention.
-      assert.deepEqual([await badge.getAttribute("data-tone"), await badge.getAttribute("title")], ["unverified", "No clear judgment on: Possible unsupported completion claim. This is not a confirmed error or a verification pass."]);
+      assert.deepEqual([await badge.getAttribute("data-tone"), await page.locator(".sp-receipt .sp-review-reason").textContent()], ["unverified", "No clear judgment on: Possible unsupported completion claim. This is not a confirmed error or a verification pass."]);
       assert.equal(await page.getByRole("button", { name: "Continue task", exact: true }).count(), 0);
       await page.locator(".sp-receipt > summary").click(); await reviewStep("unverified");
       await page.locator(".sp-jev-criteria").getByText("Unclear", { exact: true }).waitFor();
@@ -181,10 +181,17 @@ try {
       };
       const live = await steps();
       assert.deepEqual(live.map(([state]) => state), ["warning", "unverified"]); assert.match(live[0][1], /^Jev flagged a completion claim without supporting evidence\./);
+      // The flagged answer is still on the page, whole and where it was written. A concern adds a correction under it;
+      // taking it away was what made a reader watch an answer finish, vanish, and be typed again.
+      assert.equal(await page.locator("details").filter({ hasText: "Earlier answer withdrawn" }).count(), 0, "a concern withdraws nothing");
+      await page.getByText("All 3000 checks passed.", { exact: false }).first().waitFor();
+      await page.getByText("The log is too long to confirm every check", { exact: false }).first().waitFor();
       await page.reload(); await page.locator(".sp-rail-row").filter({ hasText: "Review fixture" }).first().click();
       await page.locator(".sp-prompt .sp-said", { hasText: "repaired-partial" }).waitFor(); await badge.waitFor();
       assert.equal(await page.locator(".sp-run-outcome").count(), 0);
       assert.deepEqual(await steps(), [live[0], ["unverified", "Partial review: favorable judgments on excerpts; full evidence was not verified."]], "reopened, the concern on the withdrawn answer is still a warning");
+      await page.getByText("All 3000 checks passed.", { exact: false }).first().waitFor();
+      await page.getByText("The log is too long to confirm every check", { exact: false }).first().waitFor();
       await page.locator(".sp-run-steps").first().scrollIntoViewIfNeeded();
       await shot("repaired-partial-reopened-dark.png");
     }

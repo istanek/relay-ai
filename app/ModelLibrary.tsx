@@ -271,7 +271,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
         <div><strong>{headline}</strong>
           <small>{outcome.status === "completed" ? model ? "Installed · loads with llama.cpp in this app" : "Installed" : outcome.error || statusLabel(outcome.status)}</small></div>
         {outcome.status === "completed" ? model && onLoad
-          ? <button type="button" className="sp-lm-primary" disabled={Boolean(loadBlocked)} title={loadBlocked || undefined} onClick={() => { dismiss(outcome.id); onLoad(model); onView?.("installed", "panel"); }}>Load now</button>
+          ? <button type="button" className="sp-lm-primary" disabled={Boolean(loadBlocked)} onClick={() => { dismiss(outcome.id); onLoad(model); onView?.("installed", "panel"); }}>Load now</button>
           : onView && <button type="button" onClick={() => { dismiss(outcome.id); onView("installed", "panel"); }}>Show in Installed</button>
           : fromHub(outcome.repo) && <button type="button" disabled={mutating} onClick={() => { dismiss(outcome.id); retry(outcome); }}>Try again</button>}
         <button type="button" className="sp-lm-dismiss" aria-label={`Dismiss: ${headline}`} onClick={() => dismiss(outcome.id, true)}>×</button>
@@ -313,7 +313,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
         </section>
         {!!external.length && <section className="sp-lm-found" aria-labelledby="sp-lm-found-title">
           <div className="sp-lm-section-head"><h3 id="sp-lm-found-title" tabIndex={-1}>Already on this computer <span className="sp-lm-count">{external.length}</span></h3><p>GGUF files found in other apps&apos; folders. Copying keeps the original.</p></div>
-          <ul className="sp-lm-found-list">{external.map(model => <li key={model.file}><div title={model.file}><strong>{model.name}</strong><small>{sizes(model.bytes)} · {model.hidden ? "hidden from Installed" : "listed under Installed as an external file"}</small></div>
+          <ul className="sp-lm-found-list">{external.map(model => <li key={model.file}><div><strong>{model.name}</strong><small>{sizes(model.bytes)} · {model.hidden ? "hidden from Installed" : "listed under Installed as an external file"}</small></div>
             {model.hidden ? <button type="button" disabled={disabled || active || busy} onClick={() => void post({ action: "show-model", file: model.file }, "get")}>Show in list</button>
               : <button type="button" disabled={disabled || active || busy} onClick={() => void post({ action: "import", file: model.file }, "get")}>Copy to library</button>}</li>)}</ul>
         </section>}

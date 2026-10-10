@@ -74,7 +74,7 @@ export default function WorkspaceBrowser({ runId, onClose, onChangeFolder, onRev
         {tree?.weight && <p className="sp-folder-weight">{tree.weight.files} file{tree.weight.files === 1 ? "" : "s"} · {size(tree.weight.bytes)}{tree.weight.limited && " so far"}
           {tree.weight.largest.length > 0 && tree.weight.bytes > 50 * 1024 * 1024 && <small>Heaviest: {tree.weight.largest.map(item => `${item.path.replaceAll("\\", "/").split("/").at(-1)} (${size(item.bytes)})`).join(", ")}</small>}</p>}
         {path !== "." && <button type="button" onClick={parent}>↑ Parent folder</button>}
-        {tree?.entries.map(entry => <button key={entry.path} type="button" title={entry.path} aria-current={selected === entry.path ? "true" : undefined} onClick={() => {
+        {tree?.entries.map(entry => <button key={entry.path} type="button" aria-current={selected === entry.path ? "true" : undefined} onClick={() => {
           if (entry.kind === "folder") { setPath(entry.path); setSelected(""); } else { setSelected(entry.path); setLine(1); }
         }}><span>{entry.kind === "folder" ? "▸ " : ""}{entry.path.replaceAll("\\", "/").split("/").at(-1)}</span>
           {/* A folder carries its whole subtree, so a heavy one is visible without opening it. */}

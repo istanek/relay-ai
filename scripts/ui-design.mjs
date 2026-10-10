@@ -94,12 +94,12 @@ try {
   const row = page.locator('[data-conversation-id="' + chat.id + '"] .sp-rail-item'), badge = page.locator(".sp-receipt > summary .sp-review-note");
   await row.click(); await badge.filter({ hasText: "Jev: not verified" }).waitFor();
   // An abstention is no warning: the badge, with Jev's reason as its tooltip, is the only marker, and a completed run has no Continue.
-  assert.deepEqual([await badge.getAttribute("data-tone"), await badge.getAttribute("title")], ["unverified", "No clear judgment on: Addresses your request. This is not a confirmed error or a verification pass."]);
+  assert.deepEqual([await badge.getAttribute("data-tone"), await page.locator(".sp-receipt .sp-review-reason").textContent()], ["unverified", "No clear judgment on: Addresses your request. This is not a confirmed error or a verification pass."]);
   assert.deepEqual([await page.locator(".sp-run-outcome").count(), await page.locator(".sp-run-result .sp-continue").count()], [0, 0]);
   fixture = "leaning"; await row.click(); await page.locator('.sp-run-outcome[data-tone="warning"]').waitFor();
   assert.equal(await page.locator(".sp-run-outcome").count(), 1);
   await page.locator(".sp-run-outcome").getByText(leanReason, { exact: false }).waitFor();
-  assert.deepEqual([await badge.innerText(), await badge.getAttribute("data-tone"), await badge.getAttribute("title")], ["Jev: possible concern", "warning", "Leans toward a problem: Addresses your request (leaning Flagged). Check the answer before relying on it."]);
+  assert.deepEqual([await badge.innerText(), await badge.getAttribute("data-tone"), await page.locator(".sp-receipt .sp-review-reason").textContent()], ["Jev: possible concern", "warning", "Leans toward a problem: Addresses your request (leaning Flagged). Check the answer before relying on it."]);
   assert.equal(await page.getByText("Failed", { exact: true }).count(), 0);
   assert.equal(await page.locator(".sp-receipt[open]").count(), 0);
   assert.equal(await page.locator(".sp-page-title").evaluate(node => getComputedStyle(node).fontSize), "13px");

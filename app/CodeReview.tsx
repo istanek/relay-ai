@@ -28,7 +28,7 @@ export function CopyCodeButton({ content, label = "Copy code" }: { content: stri
   const [status, setStatus] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => { setStatus(""); return () => clearTimeout(timer.current); }, [content]);
-  return <button type="button" aria-label={label} title={status || label} onClick={async () => {
+  return <button type="button" aria-label={label} onClick={async () => {
     try { await navigator.clipboard.writeText(content); setStatus("Copied"); }
     catch { setStatus("Copy failed"); }
     clearTimeout(timer.current); timer.current = setTimeout(() => setStatus(""), 1800);
@@ -90,7 +90,7 @@ function FileReview({ target, onEditLockChange }: { target: ReviewFile; onEditLo
       <button type="button" onClick={() => load(request.line)} aria-label="Refresh code file">Refresh</button>
       {file && <CopyCodeButton key={`${file.sha256}:${file.startLine}`} content={file.content} label={file.totalLines > 1000 ? "Copy visible lines" : "Copy file code"} />}
     </div></div>
-    <p className="sp-review-location" title={target.root}>{target.root}</p>
+    <p className="sp-review-location">{target.root}</p>
     {changed && <p className="sp-review-notice" role="status">{target.sha256 ? "This file has changed since this run. Showing its current contents." : "This file has changed since you opened it. Showing its current contents."}</p>}
     {error ? <div className="sp-review-empty" role="alert">{error}<button type="button" onClick={() => load(request.line)}>Try again</button></div> : file ? <>
       {preview ? <MarkdownPreview content={file.content} target={target} /> : <CodeContent key={`${file.sha256}:${file.startLine}`} content={file.content} language={fileLanguage(target.path)} startLine={file.startLine} />}
@@ -118,8 +118,8 @@ function CodeReviewPanel({ target, onClose, onEditLockChange, notice }: ReviewPr
   return <aside className="sp-code-review" aria-label="Code review" onKeyDown={event => {
     if (event.key === "Escape") { event.stopPropagation(); onClose(); }
   }}>
-    <header className="sp-review-header"><div><span>{target.kind === "file" && (isMarkdown(target.path) || isImage(target.path)) ? "File preview" : "Code review"}</span><h2 title={title}>{title}</h2></div>
-      <button ref={close} type="button" onClick={onClose} aria-label="Close code review" title="Close code review">&times;</button>
+    <header className="sp-review-header"><div><span>{target.kind === "file" && (isMarkdown(target.path) || isImage(target.path)) ? "File preview" : "Code review"}</span><h2>{title}</h2></div>
+      <button ref={close} type="button" onClick={onClose} aria-label="Close code review">&times;</button>
     </header>
     {notice && <p className="sp-review-notice" role="status">{notice}</p>}
     {target.kind === "draft" ? <><div className="sp-review-toolbar"><span>{target.phase === "not-saved" ? "Generation stopped · Not saved" : target.operation === "edit" ? "Generating a replacement · Not saved yet" : "Generating code · Not saved yet"}</span></div><CodeContent content={target.content} language={fileLanguage(target.path)} follow /><footer className="sp-review-footer">{target.content.split("\n").length} lines · Editing becomes available after the file is written</footer></> : target.kind === "file" && isImage(target.path) ? <ImagePreview key={`${target.root}:${target.path}`} target={target} /> : target.kind === "file" ? <FileReview key={`${target.runId || target.root}:${target.path}`} target={target} onEditLockChange={onEditLockChange} /> : <>

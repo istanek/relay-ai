@@ -1,6 +1,7 @@
 import { bots, getBot } from "./bots";
 import { botIdentity, type BotIdentity, type BotProfile } from "./botTypes";
-import { db, getConversation, getConversationDelegation } from "./db";
+import { db, getConversation, getConversationDelegation, listMessages } from "./db";
+import { judgeSpecialist } from "./typesafe";
 import { assertGoogleConversationAccess, inheritGoogleSources } from "./googleWorkspacePolicy";
 import type { AgentRun } from "./types";
 
@@ -18,6 +19,8 @@ const specialtyWords: Record<Specialty, RegExp> = {
 };
 const labels: Record<Specialty, string> = { images: "image creation", code: "coding and debugging", research: "research and source checking", review: "independent review", science: "science and mathematics", writing: "writing and editing" };
 
+/** Words that make a message a continuation of work already in this chat, in both the languages this app is used in. */
+const FOLLOW_UP = /\b(this|that|it|these|those|above|earlier|previous|again|continue|same|to|toto|ten|tuhle|predchozi|znovu|pokracuj|stejn\w*)\b/;
 const mentionsXResearch = (text: string) => /\b(?:x\.com|twitter|x search)\b|\b(?:on|na)\s+x\b/.test(text);
 
 function specialtyScore(bot: BotProfile, specialty: Specialty, xResearch = false) {
@@ -93,8 +96,12 @@ export function keepRunWithCurrentBot(run: AgentRun) {
   db().prepare("UPDATE runs SET bot_snapshot=? WHERE id=?").run(run.bot_snapshot, run.id);
 }
 
-/** Conservative, local routing: no provider calls, prompt forwarding or side effects. */
-export function suggestBot(input: BotRoutingRequest): BotSuggestion | null {
+/**
+ * Who this request could be handed to at all: the current bot's teammates, minus the ones a transfer from this
+ * conversation may not reach. The word matching below and the judgment that fills in for it (app/api/bots/suggest)
+ * work from the same list, so a permission check can never apply to one and not the other.
+ */
+export function routingRoster(input: BotRoutingRequest): { current: BotProfile; permitted: BotProfile[]; followUp: boolean } {
   const current = getBot(input.botId), roster = bots().filter(bot => current.teammates.includes(bot.id) && bot.id !== current.id);
   if (input.conversationId) {
     const source = getConversation(input.conversationId);
@@ -105,10 +112,42 @@ export function suggestBot(input: BotRoutingRequest): BotSuggestion | null {
     if (!input.conversationId) return true;
     try { assertBotRoutingTransfer({ sourceConversationId: input.conversationId, targetBotId: bot.id }); return true; } catch { return false; }
   });
+  // References to earlier work need the current history; a fresh transfer would lose it.
+  const followUp = Boolean(input.conversationId) && FOLLOW_UP.test(normalized(input.message));
+  return { current, permitted, followUp };
+}
+
+/**
+ * The same question, asked of the reviewer, where the words did not answer it.
+ *
+ * suggestBot matches literal words and deliberately says nothing whenever two specialities match, the scores tie, or
+ * the current bot already looks right - which is most real messages. This fills that silence with a judgment over the
+ * same permitted roster, and it is still only an offer: the user accepts it, nothing is transferred by a probability.
+ * Unlike suggestBot this one reaches the network, so it never throws and never waits long (lib/typesafe.ts).
+ */
+export async function judgedSuggestion(input: BotRoutingRequest, signal?: AbortSignal): Promise<BotSuggestion | null> {
+  const { current, permitted, followUp } = routingRoster(input);
+  // The composer is held while this runs, so it is not worth up to 2.5 s on "ok" or "thanks": the audit that approved
+  // this fallback drew the line at about forty characters, which is roughly where a request starts describing work.
+  if (followUp || !permitted.length || input.message.trim().length < 40) return null;
+  const context = input.conversationId
+    ? listMessages(input.conversationId).filter(row => row.role === "user" || row.role === "assistant").slice(-4).map(row => ({ role: row.role, text: row.content }))
+    : [];
+  const judged = await judgeSpecialist({ request: input.message, context, signal, conversationId: input.conversationId,
+    current: { id: current.id, name: current.name, description: current.description },
+    roster: permitted.map(bot => ({ id: bot.id, name: bot.name, description: bot.description })) });
+  if (!judged) return null;
+  const chosen = permitted.find(bot => bot.id === judged.botId);
+  if (!chosen) return null;
+  return { bot: botIdentity(chosen), reason: `${chosen.name}'s role fits this request better than ${current.name}'s. This one is a reviewer's reading of the request, not a keyword match.` };
+}
+
+/** Conservative, local routing: no provider calls, prompt forwarding or side effects. */
+export function suggestBot(input: BotRoutingRequest): BotSuggestion | null {
+  const { current, permitted, followUp } = routingRoster(input);
   const named = explicitRecipient(input.message, permitted);
   if (named) return { bot: botIdentity(named), reason: `You named ${named.name} to take over this request.` };
-  // References to earlier work need the current history; a fresh transfer would lose it.
-  if (input.conversationId && /\b(this|that|it|these|those|above|earlier|previous|again|continue|same|to|toto|ten|tuhle|predchozi|znovu|pokracuj|stejn\w*)\b/.test(normalized(input.message))) return null;
+  if (followUp) return null;
   const specialties = taskSpecialties(input.message, input.hasImages === true);
   if (specialties.length !== 1) return null;
   const specialty = specialties[0];

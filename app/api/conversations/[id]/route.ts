@@ -84,6 +84,9 @@ export async function GET(request: Request, context: Context) {
       runId: row.run_id,
       reasoning: row.reasoning,
       state: row.state,
+      // Why a round was withdrawn, or why it was flagged and corrected: set on assistant rows only for those two,
+      // so a reopened chat says what the reader saw live instead of showing a gap or an unexplained answer.
+      ...(row.detail ? { detail: row.detail } : {}),
       content: row.content,
       attachments: byMessage.get(row.id),
       toolCalls: row.tool_calls

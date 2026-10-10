@@ -3,6 +3,9 @@
  * a WAV whose audio is the text itself - so a test can assert what the provider was handed without owning a voice.
  *
  *   node tests/fixtures/fake-voice.mjs --in {text_path} --out {output_path} --voice {voice}
+ *
+ * `--delay <ms>` makes it slow on purpose. A real synthesiser takes seconds, and what happens during those seconds -
+ * whether there is a Stop to press before the first sound - is a thing a check needs to be able to stand still in.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -14,6 +17,9 @@ const read = argument("--in"), write = argument("--out"), voice = argument("--vo
 const fromStdin = process.argv.includes("--stdin");
 if ((!read && !fromStdin) || !write) { console.error("fake-voice: --out and one of --in or --stdin are required"); process.exit(2); }
 if (process.argv.includes("--fail")) { console.error("fake-voice: asked to fail"); process.exit(3); }
+
+const delay = Number(argument("--delay") || 0);
+if (delay > 0) await new Promise(resolve => setTimeout(resolve, Math.min(30000, delay)));
 
 const text = fromStdin ? readFileSync(0, "utf8") : readFileSync(read, "utf8");
 const said = Buffer.from(`${voice ? `[${voice}] ` : ""}${text}`, "utf8");

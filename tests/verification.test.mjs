@@ -86,16 +86,22 @@ test("MCP mutations invalidate prior acceptance and cannot weaken the task contr
   }
 });
 
-test("Jev concerns trigger at most one repair; repeated concerns finish as needs_review", async () => {
+test("a Jev concern adds one correction round without taking the answer back; a repeated concern finishes as needs_review", async () => {
   const { conv, entry, options } = setup();
   const model = await fakeProvider((_body, response, count) => reply(response, { content: `Claimed success attempt ${count}` }));
   cleanups.push(() => model.close()); process.env.LLM_TEST_URL = model.url;
   const judge = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, { unsupported_completion: .99 }, "jev-test"))));
   cleanups.push(() => judge.close()); process.env.TYPESAFE_BASE_URL = judge.url; process.env.TYPESAFE_API_KEY = "fake-jev-key"; process.env.TYPESAFE_ENABLED = "true";
   const outcome = await runChat(conv.id, () => {}, options);
-  assert.equal(outcome.status, "needs_review"); assert.equal(model.requests.length, 2); assert.equal(judge.requests.length, 2);
+  assert.equal(outcome.status, "needs_review"); assert.equal(model.requests.length, 2);
+  // Three judgments now: one before the run asking whether this request ends in something checkable, then the review
+  // of the answer and the review of its repair. The first carries no answer to judge, because there is not one yet.
+  assert.equal(judge.requests.length, 3);
+  assert.deepEqual(Object.keys(judge.requests[0].questions), ["checkable_outcome"]);
+  assert.equal(judge.requests[0].state.candidate_answer, undefined, "the start judgment sees the request, never an answer");
+  assert.ok(judge.requests[1].state.candidate_answer, "the review of the answer does");
   // The repair is a note appended after the review result, so the requests before it stay a prefix of the next one.
-  const isRepair = message => message.role === "user" && message.content.startsWith("[Note from the app, not a user request]") && /withdrawn before the user saw it because the independent reviewer flagged: Jev flagged a completion claim without supporting evidence\./.test(message.content);
+  const isRepair = message => message.role === "user" && message.content.startsWith("[Note from the app, not a user request]") && /flagged your previous answer: Jev flagged a completion claim without supporting evidence\. That answer stays on the user's screen/.test(message.content);
   assert.equal(model.requests[0].messages.some(isRepair), false);
   assert.equal(model.requests[1].messages.filter(isRepair).length, 1, "Exactly one plain-language note carries the reviewer's reason.");
   const repairAt = model.requests[1].messages.findIndex(isRepair);

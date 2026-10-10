@@ -10,9 +10,11 @@ const elapsed = (ms: number) => ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 10
 const rate = (perSecond: number) => `${perSecond.toLocaleString("en-US")} tok/s`;
 const percent = (value: number) => `${value}%`;
 const WINDOW_SOURCE: Record<string, string> = { setting: "Agent setting", connection: "connection cap", server: "server", reported: "reported by server" };
-/** null means the provider never sent the figure: a dash, never a zero. */
-const figure = (value: number | null, format: (value: number) => string) => value === null ? <span className="sp-diagnostics-missing" title="Not reported by this provider">—</span> : format(value);
-const decodeTitle = (source: string | null) => source === "server" ? "Measured by the server" : source === "client" ? "Measured in the app from the first streamed token" : undefined;
+/**
+ * null means the provider never sent the figure: a dash, never a zero. The note under the table says which figures a
+ * provider may not report - the dash does not explain itself on hover, because nothing in the app does any more.
+ */
+const figure = (value: number | null, format: (value: number) => string) => value === null ? <span className="sp-diagnostics-missing" data-missing="not-reported">—</span> : format(value);
 const LEVEL: Record<string, string> = { default: "model's default", on: "thinking on", off: "thinking off", low: "Low", medium: "Medium", high: "High", max: "Max" };
 const count = (value: number) => value.toLocaleString("en-US");
 /** The Reasoning level a model's runs started with and the thinking budget they sent, after the model's connection. */
@@ -28,10 +30,10 @@ function SpeedSection({ speed }: { speed: DiagnosticsReport["speed"] }) {
         <td>{row.model}<small> · {row.endpoint}{row.source ? ` · ${row.source}` : ""}{reasoningLabel(row)}</small></td><td>{row.runs}</td>
         <td>{figure(row.contextLimit, limit => `${limit.toLocaleString("en-US")}${row.contextSource ? ` · ${WINDOW_SOURCE[row.contextSource] ?? row.contextSource}` : ""}`)}</td>
         <td>{figure(row.ttftMs, elapsed)}</td><td>{figure(row.firstContentMs, elapsed)}</td>
-        <td title="Thinking tokens per model request that thought: the median, and the most in one request">{row.reasoningPerRequest === null
-          ? <span className="sp-diagnostics-missing" title="No thinking counted: the model did not think, or its provider does not report it">—</span>
+        <td>{row.reasoningPerRequest === null
+          ? <span className="sp-diagnostics-missing" data-missing="no-thinking">—</span>
           : <>{count(row.reasoningPerRequest)}{row.reasoningMax !== null && <small> · max {count(row.reasoningMax)}</small>}</>}</td>
-        <td title={decodeTitle(row.decodeSource)}>{figure(row.decodeTps, rate)}</td><td>{figure(row.prefillTps, rate)}</td>
+        <td data-source={row.decodeSource ?? undefined}>{figure(row.decodeTps, rate)}</td><td>{figure(row.prefillTps, rate)}</td>
         <td>{figure(row.cacheHitPct, percent)}</td><td>{figure(row.modelShare, percent)}</td>
       </tr>)}
     </tbody></table>
@@ -39,7 +41,7 @@ function SpeedSection({ speed }: { speed: DiagnosticsReport["speed"] }) {
     <details className="sp-diagnostics-recent"><summary>Recent runs</summary>
       <table aria-label="Recent runs"><thead><tr><th>Ended</th><th>Kind</th><th>Status</th><th>Model</th><th>Rounds</th><th>Total</th><th>First token</th><th>Generation</th><th>Cache reuse</th><th>Tools</th><th>Jev</th></tr></thead><tbody>
         {speed.recent.map(run => <tr key={run.runId}>
-          <td title={run.runId}>{run.ended === null ? "—" : new Date(run.ended).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</td>
+          <td>{run.ended === null ? "—" : new Date(run.ended).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</td>
           <td>{run.kind}</td><td>{run.status}{run.review && <small> · {run.review}</small>}</td><td>{run.model}</td><td>{figure(run.rounds, String)}</td><td>{figure(run.ms, elapsed)}</td>
           <td>{figure(run.ttftMs, elapsed)}</td><td>{figure(run.decodeTps, rate)}</td><td>{figure(run.cacheHitPct, percent)}</td>
           <td>{figure(run.toolsMs, elapsed)}</td><td>{figure(run.reviewMs, elapsed)}</td>

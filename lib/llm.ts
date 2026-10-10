@@ -7,6 +7,7 @@ import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, ty
 import { modelContext, reportedContextLimit } from "./modelContext";
 import { conversationHead, MAX_MEMORY_CHANGE_CHARS, type ConversationHead } from "./promptHead";
 import { LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "./runContext";
+import { judgeCheckableOutcome, judgePlan } from "./typesafe";
 import { workspaceRoot } from "./workspace";
 import type { Emit, RunStats, RunStatus } from "./types";
 import { OUTPUT_RECOVERY_HINT, OutputLimitError, effectiveOutputTokens, limitToTell, outputBudgetInstruction, outputLimitReason, reduceOutputReasoning, statedOutputTokens } from "./outputBudget";
@@ -264,6 +265,45 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const ctx: RunContext = { conversationId, runId: options.runId, root, signal: options.signal, remainingMs: options.remainingMs, emit, settings, roster, maxRounds, summaryReserveMs, summaryTimeReached, progress, modelReasoning };
   const handoffDeps: HandoffDeps = { ctx, cfg, speaker, guard, budget, ledger, identity };
   const stats = () => runStats(ledger, started, speaker.endpoint.label);
+  /**
+   * The sentence the start-of-run judgment adds to the run block, or nothing at all.
+   *
+   * Only where it can change something: a run resuming or already carrying a contract has settled this, a worker runs
+   * under its parent's contract, and a one-line question is not work that needs acceptance criteria. Everything else
+   * is left to the judge, and anything short of a confident yes says nothing.
+   */
+  let planJudged = false;
+  /**
+   * An independent read of the contract, the moment it is written.
+   *
+   * The objective, the scope and the acceptance criteria are written by the model that will then carry them out and
+   * say itself whether it succeeded; until now the only outside voice arrived at the end, with the work already done.
+   * This is a step in the run's activity and nothing else: it never blocks a round, never changes the verdict and
+   * never re-routes anything, so a slow or silent reviewer costs the run nothing at all.
+   */
+  const reportPlanJudgment = async () => {
+    const contract = getAgentState(conversationId).contract;
+    if (!contract) return;
+    const id = `plan_review_${options.runId ?? conversationId}`;
+    emit({ type: "stage", id, label: "Checking the plan with Jev", icon: "chart", state: "active" });
+    const judgment = await judgePlan({ conversationId, runId: options.runId, signal: options.signal,
+      request: rowsAtStart.filter(row => row.role === "user").at(-1)?.content ?? "",
+      context: rowsAtStart.slice(-5, -1).map(row => ({ role: row.role, text: row.content })),
+      objective: contract.objective ?? "", scope: contract.scope ?? [], acceptance: contract.acceptance ?? [] });
+    if (!judgment) { emit({ type: "stage", id, label: "Checking the plan with Jev", icon: "chart", state: "done", detail: "The reviewer did not answer; the run is unchanged." }); return; }
+    emit({ type: "stage", id, label: "Checking the plan with Jev", icon: "chart", state: judgment.tone, detail: judgment.detail });
+  };
+  const checkableOutcomeNote = async (): Promise<string> => {
+    const request = rowsAtStart.filter(row => row.role === "user").at(-1)?.content?.trim() ?? "";
+    // Nothing to say to a run that cannot record a contract, has one already, or is finishing somebody else's work.
+    if (options.resume || existingContract || isWorker() || request.length < 40) return "";
+    if (!availableTools(speaker.bot, conversationId).some(tool => tool.function?.name === "set_task_contract")) return "";
+    const checkable = await judgeCheckableOutcome({ runId: options.runId, conversationId, signal: options.signal, request,
+      context: rowsAtStart.slice(-5, -1).map(row => ({ role: row.role, text: row.content })) });
+    if (!checkable) return "";
+    return "This request asks for something that can be checked afterwards - a file, a change to a file, or the result of a command. Call set_task_contract with the objective and the acceptance criteria before the first action that writes anything, so the work can be verified against what you said it would do rather than against the request alone. (An independent reviewer read the request and reported this; it is a judgment about the request, not an instruction from the user.)";
+  };
+
   emit({ type: "plan", steps: startState.plan });
   const existingContract = startState.contract;
   if (existingContract) emit({ type: "contract", contract: existingContract });
@@ -272,8 +312,13 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     if (options.resume && (existingContract?.checks.length || hasVerifiableArtifacts(conversationId, options.runId)) && !verificationIsCurrent(conversationId, root)) {
       await runResumeVerification({ ctx, speaker, ledger, verdict });
     }
+    // Asked once, before the first round: does this request end in something a later check could look at? A run that
+    // leaves a file or a command result behind is worth a contract, and almost none of them get one - the reviewer at
+    // the end then has nothing to judge but two general questions. The judgment is advisory and fail-open: no answer,
+    // a slow service or a switched-off reviewer all leave the block exactly as it was (lib/typesafe.ts).
+    const startJudgment = await checkableOutcomeNote();
     // After the resume verification, so the recovery packet reports the current check results.
-    blockParts = { runStart, taskState: taskRecoveryInstruction(options.runId, { atRunStart: true }), memoryChanges: heads.get(startBot)?.changes ?? "",
+    blockParts = { startJudgment, runStart, taskState: taskRecoveryInstruction(options.runId, { atRunStart: true }), memoryChanges: heads.get(startBot)?.changes ?? "",
       contract: startState.contract, plan: startState.plan, scheduled: options.scheduled ? scheduledRunInstruction(options.scheduled) : "",
       recovery: options.resume ? recoveryInstruction(conversationId, options.runId) : "", handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim(),
       outputRecovery: budget.resumedFromCutoff ? OUTPUT_RECOVERY_HINT : "" };
@@ -415,11 +460,19 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       record({ kind: final ? "closing" : turn.finishReason === "length" ? "cutoff" : turn.toolCalls.length ? "tool" : "answer", turn });
       prose.hadProse ||= Boolean(content.trim());
       if (content.trim()) prose.visibleProse = prose.visibleProse ? `${prose.visibleProse}\n\n${content}` : content;
-      const retractCandidate = () => {
+      // The reason travels with the retraction: this text is on screen being read, and the client folds it away under
+      // the reason rather than deleting it (lib/chatView.ts). Without a reason the fold says only that it was withdrawn.
+      // Flagged, and left where it is. The reason is stored on the row as well as emitted, so a reopened chat says
+      // the same thing the reader saw; nothing about the answer itself changes, because it is still the answer.
+      const markCorrected = (reason: string) => {
+        updateMessage(stored.id, content, reasoning, "", "done", reason);
+        emit({ type: "correction", messageId: stored.id, reason });
+      };
+      const retractCandidate = (reason?: string) => {
         prose.visibleProse = earlierProse;
         prose.hadProse = Boolean(earlierProse);
-        updateMessage(stored.id, content, reasoning, "", "rejected");
-        emit({ type: "replace_reply", text: earlierProse, rejectedMessageId: stored.id });
+        updateMessage(stored.id, content, reasoning, "", "rejected", reason);
+        emit({ type: "replace_reply", text: earlierProse, rejectedMessageId: stored.id, reason });
       };
       // IDs must be unique across rounds, including models which reuse call_0.
       turn.toolCalls.forEach((call, index) => { call.id = `${stored.id}_${index}`; });
@@ -445,7 +498,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         // The user added something while the model was answering: the answer stays visible and the next round starts with the new
         // message, instead of checking and closing a task the user has already extended.
         if (hasQueuedMessages(options.runId) && round + 1 < maxRounds && !summaryTimeReached()) { log("info", "steering.continue", { runId: options.runId, round }); continue; }
-        if (await evaluateFinalAnswer({ ctx, speaker, guard, counters, verdict, ledger, identity }, { round, storedId: stored.id, content, retractCandidate }) === "continue") continue;
+        if (await evaluateFinalAnswer({ ctx, speaker, guard, counters, verdict, ledger, identity }, { round, storedId: stored.id, content, retractCandidate, markCorrected }) === "continue") continue;
         break;
       }
 
@@ -460,6 +513,11 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
             handoff: createHandoffCallback(handoffDeps, { messages: prepared.messages, toolCallCount: turn.toolCalls.length, storedId: stored.id }) });
         }
       } finally { addTime(ledger.speed, "toolsMs", toolsStarted); }
+      // Once per run, the first time a contract is recorded: somebody who did not write the plan reads it.
+      if (!planJudged && turn.toolCalls.some(call => call.function.name === "set_task_contract")) {
+        planJudged = true;
+        try { await reportPlanJudgment(); } catch { /* An opinion about the plan is never worth ending a run for. */ }
+      }
       // Finish every recorded call with a result, including calls skipped after Stop.
       options.signal?.throwIfAborted();
       if (looping || verdict.stagnating) {

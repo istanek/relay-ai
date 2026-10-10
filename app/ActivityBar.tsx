@@ -34,7 +34,7 @@ export default function ActivityBar({ turns, running, elapsed, promptCost }: { t
       {/* Before the first step there is nothing to report but the request itself, and "Thinking" was a guess that
           was often untrue: with reasoning switched off a long wait is the model reading a large prompt, not thinking.
           When the request is big enough to matter, say its size and what that costs. */}
-      <span className="sp-tool-current" aria-live="polite"><strong>{latest?.label || (waiting ? promptCostLine(waiting) : "Waiting for the model")}</strong>{running && <small title={latest?.detail}>{latest?.detail || (waiting ? "Nothing is wrong; a large prompt takes this long to read." : "Preparing the next step…")}</small>}</span>
+      <span className="sp-tool-current" aria-live="polite"><strong>{latest?.label || (waiting ? promptCostLine(waiting) : "Waiting for the model")}</strong>{running && <small>{latest?.detail || (waiting ? "Nothing is wrong; a large prompt takes this long to read." : "Preparing the next step…")}</small>}</span>
       <span className="sp-tool-meta"><small>{running ? `Working · ${elapsed}s · ` : "Steps · "}{count} step{count === 1 ? "" : "s"}</small></span>
     </div>
     {running && <div className="sp-tool-progress" aria-hidden="true"><i /></div>}

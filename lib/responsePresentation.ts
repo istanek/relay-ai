@@ -10,7 +10,13 @@ export type ResponseStep = { id: string; label: string; detail?: string; icon?: 
  * in one list for the run record; this pairing is what lets the transcript read in the order things happened —
  * what the agent said, what it then did, what it said next.
  */
-export type ResponsePart = { id: string; bot: BotIdentity; content: string; thinking: string; handoff?: BotHandoff; steps?: ResponseStep[] };
+/**
+ * `withdrawn` is set when a round's answer was taken back mid-run - a failed check, or a reviewer's concern. The text
+ * is kept rather than deleted: it was on screen being read, and making it vanish without a word is what the deletion
+ * used to do. It folds away under its reason and stays there - through the end of the turn and through a reload, as
+ * lib/chatTurns.ts rebuilds rejected rows the same way - so nothing a reader saw ever leaves without saying why.
+ */
+export type ResponsePart = { id: string; bot: BotIdentity; content: string; thinking: string; handoff?: BotHandoff; steps?: ResponseStep[]; withdrawn?: string; corrected?: string };
 
 /**
  * Keep conversation output separate from the agent's intermediate rounds.
@@ -24,15 +30,22 @@ export type ResponsePart = { id: string; bot: BotIdentity; content: string; thin
  */
 export function presentResponses(parts: ResponsePart[], live = false) {
   let latest = -1;
-  parts.forEach((part, index) => { if (part.content.trim()) latest = index; });
+  parts.forEach((part, index) => { if (part.content.trim() && !part.withdrawn) latest = index; });
   // A round that only called a tool wrote nothing, and its steps hang on that wordless round: judging a round by its
   // prose alone dropped it, and the steps with it. Live, a round counts if it said something or did something.
-  const shows = (part: ResponsePart, index: number) => live ? Boolean(part.content.trim() || part.steps?.length) : index === latest;
+  const shows = (part: ResponsePart, index: number) => live
+    ? Boolean(part.content.trim() || part.steps?.length)
+    // A withdrawn round outlives the turn it was written in. It used to vanish twice - once into its fold while the
+    // run was still working, and again when the turn finished - which is the disappearing answer read as a bug.
+    // A round the reviewer flagged stays beside the correction that follows it. Folding it into the run history at the
+    // end of the turn was the same disappearance by another route: the reader watched it go after reading it.
+    : index === latest || Boolean(part.withdrawn) || Boolean(part.corrected);
   const visible = parts.flatMap((part, index) => shows(part, index) || part.handoff
-    ? [{ ...part, content: live || index === latest ? part.content : "", thinking: "" }]
+    ? [{ ...part, content: live || index === latest || part.withdrawn || part.corrected ? part.content : "", thinking: "" }]
     : []);
   const history = parts.flatMap((part, index) => {
     // Nothing is in both places: while live the rounds are on screen, so only the reasoning behind them is left here.
+    if (part.withdrawn || part.corrected) return [];
     const content = live || index === latest ? "" : part.content;
     return content.trim() || part.thinking.trim() ? [{ id: part.id, bot: part.bot, content, thinking: part.thinking }] : [];
   });

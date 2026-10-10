@@ -37,6 +37,8 @@ export type StoredMessage = ChatMessage & {
   runId?: string;
   reasoning?: string;
   state?: string;
+  /** On a rejected round, why it was withdrawn - the same sentence the live event carried. */
+  detail?: string;
   toolCalls?: { id: string; name: string; detail?: string; state?: Stage["state"]; attachments?: Attachment[] }[];
 };
 
@@ -104,6 +106,9 @@ export function snapshotPreview(runs: AgentRun[] | undefined, codePreview: CodeP
  * A user turn can now span several assistant messages - the rounds the agent
  * took - so prose accumulates and tool calls become the step trail.
  */
+/** What a rebuilt conversation can say about a withdrawn round: the reason travelled with the live event, not the row. */
+const WITHDRAWN_NOTE = "Replaced during the run.";
+
 export function toTurns(messages: StoredMessage[], runs: AgentRun[] = []): Turn[] {
   const turns: Turn[] = [];
   // A run's receipt holds only its last review, so only that step may be read from it: a concern on an answer that was
@@ -158,8 +163,16 @@ export function toTurns(messages: StoredMessage[], runs: AgentRun[] = []): Turn[
     if (message.content.trim() && message.state !== "rejected") {
       last.reply = last.reply ? `${last.reply}\n\n${message.content}` : message.content;
     }
+    // A rejected row is a round the run took back. It is not the answer - last.reply above skips it - but it was on
+    // the reader's screen, so it comes back folded with its reason rather than not at all (lib/responsePresentation.ts).
+    if (message.role === "assistant" && message.state === "rejected" && message.content.trim()) {
+      last.responses!.push({ id: message.id || `reply-${last.responses!.length}`, bot: message.bot ?? DEFAULT_BOT,
+        content: message.content, thinking: message.reasoning || "", withdrawn: message.detail?.trim() || WITHDRAWN_NOTE });
+    }
     if (message.role === "assistant" && message.state !== "rejected" && (message.content || message.reasoning || message.handoff || message.state === "active")) {
-      last.responses!.push({ id: message.id || `reply-${last.responses!.length}`, bot: message.bot ?? DEFAULT_BOT, content: message.content, thinking: message.reasoning || "", handoff: message.handoff, ...(steps.length ? { steps } : {}) });
+      last.responses!.push({ id: message.id || `reply-${last.responses!.length}`, bot: message.bot ?? DEFAULT_BOT, content: message.content, thinking: message.reasoning || "", handoff: message.handoff,
+        // A round the reviewer flagged: the correction is the round after it, and both stay on screen.
+        ...(message.detail?.trim() ? { corrected: message.detail.trim() } : {}), ...(steps.length ? { steps } : {}) });
     }
     if (message.reasoning) last.thinking += message.reasoning;
   }

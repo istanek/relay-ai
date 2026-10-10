@@ -8,7 +8,7 @@ import { beginRun } from "../lib/runs.ts";
 import { harnessSettings } from "../lib/harnessSettings.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
 import { connectionSettings, connectionConfigValues } from "../lib/connections.ts";
-import { reviewAnswer, reviewVerdict } from "../lib/typesafe.ts";
+import { EVIDENCE_BUDGET, reviewAnswer, reviewVerdict } from "../lib/typesafe.ts";
 import { reviewEvidence } from "../lib/reviewEvidence.ts";
 import { searchX } from "../lib/xSearch.ts";
 import { validateEvidenceReceipt } from "../lib/evidenceReducer.ts";
@@ -456,7 +456,7 @@ test("Jev distinguishes a rejected request shape from an outage and redacts cred
 test("Jev state above the documented size shrinks its evidence budget and marks coverage excerpted", async () => {
   const root = setup(); const { conv, run } = activeTask(root);
   saveContract(conv.id, { objective: "Huge", scope: [], constraints: [], acceptance: Array.from({ length: 9 }, (_, index) => `Criterion ${index} ${"x".repeat(11000)}`), checks: [], decisions: [], risks: [], runId: run.id, proposedBy: "agent" });
-  addMessage(conv.id, "tool", JSON.stringify({ stdout: "y".repeat(20000) }), { runId: run.id, name: "run_command", state: "done" });
+  addMessage(conv.id, "tool", JSON.stringify({ stdout: "y".repeat(EVIDENCE_BUDGET + 20000) }), { runId: run.id, name: "run_command", state: "done" });
   const fake = await server((body, response) => response.end(JSON.stringify(jevAnswers(body))));
   process.env.TYPESAFE_BASE_URL = fake.url; process.env.TYPESAFE_API_KEY = "test-jev-secret";
   const result = await reviewAnswer(conv.id, run.id, "Done.");

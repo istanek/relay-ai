@@ -56,11 +56,19 @@ function TurnResponses({ parts, done, onOpenBot }: { parts: ResponsePart[]; done
   // Live: every round the agent has written stays on screen, in order. Finished: the answer, with the rest in history.
   const { visible, history, activeMessageId } = useMemo(() => presentResponses(parts, !done), [parts, done]);
   return <>
-    {visible.map(part => <section key={part.id} className={part.content.trim() ? "sp-bot-response" : undefined} data-bot-id={part.bot.id}>
-      {part.content.trim() && <>
+    {visible.map(part => <section key={part.id} className={part.content.trim() && !part.withdrawn ? "sp-bot-response" : undefined} data-bot-id={part.bot.id}>
+      {/* Taken back mid-run. It is folded rather than removed, because it was on screen being read. */}
+      {part.withdrawn
+        ? <details className={styles.withdrawn}>
+            <summary>Earlier answer withdrawn <span>· {part.withdrawn}</span></summary>
+            <div className="sp-reply"><ResponseText content={part.content} /></div>
+          </details>
+        : part.content.trim() && <>
         <div className="sp-author"><BotAvatar bot={part.bot} /><strong>{part.bot.name}</strong>{!done && part.id === activeMessageId && <small>Working</small>}</div>
         <div className={`sp-reply${!done && part.id === activeMessageId ? " streaming" : ""}`}><ResponseText content={part.content} live={!done && part.id === activeMessageId} /></div>
         <div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" /><SpeakButton id={part.id} content={part.content} /></div>
+        {/* Flagged by the reviewer and kept: the correction is the next round, directly below this note. */}
+        {part.corrected && <p className={styles.corrected} role="note">{part.corrected}</p>}
       </>}
       {/* What the round did, under what it said, while the run is working; the pairing comes from lib/chatTurns.ts.
           A finished turn shows them once for the whole turn instead (StepHistory, app/page.tsx), because by then the

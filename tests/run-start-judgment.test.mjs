@@ -1,0 +1,180 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from "./helpers.mjs";
+import { addMessage, closeDb, createConversation, getRun, listMessages } from "../lib/db.ts";
+import { beginRun } from "../lib/runs.ts";
+import { executeRun } from "../lib/execution.ts";
+import { judgedSuggestion, suggestBot } from "../lib/botRouting.ts";
+import { saveBot } from "../lib/bots.ts";
+
+/**
+ * What an independent reviewer is asked BEFORE a run has done anything, and what its answer is allowed to change.
+ *
+ * Three questions reach it at the front: whether this request ends in something a later check could look at, which
+ * teammate the work fits when the keyword router could not tell, and - once the agent writes a contract - whether the
+ * plan it just wrote still aims at what was asked for. Each one is advisory by construction, so the test that matters
+ * most in this file is the one where the reviewer says nothing and the run is byte-for-byte what it was before.
+ */
+const initial = { ...process.env }, cleanups = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  closeDb();
+  for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key];
+  Object.assign(process.env, initial);
+});
+
+/** An isolated profile, a model fixture, and a Jev fixture that answers with whatever `judge.values` says. */
+async function setup(model, values = {}, env = {}) {
+  const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
+  const provider = await fakeProvider(model); cleanups.push(() => provider.close());
+  useProvider(provider.url, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_MCP_SERVERS: "",
+    IMAGE_GENERATOR_ENDPOINT: "", SPARK_LOG_DIR: join(temp.path, "logs"), ...env });
+  const judge = { values };
+  const jev = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, judge.values, "jev-test"))));
+  cleanups.push(() => jev.close());
+  Object.assign(process.env, { SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), TYPESAFE_ENABLED: "true",
+    TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: jev.url });
+  return { temp, provider, jev, judge };
+}
+
+const ANSWER = (_body, response) => reply(response, { content: "Done." });
+/** Long enough to be work rather than small talk, which is the only gate in front of the question. */
+const REQUEST = "Fix the broken contrast on the Send button and show me the file you changed.";
+
+async function run(prompt = REQUEST) {
+  const conversation = createConversation("Start", "spark");
+  const entry = beginRun(conversation.id, process.env.AGENT_WORKSPACE, "test", "test-model");
+  addMessage(conversation.id, "user", prompt, { runId: entry.run.id });
+  await executeRun(entry, () => {});
+  return { conversation, rows: listMessages(conversation.id) };
+}
+
+/** Only the judgments asked before the work, not the review of the finished answer. */
+const starts = jev => jev.requests.filter(item => "checkable_outcome" in item.questions);
+
+/** The run-context block the model was sent on its first request. */
+const firstBlock = provider => JSON.stringify(provider.requests[0].messages);
+
+test("a request with a checkable outcome is told to write down what done means; a question is not", async () => {
+  const { provider, judge, jev } = await setup(ANSWER);
+  judge.values = { checkable_outcome: 0.95 };
+  await run();
+  assert.deepEqual(Object.keys(jev.requests[0].questions), ["checkable_outcome"]);
+  assert.equal(jev.requests[0].state.candidate_answer, undefined, "there is no answer to judge yet");
+  assert.match(jev.requests[0].state.user_request, /Send button/);
+  assert.match(firstBlock(provider), /set_task_contract with the objective and the acceptance criteria/);
+
+  provider.requests.length = 0; jev.requests.length = 0;
+  judge.values = { checkable_outcome: 0.02 };
+  await run();
+  assert.equal(starts(jev).length, 1, "the question is still asked");
+  assert.doesNotMatch(firstBlock(provider), /set_task_contract with the objective/, "a no changes nothing");
+});
+
+test("an abstention is not a yes", async () => {
+  const { provider, judge } = await setup(ANSWER);
+  judge.values = { checkable_outcome: 0.6 };
+  await run();
+  assert.doesNotMatch(firstBlock(provider), /set_task_contract with the objective/);
+});
+
+test("a reviewer that says nothing leaves the run exactly as it was", async () => {
+  // The strongest statement this feature can make: an unreachable service is not an error, not a wait and not a
+  // change to the prompt - the run is the run it would have been with Jev switched off.
+  const { provider } = await setup(ANSWER, { checkable_outcome: 0.99 });
+  process.env.TYPESAFE_BASE_URL = "http://127.0.0.1:9";
+  const started = Date.now();
+  await run();
+  assert.doesNotMatch(firstBlock(provider), /set_task_contract with the objective/);
+  assert.ok(Date.now() - started < 20000, "a dead service does not hold the run");
+});
+
+test("a switched-off reviewer is never asked", async () => {
+  const { provider, jev } = await setup(ANSWER, { checkable_outcome: 0.99 }, { TYPESAFE_ENABLED: "false" });
+  process.env.TYPESAFE_ENABLED = "false";
+  await run();
+  assert.equal(jev.requests.length, 0);
+  assert.doesNotMatch(firstBlock(provider), /set_task_contract with the objective/);
+});
+
+test("nothing is asked where a contract could not be written down anyway", async () => {
+  const { judge, jev } = await setup(ANSWER);
+  judge.values = { checkable_outcome: 0.99 };
+  await run("thanks!");
+  assert.equal(starts(jev).length, 0, "small talk is not worth a round trip");
+});
+
+test("the contract is read by somebody who did not write it, as a step and nothing more", async () => {
+  const contract = { objective: "Raise the Send button's contrast.", scope: ["app/spark.css"], constraints: [],
+    acceptance: ["The button text contrast is at least 4.5:1"], checks: [], decisions: [], risks: [] };
+  const { judge, jev } = await setup((body, response) =>
+    body.messages.some(message => message.role === "tool" && message.name === "set_task_contract")
+      ? reply(response, { content: "Raised it to 4.6:1." })
+      : reply(response, { calls: [{ name: "set_task_contract", args: contract }] }));
+  judge.values = { checkable_outcome: 0.99, objective_fits_request: "same_outcome", acceptance_checkable: 0.95 };
+  const { rows } = await run();
+
+  const plan = jev.requests.find(item => "acceptance_checkable" in item.questions);
+  assert.ok(plan, "the contract is judged when it is written");
+  assert.equal(plan.state.declared_objective, contract.objective);
+  assert.deepEqual(plan.state.acceptance_criteria, [{ id: "criterion_1", text: contract.acceptance[0] }]);
+  assert.ok(jev.requests.indexOf(plan) < jev.requests.findIndex(item => "addresses_request" in item.questions),
+    "the plan is read before the answer, which is the only moment reading it can still matter");
+  assert.equal(rows.filter(row => row.name === "review_plan").length, 0, "it is a step, not a tool call in the history");
+});
+
+test("a plan aimed somewhere else is reported, and the run carries on regardless", async () => {
+  const contract = { objective: "Write a report about buttons.", scope: [], constraints: [],
+    acceptance: ["The report mentions contrast"], checks: [], decisions: [], risks: [] };
+  const stages = [];
+  const { judge } = await setup((body, response) =>
+    body.messages.some(message => message.role === "tool" && message.name === "set_task_contract")
+      ? reply(response, { content: "Wrote it." })
+      : reply(response, { calls: [{ name: "set_task_contract", args: contract }] }));
+  judge.values = { checkable_outcome: 0.99, objective_fits_request: { type: "choice", choice: "different",
+    probabilities: { same_outcome: .02, narrower: .08, different: .9 }, confidence: .95 }, acceptance_checkable: 0.02 };
+  const conversation = createConversation("Start", "spark");
+  const entry = beginRun(conversation.id, process.env.AGENT_WORKSPACE, "test", "test-model");
+  addMessage(conversation.id, "user", REQUEST, { runId: entry.run.id });
+  await executeRun(entry, event => { if (event.type === "stage") stages.push(event); });
+
+  const step = stages.findLast(event => event.label === "Checking the plan with Jev");
+  assert.ok(step, "the reading is visible in the run's activity");
+  assert.equal(step.state, "warning");
+  assert.match(step.detail, /aiming at a different outcome/);
+  assert.match(step.detail, /The run continues/);
+  assert.equal(getRun(entry.run.id).status, "completed", "an opinion about the plan never decides the run");
+});
+
+test("the specialist judgment fills the keyword router's silence, and only where it is silent", async () => {
+  const { judge, jev } = await setup(ANSWER);
+  saveBot({ name: "Picaso", description: "Draws and paints illustrations", instructions: "You illustrate.", handoffs: true,
+    endpoint: "test", model: "test-model", avatar: "P", color: "#8a5cf6", teammates: [] });
+  const spark = "spark";
+  const roster = (await import("../lib/bots.ts")).bots();
+  const picaso = roster.find(bot => bot.name === "Picaso");
+  saveBot({ ...roster.find(bot => bot.id === spark), teammates: [picaso.id] });
+
+  // A request the regexes cannot classify: no specialty word in it at all.
+  const vague = "Make me something nice for the wall above my desk, roughly A2 and fairly colourful.";
+  assert.equal(suggestBot({ botId: spark, message: vague }), null, "the words decide nothing here");
+
+  judge.values = { route_specialist: { type: "choice", choice: "bot_1", probabilities: { keep_current: .1, bot_1: .9 }, confidence: .9 } };
+  const offered = await judgedSuggestion({ botId: spark, message: vague });
+  assert.equal(offered.bot.id, picaso.id);
+  assert.match(offered.reason, /reviewer's reading of the request, not a keyword match/);
+  assert.equal(jev.requests.at(-1).state.team_members[0].option, "bot_1", "options are numbered, never bot ids");
+  assert.equal(jev.requests.at(-1).state.team_members[0].instructions, undefined, "a bot's private prompt is never sent");
+
+  // Keeping the current bot, and a judgment under the floor, both mean no offer.
+  judge.values = { route_specialist: "keep_current" };
+  assert.equal(await judgedSuggestion({ botId: spark, message: vague }), null);
+  judge.values = { route_specialist: { type: "choice", choice: "bot_1", probabilities: { keep_current: .45, bot_1: .55 }, confidence: .4 } };
+  assert.equal(await judgedSuggestion({ botId: spark, message: vague }), null, "an unsure judgment is not an offer");
+
+  // Short messages and continuations are never judged.
+  const before = jev.requests.length;
+  assert.equal(await judgedSuggestion({ botId: spark, message: "and again" }), null);
+  assert.equal(jev.requests.length, before, "no round trip for small talk");
+});

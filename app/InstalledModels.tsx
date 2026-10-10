@@ -56,14 +56,14 @@ export default function InstalledModels({ models, serverImages, busy, serverLoad
           <div className="sp-lm-row-main"><strong>{model.name}</strong><small>{meta}</small></div>
           <div className="sp-lm-chips">
             {preparing !== undefined ? <button type="button" className="sp-lm-chip is-accent" onClick={openImages}>Preparing images {Math.round(preparing * 100)}%</button>
-              : chip && (chip.actionable ? <button type="button" className={`sp-lm-chip is-${chip.tone}`} onClick={openImages} title="Show image support">{chip.label}</button>
+              : chip && (chip.actionable ? <button type="button" className={`sp-lm-chip is-${chip.tone}`} onClick={openImages}>{chip.label}</button>
                 : <span className={`sp-lm-chip is-${chip.tone}`}>{chip.label}</span>)}
             {place && <span className={place === "Incomplete download" ? "sp-lm-chip is-warn" : "sp-lm-chip"}>{place}</span>}
           </div>
           <div className="sp-lm-slot">
             {gguf && (loading ? <button type="button" disabled>Loading…</button>
               : model.loaded ? <span className="sp-lm-chip is-running">Running</span>
-              : <button type="button" disabled={Boolean(changeReason)} title={changeReason || undefined} onClick={() => onLoad(model)}>Load</button>)}
+              : <button type="button" disabled={Boolean(changeReason)} onClick={() => onLoad(model)}>Load</button>)}
           </div>
           <button type="button" className="sp-lm-details-toggle" aria-expanded={expanded} aria-controls={id} aria-label={`Details for ${model.name}`} onClick={() => toggle(model.file)}>Details{chevron}</button>
         </div>
@@ -77,7 +77,7 @@ export default function InstalledModels({ models, serverImages, busy, serverLoad
             {model.repo && <a href={`https://huggingface.co/${model.repo}`} target="_blank" rel="noreferrer">{gguf ? "Model card ↗" : "Model card and serving instructions ↗"}</a>}
             {gguf && <span>{loadsAt(model, facts)}</span>}
             {(model.deleteDirectory || model.external) && (model.loaded ? <span className="sp-lm-note">Stop the model to {model.external ? "hide" : "delete"} it.</span>
-              : <button type="button" className="sp-lm-danger" disabled={Boolean(changeReason)} title={changeReason || undefined}
+              : <button type="button" className="sp-lm-danger" disabled={Boolean(changeReason)}
                 aria-label={model.external ? `Hide ${model.name} from the list` : `Delete ${model.name} from library`} onClick={() => onDelete(model)}>{model.external ? "Hide from list…" : "Delete from library…"}</button>)}
           </div>
         </div>

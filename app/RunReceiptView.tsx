@@ -50,7 +50,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
   if (!run && !stats && !error) return null;
   return <div className="sp-run-result">
     {!!receipt?.changes.length && run && onReviewFile && <div className="sp-changed-files" aria-label="Changed files">{Array.from(new Map(receipt.changes.map(change => [change.path, change])).values()).map(change =>
-      <div className="sp-artifact-chip" key={change.path}><button type="button" className="sp-review-file" title={change.path} aria-label={`Review ${change.path}`} onClick={() => onReviewFile({ kind: "file", path: change.path, root: run.workspace, runId: run.id, sha256: change.sha256 })}><span aria-hidden="true">‹/›</span><span>{change.path}</span><small>{isMarkdown(change.path) || isImage(change.path) ? "Preview" : "Review"}</small></button><OpenFileButton target={{ kind: "file", path: change.path, root: run.workspace, runId: run.id }} /></div>
+      <div className="sp-artifact-chip" key={change.path}><button type="button" className="sp-review-file" aria-label={`Review ${change.path}`} onClick={() => onReviewFile({ kind: "file", path: change.path, root: run.workspace, runId: run.id, sha256: change.sha256 })}><span aria-hidden="true">‹/›</span><span>{change.path}</span><small>{isMarkdown(change.path) || isImage(change.path) ? "Preview" : "Review"}</small></button><OpenFileButton target={{ kind: "file", path: change.path, root: run.workspace, runId: run.id }} /></div>
     )}</div>}
     {/* Pictures the run only looked at. They are not changes, so they get their own row rather than a wrong label, and
         the same two buttons: open the panel, or hand the file to the image viewer. */}
@@ -59,12 +59,15 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
       const seen = (receipt?.viewed ?? []).filter(picture => isImage(picture.path) && !written.has(picture.path));
       if (!seen.length) return null;
       return <div className="sp-changed-files" aria-label="Pictures">{Array.from(new Map(seen.map(picture => [picture.path, picture])).values()).map(picture =>
-        <div className="sp-artifact-chip" key={picture.path}><button type="button" className="sp-review-file" title={picture.path} aria-label={`Preview ${picture.path}`} onClick={() => onReviewFile({ kind: "file", path: picture.path, root: run.workspace, runId: run.id, sha256: picture.sha256 })}><span aria-hidden="true">▣</span><span>{picture.path}</span><small>Preview</small></button><OpenFileButton target={{ kind: "file", path: picture.path, root: run.workspace, runId: run.id }} /></div>
+        <div className="sp-artifact-chip" key={picture.path}><button type="button" className="sp-review-file" aria-label={`Preview ${picture.path}`} onClick={() => onReviewFile({ kind: "file", path: picture.path, root: run.workspace, runId: run.id, sha256: picture.sha256 })}><span aria-hidden="true">▣</span><span>{picture.path}</span><small>Preview</small></button><OpenFileButton target={{ kind: "file", path: picture.path, root: run.workspace, runId: run.id }} /></div>
       )}</div>;
     })()}
     {notice && <div className="sp-run-outcome" data-tone={notice.tone} role="status"><span className="sp-outcome-icon" aria-hidden="true">{notice.tone === "error" ? "!" : notice.tone === "warning" ? "ⓘ" : "○"}</span><span><strong>{notice.title}</strong><span> · {notice.message}</span></span><button type="button" onClick={() => setOpen(value => !value)}>{open ? "Hide details" : "View details"}</button></div>}
     <details className="sp-receipt" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary>Run details{steps > 0 && ` · ${steps} step${steps === 1 ? "" : "s"}`}{review && <span className="sp-review-note" data-tone={review.tone} title={review.detail}>{review.label}</span>}</summary>
+      <summary>Run details{steps > 0 && ` · ${steps} step${steps === 1 ? "" : "s"}`}{review && <span className="sp-review-note" data-tone={review.tone}>{review.label}</span>}</summary>
+      {/* Why the badge says what it says, in the open details rather than in a tooltip nobody can keep on screen. It
+          is the first thing under the summary because the badge is what made somebody open this. */}
+      {review && <p className="sp-review-reason" data-tone={review.tone}>{review.detail}</p>}
       {stages.length > 0 && <ol className="sp-run-steps" aria-label="Tool history">{stages.map(stage => <li key={stage.id} data-state={stage.state}><span aria-hidden="true">{stage.state === "active" ? "◌" : stage.state === "queued" ? "○" : stage.state === "done" ? "✓" : stage.state === "unverified" ? "?" : "!"}</span><div><strong>{stage.label}</strong><small>{stage.state === "queued" ? "Queued · waiting for the preceding step" : stage.detail || (stage.state === "active" ? "Working…" : stage.state === "done" ? "Completed" : stage.state)}</small><StageAttachments attachments={stage.attachments} /></div></li>)}</ol>}
       {open && run && <WorkerResults run={run} onOpenConversation={onOpenConversation} />}
       {open && run && <TaskOversight run={run} />}
@@ -72,7 +75,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
       {run && run.status !== "running" && <ExportObsidianButton kind="report" runId={run.id} label="Export report to Obsidian" />}
       {(run?.error || error) && !isReviewReason(run?.error || error, receipt?.semanticReview) && <p className="sp-run-error-detail">{run?.error || error}</p>}
       {stats && <p className="sp-stats">{stats.model} on {stats.endpoint} · {stats.completionTokens} tokens{stats.estimated && " (estimated)"}{generation !== null
-        ? <> · <span title={stats.speed?.decodeSource === "server" ? "Generation rate measured by the server" : "Generation rate measured in the app"}>{generation} tok/s generation</span> · <span title="Output tokens over the whole run time, tools included">{stats.tokensPerSecond} tok/s overall</span></>
+        ? <> · <span>{generation} tok/s generation</span> · <span>{stats.tokensPerSecond} tok/s overall</span></>
         : ` · ${stats.tokensPerSecond} tok/s`} · {(stats.ms / 1000).toFixed(1)}s</p>}
       {/* A run the reviewer held back resumes with what the reviewer said, not with the same sentence every other run gets. */}
       {(notice || run?.status === "needs_review") && onContinue && <button type="button" className="sp-continue" onClick={() => onContinue(brief ?? undefined)}>{brief ? "Continue and address the review" : "Continue task"}</button>}

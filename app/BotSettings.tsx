@@ -50,7 +50,7 @@ export default function BotSettings({ bot, bots, endpoints, memory, onClose, onS
         <p className="sp-modal-note">{draft.tools === undefined ? "This bot sees every tool the app offers. A smaller set shortens every request and keeps the bot on its specialty." : `${draft.tools.length} of ${TOOL_GROUPS.reduce((count, group) => count + group.tools.length, 0)} tools. Worker limits, account grants and service settings still apply.`}</p>
         {draft.tools !== undefined && TOOL_GROUPS.map(group => {
           const selected = draft.tools ?? [], whole = group.tools.every(tool => selected.includes(tool)), partial = !whole && group.tools.some(tool => selected.includes(tool));
-          return <label key={group.id} className="sp-bot-check" title={group.note}><input type="checkbox" checked={whole} ref={element => { if (element) element.indeterminate = partial; }} onChange={event => set("tools", event.target.checked ? [...new Set([...selected, ...group.tools])] : selected.filter(tool => !group.tools.includes(tool)))} />{group.label} <small>· {group.tools.length}</small></label>;
+          return <label key={group.id} className="sp-bot-check"><input type="checkbox" checked={whole} ref={element => { if (element) element.indeterminate = partial; }} onChange={event => set("tools", event.target.checked ? [...new Set([...selected, ...group.tools])] : selected.filter(tool => !group.tools.includes(tool)))} />{group.label} <small>· {group.tools.length}</small></label>;
         })}
       </fieldset>
       {/* The approval mode was named here without being changeable here, next to "changes apply to new runs", which

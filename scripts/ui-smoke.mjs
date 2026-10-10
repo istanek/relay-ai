@@ -253,12 +253,12 @@ smoke: try {
   console.log("UI: file action and receipt passed");
   const firstId = (await (await sessionFetch(env, `${url}/api/conversations`)).json()).conversations[0].id;
   const firstRow = page.locator(`[data-conversation-id="${firstId}"]`);
-  await firstRow.getByTitle("Rename chat", { exact: true }).click();
+  await firstRow.getByRole("button", { name: /^Rename / }).click();
   await page.getByLabel("Chat name", { exact: true }).fill("Research notes and personal agent setup");
   await page.getByRole("button", { name: "Save chat name", exact: true }).click();
   await firstRow.getByText("Research notes and personal agent setup", { exact: true }).waitFor();
   assert.ok(await firstRow.locator(".sp-rail-item").evaluate(node => parseFloat(getComputedStyle(node).fontSize) <= 12));
-  await firstRow.getByTitle("Rename chat", { exact: true }).click();
+  await firstRow.getByRole("button", { name: /^Rename / }).click();
   await page.getByLabel("Chat name", { exact: true }).fill("Do not save this"); await page.getByLabel("Chat name", { exact: true }).press("Escape");
   assert.equal((await (await sessionFetch(env, `${url}/api/conversations/${firstId}`)).json()).conversation.title, "Research notes and personal agent setup");
   // Jev outcomes of a stored run (step R), from a response fixture that leaves the database unchanged. Favorable judgments on
@@ -280,7 +280,7 @@ smoke: try {
   });
   // Counted in the DOM, so the checks do not depend on whether Run details is open. A review's reason is never repeated as an error line.
   const badge = page.locator(".sp-receipt > summary .sp-review-note"), outcome = page.locator(".sp-run-outcome");
-  const reviewState = async () => [await badge.getAttribute("data-tone"), await badge.getAttribute("title"), await outcome.count(), await page.locator(".sp-run-result .sp-continue").count(), await page.locator(".sp-run-error-detail").count()];
+  const reviewState = async () => [await badge.getAttribute("data-tone"), await page.locator(".sp-receipt .sp-review-reason").textContent(), await outcome.count(), await page.locator(".sp-run-result .sp-continue").count(), await page.locator(".sp-run-error-detail").count()];
   await firstRow.locator(".sp-rail-item").click(); await badge.filter({ hasText: "Jev: not verified" }).waitFor();
   assert.deepEqual(await reviewState(), ["unverified", partialTip, 0, 0, 0], "completed: the badge with its reason, no banner, no Continue");
   fixture = "leaning"; await firstRow.locator(".sp-rail-item").click(); await badge.filter({ hasText: "Jev: possible concern" }).waitFor();

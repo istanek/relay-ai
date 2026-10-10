@@ -29,7 +29,7 @@ import { waitDeadline, type HandoffGuard, type LoopVerdict, type RecoveryCounter
  * current verification.
  */
 export type CompletionDeps = { ctx: RunContext; speaker: Speaker; guard: HandoffGuard; counters: RecoveryCounters; verdict: LoopVerdict; ledger: RunLedger; identity: () => void };
-export type FinalAnswerRound = { round: number; storedId: string; content: string; retractCandidate: () => void };
+export type FinalAnswerRound = { round: number; storedId: string; content: string; retractCandidate: (reason?: string) => void; markCorrected: (reason: string) => void };
 
 export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnswerRound): Promise<"continue" | "break"> {
   const { ctx, speaker, guard, counters, verdict, ledger } = deps;
@@ -38,7 +38,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   if (guard.pendingReply && guard.approved && isPendingHandoffReply(content, guard.approved)) {
     // The runtime already obtained consent and switched models. A stale
     // transfer acknowledgement is not a completed task or a new approval.
-    round.retractCandidate();
+    round.retractCandidate("Replaced: the transfer was already approved and this reply repeated it.");
     if (guard.repairs < 1 && round.round + 1 < ctx.maxRounds && !ctx.summaryTimeReached()) {
       guard.repairs++; guard.repair = true; deps.identity();
       log("info", "run.guard", { runId: ctx.runId, guard: "handoff-repair", bot: speaker.bot.id });
@@ -70,7 +70,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
       observeProgress(ctx, verdict, "verify_task", {}, { error: String(error) }, "error", id);
     }
     if (!passed) {
-      round.retractCandidate();
+      round.retractCandidate("Replaced: the automatic check of the work did not pass.");
       if (verdict.stagnating) { verdict.closingStatus = "needs_review"; verdict.finalReason = ctx.progress.reason(); }
       return "continue";
     }
@@ -91,11 +91,17 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
       addMessage(ctx.conversationId, "tool", JSON.stringify({ status: review.status, detail: review.detail, coverage: review.coverage, decisions: Object.fromEntries(Object.entries(reviewAnswers(review)).map(([key, answer]) => [key, answer.decision])) }), { runId: ctx.runId, toolCallId: id, name: "review_answer", detail: reason, state: reviewState });
       ctx.emit({ type: "stage", id, label: "Reviewing the answer with Jev", detail: reason, icon: "chart", state: reviewState });
       // Same gate as the handoff repair: a repair round must still fit before the closing turn, otherwise the flagged answer goes to the user as it is.
+      // A concern still buys one more round, but it no longer takes the answer away first.
+      //
+      // Retracting it was the owner's "the model wrote something, it vanished, and it was typed again". Measured over
+      // his own log: 52 reviewed runs, 8 concerns, 8 retractions - and not one repaired answer came back clean. Six
+      // were flagged again and two improved only as far as "not verified". So the retraction cost a reader his answer
+      // every time and bought nothing; the correction is appended underneath instead, where it reads as a correction.
       if (review.status === "concern" && counters.semanticRepairs < 1 && round.round + 1 < ctx.maxRounds && !ctx.summaryTimeReached()) {
         counters.semanticRepairs++;
-        // The model sees why its answer was withdrawn in plain words, not the raw review JSON.
-        verdict.repairNote = `Your previous answer was withdrawn before the user saw it because the independent reviewer flagged: ${review.detail} Correct the flagged claims against the recorded tool results, or state plainly what could not be verified.`;
-        round.retractCandidate(); return "continue";
+        verdict.repairNote = `The independent reviewer flagged your previous answer: ${review.detail} That answer stays on the user's screen - do not write it again. Add a correction below it: name what was flagged, correct it against the recorded tool results, and say plainly what could not be verified.`;
+        round.markCorrected(`Jev flagged this answer; the correction follows. ${review.detail}`);
+        return "continue";
       }
       // Jev is evidence, never authorization (reviewRoute, owner decision 2026-09-25): a concern, an explained blocker or an
       // abstention that leans toward a problem routes the answer to the user as needs_review. Any other abstention, also on

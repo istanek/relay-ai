@@ -99,8 +99,11 @@ export function jevAnswers(body, values = {}, model = "jev-test-version") {
   const answers = Object.fromEntries(Object.entries(body.questions).map(([id, question]) => {
     const value = values[id];
     if (value && typeof value === "object" && "type" in value) return [id, value];
-    if (question.type === "noul") return [id, { type: "noul", noul: value ?? (id === "unsupported_completion" ? 0.02 : 0.98) }];
-    const options = Object.keys(question.criteria), fallback = id === "addresses_request" ? "provides_outcome" : "met";
+    // A start-of-run question defaults to the answer that changes nothing, so a fixture opts in to the new behaviour
+    // rather than inheriting it: no, this request has no checkable outcome; no, this is not someone else's work.
+    if (question.type === "noul") return [id, { type: "noul", noul: value ?? (["unsupported_completion", "checkable_outcome"].includes(id) ? 0.02 : 0.98) }];
+    const options = Object.keys(question.criteria);
+    const fallback = id === "addresses_request" ? "provides_outcome" : id === "route_specialist" ? "keep_current" : "met";
     return [id, pick(options, typeof value === "string" ? value : value?.choice ?? fallback, value?.p)];
   }));
   return { model, answers, usage: { input_tokens: 100, output_tokens: 5 } };

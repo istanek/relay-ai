@@ -150,11 +150,10 @@ try {
   assert.ok(!first.includes("removed.png"));
   const toolResult = wire.find(body => body.messages.some(message => message.role === "tool")).messages.find(message => message.role === "tool").content;
   assert.match(toolResult, /"path":"attachments\/hero\.png"/);
-  // The chips of the sent turn show where each file is; the tooltip has the full location.
+  // The chips of the sent turn show where each file is, on the chip itself - there is no tooltip to hover for it.
   const heroChip = sentChip("hero.png"), pastedChip = sentChip(pasted);
   assert.equal((await heroChip.locator(".sp-chip-path").innerText()).trim(), "attachments/hero.png");
   assert.equal((await pastedChip.locator(".sp-chip-path").innerText()).trim(), `attachments/${pasted}`);
-  assert.equal(await heroChip.getAttribute("title"), `Saved in the workspace: ${join(workspace, "attachments", "hero.png")}`);
   assert.ok(await contrast(heroChip.locator(".sp-chip-path")) >= 4.5, "the path reads in the light appearance");
   await capture("sent-light.png");
   // Reopened from the database, the chips still say where the files are.
@@ -221,8 +220,8 @@ try {
   await settled();
   const blockedChat = await newestChat();
   const note = sentChip("blocked.png").locator(".sp-chip-path");
-  assert.equal((await note.innerText()).trim(), "not saved to workspace");
-  assert.match(await sentChip("blocked.png").getAttribute("title"), /^Not saved in the workspace\. The workspace has a file named attachments where the folder would go\. The attachment was still sent\.$/);
+  // Why it was not saved is written on the chip, not left to a tooltip.
+  assert.equal((await note.innerText()).trim(), "not saved to workspace · The workspace has a file named attachments where the folder would go.");
   assert.ok(JSON.stringify(wire.at(-1).messages).includes("image_url"), "the picture still reached the model");
   assert.equal(readFileSync(join(blocked, "attachments"), "utf8"), "a file where the folder would go");
   assert.ok(await contrast(note) >= 4.5, "the note reads in the light appearance");
@@ -239,8 +238,8 @@ try {
   const againUser = where?.messages.find(message => message.role === "user" && Array.isArray(message.content) && message.content[0].text.startsWith("The same screenshot again."));
   // Named, not necessarily last: a packed picture says where it is and then why its pixels are gone (lib/context.ts).
   assert.ok(againUser?.content.some(part => part.type === "text" && part.text.includes(`saved as ${join(workspace, "attachments", pasted)})`)), JSON.stringify(againUser?.content.map(part => part.text ?? part.type)));
-  assert.equal(await sentChip("hero.png").getAttribute("title"), `Saved in the workspace: ${join(workspace, "attachments", "hero.png")}`);
-  assert.equal(await sentChip(again).getAttribute("title"), `Saved in the workspace: ${join(workspace, "attachments", pasted)}`);
+  assert.equal((await sentChip("hero.png").locator(".sp-chip-path").innerText()).trim(), "attachments/hero.png");
+  assert.equal((await sentChip(again).locator(".sp-chip-path").innerText()).trim(), `attachments/${pasted}`);
   assert.ok(!existsSync(join(blocked, "attachments", "hero.png")));
 
   // Dark: the same chips, readable.

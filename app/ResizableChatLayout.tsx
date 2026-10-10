@@ -55,7 +55,6 @@ export default function ResizableChatLayout({ children }: { children: ReactNode 
       aria-valuetext={`${visibleWidth} pixels`}
       aria-disabled={saving}
       tabIndex={0}
-      title="Drag to resize conversations. Double-click to reset."
       onPointerDown={event => {
         if (saving || event.button !== 0 || drag.current) return;
         event.preventDefault();

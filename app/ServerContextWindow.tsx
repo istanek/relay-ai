@@ -105,7 +105,7 @@ export default function ServerContextWindow({ value, agent, facts, idle = false,
   };
   // While it shows, the note that a change adds the connection is read with the control, after any blocking reason.
   const creating = creates && pending === undefined && !saved;
-  const select = <select aria-label="Server context window" value={shown ?? ""} disabled={Boolean(disabledReason)} title={disabledReason || undefined}
+  const select = <select aria-label="Server context window" value={shown ?? ""} disabled={Boolean(disabledReason)}
     aria-describedby={[describedBy, creating && noteId].filter(Boolean).join(" ") || undefined}
     aria-busy={pending !== undefined} onChange={event => change(event.target.value ? Number(event.target.value) : null)}>
     <option value="">{agent ? `Agent setting (${contextLabel(agent)})` : "Use Agent setting"}</option>
