@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { tempWorkspace, fakeProvider, reply } from "../tests/helpers.mjs";
+import { appWindow, tempWorkspace, fakeProvider, reply } from "../tests/helpers.mjs";
 import JSZip from "jszip";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -59,7 +59,7 @@ try {
   });
   app.process().stdout?.on("data", data => diagnostics = (diagnostics + data).slice(-20000));
   app.process().stderr?.on("data", data => diagnostics = (diagnostics + data).slice(-20000));
-  const page = await app.firstWindow(), errors = [];
+  const page = await appWindow(app), errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.getByRole("button", { name: "New chat", exact: true }).waitFor({ timeout: 30000 });
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some(window => window.isVisible())), false);

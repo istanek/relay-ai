@@ -216,6 +216,8 @@ export type ReviewWeek = {
   reasons: { reason: string; runs: number }[];
 };
 export type SemanticReview = {
+  /** Bounded cited claims paired with the exact source passages supplied; not whole-answer verification. */
+  researchChecks?: import("./researchChecks").ResearchChecks;
   criteria?: Record<string, string>;
   /** earlierRuns / earlierOmitted: results of the conversation's earlier runs supplied to a follow-up, and left out (lib/reviewEvidence.ts). */
   evidenceBytes?: { supplied: number; original: number; omittedTools: number; earlierRuns?: number; earlierOmitted?: number };

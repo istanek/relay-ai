@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ICONS } from "@/lib/icons";
-import { onSpeaking, speakingId, speakingState, speakText, stopSpeaking } from "./speakPlayer";
+import { onSpeaking, onSpeechError, speechError, speakingId, speakingState, speakText, stopSpeaking } from "./speakPlayer";
 
 /**
  * Reads one message out loud. It sits beside Copy because that is where somebody looks when they want to do
@@ -15,11 +15,15 @@ import { onSpeaking, speakingId, speakingState, speakText, stopSpeaking } from "
  */
 export default function SpeakButton({ id, content, label = "Read aloud" }: { id: string; content: string; label?: string }) {
   const [speaking, setSpeaking] = useState(() => { const now = speakingState(); return now?.id === id ? now : null; });
-  const [error, setError] = useState("");
+  const [error, setError] = useState(() => speechError(id) ?? "");
   const mine = useRef(id);
   mine.current = id;
 
   useEffect(() => onSpeaking(now => setSpeaking(now?.id === mine.current ? now : null)), []);
+  useEffect(() => {
+    setError(speechError(id) ?? "");
+    return onSpeechError((messageId, message) => { if (messageId === mine.current) setError(message ?? ""); });
+  }, [id]);
   // A reply scrolled away must not keep talking, but only if it is the one talking.
   useEffect(() => () => { if (speakingId() === mine.current) stopSpeaking(); }, []);
 

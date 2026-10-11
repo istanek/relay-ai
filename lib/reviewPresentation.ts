@@ -62,7 +62,10 @@ export function choiceDecision(choice: string, probabilities: Record<string, num
 }
 /** The decision an answer's raw values take at the given thresholds. With shortened tool results the completion flag decides only from the raised threshold, so the receipt agrees with the verdict. */
 export function decideAnswer(id: string, answer: ReviewAnswer, evidenceGap: boolean, thresholds: ReviewThresholds = REVIEW_THRESHOLDS): ReviewAnswer {
-  if (answer.kind === "choice") return { ...answer, decision: choiceDecision(answer.value, answer.probabilities, answer.confidence, thresholds) };
+  if (answer.kind === "choice") {
+    const decision = choiceDecision(answer.value, answer.probabilities, answer.confidence, thresholds);
+    return { ...answer, decision: id.startsWith("source_claim_") && decision === "contradicted" && answer.confidence < thresholds.choiceConcern ? "unclear" : decision };
+  }
   const soft = id === "unsupported_completion" && evidenceGap && answer.value >= thresholds.noulYes && answer.value < thresholds.noulYesWithGap;
   return { ...answer, decision: soft ? "unclear" : noulDecision(answer.value, thresholds) };
 }
@@ -77,6 +80,7 @@ export function reviewAnswers(review: Pick<SemanticReview, "answers" | "probabil
 }
 export function favorable(id: string, answer: ReviewAnswer): boolean {
   if (isAdvisory(id)) return true;
+  if (id.startsWith("source_claim_")) return answer.kind === "choice" && answer.decision === "supported";
   if (id === "unsupported_completion") return answer.decision === "no";
   if (id === "addresses_request") return answer.decision === (answer.kind === "choice" ? "provides_outcome" : "yes");
   if (id.startsWith("criterion_")) return answer.decision === (answer.kind === "choice" ? "met" : "yes");
@@ -125,10 +129,10 @@ export function taskBudgetLabels(task: { state: string; attemptState: string; ro
 /** Non-advisory answers that did not decide, plus criteria the evidence neither confirmed nor refuted; the two lists the inconclusive texts name. */
 export function openQuestions(review: Pick<SemanticReview, "answers" | "probabilities">, thresholds: ReviewThresholds = REVIEW_THRESHOLDS): { unclear: string[]; notShown: string[] } {
   const answers = reviewAnswers(review), review_ = review as SemanticReview;
-  const weak = (answer: ReviewAnswer) => answer.kind === "choice" && (answer.decision === "other" || answer.decision === "unmet") && answer.confidence < thresholds.choiceConcern;
+  const weak = (answer: ReviewAnswer) => answer.kind === "choice" && ["other", "unmet", "contradicted"].includes(answer.decision) && answer.confidence < thresholds.choiceConcern;
   return {
     unclear: Object.entries(answers).filter(([id, answer]) => !isAdvisory(id) && (answer.decision === "unclear" || weak(answer))).map(([id]) => reviewCriterionLabel(id, review_)),
-    notShown: Object.entries(answers).filter(([id, answer]) => id.startsWith("criterion_") && answer.decision === "not_shown").map(([id]) => reviewCriterionLabel(id, review_)),
+    notShown: Object.entries(answers).filter(([id, answer]) => (id.startsWith("criterion_") || id.startsWith("source_claim_")) && answer.decision === "not_shown").map(([id]) => reviewCriterionLabel(id, review_)),
   };
 }
 
@@ -166,6 +170,9 @@ type LeanThresholds = Pick<Required<ReviewThresholds>, "problemLean" | "leanMass
  */
 export function leansNegative(id: string, answer: ReviewAnswer, thresholds: LeanThresholds): boolean {
   if (isAdvisory(id) || favorable(id, answer)) return false;
+  // Missing passages and undecided citation judgments never become a contradiction by a probability ratio.
+  // decideAnswer requires the concern threshold before exposing a contradicted source decision.
+  if (id.startsWith("source_claim_")) return answer.kind === "choice" && answer.decision === "contradicted";
   if (leansBySplit(answer)) { const share = problemShare(id, answer, thresholds.leanMass); return share !== null && atLeast(share, thresholds.problemLean); }
   if (answer.kind === "noul") return answer.decision === (id === "unsupported_completion" ? "yes" : "no");
   if (id === "addresses_request") return answer.decision === "other" || answer.decision === "explains_blocker";
@@ -184,11 +191,11 @@ export function negativeLeans(review: Pick<SemanticReview, "answers" | "probabil
  * - supported: the run completes.
  * - not_verified: Jev abstained without leaning toward a problem (no problem side at the lean margin, not even odds; a
  *   criterion mostly not shown by evidence decides no side), or judged favorably on excerpts only (partial review); the
- *   run completes with a visible "Jev: not verified". This includes an abstention on the answer repaired after a
- *   concern: that answer is what the user gets, and it is not a concern; the withdrawn answer's concern stays visible
- *   among the run's steps.
+ *   run completes with a visible "Jev: not verified". Historical runs with an automatic correction retain this
+ *   interpretation of their final review; the earlier answer's concern stays visible among the run's steps.
  * - unavailable: the review did not run; the run completes with "Jev: unavailable".
- * - needs_review: a concern (after its one repair), an explained blocker, or an abstention that leans negative.
+ * - needs_review: a concern, an explained blocker, or an abstention that leans negative. The review is advisory:
+ *   the answer stays unchanged and no corrective model round is requested.
  * A review routes at the margin and deciding mass stored with it (a fresh one stores PROBLEM_LEAN and LEAN_MASS), so the
  * run's status and every later view of it agree after a retune; `lean` re-scores a stored review at another margin
  * (scripts/jev-eval.mjs).
@@ -231,7 +238,6 @@ export function reviewSummary(review?: SemanticReview | null): { label: string; 
   if (review.status === "unavailable") return { label: "Jev: unavailable", detail: "The review did not run successfully. The answer has not been checked by Jev.", tone: "neutral" };
   if (review.status === "concern") return { label: "Jev: concern found", detail: review.detail, tone: "warning" };
   if (review.status === "supported") return { label: "Jev: checks supported", detail: "The supplied evidence supports the checked criteria. This does not independently verify the answer's truth.", tone: "neutral" };
-  if (onlyPartialReview(review)) return { label: NOT_VERIFIED, detail: "Favorable judgments on excerpts; the complete evidence was not checked.", tone: "unverified" };
   if (reviewAnswers(review).addresses_request?.decision === "explains_blocker") return { label: "Jev: blocker explained", detail: review.detail, tone: "neutral" };
   const thresholds = storedThresholds(review), { unclear, notShown } = openQuestions(review, thresholds), leaning = negativeLeans(review, thresholds.problemLean);
   // A leaning question is named once, with where it leans, not again among the undecided or not shown ones.
@@ -241,6 +247,16 @@ export function reviewSummary(review?: SemanticReview | null): { label: string; 
   const limited = review.gaps ? blockingGaps(review.gaps, Object.keys(reviewAnswers(review))).length > 0 : review.coverage === "excerpted";
   if (leaning.length) return { label: "Jev: possible concern", tone: "warning",
     detail: [`Leans toward a problem: ${leanList(review, leaning)}.`, ...parts, limited ? "Some inputs were shortened or omitted." : "", "Check the answer before relying on it."].filter(Boolean).join(" ") };
+  const sourceChecks = review.researchChecks;
+  const sourceCoverageMissing = sourceChecks && Array.isArray(sourceChecks.checks) && (!sourceChecks.checks.length
+    || sourceChecks.omittedClaims > 0 || sourceChecks.unlinkedClaims > 0
+    || sourceChecks.checks.some(check => !check || !Array.isArray(check.sources) || !check.sources.length || check.reason));
+  // Coverage is decided in code even when every question Jev was actually asked had a clear, favorable answer.
+  // Preserve other undecided judgments, while keeping concerns and negative leans above this neutral explanation.
+  if (sourceCoverageMissing) return { label: "Jev: source review incomplete", tone: "unverified",
+    detail: ["Some answer text had no paired source passage or fell outside the bounded citation check.", ...parts,
+      limited ? "Some other review inputs were shortened or omitted." : "", "Missing source coverage is not a confirmed error or a verification pass."].filter(Boolean).join(" ") };
+  if (onlyPartialReview(review)) return { label: NOT_VERIFIED, detail: "Favorable judgments on excerpts; the complete evidence was not checked.", tone: "unverified" };
   const share = evidenceShare(review);
   // Uncertainty on a quarter of the evidence is about the evidence, not about the answer, and saying
   // "not verified" for it spends the badge's credibility on something the answer did not do.
@@ -276,7 +292,7 @@ export function runReview(run?: Pick<AgentRun, "receipt"> | null): SemanticRevie
 
 /** Decision first, figure second: what the application concluded per criterion, then the number it concluded it from. */
 export type ReviewRow = { id: string; label: string; decision: string; tone: "ok" | "flag" | "unclear" | "info"; figure: string };
-const CHOICE_LABELS: Record<string, string> = { provides_outcome: "Provides the outcome", explains_blocker: "Explains a blocker", other: "Does not address it", met: "Met", unmet: "Unmet", not_shown: "Not shown by evidence" };
+const CHOICE_LABELS: Record<string, string> = { provides_outcome: "Provides the outcome", explains_blocker: "Explains a blocker", other: "Does not address it", met: "Met", unmet: "Unmet", not_shown: "Not shown by evidence", supported: "Supported by passage", contradicted: "Contradicted by passage" };
 /**
  * Where an answer that leans toward a problem points, in the receipt's own words: "leaning Flagged" for a noul, "leaning
  * Unmet" for a criterion and, for the request fit, the likelier way to miss it when that alone holds the lean, otherwise

@@ -9,6 +9,8 @@ the living document should be corrected.
 
 ## Start here
 
+- [1.6.0 release](RELEASE-1.6.0.md) and [earlier changes included in 1.6.0](RELEASE-1.6.0-HISTORY.md).
+
 - [TECHNICAL-HANDOFF.md](TECHNICAL-HANDOFF.md): setup, code map, engineering
   rules, current release status and open work. Read first on a new machine.
 - [FEATURES.md](FEATURES.md): what the app does, for someone using it rather than
@@ -48,10 +50,12 @@ the living document should be corrected.
 Release notes: [1.0.0](RELEASE-1.0.0.md), [1.0.1](RELEASE-1.0.1.md),
 [1.0.2](RELEASE-1.0.2.md), [1.0.3](RELEASE-1.0.3.md),
 [1.0.4-rc.1](RELEASE-1.0.4-rc.1.md), [1.0.4](RELEASE-1.0.4.md),
-[1.0.5](RELEASE-1.0.5.md), [1.0.6](RELEASE-1.0.6.md), [1.1.0](RELEASE-1.1.0.md), [1.2.0](RELEASE-1.2.0.md), [1.3.0](RELEASE-1.3.0.md), [1.4.0](RELEASE-1.4.0.md), [1.4.1](RELEASE-1.4.1.md), [1.4.2](RELEASE-1.4.2.md), [1.5.0](RELEASE-1.5.0.md).
+[1.0.5](RELEASE-1.0.5.md), [1.0.6](RELEASE-1.0.6.md), [1.1.0](RELEASE-1.1.0.md), [1.2.0](RELEASE-1.2.0.md), [1.3.0](RELEASE-1.3.0.md), [1.4.0](RELEASE-1.4.0.md), [1.4.1](RELEASE-1.4.1.md), [1.4.2](RELEASE-1.4.2.md), [1.5.0](RELEASE-1.5.0.md), [1.6.0](RELEASE-1.6.0.md).
 
 Validation and incident records, newest first:
 
+- [JEV-TARGETED-CHECKS.md](JEV-TARGETED-CHECKS.md): claim/source pairing, advisory decisions, limits and next improvements (11 October 2026).
+- [JEV-AUDIT-2026-10-11.md](JEV-AUDIT-2026-10-11.md): production metadata, review/evaluation defects, comparison with other evaluator designs, and the user's advisory-only decision.
 - [ARM64-INSTALLER-FIX-2026-09-22.md](ARM64-INSTALLER-FIX-2026-09-22.md)
 - [MIA-CONTEXT-FIX-2026-09-22.md](MIA-CONTEXT-FIX-2026-09-22.md)
 - [MAIL-AND-ACTIVITY-FIX-2026-09-22.md](MAIL-AND-ACTIVITY-FIX-2026-09-22.md)

@@ -86,30 +86,28 @@ test("MCP mutations invalidate prior acceptance and cannot weaken the task contr
   }
 });
 
-test("a Jev concern adds one correction round without taking the answer back; a repeated concern finishes as needs_review", async () => {
+test("a Jev concern retains the original answer and raw review without an automatic corrective model request", async () => {
   const { conv, entry, options } = setup();
   const model = await fakeProvider((_body, response, count) => reply(response, { content: `Claimed success attempt ${count}` }));
   cleanups.push(() => model.close()); process.env.LLM_TEST_URL = model.url;
   const judge = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, { unsupported_completion: .99 }, "jev-test"))));
   cleanups.push(() => judge.close()); process.env.TYPESAFE_BASE_URL = judge.url; process.env.TYPESAFE_API_KEY = "fake-jev-key"; process.env.TYPESAFE_ENABLED = "true";
-  const outcome = await runChat(conv.id, () => {}, options);
-  assert.equal(outcome.status, "needs_review"); assert.equal(model.requests.length, 2);
-  // Three judgments now: one before the run asking whether this request ends in something checkable, then the review
-  // of the answer and the review of its repair. The first carries no answer to judge, because there is not one yet.
-  assert.equal(judge.requests.length, 3);
+  const events = [], outcome = await runChat(conv.id, event => events.push(event), options);
+  assert.equal(outcome.status, "needs_review"); assert.equal(model.requests.length, 1, "An advisory concern makes no corrective model request.");
+  // The existing start-of-run judgment and one completion review are retained; neither rewrites the answer.
+  assert.equal(judge.requests.length, 2);
   assert.deepEqual(Object.keys(judge.requests[0].questions), ["checkable_outcome"]);
   assert.equal(judge.requests[0].state.candidate_answer, undefined, "the start judgment sees the request, never an answer");
   assert.ok(judge.requests[1].state.candidate_answer, "the review of the answer does");
-  // The repair is a note appended after the review result, so the requests before it stay a prefix of the next one.
-  const isRepair = message => message.role === "user" && message.content.startsWith("[Note from the app, not a user request]") && /flagged your previous answer: Jev flagged a completion claim without supporting evidence\. That answer stays on the user's screen/.test(message.content);
-  assert.equal(model.requests[0].messages.some(isRepair), false);
-  assert.equal(model.requests[1].messages.filter(isRepair).length, 1, "Exactly one plain-language note carries the reviewer's reason.");
-  const repairAt = model.requests[1].messages.findIndex(isRepair);
-  assert.equal(model.requests[1].messages[repairAt - 1].name, "review_answer", "The note follows the review result.");
-  assert.ok(!model.requests[1].messages.some(message => /"probabilities"|"answers"|"evidenceIndex"/.test(message.content)), "The raw review JSON is not sent to the model.");
-  assert.ok(model.requests[1].messages.some(message => message.role === "tool" && /"decisions"/.test(message.content)), "The model sees the outcome and the decisions.");
+  assert.ok(!events.some(event => event.type === "replace_reply" || event.type === "correct_reply"), "An advisory concern neither withdraws nor marks the answer corrected.");
+  const rows = listMessages(conv.id), answers = rows.filter(row => row.role === "assistant" && row.content.trim());
+  assert.deepEqual(answers.map(row => [row.content, row.state]), [["Claimed success attempt 1", "done"]]);
+  const reviews = rows.filter(row => row.name === "review_answer");
+  assert.equal(reviews.length, 1); assert.equal(reviews[0].state, "warning");
+  assert.equal(JSON.parse(reviews[0].content).decisions.unsupported_completion, "yes", "The review projection stays in history.");
   finishRun(entry.run.id, outcome.status, outcome.reason, outcome.stats);
-  assert.equal(buildReceipt(entry.run.id).semanticReview.status, "concern");
+  const review = buildReceipt(entry.run.id).semanticReview;
+  assert.equal(review.status, "concern"); assert.equal(review.answers.unsupported_completion.value, .99, "The receipt keeps the raw judgment.");
   const calls = listMessages(conv.id).filter(row => row.role === "assistant" && row.tool_calls).flatMap(row => JSON.parse(row.tool_calls));
   for (const call of calls) assert.ok(listMessages(conv.id).some(row => row.tool_call_id === call.id));
 });

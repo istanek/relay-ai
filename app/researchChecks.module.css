@@ -1,0 +1,15 @@
+.checks { margin: 14px 0; padding: 12px 0; border-top: 1px solid var(--sp-line); border-bottom: 1px solid var(--sp-line); }
+.checks summary { cursor: pointer; font-weight: 600; }
+.checks > summary > span, .note, .source small { color: var(--sp-muted); font-weight: 400; }
+.checks .note { margin: 8px 0; font-size: 12px; line-height: 1.5; }
+.claims, .sources { list-style: none; padding: 0; margin: 0; }
+.claims > li { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--sp-line); overflow-wrap: anywhere; }
+.claims .claim { margin: 0 0 6px; color: var(--sp-ink); }
+.decision { display: block; font-size: 12px; color: var(--sp-muted); }
+.claims > li[data-decision="contradicted"] .decision { color: var(--sp-warning); }
+.sources > li { margin: 10px 0 0; }
+.source { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.source a { color: var(--sp-accent); }
+.passage { margin-top: 5px; }
+.passage > summary { font-size: 12px; font-weight: 400; color: var(--sp-muted); }
+.passage blockquote { margin: 8px 0; padding: 8px 12px; border-left: 2px solid var(--sp-line-strong); background: var(--sp-inset); color: var(--sp-ink); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }

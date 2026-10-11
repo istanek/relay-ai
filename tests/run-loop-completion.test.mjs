@@ -118,7 +118,7 @@ test("a failed verification while the run is stagnating closes the attempt as ne
   assert.equal(halted.calls.retract, 0, "An aborted verification rethrows before the answer is retracted."); assert.equal(halted.ledger.toolCount, 1);
 });
 
-test("a reviewer outage leaves a completed run completed, while a concern adds one correction round and then needs review", async () => {
+test("a reviewer outage leaves a completed run completed, while an advisory concern retains the answer and needs review without a correction round", async () => {
   const outage = setup();
   const down = await fakeProvider((_body, response) => { response.writeHead(503); response.end("busy"); }); cleanups.push(() => down.close());
   Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: down.url });
@@ -130,23 +130,19 @@ test("a reviewer outage leaves a completed run completed, while a concern adds o
   const flagged = setup(); // setup() resets the provider environment, so the reviewer settings are applied again below.
   const jev = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, { unsupported_completion: .95 }, "jev-test")))); cleanups.push(() => jev.close());
   Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: jev.url });
-  assert.equal(await evaluateFinalAnswer(flagged.deps, flagged.round("Everything passed.")), "continue", "The first concern buys one more round.");
-  // The answer is NOT taken back any more: it stays where the reader is looking and the correction is appended under
-  // it. Measured over the owner's log, retracting it bought nothing - 8 retractions, not one clean repair.
+  assert.equal(await evaluateFinalAnswer(flagged.deps, flagged.round("Everything passed.")), "break", "A concern is advisory even when another model round would fit.");
   assert.equal(flagged.calls.retract, 0, "a concern never withdraws the answer");
-  assert.equal(flagged.calls.corrected.length, 1, "it marks the answer instead, so the reader sees why a correction follows");
-  assert.match(flagged.calls.corrected[0], /^Jev flagged this answer; the correction follows\./);
-  assert.equal(flagged.verdict.status, "completed");
-  assert.equal(await evaluateFinalAnswer(flagged.deps, flagged.round("Everything passed, really.", { storedId: "stored-2" })), "break");
+  assert.deepEqual(flagged.calls.corrected, [], "An advisory review does not mark an answer corrected or promise a correction.");
+  assert.equal(flagged.deps.counters.semanticRepairs, 0);
+  assert.equal(jev.requests.length, 1, "The answer has one review.");
   assert.equal(flagged.verdict.status, "needs_review"); assert.match(flagged.verdict.finalReason, /completion claim without supporting evidence/);
-  assert.match(flagged.verdict.repairNote ?? "", /flagged your previous answer: Jev flagged a completion claim without supporting evidence\./, "The repair round is told the reviewer's reason in plain words.");
-  assert.match(flagged.verdict.repairNote ?? "", /stays on the user's screen - do not write it again\. Add a correction below it/, "and that it is adding to an answer, not replacing one.");
+  assert.equal(flagged.verdict.repairNote, undefined, "The advisory review creates no automatic rewrite instruction.");
   const projected = JSON.parse(flagged.rows().at(-1).content);
   assert.deepEqual(Object.keys(projected).sort(), ["coverage", "decisions", "detail", "status"], "The model-facing row is a projection, not the full receipt.");
   assert.equal(projected.decisions.unsupported_completion, "yes");
   const lastRound = setup();
   Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: jev.url });
-  assert.equal(await evaluateFinalAnswer(lastRound.deps, lastRound.round("Everything passed.", { round: 7 })), "break", "No repair round fits before the closing turn.");
+  assert.equal(await evaluateFinalAnswer(lastRound.deps, lastRound.round("Everything passed.", { round: 7 })), "break", "Advisory behavior also applies on the last round.");
   assert.equal(lastRound.calls.retract, 0); assert.equal(lastRound.verdict.status, "needs_review"); assert.equal(lastRound.verdict.repairNote, undefined);
   const blocked = setup();
   const blocker = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, { addresses_request: "explains_blocker" }, "jev-test")))); cleanups.push(() => blocker.close());

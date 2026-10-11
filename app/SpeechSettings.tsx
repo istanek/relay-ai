@@ -162,9 +162,9 @@ export default function SpeechSettings() {
           onChange={event => void act({ action: "speak-answers", speakAnswers: event.target.checked })} />
       </label>
       <p className="sp-modal-note">
-        An answer is read when it finishes, in the voice chosen above. Only answers that arrive while you are
-        watching — opening an old chat reads nothing back at you — and each one once. Asking the next question stops
-        it. Without this, every reply still has its own <strong>Read aloud</strong> button beside Copy.
+        Reads complete sentences while the agent writes, in the voice chosen above. The first sentence still needs
+        a moment to generate its audio. Opening an old chat stays silent. Stop, leaving the chat, or asking the next
+        question ends playback. Every reply also has its own <strong>Read aloud</strong> button beside Copy.
       </p>
 
       {draft && <>

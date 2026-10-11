@@ -67,7 +67,6 @@ export default function RunningModelCard({ server, models, busy, failure, facts,
   if (serving && server?.slots && server.slots > 1) stats.push({ text: `${server.slots} parallel slots` });
   if (serving && server?.supportsImages) stats.push({ text: "Images on" });
   if (imagesWaiting) stats.push({ text: "Reload to turn on images", warn: true });
-  const reason = blocked || (changing && reloadable ? "Wait for the current model change to finish." : "");
   // One line says why the card's controls wait (Reload, Stop and the window alike); each points to it.
   const describedBy = blocked ? reasonId : undefined;
   return <section className={`sp-lm-now is-${state}`} aria-label="Running model">

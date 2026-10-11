@@ -184,7 +184,7 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-receipt { border: 0; margin-top: 10px; padding-top: 0; font-size: 11px; line-height: 1.7; }
 .sp-receipt summary { padding: 3px 0; }
 /* Same reason as Run activity: a long step list closes from wherever you have scrolled to. */
-.sp-receipt[open] > summary { position: sticky; top: -1px; z-index: 2; background: var(--sp-panel); }
+.sp-receipt[open] > summary { position: sticky; top: -1px; z-index: 2; background: var(--sp-surface); }
 .sp-receipt[open] { padding-bottom: 8px; }
 .sp-receipt p, .sp-receipt li { overflow-wrap: anywhere; }
 .sp-review-note { color: var(--sp-muted); font-size: 11px; }

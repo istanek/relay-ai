@@ -32,7 +32,7 @@ export type CompletionDeps = { ctx: RunContext; speaker: Speaker; guard: Handoff
 export type FinalAnswerRound = { round: number; storedId: string; content: string; retractCandidate: (reason?: string) => void; markCorrected: (reason: string) => void };
 
 export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnswerRound): Promise<"continue" | "break"> {
-  const { ctx, speaker, guard, counters, verdict, ledger } = deps;
+  const { ctx, speaker, guard, verdict, ledger } = deps;
   const { content, storedId } = round;
   if (!content.trim()) throw new Error("The model returned no answer.");
   if (guard.pendingReply && guard.approved && isPendingHandoffReply(content, guard.approved)) {
@@ -90,22 +90,10 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
       // The model sees the outcome and the decisions, not the full receipt; the complete review stays in the judgments table for the receipt.
       addMessage(ctx.conversationId, "tool", JSON.stringify({ status: review.status, detail: review.detail, coverage: review.coverage, decisions: Object.fromEntries(Object.entries(reviewAnswers(review)).map(([key, answer]) => [key, answer.decision])) }), { runId: ctx.runId, toolCallId: id, name: "review_answer", detail: reason, state: reviewState });
       ctx.emit({ type: "stage", id, label: "Reviewing the answer with Jev", detail: reason, icon: "chart", state: reviewState });
-      // Same gate as the handoff repair: a repair round must still fit before the closing turn, otherwise the flagged answer goes to the user as it is.
-      // A concern still buys one more round, but it no longer takes the answer away first.
-      //
-      // Retracting it was the owner's "the model wrote something, it vanished, and it was typed again". Measured over
-      // his own log: 52 reviewed runs, 8 concerns, 8 retractions - and not one repaired answer came back clean. Six
-      // were flagged again and two improved only as far as "not verified". So the retraction cost a reader his answer
-      // every time and bought nothing; the correction is appended underneath instead, where it reads as a correction.
-      if (review.status === "concern" && counters.semanticRepairs < 1 && round.round + 1 < ctx.maxRounds && !ctx.summaryTimeReached()) {
-        counters.semanticRepairs++;
-        verdict.repairNote = `The independent reviewer flagged your previous answer: ${review.detail} That answer stays on the user's screen - do not write it again. Add a correction below it: name what was flagged, correct it against the recorded tool results, and say plainly what could not be verified.`;
-        round.markCorrected(`Jev flagged this answer; the correction follows. ${review.detail}`);
-        return "continue";
-      }
-      // Jev is evidence, never authorization (reviewRoute, owner decision 2026-09-25): a concern, an explained blocker or an
-      // abstention that leans toward a problem routes the answer to the user as needs_review. Any other abstention, also on
-      // the answer repaired after a concern, and favorable judgments on excerpts complete the run as "Jev: not verified";
+      // Jev is advisory evidence (owner decision 2026-10-11): retain the answer and its review without requesting a
+      // corrective model round or marking the answer corrected. A concern, an explained blocker or an abstention
+      // leaning toward a problem still routes it to the user as needs_review. Other abstentions and favorable
+      // judgments on excerpts complete the run as "Jev: not verified";
       // an outage completes it as "Jev: unavailable". The run's reason (run.error, the run record, run.finished, a worker's
       // result for its parent) names a lean as such, not as "no clear judgment".
       if (route === "needs_review") { verdict.status = "needs_review"; verdict.finalReason = reason; }

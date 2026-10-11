@@ -1,50 +1,82 @@
 "use client";
 
-import { MAX_SPOKEN, speechChunks } from "@/lib/speechChunks";
+import { MAX_SPOKEN, SpeechSourceChangedError, StreamingSpeechChunks, speechChunks } from "@/lib/speechChunks";
 
-/**
- * One voice at a time, for the whole window.
- *
- * Reading an answer out loud started as a button on a message, where each button could own its own audio because only
- * one was ever pressed. Then answers started being read as they finish, and two things can now ask to speak: a button
- * somebody pressed, and a run that just ended. Without somewhere shared to put it, they talk over each other and
- * neither knows to stop.
- *
- * So: the window has one reading. Starting another ends the first, anything can stop it, and whoever is showing a
- * Stop button hears about it.
- *
- * The reading is announced the moment it is asked for, not when the first sound arrives. A synthesiser takes seconds,
- * and in those seconds the old version offered nothing to press: no Stop, no sign anything was happening, and a second
- * click started a second reading. Being able to stop it before it starts is the point.
- */
-export type Speaking = { id: string; playing: boolean };
+/** One cancellable reading for the window, including gaps while an answer is still being written. */
+export type Speaking = { id: string; playing: boolean; phase: "waiting" | "synthesizing" | "playing" };
 export type SpeakingListener = (speaking: Speaking | null) => void;
+export type SpeechCompletion = "completed" | "cancelled";
+type SpeechErrorListener = (id: string, error: string | null) => void;
+
+type Playback = Speaking & {
+  controller: AbortController;
+  audio: HTMLAudioElement | null;
+  chunks: string[];
+  splitter: StreamingSpeechChunks | null;
+  done: boolean;
+  wake: (() => void) | null;
+  prefetch: Promise<Blob> | null;
+  completion: Promise<SpeechCompletion>;
+  resolve: (reason: SpeechCompletion) => void;
+  reject: (failure: unknown) => void;
+};
 
 const listeners = new Set<SpeakingListener>();
-let current: { id: string; playing: boolean; controller: AbortController; audio: HTMLAudioElement | null } | null = null;
+const errorListeners = new Set<SpeechErrorListener>();
+const errors = new Map<string, string>();
+let current: Playback | null = null;
 
-function announce() {
-  const speaking: Speaking | null = current ? { id: current.id, playing: current.playing } : null;
-  for (const listener of listeners) listener(speaking);
-}
+export const speakingState = (): Speaking | null => current
+  ? { id: current.id, playing: current.playing, phase: current.phase } : null;
+export const speakingId = () => current?.id ?? null;
+export const speechError = (id: string): string | null => errors.get(id) ?? null;
+
+function announce() { for (const listener of listeners) listener(speakingState()); }
 
 export function onSpeaking(listener: SpeakingListener) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
 
-export const speakingState = (): Speaking | null => current ? { id: current.id, playing: current.playing } : null;
-export const speakingId = () => current?.id ?? null;
+export function onSpeechError(listener: SpeechErrorListener) {
+  errorListeners.add(listener);
+  return () => { errorListeners.delete(listener); };
+}
 
-export function stopSpeaking() {
-  if (!current) return;
-  const ending = current;
-  current = null;
-  // Abort first: a piece still being synthesised must not arrive and start playing after the user asked for silence.
-  ending.controller.abort();
-  if (ending.audio) { ending.audio.pause(); ending.audio.src = ""; }
+function reportError(id: string, error: string | null) {
+  if (error) {
+    errors.set(id, error);
+    // Errors are transient UI state, not a second unbounded conversation archive.
+    if (errors.size > 100) errors.delete(errors.keys().next().value!);
+  } else errors.delete(id);
+  for (const listener of errorListeners) listener(id, error);
+}
+
+function active(playback: Playback) { return current === playback && !playback.controller.signal.aborted; }
+
+function phase(playback: Playback, value: Speaking["phase"]) {
+  if (!active(playback) || playback.phase === value) return;
+  playback.phase = value;
+  playback.playing = value === "playing";
   announce();
 }
+
+function finish(playback: Playback, failure?: unknown, reason: SpeechCompletion = "cancelled") {
+  if (!active(playback)) return;
+  current = null;
+  // Release fetch, playback, and the idle waiter. Always settle the caller's promise.
+  playback.controller.abort();
+  playback.chunks.length = 0;
+  playback.prefetch = null;
+  playback.wake?.();
+  if (failure !== undefined) {
+    reportError(playback.id, failure instanceof Error ? failure.message : "The voice did not answer.");
+    playback.reject(failure);
+  } else playback.resolve(reason);
+  announce();
+}
+
+export function stopSpeaking() { if (current) finish(current); }
 
 async function synthesise(text: string, signal: AbortSignal): Promise<Blob> {
   const response = await fetch("/api/speech/speak", {
@@ -55,54 +87,117 @@ async function synthesise(text: string, signal: AbortSignal): Promise<Blob> {
   return response.blob();
 }
 
-function playBlob(blob: Blob, playback: NonNullable<typeof current>): Promise<void> {
+function playBlob(blob: Blob, playback: Playback): Promise<void> {
+  if (!active(playback)) return Promise.resolve();
+  const { signal } = playback.controller;
   const url = URL.createObjectURL(blob);
-  const audio = new Audio(url);
+  let audio: HTMLAudioElement;
+  try { audio = new Audio(url); }
+  catch (failure) { URL.revokeObjectURL(url); throw failure; }
   playback.audio = audio;
-  if (!playback.playing) { playback.playing = true; announce(); }
-  return new Promise<void>((accept, reject) => {
-    const done = (finish: () => void) => { URL.revokeObjectURL(url); finish(); };
-    audio.onended = () => done(accept);
-    audio.onerror = () => done(() => reject(new Error("That audio could not be played.")));
-    audio.play().catch(failure => done(() => reject(failure as Error)));
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const settle = (failure?: unknown) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", aborted);
+      audio.onended = null;
+      audio.onerror = null;
+      audio.pause();
+      audio.src = "";
+      if (playback.audio === audio) playback.audio = null;
+      URL.revokeObjectURL(url);
+      if (failure !== undefined) reject(failure);
+      else resolve();
+    };
+    const aborted = () => settle();
+    signal.addEventListener("abort", aborted, { once: true });
+    audio.onended = () => settle();
+    audio.onerror = () => settle(new Error("That audio could not be played."));
+    phase(playback, "playing");
+    if (!active(playback)) { settle(); return; }
+    try { Promise.resolve(audio.play()).catch(settle); }
+    catch (failure) { settle(failure); }
   });
 }
 
-/**
- * Reads the text, replacing whatever was speaking. Resolves when the last piece ends, and throws what the route said
- * if the voice could not make it - the caller decides whether that is worth showing.
- *
- * The pieces are synthesised one ahead: while a sentence is being read, the next one is already being made. The first
- * sound therefore waits for one short piece instead of the whole answer, and the audio is dropped as it finishes -
- * a cache of spoken answers would be a second copy of the conversation that nobody would ever clear.
- */
+/** Exactly one pending synthesis, including a sentence that arrives while current audio plays. */
+function prefetch(playback: Playback) {
+  if (!active(playback) || playback.prefetch || !playback.chunks.length) return;
+  playback.prefetch = synthesise(playback.chunks.shift()!, playback.controller.signal);
+  // Playback may fail before the runner awaits this promise; consume and report its rejection either way.
+  playback.prefetch.catch(failure => { if (active(playback)) finish(playback, failure); });
+}
+
+async function run(playback: Playback) {
+  try {
+    while (active(playback)) {
+      prefetch(playback);
+      if (!playback.prefetch) {
+        if (playback.done) { finish(playback, undefined, "completed"); return; }
+        phase(playback, "waiting");
+        if (!active(playback)) return;
+        await new Promise<void>(resolve => { playback.wake = resolve; });
+        playback.wake = null;
+        continue;
+      }
+      phase(playback, "synthesizing");
+      const next = playback.prefetch;
+      const blob = await next;
+      if (!active(playback)) return;
+      playback.prefetch = null;
+      prefetch(playback);
+      await playBlob(blob, playback);
+    }
+  } catch (failure) {
+    // Preserve the failure before cleanup aborts the shared controller.
+    if (active(playback)) finish(playback, failure);
+  }
+}
+
+function begin(id: string, chunks: string[], streaming: boolean): Playback {
+  stopSpeaking();
+  reportError(id, null);
+  let resolve!: (reason: SpeechCompletion) => void, reject!: (failure: unknown) => void;
+  const completion = new Promise<SpeechCompletion>((accept, decline) => { resolve = accept; reject = decline; });
+  const playback: Playback = {
+    id, playing: false, phase: "waiting", controller: new AbortController(), audio: null,
+    chunks, splitter: streaming ? new StreamingSpeechChunks() : null, done: !streaming,
+    wake: null, prefetch: null, completion, resolve, reject,
+  };
+  current = playback;
+  announce();
+  void run(playback);
+  return playback;
+}
+
+/** Begin once per response. Distinguishes a drained queue from cancellation; synthesis/playback failures reject. */
+export function startStreamingSpeech(id: string): Promise<SpeechCompletion> {
+  if (current?.id === id && current.splitter) return current.completion;
+  return begin(id, [], true).completion;
+}
+
+/** Updates never create a reading: stopped messages stay stopped when more tokens arrive. */
+export function updateStreamingSpeech(id: string, text: string, options: { done?: boolean } = {}) {
+  const playback = current;
+  if (!playback || playback.id !== id || !playback.splitter || playback.done) return;
+  try {
+    playback.chunks.push(...playback.splitter.update(text, options));
+    playback.done = options.done === true;
+    // A newly completed sentence can be prepared immediately while existing audio plays.
+    prefetch(playback);
+    playback.wake?.();
+  } catch (failure) {
+    // Revised text invalidates the queue. Never continue obsolete text or replay the spoken prefix.
+    finish(playback, failure instanceof SpeechSourceChangedError ? undefined : failure);
+  }
+}
+
+/** Manual reading retains full-answer chunking and the whole-answer cost limit. */
 export async function speakText(id: string, text: string): Promise<void> {
   stopSpeaking();
   const pieces = speechChunks(text);
   if (!pieces.length) throw new Error("There is nothing to read.");
-  // The limit is on the reading, not on one request: pieces start the sound sooner, they are not a way past the ceiling.
   if (pieces.reduce((total, piece) => total + piece.length, 0) > MAX_SPOKEN) throw new Error("That is too long to read aloud.");
-  const playback = { id, playing: false, controller: new AbortController(), audio: null as HTMLAudioElement | null };
-  current = playback;
-  announce();
-  const { signal } = playback.controller;
-  const mine = () => current === playback && !signal.aborted;
-  try {
-    let next = synthesise(pieces[0], signal);
-    for (let index = 0; index < pieces.length; index += 1) {
-      const audio = await next;
-      if (!mine()) return;
-      // Start the next piece before playing this one, so synthesis happens during the sound rather than after it.
-      next = index + 1 < pieces.length ? synthesise(pieces[index + 1], signal) : Promise.resolve(new Blob());
-      // Nobody awaits a rejected prefetch if this piece fails first; without this it surfaces as an unhandled rejection.
-      next.catch(() => {});
-      await playBlob(audio, playback);
-      if (!mine()) return;
-    }
-  } catch (failure) {
-    if (mine()) stopSpeaking();
-    if (signal.aborted || (failure as Error).name === "AbortError") return;
-    throw failure;
-  }
-  if (mine()) stopSpeaking();
+  await begin(id, pieces, false).completion;
 }

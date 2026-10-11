@@ -143,11 +143,16 @@ for (const llama of [true, false]) test(`16k ${llama ? "llama.cpp" : "cloud"}: t
     });
   }
   assert.ok(withTools.every(entry => entry.body.messages[0].content === withTools[0].body.messages[0].content), "the head never changes");
-  // The head (4.2k tokens), the tools and the indispensable units take most of the 5.5k budget, so a step cannot reach
-  // its target: it leaves half of the room below the budget free and the rounds after it append into it. Before, the
-  // memory filled the whole room and 10 of 14 requests took a step, two of them leaving a larger prompt (verify:5).
-  for (const step of run.steps) assert.ok(step.afterTokens <= step.beforeTokens, `request ${step.request}: a step never leaves a larger prompt (${step.beforeTokens} -> ${step.afterTokens})`);
-  assert.ok(run.steps.length <= 7, `steps at requests ${run.steps.map(step => step.request).join(", ")}`);
+  // The head (4.2k tokens), tools and indispensable units take most of the 5.5k budget. Check the hysteresis trigger,
+  // not a fixed step count: the absolute temporary-workspace path is in the prompt, and a longer release checkout
+  // legitimately pushes an additional request over budget. The controlled test below checks the room left to append.
+  for (const [index, step] of run.steps.entries()) {
+    assert.ok(step.afterTokens <= step.beforeTokens, `request ${step.request}: a step never leaves a larger prompt (${step.beforeTokens} -> ${step.afterTokens})`);
+    const previous = run.steps[index - 1];
+    const tight = previous && previous.limit === step.limit && previous.budget === step.budget && previous.afterTokens > COMPACT_LOW * step.budget;
+    const trigger = (tight ? 1 : COMPACT_HIGH) * step.budget;
+    assert.ok(step.beforeTokens > trigger, `request ${step.request}: ${step.beforeTokens} tokens must cross the ${trigger}-token trigger before another step`);
+  }
   assert.ok(run.reducerCalls < run.steps.length, `${run.reducerCalls} summaries for ${run.steps.length} steps: a step with too little room for a summary asks for none`);
   // On llama.cpp the closing reminder is part of the head; elsewhere it trails, so only there does a request extend the last.
   if (llama) assertAppendOnly(run.captured, new Set(run.steps.map(step => run.captured[step.request - 1])));

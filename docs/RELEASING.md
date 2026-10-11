@@ -1,9 +1,13 @@
 # Release procedure
 
-Run `npm ci`, `npm test`, `npm run typecheck`, then the platform's `dist` command
+Run `npm ci`, `npm run lint`, `npm test`, `npm run typecheck`, then the platform's `dist` command
 from the README. Do not package a copied developer profile or distribute the entire
 working directory. The checked release staging pipeline includes only runtime files.
 Do not remove the private-data/credential audit to make a build pass.
+
+After changing the version or its release notes, run
+`node scripts/bundle-feature-guide.mjs` before testing/building. This updates the
+notes embedded in Settings > About; the feature-guide tests enforce that they match.
 
 `scripts/release.mjs` creates separate architecture-specific artifacts and verifies
 the native canvas/sharp dependencies against `package-lock.json` integrity values.

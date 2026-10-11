@@ -15,6 +15,7 @@ import { localWindowSetting } from "./localModelConnection";
 import { requestedWindow } from "./localWindow";
 import type { HardwareSnapshot, ModelFit, ModelMemoryMetadata } from "./modelFitTypes";
 import { isModelWeightFile } from "./modelFiles";
+import { replaceFile } from "./replaceFile";
 import { managedModelSnapshot, modelPathInside, modelRelativePath, selectImageProjector, snapshotProjector, verifyModelFile, type ModelSnapshot } from "./modelVision";
 export { llamaExecutable } from "./nativeRuntime";
 
@@ -161,7 +162,7 @@ function journal(job: DownloadJob) {
   const directory = modelPathInside(modelHome(), ".downloads"); mkdirSync(directory, { recursive: true });
   const { controller: _controller, ...record } = job as DownloadJob & { controller?: AbortController };
   const path = modelPathInside(modelHome(), join(directory, `${job.id}.json`)), temp = modelPathInside(modelHome(), path + ".tmp");
-  writeFileSync(temp, JSON.stringify(record)); renameSync(temp, path);
+  writeFileSync(temp, JSON.stringify(record)); replaceFile(temp, path);
 }
 export function listDownloads(): DownloadJob[] {
   let directory = "";

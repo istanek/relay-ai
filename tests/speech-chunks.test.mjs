@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { speakableText, speechChunks } from "../lib/speechChunks.ts";
+import { MAX_SPOKEN, SpeechSourceChangedError, StreamingSpeechChunks, speakableText, speechChunks } from "../lib/speechChunks.ts";
 
 test("markdown is read as words, not as punctuation", () => {
   const spoken = speakableText([
@@ -52,4 +52,56 @@ test("pieces break at sentence ends, and a sentence longer than the cap breaks a
 test("an answer with nothing to say asks for no audio", () => {
   assert.deepEqual(speechChunks("```\nonly code\n```"), []);
   assert.deepEqual(speechChunks("   \n\n  "), []);
+});
+
+test("streamed sentences begin before the answer ends, without repeating snapshots or incomplete tails", () => {
+  const stream = new StreamingSpeechChunks();
+  assert.deepEqual(stream.update("First sen"), []);
+  assert.deepEqual(stream.update("First sentence."), ["First sentence."]);
+  assert.deepEqual(stream.update("First sentence. Second"), []);
+  assert.deepEqual(stream.update("First sentence. Second sentence. Unfinished"), ["Second sentence."]);
+  assert.deepEqual(stream.update("First sentence. Second sentence. Unfinished"), []);
+  assert.deepEqual(stream.update("First sentence. Second sentence. Unfinished", { done: true }), ["Unfinished"]);
+  assert.deepEqual(stream.update("First sentence. Second sentence. Unfinished", { done: true }), []);
+});
+
+test("streaming holds incomplete links and drops fenced code, including tokens splitting markup", () => {
+  const stream = new StreamingSpeechChunks();
+  assert.deepEqual(stream.update("Read this.\n\n``"), ["Read this."]);
+  assert.deepEqual(stream.update("Read this.\n\n```sh\nsecret code. More code."), []);
+  assert.deepEqual(stream.update("Read this.\n\n```sh\nsecret code. More code.\n```\nSee [the docs."), []);
+  const prefix = "Read this.\n\n```sh\nsecret code. More code.\n```\nSee [the docs.](https://example.com/path";
+  assert.deepEqual(stream.update(prefix), []);
+  assert.deepEqual(stream.update(prefix + "). The end."), ["See the docs..", "The end."]);
+  assert.deepEqual(stream.update(prefix + "). The end.", { done: true }), []);
+  assert.deepEqual(new StreamingSpeechChunks().update("Useful tail [incomplete](https://example.com", { done: true }), ["Useful tail"]);
+});
+
+test("streamed Markdown is stable even with one-character tokens", () => {
+  const text = "**Ready.**\n\n~~~js\nignored words.\n~~~\nA [useful link](https://example.com). And a final tail";
+  const stream = new StreamingSpeechChunks();
+  const chunks = [];
+  for (let index = 1; index <= text.length; index += 1) chunks.push(...stream.update(text.slice(0, index)));
+  chunks.push(...stream.update(text, { done: true }));
+  assert.deepEqual(chunks, ["Ready.", "A useful link.", "And a final tail"]);
+});
+
+test("streamed images, nested URL parentheses and longer closing fences never leak markup", () => {
+  const text = "Start.\n\n```js\nignored.\n````\nLook ![invisible image](https://example.com/a_(b)). Read [this](https://example.com/a_(b)).";
+  const stream = new StreamingSpeechChunks(), chunks = [];
+  for (let index = 1; index <= text.length; index += 1) chunks.push(...stream.update(text.slice(0, index)));
+  chunks.push(...stream.update(text, { done: true }));
+  assert.deepEqual(chunks, ["Start.", "Look .", "Read this."]);
+  assert.doesNotMatch(speakableText(text), /ignored|https:|invisible/);
+});
+
+test("source replacement invalidates a reading and streaming retains the total character ceiling", () => {
+  const stream = new StreamingSpeechChunks();
+  stream.update("Original sentence. Obsolete tail");
+  assert.throws(() => stream.update("Revised sentence."), SpeechSourceChangedError);
+  const long = new StreamingSpeechChunks();
+  const sentence = "Many useful words. ";
+  let text = "";
+  while (text.length < MAX_SPOKEN - 100) { text += sentence; long.update(text); }
+  assert.throws(() => long.update(text + "extra words ".repeat(100), { done: true }), /too long/);
 });

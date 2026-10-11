@@ -125,14 +125,23 @@ test("automatic runtime preparation finishes before weights download, and failur
     assert.equal(weightRequests,before+(scenario==="success"?1:0));assert.equal(existsSync(done.destination),scenario==="success");ready(process.execPath);await new Promise(r=>setTimeout(r,0));
   }
 });
-test("Jev receives complete mid-sized research instead of per-tool snippets and assesses source grounding", async () => {
+test("Jev receives mid-sized research and separately checks a cited claim against a bounded provider-report passage", async () => {
   const root=setup(),conv=createConversation("News"),entry=beginRun(conv.id,root,"test","test-model");cleanups.push(()=>{finishRun(entry.run.id,"completed");entry.dispose();});
   const report="Before ".repeat(450)+"CRITICAL SOURCE DATE 2026-09-20"+" After".repeat(450);
   addMessage(conv.id,"user","Latest news on X",{runId:entry.run.id});addMessage(conv.id,"tool",JSON.stringify({report,sources:[{url:"https://x.com/example/status/1"}]}),{name:"x_search",runId:entry.run.id});
-  const server=await mock((body,response)=>{assert.ok(body.state.evidence[0].result.includes("CRITICAL SOURCE DATE"));assert.equal(body.state.evidence_coverage,"complete");assert.ok(body.questions.research_grounded);response.end(JSON.stringify(jevAnswers(body,{},"jev-test")));});
-  Object.assign(process.env,{TYPESAFE_ENABLED:"true",TYPESAFE_API_KEY:"test-jev",TYPESAFE_BASE_URL:server.url});assert.equal((await reviewAnswer(conv.id,entry.run.id,"Here are today's reported topics with sources.")).status,"supported");
-  const refuting=await mock((body,response)=>response.end(JSON.stringify(jevAnswers(body,{research_grounded:.05},"jev-test"))));process.env.TYPESAFE_BASE_URL=refuting.url;
-  const refuted=await reviewAnswer(conv.id,entry.run.id,"Here are today's reported topics, and the CEO resigned.");assert.equal(refuted.status,"concern");assert.match(refuted.detail,/Research supported by supplied sources/);
+  const server=await mock((body,response)=>{
+    assert.ok(body.state.evidence[0].result.includes("CRITICAL SOURCE DATE"));assert.equal(body.state.evidence_coverage,"complete");
+    assert.equal(body.questions.research_grounded,undefined);assert.equal(body.questions.source_claim_1.type,"choice");
+    const source=body.state.research_checks.source_claim_1.sources[0];
+    assert.equal(source.url,"https://x.com/example/status/1");assert.equal(source.kind,"provider_report");
+    assert.match(source.text,/CRITICAL SOURCE DATE 2026-09-20/);assert.ok(source.text.length<=3000);assert.equal(source.excerpted,true);
+    response.end(JSON.stringify(jevAnswers(body,{},"jev-test")));
+  });
+  Object.assign(process.env,{TYPESAFE_ENABLED:"true",TYPESAFE_API_KEY:"test-jev",TYPESAFE_BASE_URL:server.url});
+  assert.equal((await reviewAnswer(conv.id,entry.run.id,"The report dates the topics to 2026-09-20. [Source](https://x.com/example/status/1)")).status,"supported");
+  const refuting=await mock((body,response)=>response.end(JSON.stringify(jevAnswers(body,{source_claim_1:{type:"choice",choice:"contradicted",confidence:.97,probabilities:{supported:.01,contradicted:.98,not_shown:.01}}},"jev-test"))));process.env.TYPESAFE_BASE_URL=refuting.url;
+  const refuted=await reviewAnswer(conv.id,entry.run.id,"The report says the CEO resigned. [Source](https://x.com/example/status/1)");
+  assert.equal(refuted.status,"concern");assert.match(refuted.detail,/possible contradiction.*CEO resigned/);
   const large=reviewEvidence([{id:"1",name:"fetch_page",role:"tool",created:1,state:"done",content:"x".repeat(50000)}]);assert.ok(large.gaps.includes("evidence_truncated"));assert.ok(large.suppliedBytes<=18000);
 });
 

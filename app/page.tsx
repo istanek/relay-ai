@@ -7,7 +7,8 @@ import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns
 import { keepIfEqual } from "@/lib/deepEqual";
 import { chatViewReducer, EMPTY_CHAT_VIEW, type RoutingOffer } from "@/lib/chatView";
 import { stepSummary } from "@/lib/responsePresentation";
-import { speakingId, speakText, stopSpeaking } from "./speakPlayer";
+import { stopSpeaking } from "./speakPlayer";
+import { useStreamingReadAloud } from "./useStreamingReadAloud";
 import TasksPanel from "./TasksPanel";
 import BotAvatar from "./BotAvatar";
 import BotSettings from "./BotSettings";
@@ -116,14 +117,7 @@ const samePath = (left: string, right: string) => {
   return shape(left).localeCompare(shape(right), undefined, { sensitivity: "accent" }) === 0;
 };
 
-/** The saved file's full location for the tooltip, in the separators the workspace path already uses. */
-function savedLocation(path: string, root?: string) {
-  if (!root) return path;
-  const separator = root.includes("\\") ? "\\" : "/";
-  return `${root.replace(/[\\/]+$/, "")}${separator}${path.split("/").join(separator)}`;
-}
-
-function AttachmentChips({ items, onRemove, root }: { items: Attachment[]; onRemove?: (id: string) => void; root?: string }) {
+function AttachmentChips({ items, onRemove }: { items: Attachment[]; onRemove?: (id: string) => void; root?: string }) {
   if (!items.length) return null;
   return (
     <ul className="sp-chips">
@@ -602,6 +596,7 @@ export default function Home() {
     // Invalidate in-flight snapshots and stream callbacks before clearing the
     // presentation. Detaching the view does not stop a durable background run.
     navigationRef.current += 1;
+    stopSpeaking();
     routingRequest.current?.abort(); routingRequest.current = null;
     abortRef.current?.abort(); abortRef.current = null; streamingRef.current = false;
     reviewOpener.current = null;
@@ -764,6 +759,7 @@ export default function Home() {
     dispatch({ type: "routingCleared" });
     const switchingBot = targetBot.id !== activeBotId;
     navigationRef.current += 1;
+    stopSpeaking();
     dispatch({ type: "runStarted", resume: Boolean(override) });
     streamingRef.current = true;
     const controller = new AbortController();
@@ -974,6 +970,7 @@ export default function Home() {
 
   const stop = useCallback(async () => {
     if (!runId || stopping || delegation) return;
+    stopSpeaking();
     const navigation = navigationRef.current;
     dispatch({ type: "stopping", stopping: true });
     try {
@@ -1081,45 +1078,11 @@ export default function Home() {
   const visibleTurns = useMemo(() => botConversationTurns(turns, activeBotId, conversationOwner), [turns, activeBotId, conversationOwner]);
   const lastVisibleTurnId = visibleTurns.at(-1)?.id;
 
-  /**
-   * Reading a finished answer out loud, when Settings > Voice says to.
-   *
-   * Only an answer this window watched arrive: `watchedRuns` is filled while a run is running, so opening an old chat
-   * reads nothing back at you, and neither does a reload. Each message is read once - `spokenTurns` outlives
-   * re-renders and conversation switches - and a new run stops whatever is still talking, because by then the answer
-   * being read is the previous question's.
-   */
-  const watchedRuns = useRef(new Set<string>());
-  const spokenTurns = useRef(new Set<string>());
-  useEffect(() => { if (running && runId) { watchedRuns.current.add(runId); stopSpeaking(); } }, [running, runId]);
-  useEffect(() => {
-    const turn = visibleTurns.at(-1);
-    if (!turn?.run?.id || !watchedRuns.current.has(turn.run.id)) return;
-    const parts = turn.responses ?? [];
-    // A round is finished when a later one has opened, or when the run has stopped. Waiting for the whole run meant
-    // waiting through the reviewer and any repair round as well: measured on one of the owner's own runs, the text
-    // stopped moving 13 seconds before the first word was spoken, and none of those 13 seconds were the voice's.
-    const finished = turn.done ? parts.length - 1 : parts.length - 2;
-    // Only a round that answered: a round that called a tool wrote a preamble ("let me look at the file"), and
-    // hearing that read out as if it were the answer is worse than waiting. A round's own tool calls ride with it
-    // (lib/chatTurns.ts), so their absence is what marks the round that spoke.
-    const answer = parts.slice(0, finished + 1)
-      .filter(part => part.content.trim() && !part.withdrawn && !part.steps?.length).at(-1);
-    if (!answer || spokenTurns.current.has(answer.id)) return;
-    spokenTurns.current.add(answer.id);
-    // Asked for now rather than remembered from a page load: the setting is changed in a panel this component never
-    // hears from, and a cached "off" meant turning it on did nothing until the whole app was restarted. One small
-    // loopback request per finished round, and it is always an answer the user just watched arrive.
-    void fetch("/api/speech", { cache: "no-store" }).then(response => response.json())
-      .then(status => { if (status.speakAnswers === true) return speakText(answer.id, answer.content); })
-      .catch(() => { /* The Read aloud button on that message says what went wrong. */ });
-  }, [running, visibleTurns]);
-  // An answer that is taken back while it is being read stops being read. The replacement is a later round, so the
-  // effect above picks it up on its own once it is finished - the reader hears the correction, not the retraction.
-  useEffect(() => {
-    const speaking = speakingId();
-    if (speaking && visibleTurns.at(-1)?.responses?.some(part => part.id === speaking && part.withdrawn)) stopSpeaking();
-  }, [visibleTurns]);
+  useStreamingReadAloud({
+    scope: `${activeId ?? "new"}:${activeBotId}:${navigationRef.current}`,
+    turn: visibleTurns.at(-1), runId, running, stopping,
+    hidden: agentSettingsOpen || tasksOpen || historicalBotView,
+  });
   const incomingHandoff = turns.flatMap(turn => turn.responses ?? []).reverse().find(part => part.handoff?.to.id === activeBotId)?.handoff;
   const turnsBeforeTakeover = Math.max(0, handoffTakeoverIndex(turns, activeBotId));
   const botStatus = (botId: string) => {

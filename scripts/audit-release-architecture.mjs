@@ -91,7 +91,7 @@ try {
           // executable without an architecture argument, even with allowElevation=false.
           // This exact helper is not a loaded Node/DLL dependency of the app.
           const reviewedHash = "9b1fbf0c11c520ae714af8aa9af12cfd48503eedecd7398d8992ee94d1b4dc37";
-          const cache = join(root, ".release/builder-cache/nsis-3.0.4.1/nsis-3.0.4.1-1mx3n/elevate.exe");
+          const cache = join(resolve(process.env.ELECTRON_BUILDER_CACHE || join(root, ".release/builder-cache")), "nsis-3.0.4.1/nsis-3.0.4.1-1mx3n/elevate.exe");
           fail(binary.path === "resources/elevate.exe" && binary.architecture === "ia32" && binary.sha256 === reviewedHash
             && existsSync(cache) && digest(readFileSync(cache)) === reviewedHash,
           `${arch} helper requires individual compatibility review: ${binary.path} (${binary.architecture})`);

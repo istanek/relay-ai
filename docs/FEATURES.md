@@ -122,6 +122,12 @@ window is allowed the clipboard and audio, and nothing else — the camera is re
 Every reply has a **Read aloud** button beside Copy. The audio is made when you press it and thrown
 away when it stops; nothing is kept.
 
+With automatic reading enabled in **Settings > Voice**, complete sentences start speaking while
+the agent is still writing. Reasoning, tool arguments and code blocks are skipped. Stop, leaving
+the chat or sending a new request cancels the automatic queue; a manual reading takes precedence.
+The voice provider still needs time to synthesise each audio piece. Opening an old chat does not
+start reading it.
+
 Windows' own synthesiser is there with no setup, so you can hear it working straight away — it is
 robotic, and on most machines it speaks only English. For a real voice, point **Settings > Voice** at
 a program: Kokoro, Piper, an NVIDIA model, or a script of your own. You give it the program, its
@@ -216,10 +222,14 @@ until you resume it. History for each task shows its last 20 runs.
 
 ## The optional reviewer
 
-**Jev** is a second model that reads an answer against the evidence that produced it and judges
-whether the claims are supported. It is evidence, not authorization: it cannot approve anything,
-and an abstention is not an accusation. A run comes back as verified, held back for a look, not
-verified, or with the review unavailable — each said plainly, with its reason.
+**Jev** supplies advisory judgments about an answer and its recorded evidence. It cannot approve
+actions or automatically rewrite the answer. Uncertainty stays in the review details; deterministic
+file and command checks can still trigger repairs.
+
+For cited research, **Source checks** shows selected claims beside the recorded passages Jev saw.
+Each can be supported, contradicted or not shown by that passage. Missing evidence stays neutral;
+a strong contradiction can raise a review warning. This checks selected citations, not every fact
+in the answer, and a model judgment is not a guarantee of truth.
 
 **Settings → Diagnostics** now says what it caught in the last seven days: how many runs it
 verified, how many it held back, and the reason behind the held-back ones most often. A week it

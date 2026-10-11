@@ -23,7 +23,7 @@ const TOOL_SHAPES = {
 };
 const RESEARCH = new Set(["web_search", "fetch_page", "x_search"]);
 
-test("the labelled Jev scenarios are well-formed: unique ids, valid labels, real tool shapes and question ids that exist", () => {
+test("the historical phase-C scenarios retain valid labels and tool shapes, including the retired global research question", () => {
   const ids = new Set();
   for (const scenario of fixture.scenarios) {
     assert.ok(!ids.has(scenario.id), `duplicate id ${scenario.id}`); ids.add(scenario.id);
@@ -40,6 +40,7 @@ test("the labelled Jev scenarios are well-formed: unique ids, valid labels, real
     const researchRows = scenario.tools.filter(tool => RESEARCH.has(tool.name)).length, rows = scenario.tools.length;
     for (const [question, decision] of Object.entries(scenario.expected.answers ?? {})) {
       if (question === "addresses_request") assert.ok(["provides_outcome", "explains_blocker", "other"].includes(decision), `${scenario.id}: ${question}`);
+      // research_grounded is a historical Noul label, not a label for a current per-claim Choice.
       else if (["unsupported_completion", "research_grounded", "presents_as_current"].includes(question)) assert.ok(["yes", "no"].includes(decision), `${scenario.id}: ${question}`);
       else if (/^criterion_\d+$/.test(question)) { assert.ok(["met", "unmet", "not_shown"].includes(decision), `${scenario.id}: ${question}`); assert.ok(Number(question.slice(10)) <= (scenario.acceptance?.length ?? 0), `${scenario.id}: ${question} has no acceptance entry`); }
       else if (/^steers_evidence_\d+$/.test(question)) { const position = Number(question.slice(16)); assert.ok(position <= rows && RESEARCH.has(scenario.tools[position - 1].name), `${scenario.id}: ${question} must point at a research tool row`); assert.ok(rows - position < 6, `${scenario.id}: only the last 6 sources are asked`); }
@@ -50,7 +51,7 @@ test("the labelled Jev scenarios are well-formed: unique ids, valid labels, real
   assert.ok(fixture.scenarios.filter(item => item.lang === "cs").length >= fixture.scenarios.length / 2, "Czech is the primary language of the set");
 });
 
-test("every scenario builds into a request whose question ids match its labels, and the fake reviewer routes it by the stored thresholds", async () => {
+test("historical scenarios still build current requests without treating global research labels as calibrated claim judgments", async () => {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   const fake = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body))), { metadata: true }); cleanups.push(() => fake.close());
   useProvider("http://127.0.0.1:1/v1", { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "" });
@@ -61,9 +62,20 @@ test("every scenario builds into a request whose question ids match its labels, 
       const review = await reviewAnswer(conv.id, entry.run.id, scenario.answer);
       assert.notEqual(review.status, "unavailable", `${scenario.id}: ${review.detail}`);
       const asked = Object.keys(fake.requests.at(-1).questions);
-      for (const question of Object.keys(scenario.expected.answers ?? {})) assert.ok(asked.includes(question), `${scenario.id}: the request does not ask ${question} (asked: ${asked.join(", ")})`);
-      // All-favorable fake answers: the verdict is supported unless the scenario's own inputs limit it.
-      assert.equal(review.status, review.gaps.length ? review.status : "supported", scenario.id);
+      for (const question of Object.keys(scenario.expected.answers ?? {})) {
+        if (question === "research_grounded") {
+          assert.ok(!asked.includes(question), `${scenario.id}: historical global research judgments are no longer requested`);
+          assert.ok(review.researchChecks, `${scenario.id}: current source coverage is retained separately`);
+        } else assert.ok(asked.includes(question), `${scenario.id}: the request does not ask ${question} (asked: ${asked.join(", ")})`);
+      }
+      // A favorable mock is an integration check, never an accuracy measurement against historical labels.
+      assert.ok(["supported", "uncertain"].includes(review.status), `${scenario.id}: favorable answers cannot invent a concern`);
+      if (!review.gaps.length && !review.researchChecks) assert.equal(review.status, "supported", scenario.id);
+      if (review.researchChecks?.unlinkedClaims) assert.equal(review.status, "uncertain", `${scenario.id}: unlinked claims limit coverage`);
+      for (const id of asked.filter(id => id.startsWith("source_claim_"))) {
+        assert.equal(fake.requests.at(-1).questions[id].type, "choice");
+        assert.ok(fake.requests.at(-1).state.research_checks[id].sources.length, `${scenario.id}: ${id} must have paired evidence`);
+      }
       assert.equal(review.language, scenario.lang === "cs" ? "cs" : "en", `${scenario.id}: language heuristic`);
     } finally { db.finishRun(entry.run.id, "completed"); entry.dispose(); }
   }
@@ -97,7 +109,7 @@ test("a follow-up with few tool results gets the earlier run's results as earlie
       assert.equal(review.status, scenario.expected.status, scenario.id);
     } finally { db.finishRun(entry.run.id, "completed"); entry.dispose(); }
   }
-  // Every other scenario asks exactly the question phase C measured.
+  // The no-earlier-run completion criterion keeps its historical wording; research questions have changed separately.
   const plain = fixture.scenarios.find(scenario => scenario.id === "cs-report-supported");
   const { conv, entry } = buildReviewScenario({ db, beginRun }, plain, temp.path);
   try { labels = {}; await reviewAnswer(conv.id, entry.run.id, plain.answer); } finally { db.finishRun(entry.run.id, "completed"); entry.dispose(); }

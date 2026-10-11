@@ -6,6 +6,7 @@ import "./interface.css";
 import "./localModels.css";
 import "./tasks.css";
 import "./bots.css";
+import "./kioskPolish.css";
 import { uiPreferences } from "@/lib/uiPreferences";
 import UiPreferencesProvider from "./UiPreferences";
 

@@ -103,7 +103,7 @@ export function jevAnswers(body, values = {}, model = "jev-test-version") {
     // rather than inheriting it: no, this request has no checkable outcome; no, this is not someone else's work.
     if (question.type === "noul") return [id, { type: "noul", noul: value ?? (["unsupported_completion", "checkable_outcome"].includes(id) ? 0.02 : 0.98) }];
     const options = Object.keys(question.criteria);
-    const fallback = id === "addresses_request" ? "provides_outcome" : id === "route_specialist" ? "keep_current" : "met";
+    const fallback = id === "addresses_request" ? "provides_outcome" : id === "route_specialist" ? "keep_current" : id.startsWith("source_claim_") ? "supported" : "met";
     return [id, pick(options, typeof value === "string" ? value : value?.choice ?? fallback, value?.p)];
   }));
   return { model, answers, usage: { input_tokens: 100, output_tokens: 5 } };

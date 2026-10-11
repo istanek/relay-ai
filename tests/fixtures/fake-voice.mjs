@@ -6,6 +6,7 @@
  *
  * `--delay <ms>` makes it slow on purpose. A real synthesiser takes seconds, and what happens during those seconds -
  * whether there is a Stop to press before the first sound - is a thing a check needs to be able to stand still in.
+ * `--duration <ms>` pads the fixture with silence so a UI check can stop real playback before its natural end.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -24,10 +25,13 @@ if (delay > 0) await new Promise(resolve => setTimeout(resolve, Math.min(30000, 
 const text = fromStdin ? readFileSync(0, "utf8") : readFileSync(read, "utf8");
 const said = Buffer.from(`${voice ? `[${voice}] ` : ""}${text}`, "utf8");
 if (process.argv.includes("--empty")) { writeFileSync(write, ""); process.exit(0); }
+const duration = Math.max(0, Math.min(30000, Number(argument("--duration") || 0)));
+const pcm = duration ? Buffer.alloc(Math.max(said.length, Math.ceil(duration * 32 / 2) * 2)) : said;
+if (duration) said.copy(pcm);
 
 const header = Buffer.alloc(44);
-header.write("RIFF", 0, "latin1"); header.writeUInt32LE(36 + said.length, 4); header.write("WAVE", 8, "latin1");
+header.write("RIFF", 0, "latin1"); header.writeUInt32LE(36 + pcm.length, 4); header.write("WAVE", 8, "latin1");
 header.write("fmt ", 12, "latin1"); header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20); header.writeUInt16LE(1, 22);
 header.writeUInt32LE(16000, 24); header.writeUInt32LE(32000, 28); header.writeUInt16LE(2, 32); header.writeUInt16LE(16, 34);
-header.write("data", 36, "latin1"); header.writeUInt32LE(said.length, 40);
-writeFileSync(write, Buffer.concat([header, said]));
+header.write("data", 36, "latin1"); header.writeUInt32LE(pcm.length, 40);
+writeFileSync(write, Buffer.concat([header, pcm]));

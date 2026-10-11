@@ -2,6 +2,7 @@
 import WorkerResults from "./WorkerResults";
 import TaskOversight from "./TaskOversight";
 import StageAttachments from "./StageAttachments";
+import ResearchChecksView, { sourceCheckIds } from "./ResearchChecksView";
 import { memo, useMemo, useState } from "react";
 import { ExportObsidianButton } from "./ObsidianSettings";
 import type { AgentRun, Attachment, RunReceipt, RunStats, ToolStageState } from "@/lib/types";
@@ -45,6 +46,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
   const commands = useMemo(() => (receipt?.commands ?? []).filter(command => typeof command?.command === "string"), [receipt]);
   const verification = receipt?.verification, notice = runNotice(run, error), review = reviewSummary(receipt?.semanticReview);
   const brief = useMemo(() => continuationBrief(receipt?.semanticReview), [receipt]);
+  const researchIds = useMemo(() => receipt?.semanticReview ? sourceCheckIds(receipt.semanticReview) : new Set<string>(), [receipt]);
   // tokensPerSecond divides by the whole run, tools and review included; the model's own rate is shown beside it when measured.
   const generation = typeof stats?.speed?.decodeTps === "number" ? stats.speed.decodeTps : null;
   if (!run && !stats && !error) return null;
@@ -97,10 +99,11 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
       <strong>{review?.label}</strong><p>{review?.detail}</p>
       {(receipt.semanticReview.status === "unavailable" || receipt.semanticReview.status === "concern") && review?.detail !== receipt.semanticReview.detail && <p>{receipt.semanticReview.detail}</p>}
       {receipt.semanticReview.advisory && <p className="sp-modal-note">{receipt.semanticReview.advisory}</p>}
-      <ul className="sp-jev-criteria" aria-label="Jev decisions">{reviewRows(receipt.semanticReview).map(row => <li key={row.id} data-tone={row.tone}><span aria-hidden="true">{row.tone === "ok" ? "✓" : row.tone === "flag" ? "!" : row.tone === "unclear" ? "?" : "○"}</span><span>{row.label}: <strong>{row.decision}</strong> <small>{row.figure}</small></span></li>)}</ul>
+      <ul className="sp-jev-criteria" aria-label="Jev decisions">{reviewRows(receipt.semanticReview).filter(row => !researchIds.has(row.id)).map(row => <li key={row.id} data-tone={row.tone}><span aria-hidden="true">{row.tone === "ok" ? "✓" : row.tone === "flag" ? "!" : row.tone === "unclear" ? "?" : "○"}</span><span>{row.label}: <strong>{row.decision}</strong> <small>{row.figure}</small></span></li>)}</ul>
+      <ResearchChecksView review={receipt.semanticReview} />
       {reviewGapNotes(receipt.semanticReview).length > 0 && <p className="sp-modal-note">Review inputs: {reviewGapNotes(receipt.semanticReview).join(" · ")}.</p>}
       <p className="sp-modal-note">Decisions apply Jev's thresholds to the criteria above; they are not the probability that the answer is true.</p>
-      {receipt.semanticReview.evidenceBytes && <p>Tool result text supplied to Jev: {receipt.semanticReview.evidenceBytes.supplied.toLocaleString()} / {receipt.semanticReview.evidenceBytes.original.toLocaleString()} bytes{receipt.semanticReview.evidenceBytes.omittedTools > 0 ? ` · ${receipt.semanticReview.evidenceBytes.omittedTools} earlier tools omitted` : ""}.</p>}
+      {receipt.semanticReview.evidenceBytes && <p>General review tool text: {receipt.semanticReview.evidenceBytes.supplied.toLocaleString()} / {receipt.semanticReview.evidenceBytes.original.toLocaleString()} bytes{receipt.semanticReview.evidenceBytes.omittedTools > 0 ? ` · ${receipt.semanticReview.evidenceBytes.omittedTools} earlier tools omitted` : ""}.{receipt.semanticReview.researchChecks && " The paired source passages are listed separately above."}</p>}
       <small>{receipt.semanticReview.model} · {receipt.semanticReview.ms} ms · inputs {receipt.semanticReview.coverage}</small>
     </div>}
     {sources.length > 0 && <ul>{sources.map((source, index) => <li key={index}><a href={source.url} target="_blank" rel="noreferrer">{source.title && !/^\d+$/.test(source.title.trim()) ? source.title : source.url.replace(/^https?:\/\//, "")}</a></li>)}</ul>}

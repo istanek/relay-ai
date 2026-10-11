@@ -33,7 +33,7 @@ export type RepeatGuard = { previousActions: string; repeated: number };
 /** What the user has seen so far, so a retracted candidate can restore it. */
 export type ProseState = { hadProse: boolean; visibleProse: string };
 /** How the run ends: the reason, the status a closing turn adopts, and the final status. */
-/** repairNote: set when a review concern retracts an answer; the next round tells it once as a note (lib/runContext.ts), then it expires. */
+/** repairNote: retained for the shared loop-note shape; Jev's advisory completion review no longer sets it. */
 export type LoopVerdict = { finalReason: string; closingStatus: RunStatus; status: RunStatus; stagnating: boolean; repairNote?: string };
 
 export function runStats(ledger: RunLedger, started: number, endpointLabel: string): RunStats {

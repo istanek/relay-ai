@@ -1,4 +1,61 @@
-# Technical handoff: RTX Spark AI 1.0.4
+# Technical handoff: RTX Spark AI
+
+## Current release checkpoint — 11 October 2026, 1.6.0
+
+Version **1.6.0** follows 1.5.0. See [release notes](RELEASE-1.6.0.md) for downloads,
+validation and platform limits, and [NEXT-ROUND.md](NEXT-ROUND.md) for remaining work.
+The [supplementary release history](RELEASE-1.6.0-HISTORY.md) covers the earlier
+main-branch changes since the 1.5.0 tag, including dictation and cloud voice settings.
+The 1.0.4 engineering history below is retained for context. Current behavior:
+
+- Automatic read-aloud queues complete sentences while the answer is streaming. It excludes
+  reasoning/tool arguments and code blocks, and stops on navigation, new requests and Stop.
+  Manual Read aloud takes precedence even before automatic voice settings finish loading.
+- Jev is advisory, as selected by the user: it cannot trigger an automatic rewrite. Research
+  checks pair cited claims with recorded passages and distinguish support, contradiction and
+  insufficient evidence. See [targeted checks](JEV-TARGETED-CHECKS.md) and the
+  [audit](JEV-AUDIT-2026-10-11.md). Deterministic artifact/check recovery remains active.
+- UI polish adapts system typography and restrained control depth from Retail Kiosk v5.0.2;
+  the original kiosk is read-only. `app/kioskPolish.css` contains the adaptation, including
+  the user-approved solid composer background in black mode.
+- Download/import journal replacement retries transient Windows file locks.
+
+Windows ARM64 and x64 packages use the audited staging/NSIS extraction workflow in
+[RELEASING.md](RELEASING.md). Development and release validation use isolated profiles;
+the user's installed application/profile is not modified by that validation. Do not use
+the earlier engineering sections below as the current release status.
+
+### 1.6.0 release validation
+
+- Clean `npm ci`, lint (zero errors; 31 existing unused-binding warnings), TypeScript,
+  **1,202/1,202 regression tests**, production build and bundle passed.
+- Real-Electron speech checks passed with local mock providers, including speech before
+  response completion and manual playback taking precedence over delayed voice settings.
+  The advisory/source-check and light/dark/black UI checks passed during development;
+  live Jev accuracy and real-provider voice latency were not measured.
+- Both Windows installers passed the actual NSIS decoder plus SHA-256 comparison:
+  **17,780 files for x64**, **17,779 for ARM64**. Payload and known-credential audits passed.
+- Architecture/manifest audit passed for both packages, including ten native dependencies
+  per architecture and the previously reviewed shared 32-bit NSIS elevation helper.
+  The audit now honors `ELECTRON_BUILDER_CACHE` while keeping the exact helper hash check.
+- Packaged smoke checks passed outside the checkout with fresh profiles: ARM64 native,
+  x64 emulated on this Windows ARM host. Checks include API authorization, encrypted storage,
+  native PDF rendering, DOCX/text attachments and a mock chat. Separate Intel/AMD hardware
+  and macOS were not tested. The smoke fixture now selects the real app window, not its splash.
+- The compaction regression no longer assumes a fixed count of steps, which varied with the
+  length of the checkout path. It checks the actual hysteresis thresholds and retains the
+  existing preservation/non-growth assertions. No production compaction behavior changed.
+
+Local proof locations (ignored, not required by a fresh clone): `.release/release-1.6.0-*.log`,
+`.release/release-1.6.0-source-proof.json` (308 matching product source files), and
+`.release/release-1.6.0-build/tests/.tmp/` (`release-arch-proof.json`, `ui-packaged/*-proof.json`).
+Speech proofs are in `.release/speech-stream-20261011/tests/.tmp/ui-read-aloud/`.
+Installers, SHA256SUMS and payload manifests are in `.release/release-1.6.0-build/dist/`;
+they are published as GitLab release assets, not committed into source history.
+At release preparation, GitLab's `verify` job was pending without an assigned Windows
+runner. The checks above were performed locally; a pending CI pipeline is not a CI pass.
+
+## Earlier engineering record
 
 Updated 2026-09-22. Start here when continuing on another computer or assigning
 the repository to another coding agent. Private profiles, credentials, model

@@ -1,7 +1,69 @@
 # What to do next
 
+Release 1.6.0 collects the 11 October changes below. See [release notes](RELEASE-1.6.0.md)
+for its final validation. Earlier statements that these changes had no installer describe
+their development checkpoints. Release review also fixed manual Read aloud being interrupted
+if automatic voice settings finished loading afterward, with a gated UI regression.
+
 Ordered by what it costs to leave alone, not by what is interesting to build. Each item says where
 the detail lives; the sections below and the dated findings at the end of this file are the evidence.
+
+**11 October 2026 — kiosk visual adaptation.** At the user's request, the harness borrows
+system-font headings, Segoe UI body text, static beveled controls, clearer edges and shallow panel
+shadows from Retail Kiosk **v5.0.2**, commit `8c0009cbfd3918656ed79e5df539fb41913400a4`.
+The inspected sources were `focus-home.css` and `focus-conversation.css` in the exact tagged
+revision, cloned separately under the ignored `.release/kiosk-design-v5.0.2` directory. The
+original kiosk checkout was not modified. `app/kioskPolish.css`, imported last by `layout.tsx`,
+adapts those mechanisms to the harness's compact navigation, purple accent and light/dark/black
+themes. Retail hero/gallery layouts, animations, branding assets and external fonts were not copied.
+
+User feedback on the black theme: the composer's beveled gradient read as a horizontal stripe.
+The message composer now uses a solid theme surface; its border and focus state remain visible.
+
+The model download/import journal now uses the existing bounded `replaceFile` retry helper.
+The full test run exposed a transient Windows `EPERM` during rename; the fix and a deterministic
+file-lock regression preserve the previous journal and model files while retrying replacement.
+
+**11 October 2026 — targeted source checks.** The user requested the next step from the audit:
+cited claims are paired with recorded passages and judged as supported, contradicted or not shown.
+Missing links and omitted checks stay neutral; Jev remains advisory. A Source checks disclosure
+shows each claim and its exact supplied text/provenance. This replaces new global research_grounded
+questions, preserving historical receipts. See [mechanism and limits](JEV-TARGETED-CHECKS.md).
+The parser and mock tests establish source attribution and routing, not live judgment accuracy.
+
+Validation of the targeted checks and visual adaptation: **1,202/1,202 node tests**, TypeScript,
+isolated production build and bundle passed. The extended `ui-jev-review` also passed: source support,
+contradiction, insufficient/missing passages, original-answer preservation, reload persistence,
+unsafe historical metadata, all three explicit themes, and the opaque sticky-header regression. Local proofs and application-only
+captures are under `.release/speech-stream-20261011/tests/.tmp/ui-jev-review/`;
+the full unit log is `tests/.tmp/targeted-jev-full-test-final.log`. The parser also retains literal
+identifiers, approximations and Windows paths; earlier sources remain available for cited
+follow-ups without making ordinary thanks a research task. No real Jev accuracy evaluation or
+paid provider calls were performed, and the installed app/profile was not updated.
+
+**11 October 2026 — live speech and advisory Jev.** Automatic speech now receives complete sentences
+while the same model response is still streaming; it no longer waits for a completed round. It holds
+unfinished text/Markdown, prefetches one audio piece, flushes the final tail, and stops on navigation,
+new requests or Stop. Stop and errors suppress the remaining automatic queue; manual Read aloud
+still works. The TTS endpoint still buffers each audio response, so provider latency remains.
+
+The user selected **advisory Jev, without automatic rewriting** after the
+[new audit](JEV-AUDIT-2026-10-11.md). A concern no longer purchases an extra main-model turn. Review
+status/evidence and deterministic file/check repair remain. The audit identifies an incorrect review
+unit for appended corrections, flaws in the `--front` evaluation, broad evidence-poor research
+judgments and incomplete auxiliary-call accounting. Those evaluation/accounting fixes remain open;
+do not run the existing paid front evaluation as an accuracy measurement. The voice bullets below
+that propose future per-sentence streaming describe the earlier state and are superseded here.
+
+Validation for this change: **1,175/1,175 node tests**, TypeScript, and an isolated production build
+plus bundle passed. `ui-read-aloud` used real Electron audio playback and a local fake voice: the
+first sentence played while the same model response was still held open. It also checked Stop
+before synthesis completed, buffered responses, queued user turns, navigation, new runs and visible
+speech errors. `ui-jev-review` passed with mock providers: a concern preserves the original answer
+and issues no corrective model call, including after reopening the chat; deterministic recovery,
+Diagnostics and scheduled delivery remain intact. These checks do not measure real TTS latency or
+Jev judgment accuracy. Evidence is in `.release/speech-stream-20261011/tests/.tmp/`; this was not an
+installer build, and the installed application/profile was not updated.
 
 **Closed on 2026-10-09.** A finished run no longer folds away what it did: the steps stay as one line under
 the answer, and the list opens in place. Deleting a chat now says what it leaves behind and offers to forget

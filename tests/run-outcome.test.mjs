@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, db, finishRun, getRun, listMessages } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, db, finishRun, getRun, listMessages, saveReceipt } from "../lib/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
@@ -110,14 +110,13 @@ test("abstention: Jev without a clear judgment completes the run, visibly not ve
   assert.deepEqual(finished.map(line => [line.status, line.review]), [["completed", "not_verified"], ["completed", "supported"]], "run.finished tells a verified completion from a not verified one.");
 });
 
-test("needs_review: a Jev concern that survives its one repair", async () => {
+test("needs_review: a Jev concern remains advisory with one unchanged answer and one review", async () => {
   const { provider, jev } = await setup((_body, response, count) => reply(response, { content: `All tests passed (attempt ${count}).` }), { unsupported_completion: .95 });
   const { run, rows } = await task("Run the tests.");
   assert.equal(run.status, "needs_review");
-  assert.equal(provider.requests.length, 2); assert.equal(jev.requests.length, 2, "The first concern buys one correction round; the second goes to the user.");
-  // The flagged answer keeps its place: a concern adds a correction under it rather than taking it off the screen.
-  assert.equal(rows.filter(row => row.role === "assistant" && row.state === "rejected").length, 0);
-  assert.equal(rows.filter(row => row.role === "assistant" && row.content.trim()).length, 2, "both the flagged answer and its correction are kept");
+  assert.equal(provider.requests.length, 1); assert.equal(jev.requests.length, 1, "A concern records one advisory review without another model round.");
+  assert.equal(rows.filter(row => row.role === "assistant" && ["rejected", "corrected"].includes(row.state)).length, 0);
+  assert.deepEqual(rows.filter(row => row.role === "assistant" && row.content.trim()).map(row => row.content), ["All tests passed (attempt 1)."], "The original answer is retained unchanged.");
   const review = runReview(run);
   assert.equal(review.status, "concern"); assert.equal(reviewRoute(review), "needs_review"); assert.equal(run.error, review.detail);
   assert.equal(reviewSummary(review).label, "Jev: concern found");
@@ -397,45 +396,55 @@ test("completed: an abstention between step R's cuts and the owner's 2026-10-01 
   assert.equal(jev.requests.length, 2, "No repair round: an abstention is not a concern.");
 });
 
-test("completed: an abstention on the answer repaired after a concern; that answer is what the user gets, marked not verified", async () => {
-  let judge;
-  const repaired = "I ran the tests, but their result was not recorded, so I cannot confirm that they passed.";
-  ({ judge } = await setup((_body, response, count) => {
-    // The repair round: Jev can no longer decide on the corrected answer, and does not lean toward a problem.
-    if (count === 2) judge.values = { unsupported_completion: .45 };
-    reply(response, { content: count === 1 ? "All tests passed." : repaired });
-  }, { unsupported_completion: .95 }));
-  const { run, rows } = await task("Run the tests.");
-  assert.deepEqual([run.status, run.error], ["completed", ""]);
-  assert.equal(rows.filter(row => row.role === "assistant" && row.state === "rejected").length, 0, "the flagged answer is not taken back");
-  assert.equal(rows.filter(row => row.role === "assistant" && row.content).at(-1).content, repaired, "the correction is the last thing written");
-  const review = runReview(run);
-  assert.deepEqual([review.status, reviewRoute(review), reviewSummary(review).label], ["uncertain", "not_verified", "Jev: not verified"]);
-  assert.equal(runNotice(run), null);
-  assert.deepEqual(rows.filter(row => row.name === "review_answer").map(row => row.state), ["warning", "unverified"], "The withdrawn answer's concern stays visible among the steps.");
-  assert.deepEqual((await reopenedReviewSteps(run.conversation_id)).map(([state]) => state), ["warning", "unverified"], "Reopened, the steps still say so.");
-});
-
-test("completed: concern, repair, then favorable judgments on excerpts only; reopened, the withdrawn answer's concern is still a warning step", async () => {
-  // The run's receipt holds only its last review (a partial one here), so the earlier concern must keep the state it was stored with.
-  let judge, temp;
-  const repaired = "The log is too long to confirm every check from the part I read; the checks I saw passed.";
-  ({ judge, temp } = await setup((_body, response, count) => {
+test("needs_review: an advisory concern on excerpted evidence retains its first answer and warning after reopening", async () => {
+  const { temp, provider, jev } = await setup((_body, response, count) => {
     if (count === 1) return reply(response, { calls: [{ name: "read_file", args: { path: "checks.log" } }] });
-    // The repair round: Jev now judges favorably, but it saw an excerpt of the long log only.
-    if (count === 3) judge.values = {};
-    reply(response, { content: count === 2 ? "All 3000 checks passed." : repaired });
-  }, { unsupported_completion: .95 }));
+    reply(response, { content: "All 3000 checks passed." });
+  }, { unsupported_completion: .95 });
   writeFileSync(join(temp.path, "checks.log"), Array.from({ length: 3000 }, (_, index) => `check ${index + 1} passed`).join("\n"));
   const { run, rows } = await task("Run the checks and report the result.");
-  assert.deepEqual([run.status, run.error], ["completed", ""]);
+  assert.equal(run.status, "needs_review");
+  assert.equal(provider.requests.length, 2, "One read_file tool round and one answer; no corrective model round.");
+  assert.equal(jev.requests.length, 1);
   const review = runReview(run);
-  assert.deepEqual([review.status, review.gaps.includes("evidence_truncated"), reviewRoute(review), reviewSummary(review).label], ["uncertain", true, "not_verified", "Jev: not verified"]);
-  const stored = rows.filter(row => row.name === "review_answer");
-  assert.deepEqual(stored.map(row => row.state), ["warning", "unverified"]);
-  assert.match(stored[0].detail, /^Jev flagged a completion claim without supporting evidence\./);
-  assert.deepEqual(await reopenedReviewSteps(run.conversation_id), [["warning", stored[0].detail], ["unverified", "Partial review: favorable judgments on excerpts; full evidence was not verified."]],
-    "Only the run's last review is read from its receipt; the concern on the withdrawn answer keeps its warning and its reason.");
+  assert.deepEqual([review.status, review.gaps.includes("evidence_truncated"), reviewRoute(review), reviewSummary(review).label], ["concern", true, "needs_review", "Jev: concern found"]);
+  assert.equal(run.error, review.detail);
+  const reviews = rows.filter(row => row.name === "review_answer");
+  assert.deepEqual(reviews.map(row => row.state), ["warning"]);
+  assert.match(reviews[0].detail, /^Jev flagged a completion claim without supporting evidence\./);
+  assert.deepEqual(rows.filter(row => row.role === "assistant" && row.content.trim()).map(row => [row.content, row.state]), [["All 3000 checks passed.", "done"]]);
+  assert.deepEqual(await reopenedReviewSteps(run.conversation_id), [["warning", reviews[0].detail]], "Reopening preserves the advisory concern.");
+});
+
+test("historical corrected and withdrawn answers keep their original review steps and final not-verified receipt", async () => {
+  const { temp, provider, jev } = await setup((_body, response) => reply(response, { content: "Unused." }));
+  const concern = "Jev flagged a completion claim without supporting evidence.";
+  for (const state of ["corrected", "rejected"]) {
+    const conversation = createConversation(`Historical ${state}`, "spark"), entry = beginRun(conversation.id, temp.path, "test", "test-model");
+    const finalReview = state === "corrected" ? stored({ unsupported_completion: N(.45) }) : stored({}, ["evidence_truncated"]);
+    addMessage(conversation.id, "user", "Run the checks.", { runId: entry.run.id });
+    addMessage(conversation.id, "assistant", "All checks passed.", { runId: entry.run.id, state, detail: concern });
+    const reviewStep = (id, stepState, detail) => {
+      addMessage(conversation.id, "assistant", "", { runId: entry.run.id, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "review_answer", arguments: "{}" } }]) });
+      addMessage(conversation.id, "tool", "{}", { runId: entry.run.id, toolCallId: id, name: "review_answer", state: stepState, detail });
+    };
+    reviewStep(`first-${state}`, "warning", concern);
+    addMessage(conversation.id, "assistant", "The available evidence does not confirm every check.", { runId: entry.run.id });
+    reviewStep(`last-${state}`, "unverified", "Stored review detail.");
+    finishRun(entry.run.id, "completed"); entry.dispose();
+    saveReceipt(entry.run.id, { semanticReview: finalReview });
+    const reopened = await reopenedReviewSteps(conversation.id);
+    assert.deepEqual(reopened[0], ["warning", concern]);
+    assert.equal(reopened[1][0], "unverified");
+    assert.equal(runNotice(getRun(entry.run.id)), null);
+    const snapshot = await (await conversationRoute(new Request(`http://localhost/api/conversations/${conversation.id}`), { params: Promise.resolve({ id: conversation.id }) })).json();
+    const parts = toTurns(snapshot.messages, snapshot.runs).flatMap(turn => turn.responses ?? []);
+    const original = parts.find(part => part.content === "All checks passed.");
+    assert.ok(original, "The historical original answer remains available.");
+    assert.equal(Boolean(original.withdrawn), state === "rejected");
+    assert.ok(parts.some(part => part.content === "The available evidence does not confirm every check."));
+  }
+  assert.equal(provider.requests.length, 0); assert.equal(jev.requests.length, 0, "Historical rendering makes no new provider requests.");
 });
 
 test("needs_review: a repeated action loop ends the run before any review could complete it", async () => {

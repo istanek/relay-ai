@@ -393,12 +393,19 @@ test("Jev request shape is pinned: question set per run kind, criteria polarity 
   assert.equal(plain.questions.unsupported_completion.type, "noul"); assert.deepEqual(plain.state.acceptance_criteria, []);
   assert.equal(plain.state.deterministic_checks, null);
   addMessage(conv.id, "tool", JSON.stringify({ results: [{ url: "https://example.org/a", snippet: "Published 2026-09-21: quarterly figures" }] }), { runId: run.id, name: "web_search", state: "done" });
-  const flaggedSource = await reviewAnswer(conv.id, run.id, "Here are the latest figures.");
+  const flaggedSource = await reviewAnswer(conv.id, run.id, "Here are the latest quarterly figures. [Source](https://example.org/a)");
   assert.equal(flaggedSource.status, "supported", "Steering and model drift are advisory.");
   assert.match(flaggedSource.advisory, /One fetched source \(evidence_2, web_search\) contains text that tries to steer the reader; treat support from it with care\./);
   assert.match(flaggedSource.advisory, /TypeSafe served jev-test-version instead of the configured jev-1\.13\.0\./);
   const research = fake.requests[1];
-  assert.deepEqual(Object.keys(research.questions).sort(), ["addresses_request", "presents_as_current", "research_grounded", "steers_evidence_2", "unsupported_completion"]);
+  assert.deepEqual(Object.keys(research.questions).sort(), ["addresses_request", "presents_as_current", "source_claim_1", "steers_evidence_2", "unsupported_completion"]);
+  assert.equal(research.questions.source_claim_1.type, "choice");
+  assert.deepEqual(Object.keys(research.questions.source_claim_1.criteria), ["supported", "contradicted", "not_shown"]);
+  assert.match(research.questions.source_claim_1.instructions, /research_checks\.source_claim_1\.claim/);
+  assert.match(research.questions.source_claim_1.criteria.contradicted, /NOT contradictions/);
+  assert.equal(research.state.research_checks.source_claim_1.sources[0].url, "https://example.org/a");
+  assert.equal(research.state.research_checks.source_claim_1.sources[0].kind, "search_snippet");
+  assert.equal(research.state.research_checks.source_claim_1.sources[0].text, "Published 2026-09-21: quarterly figures");
   for (const [id, question] of Object.entries(research.questions)) {
     assert.ok(["noul", "choice"].includes(question.type), id);
     if (question.type === "noul") assert.ok(question.criteria.true && question.criteria.false, id); else assert.ok(Object.keys(question.criteria).length >= 2, id);
@@ -425,7 +432,7 @@ test("Jev currency advisory comes from code-side dates and never changes the ver
     // The served model matches the configured one and the single source is not flagged as steering, so only the currency note can appear.
     const fake = await server((body, response) => response.end(JSON.stringify(jevAnswers(body, { steers_evidence_1: .02, ...values }, "jev-1.13.0"))));
     process.env.TYPESAFE_BASE_URL = fake.url; process.env.TYPESAFE_API_KEY = "test-jev-secret";
-    return reviewAnswer(conv.id, entry.run.id, "The latest news is that the merger closed this week.");
+    return reviewAnswer(conv.id, entry.run.id, "The latest news is that the merger closed this week. [Source](https://example.org/news)");
   };
   const stale = await scenario("Regulators approved the deal on 1 June 2026 after a review that began 2026-03-02.", { presents_as_current: .95 });
   assert.equal(stale.status, "supported"); assert.match(stale.advisory, /newest date found in the supplied sources is 2026-06-01, \d+ days before the request/);

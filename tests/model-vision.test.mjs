@@ -7,7 +7,7 @@ import fs from "node:fs";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, symlinkSync, readdirSync, renameSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { closeDb, createConversation, finishRun } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { isImageProjector, isModelWeightFile } from "../lib/modelFiles.ts";
@@ -115,6 +115,27 @@ test("existing snapshot adds only the missing component, reuses verified files, 
   assert.equal(h.requests.filter(url => url.includes("/resolve/")).length, 1);
   unlinkSync(join(s.directory, "mmproj-F16.gguf")); assert.equal(modelImageSupport(s.file, modelHome()).canPrepare, true);
   const repair = await prepareModelImageSupport(s.file); assert.equal((await settled(repair.id)).status, "completed"); assert.equal(h.requests.filter(url => url.includes("/resolve/")).length, 2);
+});
+
+test("a transient Windows journal lock retains the previous record and still records the completed transfer", async () => {
+  setup(); await hub(); const s = snapshot(), rename = fs.renameSync;
+  let contention = 0, previous;
+  mock.method(fs, "renameSync", (source, target) => {
+    if (!contention && dirname(String(target)) === join(modelHome(), ".downloads") && String(target).endsWith(".json") && existsSync(target)) {
+      contention++;
+      previous = JSON.parse(readFileSync(target, "utf8"));
+      assert.equal(previous.status, "downloading");
+      assert.equal(JSON.parse(readFileSync(source, "utf8")).kind, "image-support");
+      throw Object.assign(new Error("Fixture: journal target is temporarily open"), { code: "EPERM" });
+    }
+    return rename(source, target);
+  }); syncBuiltinESMExports();
+  const job = await prepareModelImageSupport(s.file), done = await settled(job.id);
+  assert.equal(contention, 1, "The existing journal replacement hit the injected Windows lock.");
+  assert.equal(previous.id, job.id);
+  assert.equal(done.status, "completed", done.error);
+  assert.deepEqual(JSON.parse(readFileSync(join(modelHome(), ".downloads", `${job.id}.json`), "utf8")), done);
+  assert.deepEqual(readFileSync(s.file), weight);
 });
 
 test("failed and cancelled image transfers preserve text weights and original metadata", async () => {
