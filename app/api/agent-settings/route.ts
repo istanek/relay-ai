@@ -31,6 +31,9 @@ export async function POST(request: Request) {
     for (const [key, [min, max]] of Object.entries(ranges)) {
       if (!Number.isInteger(body[key]) || body[key] < min || body[key] > max) throw new Error(`${key} must be from ${min} to ${max}.`);
     }
+    // Older clients omit this field; saving another setting must keep their existing allowance.
+    const maxTaskRequests = body.maxTaskRequests === undefined ? harnessSettings().maxTaskRequests : body.maxTaskRequests;
+    if (!Number.isInteger(maxTaskRequests) || maxTaskRequests < 1 || maxTaskRequests > 1000) throw new Error("Model requests per task must be a whole number from 1 to 1000.");
     const reservedInput = reservedInputTokens();
     const minimumContext = Math.ceil((body.maxOutputTokens + reservedInput) / 1000) * 1000;
     if (body.contextTokens < minimumContext) throw new Error(`Use at least ${minimumContext.toLocaleString("en-US")} context tokens for this output limit and the current tools, or lower the output limit.`);
@@ -61,7 +64,7 @@ export async function POST(request: Request) {
     if (body.saveAttachments !== undefined && typeof body.saveAttachments !== "boolean") throw new Error("Choose whether to save chat attachments into the workspace.");
     // An older client that does not send the switch keeps the saved choice.
     const saveAttachments = body.saveAttachments ?? harnessSettings().saveAttachments;
-    const settings: HarnessSettings = { maxRounds: body.maxRounds, maxRunSeconds: body.maxRunSeconds, contextTokens: body.contextTokens,
+    const settings: HarnessSettings = { maxTaskRequests, maxRounds: body.maxRounds, maxRunSeconds: body.maxRunSeconds, contextTokens: body.contextTokens,
       maxOutputTokens: body.maxOutputTokens, reducerEndpoint, reducerModel, typeSafeEnabled, typeSafeModel, approvalMode, saveAttachments };
     if (newKey || body.removeTypeSafeKey === true) values.TYPESAFE_API_KEY = newKey;
     if (body.removeTypeSafeKey === true) cleared.add("TYPESAFE_API_KEY");

@@ -1,5 +1,30 @@
 # What to do next
 
+**12 October 2026 — user-test fixes and a research extension.** Coding now renders
+one chronological main/worker/review timeline, with explicit pending review and a
+durable review request reserve. Acceptance checks reject nested inline PowerShell
+and distinguish exit-code success from stdout matching. At the user's request,
+Jev also optionally prioritizes existing web search results by snippet relevance,
+keeping every result and the provider order on uncertainty/outage. This one bounded
+batch is metered; coding skips it and Jev stays advisory. Live relevance accuracy
+and startup-Jev accounting remain open. Latest validation and the morning test
+launcher supersede older counts below; see [TECHNICAL-HANDOFF.md](TECHNICAL-HANDOFF.md).
+
+**Development after 1.6.0 — 11 October 2026.** The approved next round adds explicit
+main/worker coding orchestration, automatic project checks, recorded text diffs with
+guarded Undo, a five-task benchmark and repaired Jev front evaluation. Windows ARM64
+is the primary target; CI configuration and native-host checks are prepared for one
+runner, with actual registration still pending. See the current checkpoint in
+[TECHNICAL-HANDOFF.md](TECHNICAL-HANDOFF.md) and its linked implementation notes.
+Mock benchmark results are not live model/Jev accuracy measurements. The front fixture
+now has explicit labels and retains context/abstentions; auxiliary cost accounting and
+representative paid/live calibration remain separate work.
+This development round passed 1,253 tests (one POSIX-only skip), TypeScript,
+production build/bundle, both real-Electron orchestration/diff checks and all five
+mock benchmark tasks. The test launcher and complete evidence paths are in the
+technical handoff. Remaining integration work is runner registration and its first
+actual GitLab pipeline; live model-quality calibration remains unmeasured.
+
 Release 1.6.0 collects the 11 October changes below. See [release notes](RELEASE-1.6.0.md)
 for its final validation. Earlier statements that these changes had no installer describe
 their development checkpoints. Release review also fixed manual Read aloud being interrupted

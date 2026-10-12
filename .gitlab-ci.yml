@@ -3,57 +3,74 @@ stages:
   - package
 
 variables:
-  WINDOWS_RUNNER_TAG: windows
+  WINDOWS_RUNNER_TAG: windows-arm64
+  WINDOWS_RUNNER_ARCH: arm64
   MACOS_RUNNER_TAG: macos
+  MACOS_RUNNER_ARCH: arm64
 
-# Every branch push and merge request runs lint, the regression suite and the
-# type check. Lint goes first: it is the cheapest of the three and it is the only
-# one that reads every file, so a syntax slip fails in seconds instead of twenty minutes. The suite needs Windows (PowerShell command tests, Job Objects) and
-# Node 22.13+ on the runner. Electron's binary is not needed for tests, so
-# install scripts are skipped; sharp and canvas ship prebuilt platform packages.
+# One native ARM64 Windows runner is sufficient. x64 packaging on that runner is
+# a cross-build, not a native x64 test. See docs/WINDOWS-ARM64-RUNNER.md.
+# Every job uses the same branch/MR/tag selection. Only duplicate branch pushes
+# are suppressed; manual and triggered branch pipelines remain available.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS && $CI_PIPELINE_SOURCE == "push"
+      when: never
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG
+    - when: never
+
 verify:
   stage: verify
   tags:
     - $WINDOWS_RUNNER_TAG
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    # A branch with an open merge request gets the merge-request pipeline only, not a second branch pipeline.
-    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUEST_IID
-      when: never
-    - if: $CI_COMMIT_BRANCH
+    - when: on_success
   interruptible: true
   timeout: 45 minutes
   cache:
     key:
+      prefix: windows-$WINDOWS_RUNNER_ARCH
       files:
         - package-lock.json
     paths:
       - .npm/
   script:
-    - npm ci --ignore-scripts --cache .npm --prefer-offline
-    - npm run lint
-    - npm test
-    - npm run typecheck
+    - node scripts/check-ci-host.mjs --expected-arch=$env:WINDOWS_RUNNER_ARCH
+    # Electron is not needed by node tests; native modules ship platform packages.
+    - npm.cmd ci --ignore-scripts --cache .npm --prefer-offline
+    - node scripts/check-ci-host.mjs --expected-arch=$env:WINDOWS_RUNNER_ARCH --native-modules
+    - npm.cmd run lint
+    - npm.cmd test
+    - npm.cmd run typecheck
   artifacts:
-    when: on_failure
+    when: always
     expire_in: 7 days
     paths:
-      - tests/.tmp/**/*.log
+      - tests/.tmp/ci-host-proof.json
 
 windows-preview:
   stage: package
   tags:
     - $WINDOWS_RUNNER_TAG
-  when: manual
+  rules:
+    - when: manual
+      allow_failure: true
+  needs:
+    - job: verify
+      artifacts: false
+  resource_group: windows-packaging
+  timeout: 90 minutes
   parallel:
     matrix:
-      - BUILD_ARCH: [x64, arm64]
+      - BUILD_ARCH: [arm64, x64]
   script:
-    - npm ci
-    - npm run lint
-    - npm test
-    - npm run typecheck
-    - npm run dist
+    - node scripts/check-ci-host.mjs --expected-arch=$env:WINDOWS_RUNNER_ARCH
+    - npm.cmd ci
+    - node scripts/check-ci-host.mjs --expected-arch=$env:WINDOWS_RUNNER_ARCH --native-modules
+    - npm.cmd run dist
+    - node scripts/audit-release-architecture.mjs --arch=$env:BUILD_ARCH
   artifacts:
     name: windows-$BUILD_ARCH-$CI_COMMIT_SHORT_SHA
     expire_in: 30 days
@@ -61,17 +78,29 @@ windows-preview:
       - dist/*.exe
       - dist/SHA256SUMS.txt
       - dist/manifest-*.json
+      - tests/.tmp/ci-host-proof.json
+      - tests/.tmp/release-arch-proof.json
 
+# Optional: these jobs require a separate Mac and never block Windows verify.
 macos-preview:
   stage: package
   tags:
     - $MACOS_RUNNER_TAG
-  when: manual
+  rules:
+    - when: manual
+      allow_failure: true
+  needs:
+    - job: verify
+      artifacts: false
+  resource_group: macos-packaging
+  timeout: 90 minutes
   parallel:
     matrix:
       - BUILD_ARCH: [arm64, x64]
   script:
+    - node scripts/check-ci-host.mjs --expected-platform=darwin --expected-arch=$MACOS_RUNNER_ARCH
     - npm ci
+    - node scripts/check-ci-host.mjs --expected-platform=darwin --expected-arch=$MACOS_RUNNER_ARCH --native-modules
     - npm run lint
     - npm test
     - npm run typecheck
@@ -84,3 +113,4 @@ macos-preview:
       - dist/*.zip
       - dist/SHA256SUMS.txt
       - dist/manifest-*.json
+      - tests/.tmp/ci-host-proof.json

@@ -44,6 +44,7 @@ export type ToolStageState = "active" | "queued" | "done" | "error" | "stopped" 
 
 export type Conversation = {
   bot_id: string;
+  coding?: { orchestratorBotId: string; workerBotId: string };
   handoffBotIds?: string[];
   delegation?: ConversationDelegation;
   running?: boolean;
@@ -129,7 +130,7 @@ export type RunSpeed = {
 
 export type RunStatus = "running" | "completed" | "stopped" | "failed" | "interrupted" | "budget_exhausted" | "needs_review";
 export type PlanStep = { step: string; status: "pending" | "in_progress" | "completed" };
-export type HarnessSettings = { maxRounds: number; maxRunSeconds: number; contextTokens: number; maxOutputTokens: number; reducerEndpoint: string; reducerModel: string; typeSafeEnabled: boolean; typeSafeModel: string; approvalMode: "auto" | "ask";
+export type HarnessSettings = { maxTaskRequests: number; maxRounds: number; maxRunSeconds: number; contextTokens: number; maxOutputTokens: number; reducerEndpoint: string; reducerModel: string; typeSafeEnabled: boolean; typeSafeModel: string; approvalMode: "auto" | "ask";
   /** Copy chat attachments into the workspace's attachments/ folder when a message is sent (lib/attachmentFiles.ts). */
   saveAttachments: boolean };
 /** Why Auto mode paused for a command anyway; see lib/commandSafety.ts. */
@@ -138,12 +139,16 @@ export type CommandRisk = { kind: "process-termination" | "deletion-outside-work
 export type ScheduledTaskPreview = { bot: BotIdentity; requestedBy: BotIdentity; name: string; prompt: string; timing: string; firstRun: number; model: string; endpoint: string };
 export type ToolApprovalRequest = { id: string; conversationId: string; runId: string; tool: string; workspace: string; args: Record<string, unknown>; created: number; handoff?: { from: BotIdentity; to: BotIdentity; reason: string }; schedule?: ScheduledTaskPreview; risk?: CommandRisk;
   /** A request the built-in browser holds for an external site (lib/browserTool.ts); declining it is an answer, not a stop. */
-  browser?: BrowserApprovalPreview };
+  browser?: BrowserApprovalPreview;
+  /** Server-verified coding child relation, for displaying its approval in the responsible parent's chat. */
+  parentRunId?: string };
 export type CodeProgress = { id: string; runId: string; root: string; path: string; content: string; phase: "generating" | "saved" | "not-saved"; operation: "write" | "edit"; sha256?: string };
 /** What the review panel shows: a workspace file, a pasted snippet, a draft still being generated or a run's live browser view. */
-export type ReviewFile = { kind: "file"; path: string; root: string; runId?: string; sha256?: string };
+export type ReviewFile = { kind: "file"; path: string; root: string; runId?: string; sha256?: string; changeId?: string; view?: "changes" | "current" };
 /** The live view of a run's built-in browser session (app/BrowserView.tsx), found by its conversation. */
-export type BrowserViewTarget = { kind: "browser"; conversationId: string; runId: string };
+export type BrowserViewTarget = { kind: "browser"; conversationId: string; runId: string;
+  /** Server-verified coding parent hosting this child's view; the session still belongs to the child IDs above. */
+  parent?: { conversationId: string; runId: string } };
 export type ReviewTarget = ReviewFile | { kind: "snippet"; content: string; language: string } | (CodeProgress & { kind: "draft" }) | BrowserViewTarget;
 export type AgentMemoryEntry = { id: string; bot_id: string; scope: string; key: string; value: string; author: "agent" | "user"; source_conversation_id: string | null; source_message_id: string | null; created: number; updated: number };
 export type ConnectionSettings = {
@@ -239,13 +244,18 @@ export type SemanticReview = {
 export type AcceptanceCheck = { kind: "command" | "file_exists" | "file_contains" | "source_url"; target: string; expected?: string; description: string };
 export type TaskContract = { objective: string; scope: string[]; constraints: string[]; acceptance: string[]; checks: AcceptanceCheck[]; decisions: string[]; risks: string[]; proposedBy: "agent"; runId: string };
 export type CheckResult = { check: AcceptanceCheck; passed: boolean; detail: string; evidence: unknown };
-export type Verification = { passed: boolean; results: CheckResult[]; checkedAt: number; contractHash?: string; artifacts?: { path: string; sha256: string; bytes: number }[] };
+export type Verification = { passed: boolean; results: CheckResult[]; checkedAt: number; contractHash?: string; artifacts?: { path: string; sha256: string; bytes: number }[];
+  projectChecks?: { notes: string[]; configFiles: { path: string; sha256: string; bytes: number; missing?: true }[] } };
 export type RunReceipt = {
+  /** An explicit workflow exemption, not a successful semantic judgment or a test result. */
+  jevReview?: { applicability: "not_applicable"; reason: "coding_orchestration" };
+  /** Direct coding children of this attempt only; counts come from their saved receipts, never parent authorship. */
+  codingWorkers?: { runId: string; conversationId: string; status: RunStatus; recordedChanges: number | null }[];
   task?: { taskId: string; attempt: number; ownerBotId: string; roundsUsed: number; roundLimit: number; roundsRemaining: number; contractVersion: number; state: string } | null;
   operations?: { id: string; tool: string; state: string; started: number; ended: number | null; detail: string }[];
   status: RunStatus; objective: string; userRequest: string; workspace: string;
   error?: string;
-  changes: { path: string; sha256: string; operation: string }[];
+  changes: { path: string; sha256: string; operation: string; changeId?: string }[];
   /** Pictures the run only looked at (view_image). Not changes - nothing was written - but they are what it had to
    *  show when it wrote nothing, so the review panel falls back to the last of them (lib/chatTurns.ts). */
   viewed?: { path: string; sha256?: string }[];
@@ -294,7 +304,7 @@ export type StreamEvent =
   | { type: "handoff"; messageId: string; handoff: BotHandoff }
   | { type: "code_preview"; preview: CodeProgress }
   // The run's browser opened a page: the review panel shows its live view (frames come over HTTP, never in the stream).
-  | { type: "browser_view"; conversationId: string; runId: string }
+  | ({ type: "browser_view" } & Omit<BrowserViewTarget, "kind">)
   // `icon` names a glyph in lib/icons.ts. Sent with the event rather than
   // worked out on the client from the label: deriving it from wording would
   // break the first time a label is reworded.

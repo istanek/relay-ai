@@ -12,6 +12,9 @@ import { assertGoogleConversationAccess } from "@/lib/googleWorkspacePolicy";
 import { discardPendingUploads, isUploadId, ORIGINAL_NOT_KEPT, saveUploads, type AttachmentFileResult } from "@/lib/attachmentFiles";
 import { harnessSettings } from "@/lib/harnessSettings";
 import { log } from "@/lib/log";
+import { codingTask, pinCodingConfig, prepareCodingConfig } from "@/lib/codingOrchestrationState";
+import { assertCodingConversation } from "@/lib/codingRouting";
+import { codingRoute } from "@/lib/codingRouteContext";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,6 +26,8 @@ export async function POST(request: Request) {
   const conversation = getConversation(conversationId);
   if (!conversation) return Response.json({ error: "No such conversation." }, { status: 404 });
   if (body?.keepCurrentBot !== undefined && typeof body.keepCurrentBot !== "boolean") return Response.json({ error: "Choose whether to keep the current bot." }, { status: 400 });
+  if (body?.codingTask !== undefined && typeof body.codingTask !== "boolean") return Response.json({ error: "Choose whether this is a coding task." }, { status: 400 });
+  if (body?.codingMode !== undefined && (body.codingTask !== true || !["auto", "manual", "automatic"].includes(body.codingMode))) return Response.json({ error: "Choose a valid coding route." }, { status: 400 });
   if (activeRun(conversationId)) return Response.json({ error: "This conversation already has a running agent." }, { status: 409 });
   const content = String(body?.message?.content ?? "").trim();
   const rawAttachments = body?.message?.attachments ?? [];
@@ -39,7 +44,11 @@ export async function POST(request: Request) {
   let model = "";
   let endpoint, entry;
   try {
-    const approvedOwner = body.resume === true ? resumeTaskOwner(conversationId) : undefined;
+    const previous = body.resume === true ? listRuns(conversationId).at(-1) : undefined;
+    const continuingCoding = previous ? codingTask(previous.id) : null;
+    if (body.resume === true && body.codingTask === true && !continuingCoding) throw new Error("Start a new task to enable coding orchestration; Continue preserves the original mode.");
+    const coding = body.resume === true ? continuingCoding : body.codingTask === true ? assertCodingConversation(conversationId, body.codingMode) : null;
+    const approvedOwner = coding?.orchestratorBotId || (body.resume === true ? resumeTaskOwner(conversationId) : undefined);
     if (approvedOwner) assertGoogleConversationAccess(conversationId, approvedOwner);
     else assertBotRoutingConversation(conversationId);
     let bot;
@@ -49,10 +58,13 @@ export async function POST(request: Request) {
     if (!model) throw new Error("Choose a model.");
     endpoint = resolveEndpoint(bot.endpoint || body?.endpoint);
     if (localModelChanging(endpoint.baseUrl)) throw new Error("The local model is loading. Wait for it to finish, or select another server.");
-    const previous = body.resume === true ? listRuns(conversationId).at(-1) : undefined;
+    const pinned = coding && !continuingCoding ? prepareCodingConfig(coding, { endpoint: endpoint.id, model }, body.codingMode === "automatic" || codingRoute(conversationId)?.automatic === 2) : null;
+    if (coding) assertGoogleConversationAccess(conversationId, coding.workerBotId);
     entry = beginRun(conversationId, ensureWorkspace(previous?.workspace || workspaceRoot()), endpoint.id, model, undefined, { resume: body.resume === true, botId: bot.id });
-    if (body.keepCurrentBot === true) keepRunWithCurrentBot(entry.run);
+    if (pinned) pinCodingConfig(entry.run.id, pinned);
+    if (body.keepCurrentBot === true && !coding) keepRunWithCurrentBot(entry.run);
   } catch (error) {
+    if (entry) { finishRun(entry.run.id, "failed", String(error)); entry.dispose(); }
     return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
   }
   const { run, controller: runController, dispose } = entry;

@@ -7,6 +7,8 @@ import { GET as list } from "../app/api/conversations/route.ts";
 import { GET as detail, PATCH, DELETE } from "../app/api/conversations/[id]/route.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
+import { codingStore, pinCodingConfig, prepareCodingConfig } from "../lib/codingOrchestrationState.ts";
+import { taskContext } from "../lib/taskCoordinator.ts";
 
 const initial = { ...process.env };
 let workspace;
@@ -75,6 +77,36 @@ test("completed worker conversations cannot start another run or be mutated sepa
   deleteConversation(parent.id);
   assert.equal(getConversation(child.id), null);
   assert.deepEqual(listConversations(), []);
+});
+
+test("the sidebar hides registered coding attempts, preserving their details and independent chats with the same title", async () => {
+  const { parent, child, parentRun, childRun } = fixture();
+  const independent = createConversation(child.title, child.bot_id), research = createConversation("Research child", "reviewer");
+  const researchRun = beginRun(research.id, workspace.path, "test", "test-model"); entries.push(researchRun);
+  db().prepare("INSERT INTO delegated_runs VALUES (?,?,?)").run(researchRun.run.id, parentRun.run.id, "Research");
+  pinCodingConfig(parentRun.run.id, prepareCodingConfig({ orchestratorBotId: "spark", workerBotId: "reviewer", maxRepairs: 1, autoRouting: true }, { endpoint: "test", model: "test-model" }));
+  codingStore().prepare("INSERT INTO coding_workers VALUES (?,?,?,?)").run(childRun.run.id, taskContext(parentRun.run.id).taskId, parentRun.run.id, 1);
+  const rows = (await (await list()).json()).conversations;
+  assert.ok(!rows.some(row => row.id === child.id));
+  for (const retained of [parent, independent, research]) assert.ok(rows.some(row => row.id === retained.id), retained.id);
+  assert.equal(listConversations().length, 4, "presentation does not delete any records");
+  const details = await snapshot(child.id);
+  assert.equal(details.conversation.id, child.id);
+  assert.equal(details.conversation.delegation.parentConversationId, parent.id);
+});
+
+test("deleting a task returns its exact descendant family and preserves a genuinely independent chat", async () => {
+  const { parent, child, parentRun, childRun } = fixture();
+  const independent = createConversation(child.title, child.bot_id), grandchild = createConversation("Nested worker", "reviewer");
+  const nestedRun = beginRun(grandchild.id, workspace.path, "test", "test-model"); entries.push(nestedRun);
+  db().prepare("INSERT INTO delegated_runs VALUES (?,?,?)").run(nestedRun.run.id, childRun.run.id, "Nested research");
+  for (const entry of [parentRun, childRun, nestedRun]) { finishRun(entry.run.id, "completed"); entry.dispose(); }
+  const response = await DELETE(new Request("http://localhost", { method: "DELETE" }), context(parent.id));
+  assert.equal(response.status, 200);
+  assert.deepEqual(new Set((await response.json()).deletedConversationIds), new Set([parent.id, child.id, grandchild.id]));
+  assert.deepEqual((await (await list()).json()).conversations.map(row => row.id), [independent.id]);
+  assert.ok(getConversation(independent.id));
+  for (const removed of [parent, child, grandchild]) assert.equal(getConversation(removed.id), null);
 });
 
 test("reopened sequential tool batches show one active call and queue later calls", async () => {

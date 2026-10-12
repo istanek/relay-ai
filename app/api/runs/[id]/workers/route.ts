@@ -1,9 +1,24 @@
-import { getRun } from "@/lib/db";
+import { getRun, listMessages } from "@/lib/db";
 import { delegatedRuns, workerResult } from "@/lib/delegation";
+import { codingChildren } from "@/lib/codingOrchestrationState";
+import { workerResponsePresentation } from "@/lib/workerResponsePresentation";
+import { codingDispatchMessage } from "@/lib/codingTranscript";
+import { splitHandle } from "@/lib/observations";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
-  if (!getRun(id)) return Response.json({ error: "No such run." }, { status: 404 });
-  return Response.json({ workers: delegatedRuns(id).map(run => ({ ...run, answer: workerResult(run.id).slice(0, 20000) })) }, { headers: { "cache-control": "no-store" } });
+  const parent = getRun(id);
+  if (!parent) return Response.json({ error: "No such run." }, { status: 404 });
+  const coding = new Set(codingChildren(id).map(run => run.id));
+  const parentMessages = coding.size ? listMessages(parent.conversation_id).map(message => message.role === "tool" && message.name === "dispatch_coding_worker"
+    ? { ...message, content: splitHandle(message.content).content } : message) : [];
+  return Response.json({ workers: delegatedRuns(id).map(run => {
+    const messages = coding.has(run.id) ? listMessages(run.conversation_id) : null;
+    return { ...run, answer: workerResult(run.id).slice(0, 20000), ...(messages ? {
+      coding: true, parentMessageId: codingDispatchMessage(parentMessages, id, run), liveAnswer: messages.filter(row => row.run_id === run.id && row.role === "assistant" && ["active", "done"].includes(row.state))
+        .map(row => row.content).filter(Boolean).join("\n\n").slice(0, 20000),
+      ...workerResponsePresentation(messages, run.id),
+    } : {}) };
+  }) }, { headers: { "cache-control": "no-store" } });
 }

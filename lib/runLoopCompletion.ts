@@ -1,11 +1,19 @@
-import { addMessage, getAgentState, nextRequestIndex } from "./db";
+import { createHash } from "node:crypto";
+import { addMessage, appendRuntimeNote, getAgentState, getRun, listMessages, nextRequestIndex } from "./db";
+import { codingReviewState, type CodingReviewState } from "./codingOrchestration";
 import { archiveIfLarge, withHandle } from "./observations";
 import { executeTool } from "./tools";
-import { hasVerifiableArtifacts, verificationIsCurrent } from "./artifactVerification";
+import { artifactManifest, hasVerifiableArtifacts, verificationIsCurrent } from "./artifactVerification";
+import { prepareVerificationPlan } from "./verification";
+import { projectCheckInputsCurrent } from "./projectChecks";
+import { acceptanceCommandSyntax } from "./acceptanceCommandSyntax";
+import { invalidCheckerReason } from "./verificationFailure";
+import type { Verification } from "./types";
 import { isPendingHandoffReply } from "./handoffContinuation";
 import { harnessSettings } from "./harnessSettings";
 import { reviewAnswer } from "./typesafe";
 import { reviewAnswers, reviewReason, reviewRoute } from "./reviewPresentation";
+import { codingReviewApplicability } from "./reviewApplicability";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { classifyFailure } from "./failures";
 import { observeProgress } from "./runLoopDispatch";
@@ -30,6 +38,84 @@ import { waitDeadline, type HandoffGuard, type LoopVerdict, type RecoveryCounter
  */
 export type CompletionDeps = { ctx: RunContext; speaker: Speaker; guard: HandoffGuard; counters: RecoveryCounters; verdict: LoopVerdict; ledger: RunLedger; identity: () => void };
 export type FinalAnswerRound = { round: number; storedId: string; content: string; retractCandidate: (reason?: string) => void; markCorrected: (reason: string) => void };
+const codingReminders = new WeakMap<RunContext, Set<string>>();
+const verificationReminders = new WeakMap<RunContext, Map<string, { reason: string; checkedAt?: number }>>();
+
+/** A failed result never proves success. These hashes only prevent retrying unchanged inputs automatically. */
+function verificationInputs(ctx: RunContext) {
+  try {
+    const plan = prepareVerificationPlan(ctx.conversationId, ctx.root, ctx.runId);
+    const files = plan.paths.map(path => {
+      try { return artifactManifest([path], ctx.root)[0]; }
+      catch { return { path, missingOrUnreadable: true }; }
+    });
+    const sourceChecks = plan.contract?.checks.some(check => check.kind === "source_url");
+    const sources = sourceChecks ? listMessages(ctx.conversationId).filter(row => row.name === "fetch_page" && row.state === "done").map(row => row.content) : [];
+    const fingerprint = createHash("sha256").update(JSON.stringify({ contract: plan.contractHash, files,
+      projectChecks: plan.projectChecks.checks, projectInputs: plan.projectChecks.inputs, sources })).digest("hex");
+    const verification = getAgentState(ctx.conversationId).verification;
+    const started = ctx.runId ? getRun(ctx.runId)?.started : undefined;
+    const currentFailure = Boolean(verification && !verification.passed && started !== undefined && verification.checkedAt >= started
+      && verification.contractHash === plan.contractHash && verification.artifacts && !sourceChecks
+      && JSON.stringify(files) === JSON.stringify(verification.artifacts)
+      && (!verification.projectChecks || projectCheckInputsCurrent(verification.projectChecks.configFiles, ctx.root)));
+    return { fingerprint, currentFailure };
+  } catch { return { fingerprint: "unreadable-inputs", currentFailure: false }; }
+}
+
+function verificationFailureReason(verification: Verification | null, error?: string): string {
+  if (error) return `Verification incomplete: ${error.slice(0, 500)}`;
+  const failed = verification?.results.filter(result => !result.passed) ?? [];
+  const summary = failed.slice(0, 3).map(result => {
+    const evidence = result.evidence as { stderr?: unknown; error?: unknown } | null;
+    const diagnostic = typeof evidence?.stderr === "string" ? evidence.stderr : typeof evidence?.error === "string" ? evidence.error : "";
+    const detail = [result.detail, diagnostic.trim().split(/\r?\n/)[0]].filter(Boolean).join("; ").slice(0, 350);
+    return `${result.check.description}: ${detail}`;
+  }).join(" | ");
+  return `Verification incomplete: ${summary || "The required checks did not pass."}${failed.length > 3 ? ` (${failed.length - 3} more failed checks)` : ""}`;
+}
+
+/** One opportunity to repair or explain each unchanged failed input set; never withdraw a factual blocker explanation. */
+function requirePassingVerification(deps: CompletionDeps, round: FinalAnswerRound, fingerprint: string, error?: string): "continue" | "break" {
+  const { ctx, verdict } = deps, reminders = verificationReminders.get(ctx) ?? new Map<string, { reason: string; checkedAt?: number }>();
+  const verification = getAgentState(ctx.conversationId).verification;
+  const prior = reminders.get(fingerprint);
+  const reason = !error && prior && prior.checkedAt === verification?.checkedAt ? prior.reason : verificationFailureReason(verification, error);
+  round.markCorrected(reason);
+  const checkerFailure = invalidCheckerReason(verification);
+  if (checkerFailure) {
+    verdict.status = "needs_review"; verdict.closingStatus = "needs_review";
+    verdict.finalReason = `Verification incomplete: ${checkerFailure}. The saved checker could not run. Automatic repair stopped; do not manufacture a passing wrapper. The application result is retained with this verification limit.`;
+    ctx.emit({ type: "error", message: verdict.finalReason });
+    return "break";
+  }
+  if (!reminders.has(fingerprint) && !verdict.stagnating && round.round + 1 < ctx.maxRounds && !ctx.summaryTimeReached()) {
+    reminders.set(fingerprint, { reason, checkedAt: verification?.checkedAt }); verificationReminders.set(ctx, reminders);
+    appendRuntimeNote(round.storedId, `VERIFICATION INCOMPLETE: ${reason}\nOne recovery opportunity remains for these unchanged inputs. Repair the work and run verify_task, or explain the exact blocker and unfinished checks. Do not claim all checks passed. Do not weaken or replace frozen acceptance criteria. Repeating the same explanation or failed checks without changed inputs will end this attempt as needs_review.`);
+    ctx.emit({ type: "stage", id: `verification_recovery_${round.storedId}`, label: "Verification incomplete", icon: "chart", state: "warning", detail: reason });
+    log("info", "run.guard", { runId: ctx.runId, guard: "verification-recovery", fingerprint });
+    return "continue";
+  }
+  verdict.status = "needs_review"; verdict.closingStatus = "needs_review";
+  verdict.finalReason = `${reason} The task remains unfinished. Automatic verification stopped because no changed check inputs were available or this attempt has no recovery time left.`;
+  ctx.emit({ type: "error", message: verdict.finalReason });
+  log("info", "run.guard", { runId: ctx.runId, guard: "verification-incomplete", fingerprint });
+  return "break";
+}
+
+function requireCodingReview(deps: CompletionDeps, round: FinalAnswerRound, review: CodingReviewState): "continue" | "break" {
+  const reminders = codingReminders.get(deps.ctx) ?? new Set<string>(), phase = `${review.phase}:${review.childRunId ?? ""}`;
+  const reason = `Coding review incomplete: ${review.reason}`;
+  round.markCorrected(reason);
+  if (!reminders.has(phase) && reminders.size < 3 && round.round + 1 < deps.ctx.maxRounds && !deps.ctx.summaryTimeReached()) {
+    reminders.add(phase); codingReminders.set(deps.ctx, reminders);
+    appendRuntimeNote(round.storedId, `CODING REVIEW REQUIRED: ${review.reason} Do not claim completion. Inspect the real files and verify, or state the remaining blocker.`);
+    return "continue";
+  }
+  deps.verdict.status = "needs_review"; deps.verdict.finalReason = reason;
+  deps.ctx.emit({ type: "error", message: reason });
+  return "break";
+}
 
 export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnswerRound): Promise<"continue" | "break"> {
   const { ctx, speaker, guard, verdict, ledger } = deps;
@@ -52,10 +138,33 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
     return "break";
   }
   const task = getAgentState(ctx.conversationId);
+  const recordedCheckerFailure = invalidCheckerReason(task.verification);
+  if (recordedCheckerFailure) return requirePassingVerification(deps, round, verificationInputs(ctx).fingerprint);
+  // Older runs may already contain a frozen prose placeholder or malformed shell
+  // command. Repairing application files cannot fix that contract. Keep the answer
+  // visible and stop instead of asking the model to manufacture a passing wrapper.
+  const invalidCheck = task.contract?.checks.some(check => check.kind === "command")
+    ? (await acceptanceCommandSyntax(task.contract.checks, ctx.signal, ctx.root))[0] : undefined;
+  if (invalidCheck) {
+    const reason = `Verification incomplete: saved check ${invalidCheck.checkIndex + 1} is not a valid executable check: ${invalidCheck.message}. Automatic repair stopped. Keep the current files; start a new task with a valid check instead of creating a placeholder wrapper or changing frozen criteria.`;
+    round.markCorrected(reason);
+    verdict.status = "needs_review"; verdict.closingStatus = "needs_review"; verdict.finalReason = reason;
+    ctx.emit({ type: "error", message: reason });
+    return "break";
+  }
+  const codingGap = ctx.runId ? codingReviewState(ctx.runId) : null;
+  if (codingGap) return requireCodingReview(deps, round, codingGap);
   if ((task.contract?.checks.length || hasVerifiableArtifacts(ctx.conversationId, ctx.runId)) && !verificationIsCurrent(ctx.conversationId, ctx.root)) {
+    const inputs = verificationInputs(ctx);
+    // The agent may have explicitly run verify_task already. Its current failed result needs a repair/explanation,
+    // not another automatic execution of the same command. A repeated final answer also cannot restart that loop.
+    if (inputs.currentFailure || verificationReminders.get(ctx)?.has(inputs.fingerprint)) {
+      ctx.signal?.throwIfAborted();
+      return requirePassingVerification(deps, round, inputs.fingerprint);
+    }
     const id = `verify_${storedId}`;
     addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "verify_task", arguments: "{}" } }]) });
-    let passed = false;
+    let passed = false, verificationError: string | undefined;
     try {
       ledger.toolCount += 1;
       const verifyStarted = performance.now();
@@ -65,17 +174,18 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
       addMessage(ctx.conversationId, "tool", JSON.stringify(check.result), { toolCallId: id, name: "verify_task", detail: check.detail, runId: ctx.runId, state: passed ? "done" : "error" });
       observeProgress(ctx, verdict, "verify_task", {}, check.result, passed ? "done" : "error", id);
     } catch (error) {
+      verificationError = error instanceof Error ? error.message : String(error);
       addMessage(ctx.conversationId, "tool", JSON.stringify({ error: String(error), ...classifyFailure(String(error)) }), { toolCallId: id, name: "verify_task", detail: String(error), runId: ctx.runId, state: ctx.signal?.aborted ? "stopped" : "error" });
       ctx.signal?.throwIfAborted();
       observeProgress(ctx, verdict, "verify_task", {}, { error: String(error) }, "error", id);
     }
-    if (!passed) {
-      round.retractCandidate("Replaced: the automatic check of the work did not pass.");
-      if (verdict.stagnating) { verdict.closingStatus = "needs_review"; verdict.finalReason = ctx.progress.reason(); }
-      return "continue";
-    }
+    if (!passed) return requirePassingVerification(deps, round, verificationInputs(ctx).fingerprint, verificationError);
   }
-  if (harnessSettings().typeSafeEnabled && ctx.runId && !hasGoogleSources(ctx.conversationId)) {
+  const verificationGap = ctx.runId ? codingReviewState(ctx.runId, true) : null;
+  if (verificationGap) return requireCodingReview(deps, round, verificationGap);
+  // Both actual coding participants use the checks above and the orchestrator's
+  // source review. Jev may still classify the initial request; it does not review their answers.
+  if (harnessSettings().typeSafeEnabled && ctx.runId && !codingReviewApplicability(ctx.runId) && !hasGoogleSources(ctx.conversationId)) {
     const id = `jev_${storedId}`;
     addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "review_answer", arguments: "{}" } }]) });
     ctx.emit({ type: "stage", id, label: "Reviewing the answer with Jev", icon: "chart", state: "active" });
@@ -115,7 +225,7 @@ export async function runResumeVerification(deps: { ctx: RunContext; speaker: Sp
   try {
     ledger.toolCount++;
     const verifyStarted = performance.now();
-    const check = await executeTool("verify_task", {}, { conversationId: ctx.conversationId, workspace: ctx.root, signal: ctx.signal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model, waitUntil: waitDeadline(ctx) });
+    const check = await executeTool("verify_task", {}, { conversationId: ctx.conversationId, workspace: ctx.root, signal: ctx.signal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model, waitUntil: waitDeadline(ctx), verificationIntent: "resume" });
     addTime(ledger.speed, "toolsMs", verifyStarted);
     result = check.result; detail = check.detail;
     state = verificationIsCurrent(ctx.conversationId, ctx.root) ? "done" : "error";

@@ -1,0 +1,12 @@
+.page {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 32px;
+  background: var(--sp-bg);
+  color: var(--sp-ink);
+}
+.page section { max-width: 520px; }
+.page h1 { font-size: 24px; margin: 0 0 16px; }
+.page p { color: var(--sp-muted); line-height: 1.6; }
+.page a { display: inline-block; margin-top: 12px; color: var(--sp-accent); }

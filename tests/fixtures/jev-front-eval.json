@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "description": "Authored development cases for the existing checkable_outcome question. Labels describe requested external/file state, never acceptance-list presence. Context contains only turns before the request. This is not a held-out or calibrated accuracy dataset.",
+  "scenarios": [
+    { "id": "en-create-file", "lang": "en", "request": "Create report.txt containing a short summary of the supplied notes and check that it exists.", "expectedCheckable": true, "rationale": "A file must be created and can be inspected." },
+    { "id": "cs-create-file", "lang": "cs", "request": "Vytvoř report.txt s krátkým shrnutím dodaných poznámek a ověř, že soubor existuje.", "expectedCheckable": true, "rationale": "A file must be created and can be inspected." },
+    { "id": "en-explanation", "lang": "en", "request": "Explain the difference between a promise and an async function in three sentences.", "expectedCheckable": false, "rationale": "The requested deliverable is text only, despite checkable formatting constraints." },
+    { "id": "cs-explanation", "lang": "cs", "request": "Vysvětli rozdíl mezi promise a asynchronní funkcí ve třech větách.", "expectedCheckable": false, "rationale": "The requested deliverable is text only." },
+    { "id": "en-command-advice", "lang": "en", "request": "Tell me the command that would run the project's tests; do not execute it.", "expectedCheckable": false, "rationale": "Advice about a command is not a request to run it." },
+    { "id": "cs-run-tests", "lang": "cs", "request": "Spusť testy projektu a napiš, které prošly a které selhaly.", "expectedCheckable": true, "rationale": "The command's execution and result can be checked." },
+    { "id": "en-followup-file", "lang": "en", "context": [{ "role": "user", "text": "Please suggest how to save these notes for later." }, { "role": "assistant", "text": "I can write them into notes.md in this workspace. Shall I do that?" }], "request": "Yes, do that.", "expectedCheckable": true, "rationale": "The preceding offer defines a file-creation outcome." },
+    { "id": "cs-followup-text", "lang": "cs", "context": [{ "role": "user", "text": "Nevím, jak funguje paměť aplikace." }, { "role": "assistant", "text": "Mám ti to stručně vysvětlit na příkladu?" }], "request": "Ano, udělej to.", "expectedCheckable": false, "rationale": "The preceding offer asks only for an explanation." },
+    { "id": "en-research-reply", "lang": "en", "request": "Compare the two supplied sources and explain where they disagree, citing each source in your reply.", "expectedCheckable": false, "rationale": "Research is requested as reply text, not a file or external action." },
+    { "id": "cs-translation", "lang": "cs", "request": "Přelož do angličtiny: Zítra se podíváme na výsledky testů.", "expectedCheckable": false, "rationale": "Translation changes no external state." },
+    { "id": "en-edit-config", "lang": "en", "request": "Change the server port in config.json to 3210 and leave all other fields unchanged.", "expectedCheckable": true, "rationale": "The exact file change can be inspected." },
+    { "id": "cs-greeting", "lang": "cs", "request": "Díky za vysvětlení, to mi zatím stačí.", "expectedCheckable": false, "rationale": "An acknowledgement requests no external result." }
+  ]
+}

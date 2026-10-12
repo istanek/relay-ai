@@ -58,7 +58,7 @@ export function useStreamingReadAloud(input: Input) {
       // User Stop/manual takeover suppresses the whole automatic queue, not only its current sentence.
       if (result === "cancelled" && !reading.advance) current.allowed = false;
     }).catch(() => {
-      current.allowed = false; // SpeakButton shows the shared error; do not retry on the next token.
+      current.allowed = false; // SpeechPlayback shows the shared error; do not retry on the next token.
     }).finally(() => {
       if (session.current !== current || current.reading !== reading) return;
       current.reading = null;
@@ -90,7 +90,7 @@ export function useStreamingReadAloud(input: Input) {
           if (session.current !== next || next.settings.signal.aborted) return;
           next.allowed = status?.speakAnswers === true;
           pump.current();
-        }).catch(() => { /* Optional automatic voice; manual Read aloud remains available. */ });
+        }).catch(() => { /* Optional automatic voice; text remains available when settings cannot load. */ });
     }
     pump.current();
   }, [input.scope, input.turn, input.running, input.runId, input.stopping, input.hidden]);

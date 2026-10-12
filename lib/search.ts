@@ -7,6 +7,7 @@
  */
 
 import { combinedSignal } from "./limits";
+import { sourcePageIssue, type SourcePageIssue } from "./sourcePageQuality";
 
 export type SearchResult = {
   title: string;
@@ -321,25 +322,24 @@ export async function fetchPage(target: string, signal?: AbortSignal): Promise<{
   }
 
   const text = response?.ok ? htmlToText(body) : "";
+  const page = { title: titleOf(body, url.hostname), text, url: response?.url || url.toString(), rendered: false };
+  const plainIssue = response?.ok ? sourcePageIssue(page) : null;
+  let renderedIssue: SourcePageIssue | null = null;
 
   // Worth a browser: nothing came back, the server said no, or there is barely
   // any text but plenty of script - which is what a page that has not run yet
   // looks like from here.
   const thin = text.length < THIN_TEXT_CHARS && /<script/i.test(body);
-  const blocked = !response?.ok;
+  const blocked = !response?.ok || !!plainIssue;
 
   if ((blocked || thin) && renderHook()) {
     try {
-      const page = await renderHook()!(url.toString(), 20000, signal);
-      const renderedText = htmlToText(page.html);
-      if (renderedText.length > text.length) {
-        return {
-          title: titleOf(page.html, url.hostname),
-          text: renderedText,
-          url: page.url,
-          rendered: true,
-        };
-      }
+      const rendered = await renderHook()!(url.toString(), 20000, signal);
+      const renderedPage = { title: titleOf(rendered.html, url.hostname), text: htmlToText(rendered.html), url: rendered.url, rendered: true };
+      renderedIssue = sourcePageIssue(renderedPage);
+      // A larger outage/login/challenge page is still not source content. A successful
+      // recovery may be shorter than the original interstitial and remains usable.
+      if (!renderedIssue && renderedPage.text && (renderedPage.text.length > text.length || plainIssue)) return renderedPage;
     } catch (error) {
       signal?.throwIfAborted();
       // Fall through to whatever plain HTTP managed.
@@ -347,6 +347,7 @@ export async function fetchPage(target: string, signal?: AbortSignal): Promise<{
     }
   }
 
+  if (plainIssue || (blocked && renderedIssue)) throw new Error((renderedIssue || plainIssue)!.message);
   if (!response) throw new Error(`${url.hostname} could not be reached. ${failure}`.trim());
   if (!response.ok) {
     throw new Error(
@@ -356,5 +357,5 @@ export async function fetchPage(target: string, signal?: AbortSignal): Promise<{
     );
   }
 
-  return { title: titleOf(body, url.hostname), text, url: response.url, rendered: false };
+  return page;
 }

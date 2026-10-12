@@ -489,8 +489,8 @@ without main.
   bridge fails with "The built-in browser runs only inside the RTX SPARK AI
   desktop app…". Its own tool group, **Browser**, keeps the existing groups
   unchanged. The stage label is "Using the browser" with a globe icon.
-- **Who may use it.** Delegated workers never (it is not in
-  `lib/workerPolicy.ts`); a bot's allow-list applies as for every tool, and a
+- **Who may use it.** Serial coding workers may use it; read-only research/review
+  delegates cannot (`lib/workerPolicy.ts`). A bot's allow-list applies as for every tool, and a
   list with `run_command` includes it (see [Bots](#bots)).
 - **Sessions.** The key is the run id, so handoffs inside a run share one
   session; without a run it is `conv:<conversationId>`. `lib/execution.ts`

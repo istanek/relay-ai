@@ -33,6 +33,8 @@ export const API_POLICIES: Record<string, Policy> = {
   // Listing the daily copies, taking one, and putting one back: the restore replaces the live database, so it is
   // a POST the user makes from Settings > Diagnostics and never a GET anything could follow into.
   "/api/backups": READ_POST,
+  "/api/file-changes": READ_POST,
+  "/api/coding-orchestration": READ_POST,
   "/api/agent-settings": READ_POST, "/api/agent-settings/test": JSON_POST,
   "/api/agent-settings/test-search": JSON_POST, "/api/artifacts": READ_POST,
   "/api/bots": READ_POST, "/api/bots/icon": READ_POST,

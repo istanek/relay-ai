@@ -9,12 +9,9 @@ import { appWindow, buildDirectory, fakeProvider, tempWorkspace } from "../tests
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 /**
- * Read-aloud in the real window: completed answers and speech while the same model response is still arriving.
- *
- * Both halves were complaints. The whole answer was synthesised before anything played, so a paid service left the
- * window silent for seconds; and during those seconds the button still said "Read aloud", so there was nothing to
- * press to call it off - clicking it only started a second reading. The voice here is tests/fixtures/fake-voice.mjs
- * with --delay, which is slow on purpose: that is the second this check needs to stand still in.
+ * Automatic speech and compact message actions in the real window. Idle messages have a Copy icon and no manual
+ * Read aloud action. Settings still enables speech while a response arrives, with Stop from the first synthesis
+ * request onward. tests/fixtures/fake-voice.mjs supplies real WAV playback without a paid provider.
  *
  * Run from a source-only checkout without developer environment files, after building and bundling that checkout:
  *   SPARK_PLAYWRIGHT_MODULE=<playwright/index.mjs> SPARK_BUILD_DIR=.next-check node scripts/ui-read-aloud.mjs
@@ -132,6 +129,13 @@ async function start() {
     args: [join(root, "scripts/ui-shell.cjs")], env: electronEnv });
   page = await appWindow(app); page.on("pageerror", error => errors.push(error.message));
   await page.waitForFunction(() => document.querySelector('[aria-label="Model"]')?.textContent?.includes("test-model"));
+  // Observe clipboard writes at the browser boundary without reading or changing the user's OS clipboard.
+  await page.evaluate(() => {
+    window.__copiedMessages = [];
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      writeText: async value => { window.__copiedMessages.push(value); },
+    } });
+  });
   // Observe the real media element. Playback is not stubbed: a `playing` event must come from Chromium's WAV player.
   await page.evaluate(() => {
     window.__speechMedia = [];
@@ -210,7 +214,10 @@ async function releaseSpeechResponse(gate) {
   assert.equal(gate.failure, null, "The speech response gate must complete without a fixture error.");
 }
 
-const readAloud = () => page.getByRole("button", { name: "Read aloud", exact: true }).last();
+const noIdleSpeech = async () => {
+  assert.equal(await page.getByRole("button", { name: "Read aloud", exact: true }).count(), 0, "Idle messages never offer manual Read aloud.");
+  assert.equal(await page.locator('.sp-speak[data-state="idle"]').count(), 0, "The unused speech action is absent, not disabled.");
+};
 const stopReading = () => page.getByRole("button", { name: "Stop reading", exact: true }).last();
 const send = async question => {
   await page.getByLabel("Message", { exact: true }).fill(question);
@@ -221,51 +228,85 @@ const finishedReading = () => page.waitForFunction(() => !document.querySelector
 const mediaEvents = kind => page.evaluate(kind => window.__speechMedia.filter(event => event.kind === kind), kind);
 const resetObservations = async () => { spoken.length = 0; await page.evaluate(() => { window.__speechMedia = []; }); };
 const spokenText = () => spoken.map(request => request.text).join(" ").replace(/\s+/g, " ").trim();
-const ask = async question => {
-  await send(question);
-  await finishedRun();
-  await readAloud().waitFor({ timeout: 30000 });
-};
 
 try {
   await start();
   await useFakeVoice();
 
-  await ask("Read something back to me.");
+  const firstPrompt = "Check the message actions.\nCopy this prompt exactly: <hello> & čárky.";
+  await send(firstPrompt);
+  await finishedRun();
+  await page.getByRole("button", { name: "Copy response", exact: true }).last().waitFor();
+  await noIdleSpeech();
+  assert.equal(spoken.length, 0, "An answer stays silent while automatic reading is off.");
+  for (const [label, expected] of [["Copy prompt", firstPrompt], ["Copy response", ANSWER]]) {
+    const button = page.getByRole("button", { name: label, exact: true }).last();
+    assert.equal(await button.getAttribute("title"), label, "The icon retains a descriptive hover label.");
+    assert.equal(await button.locator('svg[aria-hidden="true"]').count(), 1, "Message Copy uses an icon with an accessible button name.");
+    const icon = await button.locator("svg").innerHTML();
+    await button.click();
+    assert.equal(await page.evaluate(() => window.__copiedMessages.at(-1)), expected, "Copy preserves the exact prompt or Markdown response.");
+    await button.getByText("Copied", { exact: true }).waitFor({ state: "attached" });
+    assert.notEqual(await button.locator("svg").innerHTML(), icon, "Successful Copy changes its icon to a check.");
+    const visibleCopyText = await button.evaluate(node => [...node.querySelectorAll("span")].some(span => {
+      const rect = span.getBoundingClientRect();
+      return rect.width > 2 && rect.height > 2 && /Copy|Copied/.test(span.textContent ?? "");
+    }));
+    assert.equal(visibleCopyText, false, "Copy status is available to screen readers without restoring a visible text label.");
+  }
+  await shot("message-actions.png");
+  proof.messageActions = { copyPromptExact: true, copyResponseExact: true, iconsWithAccessibleNames: true,
+    copiedCheck: true, noIdleReadAloud: true, clipboardBoundaryOnly: true };
 
-  const manualGate = await holdNextSpeechResponse();
-  await readAloud().click();
+  // Keep the automatic preference reachable through the real Settings UI; configuring the fake voice above is
+  // merely a fixture setup and does not start playback or bypass the automatic-speech hook.
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  await settings.getByRole("button", { name: "Voice", exact: true }).click();
+  const automatic = settings.getByRole("checkbox", { name: "Read answers aloud automatically", exact: true });
+  assert.equal(await automatic.isChecked(), false);
+  await automatic.click();
+  await eventually(async () => (await (await sessionFetch(env, `${url}/api/speech`)).json()).speakAnswers === true, "Settings must save automatic reading.");
+  await eventually(() => automatic.isChecked(), "The saved automatic-reading preference is reflected in Settings.");
+  await settings.getByRole("button", { name: "Close settings", exact: true }).click();
+  proof.automaticSettingReachable = true;
+
+  const automaticGate = await holdNextSpeechResponse();
+  await send("Read the next answer automatically.");
   // The renderer cannot receive the audio yet, independent of screenshot or Playwright click timing.
   await stopReading().waitFor({ timeout: 15000 });
-  await eventually(() => manualGate.responseReady || manualGate.failure, "The real manual synthesis must finish behind its response gate.");
-  assert.equal(manualGate.failure, null);
+  await eventually(() => automaticGate.responseReady || automaticGate.failure, "Automatic synthesis must finish behind its response gate.");
+  assert.equal(automaticGate.failure, null);
   const asked = spoken.slice();
   assert.equal(asked.length, 1, "One piece is asked for at a time, not the whole answer at once.");
   assert.ok(asked[0].text.length <= 160, `the first piece is ${asked[0].text.length} characters, so the first sound does not wait for the rest`);
   assert.doesNotMatch(asked[0].text, /[`#*]|rm -rf/, "Markdown is read as words, and a fenced command is not read at all.");
   await shot("working.png");
 
-  assert.equal((await mediaEvents("play")).length, 0, "Stop is available before any manual audio can start.");
+  assert.equal((await mediaEvents("play")).length, 0, "Stop is available before any automatic audio can start.");
   await stopReading().click();
-  await readAloud().waitFor();
+  await finishedReading();
+  await noIdleSpeech();
   const afterStop = spoken.length;
-  await releaseSpeechResponse(manualGate);
+  await releaseSpeechResponse(automaticGate);
+  await finishedRun();
   await page.waitForTimeout(500);
   assert.equal(spoken.length, afterStop, "Stopping before the first sound asks for nothing more.");
-  assert.equal((await mediaEvents("play")).length, 0, "Cancelled manual synthesis never starts late playback.");
+  assert.equal((await mediaEvents("play")).length, 0, "Cancelled automatic synthesis never starts late playback.");
+  proof.stopBeforeFirstAudio = true;
 
-  // Read it through: the pieces follow one another, and every word is asked for once.
-  spoken.length = 0;
-  await readAloud().click();
+  // A fresh automatically read answer runs through in order, omitting fenced code and raw URLs.
+  await resetObservations();
+  await send("Read this complete answer in order.");
+  await finishedRun();
+  await eventually(() => spoken.length > 0, "Automatic reading starts for the fresh answer.");
   await finishedReading();
   assert.ok(spoken.length >= 2, `a long answer is read in pieces, not in one request (${spoken.length})`);
   assert.doesNotMatch(spokenText(), /rm -rf|https:\/\//, "No fenced command and no URL is ever spoken.");
   assert.match(spokenText(), /A third sentence closes it off with a link and some emphasis\./, "The last sentence is read, in words.");
 
-  // This preference changes through Settings' API without reloading the page.
-  const answers = await sessionFetch(env, `${url}/api/speech`, { method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "speak-answers", speakAnswers: true }) });
-  assert.ok(answers.ok);
+  await noIdleSpeech();
+  proof.completedAnswerChunks = true;
 
   await useFakeVoice({ delay: 80 });
   await resetObservations();
@@ -297,10 +338,9 @@ try {
   proof.streaming = { firstRequestAt: spoken[0].at, firstPlayingAt: firstPlayback.at, modelFinishedAt: streaming.finishedAt,
     requestedPieces: spoken.map(item => item.text) };
 
-  // A manual reading owns playback even if this run's automatic-speech preference arrives afterward.
-  // Read the real settings first, then gate its renderer result; aborting the hook's fetch remains observable
-  // without making the fixture depend on whether Chromium accepts fulfilment of an aborted routed request.
-  await useFakeVoice({ delay: 80, duration: 2500 });
+  // Delayed saved settings start automatic reading exactly once, including the already received sentence.
+  // Gate only the real settings response; do not invoke playback through an internal hook or a removed action.
+  await useFakeVoice({ delay: 80, duration: 1200 });
   await resetObservations();
   await page.evaluate(() => {
     const fetch = window.fetch;
@@ -320,27 +360,30 @@ try {
     };
   });
   try {
-    const manualText = "I chose to read this sentence manually while settings were loading.";
-    const manualBeforeAuto = heldResponse(`${manualText} `);
-    await send("Keep my manual reading when automatic settings arrive.");
+    const delayedText = "This sentence arrives while the automatic speech settings are loading.",
+      laterText = "The next sentence follows it once.";
+    const delayedAutomatic = heldResponse(`${delayedText} `);
+    await send("Read automatically once the saved settings arrive.");
     await eventually(() => page.evaluate(() => window.__speechSettingsGate.ready), "The automatic speech settings result must wait behind its gate.");
-    await page.getByText(manualText, { exact: true }).waitFor();
+    await page.getByText(delayedText, { exact: true }).waitFor();
     assert.equal(spoken.length, 0, "Automatic speech cannot start before its settings arrive.");
-    await readAloud().click();
-    await eventually(async () => (await mediaEvents("playing")).length === 1, "Manual audio must be playing before the delayed settings result is released.");
-    assert.equal(manualBeforeAuto.finishedAt, null, "The manual reading starts while the model response is still open.");
+    await noIdleSpeech();
     await page.evaluate(() => window.__speechSettingsGate.release());
     await eventually(() => page.evaluate(() => window.__speechSettingsGate.delivered), "The held automatic settings result must be delivered.");
-    await shot("manual-before-auto.png");
-    manualBeforeAuto.delta("This later sentence must not restart automatic speech. ");
-    manualBeforeAuto.finish();
+    await eventually(async () => (await mediaEvents("playing")).length === 1, "Saved settings start automatic playback of the buffered sentence.");
+    assert.equal(delayedAutomatic.finishedAt, null, "Automatic reading starts before the held model response completes.");
+    await shot("delayed-automatic-settings.png");
+    delayedAutomatic.delta(`${laterText} `);
+    delayedAutomatic.finish();
     await finishedRun();
+    await eventually(() => spokenText().includes(laterText), "Later text joins automatic reading after delayed settings arrive.");
     await finishedReading();
-    assert.equal(spokenText(), manualText, "Late settings, later deltas and completion must not repeat or extend the user's manual reading.");
-    assert.equal((await mediaEvents("play")).length, 1, "Late automatic settings must not replace manual playback.");
-    assert.equal((await mediaEvents("pause")).some(event => event.beforeEnd), false, "The manual clip ends naturally without an automatic interruption.");
-    assert.equal((await mediaEvents("ended")).length, 1);
-    proof.manualReadingPreemptsPendingAutoplay = true;
+    assert.equal(spokenText(), `${delayedText} ${laterText}`, "Delayed settings and response completion never duplicate buffered text.");
+    assert.equal((await mediaEvents("play")).length, 2, "Each of the two sentences plays once.");
+    assert.equal((await mediaEvents("pause")).some(event => event.beforeEnd), false, "The automatic clips end naturally without being restarted.");
+    assert.equal((await mediaEvents("ended")).length, 2);
+    await noIdleSpeech();
+    proof.delayedAutomaticSettings = true;
   } finally {
     await page.evaluate(() => { window.__speechSettingsGate.release(); window.__speechSettingsGate.restore(); delete window.__speechSettingsGate; });
   }
@@ -357,7 +400,8 @@ try {
   assert.equal(cancellationGate.failure, null);
   assert.equal((await mediaEvents("play")).length, 0, "The gated audio has not reached the renderer when Stop is pressed.");
   await stopReading().click();
-  await readAloud().waitFor();
+  await finishedReading();
+  await noIdleSpeech();
   await releaseSpeechResponse(cancellationGate);
   cancelled.delta("Later model deltas must stay silent. This final tail stays silent too");
   cancelled.finish();
@@ -470,7 +514,11 @@ try {
 
   assert.deepEqual(errors, []);
   writeFileSync(join(output, "proof.json"), JSON.stringify({ ...proof, errors }, null, 2));
-  console.log("UI: read aloud passed: real playback before model completion, ordered pieces and final tail, manual reading before delayed automatic settings, Stop across buffered responses and queued turns, navigation, new run, and visible failure.");
+  await noIdleSpeech();
+  console.log("UI: automatic speech and message icons passed: exact prompt/response Copy payloads, no idle Read aloud, Settings preference, real playback before model completion, ordered pieces and final tail, delayed automatic settings, Stop before first audio and across buffered responses/queued turns, navigation, new run, and visible failure.");
+} catch (error) {
+  if (app) await shot("failure.png").catch(() => {});
+  throw error;
 } finally {
   for (const gate of speechGates) gate.release();
   for (const stream of heldStreams) stream.finish();

@@ -14,6 +14,9 @@ import type { Attachment, ChatMessage } from "@/lib/types";
 import { activeRun } from "@/lib/runs";
 import { codeProgress } from "@/lib/codeProgress";
 import { operationsForRun, releaseWorkspaceWriter } from "@/lib/toolOperations";
+import { codingChildren, codingTask } from "@/lib/codingOrchestrationState";
+import { codingRoute } from "@/lib/codingRouteContext";
+import { browserViewStatus } from "@/lib/browserView";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -110,9 +113,21 @@ export async function GET(request: Request, context: Context) {
     toolCalls?: { id: string; name: string; detail: string }[];
   })[];
 
-  const runs = listRuns(id);
+  const runs = listRuns(id).map(run => {
+    const team = codingTask(run.id);
+    return team ? { ...run, coding: { orchestratorBotId: team.orchestratorBotId, workerBotId: team.workerBotId } } : run;
+  });
   const previewRun = runs.find(run => run.status === "running") ?? runs.at(-1);
-  return Response.json({ conversation: { ...conversation, delegation: getConversationDelegation(id) }, messages, runs, plan: getAgentState(id).plan, contract: getAgentState(id).contract, codePreview: previewRun ? codeProgress(previewRun.id) : null }, { headers: { "cache-control": "no-store" } });
+  const team = previewRun ? codingTask(previewRun.id) : null;
+  const route = !previewRun ? codingRoute(id) : null;
+  const coding = team ? { orchestratorBotId: team.orchestratorBotId, workerBotId: team.workerBotId }
+    : route ? { orchestratorBotId: route.orchestrator_bot_id, workerBotId: route.worker_bot_id } : undefined;
+  const child = team && previewRun?.status === "running" ? codingChildren(previewRun.id).at(-1) : null;
+  const childPreview = child ? codeProgress(child.id) : null;
+  const preview = childPreview ? { ...childPreview, parentRunId: previewRun!.id } : null;
+  const browserView = child?.status === "running" && browserViewStatus(child.conversation_id, child.id).active
+    ? { kind: "browser", conversationId: child.conversation_id, runId: child.id, parent: { conversationId: id, runId: previewRun!.id } } : undefined;
+  return Response.json({ conversation: { ...conversation, ...(coding ? { coding } : {}), delegation: getConversationDelegation(id) }, messages, runs, plan: getAgentState(id).plan, contract: getAgentState(id).contract, codePreview: preview || (previewRun ? codeProgress(previewRun.id) : null), ...(browserView ? { browserView } : {}) }, { headers: { "cache-control": "no-store" } });
 }
 
 export async function PATCH(request: Request, context: Context) {
@@ -141,8 +156,11 @@ export async function DELETE(request: Request, context: Context) {
   const family = conversationFamily(id);
   if (family.some(member => activeRun(member))) return Response.json({ error: "Stop the running agent and its workers before deleting this conversation." }, { status: 409 });
   const runs = family.flatMap(member => listRuns(member));
-  if (runs.some(run => operationsForRun(run.id).some(operation => ["executing", "outcome_unknown"].includes(operation.state)))) {
-    return Response.json({ error: "This conversation contains an operation with an unknown outcome. Review and resolve that operation before deleting its evidence." }, { status: 409 });
+  const unresolved = runs.flatMap(run => operationsForRun(run.id)
+    .filter(operation => ["executing", "outcome_unknown"].includes(operation.state))
+    .map(({ id, tool, state, started, ended }) => ({ id, runId: run.id, conversationId: run.conversation_id, tool, state, started, ended })));
+  if (unresolved.length) {
+    return Response.json({ code: "unresolved_operations", error: "This conversation contains an operation with an unknown outcome. Review and resolve that operation before deleting its evidence.", operations: unresolved }, { status: 409 });
   }
   for (const run of runs) releaseWorkspaceWriter(run.id);
   for (const member of family) removeJournalFiles(member);
@@ -150,5 +168,5 @@ export async function DELETE(request: Request, context: Context) {
   const forgotten = new URL(request.url).searchParams.get("forget") === "1" ? forgetConversationMemories(family) : 0;
   deleteConversation(id);
   exportAgentMemories();
-  return Response.json({ ok: true, forgotten });
+  return Response.json({ ok: true, forgotten, deletedConversationIds: family });
 }

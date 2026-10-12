@@ -3,7 +3,7 @@ import type { ModelContext } from "./modelContext";
 import type { OutputBudget } from "./runLoopState";
 import type { RunReasoning } from "./modelReasoning";
 import { effectiveOutputTokens, reduceOutputReasoning } from "./outputBudget";
-import { WORKER_INSTRUCTION } from "./workerPolicy";
+import { workerInstruction } from "./workerPolicy";
 
 /** Positive settings remain explicit limits. Auto is bounded by the shared
  * allowance, with one request left for an evidence-based closing answer. */
@@ -55,6 +55,6 @@ export function adoptHandoffCapacity(cfg: TurnConfig, budget: OutputBudget, requ
 /** Per-request system messages after the prepared history, in this fixed order: worker policy, closing instruction.
  * Both are the same on every request they appear in; facts that change are notes in the history (lib/runContext.ts). */
 export function appendRuntimeSystemMessages(messages: Message[], flags: { worker: boolean; closing?: string }): void {
-  if (flags.worker) messages.push({ role: "system", content: WORKER_INSTRUCTION });
+  if (flags.worker) messages.push({ role: "system", content: workerInstruction() });
   if (flags.closing !== undefined) messages.push({ role: "system", content: flags.closing });
 }

@@ -235,7 +235,16 @@ function evidenceSize(bytes: number): string {
 
 export function reviewSummary(review?: SemanticReview | null): { label: string; detail: string; tone: "neutral" | "warning" | "unverified" } | null {
   if (!review) return null;
-  if (review.status === "unavailable") return { label: "Jev: unavailable", detail: "The review did not run successfully. The answer has not been checked by Jev.", tone: "neutral" };
+  if (review.status === "unavailable") {
+    // Keep the summary safe and useful even for historical receipts that only saved fetch's message.
+    // Detailed diagnostics belong in the disclosure, not an echoed provider body in the headline.
+    const reason = review.detail === "fetch failed" || review.detail?.startsWith("TypeSafe connection failed")
+      ? "The request to Jev failed during network transfer."
+      : review.detail?.startsWith("TypeSafe review timed out")
+        ? "The request to Jev exceeded its time limit."
+        : "The review did not run successfully.";
+    return { label: "Jev: unavailable", detail: `${reason} The answer has not been checked by Jev.`, tone: "neutral" };
+  }
   if (review.status === "concern") return { label: "Jev: concern found", detail: review.detail, tone: "warning" };
   if (review.status === "supported") return { label: "Jev: checks supported", detail: "The supplied evidence supports the checked criteria. This does not independently verify the answer's truth.", tone: "neutral" };
   if (reviewAnswers(review).addresses_request?.decision === "explains_blocker") return { label: "Jev: blocker explained", detail: review.detail, tone: "neutral" };
@@ -288,6 +297,19 @@ export function isReviewReason(text: string | null | undefined, review?: Semanti
 /** The review stored in a finished run's receipt, for lists and exports; null without one or when the receipt is damaged. */
 export function runReview(run?: Pick<AgentRun, "receipt"> | null): SemanticReview | null {
   try { return (JSON.parse(run?.receipt || "null") as RunReceipt | null)?.semanticReview ?? null; } catch { return null; }
+}
+
+/** N/A is a workflow description. Actual test failures and incomplete code review
+ * remain independent notices; this does not claim the checks passed. */
+export function receiptReviewSummary(receipt?: Pick<RunReceipt, "semanticReview" | "jevReview"> | null): ReturnType<typeof reviewSummary> {
+  if (receipt?.semanticReview) return reviewSummary(receipt.semanticReview);
+  if (receipt?.jevReview?.applicability === "not_applicable" && receipt.jevReview.reason === "coding_orchestration") {
+    return { label: "Jev: Not applicable", detail: "Code is checked by the orchestrator and tests. See their results below.", tone: "neutral" };
+  }
+  return null;
+}
+export function runReviewSummary(run?: Pick<AgentRun, "receipt"> | null): ReturnType<typeof reviewSummary> {
+  try { return receiptReviewSummary(JSON.parse(run?.receipt || "null")); } catch { return null; }
 }
 
 /** Decision first, figure second: what the application concluded per criterion, then the number it concluded it from. */
@@ -395,6 +417,19 @@ export function runNotice(run?: AgentRun, error?: string | null): { tone: "error
   if (run?.status === "failed") return { tone: "error", title: "Task failed", message: "The agent could not finish this task." };
   let receipt: RunReceipt | null = null;
   try { receipt = JSON.parse(run?.receipt || "null"); } catch { /* Older records may lack a receipt. */ }
+  const reason = run?.error || error || "";
+  // This is a deterministic orchestration gate, not a judgment from Jev. Also recognize
+  // the original development build's reason so existing runs explain the actual blocker.
+  if (run?.status === "needs_review" && /^(?:Coding review incomplete:|The main bot must read the current resulting files after the worker:|The main bot has not passed fresh command checks|No coding worker has run\.)/.test(reason)) {
+    const detail = reason.replace(/^Coding review incomplete:\s*/, "");
+    return { tone: "warning", title: "Code review incomplete", message: /^The main bot must read/.test(detail)
+      ? "The main bot still needs to read the resulting files after the worker. See the missing files below."
+      : /^The main bot has not passed fresh command checks/.test(detail)
+        ? "The main bot still needs to pass its own checks on the current files."
+        : /^No coding worker has run\./.test(detail)
+          ? "The main bot has not delegated the coding task to its worker yet."
+          : detail };
+  }
   if (error && !isReviewReason(error, receipt?.semanticReview)) return { tone: "error", title: "Task failed", message: "The agent could not finish this task." };
   if (receipt?.verification?.passed === false) return { tone: "error", title: "Checks failed", message: "One or more acceptance checks did not pass." };
   if (run?.status === "needs_review") {

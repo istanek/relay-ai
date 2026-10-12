@@ -62,7 +62,7 @@ test("local routing suggests the matching named specialist, preserves identity a
     ["scientist", "Find primary sources about solar energy.", "researcher"], ["artist", "Review the generated artwork.", "reviewer"],
     ["scientist", "Write an article about autumn.", "writer"], ["scientist", "Switch to Picaso for the next request.", "artist"],
   ]) {
-    const response = await suggestion(request("bots/suggest", { botId, message }));
+    const response = await suggestion(request("bots/suggest", { botId, message, checkCoding: false }));
     assert.equal(response.status, 200); assert.equal(response.headers.get("cache-control"), "no-store");
     const data = await response.json(); assert.equal(data.checkedBotId, botId); assert.equal(data.suggestion.bot.id, expected, message);
     assert.equal(data.suggestion.bot.avatar, getBot(expected).avatar); assert.ok(!Object.hasOwn(data.suggestion.bot, "instructions"));

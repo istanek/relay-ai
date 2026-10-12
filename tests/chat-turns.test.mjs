@@ -100,6 +100,15 @@ test("previewTarget distinguishes a saved file from a draft still being generate
   assert.deepEqual(previewTarget(draft), { ...draft, kind: "draft" });
 });
 
+test("snapshotPreview restores only the active coding parent's associated child draft", () => {
+  const active = { id: "main", status: "running", coding: { orchestratorBotId: "spark", workerBotId: "coder" } };
+  const preview = { id: "draft", runId: "child", parentRunId: "main", root: "C:\\ws", path: "app.ts", content: "const x = 1", phase: "generating", operation: "write" };
+  assert.deepEqual(snapshotPreview([active], preview), { ...preview, kind: "draft" });
+  assert.equal(snapshotPreview([active], { ...preview, parentRunId: "another" }), null);
+  assert.equal(snapshotPreview([{ ...active, coding: undefined }], preview), null);
+  assert.deepEqual(snapshotPreview([active], { ...preview, phase: "saved", sha256: "hash" }), { kind: "file", path: "app.ts", root: "C:\\ws", runId: "child", sha256: "hash" });
+});
+
 test("snapshotPreview follows the active run's draft, else the last finished artifact, else nothing", () => {
   const finished = run("r1", "completed", { receipt: JSON.stringify({ changes: [{ path: "notes.md", sha256: "2" }] }) });
   const active = run("r2", "running");

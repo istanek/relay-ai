@@ -98,12 +98,18 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-agent-settings-button[aria-current] { color: var(--sp-accent); background: var(--sp-selected) !important; border-radius: 8px; }
 .sp-main { grid-column: 2; grid-row: 2; min-width: 0; padding: 0; background: var(--sp-pane); }
 .sp-chat-layout { display: flex; flex: 1; min-height: 0; min-width: 0; }
-.sp-chat-layout > .sp-panel { min-width: 0; }
+.sp-chat-layout > .sp-panel { min-width: 0; flex: 1 1 0; }
+.sp-review-pane { display: flex; width: var(--sp-review-width, 48%); flex: 0 0 auto; min-width: 0; min-height: 0; overflow: hidden; }
+.sp-review-resizer { position: relative; width: 8px; flex: 0 0 8px; cursor: col-resize; touch-action: none; outline: none; }
+.sp-review-resizer::after { content: ""; position: absolute; inset: 0 3px; background: var(--sp-line-strong); transition: background .12s; }
+.sp-review-resizer:hover::after, .sp-review-resizer:focus-visible::after, .sp-review-resizing .sp-review-resizer::after { background: var(--sp-accent); }
+.sp-review-resizer:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: -2px; }
+.sp-review-resizing, .sp-review-resizing * { cursor: col-resize !important; user-select: none !important; }
+.sp-review-resizing .sp-review-pane { pointer-events: none; }
 .sp-chat-reviewing .sp-stream { padding-inline: 24px; }
 .sp-chat-reviewing .sp-composer-wrap, .sp-chat-reviewing .sp-agent-plan, .sp-chat-reviewing .sp-context-note { width: calc(100% - 48px); }
 .sp-chat-reviewing .sp-composer-meta > span:first-child { display: none; }
-/* The same weight the stacked layout below already uses: at --sp-line the two panes ran into each other. */
-.sp-code-review { display: flex; flex-direction: column; width: 48%; min-width: 320px; max-width: 1000px; flex-shrink: 0; min-height: 0; background: var(--sp-surface); border-left: 1px solid var(--sp-line-strong); overflow: hidden; }
+.sp-code-review { display: flex; flex-direction: column; width: 100%; min-width: 0; flex: 1; min-height: 0; background: var(--sp-surface); overflow: hidden; }
 .sp-review-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 17px 20px; border-bottom: 1px solid var(--sp-line); }
 .sp-review-header > div { min-width: 0; }
 .sp-review-header span { display: block; color: var(--sp-muted); font-size: 10px; margin-bottom: 4px; }
@@ -133,10 +139,17 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-file-preview-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .sp-file-preview-heading strong { min-width: 0; overflow-wrap: anywhere; }
 .sp-file-preview-heading button { flex-shrink: 0; }
+.sp-chat-reviewing.sp-review-stacked { flex-direction: column; }
+.sp-review-stacked > .sp-review-pane { width: 100%; height: 50%; }
+.sp-review-stacked > .sp-review-resizer { display: none; }
+.sp-review-stacked .sp-code-review { border-top: 1px solid var(--sp-line-strong); }
+.sp-review-stacked .sp-review-header { padding-block: 10px; }
 @media (max-width: 940px) {
   .sp-chat-reviewing { flex-direction: column; }
   .sp-chat-reviewing > .sp-panel { flex: 1; }
-  .sp-code-review { width: 100%; max-width: none; min-width: 0; height: 50%; border-left: 0; border-top: 1px solid var(--sp-line-strong); }
+  .sp-review-pane { width: 100%; height: 50%; }
+  .sp-review-resizer { display: none; }
+  .sp-code-review { border-top: 1px solid var(--sp-line-strong); }
   .sp-review-header { padding-block: 10px; }
 }
 .sp-panel { border: 0; border-radius: 0; box-shadow: none; overflow: hidden; background: var(--sp-panel); }
@@ -155,6 +168,10 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-message-actions button { padding: 4px 7px; border: 0; border-radius: 5px; background: transparent; color: var(--sp-muted); font: inherit; font-size: 11px; cursor: pointer; }
 .sp-message-actions button:hover { color: var(--sp-ink); background: var(--sp-inset); }
 .sp-message-actions button:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+.sp-message-actions .sp-copy-icon, .sp-message-actions .sp-speak { display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 6px; }
+.sp-copy-icon svg { display: block; width: 16px; height: 16px; }
+.sp-copy-icon[data-copy-state="copied"] { color: var(--sp-accent); }
+.sp-copy-icon[data-copy-state="error"] { color: var(--sp-danger); }
 .sp-author { display: flex; align-items: center; gap: 9px; margin: 0 0 14px; font-size: 12px; }
 .sp-author svg { color: var(--sp-accent); width: 18px; height: 18px; }
 .sp-author strong { font-weight: 500; }
@@ -183,8 +200,8 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-run-outcome button { border: 0; padding: 3px; color: inherit; background: none; font-size: 11px; }
 .sp-receipt { border: 0; margin-top: 10px; padding-top: 0; font-size: 11px; line-height: 1.7; }
 .sp-receipt summary { padding: 3px 0; }
-/* Same reason as Run activity: a long step list closes from wherever you have scrolled to. */
-.sp-receipt[open] > summary { position: sticky; top: -1px; z-index: 2; background: var(--sp-surface); }
+/* Run details scroll with their receipt; pinning this summary obscures acceptance criteria below it. */
+.sp-receipt[open] > summary { position: static; background: var(--sp-surface); }
 .sp-receipt[open] { padding-bottom: 8px; }
 .sp-receipt p, .sp-receipt li { overflow-wrap: anywhere; }
 .sp-review-note { color: var(--sp-muted); font-size: 11px; }
@@ -243,7 +260,7 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-dictate:hover:not(:disabled) { background: var(--sp-inset); }
 .sp-dictate[data-state="recording"] { background: var(--sp-danger-bg); box-shadow: 0 0 0 calc(1px + 4px * var(--sp-dictate-level)) var(--sp-danger-bg); }
 .sp-dictate-error { font-size: 11px; }
-/* Reading an answer out loud, beside Copy and built like it. */
+/* Shown only while automatic reading is active, including synthesis before the first sound. */
 .sp-speak { display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; border: 0; border-radius: 6px; background: none; color: var(--sp-muted); font: inherit; font-size: 11px; cursor: pointer; }
 .sp-speak svg { width: 13px; height: 13px; fill: currentColor; }
 .sp-speak:hover:not(:disabled) { background: var(--sp-inset); color: var(--sp-ink); }

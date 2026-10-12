@@ -1,0 +1,544 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tempWorkspace, fakeProvider, reply, useProvider, jevAnswers } from "./helpers.mjs";
+import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getJudgment, getRun, listMessages, saveJudgment, saveVerification, setSetting } from "../lib/db.ts";
+import { getBot } from "../lib/bots.ts";
+import { beginRun, stopRun } from "../lib/runs.ts";
+import { executeRun } from "../lib/execution.ts";
+import { availableTools, executeTool } from "../lib/tools.ts";
+import { asWorker, asCodingWorker } from "../lib/workerPolicy.ts";
+import { codingChildren, codingStore, codingTask, codingOrchestrationConfig, prepareCodingConfig, pinCodingConfig, saveCodingOrchestrationConfig } from "../lib/codingOrchestrationState.ts";
+import { dispatchCodingWorker, codingReviewGap, codingReviewState } from "../lib/codingOrchestration.ts";
+import { acquireWorkspaceWriter, releaseWorkspaceWriter, runToolOperation } from "../lib/toolOperations.ts";
+import { taskContext, markTaskAction, recordTaskContract, reserveTaskRound } from "../lib/taskCoordinator.ts";
+import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
+import { readWorkspaceFile } from "../lib/workspace.ts";
+import { buildReceipt } from "../lib/receipts.ts";
+import { codingReviewApplicability } from "../lib/reviewApplicability.ts";
+import { receiptReviewSummary, runNotice } from "../lib/reviewPresentation.ts";
+import { evaluateFinalAnswer } from "../lib/runLoopCompletion.ts";
+import { readConfig, resolveEndpoint } from "../lib/provider.ts";
+import { RunProgress } from "../lib/runProgress.ts";
+import { POST as chat } from "../app/api/chat/route.ts";
+import { GET as conversationSnapshot } from "../app/api/conversations/[id]/route.ts";
+import { installFakeBrowser } from "./fakeBrowser.mjs";
+import { GET as configGet, POST as configPost } from "../app/api/coding-orchestration/route.ts";
+
+const initial = { ...process.env }, cleanup = [];
+afterEach(async () => {
+  for (const fn of cleanup.splice(0).reverse()) await fn();
+  closeDb();
+  delete globalThis.__sparkChatBrowser; delete globalThis.sparkBrowserRuns;
+  for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key];
+  Object.assign(process.env, initial);
+});
+const contract = runId => ({ objective: "Repair numeric sorting", scope: ["sort.cjs"], constraints: [], decisions: [], risks: [], acceptance: ["Numeric ascending order"],
+  checks: [{ kind: "command", target: "node check.cjs", description: "Check numeric sorting" }, { kind: "file_exists", target: "sort.cjs", description: "Result module" }], runId });
+const source = "module.exports = values => [...values].sort((a,b) => a-b);\n";
+async function setup(handler) {
+  const tmp = tempWorkspace(); cleanup.push(() => tmp.cleanup());
+  const provider = await fakeProvider(handler ?? ((_body, res) => reply(res, { content: "Done." }))); cleanup.push(() => provider.close());
+  useProvider(provider.url, { LLM_CONTEXT_TOKENS: "65536", SPARK_TASK_MAX_ROUNDS: "80", LLM_MAX_ROUNDS: "16" });
+  Object.assign(process.env, { SPARK_AGENT_HOME: join(tmp.path, "agent"), SPARK_CHAT_CONFIG_FILE: join(tmp.path, "config.env"), AGENT_WORKSPACE: tmp.path, SPARK_MCP_SERVERS: "" });
+  writeFileSync(join(tmp.path, "sort.cjs"), "module.exports = values => [...values].sort();\n");
+  writeFileSync(join(tmp.path, "check.cjs"), "require('node:assert/strict').deepEqual(require('./sort.cjs')([10,2,1]),[1,2,10]);\n");
+  const main = { ...getBot(), endpoint: "test", model: "main-model" }, worker = { ...getBot("coder"), endpoint: "test", model: "worker-model" };
+  setSetting("bot_profiles", JSON.stringify([main, worker]));
+  saveCodingOrchestrationConfig({ orchestratorBotId: "spark", workerBotId: "coder", maxRepairs: 1 });
+  return { root: tmp.path, provider, main, worker };
+}
+function parent(setup, { pin = true, checks = true, resume, conversation } = {}) {
+  const conv = conversation ?? createConversation("Coding task"), entry = beginRun(conv.id, setup.root, "test", "main-model", undefined, { resume });
+  cleanup.push(() => { if (getRun(entry.run.id)?.status === "running") finishRun(entry.run.id, "stopped"); releaseWorkspaceWriter(entry.run.id); entry.dispose(); });
+  addMessage(conv.id, "user", "Repair the numeric sort and verify it.", { runId: entry.run.id });
+  if (pin) pinCodingConfig(entry.run.id, prepareCodingConfig());
+  if (checks) recordTaskContract(entry.run.id, contract(entry.run.id));
+  return { entry, conv, context: { conversationId: conv.id, runId: entry.run.id, workspace: setup.root, bot: setup.main, signal: entry.controller.signal, endpoint: "test", model: "main-model" } };
+}
+function goodWorker() { let n = 0; return (body, response) => { assert.equal(body.model, "worker-model"); reply(response, ++n % 2 === 1 ? { calls: [{ name: "write_file", args: { path: "sort.cjs", content: source } }] } : { content: "Sort changed; original check passes." }); }; }
+const task = { title: "Repair sort", prompt: "Fix sort.cjs numeric sort. Preserve input, run original checks." };
+const waitFor = async fn => { const until = Date.now() + 10000; while (!fn()) { if (Date.now() > until) throw new Error("Timed out waiting for fixture condition"); await new Promise(resolve => setTimeout(resolve, 10)); } return fn(); };
+const enableJev = provider => Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "isolated-fixture-key", TYPESAFE_BASE_URL: provider.url });
+const codingNA = { applicability: "not_applicable", reason: "coding_orchestration" };
+
+test("a coding worker can finish more than twelve tool rounds without consuming the parent's review reserve", async () => {
+  let n = 0;
+  const s = await setup((_body, response) => {
+    const index = n++;
+    reply(response, index < 12 ? { calls: [{ name: "read_file", args: { path: `reference-${index}.txt` } }] }
+      : index === 12 ? { calls: [{ name: "write_file", args: { path: "sort.cjs", content: source } }] }
+      : { content: "Numeric sort fixed after inspecting the twelve supplied references." });
+  });
+  for (let i = 0; i < 12; i++) writeFileSync(join(s.root, `reference-${i}.txt`), `Reference ${i}: independent fixture content ${i * 17}.`);
+  const p = parent(s);
+  await dispatchCodingWorker(task, p.context);
+  assert.equal(codingChildren(p.entry.run.id)[0].status, "completed");
+  assert.equal(readFileSync(join(s.root, "sort.cjs"), "utf8"), source);
+  assert.equal(n, 14);
+  assert.ok(taskContext(p.entry.run.id).roundsRemaining >= 4);
+});
+
+test("a legacy frozen placeholder cannot dispatch a worker to manufacture a wrapper", { skip: process.platform !== "win32" }, async () => {
+  const s = await setup(), p = parent(s, { checks: false });
+  recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: [
+    { kind: "file_exists", target: "sort.cjs", description: "Output exists" },
+    { kind: "command", target: "spark-missing-browser-check-fixture manual verification steps", description: "Real UI behavior" },
+  ] });
+  markTaskAction(p.entry.run.id);
+  const original = JSON.stringify(getAgentState(p.conv.id).contract);
+  await assert.rejects(dispatchCodingWorker(task, p.context), /saved acceptance command.*invalid.*No worker was started/s);
+  assert.equal(codingChildren(p.entry.run.id).length, 0);
+  assert.equal(s.provider.requests.length, 0);
+  assert.equal(JSON.stringify(getAgentState(p.conv.id).contract), original);
+});
+
+test("coding worker browser events and snapshots keep child session ownership in the verified parent chat", async () => {
+  let step = 0, releaseWorker;
+  const s = await setup((body, response) => {
+    assert.equal(body.model, "worker-model");
+    if (++step === 1) reply(response, { calls: [{ name: "write_file", args: { path: "sort.cjs", content: source } }, { name: "browser", args: { action: "open", url: "fixture.html" } }] });
+    else releaseWorker = () => reply(response, { content: "Updated the sort and opened the page." });
+  });
+  writeFileSync(join(s.root, "fixture.html"), "<p>Browser fixture</p>");
+  const bridge = installFakeBrowser({ pages: { "fixture.html": { title: "Browser fixture", text: "Browser fixture", elements: [] } } });
+  cleanup.push(() => bridge.uninstall());
+  const p = parent(s), events = [];
+  const pending = dispatchCodingWorker(task, { ...p.context, emit: event => events.push(event) });
+  try {
+    await waitFor(() => releaseWorker);
+    const child = codingChildren(p.entry.run.id)[0];
+    const expected = { conversationId: child.conversation_id, runId: child.id, parent: { conversationId: p.conv.id, runId: p.entry.run.id } };
+    assert.deepEqual(events.filter(event => event.type === "browser_view"), [{ type: "browser_view", ...expected }]);
+    assert.ok(bridge.calls.every(call => call.session === child.id));
+    const snapshot = await (await conversationSnapshot(new Request(`http://localhost/api/conversations/${p.conv.id}`), { params: Promise.resolve({ id: p.conv.id }) })).json();
+    assert.deepEqual(snapshot.browserView, { kind: "browser", ...expected }, "returning to the parent discovers the running child's view");
+    const unrelated = createConversation("Unrelated");
+    const other = await (await conversationSnapshot(new Request(`http://localhost/api/conversations/${unrelated.id}`), { params: Promise.resolve({ id: unrelated.id }) })).json();
+    assert.equal(other.browserView, undefined);
+  } finally { releaseWorker?.(); await pending; }
+  const ended = await (await conversationSnapshot(new Request(`http://localhost/api/conversations/${p.conv.id}`), { params: Promise.resolve({ id: p.conv.id }) })).json();
+  assert.equal(ended.browserView, undefined, "a finished child's closed session is not restored");
+});
+
+test("ordinary coding-word chat keeps end-of-run Jev; N/A requires a persisted coding task", async () => {
+  const s = await setup((body, response) => body.questions
+    ? response.end(JSON.stringify(jevAnswers(body))) : reply(response, { content: "Numeric sorting compares numbers rather than their string representations." }));
+  enableJev(s.provider);
+  const p = parent(s, { pin: false, checks: false });
+  assert.equal(codingReviewApplicability(p.entry.run.id), undefined);
+  assert.ok(!availableTools(s.main, p.conv.id).some(tool => tool.function.name === "review_answer"));
+  await assert.rejects(executeTool("review_answer", {}, p.context), /Unknown tool review_answer/i);
+  const result = await executeRun(p.entry);
+  assert.equal(result.run.status, "completed", result.run.error);
+  const receipt = JSON.parse(result.run.receipt);
+  assert.equal(receipt.jevReview, undefined); assert.ok(receipt.semanticReview); assert.ok(getJudgment(p.entry.run.id));
+  assert.ok(s.provider.requests.some(body => body.questions?.addresses_request), "ordinary tasks still call the end-of-run reviewer");
+  assert.ok(listMessages(p.conv.id).some(row => row.name === "review_answer"));
+});
+
+test("coding applicability preserves historical judgments and does not exempt unrelated research children", async () => {
+  const s = await setup(), p = parent(s);
+  assert.deepEqual(codingReviewApplicability(p.entry.run.id), codingNA);
+  const conv = createConversation("Read-only research", "coder");
+  const child = beginRun(conv.id, s.root, "test", "worker-model", undefined, { parentRunId: p.entry.run.id, botId: "coder" });
+  cleanup.push(() => child.dispose());
+  db().prepare("INSERT INTO delegated_runs VALUES (?,?,?)").run(child.run.id, p.entry.run.id, "Research child");
+  assert.equal(codingReviewApplicability(child.run.id), undefined);
+  assert.equal(buildReceipt(child.run.id).jevReview, undefined);
+  const historical = { status: "concern", detail: "A stored historical concern.", coverage: "full", judgments: {} };
+  saveJudgment(p.entry.run.id, "historical", {}, historical);
+  const receipt = buildReceipt(p.entry.run.id);
+  assert.deepEqual(receipt.semanticReview, historical); assert.equal(receipt.jevReview, undefined);
+  assert.equal(receiptReviewSummary(receipt).label, "Jev: concern found");
+});
+
+test("coding opt-in and config are explicit; ordinary and research workers cannot dispatch writes", async () => {
+  const s = await setup(), p = parent(s, { pin: false });
+  assert.deepEqual(codingOrchestrationConfig(), { orchestratorBotId: "spark", workerBotId: "coder", maxRepairs: 1, autoRouting: true });
+  assert.ok(!availableTools(s.main, p.conv.id).some(t => t.function.name === "dispatch_coding_worker"));
+  assert.ok(availableTools(s.main, p.conv.id).some(t => t.function.name === "write_file"));
+  assert.equal(buildReceipt(p.entry.run.id).codingWorkers, undefined);
+  await assert.rejects(dispatchCodingWorker(task, p.context), /explicitly enabled/);
+  pinCodingConfig(p.entry.run.id, prepareCodingConfig());
+  assert.ok(availableTools(s.main, p.conv.id).some(t => t.function.name === "dispatch_coding_worker"));
+  assert.ok(!availableTools(s.main, p.conv.id).some(t => t.function.name === "handoff_to_bot"));
+  assert.ok(!availableTools(s.main, p.conv.id).some(t => ["write_file", "edit_file"].includes(t.function.name)));
+  await assert.rejects(executeTool("write_file", { path: "forbidden.txt", content: "no" }, p.context), /Send implementation or repairs/);
+  await assert.rejects(executeTool("edit_file", { path: "sort.cjs", old_text: ".sort()", new_text: ".sort((a,b)=>a-b)" }, p.context), /Send implementation or repairs/);
+  assert.equal(existsSync(join(s.root, "forbidden.txt")), false);
+  assert.match(readFileSync(join(s.root, "sort.cjs"), "utf8"), /\.sort\(\)/);
+  assert.equal(taskContext(p.entry.run.id).actionsStarted, false);
+  await assert.rejects(asWorker(() => executeTool("write_file", { path: "forbidden.txt", content: "no" }, p.context)), /read and search/);
+  await assert.rejects(asWorker(() => executeTool("dispatch_coding_worker", task, p.context)), /read and search/);
+  for (const name of ["delegate_tasks", "dispatch_coding_worker", "handoff_to_bot", "set_task_contract", "memory"]) assert.ok(!asCodingWorker(() => availableTools(undefined, p.conv.id)).some(t => t.function.name === name));
+  await assert.rejects(executeTool("handoff_to_bot", { bot_id: "coder", reason: "Take over" }, p.context), /retains responsibility/);
+  assert.throws(() => saveCodingOrchestrationConfig({ orchestratorBotId: "missing", workerBotId: "coder", maxRepairs: 1 }), /no longer exists/);
+  assert.throws(() => saveCodingOrchestrationConfig({ orchestratorBotId: "spark", workerBotId: "coder", maxRepairs: 3 }), /zero to two/);
+  assert.equal(s.provider.requests.length, 0);
+});
+
+test("ordinary chat keeps the main bot's direct write and edit tools executable", async () => {
+  const s = await setup(), p = parent(s, { pin: false, checks: false });
+  const names = availableTools(s.main, p.conv.id).map(tool => tool.function.name);
+  assert.ok(names.includes("write_file")); assert.ok(names.includes("edit_file")); assert.ok(!names.includes("dispatch_coding_worker"));
+  await executeTool("write_file", { path: "ordinary.txt", content: "first version" }, p.context);
+  await executeTool("edit_file", { path: "ordinary.txt", old_text: "first", new_text: "second" }, p.context);
+  assert.equal(readFileSync(join(s.root, "ordinary.txt"), "utf8"), "second version");
+  assert.equal(codingTask(p.entry.run.id), null); assert.equal(codingChildren(p.entry.run.id).length, 0);
+  assert.equal(s.provider.requests.length, 0);
+});
+
+test("command-only coding contracts fail before dispatch or freeze and can be corrected", async () => {
+  const s = await setup(goodWorker()), p = parent(s);
+  recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: contract(p.entry.run.id).checks.filter(check => check.kind === "command") });
+  await assert.rejects(dispatchCodingWorker(task, p.context), /expected output file.*file_exists/);
+  assert.equal(taskContext(p.entry.run.id).actionsStarted, false);
+  assert.equal(codingChildren(p.entry.run.id).length, 0); assert.equal(s.provider.requests.length, 0);
+  recordTaskContract(p.entry.run.id, contract(p.entry.run.id));
+  assert.equal((await dispatchCodingWorker(task, p.context)).result.status, "completed");
+});
+
+test("a frozen command-only task without recorded artifact scope reports the actual blocker", async () => {
+  const s = await setup(), p = parent(s);
+  recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: contract(p.entry.run.id).checks.filter(check => check.kind === "command") });
+  markTaskAction(p.entry.run.id);
+  await assert.rejects(dispatchCodingWorker(task, p.context), error => /already frozen/.test(error.message) && /Start a new task/.test(error.message) && !/still editable/.test(error.message));
+  assert.equal(codingChildren(p.entry.run.id).length, 0); assert.equal(s.provider.requests.length, 0);
+});
+
+test("a legacy command-only coding task keeps recorded worker artifacts as review scope across Continue", async () => {
+  const s = await setup(goodWorker()), p = parent(s);
+  recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: contract(p.entry.run.id).checks.filter(check => check.kind === "command") });
+  // Persist the state an older build allowed: a frozen command-only contract and a completed worker write.
+  const conv = createConversation("Earlier coding worker", "coder");
+  const child = beginRun(conv.id, s.root, "test", "worker-model", undefined, { parentRunId: p.entry.run.id, botId: "coder" });
+  cleanup.push(() => child.dispose());
+  db().prepare("INSERT INTO delegated_runs VALUES (?,?,?)").run(child.run.id, p.entry.run.id, "Earlier worker");
+  codingStore().prepare("INSERT INTO coding_workers VALUES (?,?,?,1)").run(child.run.id, taskContext(p.entry.run.id).taskId, p.entry.run.id);
+  const original = readWorkspaceFile("sort.cjs", s.root);
+  addMessage(conv.id, "tool", JSON.stringify({ path: original.path, sha256: original.sha256, verified: true }), { name: "write_file", runId: child.run.id, state: "done" });
+  markTaskAction(child.run.id); finishRun(child.run.id, "completed"); child.dispose();
+  finishRun(p.entry.run.id, "needs_review"); p.entry.dispose();
+  const resumed = parent(s, { conversation: p.conv, pin: false, checks: false, resume: true });
+  assert.equal(taskContext(resumed.entry.run.id).actionsStarted, true);
+  assert.equal((await dispatchCodingWorker(task, resumed.context)).result.status, "completed");
+  assert.equal(codingChildren(resumed.entry.run.id).length, 2);
+  assert.match(codingReviewGap(resumed.entry.run.id), /sort.cjs/);
+});
+
+test("need-worker reminder does not consume parent source-review recovery after hash-only verification", async () => {
+  let m = 0, w = 0;
+  const s = await setup((body, response) => {
+    if (body.model === "worker-model") return reply(response, ++w === 1 ? { calls: [{ name: "write_file", args: { path: "sort.cjs", content: source } }] } : { content: "Worker checks pass." });
+    assert.ok(!body.tools?.some(tool => ["write_file", "edit_file"].includes(tool.function.name)));
+    const actions = [
+      { content: "The coding task is complete." },
+      { calls: [{ name: "dispatch_coding_worker", args: task }] },
+      { calls: [{ name: "run_command", args: { command: 'node -e "console.log(require(\'node:crypto\').createHash(\'sha256\').update(require(\'node:fs\').readFileSync(\'sort.cjs\')).digest(\'hex\'))"' } }, { name: "verify_task", args: {} }] },
+      { content: "Worker reports success. I checked the hash and will run the final checks." },
+      { calls: [{ name: "read_file", args: { path: "sort.cjs" } }, { name: "verify_task", args: {} }] },
+      { content: "I read the worker's current source and the original numeric test passed." },
+    ];
+    reply(response, actions[m++] ?? { content: "Unexpected extra response." });
+  });
+  const p = parent(s), events = [];
+  const result = await executeRun(p.entry, event => events.push(event));
+  assert.equal(result.run.status, "completed", result.run.error);
+  assert.equal(m, 6);
+  const rows = listMessages(p.conv.id), checks = rows.filter(row => row.name === "verify_task");
+  assert.equal(checks.length, 2);
+  assert.equal(checks[0].state, "error"); assert.match(checks[0].content, /Coding review incomplete:.*read_file/);
+  assert.equal(checks[1].state, "done");
+  assert.equal(events.filter(event => event.type === "replace_reply").length, 0);
+  assert.equal(events.filter(event => event.type === "correction" && event.reason.startsWith("Coding review incomplete:")).length, 2);
+  assert.equal(rows.filter(row => row.role === "assistant" && row.state === "rejected").length, 0);
+  assert.ok(result.answer.endsWith(rows.filter(row => row.role === "assistant" && row.state === "done" && row.content).at(-1).content));
+  assert.equal(codingReviewState(p.entry.run.id, true), null);
+});
+
+test("repeated missing source review retains the final blocker text with needs_review", async () => {
+  let m = 0, w = 0;
+  const blocker = "The worker finished, but I have not inspected the current source. The independent review is unfinished.";
+  const s = await setup((body, response) => {
+    if (body.model === "worker-model") return reply(response, ++w === 1 ? { calls: [{ name: "write_file", args: { path: "sort.cjs", content: source } }] } : { content: "Worker checks pass." });
+    reply(response, ++m === 1 ? { calls: [{ name: "dispatch_coding_worker", args: task }] } : { content: blocker });
+  });
+  const p = parent(s), events = [];
+  const result = await executeRun(p.entry, event => events.push(event));
+  assert.equal(result.run.status, "needs_review"); assert.match(result.run.error, /^Coding review incomplete:.*read_file/);
+  assert.ok(result.answer.endsWith(blocker)); assert.equal(m, 3);
+  assert.equal(events.filter(event => event.type === "replace_reply").length, 0);
+  assert.ok(events.some(event => event.type === "correction" && event.reason.startsWith("Coding review incomplete:")));
+  const final = listMessages(p.conv.id).filter(row => row.role === "assistant" && row.content).at(-1);
+  assert.equal(final.state, "done"); assert.equal(final.content, blocker);
+});
+
+test("explicit post-worker verify refuses before approval, while no-child baseline and Continue prologue still run", async () => {
+  const s = await setup(goodWorker()), p = parent(s);
+  writeFileSync(join(s.root, "sort.cjs"), source);
+  assert.equal((await executeTool("verify_task", {}, p.context)).result.passed, true, "baseline verification before dispatch stays available");
+  await dispatchCodingWorker(task, p.context);
+  setSetting("harness.settings", JSON.stringify({ approvalMode: "ask", contextTokens: 65536, maxRunSeconds: 60, typeSafeEnabled: false }));
+  const before = db().prepare("SELECT count(*) n FROM tool_operations WHERE run_id=?").get(p.entry.run.id).n;
+  await assert.rejects(executeTool("verify_task", {}, p.context), /Coding review incomplete:.*read_file/);
+  assert.deepEqual(pendingApprovals(p.conv.id), []);
+  assert.equal(db().prepare("SELECT count(*) n FROM tool_operations WHERE run_id=?").get(p.entry.run.id).n, before);
+  assert.equal(getAgentState(p.conv.id).verification, null);
+  setSetting("harness.settings", JSON.stringify({ approvalMode: "auto", contextTokens: 65536, maxRunSeconds: 60, typeSafeEnabled: false }));
+  finishRun(p.entry.run.id, "needs_review"); p.entry.dispose(); releaseWorkspaceWriter(p.entry.run.id);
+  const resumed = parent(s, { conversation: p.conv, pin: false, checks: false, resume: true });
+  assert.equal((await executeTool("verify_task", {}, { ...resumed.context, verificationIntent: "resume" })).result.passed, true);
+  await assert.rejects(executeTool("verify_task", {}, resumed.context), /Coding review incomplete:.*read_file/);
+});
+
+test("phase reminders are keyed by worker and capped at three per parent context", async () => {
+  const s = await setup(goodWorker()), p = parent(s);
+  const verdict = { finalReason: "", closingStatus: "budget_exhausted", status: "completed", stagnating: false };
+  const ctx = { conversationId: p.conv.id, runId: p.entry.run.id, root: s.root, emit: () => {}, settings: readConfig(), roster: [], maxRounds: 12,
+    summaryReserveMs: 1000, summaryTimeReached: () => false, progress: new RunProgress(), signal: p.entry.controller.signal };
+  const deps = { ctx, speaker: { bot: s.main, endpoint: resolveEndpoint("test"), model: "main-model", handoffs: 0 }, guard: { pendingReply: false, repair: false, repairs: 0 },
+    counters: { semanticRepairs: 0, outputRecoveries: 0, streamRecoveries: 0 }, verdict,
+    ledger: { promptTokens: 0, completionTokens: 0, generatedChars: 0, rounds: 0, toolCount: 0, contextTokens: 0, contextWindow: 0, servedModel: "main-model", modelsUsed: new Set() }, identity: () => {} };
+  let retracted = 0, round = 0, annotated = 0;
+  const evaluate = () => { const stored = addMessage(p.conv.id, "assistant", "Review still pending.", { runId: p.entry.run.id }); return evaluateFinalAnswer(deps,
+    { round: round++, storedId: stored.id, content: stored.content, retractCandidate: () => retracted++, markCorrected: () => annotated++ }); };
+  assert.equal(codingReviewState(p.entry.run.id).phase, "worker"); assert.equal(await evaluate(), "continue");
+  const first = await dispatchCodingWorker(task, p.context);
+  assert.equal(codingReviewState(p.entry.run.id).phase, "read"); assert.equal(await evaluate(), "continue");
+  addMessage(p.conv.id, "tool", JSON.stringify(readWorkspaceFile("sort.cjs", s.root)), { name: "read_file", runId: p.entry.run.id, state: "done" });
+  // A historical check with identical artifacts is still older than the worker; it cannot satisfy the parent's fresh check.
+  saveVerification(p.conv.id, { ...getAgentState(first.result.conversationId).verification, checkedAt: 0 });
+  assert.equal(codingReviewState(p.entry.run.id, true).phase, "verification"); assert.equal(await evaluate(), "continue");
+  const second = await dispatchCodingWorker(task, p.context);
+  assert.notEqual(codingReviewState(p.entry.run.id).childRunId, first.result.runId);
+  assert.equal(codingReviewState(p.entry.run.id).childRunId, second.result.runId);
+  assert.equal(await evaluate(), "break"); assert.equal(retracted, 0); assert.equal(annotated, 4);
+  assert.equal(verdict.status, "needs_review"); assert.match(verdict.finalReason, /^Coding review incomplete:/);
+});
+
+test("actual main-worker-main flow transfers writer, reviews current files and runs parent command checks", async () => {
+  let m = 0, w = 0;
+  const s = await setup((body, response) => {
+    if (body.questions) return response.end(JSON.stringify(jevAnswers(body)));
+    if (body.model === "worker-model") {
+      assert.ok(body.tools?.some(t => t.function.name === "write_file"));
+      assert.ok(!body.tools?.some(t => t.function.name === "delegate_tasks"));
+      return reply(response, ++w === 1 ? { calls: [{ name: "write_file", args: { path: "sort.cjs", content: source } }] } : { content: "Changed sort.cjs; check passes." });
+    }
+    const calls = [[{ name: "set_task_contract", args: { ...contract(undefined), runId: undefined } }], [{ name: "dispatch_coding_worker", args: task }], [{ name: "read_file", args: { path: "sort.cjs" } }]];
+    reply(response, m < calls.length ? { calls: calls[m++] } : { content: "The worker fixed numeric sorting. I inspected sort.cjs and checked it with the original test." });
+  });
+  enableJev(s.provider);
+  const p = parent(s, { checks: false });
+  acquireWorkspaceWriter(p.entry.run.id, s.root);
+  const result = await executeRun(p.entry);
+  assert.equal(result.run.status, "completed", result.run.error);
+  assert.equal(readFileSync(join(s.root, "sort.cjs"), "utf8"), source);
+  const [child] = codingChildren(p.entry.run.id);
+  assert.equal(child.status, "completed"); assert.notEqual(child.conversation_id, p.conv.id);
+  const receipt = JSON.parse(result.run.receipt);
+  assert.equal(receipt.changes.length, 0, "worker writes must not be attributed to the main bot");
+  assert.deepEqual(receipt.codingWorkers, [{ runId: child.id, conversationId: child.conversation_id, status: "completed", recordedChanges: 1 }]);
+  assert.equal(taskContext(child.id).taskId, taskContext(p.entry.run.id).taskId);
+  assert.ok(taskContext(p.entry.run.id).roundsUsed >= 6);
+  assert.ok(listMessages(p.conv.id).some(r => r.name === "verify_task" && r.state === "done"));
+  assert.equal(codingReviewGap(p.entry.run.id, true), null);
+  assert.equal(getAgentState(p.conv.id).verification.passed, true);
+  for (const run of [result.run, child]) {
+    const saved = JSON.parse(run.receipt);
+    assert.deepEqual(saved.jevReview, codingNA); assert.equal(saved.semanticReview, null); assert.equal(getJudgment(run.id), null);
+    assert.ok(!listMessages(run.conversation_id).some(row => row.run_id === run.id && row.name === "review_answer"));
+    assert.equal(receiptReviewSummary(saved).tone, "neutral"); assert.equal(runNotice(run), null);
+    assert.equal(saved.verification.passed, true, "both roles still run real checks");
+  }
+  assert.ok(!s.provider.requests.some(body => body.questions?.addresses_request || body.questions?.unsupported_completion), "coding answers make no semantic review request");
+  assert.equal(db().prepare("SELECT count(*) n FROM workspace_write_owners").get().n, 0);
+});
+
+test("worker prose or its own verification cannot satisfy current parent artifact review", async () => {
+  const s = await setup(goodWorker()), p = parent(s);
+  const out = await dispatchCodingWorker(task, p.context);
+  assert.equal(out.result.status, "completed"); assert.match(codingReviewGap(p.entry.run.id), /main bot must read/);
+  for (const malformed of ["{broken", "null", '{}', '{"changes":[null]}', '{"changes":[{"path":"invented"}]}']) {
+    db().prepare("UPDATE runs SET receipt=? WHERE id=?").run(malformed, out.result.runId);
+    assert.equal(buildReceipt(p.entry.run.id).codingWorkers[0].recordedChanges, null);
+  }
+  db().prepare("UPDATE runs SET receipt=? WHERE id=?").run('{"changes":[]}', out.result.runId);
+  assert.equal(buildReceipt(p.entry.run.id).codingWorkers[0].recordedChanges, 0);
+  assert.equal(getAgentState(p.conv.id).verification, null);
+  const value = readWorkspaceFile("sort.cjs", s.root);
+  addMessage(p.conv.id, "tool", JSON.stringify(value), { name: "read_file", runId: p.entry.run.id, state: "done" });
+  assert.equal(codingReviewGap(p.entry.run.id), null);
+  assert.match(codingReviewGap(p.entry.run.id, true), /fresh command checks/);
+  await executeTool("verify_task", {}, p.context);
+  assert.equal(codingReviewGap(p.entry.run.id, true), null);
+  writeFileSync(join(s.root, "sort.cjs"), source + "// changed after review\n");
+  assert.match(codingReviewGap(p.entry.run.id), /main bot must read/);
+});
+
+test("parent review normalizes path spellings and requires complete line coverage at the current hash", async () => {
+  const s = await setup(goodWorker()), p = parent(s);
+  mkdirSync(join(s.root, "src")); writeFileSync(join(s.root, "src/extra.cjs"), "// first\n// second\n// third\n");
+  recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: [...contract(p.entry.run.id).checks, { kind: "file_exists", target: "./src/extra.cjs", description: "Additional code" }] });
+  await dispatchCodingWorker(task, p.context);
+  const recordRead = (path, first, count) => addMessage(p.conv.id, "tool", JSON.stringify(readWorkspaceFile(path, s.root, first, count)), { name: "read_file", runId: p.entry.run.id, state: "done" });
+  recordRead("sort.cjs"); recordRead("src/extra.cjs", 1, 1);
+  assert.match(codingReviewGap(p.entry.run.id), /extra.cjs/);
+  recordRead("src/extra.cjs", 2, 2);
+  assert.match(codingReviewGap(p.entry.run.id), /extra.cjs/); // trailing empty fourth line still not shown
+  recordRead("src/extra.cjs", 4, 1);
+  assert.equal(codingReviewGap(p.entry.run.id), null);
+});
+
+test("unchanged pre-worker reads and shorter pages do not suppress the parent's fresh full read", async () => {
+  const s = await setup(goodWorker()), p = parent(s);
+  writeFileSync(join(s.root, "sort.cjs"), source);
+  const record = value => addMessage(p.conv.id, "tool", JSON.stringify(value), { name: "read_file", runId: p.entry.run.id, state: "done" });
+  record((await executeTool("read_file", { path: "sort.cjs" }, p.context)).result);
+  await dispatchCodingWorker(task, p.context);
+  const page = (await executeTool("read_file", { path: "sort.cjs", max_lines: 1 }, p.context)).result;
+  assert.equal(page.unchanged, undefined); record(page);
+  assert.match(codingReviewGap(p.entry.run.id), /main bot must read/);
+  const full = (await executeTool("read_file", { path: "sort.cjs" }, p.context)).result;
+  assert.equal(full.unchanged, undefined); record(full);
+  assert.equal(codingReviewGap(p.entry.run.id), null);
+});
+
+test("failed original command cannot pass parent review and children cannot weaken acceptance checks", async () => {
+  const s = await setup(goodWorker()), p = parent(s);
+  enableJev(s.provider);
+  await dispatchCodingWorker(task, p.context);
+  await assert.rejects(asCodingWorker(() => executeTool("set_task_contract", { ...contract(undefined), runId: undefined }, p.context)), /unknown|read and search/);
+  assert.throws(() => recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: [] }), /frozen/);
+  writeFileSync(join(s.root, "sort.cjs"), "module.exports = values => values.sort();\n");
+  addMessage(p.conv.id, "tool", JSON.stringify(readWorkspaceFile("sort.cjs", s.root)), { name: "read_file", runId: p.entry.run.id, state: "done" });
+  const result = await executeTool("verify_task", {}, p.context);
+  assert.equal(result.result.passed, false);
+  assert.match(codingReviewGap(p.entry.run.id, true), /fresh command checks/);
+  const receipt = buildReceipt(p.entry.run.id);
+  assert.deepEqual(receipt.jevReview, codingNA); assert.equal(receipt.verification.passed, false);
+  assert.equal(receiptReviewSummary(receipt).tone, "neutral");
+  assert.equal(runNotice({ ...p.entry.run, receipt: JSON.stringify(receipt) }).title, "Checks failed");
+  assert.ok(!s.provider.requests.some(body => body.questions), "failed code checks do not fall back to a probabilistic review");
+});
+
+test("new coding children preserve the durable proportional parent reserve even for auxiliary dispatch", async () => {
+  const s = await setup(goodWorker()), p = parent(s);
+  await dispatchCodingWorker(task, p.context);
+  const child = codingChildren(p.entry.run.id)[0], context = taskContext(child.id);
+  assert.equal(codingStore().prepare("SELECT parent_reserve FROM coding_worker_budgets WHERE run_id=?").get(child.id).parent_reserve, 24);
+  db().prepare("UPDATE agent_tasks SET rounds_used=round_limit-24 WHERE id=?").run(context.taskId);
+  // Completed is allowed here to exercise the same ledger path used by auxiliary work; it still cannot spend the reserve.
+  assert.throws(() => reserveTaskRound(child.id, { allowCompleted: true, request: { purpose: "auxiliary", endpoint: "test", model: "worker-model" } }), /reserving 24/);
+  assert.equal(taskContext(p.entry.run.id).roundsRemaining, 24);
+  db().prepare("UPDATE agent_tasks SET rounds_used=round_limit-4 WHERE id=?").run(context.taskId);
+  await assert.rejects(dispatchCodingWorker(task, p.context), /at least five/);
+  reserveTaskRound(p.entry.run.id);
+  assert.equal(taskContext(p.entry.run.id).roundsRemaining, 3);
+});
+
+test("repair cap and pinned worker persist across Continue without resetting shared budget", async () => {
+  const s = await setup(goodWorker()), p = parent(s);
+  await dispatchCodingWorker(task, p.context);
+  finishRun(p.entry.run.id, "needs_review"); p.entry.dispose(); releaseWorkspaceWriter(p.entry.run.id);
+  const resumed = parent(s, { conversation: p.conv, pin: false, checks: false, resume: true });
+  assert.equal(codingTask(resumed.entry.run.id).maxRepairs, 1);
+  assert.equal(codingChildren(resumed.entry.run.id).length, 1);
+  await dispatchCodingWorker({ ...task, prompt: "Recheck same concrete sort behavior." }, resumed.context);
+  await assert.rejects(dispatchCodingWorker(task, resumed.context), /repair limit is exhausted/);
+  assert.equal(codingChildren(resumed.entry.run.id).length, 2);
+  assert.deepEqual(buildReceipt(p.entry.run.id).codingWorkers.map(worker => worker.runId), [codingChildren(p.entry.run.id)[0].id]);
+  assert.deepEqual(buildReceipt(resumed.entry.run.id).codingWorkers.map(worker => worker.runId), [codingChildren(resumed.entry.run.id)[1].id]);
+  assert.throws(() => recordTaskContract(resumed.entry.run.id, contract(resumed.entry.run.id)), /frozen/);
+  assert.ok(taskContext(resumed.entry.run.id).roundsUsed >= 4);
+});
+
+test("automatic coding repairs share a persisted budget across Continue without the legacy fixed repair cap", async () => {
+  const s = await setup(goodWorker()), p = parent(s, { pin: false });
+  const configured = { ...codingOrchestrationConfig(), maxRepairs: 0 };
+  pinCodingConfig(p.entry.run.id, prepareCodingConfig(configured, undefined, true));
+  assert.equal(codingTask(p.entry.run.id).repairPolicy, "budget");
+  assert.equal(codingTask(p.entry.run.id).maxRepairs, 0);
+  const first = await dispatchCodingWorker(task, p.context);
+  assert.equal(first.result.status, "completed");
+  const second = await dispatchCodingWorker({ ...task, prompt: "Recheck the numeric ordering against the same fixed checks." }, p.context);
+  assert.equal(second.result.status, "completed", "automatic policy permits a second worker even with legacy maxRepairs=0");
+  assert.equal(second.result.repairPolicy, "orchestrator_decides_within_shared_budget");
+  assert.equal(second.result.remainingRepairs, undefined);
+  assert.equal(second.result.remainingRequests, taskContext(p.entry.run.id).roundsRemaining);
+  const beforeContinue = taskContext(p.entry.run.id);
+  finishRun(p.entry.run.id, "needs_review"); p.entry.dispose(); releaseWorkspaceWriter(p.entry.run.id);
+  const resumed = parent(s, { conversation: p.conv, pin: false, checks: false, resume: true });
+  assert.equal(codingTask(resumed.entry.run.id).repairPolicy, "budget");
+  assert.equal(taskContext(resumed.entry.run.id).taskId, beforeContinue.taskId);
+  assert.equal(taskContext(resumed.entry.run.id).roundsRemaining, beforeContinue.roundsRemaining);
+  assert.equal(taskContext(resumed.entry.run.id).roundsUsed, beforeContinue.roundsUsed);
+  const third = await dispatchCodingWorker({ ...task, prompt: "Inspect and recheck the same task after continuation." }, resumed.context);
+  assert.equal(third.result.status, "completed");
+  const children = codingChildren(resumed.entry.run.id);
+  assert.equal(children.length, 3); assert.deepEqual(children.map(child => child.ordinal), [1, 2, 3]);
+  assert.ok(children.every(child => child.status === "completed"));
+  assert.ok(children.every(child => taskContext(child.id).taskId === beforeContinue.taskId));
+  assert.ok(taskContext(resumed.entry.run.id).roundsUsed > beforeContinue.roundsUsed);
+  // Spend the remaining allowance through the shared ledger, not by resetting its counter.
+  while (taskContext(resumed.entry.run.id).roundsRemaining > 4) reserveTaskRound(resumed.entry.run.id);
+  const beforeRefused = s.provider.requests.length;
+  await assert.rejects(dispatchCodingWorker(task, resumed.context), /at least five/);
+  assert.equal(codingChildren(resumed.entry.run.id).length, 3); assert.equal(s.provider.requests.length, beforeRefused);
+  assert.equal(taskContext(resumed.entry.run.id).roundsRemaining, 4);
+  finishRun(resumed.entry.run.id, "needs_review"); resumed.entry.dispose(); releaseWorkspaceWriter(resumed.entry.run.id);
+  const again = parent(s, { conversation: p.conv, pin: false, checks: false, resume: true });
+  assert.equal(taskContext(again.entry.run.id).roundsRemaining, 4);
+  await assert.rejects(dispatchCodingWorker(task, again.context), /at least five/);
+  assert.equal(codingChildren(again.entry.run.id).length, 3);
+});
+
+test("active and unknown operations prevent dispatch instead of releasing their writer", async () => {
+  const s = await setup(), p = parent(s);
+  await assert.rejects(runToolOperation("run_command", { command: "uncertain fixture" }, p.entry.run.id, s.root, async () => { throw new Error("transport lost after start"); }), /transport/);
+  await assert.rejects(dispatchCodingWorker(task, p.context), /unknown outcome/);
+  assert.equal(codingChildren(p.entry.run.id).length, 0);
+  assert.equal(s.provider.requests.length, 0);
+  assert.equal(db().prepare("SELECT run_id FROM workspace_write_owners").get().run_id, p.entry.run.id);
+});
+
+test("worker Ask approval is bound to child, visible from parent; rejection stops both", async () => {
+  const s = await setup(goodWorker()), p = parent(s);
+  setSetting("harness.settings", JSON.stringify({ approvalMode: "ask", contextTokens: 65536, maxRunSeconds: 60, typeSafeEnabled: false }));
+  const work = dispatchCodingWorker(task, p.context);
+  const pending = await waitFor(() => pendingApprovals(p.conv.id)[0]);
+  assert.notEqual(pending.runId, p.entry.run.id); assert.equal(pending.parentRunId, p.entry.run.id);
+  assert.notEqual(pending.conversationId, p.conv.id);
+  decideApproval(pending.id, pending.runId, false);
+  await assert.rejects(work, /Stopped by the user/);
+  assert.equal(p.entry.controller.signal.aborted, true);
+  assert.equal(getRun(pending.runId).status, "stopped");
+  assert.deepEqual(pendingApprovals(p.conv.id), []);
+});
+
+test("Stop propagates to a child waiting on its provider and keeps one serial child", async () => {
+  let started = false;
+  const s = await setup((_body, response) => { started = true; response.writeHead(200, { "content-type": "text/event-stream" }); response.write(": waiting\n\n"); }), p = parent(s);
+  const work = dispatchCodingWorker(task, p.context);
+  await waitFor(() => started);
+  await assert.rejects(dispatchCodingWorker(task, p.context), /already running/);
+  stopRun(p.entry.run.id);
+  await assert.rejects(work, /Stopped by the user/);
+  const [child] = codingChildren(p.entry.run.id); assert.equal(child.status, "stopped");
+  assert.equal(db().prepare("SELECT count(*) n FROM workspace_write_owners").get().n, 0);
+});
+
+test("settings endpoint validates same origin and chat rejects mode changes and missing config before starting", async () => {
+  const s = await setup(), p = parent(s, { pin: false });
+  assert.equal((await configGet()).status, 200);
+  const body = { orchestratorBotId: "spark", workerBotId: "coder", maxRepairs: 0 };
+  const req = origin => new Request("http://localhost/api/coding-orchestration", { method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify(body) });
+  assert.equal((await configPost(req("https://other.example"))).status, 403);
+  assert.deepEqual(await (await configPost(req("http://localhost"))).json(), { ...body, autoRouting: true });
+  finishRun(p.entry.run.id, "needs_review"); p.entry.dispose();
+  const response = await chat(new Request("http://localhost/api/chat", { method: "POST", body: JSON.stringify({ conversationId: p.conv.id, resume: true, codingTask: true, message: { content: "Continue" } }) }));
+  assert.equal(response.status, 400); assert.match((await response.json()).error, /preserves the original mode/);
+  assert.equal(s.provider.requests.length, 0);
+});

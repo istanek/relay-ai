@@ -3,7 +3,7 @@ import { DEFAULT_BOT, type BotIdentity, type BotHandoff } from "./botTypes";
 import { runHasOnlyPartialReview } from "./reviewPresentation";
 import type { ResponsePart, ResponseStep } from "./responsePresentation";
 import { deepEqual } from "./deepEqual";
-import type { AgentRun, Attachment, ChatMessage, CodeProgress, Conversation, PlanStep, ReviewTarget, RunStats, TaskContract } from "./types";
+import type { AgentRun, Attachment, BrowserViewTarget, ChatMessage, CodeProgress, Conversation, PlanStep, ReviewTarget, RunStats, TaskContract } from "./types";
 
 /**
  * React-free mapping from persisted conversation data to the presentation
@@ -11,6 +11,8 @@ import type { AgentRun, Attachment, ChatMessage, CodeProgress, Conversation, Pla
  * under node:test; nothing here touches the DOM, fetch or React state.
  */
 export type Stage = ResponseStep & { botId?: string };
+/** Enriched by the conversation API; the SQLite run row remains scalar-only. */
+export type PresentedRun = AgentRun & { coding?: { orchestratorBotId: string; workerBotId: string } };
 
 /**
  * One exchange, kept rather than replaced. Tool stages stay available in the
@@ -27,7 +29,7 @@ export type Turn = {
   stats: RunStats | null;
   error: string | null;
   done: boolean;
-  run?: AgentRun;
+  run?: PresentedRun;
 };
 
 export type StoredMessage = ChatMessage & {
@@ -43,7 +45,8 @@ export type StoredMessage = ChatMessage & {
 };
 
 /** The shape GET /api/conversations/[id] returns and the reopened-run poll reads. */
-export type ConversationSnapshot = { conversation: Conversation; messages: StoredMessage[]; runs: AgentRun[]; plan: PlanStep[]; contract: TaskContract | null; codePreview?: CodeProgress };
+export type SnapshotCodePreview = CodeProgress & { parentRunId?: string };
+export type ConversationSnapshot = { conversation: Conversation; messages: StoredMessage[]; runs: PresentedRun[]; plan: PlanStep[]; contract: TaskContract | null; codePreview?: SnapshotCodePreview; browserView?: BrowserViewTarget };
 
 /**
  * The document a finished run opens in the review panel: its last written document or image. A browser screenshot is
@@ -93,12 +96,15 @@ export function reconcileTurns(previous: Turn[], next: Turn[]): Turn[] {
   return changed ? turns : previous;
 }
 
-export const findActiveRun = (runs?: AgentRun[]): AgentRun | undefined => runs?.find(run => run.status === "running");
+export const findActiveRun = (runs?: PresentedRun[]): PresentedRun | undefined => runs?.find(run => run.status === "running");
 
 /** The preview a fresh snapshot opens: the active run's draft, or the last finished run's artifact. */
-export function snapshotPreview(runs: AgentRun[] | undefined, codePreview: CodeProgress | undefined): ReviewTarget | null {
+export function snapshotPreview(runs: PresentedRun[] | undefined, codePreview: SnapshotCodePreview | undefined): ReviewTarget | null {
   const active = findActiveRun(runs);
-  if (active) return codePreview?.runId === active.id ? previewTarget(codePreview) : null;
+  if (active) {
+    const belongs = codePreview && (codePreview.runId === active.id || (active.coding && codePreview.parentRunId === active.id));
+    return belongs ? previewTarget(codePreview) : null;
+  }
   return runs?.length ? artifactFromRun(runs.at(-1)!) : null;
 }
 
@@ -109,7 +115,7 @@ export function snapshotPreview(runs: AgentRun[] | undefined, codePreview: CodeP
 /** What a rebuilt conversation can say about a withdrawn round: the reason travelled with the live event, not the row. */
 const WITHDRAWN_NOTE = "Replaced during the run.";
 
-export function toTurns(messages: StoredMessage[], runs: AgentRun[] = []): Turn[] {
+export function toTurns(messages: StoredMessage[], runs: PresentedRun[] = []): Turn[] {
   const turns: Turn[] = [];
   // A run's receipt holds only its last review, so only that step may be read from it: a concern on an answer that was
   // withdrawn and repaired keeps the warning it was stored with, whatever the review of the repaired answer said.
@@ -169,7 +175,7 @@ export function toTurns(messages: StoredMessage[], runs: AgentRun[] = []): Turn[
       last.responses!.push({ id: message.id || `reply-${last.responses!.length}`, bot: message.bot ?? DEFAULT_BOT,
         content: message.content, thinking: message.reasoning || "", withdrawn: message.detail?.trim() || WITHDRAWN_NOTE });
     }
-    if (message.role === "assistant" && message.state !== "rejected" && (message.content || message.reasoning || message.handoff || message.state === "active")) {
+    if (message.role === "assistant" && message.state !== "rejected" && (message.content || message.reasoning || message.handoff || message.toolCalls?.length || message.state === "active")) {
       last.responses!.push({ id: message.id || `reply-${last.responses!.length}`, bot: message.bot ?? DEFAULT_BOT, content: message.content, thinking: message.reasoning || "", handoff: message.handoff,
         // A round the reviewer flagged: the correction is the round after it, and both stay on screen.
         ...(message.detail?.trim() ? { corrected: message.detail.trim() } : {}), ...(steps.length ? { steps } : {}) });

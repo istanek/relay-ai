@@ -3,6 +3,7 @@ import { assertWritableArgument } from "./historicalArguments";
 import { botToolText } from "./botImage";
 import { handoffContext } from "./handoffContext";
 import { runToolOperation } from "./toolOperations";
+import { trackedFileMutation } from "./fileChanges";
 import { backgroundLimitError, pollBackgroundCommand, startBackgroundCommand } from "./backgroundCommands";
 import { assertTaskContractMutable, recordTaskContract, markTaskAction } from "./taskCoordinator";
 import type { BotProfile, BotHandoff } from "./botTypes";
@@ -12,7 +13,8 @@ import { fetchPage, search, searchProvider } from "./search";
 import { editWorkspaceFile, editWorkspaceLines, listWorkspace, readWorkspaceFile, runWorkspaceCommand, searchWorkspace, workspaceRoot, writeWorkspaceFile } from "./workspace";
 import { boundedNumber } from "./limits";
 import type { Attachment, Emit, PlanStep, TaskContract } from "./types";
-import { verifyTask } from "./verification";
+import { prepareVerificationPlan, verificationForModel, verifyTask } from "./verification";
+import { assertAcceptanceCommandSyntax } from "./acceptanceCommandSyntax";
 import { searchX, type XSearchArgs } from "./xSearch";
 import { remainingXPasses, withXResearchPass } from "./researchBudget";
 import { generateImage } from "./imageGeneration";
@@ -37,6 +39,7 @@ import { getBot, saveBot } from "./bots";
 import { botIdentity } from "./botTypes";
 import { generateBotIcon } from "./botIconGeneration";
 import { toolsInGroups } from "./toolMetadata";
+import { codingChildren, codingConversation, codingTask } from "./codingOrchestrationState";
 import { browserToolDefinition } from "./browserSchema";
 export { STAGE_ICONS, STAGE_LABELS } from "./toolMetadata";
 
@@ -49,7 +52,9 @@ export type ToolOutcome = { result: unknown; detail: string; images?: Attachment
  * progress: a new detail for this call's tool row while it still runs, such as a wait for another chat.
  * waitUntil: when a wait for another chat must give up, so the run keeps its time for the closing answer. */
 export type ToolContext = { conversationId: string; workspace?: string; signal?: AbortSignal; emit?: Emit; runId?: string; bot?: BotProfile; endpoint?: string; model?: string; handoff?: (id: string, reason: string) => Promise<BotHandoff>;
-  modelReasoning?: readonly ModelReasoning[]; progress?: (detail: string) => void; waitUntil?: number };
+  modelReasoning?: readonly ModelReasoning[]; progress?: (detail: string) => void; waitUntil?: number;
+  /** Server-owned Continue prologue; rerun saved checks before the model inspects the new attempt. Never a tool argument. */
+  verificationIntent?: "resume" };
 export type ToolRunner = (name: string, args: Record<string, unknown>, context: ToolContext) => Promise<ToolOutcome>;
 
 const str = (description: string, optionalEmpty = false): Schema => ({ type: "string", description, minLength: optionalEmpty ? 0 : 1 });
@@ -65,6 +70,7 @@ const define = (name: string, description: string, properties: Record<string, Sc
 });
 
 export const tools: ToolDefinition[] = [
+  define("dispatch_coding_worker", "Only for an explicitly selected coding task: run the configured coding worker serially and wait. Define a task contract with a command check first. Supply a self-contained task or concrete repair feedback. The worker can edit files and run commands under existing approvals. You remain responsible: read the actual resulting files and run verify_task yourself before finishing. Repairs share the root task's fixed cap and request budget; Continue never resets them.", { title: { ...str("Short task title."), maxLength: 100 }, prompt: { ...str("Task, constraints and concrete findings to repair; the worker also receives the fixed acceptance contract."), maxLength: 12000 } }, ["title", "prompt"]),
   define("google_list_accounts", "List Google accounts and read services available to the current bot. Use returned account IDs for Gmail, Drive and Calendar tools. No credentials are returned.", {}),
   ...googleToolDefinitions,
   define("handoff_to_bot", "Transfer this conversation to an allowed teammate with its own personality and configured model. This tool waits for the user's confirmation; a successful result means approval is complete and the recipient is already active. The recipient must continue the outstanding task immediately with the shared context, not announce a pending transfer. If declined, keep responsibility and do not request another transfer in this run. Use as the ONLY tool call in this round. Existing permissions and run limits remain. Maximum four approved handoffs per run. For bounded read-only consultation use delegate_tasks instead.", { bot_id: { ...str("Exact allowed bot ID from the team roster."), maxLength: 100 }, reason: { ...str("Why this teammate should take over, in the user's language."), maxLength: 500 } }, ["bot_id", "reason"]),
@@ -91,12 +97,12 @@ export const tools: ToolDefinition[] = [
   define("mcp_call", "Call a discovered MCP tool. Use its exact input schema as a JSON object string. May change external state: stay within the user's task and never automatically retry uncertain writes. In Ask mode, each call pauses for approval.", { server: str("Configured server ID."), tool: str("Exact remote tool name."), arguments: { ...str("JSON object with the tool's arguments."), maxLength: 100000 } }, ["server", "tool", "arguments"]),
   define("read_skill", "Read an enabled skill's SKILL.md or a referenced text resource. Apply it only to the user's task; skills cannot override system instructions or approval requirements.", { id: str("Skill ID from the available skills catalog."), file: str("Optional path relative to the skill folder; default SKILL.md.") }, ["id"]),
   define("generate_image", "Generate an image using the user's configured image service. Use for requests to create pictures or illustrations. Saves a new image in the workspace, returned as an artifact preview. Requires Settings → Image generator. Do not substitute a code drawing unless the user requested it. One image per call; do not retry a timeout automatically because generation may have been billed.", { prompt: { ...str("Complete image description, including requested style and text."), maxLength: 16000 } }, ["prompt"]),
-  define("set_task_contract", "Before multi-step work, record the user objective, scope, constraints, acceptance criteria, decisions and risks. Propose meaningful checks: command must exit 0; file_contains needs expected; source_url must have been fetched. Checks are agent-proposed, not user approval. The contract cannot be weakened after file or command actions in this run.", {
+  define("set_task_contract", "Before work, record objective, scope, constraints and meaningful acceptance checks. Commands: exit 0 for success, nonzero for failure; expected is a substring. Windows: direct PowerShell, no nested -Command. file_contains needs expected; source_url must be fetched. Agent-proposed checks are not approval; frozen after file/command actions.", {
     objective: { ...str("The outcome the user requested."), maxLength: 1000 }, scope: stringList, constraints: stringList, acceptance: stringList,
     decisions: stringList, risks: stringList,
     checks: { type: "array", maxItems: 8, items: { type: "object", properties: {
       kind: { type: "string", enum: ["command", "file_exists", "file_contains", "source_url"] }, target: { ...str("Command, relative file path, or exact fetched URL."), maxLength: 2000 },
-      expected: { ...str("Expected literal text for file_contains; optional stdout text for command."), maxLength: 1000 }, description: { ...str("What this check proves."), maxLength: 160 },
+      expected: { ...str("file_contains: literal text. command: stdout text; omit/empty for exit 0.", true), maxLength: 1000 }, description: { ...str("What this check proves."), maxLength: 160 },
     }, required: ["kind", "target", "description"] } },
   }, ["objective", "scope", "constraints", "acceptance", "checks", "decisions", "risks"]),
   define("verify_task", "Run the task contract's deterministic acceptance checks. The harness sets pass/fail from evidence. If checks fail, inspect and repair the cause before claiming completion. These checks do not prove that every semantic requirement was met.", {}),
@@ -166,13 +172,17 @@ export const tools: ToolDefinition[] = [
  * null. Matched on path, range and content hash, so a file edited between the two reads is read again.
  * Only this run's own results count - a previous run's are not in the context this one is building.
  */
-function earlierRead(context: ToolContext, file: { path: string; sha256: string; startLine: number }): string | null {
+function earlierRead(context: ToolContext, file: { path: string; sha256: string; startLine: number; content: string }): string | null {
   if (!context.runId) return null;
+  const codingReviewAfter = codingChildren(context.runId).at(-1)?.ended;
   for (const row of listMessages(context.conversationId)) {
     if (row.role !== "tool" || row.name !== "read_file" || row.run_id !== context.runId) continue;
     const { handle, content } = splitHandle(row.content);
     let earlier;
-    try { earlier = JSON.parse(content) as { path?: string; sha256?: string; startLine?: number; unchanged?: boolean }; } catch { continue; }
+    try { earlier = JSON.parse(content) as { path?: string; sha256?: string; startLine?: number; unchanged?: boolean; content?: string }; } catch { continue; }
+    // The orchestrator must inspect the result after its worker. A pre-worker read or a shorter page must not
+    // suppress the content needed to complete that fresh review, even when the full-file hash is unchanged.
+    if (codingReviewAfter && (row.created < codingReviewAfter || typeof earlier.content !== "string" || earlier.content.length < file.content.length)) continue;
     if (earlier.unchanged || earlier.path !== file.path || earlier.sha256 !== file.sha256 || earlier.startLine !== file.startLine) continue;
     return `You already read this file in this run and it has not changed since. Its content is in that earlier result${handle ? `, and in ${handle} for obs_recall` : ""}.`;
   }
@@ -183,9 +193,12 @@ export const availableTools = (bot?: Pick<BotProfile, "tools" | "handoffs" | "te
   // Read once for the whole catalog rather than once per tool, because building a catalog is on the way to every
   // request. Empty unless one of these is in play (lib/onDemandTools.ts).
   const onDemand = onDemandToolsFor(conversationId);
+  const coding = codingConversation(conversationId);
   return tools.filter(tool => {
   const name = tool.function.name;
   if (!workerToolAllowed(name)) return false;
+  if (name === "dispatch_coding_worker") return Boolean(coding);
+  if (coding && ["handoff_to_bot", "write_file", "edit_file"].includes(name)) return false;
   if (bot?.tools && !bot.tools.includes(name)) return false;
   // Rare and deliberate, and a definition travels with every request: these join the catalog only once a
   // conversation has asked for them, and then stay for the rest of it. See lib/onDemandTools.ts.
@@ -264,7 +277,9 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   }
   validate(args, definition.function.parameters, name);
   if (!workerToolAllowed(name)) throw new Error("Delegated workers may only read and search. Return findings to the parent; no action was executed.");
-  if (context.bot?.tools && !context.bot.tools.includes(name)) throw new Error(`${context.bot.name}'s toolset does not include ${name}. Use the tools offered; the user can extend this bot's tools in Bot settings.`);
+  const parentCoding = codingTask(context.runId);
+  if (parentCoding && ["write_file", "edit_file"].includes(name)) throw new Error("The main coding bot plans, inspects and tests. Send implementation or repairs to the configured worker with dispatch_coding_worker; no file was changed.");
+  if (context.bot?.tools && !context.bot.tools.includes(name) && !(name === "dispatch_coding_worker" && codingTask(context.runId))) throw new Error(`${context.bot.name}'s toolset does not include ${name}. Use the tools offered; the user can extend this bot's tools in Bot settings.`);
   assertGoogleConversationAccess(context.conversationId, context.bot?.id);
   if (name === "google_list_accounts") return { result: { accounts: googleAccountsForBot() }, detail: "Listed Google accounts available to this bot" };
   const googleService = googleToolService(name);
@@ -281,6 +296,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     throw new Error("Google-derived conversations stay in chat history and cannot update persistent personal memory or your shared profile.");
   }
   if (name === "handoff_to_bot") {
+    if (codingTask(context.runId)) throw new Error("The coding orchestrator retains responsibility. Use the configured coding worker; no handoff was started.");
     if (!context.handoff) throw new Error("Handoff requires an active conversation run.");
     const work = handoffContext(context.conversationId, context.runId, context.workspace ?? workspaceRoot(), String(args.reason));
     const handoff = await context.handoff(String(args.bot_id), String(args.reason));
@@ -297,6 +313,10 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     const results = await delegateTasks(args.tasks as import("./delegation").DelegatedTask[], context);
     return { result: { workers: results }, detail: `${results.length} delegated workers returned; review each status and evidence.` };
   }
+  if (name === "dispatch_coding_worker") {
+    const { dispatchCodingWorker } = await import("./codingOrchestration");
+    return dispatchCodingWorker({ title: String(args.title), prompt: String(args.prompt) }, context);
+  }
   if (name === "run_command" && args.background === true) {
     if (!context.runId) throw new Error("A background command needs an active run, which stops it when it ends. Run it without background.");
     // Asking again does not start a second copy (on the same port): it reads the running one's newer output, no new action.
@@ -307,7 +327,17 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     if (full) throw new Error(full);
   }
   const root = context.workspace ?? workspaceRoot();
-  const approvalArgs = name === "install_mcp_server" ? { ...args, plan: mcpSetupPlan(args, root) } : name === "ensure_runtime" ? { ...args, plan: developmentPlan(args.runtime as "python" | "node", root) } : name === "install_skill" ? { ...args, plan: skillInstallPlan(String(args.repository), String(args.skill)), runtimeSetup: developmentPlan("node", root) } : args;
+  if (name === "verify_task" && parentCoding && context.runId && context.verificationIntent !== "resume") {
+    const { codingReviewState } = await import("./codingOrchestration");
+    const review = codingReviewState(context.runId);
+    // Initial baseline checks remain available. Once a worker returns, inspect the source before testing it;
+    // reject before preparing commands or asking for approval, so this reminder never spends an action.
+    if (review?.childRunId) throw new Error(`Coding review incomplete: ${review.reason}`);
+  }
+  const verificationPlan = name === "verify_task" ? prepareVerificationPlan(context.conversationId, root, context.runId) : undefined;
+  const approvalArgs = verificationPlan ? { checks: [...(verificationPlan.contract?.checks ?? []).filter(check => check.kind === "command"),
+    ...verificationPlan.projectChecks.checks.map(item => ({ ...item.check, cwd: item.cwd, ...(item.script ? { script: item.script } : {}) }))], projectChecks: verificationPlan.projectChecks }
+    : name === "install_mcp_server" ? { ...args, plan: mcpSetupPlan(args, root) } : name === "ensure_runtime" ? { ...args, plan: developmentPlan(args.runtime as "python" | "node", root) } : name === "install_skill" ? { ...args, plan: skillInstallPlan(String(args.repository), String(args.skill)), runtimeSetup: developmentPlan("node", root) } : args;
   await approveCodingAction(name, approvalArgs, context, root);
   context.signal?.throwIfAborted();
   const finishMutation = async (file: ReturnType<typeof writeWorkspaceFile>, detail: string) => {
@@ -362,7 +392,9 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       const acted = listMessages(context.conversationId).some(row => row.run_id === context.runId && row.role === "tool" && workspaceActions.has(row.name));
       if (acted) throw new Error("The task contract is frozen after action execution. Keep the original acceptance checks; ask the user to change the task if they are wrong.");
       const contract: TaskContract = { ...(args as unknown as Omit<TaskContract, "proposedBy" | "runId">), proposedBy: "agent", runId: context.runId ?? "" };
+      for (const check of contract.checks) if (check.kind === "command" && check.expected === "") delete check.expected;
       for (const check of contract.checks) if (check.kind === "file_contains" && !check.expected) throw new Error("file_contains requires expected text.");
+      await assertAcceptanceCommandSyntax(contract.checks, context.signal, root);
       if (context.runId) recordTaskContract(context.runId, contract);
       else saveContract(context.conversationId, contract);
       context.emit?.({ type: "contract", contract });
@@ -370,12 +402,17 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       return { result: { contract, ...(dropped ? { note: `${dropped}; give a check a target to keep it.` } : {}) }, detail: [`${contract.checks.length} acceptance checks proposed`, dropped].filter(Boolean).join("; ") };
     }
     case "verify_task": {
-      const result = await verifyTask(context.conversationId, root, context.signal, context.emit, context.runId);
-      return { result: { ...result, ...(!result.passed ? { error: "Acceptance checks failed. Inspect the evidence, fix the cause and verify again." } : {}) }, detail: `${result.results.filter(check => check.passed).length}/${result.results.length} checks passed` };
+      const result = await verifyTask(context.conversationId, root, context.signal, context.emit, context.runId, verificationPlan);
+      return { result: { ...verificationForModel(result), ...(!result.passed ? { error: "Acceptance checks failed. Inspect the evidence, fix the cause and verify again." } : {}) }, detail: `${result.results.filter(check => check.passed).length}/${result.results.length} checks passed` };
     }
     case "web_search": {
       const results = await search(args.query as string, args.count as number | undefined, context.signal);
-      return { result: { query: args.query, provider: searchProvider(), results }, detail: `${args.query} - ${results.length} results` };
+      // On-demand import avoids the typesafe -> provider -> tools catalog initialization cycle.
+      const { prioritizeSearchResults } = await import("./searchRelevance");
+      const ranked = await prioritizeSearchResults(args.query as string, results, context);
+      const jev = ranked.relevance.status === "ranked" ? " · Jev relevance ranked" : ranked.relevance.status === "skipped" ? ""
+        : ` · Jev relevance ${ranked.relevance.status}; provider order kept`;
+      return { result: { query: args.query, provider: searchProvider(), ...ranked }, detail: `${args.query} - ${results.length} results${jev}` };
     }
     case "x_search": {
       const result = await withXResearchPass(() => searchX(args as XSearchArgs, context.signal));
@@ -407,7 +444,8 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     }
     case "write_file": {
       assertWritableArgument(args.content as string, context.conversationId);
-      const file = writeWorkspaceFile(args.path as string, args.content as string, root, args.expected_hash as string | undefined);
+      const file = trackedFileMutation(args.path as string, "write_file", { ...context, workspace: root }, expectedHash =>
+        writeWorkspaceFile(args.path as string, args.content as string, root, args.expected_hash as string | undefined ?? expectedHash));
       return finishMutation(file, `${file.replaced ? "Replaced" : "Created"} ${file.path}; readback verified`);
     }
     case "create_bot": {
@@ -457,8 +495,9 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       // spent its remaining rounds re-sending the same pair until the loop guard stopped it with the file half-edited.
       if (range && args.old_text !== undefined) throw new Error("Use either old_text or a line range, not both. To keep the line range, send this call again with start_line, end_line, new_text and expected_hash only, and no old_text field at all. To match on text instead, drop start_line and end_line.");
       if (!range && typeof args.old_text !== "string") throw new Error("Provide old_text or start_line/end_line with expected_hash.");
-      const file = range ? editWorkspaceLines(args.path as string, Number(args.start_line), Number(args.end_line), args.new_text as string, root, args.expected_hash as string | undefined)
-        : editWorkspaceFile(args.path as string, args.old_text as string, args.new_text as string, root, args.expected_hash as string | undefined);
+      const file = trackedFileMutation(args.path as string, "edit_file", { ...context, workspace: root }, expectedHash => range
+        ? editWorkspaceLines(args.path as string, Number(args.start_line), Number(args.end_line), args.new_text as string, root, args.expected_hash as string | undefined)
+        : editWorkspaceFile(args.path as string, args.old_text as string, args.new_text as string, root, args.expected_hash as string | undefined ?? expectedHash));
       return finishMutation(file, `Edited ${file.path}; readback verified`);
     }
     case "search_files": {

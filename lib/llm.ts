@@ -2,12 +2,14 @@ import { addMessage, appendRuntimeNote, getAgentState, listMessages, listRuns, n
 import { responseLanguage } from "./responseLanguage";
 import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction } from "./context";
 import { availableTools } from "./tools";
+import { codingInstruction } from "./codingOrchestrationState";
 import { log } from "./log";
 import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, type TurnConfig, type TurnResult } from "./provider";
 import { modelContext, reportedContextLimit } from "./modelContext";
 import { conversationHead, MAX_MEMORY_CHANGE_CHARS, type ConversationHead } from "./promptHead";
 import { LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "./runContext";
 import { judgeCheckableOutcome, judgePlan } from "./typesafe";
+import { codingReviewApplicability } from "./reviewApplicability";
 import { workspaceRoot } from "./workspace";
 import type { Emit, RunStats, RunStatus } from "./types";
 import { OUTPUT_RECOVERY_HINT, OutputLimitError, effectiveOutputTokens, limitToTell, outputBudgetInstruction, outputLimitReason, reduceOutputReasoning, statedOutputTokens } from "./outputBudget";
@@ -26,7 +28,7 @@ import { handoffReferenceInstruction } from "./handoffReference";
 import { RunProgress } from "./runProgress";
 import { beginStep, endStep, hasQueuedMessages, takeQueuedMessages } from "./steering";
 import { hasVerifiableArtifacts, verificationIsCurrent } from "./artifactVerification";
-import { isTaskBudgetError, taskContext, taskRecoveryInstruction } from "./taskCoordinator";
+import { isTaskBudgetError, taskContext, taskRecoveryInstruction, taskRequestAllowance } from "./taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
 import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
 import { runStats, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type RepeatGuard, type ProseState, type LoopVerdict } from "./runLoopState";
@@ -81,7 +83,7 @@ export async function runChat(conversationId: string, emit: Emit, options: ChatO
  */
 async function runChatWithAccounts(conversationId: string, emit: Emit, options: ChatOptions): Promise<RunOutcome> {
   const settings = readConfig();
-  const maxRounds = attemptToolRounds(settings.maxRounds, taskContext(options.runId)?.roundsRemaining, options.maxRounds);
+  const maxRounds = attemptToolRounds(settings.maxRounds, taskRequestAllowance(options.runId)?.usableRequests, options.maxRounds);
   const initialEndpoint = resolveEndpoint(options.endpoint);
   const initialModel = options.model || settings.defaultModel;
   if (!initialModel) throw new Error("Choose a model before starting the agent.");
@@ -116,7 +118,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const identity = () => {
     let head = heads.get(speaker.bot.id);
     if (!head) heads.set(speaker.bot.id, head = conversationHead(conversationId, root, speaker.bot.id, speaker.bot.id === startBot ? MAX_MEMORY_CHANGE_CHARS : 0, options.runId));
-    cfg.agentIdentity = head.identity + personaInstruction(speaker.bot, roster, isWorker()) + googleAccountInstructions()
+    cfg.agentIdentity = head.identity + personaInstruction(speaker.bot, roster, isWorker()) + googleAccountInstructions() + codingInstruction(options.runId)
       + (guard.approved ? approvedHandoffInstruction(guard.approved, guard.repair) : ""); cfg.agentMemory = head.memory;
   };
   identity();
@@ -282,6 +284,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
    * never re-routes anything, so a slow or silent reviewer costs the run nothing at all.
    */
   const reportPlanJudgment = async () => {
+    if (codingReviewApplicability(options.runId)) return;
     const contract = getAgentState(conversationId).contract;
     if (!contract) return;
     const id = `plan_review_${options.runId ?? conversationId}`;
@@ -335,8 +338,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     for (let round = 0; round <= maxRounds; round += 1) {
       options.signal?.throwIfAborted();
       if (summaryTimeReached() && !verdict.finalReason) verdict.finalReason = SUMMARY_TIME_REASON;
-      const shared = taskContext(options.runId);
-      if (shared && shared.roundsRemaining <= 1 && !verdict.finalReason) verdict.finalReason = SHARED_RESERVE_REASON;
+      const shared = taskRequestAllowance(options.runId);
+      if (shared && shared.usableRequests <= 1 && !verdict.finalReason) verdict.finalReason = shared.parentReserve
+        ? `The worker is reserving its last available request for a closing handback and leaving ${shared.parentReserve} shared requests for the main bot's review.` : SHARED_RESERVE_REASON;
       if (round === maxRounds && !verdict.finalReason) verdict.finalReason = attemptLimitReason(maxRounds);
       let final = Boolean(verdict.finalReason);
       if (final) prepareClosing(cfg, budget);
@@ -364,8 +368,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       // A reducer may legitimately spend the penultimate request during context
       // preparation. Change this request to the closing answer before dispatch,
       // prepared again because the closing answer has a smaller response limit.
-      if (!final && (taskContext(options.runId)?.roundsRemaining ?? Infinity) <= 1) {
-        verdict.finalReason = SHARED_RESERVE_REASON;
+      const afterPreparation = taskRequestAllowance(options.runId);
+      if (!final && (afterPreparation?.usableRequests ?? Infinity) <= 1) {
+        verdict.finalReason = afterPreparation?.parentReserve
+          ? `The worker is reserving its last available request for a closing handback and leaving ${afterPreparation.parentReserve} shared requests for the main bot's review.` : SHARED_RESERVE_REASON;
         final = true; prepareClosing(cfg, budget);
         prepared = await prepareRound(requestIndex, round === 0, steered);
       }
@@ -432,7 +438,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           record({ outcome: "interrupted" });
           continue;
         }
-        if (canRecoverStream(error, { aborted: Boolean(options.signal?.aborted), final, streamRecoveries: counters.streamRecoveries, round, maxRounds, summaryTimeReached, roundsRemaining: () => taskContext(options.runId)?.roundsRemaining ?? Infinity })) {
+        if (canRecoverStream(error, { aborted: Boolean(options.signal?.aborted), final, streamRecoveries: counters.streamRecoveries, round, maxRounds, summaryTimeReached, roundsRemaining: () => taskRequestAllowance(options.runId)?.usableRequests ?? Infinity })) {
           record({ outcome: "stream-recovery", turn: error.result });
           recordStreamRecovery(error, ctx, { storedId: stored.id, content, reasoning, earlierProse }, speaker, ledger, counters);
           continue;

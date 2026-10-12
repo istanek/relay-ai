@@ -13,7 +13,7 @@ import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { availableTools, executeTool, tools } from "../lib/tools.ts";
 import { DESKTOP_ONLY, browserTimings, closeBrowserSession } from "../lib/browserTool.ts";
-import { asWorker } from "../lib/workerPolicy.ts";
+import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";
 import { PACK_THRESHOLD_BYTES } from "../lib/observations.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { dispatchToolCall, isRepeatedActionLoop } from "../lib/runLoopDispatch.ts";
@@ -78,6 +78,8 @@ test("without the desktop bridge the tool is not offered, and a direct call fail
   assert.ok(names(tools).includes("browser"), "the catalog defines the tool");
   assert.ok(!names(availableTools()).includes("browser"), "node tests, npm run dev and app:dev never offer it");
   await assert.rejects(executeTool("browser", { action: "open", url: "index.html" }, context), { message: DESKTOP_ONLY });
+  assert.ok(!asCodingWorker(() => names(availableTools())).includes("browser"), "coding workers also require the desktop bridge");
+  await assert.rejects(asCodingWorker(() => executeTool("browser", { action: "open", url: "index.html" }, context)), { message: DESKTOP_ONLY });
   let called = 0;
   globalThis.__sparkChatBrowser = { version: 2, act: async () => { called++; return {}; } };
   assert.ok(!names(availableTools()).includes("browser"), "an unknown bridge version counts as none");
@@ -86,9 +88,35 @@ test("without the desktop bridge the tool is not offered, and a direct call fail
   const browser = installFakeBrowser(); cleanups.push(() => browser.uninstall());
   assert.ok(names(availableTools()).includes("browser"), "the desktop app offers it");
   assert.ok(!names(availableTools({ tools: ["read_file"], handoffs: false, teammates: [] })).includes("browser"), "a bot's allow-list still applies");
-  assert.ok(!asWorker(() => names(availableTools())).includes("browser"), "delegated workers never get it");
+  assert.ok(!asWorker(() => names(availableTools())).includes("browser"), "delegated read-only workers never get it");
   await assert.rejects(asWorker(() => executeTool("browser", { action: "open", url: "index.html" }, context)), /Delegated workers may only read and search/);
   assert.equal(browser.calls.length, 0);
+});
+
+test("coding workers can open and interact through the browser bridge, while bot permissions still apply", async () => {
+  const { root, browser, browse, entry } = setup({ pages: formPages() });
+  writeFileSync(join(root, "form.html"), "<p>form</p>");
+  const permitted = { ...getBot(), tools: ["read_file", "run_command", "browser"] };
+  const denied = { ...permitted, tools: ["read_file", "run_command"] };
+  await asCodingWorker(async () => {
+    assert.ok(names(availableTools(permitted)).includes("browser"));
+    assert.ok(names(availableTools(getBot())).includes("browser"), "unrestricted Mia-style profiles retain browser access");
+    assert.ok(!names(availableTools(denied)).includes("browser"));
+    await assert.rejects(browse({ action: "open", url: "form.html" }, { bot: denied }), /toolset does not include browser/);
+    assert.equal(browser.calls.length, 0, "a direct call cannot bypass the bot's permissions");
+    const opened = await browse({ action: "open", url: "form.html" }, { bot: permitted });
+    assert.match(opened.result.page, /Nothing saved/);
+    await browse({ action: "type", ref: "e1", text: "Ada" }, { bot: permitted });
+    const saved = await browse({ action: "click", ref: "e2" }, { bot: permitted });
+    assert.equal(saved.result.changed, "Saved: Ada");
+    assert.ok(browser.acted.some(call => call.action === "type"));
+    assert.ok(browser.acted.some(call => call.action === "click"));
+    assert.ok(browser.calls.every(call => call.session === entry.run.id), "actions stay in the child's own run session");
+  });
+  assert.ok(!asWorker(() => names(availableTools(permitted))).includes("browser"), "research workers stay read-only even with the same bot profile");
+  const before = browser.calls.length;
+  await assert.rejects(asWorker(() => browse({ action: "snapshot" }, { bot: permitted })), /Delegated workers may only read and search/);
+  assert.equal(browser.calls.length, before);
 });
 
 test("targets outside the workspace, other schemes, credentials, the app and model servers never reach the bridge", async () => {

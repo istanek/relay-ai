@@ -1,0 +1,13 @@
+.file {
+  display: inline;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--sp-accent);
+  font: inherit;
+  text-align: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.file:hover { color: var(--sp-accent-hover); }
+.file:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 3px; }

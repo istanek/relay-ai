@@ -2,16 +2,21 @@ import { createConversation, listConversations, db } from "@/lib/db";
 import { getBot } from "@/lib/bots";
 import type { RunStatus } from "@/lib/types";
 import { assertBotRoutingTransfer, bindBotRoutingTransfer } from "@/lib/botRouting";
+import { assertCodingRoute, automaticCodingConfig, bindCodingRoute } from "@/lib/codingRouting";
+import { codingStore } from "@/lib/codingOrchestrationState";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  // Coding attempts are already shown inside their task and in Open coding details.
+  // Keep their records and detail routes, but do not duplicate each attempt as another sidebar chat.
+  const codingChildren = new Set((codingStore().prepare("SELECT r.conversation_id FROM coding_workers w JOIN runs r ON r.id=w.run_id").all() as { conversation_id: string }[]).map(row => row.conversation_id));
   const active = new Set((db().prepare("SELECT conversation_id FROM runs WHERE status = 'running'").all() as { conversation_id: string }[]).map(row => row.conversation_id));
   const latest = new Map((db().prepare(`SELECT r.conversation_id, r.status, r.ended FROM conversations c JOIN runs r ON r.rowid = (
     SELECT recent.rowid FROM runs recent WHERE recent.conversation_id = c.id ORDER BY recent.started DESC, recent.rowid DESC LIMIT 1
   )`).all() as { conversation_id: string; status: RunStatus; ended: number | null }[]).map(run => [run.conversation_id, run]));
-  return Response.json({ conversations: listConversations().map(conversation => ({ ...conversation, running: active.has(conversation.id),
+  return Response.json({ conversations: listConversations().filter(conversation => !codingChildren.has(conversation.id)).map(conversation => ({ ...conversation, running: active.has(conversation.id),
     lastRunStatus: latest.get(conversation.id)?.status, lastRunEnded: latest.get(conversation.id)?.ended ?? null,
   })) }, { headers: { "cache-control": "no-store" } });
 }
@@ -22,6 +27,18 @@ export async function POST(request: Request) {
     const body = await request.json().catch(() => ({}));
     title = String(body?.title ?? "").trim();
     botId = getBot(body?.bot_id === undefined ? undefined : String(body.bot_id)).id;
+    if (body?.codingTask !== undefined && typeof body.codingTask !== "boolean") throw new Error("Choose whether this is a coding task.");
+    if (body?.codingMode !== undefined && (body?.codingTask !== true || !["auto", "manual", "automatic"].includes(body.codingMode))) throw new Error("Choose a valid coding route.");
+    if (body?.codingMode === "automatic" && (typeof body.codingWorkerBotId !== "string" || !body.codingWorkerBotId || body.codingWorkerBotId.length > 100)) throw new Error("Provide the selected coding worker.");
+    if (body?.codingWorkerBotId !== undefined && body?.codingMode !== "automatic") throw new Error("A selected worker requires automatic coding routing.");
+    if (body?.codingSourceConversationId !== undefined && (typeof body.codingSourceConversationId !== "string" || !body.codingSourceConversationId || body.codingSourceConversationId.length > 100)) throw new Error("Choose a source conversation.");
+    const codingInput = body?.codingTask === true ? { botId: body.codingSourceBotId, conversationId: body.codingSourceConversationId } : null;
+    if (codingInput) {
+      if (typeof codingInput.botId !== "string" || !codingInput.botId || codingInput.botId.length > 100) throw new Error("Choose the source bot for this coding task.");
+      if (body.routingSourceConversationId !== undefined) throw new Error("Use one conversation routing method.");
+      const config = body.codingMode === "automatic" ? automaticCodingConfig(codingInput, body.codingWorkerBotId) : assertCodingRoute(codingInput, body.codingMode === "auto");
+      if (botId !== config.workerBotId) throw new Error("Open coding tasks in the selected worker's chat.");
+    } else if (body?.codingSourceConversationId !== undefined || body?.codingSourceBotId !== undefined) throw new Error("Coding provenance requires a coding task.");
     if (body?.routingSourceConversationId !== undefined) assertBotRoutingTransfer({ sourceConversationId: body.routingSourceConversationId, targetBotId: botId });
 
     // Creation and source-account provenance are one operation. A failed grant
@@ -29,9 +46,10 @@ export async function POST(request: Request) {
     db().exec("BEGIN IMMEDIATE");
     try {
       const conversation = createConversation(title || "New chat", botId);
+      const coding = codingInput ? bindCodingRoute(conversation.id, codingInput, body.codingMode === "auto", body.codingMode === "automatic" ? body.codingWorkerBotId : undefined) : undefined;
       if (body?.routingSourceConversationId !== undefined) bindBotRoutingTransfer(body.routingSourceConversationId, conversation.id);
       db().exec("COMMIT");
-      return Response.json({ conversation });
+      return Response.json({ conversation: { ...conversation, ...(coding ? { coding } : {}) } });
     } catch (error) { db().exec("ROLLBACK"); throw error; }
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });

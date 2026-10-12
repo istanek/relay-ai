@@ -12,6 +12,11 @@ app.whenReady().then(async () => {
   // microphone tests the app's own policy rather than Electron's default of allowing whatever is asked for.
   const { appPermissionAllowed } = await import('../electron/app-permissions.js');
   const appOrigin = process.env.SPARK_UI_URL ? new URL(process.env.SPARK_UI_URL).origin : '';
+  if (process.env.SPARK_UI_RECORD_NAVIGATION === '1') {
+    const { protectAppNavigation } = await import('../electron/app-navigation.js');
+    globalThis.__fixtureExternalLinks = [];
+    protectAppNavigation(window.webContents, appOrigin, href => { globalThis.__fixtureExternalLinks.push(href); });
+  }
   const ask = (contents, permission, origin, details) =>
     appPermissionAllowed({ known: contents?.id === contentsId, permission, origin, appOrigin, details });
   window.webContents.session.setPermissionCheckHandler((contents, permission, origin, details) => ask(contents, permission, origin, details));

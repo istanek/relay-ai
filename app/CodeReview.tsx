@@ -1,11 +1,12 @@
 "use client";
 
-import { createContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import hljs from "highlight.js/lib/common";
 import { isMarkdown, isImage, OpenFileButton, MarkdownPreview, ImagePreview } from "./ArtifactPreview";
 import CodeEditor from "./CodeEditor";
 import { ExportObsidianButton } from "./ObsidianSettings";
 import BrowserView from "./BrowserView";
+import FileChangeReview from "./FileChangeReview";
 import type { BrowserViewTarget, ReviewFile, ReviewTarget } from "@/lib/types";
 
 // The target types live in lib/types.ts so lib modules never import from app/.
@@ -24,15 +25,18 @@ function fileLanguage(path: string) {
   return extensions[extension] || extension;
 }
 
-export function CopyCodeButton({ content, label = "Copy code" }: { content: string; label?: string }) {
+export function CopyCodeButton({ content, label = "Copy code", iconOnly = false }: { content: string; label?: string; iconOnly?: boolean }) {
   const [status, setStatus] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => { setStatus(""); return () => clearTimeout(timer.current); }, [content]);
-  return <button type="button" aria-label={label} onClick={async () => {
+  return <button type="button" aria-label={label} title={status || label} className={iconOnly ? "sp-copy-icon" : undefined}
+    data-copy-state={status === "Copied" ? "copied" : status === "Copy failed" ? "error" : "idle"} onClick={async () => {
     try { await navigator.clipboard.writeText(content); setStatus("Copied"); }
     catch { setStatus("Copy failed"); }
     clearTimeout(timer.current); timer.current = setTimeout(() => setStatus(""), 1800);
-  }}><span aria-live="polite">{status || "Copy"}</span></button>;
+  }}>{iconOnly && <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    {status === "Copied" ? <path d="m5 12 4 4L19 6" /> : status === "Copy failed" ? <><circle cx="12" cy="12" r="9" /><path d="M12 7v6m0 3h.01" /></> : <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>}
+  </svg>}<span className={iconOnly ? "sp-visually-hidden" : undefined} aria-live="polite">{status || (iconOnly ? "" : "Copy")}</span></button>;
 }
 
 function CodeContent({ content, language, startLine = 1, follow = false }: { content: string; language: string; startLine?: number; follow?: boolean }) {
@@ -54,6 +58,17 @@ function CodeContent({ content, language, startLine = 1, follow = false }: { con
 
 type FilePage = { root: string; path: string; content: string; startLine: number; totalLines: number; sha256: string };
 function FileReview({ target, onEditLockChange }: { target: ReviewFile; onEditLockChange: (locked: boolean) => void }) {
+  const openReview = useContext(CodeReviewContext);
+  const [view, setView] = useState<"changes" | "current">(target.view || (target.changeId ? "changes" : "current"));
+  const [locked, setLocked] = useState(false);
+  const lock = useCallback((value: boolean) => { setLocked(value); onEditLockChange(value); }, [onEditLockChange]);
+  return <>
+    {target.runId && <div className="sp-review-tabs" role="group" aria-label="File review view"><button type="button" aria-pressed={view === "current"} disabled={locked} onClick={() => setView("current")}>Current file</button><button type="button" aria-pressed={view === "changes"} disabled={locked} onClick={() => setView("changes")}>Changes</button></div>}
+    {view === "changes" && target.runId ? <FileChangeReview target={target} onSelect={next => openReview?.(next)} onEditLockChange={lock} /> : <CurrentFileReview target={target} onEditLockChange={lock} />}
+  </>;
+}
+
+function CurrentFileReview({ target, onEditLockChange }: { target: ReviewFile; onEditLockChange: (locked: boolean) => void }) {
   const [editing, setEditing] = useState(false);
   useEffect(() => () => onEditLockChange(false), [onEditLockChange]);
   const [preview, setPreview] = useState(isMarkdown(target.path));
@@ -122,7 +137,7 @@ function CodeReviewPanel({ target, onClose, onEditLockChange, notice }: ReviewPr
       <button ref={close} type="button" onClick={onClose} aria-label="Close code review">&times;</button>
     </header>
     {notice && <p className="sp-review-notice" role="status">{notice}</p>}
-    {target.kind === "draft" ? <><div className="sp-review-toolbar"><span>{target.phase === "not-saved" ? "Generation stopped · Not saved" : target.operation === "edit" ? "Generating a replacement · Not saved yet" : "Generating code · Not saved yet"}</span></div><CodeContent content={target.content} language={fileLanguage(target.path)} follow /><footer className="sp-review-footer">{target.content.split("\n").length} lines · Editing becomes available after the file is written</footer></> : target.kind === "file" && isImage(target.path) ? <ImagePreview key={`${target.root}:${target.path}`} target={target} /> : target.kind === "file" ? <FileReview key={`${target.runId || target.root}:${target.path}`} target={target} onEditLockChange={onEditLockChange} /> : <>
+    {target.kind === "draft" ? <><div className="sp-review-toolbar"><span>{target.phase === "not-saved" ? "Generation stopped · Not saved" : target.operation === "edit" ? "Generating a replacement · Not saved yet" : "Generating code · Not saved yet"}</span></div><CodeContent content={target.content} language={fileLanguage(target.path)} follow /><footer className="sp-review-footer">{target.content.split("\n").length} lines · Editing becomes available after the file is written</footer></> : target.kind === "file" && isImage(target.path) ? <ImagePreview key={`${target.root}:${target.path}`} target={target} /> : target.kind === "file" ? <FileReview key={`${target.runId || target.root}:${target.path}:${target.changeId || ""}:${target.view || ""}`} target={target} onEditLockChange={onEditLockChange} /> : <>
       <div className="sp-review-toolbar"><span>From this reply · Read only</span><CopyCodeButton content={target.content} label="Copy reviewed code" /></div>
       <CodeContent content={target.content} language={target.language} />
     </>}

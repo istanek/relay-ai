@@ -24,16 +24,20 @@ is not implied by a successful package build.
 
 ## GitLab CI
 
-The pipeline has one automatic job and manual packaging jobs; none invokes paid
-inference. `verify` runs `npm test` and `npm run typecheck` on every branch push
-and merge request on a Windows runner with Node.js 22.13+ (the suite needs
-PowerShell and Job Objects; Electron's binary is not downloaded). The packaging
-jobs sit in the following stage, so they can be played only after `verify`
-passed; without a Windows runner every branch pipeline waits. Register or
-assign Windows and macOS runners with Node.js, npm and Git available. macOS also
-needs its normal Apple build tools. Set `WINDOWS_RUNNER_TAG`/`MACOS_RUNNER_TAG` to
-the actual runner tags. The default placeholders are `windows` and `macos`.
-No runner is provisioned by committing the pipeline.
+The pipeline defaults to one native Windows ARM64 runner tagged `windows-arm64`.
+`verify` checks host/native-module architecture, lint, tests and TypeScript on
+branch, merge-request and tag pipelines. Duplicate branch/MR push pipelines are
+suppressed. Node.js 22.13+ and Windows PowerShell are required; Electron's binary
+is not downloaded for verification. See [Windows ARM64 runner setup](WINDOWS-ARM64-RUNNER.md)
+for account isolation, prerequisites, registration and the first-run checklist.
+No runner or service is provisioned by committing the pipeline.
+
+Manual packaging requires a successful `verify` for the same pipeline. Both
+Windows architectures can be built by this one ARM host; x64 is a cross-build
+and still needs separate native x64 testing. macOS packaging remains optional
+and needs a Mac tagged `macos`, native ARM64 Node by default, and Apple build
+tools. Runner tags and expected architectures are CI/CD variables. No job
+invokes paid inference or publishes a release automatically.
 
 Each job stores its installer/ZIP, SHA-256 checksums and payload manifest as job
 artifacts. Keep installers out of Git history; publish them using GitLab package

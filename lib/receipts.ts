@@ -4,6 +4,9 @@ import { classifyFailure } from "./failures";
 import type { RunReceipt } from "./types";
 import { taskContext } from "./taskCoordinator";
 import { operationsForRun } from "./toolOperations";
+import { codingStore, codingTask } from "./codingOrchestrationState";
+import { codingReviewApplicability } from "./reviewApplicability";
+import { sourcePageIssue } from "./sourcePageQuality";
 
 export function buildReceipt(runId: string): RunReceipt {
   const run = getRun(runId);
@@ -14,12 +17,39 @@ export function buildReceipt(runId: string): RunReceipt {
     workspace: run.workspace, ...(run.error ? { error: run.error } : {}), changes: [], viewed: [], commands: [], sources: [], failures: [], contract: state.contract,
     verification: state.verification, semanticReview: getJudgment(runId) ? JSON.parse(getJudgment(runId)!.response) : null, stats: run.stats ? JSON.parse(run.stats) : null,
     task: taskContext(runId), operations: operationsForRun(runId) };
+  // Preserve real judgments on older runs when their receipt is rebuilt.
+  // N/A describes the workflow even if a coding run stopped or its checks failed.
+  if (!receipt.semanticReview) {
+    const applicability = codingReviewApplicability(runId);
+    if (applicability) receipt.jevReview = applicability;
+  }
+  // Keep worker authorship separate from this run's changes. Only direct children belong to this receipt;
+  // a Continue attempt must not count workers from earlier attempts of the same root task again.
+  if (codingTask(runId)) {
+    const workers = codingStore().prepare(`SELECT r.id,r.conversation_id,r.status,r.receipt FROM coding_workers w
+      JOIN runs r ON r.id=w.run_id WHERE w.parent_run_id=? ORDER BY w.ordinal`).all(runId) as {
+      id: string; conversation_id: string; status: RunReceipt["status"]; receipt: string | null;
+    }[];
+    receipt.codingWorkers = workers.map(worker => {
+      let recordedChanges: number | null = null;
+      try {
+        const saved = JSON.parse(worker.receipt ?? "null");
+        if (Array.isArray(saved?.changes) && saved.changes.every((change: unknown) => {
+          if (!change || typeof change !== "object") return false;
+          const item = change as Record<string, unknown>;
+          return typeof item.path === "string" && typeof item.sha256 === "string" && typeof item.operation === "string";
+        })) recordedChanges = saved.changes.length;
+      } catch { /* Missing or malformed evidence is unknown, never zero. */ }
+      return { runId: worker.id, conversationId: worker.conversation_id, status: worker.status, recordedChanges };
+    });
+  }
   for (const message of messages) {
     if (message.role !== "tool") continue;
     let result;
     try { result = JSON.parse(splitHandle(message.content).content); } catch { continue; }
     if (message.state === "error" || message.state === "stopped") receipt.failures.push({ tool: message.name, class: classifyFailure(message.detail).class, detail: message.detail });
-    if (["write_file", "edit_file", "generate_image"].includes(message.name) && result.verified) receipt.changes.push({ path: result.path, sha256: result.sha256, operation: message.name });
+    if (["write_file", "edit_file", "generate_image"].includes(message.name) && result.verified) receipt.changes.push({ path: result.path, sha256: result.sha256, operation: message.name,
+      ...(typeof result.changeId === "string" ? { changeId: result.changeId } : {}) });
     // A browser screenshot is a file the run saved in the workspace; the same picture again is the same file, listed once.
     if (message.name === "browser" && result.verified === true && typeof result.path === "string" && typeof result.sha256 === "string"
       && !receipt.changes.some(change => change.path === result.path && change.sha256 === result.sha256)) receipt.changes.push({ path: result.path, sha256: result.sha256, operation: "browser" });
@@ -38,7 +68,8 @@ export function buildReceipt(runId: string): RunReceipt {
     // (invalid arguments, a busy workspace, Stop) has only an error: it is among the failures, not a command that ran.
     if (message.name === "run_command" && !result.poll && typeof result.command === "string") receipt.commands.push({ command: result.command, exitCode: result.exitCode, timedOut: result.timedOut, cancelled: result.cancelled, ...(result.running ? { background: true } : {}) });
     if (["write_file", "edit_file"].includes(message.name) && result.verification) receipt.commands.push({ command: result.verification.command, exitCode: result.verification.exitCode, timedOut: Boolean(result.verification.timedOut), cancelled: Boolean(result.verification.cancelled) });
-    if (message.name === "fetch_page" && result.url && result.text) receipt.sources.push({ url: result.url, title: result.title });
+    if (message.name === "fetch_page" && message.state === "done" && !result.error
+      && result.url && result.text && !sourcePageIssue(result)) receipt.sources.push({ url: result.url, title: result.title });
     if (message.name === "x_search" && Array.isArray(result.sources)) receipt.sources.push(...result.sources);
   }
   return receipt;

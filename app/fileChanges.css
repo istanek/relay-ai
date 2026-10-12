@@ -1,0 +1,38 @@
+.sp-review-tabs { display: flex; flex-shrink: 0; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--sp-line); }
+.sp-review-tabs button, .sp-change-actions button, .sp-change-summary button, .sp-change-confirm button, .sp-change-more { border: 1px solid var(--sp-line-strong); border-radius: 7px; background: var(--sp-surface); color: var(--sp-ink); cursor: pointer; }
+.sp-review-tabs button { padding: 6px 12px; font-size: 12px; border-radius: 8px; }
+.sp-review-tabs button[aria-pressed="true"] { color: var(--sp-accent); background: var(--sp-selected); border-color: var(--sp-accent); }
+.sp-change-controls { flex-shrink: 0; display: flex; flex-wrap: wrap; gap: 10px 16px; padding: 12px 16px; border-bottom: 1px solid var(--sp-line); }
+.sp-change-controls label { display: grid; gap: 5px; flex: 1 1 180px; min-width: 0; font-size: 11px; color: var(--sp-muted); }
+.sp-change-controls select { width: 100%; min-width: 0; padding: 7px 8px; font-size: 12px; background: var(--sp-surface); color: var(--sp-ink); border: 1px solid var(--sp-line-strong); border-radius: 7px; }
+.sp-change-actions, .sp-change-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; }
+.sp-change-actions { width: 100%; color: var(--sp-muted); }
+.sp-change-actions button, .sp-change-summary button, .sp-change-confirm button, .sp-change-more { padding: 6px 10px; font-size: 12px; }
+.sp-change-summary { padding: 10px 16px; flex-shrink: 0; }
+.sp-change-summary b { margin-right: 8px; font-variant-numeric: tabular-nums; }
+.sp-change-summary [data-kind="added"] { color: var(--sp-success); }
+.sp-change-summary [data-kind="removed"] { color: var(--sp-danger); }
+.sp-change-note, .sp-change-coverage { font-size: 11px; line-height: 1.6; color: var(--sp-muted); margin: 0; padding: 8px 16px; }
+.sp-change-coverage { border-top: 1px solid var(--sp-line); flex-shrink: 0; }
+.sp-change-confirm { padding: 12px 16px; background: var(--sp-inset); border-block: 1px solid var(--sp-line); font-size: 12px; }
+.sp-change-confirm p { margin: 0 0 10px; }
+.sp-change-confirm button + button { margin-left: 8px; }
+.sp-change-diff { flex: 1; min-height: 100px; overflow: auto; border-top: 1px solid var(--sp-line); background: var(--sp-surface); }
+.sp-change-diff-heading { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: 48px 48px 1fr; gap: 0; padding: 8px 0; color: var(--sp-muted); background: var(--sp-surface); border-bottom: 1px solid var(--sp-line); font-size: 10px; text-align: center; }
+.sp-change-diff-heading span:last-child { text-align: left; padding-left: 12px; }
+.sp-change-line { display: grid; grid-template-columns: 48px 48px 24px minmax(max-content, 1fr); min-width: max-content; font: 12px/1.8 ui-monospace, Consolas, monospace; }
+.sp-change-number { padding: 0 8px; text-align: right; user-select: none; color: var(--sp-muted); border-right: 1px solid var(--sp-line); }
+.sp-change-sign { text-align: center; user-select: none; }
+.sp-change-line code { white-space: pre; padding-right: 20px; color: var(--sp-ink); font: inherit; background: transparent; border: 0; }
+.sp-change-line[data-kind="added"] { background: var(--sp-success-bg); }
+.sp-change-line[data-kind="removed"] { background: var(--sp-danger-bg); }
+.sp-change-line[data-kind="added"] .sp-change-sign { color: var(--sp-success); }
+.sp-change-line[data-kind="removed"] .sp-change-sign { color: var(--sp-danger); }
+.sp-change-more { margin: 12px; }
+.sp-verification-notes { color: var(--sp-muted); font-size: 12px; }
+.sp-coding-mode { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 11px; color: var(--sp-muted); padding: 8px 4px 0; }
+.sp-coding-routing-notice { color: var(--sp-muted); font-size: 11px; line-height: 1.5; margin: 6px 4px 0; }
+.sp-coding-worker-turn { border-bottom: 1px solid var(--sp-line); padding: 16px 0 8px; margin-bottom: 16px; }
+.sp-coding-worker-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--sp-muted); font-size: 11px; margin-bottom: 8px; }
+.sp-coding-worker-heading .sp-worker-open { flex-shrink: 0; }
+.sp-coding-worker-note { color: var(--sp-muted); font-size: 12px; line-height: 1.6; }

@@ -13,6 +13,12 @@ const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorksp
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
 let app, server, page, url, codingTurns = 0;
 const errors = [], output = join(root, "tests/.tmp/ui-jev-review");
+const relevanceRequests = [], rankedToolResults = [];
+const networkAttempts = new Map(), networkProof = [];
+const searchResults = [
+  { title: "Local weather", url: "https://example.org/weather", content: "A weather report unrelated to the launch date." },
+  { title: "Launch announcement", url: "https://example.org/launch", content: "The original announcement records the launch date and the event details." },
+];
 const SOURCE_URL = "https://example.org/launch", SOURCE_REPORT = "The launch date is 12 October 2026.\nQuoted label: <b>Launch date</b>.";
 const sourceScenarios = {
   "source-supported": { claim: "The launch date is 12 October 2026.", url: SOURCE_URL, decision: "supported", label: "Supported by supplied text" },
@@ -21,6 +27,10 @@ const sourceScenarios = {
   "source-missing": { claim: "The launch date is 12 October 2026.", url: "https://example.org/missing", decision: null, label: "Not checked" },
 };
 const provider = await fakeProvider(async (body, response, _count, request) => {
+  if (request.method === "GET" && new URL(request.url, "http://127.0.0.1").pathname.endsWith("/search")) {
+    assert.equal(new URL(request.url, "http://127.0.0.1").searchParams.get("q"), "search-relevance");
+    return response.end(JSON.stringify({ results: searchResults }));
+  }
   if (request.method === "GET") return response.end(JSON.stringify({ data: [{ id: "test-model" }] }));
   if (request.url.endsWith("/responses")) {
     assert.ok(body.input?.some(item => item.role === "user" && sourceScenarios[item.content]), "Only the local source-check fixture can request mock X Search.");
@@ -32,7 +42,23 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
   }
   if (request.url.endsWith("/systemone")) {
     const scenario = body.state.user_request;
+    // Routing and search relevance are separate decisions, not substitute final-answer reviews.
+    if (body.questions.task_route) return response.end(JSON.stringify(jevAnswers(body, { task_route: { choice: "stay", p: .99 } }, "jev-fixture")));
+    if (body.questions.result_1) {
+      assert.equal(scenario, "search-relevance");
+      assert.deepEqual(Object.keys(body.questions), ["result_1", "result_2"]);
+      assert.deepEqual(body.state.candidates.map(candidate => candidate.url), searchResults.map(result => result.url));
+      relevanceRequests.push(body);
+      return response.end(JSON.stringify(jevAnswers(body, { result_1: .1, result_2: .97 }, "jev-relevance-fixture")));
+    }
     if (scenario === "unavailable") { response.writeHead(401); return response.end("Fixture unavailable"); }
+    if (["network-recovered", "network-unavailable"].includes(scenario) && body.questions.addresses_request) {
+      const attempt = (networkAttempts.get(scenario) ?? 0) + 1;
+      networkAttempts.set(scenario, attempt);
+      // A real socket interruption exercises Node fetch and the harness transport, not a mocked UI response.
+      // Routing above still succeeds; only the post-answer advisory review loses its connection.
+      if (scenario === "network-unavailable" || attempt === 1) return response.destroy();
+    }
     // An abstention (.39) completes as not verified; one leaning toward an unsupported claim (.72, the lean margin is 0.70)
     // needs review, and so does a request fit split 0.28 / 0.38 / 0.34, whose two ways to miss the request hold 72 %
     // together, and a criterion "not shown" first (0.50) whose unmet is nine times its met, at the deciding mass of half.
@@ -50,6 +76,14 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
     return response.end(JSON.stringify(jevAnswers(body, values, "jev-fixture")));
   }
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Review fixture" }, finish_reason: "stop" }] }));
+  if (body.messages.some(message => message.role === "user" && message.content === "search-relevance")) {
+    const result = body.messages.find(message => message.role === "tool" && message.name === "web_search");
+    if (!result) return reply(response, { calls: [{ name: "web_search", args: { query: "search-relevance", count: 2 } }] });
+    const ranked = JSON.parse(result.content); rankedToolResults.push(ranked);
+    assert.equal(ranked.relevance.status, "ranked");
+    assert.deepEqual(ranked.results.map(result => result.url), [searchResults[1].url, searchResults[0].url]);
+    return reply(response, { content: "Search results ranked for relevance; original pages still need to be read." });
+  }
   const research = body.messages.find(message => message.role === "user" && sourceScenarios[message.content])?.content;
   if (research) {
     if (!body.messages.some(message => message.role === "tool" && message.name === "x_search")) return reply(response, { calls: [{ name: "x_search", args: { query: research } }] });
@@ -76,6 +110,7 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
 }, { metadata: true });
 const env = { ...process.env, NODE_ENV: "production", HOSTNAME: "127.0.0.1", SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), LLAMA_MODEL_DIRS: join(temp.path, "no-models"), AGENT_WORKSPACE: temp.path,
   SPARK_MCP_SERVERS: "", LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_TYPE: "openai", LLM_TEST_LABEL: "Test", LLM_MODEL: "test-model", LLM_TEST_MODEL: "", OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "true", TYPESAFE_BASE_URL: provider.url, AGENT_AUTO_LEARN: "false", REDUCER_ENDPOINT: "", REDUCER_MODEL: "", X_SEARCH_ENDPOINT: "test", X_SEARCH_MODEL: "test-model", IMAGE_GENERATOR_ENDPOINT: "", LLM_MAX_ROUNDS: "12", LLM_CONTEXT_TOKENS: "32768" };
+env.SEARCH_PROVIDER = "searxng"; env.SEARCH_SEARXNG_URL = provider.url;
 for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD/i.test(key)) delete env[key];
 env.TYPESAFE_API_KEY = "isolated-fixture-key";
 async function shot(name) {
@@ -118,16 +153,17 @@ async function captureThemeSurfaces() {
     if (await passage.getAttribute("open") === null) await passage.locator(":scope > summary").click();
     await checks.scrollIntoViewIfNeeded();
     assert.equal(await checks.evaluate(node => node.scrollWidth > node.clientWidth + 1), false, "Source details must wrap within the reading column.");
-    const stickyAlpha = await receipt.locator(":scope > summary").evaluate(node => {
+    const receiptHeader = await receipt.locator(":scope > summary").evaluate(node => {
       const color = getComputedStyle(node).backgroundColor;
-      return color === "transparent" ? 0 : color.startsWith("rgba(") ? Number(color.slice(5, -1).split(",")[3]) : 1;
+      return { position: getComputedStyle(node).position, alpha: color === "transparent" ? 0 : color.startsWith("rgba(") ? Number(color.slice(5, -1).split(",")[3]) : 1 };
     });
-    assert.equal(stickyAlpha, 1, "The sticky receipt header must cover the review rows scrolling beneath it.");
+    assert.equal(receiptHeader.alpha, 1, "The receipt header retains its readable theme surface.");
+    assert.equal(receiptHeader.position, "static", "The receipt header scrolls normally rather than covering source passages.");
     await shot(`kiosk-source-details-${theme}.png`);
     const colors = await page.evaluate(() => { const style = getComputedStyle(document.documentElement); return { bg: style.getPropertyValue("--sp-bg").trim(), surface: style.getPropertyValue("--sp-surface").trim(), sidebar: getComputedStyle(document.querySelector(".sp-sidebar")).backgroundColor }; });
     if (theme === "black") { assert.ok(["#000", "#000000"].includes(colors.bg)); assert.equal(colors.surface, "#0a0a0a"); assert.equal(colors.sidebar, "rgb(0, 0, 0)"); }
     assert.equal((await (await sessionFetch(env, url + "/api/ui-preferences")).json()).preferences.theme, theme);
-    proof.push({ theme, settingsFit: true, sourceDetailsFit: true, stickyHeaderOpaque: true, saved: true, colors });
+    proof.push({ theme, settingsFit: true, sourceDetailsFit: true, receiptHeaderOpaque: true, receiptHeaderScrollsNormally: true, saved: true, colors });
   }
   await page.reload();
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
@@ -163,7 +199,7 @@ try {
   writeFileSync(join(temp.path, "checks.log"), Array.from({ length: 3000 }, (_, index) => `check ${index + 1} passed, output ${"x".repeat(40)}`).join("\n"));
   const modelRequests = scenario => provider.requests.filter(body => body.stream && body.messages?.some(message => message.role === "user" && message.content === scenario));
   const answerReviews = scenario => provider.requests.filter(body => body.state?.user_request === scenario && body.questions?.addresses_request);
-  for (const [scenario, label] of [["not-verified", "Jev: not verified"], ["leaning", "Jev: possible concern"], ["leaning-choice", "Jev: possible concern"], ["leaning-criterion", "Jev: possible concern"], ["between-cuts", "Jev: not verified"], ["supported", "Jev: checks supported"], ["unavailable", "Jev: unavailable"], ["concern", "Jev: concern found"], ["concern-partial", "Jev: concern found"], ["supported-partial", "Jev: not verified"]]) {
+  for (const [scenario, label] of [["not-verified", "Jev: not verified"], ["leaning", "Jev: possible concern"], ["leaning-choice", "Jev: possible concern"], ["leaning-criterion", "Jev: possible concern"], ["between-cuts", "Jev: not verified"], ["supported", "Jev: checks supported"], ["unavailable", "Jev: unavailable"], ["network-recovered", "Jev: checks supported"], ["network-unavailable", "Jev: unavailable"], ["concern", "Jev: concern found"], ["concern-partial", "Jev: concern found"], ["supported-partial", "Jev: not verified"]]) {
     await page.getByRole("button", { name: "New chat", exact: true }).click();
     await page.getByRole("textbox", { name: "Message", exact: true }).fill(scenario);
     await page.getByRole("button", { name: "Send message" }).click();
@@ -256,6 +292,48 @@ try {
       await page.locator(".sp-jev-review").getByText(/HTTP 401/).waitFor();
       await reviewStep("warning");
     }
+    if (scenario.startsWith("network-")) {
+      const recovered = scenario === "network-recovered", attempts = recovered ? 2 : 3;
+      await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
+      assert.equal(await badge.getAttribute("data-tone"), "neutral", "Transport availability must not become a verdict against the answer.");
+      const retainedAnswer = page.getByText("This is an isolated answer used to check how review results are displayed.", { exact: true });
+      assert.equal(await retainedAnswer.count(), 1, "The original answer remains once after the bounded review retry.");
+      assert.equal(await page.getByRole("button", { name: /^Continue/ }).count(), 0);
+      assert.equal(await page.getByText("Earlier answer withdrawn", { exact: false }).count(), 0);
+      await page.locator(".sp-receipt > summary").click();
+      await reviewStep(recovered ? "done" : "warning");
+      const recordUrl = await page.getByRole("link", { name: "Download full run record", exact: true }).getAttribute("href");
+      const record = await (await sessionFetch(env, url + recordUrl)).json();
+      assert.deepEqual([record.run.status, record.run.review.label], ["completed", label]);
+      assert.equal(modelRequests(scenario).length, 1, "A reviewer connection retry never generates another answer.");
+      assert.equal(networkAttempts.get(scenario), attempts);
+      assert.equal(answerReviews(scenario).length, attempts);
+      const reviewBodies = answerReviews(scenario);
+      for (const retry of reviewBodies.slice(1)) assert.deepEqual(retry, reviewBodies[0], "A transport retry uses the same evidence and questions.");
+      if (!recovered) {
+        const reason = "The request to Jev failed during network transfer. The answer has not been checked by Jev.";
+        assert.equal(await page.locator(".sp-receipt .sp-review-reason").textContent(), reason);
+        assert.equal(record.run.review.detail, reason);
+        assert.equal(record.receipt.semanticReview.status, "unavailable");
+        assert.match(record.receipt.semanticReview.detail, /^TypeSafe connection failed \((?:UND_ERR_SOCKET|ECONNRESET)\) after 3 attempts\. No judgment was returned\.$/);
+        await page.locator(".sp-jev-review").getByText(record.receipt.semanticReview.detail, { exact: true }).waitFor();
+        assert.doesNotMatch(await page.locator(".sp-jev-review").textContent(), /isolated-fixture-key|127\.0\.0\.1|fetch failed/);
+      }
+      await page.locator(".sp-jev-review").scrollIntoViewIfNeeded(); await shot(`${scenario}-dark.png`);
+      await page.reload();
+      await page.locator(".sp-rail-row").filter({ hasText: "Review fixture" }).first().click();
+      await page.locator(".sp-prompt .sp-said", { hasText: scenario }).waitFor(); await badge.waitFor();
+      assert.equal(await badge.getAttribute("data-tone"), "neutral");
+      assert.equal(await retainedAnswer.count(), 1);
+      assert.equal(await page.locator(".sp-run-outcome").count(), 0);
+      await page.locator(".sp-receipt > summary").click();
+      const reopened = await (await sessionFetch(env, url + recordUrl)).json();
+      assert.deepEqual(reopened.receipt.semanticReview, record.receipt.semanticReview, "Reopening retains the original transport diagnosis and review.");
+      assert.equal(networkAttempts.get(scenario), attempts, "Reopening never retries the review automatically.");
+      assert.equal(modelRequests(scenario).length, 1);
+      networkProof.push({ scenario, attempts, status: record.run.status, label, summary: record.run.review.detail,
+        reviewMs: record.receipt.semanticReview.ms, neutral: true, answerRetained: true, noRewrite: true, persisted: true });
+    }
     if (scenario === "supported") { await page.locator(".sp-receipt > summary").click(); await reviewStep("done"); }
     if (scenario === "concern-partial") {
       // A concern on excerpts keeps the original answer and one warning, live and after the chat is reopened.
@@ -288,6 +366,7 @@ try {
       await shot("supported-partial-dark.png");
     }
   }
+  writeFileSync(join(output, "network-proof.json"), JSON.stringify(networkProof, null, 2));
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("coding-recovery");
   await page.getByRole("button", { name: "Send message" }).click();
@@ -421,9 +500,115 @@ try {
     await checks.scrollIntoViewIfNeeded(); await shot("source-legacy-safety-dark.png");
   } finally { await page.unroute("**/api/conversations/*", unsafeSnapshot); }
   researchProof.push({ scenario: "legacy-source-metadata", unsafeLinksInert: true, htmlEscaped: true, limitsVisible: true });
+  // Render the new optional fields without changing the stored run or calling a live provider.
+  // An adjacent citation is context, not a citation invented for this sentence.
+  const answerContext = 'Orion v2.5 remains a preview. It is limited to Linux. <b>This is answer text, not evidence.</b>';
+  const contextualSnapshot = async route => {
+    const response = await route.fetch({ headers: { ...route.request().headers(), "x-spark-desktop-session": env.SPARK_HTTP_TOKEN } });
+    const snapshot = await response.json();
+    for (const run of snapshot.runs ?? []) {
+      if (run.id !== lastResearchRun) continue;
+      const receipt = JSON.parse(run.receipt);
+      receipt.semanticReview.researchChecks = { omittedClaims: 0, unlinkedClaims: 0, checks: [{
+        id: "source_claim_1", claim: "It is limited to Linux.", answer_context: answerContext,
+        reason: "The related releases were cited earlier, not explicitly with this claim.",
+        sources: [{ url: "https://example.org/orion/docs", title: "Orion development", kind: "page", text: "The current build supports Linux only.", excerpted: false }],
+        contextual_sources: [
+          { url: "https://example.org/orion/releases/v2.4", title: "Orion v2.4", kind: "page", text: 'ARM support added. <img src="x" onerror="alert(1)">', excerpted: true, reference: "v2.4", provenance: "previous_paragraph" },
+          { url: "https://example.org/orion/releases/v2.5", title: "Orion v2.5", kind: "page", text: "The preview remains Linux only.", excerpted: false, reference: "v2.5", provenance: "earlier_sentence" },
+          { url: "javascript:alert(1)", title: "javascript:alert(1)", kind: "page", text: "Inert earlier-sentence URL fixture.", reference: "v2.6", provenance: "earlier_sentence" },
+          { url: "javascript:alert(1)", title: "javascript:alert(1)", kind: "page", text: "Inert URL fixture.", reference: "v2.3", provenance: "previous_paragraph" },
+          { url: "https://user:fixture-password@example.org/private", title: "Credential-bearing URL", kind: "page", text: "Private URL fixture.", reference: "v2.2", provenance: "previous_paragraph" },
+          { url: "https://example.org/untrusted-role", title: "Invalid source role", kind: "page", text: "Invalid provenance fixture.", reference: "v2.1", provenance: "guessed_source" },
+          null,
+          { url: "https://example.org/malformed", title: "Malformed reference", kind: "page", text: "Invalid reference fixture.", reference: { version: "v2.0" }, provenance: "earlier_sentence" },
+          { url: "https://example.org/missing-role", title: "Missing source role", kind: "page", text: "Missing provenance fixture.", reference: "v1.9" },
+        ],
+      }, {
+        id: "source_claim_2", claim: "A context-only receipt must stay unchecked.", answer_context: { malformed: true }, sources: [],
+        contextual_sources: [
+          { url: "https://example.org/context", title: "Context only", kind: "page", text: "Related information.", reference: "v2.4", provenance: "previous_paragraph" },
+          { url: "https://example.org/earlier-context", title: "Earlier context only", kind: "page", text: "Earlier related information.", reference: "v2.5", provenance: "earlier_sentence" },
+        ],
+      }] };
+      const supported = { kind: "choice", value: "supported", decision: "supported", confidence: .99, probabilities: { supported: 1 } };
+      receipt.semanticReview.answers = { ...receipt.semanticReview.answers, source_claim_1: supported, source_claim_2: supported };
+      run.receipt = JSON.stringify(receipt);
+    }
+    await route.fulfill({ response, json: snapshot });
+  };
+  await page.route("**/api/conversations/*", contextualSnapshot);
+  try {
+    await page.reload();
+    await page.locator(".sp-rail-row").filter({ hasText: "Review fixture" }).first().click();
+    await page.locator(".sp-prompt .sp-said", { hasText: "source-missing" }).waitFor();
+    await page.locator(".sp-receipt > summary").click();
+    const checks = page.locator('details[aria-label="Source checks"]');
+    await checks.locator(":scope > summary").click();
+    const first = checks.locator('[data-source-check="source_claim_1"]');
+    await first.getByText("Supported by supplied text", { exact: true }).waitFor();
+    const context = first.locator('details[aria-label="Answer context"]');
+    const related = first.locator('details[aria-label="Sources from previous paragraph"]');
+    const earlier = first.locator('details[aria-label="Sources from earlier sentences"]');
+    assert.equal(await context.getAttribute("open"), null, "Surrounding answer text starts collapsed.");
+    assert.equal(await related.getAttribute("open"), null, "Contextual sources start collapsed and separate from explicit citations.");
+    assert.equal(await earlier.getAttribute("open"), null, "Earlier sentence sources start collapsed in their own group.");
+    await context.locator(":scope > summary").click();
+    assert.equal(await context.locator("blockquote").textContent(), answerContext);
+    assert.equal(await context.locator("blockquote b").count(), 0, "Answer context remains escaped text.");
+    await context.getByText("The surrounding answer helps interpret this claim. It is not source evidence.", { exact: true }).waitFor();
+    await related.locator(":scope > summary").click();
+    await related.getByText("Cited in previous paragraph · v2.4", { exact: true }).waitFor();
+    await related.getByText("These sources provide additional context. They were not explicitly cited with this claim.", { exact: true }).waitFor();
+    assert.deepEqual(await related.getByRole("link").evaluateAll(links => links.map(link => link.getAttribute("href"))), ["https://example.org/orion/releases/v2.4"]);
+    assert.doesNotMatch(await related.textContent(), /fixture-password|javascript:|Invalid source role/, "Unsafe URLs and unknown context roles never become source links or labels.");
+    for (const summary of await related.getByText("View supplied passage", { exact: true }).all()) await summary.click();
+    assert.equal(await related.locator("img").count(), 0);
+    await related.getByText('ARM support added. <img src="x" onerror="alert(1)">', { exact: true }).waitFor();
+    await earlier.locator(":scope > summary").click();
+    await earlier.getByText("Cited in earlier sentence · v2.5", { exact: true }).waitFor();
+    assert.deepEqual(await earlier.getByRole("link").evaluateAll(links => links.map(link => link.getAttribute("href"))), ["https://example.org/orion/releases/v2.5"]);
+    assert.equal(await earlier.getByText("Cited in previous paragraph · v2.4", { exact: true }).count(), 0, "The two context origins are not mixed.");
+    assert.doesNotMatch(await earlier.textContent(), /javascript:|Invalid source role|Malformed reference|Missing source role/, "Unknown or malformed context records stay inert.");
+    for (const summary of await earlier.getByText("View supplied passage", { exact: true }).all()) await summary.click();
+    await earlier.getByText("The preview remains Linux only.", { exact: true }).waitFor();
+    const contextOnly = checks.locator('[data-source-check="source_claim_2"]');
+    await contextOnly.getByText("Not checked", { exact: true }).waitFor();
+    await contextOnly.getByText("No source passage was available for this claim.", { exact: true }).waitFor();
+    assert.equal(await contextOnly.locator('details[aria-label="Answer context"]').count(), 0, "Malformed context is omitted.");
+    assert.equal(await contextOnly.getAttribute("data-decision"), "unchecked", "Context alone must never render a model judgment as checked.");
+    assert.equal(await contextOnly.locator('details[aria-label="Sources from earlier sentences"]').getAttribute("open"), null);
+    assert.equal(await contextOnly.locator('details[aria-label="Sources from previous paragraph"]').getAttribute("open"), null);
+    await checks.scrollIntoViewIfNeeded(); await shot("source-context-dark.png");
+  } finally { await page.unroute("**/api/conversations/*", contextualSnapshot); }
+  researchProof.push({ scenario: "sentence-and-previous-paragraph-context", startsCollapsed: true, separateSourceRoles: true, earlierSentenceSources: true, malformedContextIgnored: true, contextOnlyUnchecked: true, unsafeLinksInert: true, htmlEscaped: true });
   writeFileSync(join(output, "source-checks-proof.json"), JSON.stringify(researchProof, null, 2));
+  // A real web_search round receives reordered snippets; its one relevance judgment is distinct from the one
+  // final advisory review. The mock server supplies every result and neither test nor app fetches an external site.
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("search-relevance");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await page.getByText("Search results ranked for relevance; original pages still need to be read.", { exact: true }).waitFor();
+  await page.locator(".sp-review-note").waitFor();
+  await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
+  await page.locator(".sp-receipt > summary").click();
+  const rankedStep = page.locator(".sp-run-steps li").filter({ hasText: "Jev relevance ranked" });
+  await rankedStep.waitFor();
+  assert.equal(await rankedStep.getAttribute("data-state"), "done");
+  assert.equal(relevanceRequests.length, 1, "All candidates share one relevance request.");
+  assert.equal(answerReviews("search-relevance").length, 1, "The final answer receives its own advisory review exactly once.");
+  assert.equal(modelRequests("search-relevance").length, 2, "Search then answer, without advisory rewriting.");
+  assert.equal(rankedToolResults.length, 1);
+  assert.equal(rankedToolResults[0].results.length, searchResults.length, "Relevance ranking never drops provider results.");
+  assert.equal(rankedToolResults[0].relevance.reordered, true);
+  assert.match(rankedToolResults[0].relevance.note, /not truth, freshness or source reliability/);
+  await rankedStep.scrollIntoViewIfNeeded(); await shot("search-relevance-ranked.png");
+  writeFileSync(join(output, "search-relevance-proof.json"), JSON.stringify({ relevanceRequests: relevanceRequests.length,
+    answerReviews: answerReviews("search-relevance").length, modelRequests: modelRequests("search-relevance").length,
+    providerOrder: searchResults.map(result => result.url), returnedOrder: rankedToolResults[0].results.map(result => result.url),
+    relevance: rankedToolResults[0].relevance, progressVisible: true, noResultsDropped: true, advisoryOnly: true }, null, 2));
   assert.deepEqual(errors, []);
-  console.log("PASS: Jev review states remain distinct and advisory; source checks distinguish supported, contradicted, not shown and missing-source claims, show escaped verbatim provider passages, and persist without another review. Diagnostics, Tasks, light/dark/black chat and settings, opaque sticky receipts and deterministic recovery checked.");
+  console.log("PASS: Jev review states remain distinct and advisory; a socket reset recovers once or stops after three attempts with a neutral unavailable reason and the answer retained, including after reload. Source checks distinguish supported, contradicted, not shown and missing-source claims, show escaped verbatim provider passages, and persist without another review. Diagnostics, Tasks, light/dark/black chat and settings, non-sticky receipts and deterministic recovery checked. One separate search-relevance batch reorders snippets, retains every result and shows its progress without rewriting the answer.");
 } catch (error) { if (app) await shot("failure.png").catch(() => {}); throw error; }
 finally {
   if (app) await app.close(); if (server?.exitCode === null) { const stopped = once(server, "exit"); server.kill(); await stopped; } await provider.close(); temp.cleanup();

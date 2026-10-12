@@ -54,6 +54,78 @@ test("targeted review batches a cited claim with its exact recorded source and p
   assert.equal(fake.requests.length, 1, "Exact repeat uses the stored review.");
 });
 
+test("sentence reviews persist parent qualifications without treating answer context as source evidence", async () => {
+  const { conv, run, fake, source } = await setup({ source_claim_1: "supported", source_claim_2: "not_shown" });
+  source({ url, title: "Platform guide", text: "The native build supports ARM on Linux only. Windows support has not shipped." });
+  const answer = `The native build supports ARM. This applies only to Linux, not Windows. [Source](${url})`;
+  const review = await reviewAnswer(conv.id, run.id, answer);
+  assert.equal(fake.requests.length, 1, "Sentence judgments share a bounded review request.");
+  const request = fake.requests[0], checks = review.researchChecks.checks;
+  assert.equal(checks.length, 2);
+  assert.equal(checks[0].claim, "The native build supports ARM.");
+  assert.match(checks[0].answer_context, /only to Linux, not Windows/);
+  assert.equal(checks[1].claim, "This applies only to Linux, not Windows.");
+  assert.deepEqual(request.state.research_checks.source_claim_1, checks[0]);
+  assert.match(request.questions.source_claim_1.instructions, /answer_context.*NEVER as evidence/);
+  assert.match(request.questions.source_claim_1.instructions, /does not verify the other sentences/);
+  assert.equal(review.answers.source_claim_1.decision, "supported");
+  assert.equal(review.answers.source_claim_2.decision, "not_shown");
+  assert.equal(review.status, "uncertain", "Support for one sentence cannot certify its whole paragraph.");
+  const persisted = JSON.parse(getJudgment(run.id, review.inputHash).response);
+  assert.deepEqual(persisted.researchChecks, review.researchChecks);
+});
+
+test("a named neighboring release supplies separately recorded context and never clears a citation gap", async () => {
+  const { conv, run, fake, source } = await setup();
+  const release = "https://github.com/example/orion/releases/tag/v2.4.1";
+  const guide = "https://raw.githubusercontent.com/example/orion/main/docs/windows.md";
+  const releaseRow = source({ url: release, title: "Orion v2.4.1", text: "v2.4.1 adds acceleration for Windows ARM." });
+  source({ url: guide, title: "Windows development guide", text: "Acceleration libraries are not supported on Windows ARM." });
+  const answer = `Orion v2.4.1 adds Windows ARM acceleration. [Source](${release})\n\n`
+    + `The development guide excludes acceleration although v2.4.1 added it; the documentation is inconsistent. [Source](${guide})`;
+  const review = await reviewAnswer(conv.id, run.id, answer), request = fake.requests[0];
+  assert.equal(fake.requests.length, 1);
+  const check = review.researchChecks.checks[1];
+  assert.equal(check.sources.length, 1);
+  assert.equal(check.sources[0].url, guide);
+  assert.equal(check.contextual_sources.length, 1);
+  assert.equal(check.contextual_sources[0].url, release);
+  assert.equal(check.contextual_sources[0].evidenceId, releaseRow.id);
+  assert.equal(check.contextual_sources[0].provenance, "previous_paragraph");
+  assert.match(check.reason, /not explicitly cited.*incomplete/);
+  assert.deepEqual(request.state.research_checks.source_claim_2, check);
+  assert.match(request.questions.source_claim_2.instructions, /do not treat them as explicit citations/);
+  assert.equal(review.answers.source_claim_2.decision, "supported", "Fixture judgment remains visible.");
+  assert.equal(review.status, "uncertain", "A contextual source is not an explicit citation in this paragraph.");
+  assert.deepEqual(await reviewAnswer(conv.id, run.id, answer), review);
+  assert.equal(fake.requests.length, 1, "The exact context and provenance participate in receipt caching.");
+});
+
+test("same-paragraph release evidence keeps provenance and missing direct citation coverage in the request and receipt", async () => {
+  const { conv, run, fake, source } = await setup();
+  const release = "https://github.com/example/orion/releases/tag/b11429";
+  const older = "https://github.com/example/orion/releases/tag/b10173";
+  const row = source({ url: release, title: "Release b11429", text: "Build b11429 includes Vulkan." });
+  source({ url: older, title: "Release b10173", text: "Build b10173 includes CPU binaries." });
+  const answer = `Build b11429 includes Vulkan. [Source](${release}) Build b10173 includes CPU binaries, whereas Vulkan first appeared in b11429. [Source](${older})`;
+  const review = await reviewAnswer(conv.id, run.id, answer), request = fake.requests[0];
+  assert.equal(fake.requests.length, 1);
+  const check = review.researchChecks.checks[1];
+  assert.deepEqual(check.sources.map(item => item.url), [older]);
+  assert.equal(check.contextual_sources[0].provenance, "earlier_sentence");
+  assert.equal(check.contextual_sources[0].evidenceId, row.id);
+  assert.equal(check.contextual_sources[0].url, release);
+  assert.match(check.reason, /not explicitly cited.*incomplete/);
+  assert.deepEqual(request.state.research_checks.source_claim_2, check);
+  assert.match(request.questions.source_claim_2.instructions, /earlier sentence.*same paragraph/);
+  assert.match(request.questions.source_claim_2.instructions, /Presence in a release alone does not establish first appearance/);
+  assert.equal(review.status, "uncertain", "Even a fixture returning supported cannot clear missing citation coverage.");
+  const persisted = JSON.parse(getJudgment(run.id, review.inputHash).response);
+  assert.deepEqual(persisted.researchChecks, review.researchChecks);
+  assert.deepEqual(await reviewAnswer(conv.id, run.id, answer), review);
+  assert.equal(fake.requests.length, 1);
+});
+
 test("historical sources do not turn small talk into research but still support a cited follow-up", async () => {
   const { conv, run, entry, source, fake } = await setup();
   const recorded = source({ url, title: "Muzeum", text: "Muzeum se otevře 12. října 2026." });

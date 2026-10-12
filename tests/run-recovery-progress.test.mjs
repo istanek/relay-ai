@@ -215,8 +215,11 @@ test("a no-contract invalid HTML write cannot be marked completed by a confident
   assert.equal(getAgentState(conversation.id).contract, null);
   assert.equal(getAgentState(conversation.id).verification?.passed, false);
   assert.match(JSON.stringify(getAgentState(conversation.id).verification), /invalid inline JSON/);
-  assert.ok(events.some(event => event.type === "replace_reply"));
-  assert.ok(listMessages(conversation.id).some(row => row.name === "verify_task" && row.state === "error"));
+  assert.equal(events.filter(event => event.type === "replace_reply").length, 0);
+  assert.ok(events.some(event => event.type === "correction" && event.reason.startsWith("Verification incomplete:")));
+  assert.ok(listMessages(conversation.id).some(row => row.role === "assistant" && row.content === "Everything is complete and working." && row.state === "done"));
+  assert.equal(listMessages(conversation.id).filter(row => row.name === "verify_task" && row.state === "error").length, 1, "Unchanged invalid HTML is checked once before the bounded explanation opportunity.");
+  assert.match(outcome.reason, /Verification incomplete:.*invalid inline JSON/);
 });
 
 test("a no-contract artifact can be repaired against independent failures and complete with fresh evidence", async () => {

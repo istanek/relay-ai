@@ -6,6 +6,8 @@ import { db, getAgentState, listMessages, listRuns } from "./db";
 import { splitHandle } from "./observations";
 import { resolveInside } from "./workspace";
 import type { CheckResult, Verification } from "./types";
+import { isCodeArtifact, projectCheckInputsCurrent } from "./projectChecks";
+import { codingArtifactPaths } from "./codingOrchestrationState";
 
 export type ArtifactManifest = { path: string; sha256: string; bytes: number }[];
 const digest = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
@@ -14,7 +16,7 @@ export const contractDigest = (conversationId: string) => digest(JSON.stringify(
 /** Scope is explicit check targets and files actually returned by mutation tools.
  * It does not assert that arbitrary commands cannot affect other OS files. */
 export function artifactPaths(conversationId: string, runId?: string): string[] {
-  const state = getAgentState(conversationId), paths = new Set<string>();
+  const state = getAgentState(conversationId), paths = new Set<string>(codingArtifactPaths(runId ?? listRuns(conversationId).at(-1)?.id));
   for (const check of state.contract?.checks ?? []) if (["file_exists", "file_contains"].includes(check.kind)) paths.add(check.target);
   const messages = listMessages(conversationId);
   const contractRun = state.contract?.runId;
@@ -37,7 +39,7 @@ export function artifactPaths(conversationId: string, runId?: string): string[] 
 
 const supportedArtifact = (path: string) => [".json", ".html", ".htm", ".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(extname(path).toLowerCase());
 export function hasVerifiableArtifacts(conversationId: string, runId?: string): boolean {
-  return artifactPaths(conversationId, runId).some(supportedArtifact);
+  return artifactPaths(conversationId, runId).some(path => supportedArtifact(path) || isCodeArtifact(path));
 }
 
 export function artifactManifest(paths: string[], root: string): ArtifactManifest {
@@ -53,6 +55,7 @@ export function verificationIsCurrent(conversationId: string, root: string): boo
   const verification = getAgentState(conversationId).verification;
   if (!verification?.passed || !verification.contractHash || !verification.artifacts) return false;
   if (contractDigest(conversationId) !== verification.contractHash) return false;
+  if (verification.projectChecks && !projectCheckInputsCurrent(verification.projectChecks.configFiles, root)) return false;
   try { return JSON.stringify(artifactManifest(verification.artifacts.map(file => file.path), root)) === JSON.stringify(verification.artifacts); }
   catch { return false; }
 }

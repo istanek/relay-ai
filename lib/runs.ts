@@ -5,6 +5,7 @@ import type { AgentRun } from "./types";
 import { bindRunToTask, resumeTaskOwner } from "./taskCoordinator";
 import { taskTransaction } from "./taskSchema";
 import { log } from "./log";
+import { codingParentRun } from "./codingOrchestrationState";
 
 type ActiveRun = { run: AgentRun; controller: AbortController; dispose: () => void; pauseTimeout: () => () => void; remainingMs: () => number };
 const shared = globalThis as typeof globalThis & { sparkChatRuns?: Map<string, ActiveRun> };
@@ -55,7 +56,11 @@ export function beginRun(conversationId: string, workspace: string, endpoint: st
 export function pauseRunForApproval(id: string): { signal: AbortSignal; resume: () => void } {
   const entry = active().get(id);
   if (!entry || entry.controller.signal.aborted) throw new Error("This run cannot request approval because it is no longer active.");
-  return { signal: entry.controller.signal, resume: entry.pauseTimeout() };
+  const parentId = codingParentRun(id), parent = parentId ? active().get(parentId) : undefined;
+  const resume = entry.pauseTimeout();
+  let resumeParent: (() => void) | undefined;
+  try { resumeParent = parent?.pauseTimeout(); } catch (error) { resume(); throw error; }
+  return { signal: entry.controller.signal, resume: () => { resume(); resumeParent?.(); } };
 }
 
 export function stopRun(id: string): AgentRun | null {

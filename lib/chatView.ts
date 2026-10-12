@@ -186,10 +186,10 @@ export function chatViewReducer(state: ChatViewState, action: ChatViewAction): C
       const finished = { ...state, running: false, stopping: false, elapsed: 0 };
       return action.turnId ? mapTurn(finished, action.turnId, turn => ({ ...turn, done: true })) : finished;
     }
-    // A dropped observer connection recovers the durable run: turns, running and runId only.
+    // A dropped observer connection also refreshes durable ownership/team metadata.
     case "recovered": {
       const active = findActiveRun(action.snapshot.runs);
-      return { ...state, ...(action.turns ? { turns: reconcileTurns(state.turns, action.turns) } : {}), running: Boolean(active), runId: active?.id ?? null, elapsed: active ? state.elapsed : 0 };
+      return { ...state, openedConversation: keepIfEqual(state.openedConversation, action.snapshot.conversation), ...(action.turns ? { turns: reconcileTurns(state.turns, action.turns) } : {}), running: Boolean(active), runId: active?.id ?? null, elapsed: active ? state.elapsed : 0 };
     }
     // The reopened-run poll: while a run is active the tracked runId stays; when it ends the indicators clear.
     // An unchanged snapshot returns the same state, so a poll that finds nothing new renders nothing.

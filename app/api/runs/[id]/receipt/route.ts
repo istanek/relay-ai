@@ -1,5 +1,5 @@
 import { getRun } from "@/lib/db";
-import { reviewSummary } from "@/lib/reviewPresentation";
+import { receiptReviewSummary } from "@/lib/reviewPresentation";
 import { maskKnownSecrets } from "@/lib/secretValues";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -10,7 +10,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   if (!run.receipt) return Response.json({ error: "This run has no completed record yet." }, { status: 409 });
   const receipt = JSON.parse(run.receipt);
   // The badge Run details shows beside the status: an exported completed run Jev could not verify says "Jev: not verified".
-  const review = reviewSummary(receipt.semanticReview);
+  const review = receiptReviewSummary(receipt);
   // Include terminal errors even for older saved receipts that predate this field. A downloaded receipt leaves the
   // app, so a key that reached a command line or an error text is removed by value (lib/secretValues.ts).
   return new Response(maskKnownSecrets(JSON.stringify({ run: { id: run.id, started: run.started, ended: run.ended,

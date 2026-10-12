@@ -37,7 +37,7 @@ test("failed-model receipts export the terminal error even from an older saved r
   assert.equal(data.run.status, "failed"); assert.equal(data.run.model, "test-model");
 });
 
-test("deterministic completion gate retracts a false final answer, repairs work and persists its receipt", async () => {
+test("deterministic completion gate annotates an unverified answer, repairs work and persists its receipt", async () => {
   const { conv, entry, context, options } = setup();
   await executeTool("set_task_contract", contract, context);
   const fake = await fakeProvider((_body, response, count) => {
@@ -47,13 +47,35 @@ test("deterministic completion gate retracts a false final answer, repairs work 
   }); cleanups.push(() => fake.close()); process.env.LLM_TEST_URL = fake.url;
   const events = []; const outcome = await runChat(conv.id, event => events.push(event), options);
   assert.equal(outcome.status, "completed"); assert.equal(getAgentState(conv.id).verification.passed, true);
-  assert.ok(events.some(event => event.type === "replace_reply"));
-  assert.equal(listMessages(conv.id).find(row => row.content === "Everything is done.").state, "rejected");
+  assert.ok(events.some(event => event.type === "correction" && event.reason.startsWith("Verification incomplete:")));
+  assert.ok(!events.some(event => event.type === "replace_reply"));
+  assert.equal(listMessages(conv.id).find(row => row.content === "Everything is done.").state, "done");
   finishRun(entry.run.id, outcome.status, outcome.reason, outcome.stats);
   const receipt = buildReceipt(entry.run.id); saveReceipt(entry.run.id, receipt);
   assert.equal(receipt.changes[0].path, "report.txt"); assert.equal(receipt.verification.passed, true);
   assert.ok(JSON.parse(getRun(entry.run.id).receipt).changes[0].sha256);
   await assert.rejects(executeTool("set_task_contract", { ...contract, checks: [] }, context), /frozen/);
+});
+
+test("alternating identical failed checks and blocker explanations stops after one recovery with criteria unchanged", async () => {
+  const { conv, entry, context, options } = setup();
+  writeFileSync(join(context.workspace, "report.txt"), "unfinished result");
+  await executeTool("set_task_contract", contract, context);
+  const fixed = JSON.stringify(getAgentState(conv.id).contract);
+  const blocker = "The required result check still fails. The report is unfinished.";
+  const fake = await fakeProvider((_body, response, count) => reply(response, count % 2
+    ? { calls: [{ name: "verify_task", args: {} }] } : { content: blocker }));
+  cleanups.push(() => fake.close()); process.env.LLM_TEST_URL = fake.url;
+  const events = [], outcome = await runChat(conv.id, event => events.push(event), options);
+  assert.equal(outcome.status, "needs_review"); assert.match(outcome.reason, /Expected result is present.*Expected text is missing/);
+  assert.equal(fake.requests.length, 4, "Two model-requested checks and two explanations; no automatic repeat loop.");
+  assert.equal(listMessages(conv.id).filter(row => row.name === "verify_task").length, 2);
+  assert.equal(listMessages(conv.id).filter(row => row.content === blocker && row.state === "done").length, 2);
+  assert.equal(events.filter(event => event.type === "replace_reply").length, 0);
+  assert.equal(events.filter(event => event.type === "correction" && event.reason.startsWith("Verification incomplete:")).length, 2);
+  assert.equal(JSON.stringify(getAgentState(conv.id).contract), fixed); assert.equal(getAgentState(conv.id).verification.passed, false);
+  finishRun(entry.run.id, outcome.status, outcome.reason, outcome.stats);
+  assert.equal(buildReceipt(entry.run.id).verification.passed, false);
 });
 
 test("fused write and command report a real failing check while retaining successful file evidence", async () => {

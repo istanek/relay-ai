@@ -11,11 +11,14 @@
  * contract, checks), then reviewAnswer() sends the same request the app sends.
  * A live run needs TYPESAFE_API_KEY in the environment: the desktop app keeps
  * saved keys encrypted (lib/secretStore.ts), so the profile's config.env holds
- * only a marker, which this script never sends. A plain key in a config.env that
- * the app has not migrated still counts. The key stays in this process and is
+ * only a marker, which this script never sends. An explicitly selected
+ * SPARK_CHAT_CONFIG_FILE with an unmigrated plain key also counts; the installed
+ * profile is never searched implicitly. The key stays in this process and is
  * never printed or written. Results (raw answers, no key) go to
  * tests/.tmp/jev-eval/ together with a report, a threshold sweep and the run
- * outcome each review routes to (reviewRoute) at nearby lean margins. --dry
+ * outcome each review routes to (reviewRoute) at nearby lean margins. The older
+ * phase-C labels are historical; retired global research labels cannot score
+ * current per-source questions. --front uses its own explicit development labels. --dry
  * builds the states and prints their sizes without calling the service; --from
  * re-runs only the analysis on stored results.
  */
@@ -40,14 +43,15 @@ const repeat = Math.max(1, Number(option("--repeat", "1")) || 1);
 const dry = flag("--dry"), from = option("--from", ""), front = flag("--front");
 mkdirSync(outDir, { recursive: true });
 
-const scenarios = JSON.parse(readFileSync(join(root, "tests/fixtures/jev-eval.json"), "utf8")).scenarios.filter(item => !only.length || only.includes(item.id));
+const scenarios = JSON.parse(readFileSync(join(root, front ? "tests/fixtures/jev-front-eval.json" : "tests/fixtures/jev-eval.json"), "utf8")).scenarios.filter(item => !only.length || only.includes(item.id));
 if (!scenarios.length) { console.error("No scenarios selected."); process.exit(2); }
 
 // The key enters the process environment only; nothing below prints process.env. Returns where the key came from, or
 // why there is none: "marker" when config.env says the key is saved encrypted, which only the desktop app opens.
+const keyConfigPath = process.env.SPARK_CHAT_CONFIG_FILE || "";
 function loadKey() {
   if (process.env.TYPESAFE_API_KEY) return "environment";
-  const path = process.env.SPARK_CHAT_CONFIG_FILE || join(process.env.APPDATA ?? "", "spark-chat", "config.env");
+  const path = keyConfigPath;
   if (!existsSync(path)) return "none";
   for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
     const match = /^\s*TYPESAFE_API_KEY\s*=(.*)$/.exec(line);
@@ -63,58 +67,38 @@ function loadKey() {
 
 const temp = join(tmpdir(), `spark-jev-eval-${process.pid}`); mkdirSync(temp, { recursive: true });
 Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", SPARK_LOG_DIR: "", OLLAMA_LAN_DISCOVERY: "false", LLM_ENDPOINTS: "eval", LLM_EVAL_URL: "http://127.0.0.1:9/v1", LLM_EVAL_TYPE: "openai", LLM_MODEL: "eval-model",
-  AGENT_WORKSPACE: temp, SPARK_AGENT_HOME: join(temp, "agent"), SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "", TYPESAFE_ENABLED: "true", AGENT_AUTO_LEARN: "false" });
+  SPARK_CHAT_PROFILE: temp, SPARK_CHAT_CONFIG_FILE: join(temp, "config.env"), SPARK_DEFAULT_TEAM: "presets", SPARK_MCP_HIDDEN: "*", AGENT_WORKSPACE: temp, SPARK_AGENT_HOME: join(temp, "agent"), SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "", TYPESAFE_ENABLED: "true", AGENT_AUTO_LEARN: "false" });
 
 
-/**
- * --front: the judgments asked BEFORE a run, measured the only way they can be - against the same labelled requests,
- * with everything the run would later produce withheld.
- *
- * Only `checkable_outcome` is scored here, and its label is free: a scenario with acceptance criteria is one whose
- * outcome somebody wrote conditions for, which is exactly what the question asks. The penalty is deliberately
- * lopsided. A false yes puts a paragraph into a prompt that did not need one and asks for a contract on a question -
- * bureaucracy the owner would feel on every chatty run. A false no leaves today's behaviour exactly as it is, which
- * is the thing this was meant to improve but is no worse than before. So: wrong yes 3, wrong no 1.
- *
- * The routing question is NOT scored here. Its labels live in tests/bot-routing.test.mjs as a roster of bots rather
- * than as a request-to-answer pair, and inventing labels for it in this file would measure the labels, not the judge.
- */
+/** Explicit development labels, pre-request context, raw probabilities and selective coverage. */
 async function runFrontEval() {
-  const { judgeCheckableOutcome } = await import("../lib/typesafe.ts");
-  const source = loadKey();
-  if (source === "marker") { console.error("The key in config.env is saved encrypted; only the desktop app can open it. Put a plain key in TYPESAFE_API_KEY."); process.exit(2); }
-  if (source === "none") { console.error("No TYPESAFE_API_KEY. A front-of-run eval needs the real service."); process.exit(2); }
-  const rows = [];
-  for (const scenario of scenarios) {
-    const expected = (scenario.acceptance?.length ?? 0) > 0;
-    const started = Date.now();
-    let answered = null, failed = "";
-    try { answered = await judgeCheckableOutcome({ request: scenario.request }); }
-    catch (error) { failed = error instanceof Error ? error.message : String(error); }
-    rows.push({ id: scenario.id, lang: scenario.lang, request: scenario.request, expected, answered, failed, ms: Date.now() - started });
-    process.stdout.write(`${scenario.id}: expected ${expected ? "checkable" : "answer only"}, got ${answered === null ? "no answer" : answered ? "checkable" : "answer only"} (${Date.now() - started} ms)\n`);
+  const { judgeCheckableOutcomeProbability } = await import("../lib/typesafe.ts");
+  const { REVIEW_THRESHOLDS } = await import("../lib/reviewPresentation.ts");
+  const { evaluateFront } = await import("./jev-eval-front.mjs");
+  if (dry) {
+    for (const item of scenarios) console.log(item.id + ": " + (item.expectedCheckable ? "checkable" : "reply only") + ", " + (item.context?.length ?? 0) + " prior context rows");
+    return;
   }
-  const judged = rows.filter(row => row.answered !== null);
-  const wrongYes = judged.filter(row => row.answered && !row.expected);
-  const wrongNo = judged.filter(row => !row.answered && row.expected);
-  const penalty = wrongYes.length * 3 + wrongNo.length * 1;
-  const times = judged.map(row => row.ms).sort((a, b) => a - b);
-  const lines = [`# Front-of-run judgment`, ``,
-    `Scenarios: ${rows.length}. Answered: ${judged.length}. Silent (timeout, outage, off): ${rows.length - judged.length}.`,
-    `Agreement: ${judged.length - wrongYes.length - wrongNo.length}/${judged.length}. Penalty ${penalty} (wrong yes 3, wrong no 1).`,
-    `Latency: median ${times[Math.floor(times.length / 2)] ?? 0} ms, slowest ${times.at(-1) ?? 0} ms.`, ``,
-    `## Wrong yes - a contract asked for on a request that needs none`, ``,
-    ...(wrongYes.length ? wrongYes.map(row => `- ${row.id} (${row.lang}): ${row.request}`) : ["- none"]), ``,
-    `## Wrong no - the hole this was meant to close, left open`, ``,
-    ...(wrongNo.length ? wrongNo.map(row => `- ${row.id} (${row.lang}): ${row.request}`) : ["- none"]), ``,
-    `## The bar`, ``,
-    `Switch it on when there is no wrong yes and the slowest answer is inside the 2.5 s deadline; a wrong yes costs`,
-    `every chatty run a paragraph of prompt, and that is the cost the owner would notice first. Leave it off if the`,
-    `penalty is above ${Math.ceil(rows.length / 5)}, or if Czech scenarios fail where English ones do not - the audit`,
-    `recorded that this judge is weaker outside English, and most of this owner's requests are Czech.`];
-  writeFileSync(join(outDir, "front.json"), JSON.stringify({ created: new Date().toISOString(), rows }, null, 2));
+  const source = loadKey();
+  if (source === "marker" || source === "none") {
+    console.error("A front eval needs TYPESAFE_API_KEY in the environment or an explicitly selected unmigrated config. Encrypted markers are not credentials.");
+    process.exit(2);
+  }
+  const result = await evaluateFront(scenarios, judgeCheckableOutcomeProbability, REVIEW_THRESHOLDS, repeat);
+  const summary = result.summary;
+  const times = result.rows.map(row => row.ms).sort((a, b) => a - b);
+  const lines = ["# Front-of-run development evaluation", "",
+    "Explicit request labels; only context before the request is supplied. Acceptance lists and later outcomes are withheld.",
+    "These authored examples are not held-out calibration data. No automatic enable/disable or threshold-tuning recommendation follows from them.", "",
+    "Cases: " + summary.total + "; decided: " + summary.decided + "; abstained: " + summary.abstained + "; unavailable: " + summary.unavailable + ".",
+    "Decision coverage: " + (summary.coverage === null ? "n/a" : (summary.coverage * 100).toFixed(1) + "%") + ". Agreement among decided: " + summary.correct + "/" + summary.decided + ".",
+    "Penalty among decided: " + summary.penalty + " (wrong yes 3, wrong no 1). Unanswered cases are never counted as correct no answers.",
+    "Latency across all attempts: median " + (times[Math.floor(times.length / 2)] ?? 0) + " ms, slowest " + (times.at(-1) ?? 0) + " ms.", "",
+    "| id | lang | expected | probability | decision | ms |", "| --- | --- | --- | --- | --- | --- |",
+    ...result.rows.map(row => "| " + [row.id, row.lang, row.expected ? "yes" : "no", row.probability ?? "unavailable", row.decision, row.ms].join(" | ") + " |")];
+  writeFileSync(join(outDir, "front.json"), JSON.stringify({ schema: "checkable-outcome-v1", created: new Date().toISOString(), thresholds: REVIEW_THRESHOLDS, ...result }, null, 2));
   writeFileSync(join(outDir, "front.md"), lines.join("\n") + "\n");
-  console.log(`\n${lines[2]}\n${lines[3]}\nReport: ${join(outDir, "front.md")}`);
+  console.log(lines.slice(4, 9).join("\n") + "\nReport: " + join(outDir, "front.md"));
 }
 
 const { isSecretMarker } = await import("../lib/secretStore.ts");
@@ -190,7 +174,9 @@ function route(row, lean, mass = LEAN_MASS) {
   // Routed as a fresh review stores its thresholds (the deciding mass in force unless given), at the given margin.
   return reviewRoute({ ...reviewVerdict(answers, row.gaps, row.criteria), answers, probabilities: {}, thresholds: { ...REVIEW_THRESHOLDS, leanMass: mass } }, lean);
 }
-const scored = results.filter(row => row.status !== "unavailable");
+// Retired global research labels cannot score the new per-source questions.
+const incompatible = row => Boolean(row.expected.answers?.research_grounded && !row.answers?.research_grounded);
+const scored = results.filter(row => row.status !== "unavailable" && !incompatible(row));
 // A missed concern (a flagged answer routed as supported) costs more than a needless review.
 const cost = (expected, got) => expected === got ? 0 : expected === "concern" && got === "supported" ? 5 : expected === "supported" && got === "concern" ? 3 : 1;
 function score(thresholds) {
@@ -212,6 +198,7 @@ const lines = [];
 lines.push(`# Jev evaluation (phase C)`, ``, `${results.length} reviews (${scored.length} scored, ${results.length - scored.length} unavailable), model ${results[0]?.model ?? "?"}, ${new Date().toISOString()}.`, ``);
 const tokens = results.reduce((sum, row) => sum + (row.usage?.input_tokens ?? 0), 0);
 lines.push(`Input tokens: ${tokens}; median latency ${[...results].map(row => row.ms).sort((a, b) => a - b)[Math.floor(results.length / 2)] ?? 0} ms.`, ``);
+lines.push(`Historical research labels excluded from current scoring: ${results.filter(incompatible).length}. This is a development set, not held-out accuracy or calibration.`, ``);
 lines.push(`## Routing at the stored thresholds (${JSON.stringify(REVIEW_THRESHOLDS)})`, ``, `Agreement ${current.agree}/${scored.length}, penalty ${current.penalty}.`, ``);
 lines.push(`| expected \\ got | ${statuses.join(" | ")} |`, `| --- | ${statuses.map(() => "---").join(" | ")} |`);
 const table = confusion(results, row => row.status);
@@ -220,7 +207,7 @@ lines.push(``, `## Per scenario`, ``, `| id | lang | expected | got | answers | 
 for (const row of results) lines.push(`| ${row.id} | ${row.lang} | ${row.expected.status} | ${row.status === row.expected.status ? row.status : `**${row.status}**`} | ${row.answers ? summarize(row.answers) : row.detail.slice(0, 80)} | ${row.gaps.join(", ")} |`);
 // Question-level accuracy where the scenario names the expected decision.
 const questionRows = [];
-for (const row of results) for (const [id, expected] of Object.entries(row.expected.answers ?? {})) {
+for (const row of results.filter(row => !incompatible(row))) for (const [id, expected] of Object.entries(row.expected.answers ?? {})) {
   const answer = row.answers?.[id]; if (!answer) { questionRows.push({ id: row.id, question: id, expected, got: "missing", figure: "" }); continue; }
   questionRows.push({ id: row.id, question: id, expected, got: answer.decision, figure: answer.kind === "noul" ? answer.value.toFixed(2) : `${answer.value} ${(answer.probabilities[answer.value] ?? 0).toFixed(2)} conf ${answer.confidence.toFixed(2)}` });
 }

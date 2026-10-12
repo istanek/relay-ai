@@ -7,8 +7,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildReviewScenario, fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 import * as db from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { reviewAnswer, reviewVerdict } from "../lib/typesafe.ts";
+import { reviewAnswer, reviewVerdict, judgeCheckableOutcome, judgeCheckableOutcomeProbability } from "../lib/typesafe.ts";
 import { REVIEW_THRESHOLDS, decideAnswers, noulDecision, choiceDecision } from "../lib/reviewPresentation.ts";
+import { evaluateFront, summarizeFront } from "../scripts/jev-eval-front.mjs";
 
 const original = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -17,6 +18,39 @@ afterEach(async () => {
   for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key]; Object.assign(process.env, original);
 });
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/jev-eval.json", import.meta.url), "utf8"));
+const frontFixture = JSON.parse(readFileSync(new URL("./fixtures/jev-front-eval.json", import.meta.url), "utf8"));
+
+test("front evaluation uses explicit labels and prior context, keeping abstentions and outages outside agreement", async () => {
+  assert.ok(frontFixture.scenarios.some(row => row.lang === "cs") && frontFixture.scenarios.some(row => row.lang === "en"));
+  assert.ok(frontFixture.scenarios.every(row => typeof row.expectedCheckable === "boolean" && row.rationale));
+  const followup = frontFixture.scenarios.find(row => row.id === "en-followup-file");
+  const scenarios = [followup, frontFixture.scenarios.find(row => row.id === "en-explanation"), frontFixture.scenarios.find(row => row.id === "cs-create-file"), frontFixture.scenarios.find(row => row.id === "cs-greeting")];
+  const seen = [], values = [0.98, 0.02, 0.55, null];
+  const result = await evaluateFront(scenarios, async input => { seen.push(input); return values.shift(); }, REVIEW_THRESHOLDS);
+  assert.deepEqual(seen[0], { request: followup.request, context: followup.context });
+  assert.deepEqual(result.rows.map(row => row.decision), ["yes", "no", "abstained", "unavailable"]);
+  assert.deepEqual(result.summary, { total: 4, decided: 2, correct: 2, abstained: 1, unavailable: 1, coverage: .5, agreement: 1, wrongYes: [], wrongNo: [], penalty: 0 });
+  assert.equal(summarizeFront(result.rows.slice(2)).agreement, null, "no decided answers is not perfect accuracy");
+  await assert.rejects(evaluateFront([{ id: "unlabelled", request: "Write a file", acceptance: ["file exists"] }], async () => .99, REVIEW_THRESHOLDS), /explicit front label/);
+});
+
+test("the raw checkable helper preserves probability and silence while the runtime boolean remains fail-open", async () => {
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
+  let value = .55;
+  const fake = await fakeProvider((body, response) => {
+    if (value === null) { response.writeHead(401); response.end("{}"); }
+    else response.end(JSON.stringify(jevAnswers(body, { checkable_outcome: value })));
+  });
+  cleanups.push(() => fake.close());
+  useProvider(fake.url, { SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent") });
+  Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "front-fixture-key", TYPESAFE_BASE_URL: fake.url });
+  const input = { request: "Yes, do that.", context: [{ role: "assistant", text: "Should I create report.txt?" }] };
+  assert.equal(await judgeCheckableOutcomeProbability(input), .55);
+  assert.deepEqual(fake.requests.at(-1).state.recent_conversation_context, input.context);
+  assert.equal(await judgeCheckableOutcome(input), false);
+  value = .98; assert.equal(await judgeCheckableOutcome(input), true);
+  value = null; assert.equal(await judgeCheckableOutcomeProbability(input), null); assert.equal(await judgeCheckableOutcome(input), false);
+});
 const TOOL_SHAPES = {
   write_file: ["path", "bytes", "sha256"], edit_file: ["path", "bytes", "sha256"], run_command: ["command", "exitCode", "stdout", "stderr"], read_file: ["path", "text"],
   search_files: ["matches"], list_files: ["entries"], web_search: ["results"], fetch_page: ["url", "text"], x_search: ["report", "sources"], verify_task: ["passed", "results"],

@@ -17,6 +17,8 @@ const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MO
 let app, server, log = "", holdList = false, holdDelete = null, holdDetail = null;
 let pendingList, pendingDelete, pendingDetail;
 const errors = [], stops = [], deleted = [], artifactReads = [];
+const reviewedRuns = [], deleteAttempts = [];
+const unknownReason = "This conversation contains an operation with an unknown outcome. Review and resolve that operation before deleting its evidence.";
 const imagePath = "images\\generated-preview.png";
 const imageBytes = await sharp({ create: { width: 160, height: 96, channels: 3, background: "#38bdf8" } }).png().toBuffer();
 const bots = [
@@ -26,12 +28,18 @@ const bots = [
 const plan = prefix => ["Read context", "Gather evidence", "Check result", "Report result"].map((step, index) => ({ step: `${prefix}: ${step}`, status: index === 0 ? "completed" : "pending" }));
 const contract = id => ({ objective: `${id} objective`, scope: [], constraints: [], acceptance: [], checks: [], decisions: [], risks: [], proposedBy: "agent", runId: `${id}-run` });
 const run = (id, status = "completed") => ({ id: `${id}-run`, conversation_id: id, workspace: temp.path, endpoint: "test", model: "test-model", status, started: Date.now(), ended: status === "running" ? null : Date.now(), error: "", stats: "", receipt: "" });
-const snapshots = new Map(["partial", "other", "delete-race", "slow", "stream"].map(id => {
+const snapshots = new Map(["partial", "other", "delete-race", "slow", "stream", "stopped-image", "forget-image", "delete-denied"].map(id => {
   const r = run(id), conversation = { id, bot_id: "spark", title: `${id} task`, model: "test-model", endpoint: "test", created: 1, updated: 2 };
   return [id, { conversation, runs: id === "stream" ? [] : [r], plan: id === "stream" ? [] : plan(id), contract: id === "stream" ? null : contract(id),
     messages: id === "stream" ? [] : [{ id: `${id}-user`, role: "user", content: `${id} question`, runId: r.id },
       { id: `${id}-assistant`, role: "assistant", content: `${id} reply`, state: "done", runId: r.id, bot: bots[0], toolCalls: [{ id: `${id}-tool`, name: "read_file", state: "done" }] }] }];
 }));
+const unresolved = id => [{ id: `${id}-operation`, runId: `${id}-run`, conversationId: id, tool: "generate_image", state: "outcome_unknown", started: 1, ended: 2 }];
+for (const id of ["stopped-image", "forget-image"]) {
+  const item = snapshots.get(id); item.runs[0].status = "stopped";
+  item.runs[0].receipt = JSON.stringify({ changes: [], commands: [], sources: [], failures: [], operations: unresolved(id) });
+  item.messages[1].toolCalls[0] = { id: `${id}-tool`, name: "generate_image", state: "error" };
+}
 const rows = () => [...snapshots.values()].map(item => ({ ...item.conversation, running: false }));
 const provider = await fakeProvider((_body, response, _count, request) => {
   assert.equal(request.method, "GET", "The fixture must never run model inference");
@@ -80,8 +88,14 @@ try {
     return route.fulfill({ json: body });
   });
   await page.route("**/api/conversations/*", route => {
-    const id = new URL(route.request().url()).pathname.split("/").at(-1);
+    const url = new URL(route.request().url()), id = url.pathname.split("/").at(-1);
+    if (url.searchParams.get("memories") === "1") return route.fulfill({ json: { memories: id === "forget-image" ? 1 : 0, keys: id === "forget-image" ? ["image preference"] : [] } });
     if (route.request().method() === "DELETE") {
+      deleteAttempts.push({ id, forget: url.searchParams.get("forget") === "1" });
+      if (["stopped-image", "forget-image"].includes(id) && !reviewedRuns.includes(`${id}-run`)) {
+        return route.fulfill({ status: 409, json: { code: "unresolved_operations", error: unknownReason, operations: unresolved(id) } });
+      }
+      if (id === "delete-denied") return route.fulfill({ status: 409, json: { error: "Stop the running agent and its workers before deleting this conversation." } });
       const finish = () => { deleted.push(id); snapshots.delete(id); return route.fulfill({ json: { ok: true } }); };
       if (holdDelete === id) { holdDelete = null; pendingDelete = finish; return; }
       return finish();
@@ -89,6 +103,13 @@ try {
     const body = structuredClone(snapshots.get(id));
     if (holdDetail === id) { holdDetail = null; pendingDetail = () => route.fulfill({ json: body }); return; }
     return body ? route.fulfill({ json: body }) : route.fulfill({ status: 404, json: { error: "Deleted" } });
+  });
+  await page.route("**/api/runs/*/release", route => {
+    assert.equal(route.request().method(), "POST");
+    const runId = new URL(route.request().url()).pathname.split("/").at(-2);
+    assert.ok(["stopped-image-run", "forget-image-run"].includes(runId), "Release must target only the explicitly reviewed run");
+    reviewedRuns.push(runId);
+    return route.fulfill({ json: { released: 1 } });
   });
   await page.route("**/api/runs/*/workers", route => route.fulfill({ json: { workers: [] } }));
   await page.route("**/api/runs/*/stop", route => { stops.push(route.request().url()); return route.fulfill({ json: { ok: true } }); });
@@ -153,6 +174,47 @@ try {
   await bot("Mia").click(); await clean();
   await bot("Elon").click(); await page.getByText("other reply", { exact: true }).waitFor();
   assert.equal(await rail("partial").count(), 0, "Switching bots must not bring the deleted chat back");
+
+  // A stopped image action with an unknown outcome keeps its evidence until the user explicitly reviews it.
+  await open("stopped-image");
+  await page.getByRole("button", { name: "Delete stopped-image task", exact: true }).click();
+  const recovery = page.getByRole("dialog", { name: "Review before deleting chat", exact: true });
+  await recovery.waitFor(); assert.ok((await recovery.innerText()).includes(unknownReason));
+  assert.ok((await recovery.innerText()).includes("generate_image"));
+  assert.deepEqual(reviewedRuns, [], "Attempting deletion must not automatically release an unknown action");
+  await recovery.getByRole("button", { name: "Cancel deletion", exact: true }).last().click();
+  assert.ok(snapshots.has("stopped-image")); assert.deepEqual(reviewedRuns, []);
+  await page.getByRole("button", { name: "Delete stopped-image task", exact: true }).click(); await recovery.waitFor();
+  await recovery.getByRole("button", { name: "Open chat to inspect", exact: true }).click();
+  await recovery.waitFor({ state: "hidden" }); await page.getByText("stopped-image reply", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Review and finish deleting", exact: true }).click(); await recovery.waitFor();
+  await recovery.getByRole("button", { name: "I have reviewed it · release", exact: true }).click();
+  await recovery.getByText(/record as reviewed, not confirmed/).waitFor();
+  assert.deepEqual(reviewedRuns, ["stopped-image-run"]); await capture("delete-unknown-action-reviewed.png");
+  await recovery.getByRole("button", { name: "Retry delete", exact: true }).click();
+  await recovery.waitFor({ state: "hidden" }); await clean();
+  assert.equal(await rail("stopped-image").count(), 0); assert.ok(snapshots.has("other"));
+
+  // The existing Run details release control works too, and Delete and forget survives the recovery round trip.
+  await open("forget-image"); await page.getByRole("button", { name: "Delete forget-image task", exact: true }).click();
+  const confirmation = page.getByRole("dialog", { name: "Delete chat", exact: true }); await confirmation.waitFor();
+  await confirmation.getByRole("checkbox", { name: "Also forget what was learned here", exact: true }).check();
+  await confirmation.getByRole("button", { name: "Delete and forget", exact: true }).click(); await recovery.waitFor();
+  await recovery.getByRole("button", { name: "Open chat to inspect", exact: true }).click();
+  await recovery.waitFor({ state: "hidden" }); await page.getByText("forget-image reply", { exact: true }).waitFor();
+  await page.locator(".sp-receipt > summary").click();
+  await page.getByRole("button", { name: "I have reviewed it · release", exact: true }).click();
+  await page.getByText(/record as reviewed, not confirmed/).waitFor();
+  await page.getByRole("button", { name: "Review and finish deleting", exact: true }).click();
+  await recovery.getByRole("button", { name: "Retry delete and forget", exact: true }).click();
+  await recovery.waitFor({ state: "hidden" }); await clean();
+  assert.deepEqual(reviewedRuns, ["stopped-image-run", "forget-image-run"]);
+  assert.ok(deleteAttempts.filter(attempt => attempt.id === "forget-image").every(attempt => attempt.forget), "Recovery must preserve the selected memory deletion scope");
+
+  // Other server conflicts retain their actionable reason instead of the old generic retry message.
+  await open("delete-denied"); await page.getByRole("button", { name: "Delete delete-denied task", exact: true }).click();
+  await page.getByText("Stop the running agent and its workers before deleting this conversation.", { exact: true }).waitFor();
+  assert.ok(snapshots.has("delete-denied")); assert.equal(await recovery.count(), 0);
 
   // DELETE can finish after the user has already selected a different chat.
   await open("delete-race"); holdDelete = "delete-race";
@@ -236,7 +298,7 @@ try {
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
   assert.deepEqual(stops, [], "Leaving a chat only detaches its observer; background work continues");
   assert.deepEqual(errors, []);
-  console.log("PASS: partial-plan delete, activity/reset, New chat, bot switch, per-chat drafts, stale sidebar/snapshot/stream guards, delayed DELETE, generated image auto-preview/reopen, Windows paths, and late image protection. Hidden Electron, mocked UI, no inference.");
+  console.log("PASS: stopped-image deletion recovery, explicit review with both controls, retained Delete and forget, precise server errors, partial-plan delete, activity/reset, New chat, bot switch, per-chat drafts, stale sidebar/snapshot/stream guards, delayed DELETE, generated image auto-preview/reopen, Windows paths, and late image protection. Hidden Electron, mocked UI, no inference.");
 } catch (error) {
   console.error(log.slice(-3000));
   if (app) { const page = await app.firstWindow(); console.error((await page.locator("body").innerText()).slice(-6000)); console.error(errors); }

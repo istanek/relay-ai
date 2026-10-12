@@ -45,6 +45,50 @@ test("uncited lexical overlap and a separate source list never masquerade as sou
   assert.equal(result.omittedClaims, 0);
 });
 
+test("labelled bibliography groups are not source claims and do not attribute earlier uncited conclusions", () => {
+  for (const heading of ["## 7. Zdroje", "### Official sources", "Sources:", "**Použité zdroje:**"]) {
+    const result = prepareResearchChecks([
+      "Windows ARM64 support differs between the projects.", "", heading, "",
+      `- **llama.cpp:** [releases API](${url}/releases) · [docs/build.md](${url}/build)`,
+      `- **Ollama:** [docs](${url}/ollama) · [release notes](${url}/notes)`,
+      `- **vLLM:** [GPU instalace](${url}/gpu) · [quickstart](${url}/start)`,
+      `- **Microsoft:** [Instalace WSL](${url}/wsl)`,
+    ].join("\n"), []);
+    assert.deepEqual(result.checks, [], heading);
+    assert.equal(result.unlinkedClaims, 1, "The uncited conclusion must remain unverified.");
+  }
+});
+
+test("a source section still checks factual prose and stops at the next peer heading", () => {
+  const result = prepareResearchChecks([
+    "## Sources", "",
+    `**Ollama:** ARM64 support is limited. [docs](${url})`, "",
+    `**Windows is supported:** [documentation](${url})`, "",
+    "## Findings", "",
+    `**Windows:** [ARM64 is supported](${url})`,
+  ].join("\n"), [page(url, "ARM64 support is limited.")]);
+  assert.equal(result.checks.length, 3);
+  assert.match(result.checks[0].claim, /ARM64 support is limited/);
+  assert.match(result.checks[1].claim, /Windows is supported/);
+  assert.match(result.checks[2].claim, /ARM64 is supported/);
+});
+
+test("factual and ambiguous link labels remain checks inside bibliography sections", () => {
+  const result = prepareResearchChecks([
+    "## Sources", "",
+    `**Ollama:** [Windows ARM64 is fully supported](${url})`, "",
+    `**vLLM:** [community fork (not official)](${url})`, "",
+    "**Sources**", "",
+    `**Ollama:** [docs](${url})`, "",
+    "**Findings**", "",
+    `**Ollama:** [documentation](${url})`,
+  ].join("\n"), [page(url, "Windows ARM64 is not supported.")]);
+  assert.equal(result.checks.length, 3);
+  assert.match(result.checks[0].claim, /Windows ARM64 is fully supported/);
+  assert.match(result.checks[1].claim, /not official/);
+  assert.match(result.checks[2].claim, /documentation/);
+});
+
 test("fenced code, inline code, images, headings and source-only links are excluded", () => {
   const answer = ["```md", `A fabricated claim. [Source](${url})`, "```", "", "~~~", `Another claim ${url}`, "~~~", "",
     `\`Example claims [source](${url})\``, "", `![The CEO resigned](${url})`, "", `- [Company press release](${url})`, "",
@@ -117,7 +161,7 @@ test("hostile links cannot substitute their labels for destinations or promote s
 });
 
 test("claim/source limits and the serialized UTF-8 budget count omitted work explicitly", () => {
-  const rows = Array.from({ length: 3 }, (_, index) => evidence(`page_${index}`, "fetch_page", {
+  const rows = Array.from({ length: 5 }, (_, index) => evidence(`page_${index}`, "fetch_page", {
     url: `https://example.com/${index}`, title: "測定資料", text: "量子モデルに関する測定結果。".repeat(1000),
   }));
   const citations = rows.map((_, index) => `[source](https://example.com/${index})`).join(" ");
@@ -128,13 +172,31 @@ test("claim/source limits and the serialized UTF-8 budget count omitted work exp
   assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 24000);
   for (const check of result.checks) {
     assert.ok(check.claim.length <= 1200);
-    assert.equal(check.sources.length, 2);
+    assert.equal(check.sources.length, 4);
     assert.ok(check.sources.reduce((total, item) => total + item.text.length, 0) <= 3000);
     assert.match(check.reason, /source\(s\) omitted/);
   }
   const long = prepareResearchChecks(`A claim ${"with qualifiers ".repeat(100)} [source](${url}).`, [page(url, "A claim.")]);
   assert.equal(long.checks.length, 0);
   assert.equal(long.omittedClaims, 1, "do not crop away a long claim's later qualifications");
+});
+
+test("three cited sources retain distinct evidence and short snippets leave room for long pages", () => {
+  const longUrl = `${url}/long`, snippetUrl = `${url}/snippet`, pageUrl = `${url}/third`;
+  const precise = "The release package is app-windows-arm64.zip. Acceleration is not available.";
+  const rows = [page(longUrl, "Background. ".repeat(600) + precise + " Background.".repeat(600)),
+    evidence("snippet", "web_search", { results: [{ url: snippetUrl, snippet: "Only CPU inference is supported." }] }),
+    evidence("third", "fetch_page", { url: pageUrl, text: "The package was published in October." })];
+  const result = prepareResearchChecks(`The app-windows-arm64.zip package is CPU only, published in October. [Source](${longUrl}) [Source](${snippetUrl}) [Source](${pageUrl})`, rows);
+  const check = result.checks[0];
+  assert.equal(check.sources.length, 3);
+  assert.equal(check.reason, undefined);
+  assert.match(check.sources[0].text, /app-windows-arm64\.zip/);
+  assert.match(check.sources[0].text, /Acceleration is not available/);
+  assert.ok(check.sources[0].text.length > 1500, "unused snippet space remains available to the page");
+  assert.equal(check.sources[1].text, "Only CPU inference is supported.");
+  assert.equal(check.sources[2].text, "The package was published in October.");
+  assert.ok(check.sources.reduce((sum, source) => sum + source.text.length, 0) <= 3000);
 });
 
 test("tool truncation and preexisting evidence excerpts remain visible for short selected passages", () => {

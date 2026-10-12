@@ -188,7 +188,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
       if (testController.current === controller) { testController.current = null; setTesting(""); }
     }
   };
-  const numeric = (key: keyof Pick<HarnessSettings, "maxRounds" | "maxRunSeconds" | "contextTokens" | "maxOutputTokens">, label: string, min: number, max: number) => settings && (
+  const numeric = (key: keyof Pick<HarnessSettings, "maxTaskRequests" | "maxRounds" | "maxRunSeconds" | "contextTokens" | "maxOutputTokens">, label: string, min: number, max: number) => settings && (
     <label className="sp-agent-field"><span>{label}</span><input type="number" min={min} max={max} value={settings[key]} onChange={event => setSettings({ ...settings, [key]: Number(event.target.value) })} /></label>
   );
   const selected = settings?.reducerEndpoint ? JSON.stringify([settings.reducerEndpoint, settings.reducerModel]) : "";
@@ -320,6 +320,8 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
           <ContextSelect value={settings.contextTokens} onChange={contextTokens => setSettings({ ...settings, contextTokens: contextTokens || 32768 })} />
           <p className="sp-modal-note">32k is a practical starting point. Larger windows hold more history and need more memory. The agent uses the smaller of your choice and the capacity reported by the model or loaded server. Optional connection caps can lower it further. Servers that do not report a limit use this value until they report one in an error. The local llama.cpp server starts with its connection&apos;s Server context window, or this value when that is empty.</p>
           <details className="sp-advanced"><summary>Advanced settings</summary>
+          {numeric("maxTaskRequests", "Model requests per task", 1, 1000)}
+          <p className="sp-modal-note">160 is recommended. This allowance is shared by the main bot, workers, retries and auxiliary model calls across all attempts of one task. Changes apply to new tasks; existing tasks keep their saved allowance.</p>
           {numeric("maxRounds", "Tool rounds per attempt (0 = Auto)", 0, 100)}{numeric("maxRunSeconds", "Time per attempt (seconds)", 10, 7200)}
           {numeric("maxOutputTokens", "Generation per response (tokens)", 128, 65536)}
           <p className="sp-modal-note">The generation limit applies to each model response, including thinking and tool arguments such as file contents. 16k is recommended for coding; a small limit can stop the model before it writes a file. It is reduced automatically for smaller context windows. Time and tool rounds limit each attempt.</p>
@@ -329,7 +331,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
             setSettings({ ...settings, reducerEndpoint, reducerModel });
           }}><option value="">Excerpts only · no extra model</option>{selected && !choices.some(choice => choice.value === selected) && <option value={selected}>{settings.reducerEndpoint} / {settings.reducerModel} (unavailable)</option>}{choices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}</select></label>
           <p className="sp-modal-note">When enabled, older evidence and conversation excerpts are sent to this model for summaries. Full history remains on this machine. Commands run with your account permissions.</p>
-          <button type="button" className="sp-settings-link" onClick={() => setSettings({ ...settings, maxRounds: 0, maxRunSeconds: 900, maxOutputTokens: RECOMMENDED_OUTPUT_TOKENS, reducerEndpoint: "", reducerModel: "" })}>Restore recommended limits</button>
+          <button type="button" className="sp-settings-link" onClick={() => setSettings({ ...settings, maxTaskRequests: 160, maxRounds: 0, maxRunSeconds: 900, maxOutputTokens: RECOMMENDED_OUTPUT_TOKENS, reducerEndpoint: "", reducerModel: "" })}>Restore recommended limits</button>
           </details>
           <p className="sp-modal-note">Agents keep working when you switch chats or reload the page. Keep the application server running. Stop cancels the selected chat's run.</p>
         </div>}

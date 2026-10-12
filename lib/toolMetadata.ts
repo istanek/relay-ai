@@ -6,6 +6,7 @@ export const STAGE_LABELS: Record<string, string> = {
   calendar_list_calendars: "Listing Google calendars", calendar_list_events: "Reading calendar events",
   handoff_to_bot: "Handing off to a teammate",
   delegate_tasks: "Working with delegated agents",
+  dispatch_coding_worker: "Working with the coding worker",
   schedule_task: "Scheduling a task",
   ensure_runtime: "Preparing the development environment",
   install_skill: "Installing a skill",
@@ -59,7 +60,7 @@ export const TOOL_GROUPS: { id: string; label: string; note: string; tools: stri
   // Its own group: adding it to research would change what toolsInGroups(["research"]) gives existing bots.
   { id: "browser", label: "Browser", note: "The built-in private browser: workspace pages, localhost apps and websites; console errors, screenshots, clicking and typing. Desktop app only.", tools: ["browser"] },
   { id: "images", label: "Image generation", note: "Generating images with the configured image service.", tools: ["generate_image"] },
-  { id: "team", label: "Team", note: "Handing off, delegating read-only work, scheduling tasks and creating a new teammate.", tools: ["handoff_to_bot", "delegate_tasks", "schedule_task", "create_bot", "update_bot"] },
+  { id: "team", label: "Team", note: "Handing off, delegating read-only work, an explicitly selected coding worker, scheduling tasks and creating a new teammate.", tools: ["handoff_to_bot", "delegate_tasks", "dispatch_coding_worker", "schedule_task", "create_bot", "update_bot"] },
   { id: "memory", label: "Memory and history", note: "Long-term notes, the shared profile, past chats and conversation history.", tools: ["memory", "user_profile", "history_recall", "session_search"] },
   { id: "planning", label: "Planning and checks", note: "The plan, the task contract and completion checks.", tools: ["update_plan", "set_task_contract", "verify_task"] },
   { id: "setup", label: "Setup and integrations", note: "MCP servers, skills and their installation.", tools: ["mcp_list_servers", "mcp_list_tools", "mcp_call", "install_mcp_server", "install_skill", "read_skill"] },

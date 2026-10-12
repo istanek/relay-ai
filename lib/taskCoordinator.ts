@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { db, getAgentState, getConversation, getRun, getSetting, listMessages, listRuns, newId, saveContract } from "./db";
+import { db, getAgentState, getConversation, getRun, listMessages, listRuns, newId, saveContract } from "./db";
 import { appendTaskEvent, taskTransaction } from "./taskSchema";
-import { boundedNumber } from "./limits";
+import { harnessSettings } from "./harnessSettings";
 import type { TaskContract } from "./types";
 
 type Binding = { run_id: string; task_id: string; work_key: string; attempt_no: number; previous_run_id: string | null; parent_run_id: string | null; resume_bound: number; state: string };
@@ -9,8 +9,8 @@ type TaskRow = { id: string; conversation_id: string; owner_bot_id: string; obje
 export type TaskContext = { taskId: string; runId: string; attempt: number; attemptState: string; previousRunId: string | null; parentRunId: string | null; ownerBotId: string; state: string; objective: string; roundLimit: number; roundsUsed: number; roundsRemaining: number; contractVersion: number; actionsStarted: boolean };
 export class TaskBudgetError extends Error {
   closingReserved: boolean;
-  constructor(limit: number, closingReserved = false) {
-    super(closingReserved ? "The task is reserving its last shared model request for the parent's closing answer. No further action or auxiliary request was dispatched."
+  constructor(limit: number, closingReserved = false, parentReserve = 0, ownClosingReserve = 1) {
+    super(closingReserved ? parentReserve > 0 ? `The task is reserving ${parentReserve} shared model requests for the parent's artifact review and closing answer${ownClosingReserve ? ", plus one request for the worker's closing handback" : ""}. No further worker or auxiliary request was dispatched.` : "The task is reserving its last shared model request for the parent's closing answer. No further action or auxiliary request was dispatched."
       : `The task reached its shared limit of ${limit} model requests across attempts and consultations. Continue does not reset this limit. Start a new task only for a new authorized scope.`);
     this.name = "TaskBudgetError"; this.closingReserved = closingReserved;
   }
@@ -21,7 +21,7 @@ export const isTaskBudgetError = (error: unknown): error is TaskBudgetError => e
 const binding = (runId: string) => db().prepare("SELECT * FROM task_attempts WHERE run_id=?").get(runId) as Binding | undefined;
 const task = (id: string) => db().prepare("SELECT * FROM agent_tasks WHERE id=?").get(id) as TaskRow;
 const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const requestLimit = () => boundedNumber(getSetting("task.roundLimit") || process.env.SPARK_TASK_MAX_ROUNDS, 80, 1, 1000);
+const requestLimit = () => harnessSettings().maxTaskRequests;
 
 /** Creates only explicit relationships. Legacy history is attached only on an explicit Continue. */
 export function bindRunToTask(runId: string, options: { resume?: boolean; parentRunId?: string } = {}): TaskContext {
@@ -92,6 +92,21 @@ export function taskContext(runId?: string): TaskContext | null {
   return linked ? contextOf(linked) : null;
 }
 
+/** The durable child allocation applies across server chunks and retries; older children keep their three-slot reserve. */
+export function taskRequestAllowance(runId?: string): { remainingRequests: number; parentReserve: number; usableRequests: number } | null {
+  const context = taskContext(runId);
+  if (!context || !runId) return null;
+  const handle = db();
+  const codingChild = context.parentRunId && handle.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='coding_workers'").get()
+    && handle.prepare("SELECT 1 FROM coding_workers WHERE run_id=?").get(runId);
+  let parentReserve = codingChild ? 3 : 0;
+  if (codingChild && handle.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='coding_worker_budgets'").get()) {
+    const saved = handle.prepare("SELECT parent_reserve FROM coding_worker_budgets WHERE run_id=?").get(runId) as { parent_reserve: number } | undefined;
+    if (saved) parentReserve = saved.parent_reserve;
+  }
+  return { remainingRequests: context.roundsRemaining, parentReserve, usableRequests: Math.max(0, context.roundsRemaining - parentReserve) };
+}
+
 /** Continue inherits the approved task owner. A confirmed handoff also moves
  * the active chat to that bot; historical sender views cannot start work. */
 export function resumeTaskOwner(conversationId: string): string | undefined {
@@ -119,8 +134,9 @@ export function taskRecoveryInstruction(runId?: string, options: { atRunStart?: 
   const context = taskContext(runId);
   if (!context) return "";
   const remaining = options.atRunStart ? { remainingModelRequestsAtRunStart: context.roundsRemaining } : { remainingModelRequests: context.roundsRemaining };
+  const allowance = taskRequestAllowance(runId);
   return `\n\nServer-owned task state: ${JSON.stringify({ taskId: context.taskId, attempt: context.attempt, previousRunId: context.previousRunId, parentRunId: context.parentRunId,
-    ...remaining, totalModelRequestLimit: context.roundLimit, contractVersion: context.contractVersion, criteriaFrozen: context.actionsStarted })}. Continue and consultation share this task's request allowance. A completed attempt is not independent evidence that the user's goal is satisfied. Preserve the original criteria; use actual tools to verify current artifacts.`;
+    ...remaining, ...(allowance?.parentReserve ? { parentReviewReserve: allowance.parentReserve, [options.atRunStart ? "usableModelRequestsAtRunStart" : "usableModelRequests"]: allowance.usableRequests } : {}), totalModelRequestLimit: context.roundLimit, contractVersion: context.contractVersion, criteriaFrozen: context.actionsStarted })}. Continue and consultation share this task's request allowance. A completed attempt is not independent evidence that the user's goal is satisfied. Preserve the original criteria; use actual tools to verify current artifacts.`;
 }
 
 /** Reserve before dispatch; parallel children cannot spend the same allowance. */
@@ -128,15 +144,20 @@ export type TaskUsage = { purpose: string; endpoint: string; model: string; prom
 export function reserveTaskRound(runId?: string, options: { allowCompleted?: boolean; reserveClosing?: boolean; request?: TaskUsage } = {}): string | undefined {
   const context = taskContext(runId);
   if (!context || !runId) return;
+  const parentReserve = taskRequestAllowance(runId)!.parentReserve;
+  // Actions, reducers and transport retries leave the child's own closing slot above the parent's reserve.
+  // Its explicitly labelled closing request may spend that one slot; ordinary delegated workers keep existing policy.
+  const ownClosingReserve = options.reserveClosing && !(parentReserve && options.request?.purpose === "closing_summary") ? 1 : 0;
+  const reserved = parentReserve + ownClosingReserve;
   const reservation = taskTransaction(db(), () => {
     const allowedStates = options.allowCompleted ? ["running", "completed"] : ["running"];
     if (!allowedStates.includes(getRun(runId)?.status ?? "") || !allowedStates.includes(binding(runId)?.state ?? "")) throw new Error("This task attempt is no longer running.");
-    const changed = db().prepare("UPDATE agent_tasks SET rounds_used=rounds_used+1 WHERE id=? AND rounds_used<round_limit-?").run(context.taskId, options.reserveClosing ? 1 : 0);
+    const changed = db().prepare("UPDATE agent_tasks SET rounds_used=rounds_used+1 WHERE id=? AND rounds_used<round_limit-?").run(context.taskId, reserved);
     const requestId = changed.changes && options.request ? recordTaskUsage(runId, options.request) : undefined;
     appendTaskEvent(db(), context.taskId, runId, changed.changes ? "model_request_reserved" : options.reserveClosing ? "closing_request_preserved" : "model_budget_exhausted", requestId ? { requestId, purpose: options.request!.purpose } : {});
     return { allowed: Boolean(changed.changes), requestId };
   });
-  if (!reservation.allowed) throw new TaskBudgetError(context.roundLimit, Boolean(options.reserveClosing && taskContext(runId)!.roundsRemaining > 0));
+  if (!reservation.allowed) throw new TaskBudgetError(context.roundLimit, Boolean(reserved && taskContext(runId)!.roundsRemaining > 0), parentReserve, ownClosingReserve);
   return reservation.requestId;
 }
 

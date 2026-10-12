@@ -11,6 +11,18 @@ const reduce = (state, ...actions) => actions.reduce(chatViewReducer, state);
 const stream = (state, event, turnId = "turn-1", extra = {}) => chatViewReducer(state, { type: "streamEvent", turnId, conversationId: "c1", fallbackBotId: "spark", event, ...extra });
 const started = () => reduce(EMPTY_CHAT_VIEW, { type: "runStarted", resume: false }, { type: "turnAdded", id: "turn-1", question: "Q", attachments: [] });
 
+test("recovery removes a stale coding label after an ordinary turn and restores a saved coding team", () => {
+  const pair = { orchestratorBotId: "spark", workerBotId: "mia" };
+  const codingChat = { ...conversation, bot_id: "mia", coding: pair };
+  const state = { ...started(), openedConversation: codingChat };
+  const ordinary = { ...conversation, bot_id: "mia" };
+  const recovered = chatViewReducer(state, { type: "recovered", snapshot: snapshot([run("plain")], { conversation: ordinary }), turns: [newTurn("plain", "Explain it", [])] });
+  assert.equal(recovered.openedConversation.coding, undefined);
+  assert.equal(recovered.openedConversation.bot_id, "mia");
+  const coding = chatViewReducer(recovered, { type: "recovered", snapshot: snapshot([run("coding", "running", { coding: pair })], { conversation: codingChat }), turns: null });
+  assert.deepEqual(coding.openedConversation.coding, pair); assert.equal(coding.turns, recovered.turns);
+});
+
 test("detach returns the frozen initial state, so a new per-conversation field cannot exist without a reset value", () => {
   const busy = reduce(EMPTY_CHAT_VIEW, { type: "runStarted", resume: false }, { type: "turnAdded", id: "t", question: "Q", attachments: [] }, { type: "notice", notice: "Save first" },
     { type: "reviewOpened", target: { kind: "snippet", content: "x", language: "ts" } }, { type: "routingFinished", offer: { bot: mia, reason: "r", question: "q", attachments: [] } }, { type: "tick", seconds: 3 });

@@ -8,7 +8,17 @@ import { appWindow, tempWorkspace, fakeProvider, reply } from "../tests/helpers.
 import JSZip from "jszip";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const executable = resolve(process.argv[2] || "dist/win-arm64-unpacked/RTX SPARK AI.exe");
+const args = process.argv.slice(2);
+const allowEmulated = args.includes("--allow-emulated");
+const executableArgs = args.filter(value => value !== "--allow-emulated");
+assert.ok(args.filter(value => value === "--allow-emulated").length <= 1
+  && executableArgs.length <= 1 && !executableArgs.some(value => value.startsWith("--")),
+"Usage: node scripts/ui-packaged.mjs [executable] [--allow-emulated]");
+if (allowEmulated) {
+  assert.equal(process.platform, "win32", "--allow-emulated is only supported on Windows ARM64");
+  assert.equal(process.arch, "arm64", "--allow-emulated requires a native ARM64 test runner");
+}
+const executable = resolve(executableArgs[0] || `dist/win-${allowEmulated ? "x64" : "arm64"}-unpacked/RTX SPARK AI.exe`);
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
 const temp = tempWorkspace(); let app, diagnostics = "";
 const isolated = mkdtempSync(join(tmpdir(), "spark-packaged-"));
@@ -83,7 +93,42 @@ try {
   assert.equal((await (await appFetch("/api/tasks")).json()).tasks.length, 0);
   const info = await app.evaluate(({ app }) => ({ packaged: app.isPackaged, arch: process.arch, version: app.getVersion() }));
   assert.equal(info.packaged, true);
+  if (allowEmulated) {
+    assert.equal(info.arch, "x64", "--allow-emulated only permits an x64 package on this Windows ARM64 host");
+  } else {
+    assert.equal(info.arch, process.arch, "The packaged smoke must run the host's native architecture, not an emulated package");
+  }
+  const executionMode = allowEmulated ? "emulated" : "native";
+  const nativeArchitectureMatched = info.arch === process.arch;
+  const architectureCheck = allowEmulated ? "x64 package runs emulated on Windows ARM64" : "native architecture matches host";
   assert.equal(info.version, JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version);
+  const nativeImage = await app.evaluate(async ({ app }) => {
+    const { createRequire } = process.getBuiltinModule("node:module");
+    const { realpathSync } = process.getBuiltinModule("node:fs");
+    const { isAbsolute, join, relative, sep } = process.getBuiltinModule("node:path");
+    const packageRoot = realpathSync(app.getAppPath());
+    const require = createRequire(join(packageRoot, ".next", "standalone", "package.json"));
+    const inPackage = path => {
+      const local = relative(packageRoot, realpathSync(path));
+      if (!local || local === ".." || local.startsWith(`..${sep}`) || isAbsolute(local)) throw new Error("Native smoke dependency resolved outside the packaged application");
+      return local.replaceAll("\\", "/");
+    };
+    const modulePath = inPackage(require.resolve("sharp"));
+    const sharp = require("sharp");
+    const png = await sharp({ create: { width: 8, height: 6, channels: 4, background: { r: 17, g: 91, b: 203, alpha: 1 } } })
+      .resize(4, 3).png().toBuffer();
+    const metadata = await sharp(png).metadata();
+    const decoded = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const nativeModules = Object.keys(require.cache).filter(path => /[\\/]sharp[^\\/]*\.node$/i.test(path)).map(inPackage);
+    return { modulePath, nativeModules, version: sharp.versions.sharp, format: metadata.format,
+      width: decoded.info.width, height: decoded.info.height, channels: decoded.info.channels,
+      bytes: decoded.data.length, pixelsMatch: decoded.data.every((value, index) => value === [17, 91, 203, 255][index % 4]) };
+  });
+  assert.ok(nativeImage.modulePath.startsWith(".next/standalone/node_modules/"));
+  assert.ok(nativeImage.nativeModules.length > 0, "The packaged sharp native binding must actually load");
+  assert.deepEqual({ format: nativeImage.format, width: nativeImage.width, height: nativeImage.height,
+    channels: nativeImage.channels, bytes: nativeImage.bytes, pixelsMatch: nativeImage.pixelsMatch },
+  { format: "png", width: 4, height: 3, channels: 4, bytes: 48, pixelsMatch: true });
   // Exercise the actual packaged main-process bridge and its bundled Next API.
   // This fixture never signs in, opens Google, or makes a Google API request.
   const googleSecret = "packaged-google-vault-fixture-only";
@@ -160,8 +205,10 @@ try {
   const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
   writeFileSync(join(output, `${info.arch}.png`), Buffer.from(png, "base64"));
   assert.deepEqual(errors, []);
-  writeFileSync(join(output, `${info.arch}-proof.json`), JSON.stringify({ passed: true, ...info, installedProfileUsed: false, bundleCopiedOutsideCheckout: true, provider: "isolated mock", externalInferenceRequests: false, checks: ["unauthenticated HTTP rejected", "fresh history and tasks", "native encrypted Google vault", "private main-process bridge", "public accounts API", "native PDF render", "DOCX/text upload", "fixture chat"] }, null, 2));
-  console.log(`PASS: packaged ${info.arch} ${info.version}; fresh profile, empty history/tasks, native Google vault and encrypted credentials, private main-process bridge, public accounts API, native PDF rendering, DOCX/text upload and mock chat.`);
+  writeFileSync(join(output, `${info.arch}-proof.json`), JSON.stringify({ passed: true, ...info, hostArch: process.arch, nativeArchitectureMatched, executionMode,
+    nativeImage, installedProfileUsed: false, bundleCopiedOutsideCheckout: true, provider: "isolated mock", externalInferenceRequests: false,
+    checks: [architectureCheck, "unauthenticated HTTP rejected", "fresh history and tasks", "native encrypted Google vault", "private main-process bridge", "public accounts API", "packaged sharp resize and PNG decode", "native PDF render", "DOCX/text upload", "fixture chat"] }, null, 2));
+  console.log(`PASS: packaged ${executionMode} ${info.arch} ${info.version} on ${process.arch} host; fresh profile, empty history/tasks, native Google vault and encrypted credentials, private main-process bridge, public accounts API, packaged sharp resize/PNG decode, native PDF rendering, DOCX/text upload and mock chat.`);
 } catch (error) {
   const output = join(root, "tests/.tmp/ui-packaged"); mkdirSync(output, { recursive: true });
   writeFileSync(join(output, "failure.log"), diagnostics);

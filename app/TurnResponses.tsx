@@ -1,16 +1,18 @@
 "use client";
 
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { markdownCache, renderMarkdown } from "@/lib/markdownRender";
 import { presentResponses, type ResponsePart } from "@/lib/responsePresentation";
 import BotAvatar from "./BotAvatar";
 import CodeBlock from "./CodeBlock";
 import { CopyCodeButton } from "./CodeReview";
-import SpeakButton from "./SpeakButton";
+import SpeechPlayback from "./SpeechPlayback";
 import StageAttachments from "./StageAttachments";
 import styles from "./turnResponses.module.css";
+import ChatMarkdownLink, { ChatArtifactContext } from "./ChatMarkdownLink";
+import type { AgentRun } from "@/lib/types";
 
-const COMPONENTS = { pre: CodeBlock };
+const COMPONENTS = { pre: CodeBlock, a: ChatMarkdownLink };
 /**
  * About 1.5 million characters of finished replies: a few long chats, about 30 MB of trees in production. Development
  * elements carry debug stacks (about six times the memory), so the dev server keeps far fewer.
@@ -51,22 +53,31 @@ export function StepRows({ steps }: { steps: NonNullable<ResponsePart["steps"]> 
   </ol>;
 }
 
-function TurnResponses({ parts, done, onOpenBot }: { parts: ResponsePart[]; done: boolean; onOpenBot?: (botId: string) => void }) {
+function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, afterPart }: { parts: ResponsePart[]; done: boolean; onOpenBot?: (botId: string) => void; run?: Pick<AgentRun, "id" | "workspace">; preserveUpdates?: boolean; afterPart?: (part: ResponsePart) => ReactNode }) {
   const [historyOpen, setHistoryOpen] = useState(false);
+  const runId = run?.id, workspace = run?.workspace;
+  const artifactContext = useMemo(() => runId && workspace ? { id: runId, workspace } : undefined, [runId, workspace]);
   // Live: every round the agent has written stays on screen, in order. Finished: the answer, with the rest in history.
-  const { visible, history, activeMessageId } = useMemo(() => presentResponses(parts, !done), [parts, done]);
-  return <>
-    {visible.map(part => <section key={part.id} className={part.content.trim() && !part.withdrawn ? "sp-bot-response" : undefined} data-bot-id={part.bot.id}>
+  // A coding timeline keeps its dispatch rounds as durable insertion points for the worker and subsequent review.
+  const keepTimeline = Boolean(afterPart);
+  const { visible, history, activeMessageId } = useMemo(() => presentResponses(parts, !done || preserveUpdates || keepTimeline), [parts, done, preserveUpdates, keepTimeline]);
+  return <ChatArtifactContext.Provider value={artifactContext}>
+    {visible.map(part => <Fragment key={part.id}><section className={part.content.trim() && !part.withdrawn ? "sp-bot-response" : undefined} data-bot-id={part.bot.id} data-response-id={part.id}>
       {/* Taken back mid-run. It is folded rather than removed, because it was on screen being read. */}
       {part.withdrawn
-        ? <details className={styles.withdrawn}>
+        ? preserveUpdates ? <div className={styles.unconfirmed} data-response-status="not-final">
+            <div className="sp-author"><BotAvatar bot={part.bot} /><strong>{part.bot.name}</strong></div>
+            <p className={styles.corrected} role="note"><strong>Not accepted as final</strong> · {part.withdrawn}</p>
+            <div className="sp-reply"><ResponseText content={part.content} /></div>
+            <div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy incomplete response" iconOnly /></div>
+          </div> : <details className={styles.withdrawn}>
             <summary>Earlier answer withdrawn <span>· {part.withdrawn}</span></summary>
             <div className="sp-reply"><ResponseText content={part.content} /></div>
           </details>
         : part.content.trim() && <>
         <div className="sp-author"><BotAvatar bot={part.bot} /><strong>{part.bot.name}</strong>{!done && part.id === activeMessageId && <small>Working</small>}</div>
         <div className={`sp-reply${!done && part.id === activeMessageId ? " streaming" : ""}`}><ResponseText content={part.content} live={!done && part.id === activeMessageId} /></div>
-        <div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" /><SpeakButton id={part.id} content={part.content} /></div>
+        <div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" iconOnly /><SpeechPlayback id={part.id} /></div>
         {/* Flagged by the reviewer and kept: the correction is the next round, directly below this note. */}
         {part.corrected && <p className={styles.corrected} role="note">{part.corrected}</p>}
       </>}
@@ -75,18 +86,18 @@ function TurnResponses({ parts, done, onOpenBot }: { parts: ResponsePart[]; done
           rounds that made them are themselves folded into the run history above. */}
       {!done && part.steps?.length ? <div className="sp-live-steps"><StepRows steps={part.steps} /></div> : null}
       {part.handoff && <div className="sp-handoff" role="status"><BotAvatar bot={part.handoff.from} /><span>{part.handoff.from.name} → {part.handoff.to.name}<small>{part.handoff.reason}</small></span><BotAvatar bot={part.handoff.to} />{onOpenBot && <button type="button" onClick={() => onOpenBot(part.handoff!.to.id)}>Open {part.handoff.to.name} task</button>}</div>}
-    </section>)}
+    </section>{afterPart?.(part)}</Fragment>)}
     {history.length > 0 && <details className={styles.history} aria-label="Run activity" open={historyOpen} onToggle={event => setHistoryOpen(event.currentTarget.open)}>
       <summary>Run activity <span>· {history.length} {history.length === 1 ? "entry" : "entries"}</span></summary>
       {historyOpen && <ol className={styles.entries}>
         {history.map(part => <li key={part.id} data-bot-id={part.bot.id}>
           <header><strong>{part.bot.name}</strong><span>{part.content.trim() ? "Update" : "Thinking"}</span></header>
-          {part.content.trim() && <><div className="sp-reply"><ResponseText content={part.content} /></div><div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy update" /></div></>}
+          {part.content.trim() && <><div className="sp-reply"><ResponseText content={part.content} /></div><div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy update" iconOnly /></div></>}
           {part.thinking.trim() && <pre className={styles.thinking} aria-label={`${part.bot.name} thinking`}>{part.thinking}</pre>}
         </li>)}
       </ol>}
     </details>}
-  </>;
+  </ChatArtifactContext.Provider>;
 }
 
 /** A turn's replies render again only when its parts change (see ChatTurn in app/page.tsx). */

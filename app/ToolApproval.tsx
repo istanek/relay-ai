@@ -16,7 +16,7 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
         const response = await fetch(`/api/tool-approvals?conversationId=${encodeURIComponent(conversationId)}`, { signal: controller.signal, cache: "no-store" });
         if (!response.ok) throw new Error("Could not check pending approvals.");
         const data: { approvals: ToolApprovalRequest[] } = await response.json();
-        if (!controller.signal.aborted) setRequest(data.approvals.find(item => item.runId === runId) ?? null);
+        if (!controller.signal.aborted) setRequest(data.approvals.find(item => item.runId === runId || item.parentRunId === runId) ?? null);
       } catch { /* The next poll recovers; Stop remains available in the composer. */ }
       finally { if (!controller.signal.aborted) timer = setTimeout(poll, 1000); }
     };
@@ -27,7 +27,7 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
     if (!request || busy) return;
     setBusy(true); setError("");
     try {
-      const response = await fetch("/api/tool-approvals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: request.id, runId, approved, ...(stopAsking ? { stopAsking: true } : {}) }) });
+      const response = await fetch("/api/tool-approvals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: request.id, runId: request.runId, approved, ...(stopAsking ? { stopAsking: true } : {}) }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not save this decision.");
       setRequest(current => current?.id === request.id ? null : current);
@@ -47,6 +47,7 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
   const subtitle = handoff ? `${handoff.from.name} → ${handoff.to.name}` : schedule ? (schedule.requestedBy.id === schedule.bot.id ? `${schedule.bot.name}'s Tasks` : `${schedule.requestedBy.name} → ${schedule.bot.name}'s Tasks`) : browser ? `${STAGE_LABELS.browser} · external site` : STAGE_LABELS[request.tool] || request.tool;
   return <section className="sp-tool-approval" aria-label="Approval required">
     <header><strong>{title}</strong><span>{subtitle}</span></header>
+    {request.parentRunId && <p className="sp-modal-note">The coding worker is requesting this action. Your decision applies to its exact command and files.</p>}
     {handoff ? <><div className="sp-routing-bot"><BotAvatar bot={handoff.to} /><div><strong>{handoff.to.name}</strong><p>{handoff.reason}</p></div></div><p>Confirm to open this task with {handoff.to.name}, including its original request and history. Keeping {handoff.from.name} lets the current agent continue.</p></>
     : schedule ? <><div className="sp-routing-bot"><BotAvatar bot={schedule.bot} /><div><strong>{schedule.name}</strong><p>{schedule.timing} · first run {new Date(schedule.firstRun).toLocaleString()} · {schedule.model}</p></div></div>
       <p>Confirm to add this task to {schedule.bot.name}&apos;s Tasks. Each run opens a fresh chat with {schedule.bot.name}; pause, edit or delete it there. Declining lets the agent continue without a schedule.</p>

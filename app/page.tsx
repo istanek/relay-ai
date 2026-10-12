@@ -5,7 +5,7 @@ import { ICONS, type IconName } from "@/lib/icons";
 import { sseData } from "@/lib/sse";
 import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns, type ConversationSnapshot, type Stage, type Turn } from "@/lib/chatTurns";
 import { keepIfEqual } from "@/lib/deepEqual";
-import { chatViewReducer, EMPTY_CHAT_VIEW, type RoutingOffer } from "@/lib/chatView";
+import { chatViewReducer, EMPTY_CHAT_VIEW } from "@/lib/chatView";
 import { stepSummary } from "@/lib/responsePresentation";
 import { stopSpeaking } from "./speakPlayer";
 import { useStreamingReadAloud } from "./useStreamingReadAloud";
@@ -13,19 +13,21 @@ import TasksPanel from "./TasksPanel";
 import BotAvatar from "./BotAvatar";
 import BotSettings from "./BotSettings";
 import BotTasks from "./BotTasks";
-import BotRoutingPrompt from "./BotRoutingPrompt";
 import { DEFAULT_BOT, type BotProfile, type BotIdentity } from "@/lib/botTypes";
 import AgentSettings from "./AgentSettings";
 import ApprovalMode from "./ApprovalMode";
+import CodingWorkerActivity from "./CodingWorkerActivity";
 import Dictation from "./Dictation";
 import { ATTACHMENT_ACCEPT } from "@/lib/attachmentTypes";
 import AgentProfile from "./AgentProfile";
 import { ExportObsidianButton } from "./ObsidianSettings";
 import ModelPicker from "./ModelPicker";
 import ResizableChatLayout from "./ResizableChatLayout";
+import ResizableReviewLayout from "./ResizableReviewLayout";
 import ActivityBar from "./ActivityBar";
 import WorkspaceBrowser from "./WorkspaceBrowser";
 import RunReceiptView from "./RunReceiptView";
+import DeleteConversationRecovery, { type DeleteRecovery } from "./DeleteConversationRecovery";
 import LocalModelsPage, { type LocalView } from "./LocalModelsPage";
 import ToolApproval from "./ToolApproval";
 import type { OfflineModel as LocalModel } from "@/lib/offlineModels";
@@ -33,6 +35,8 @@ import TurnResponses, { StepRows } from "./TurnResponses";
 import { botConversationTurns, handoffTakeoverIndex } from "@/lib/botConversationView";
 import CodeReview, { CodeReviewContext, CopyCodeButton, type ReviewTarget } from "./CodeReview";
 import { BrowserViewButton } from "./BrowserView";
+import { browserTargetForRun } from "@/lib/browserViewTarget";
+import { loadConversationList } from "@/lib/conversationList";
 import { useStickToBottom } from "./useStickToBottom";
 import type {
   Attachment,
@@ -46,7 +50,7 @@ import type {
 /** endpoint id and model id, as one value so a <select> can carry it. */
 type Choice = { endpoint: string; model: string };
 type ComposerDraft = { text: string; attachments: Attachment[] };
-type RoutingDecision = { botId: string; question: string; attachments: Attachment[] };
+type CodingPair = { orchestratorBotId: string; workerBotId: string };
 
 // One array for every composer with nothing attached. `?? []` would be a new array each render, and `send`
 // depends on it, so the whole send path - and the memoised turns hanging off it - rebuilt on every keystroke.
@@ -143,6 +147,7 @@ const CONTINUE_PROMPT = "Continue the previous task. First inspect the last acti
 
 type ChatTurnProps = {
   turn: Turn; bot: BotProfile; historical: boolean; canContinue: boolean;
+  coding?: CodingPair;
   onOpenBot: (botId: string) => void; onReviewFile: (target: ReviewTarget) => void; onOpenConversation: (id: string) => void; onContinue: (brief?: string) => void;
 };
 
@@ -171,13 +176,16 @@ function StepHistory({ stages }: { stages: Stage[] }) {
   </details>;
 }
 
-const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, onOpenBot, onReviewFile, onOpenConversation, onContinue }: ChatTurnProps) {
+const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, coding: liveCoding, onOpenBot, onReviewFile, onOpenConversation, onContinue }: ChatTurnProps) {
   const parts = useMemo(() => turn.responses?.length ? turn.responses : [{ id: turn.id, bot, content: turn.reply, thinking: turn.thinking }],
     [turn.responses, turn.id, turn.reply, turn.thinking, bot]);
+  const coding = turn.run?.coding ?? liveCoding;
   return <article className="sp-turn">
-    {turn.question && <div className="sp-prompt"><p className="sp-said">{turn.question}</p><div className="sp-message-actions"><CopyCodeButton content={turn.question} label="Copy prompt" /></div></div>}
+    {turn.question && <div className="sp-prompt"><p className="sp-said">{turn.question}</p><div className="sp-message-actions"><CopyCodeButton content={turn.question} label="Copy prompt" iconOnly /></div></div>}
     <AttachmentChips items={turn.attachments} root={turn.run?.workspace} />
-    <TurnResponses parts={parts} done={turn.done || historical} onOpenBot={onOpenBot} />
+    {coding && turn.run && !historical
+      ? <CodingWorkerActivity run={turn.run} parts={parts} running={!turn.done} workerId={coding.workerBotId} onOpenConversation={onOpenConversation} onOpenBot={onOpenBot} />
+      : <TurnResponses parts={parts} done={turn.done || historical} onOpenBot={onOpenBot} run={turn.run} />}
     {(turn.done || historical) && <StepHistory stages={turn.stages} />}
 
     {!historical && <RunReceiptView onReviewFile={onReviewFile} onOpenConversation={onOpenConversation} run={turn.run} stats={turn.stats} error={turn.error} steps={turn.stages.length} stages={turn.stages}
@@ -197,6 +205,7 @@ export default function Home() {
   /** A chat whose deletion is waiting to be confirmed, because it taught the active bot something. */
   const [chatToDelete, setChatToDelete] = useState<{ id: string; title: string; memories: number; keys: string[] } | null>(null);
   const [forgetToo, setForgetToo] = useState(false);
+  const [deleteRecovery, setDeleteRecovery] = useState<DeleteRecovery | null>(null);
   const lastBotChats = useRef<Record<string, string>>({});
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const conversationListRevision = useRef(0);
@@ -209,12 +218,26 @@ export default function Home() {
   // lives in one reducer (lib/chatView.ts); detachView dispatches a single reset.
   // The race guards below stay refs checked at the call sites.
   const [view, dispatch] = useReducer(chatViewReducer, EMPTY_CHAT_VIEW);
-  const { openedConversation, conversationLoading, turns, running, stopping, runId, plan, contract, contextInfo, elapsed, reviewTarget, reviewNotice, routingChecking, routingOffer } = view;
-  const conversationOwner = (openedConversation?.id === activeId ? openedConversation : conversations.find(item => item.id === activeId))?.bot_id || activeBotId;
+  const { openedConversation, conversationLoading, turns, running, stopping, runId, plan, contract, contextInfo, elapsed, reviewTarget, reviewNotice, routingChecking } = view;
+  const currentConversation = openedConversation?.id === activeId ? openedConversation : conversations.find(item => item.id === activeId);
+  const conversationOwner = currentConversation?.bot_id || activeBotId;
   const historicalBotView = Boolean(activeId && conversationOwner !== activeBotId);
   const delegation = (openedConversation?.id === activeId ? openedConversation : conversations.find(item => item.id === activeId))?.delegation;
   const [composers, setComposers] = useState<Record<string, ComposerDraft>>({});
   const composerKey = activeId ?? `new-chat:${activeBotId}`;
+  const hostedCoding = currentConversation?.coding;
+  // An ordinary explanation can be the latest turn without ending this chat's earlier coding work.
+  // Reuse only a persisted team from this exact conversation when the router chooses to continue it.
+  const conversationCoding = useMemo(() => hostedCoding ?? turns.slice().reverse().find(turn => turn.run?.conversation_id === activeId && turn.run.coding)?.run?.coding,
+    [activeId, hostedCoding, turns]);
+  // A new ordinary request can start before the conversation snapshot loses its previous coding team.
+  // Track the submitted mode until that snapshot catches up; Continue still uses the saved task's team.
+  const [submittedCoding, setSubmittedCoding] = useState<{ conversationId: string; pair: CodingPair | null } | null>(null);
+  const displayedCoding = submittedCoding?.conversationId === activeId ? submittedCoding.pair : hostedCoding;
+  const [codingRoutingNotice, setCodingRoutingNotice] = useState("");
+  const shownCodingTeam = displayedCoding;
+  const shownCodingWorker = bots.find(bot => bot.id === shownCodingTeam?.workerBotId)?.name || "Worker";
+  const shownCodingReviewer = bots.find(bot => bot.id === shownCodingTeam?.orchestratorBotId)?.name || "Orchestrator";
   const draft = composers[composerKey]?.text ?? "";
   const pending = composers[composerKey]?.attachments ?? NO_ATTACHMENTS;
   const setDraft = useCallback((text: string) => setComposers(current => ({ ...current,
@@ -305,16 +328,13 @@ export default function Home() {
   useEffect(() => () => { abortRef.current?.abort(); routingRequest.current?.abort(); }, []);
 
   const loadConversations = useCallback(
-    () => {
-      const revision = conversationListRevision.current;
-      return fetch("/api/conversations")
-        .then((response) => response.json())
-        .then((data: { conversations: Conversation[] }) => {
-          if (revision === conversationListRevision.current) setConversations(current => keepIfEqual(current, data.conversations));
-          return data.conversations;
-        })
-        .catch(() => [] as Conversation[]);
-    },
+    () => loadConversationList(async () => {
+      const response = await fetch("/api/conversations", { cache: "no-store" });
+      if (!response.ok) throw new Error("Could not load chats.");
+      const data: { conversations: Conversation[] } = await response.json();
+      if (!Array.isArray(data.conversations)) throw new Error("Invalid chat list.");
+      return data.conversations;
+    }, rows => setConversations(current => keepIfEqual(current, rows)), conversationListRevision),
     [],
   );
   useEffect(() => {
@@ -602,6 +622,9 @@ export default function Home() {
     reviewOpener.current = null;
     dispatch({ type: "detach" });
     setUploadError(null);
+    setCodingRoutingNotice("");
+    setSubmittedCoding(null);
+    setBrowserRun(null); browserSeen.current = null;
     return navigationRef.current;
   }, []);
 
@@ -622,7 +645,9 @@ export default function Home() {
       setActiveBotId(selectedBot);
       try { localStorage.setItem("spark-chat.bot", selectedBot); } catch { /* Optional UI preference. */ }
       lastBotChats.current[selectedBot] = id;
-      const target = snapshotPreview(data.runs, data.codePreview);
+      const browser = browserTargetForRun(data.browserView, id, findActiveRun(data.runs)?.id ?? null);
+      if (browser) { setBrowserRun(browser); browserSeen.current = { runId: browser.runId, navigation }; }
+      const target = browser ?? snapshotPreview(data.runs, data.codePreview);
       if (target) showAutomaticReview(target);
       setUploadError(null);
       jumpToLatest();
@@ -654,28 +679,41 @@ export default function Home() {
   };
 
   const removeConversation = useCallback(
-    async (id: string, forget = false) => {
-      if (running) return;
-      if (!canLeaveEditor()) return;
+    async (id: string, forget = false): Promise<string | null> => {
+      if (running) return "Stop the running agent before deleting this chat.";
+      if (!canLeaveEditor()) return "Finish or discard the file edit before deleting this chat.";
       const navigation = navigationRef.current;
       try {
-        const response = await fetch(`/api/conversations/${id}${forget ? "?forget=1" : ""}`, { method: "DELETE" });
-        if (!response.ok) throw new Error("Could not delete this chat. Try again.");
+        const response = await fetch(`/api/conversations/${encodeURIComponent(id)}${forget ? "?forget=1" : ""}`, { method: "DELETE" });
+        const result = await response.json().catch(() => ({})) as { error?: string; code?: string; operations?: DeleteRecovery["operations"]; deletedConversationIds?: string[] };
+        if (!response.ok) {
+          const message = typeof result.error === "string" ? result.error : "Could not delete this chat. Try again.";
+          if (response.status === 409 && result.code === "unresolved_operations" && Array.isArray(result.operations) && result.operations.length) {
+            if (navigation === navigationRef.current) { setDeleteRecovery({ id, forget, error: message, operations: result.operations }); setUploadError(null); }
+            return null;
+          }
+          throw new Error(message);
+        }
+        setDeleteRecovery(current => current?.id === id ? null : current);
+        const removed = new Set([id, ...(Array.isArray(result.deletedConversationIds) ? result.deletedConversationIds.filter(value => typeof value === "string") : [])]);
         conversationListRevision.current += 1;
-        setConversations(current => current.filter(item => item.id !== id));
-        setComposers(current => { const next = { ...current }; delete next[id]; return next; });
+        setConversations(current => current.filter(item => !removed.has(item.id)));
+        setComposers(current => { const next = { ...current }; for (const member of removed) delete next[member]; return next; });
         for (const botId of Object.keys(lastBotChats.current)) {
-          if (lastBotChats.current[botId] === id) delete lastBotChats.current[botId];
+          if (removed.has(lastBotChats.current[botId])) delete lastBotChats.current[botId];
         }
         // The user can navigate while DELETE is pending. Clear only the view
         // that is actually showing the deleted chat when the response arrives.
-        if (activeIdRef.current === id) {
+        if (activeIdRef.current && removed.has(activeIdRef.current)) {
           detachView(); setActiveId(null);
           inputRef.current?.focus();
         }
         void loadConversations();
+        return null;
       } catch (error) {
-        if (navigation === navigationRef.current) setUploadError((error as Error).message);
+        const message = (error as Error).message;
+        if (navigation === navigationRef.current) setUploadError(message);
+        return message;
       }
     },
     [canLeaveEditor, detachView, loadConversations, running, setActiveId],
@@ -730,34 +768,66 @@ export default function Home() {
     }
   }, [setPending, delegation, conversationLoading, routingChecking]);
 
-  const send = useCallback(async (override?: string, decision?: RoutingDecision, followUpText?: string) => {
-    const question = (decision?.question ?? override ?? followUpText ?? draft).trim();
-    const attachments = decision?.attachments ?? (override || followUpText !== undefined ? [] : pending);
-    const targetBot = decision ? bots.find(bot => bot.id === decision.botId) : activeBot;
-    const selectedModel = targetBot?.endpoint && targetBot.model ? { endpoint: targetBot.endpoint, model: targetBot.model } : choice;
-    if ((!question && !attachments.length) || !targetBot || delegation || historicalBotView || running || botSaving || conversationLoading || routingRequest.current || (routingOffer && !decision) || !selectedModel) return;
+  const send = useCallback(async (override?: string, followUpText?: string) => {
+    const question = (override ?? followUpText ?? draft).trim();
+    const attachments = override || followUpText !== undefined ? [] : pending;
+    let codingPair: CodingPair | null = null;
+    let targetBot = activeBot;
+    let automaticallySelected = false;
+    // Claimed queued messages no longer live on the server. A cancelled routing check must leave them in this chat's draft.
+    const retainFollowUp = () => {
+      if (followUpText === undefined) return;
+      setComposers(current => {
+        const existing = current[composerKey]?.text ?? "";
+        return { ...current, [composerKey]: { text: existing ? `${followUpText}\n\n${existing}` : followUpText, attachments: current[composerKey]?.attachments ?? [] } };
+      });
+    };
+    if ((!question && !attachments.length) || delegation || historicalBotView || running || botSaving || conversationLoading || routingRequest.current) { retainFollowUp(); return; }
+    setCodingRoutingNotice("");
 
-    if (!override && !decision && followUpText === undefined) {
+    if (!override) {
       const controller = new AbortController(), navigation = navigationRef.current;
       routingRequest.current = controller; dispatch({ type: "routingStarted" });
       const timeout = setTimeout(() => controller.abort(), 4000);
-      let suggestion: RoutingOffer | null = null;
       try {
         const response = await fetch("/api/bots/suggest", { method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal,
           body: JSON.stringify({ botId: activeBotId, message: question, hasImages: attachments.some(item => item.kind === "image"), ...(activeId ? { conversationId: activeId } : {}) }) });
         if (response.ok) {
-          const data: { suggestion?: { bot: BotIdentity; reason: string } | null } = await response.json();
-          if (data.suggestion && data.suggestion.bot.id !== activeBotId && bots.some(bot => bot.id === data.suggestion!.bot.id)) suggestion = { ...data.suggestion, question, attachments };
+          const data: { automatic?: boolean; suggestion?: { bot: BotIdentity; reason: string } | null; coding?: CodingPair | null; notice?: string } = await response.json();
+          // A stale decision must not move a different chat, clear its draft or show a notice there.
+          if (navigation !== navigationRef.current || routingRequest.current !== controller) { retainFollowUp(); return; }
+          if (data.automatic === true) {
+            if (data.coding) {
+              const worker = bots.find(bot => bot.id === data.coding!.workerBotId), main = bots.find(bot => bot.id === data.coding!.orchestratorBotId);
+              if (worker && main) { codingPair = data.coding; targetBot = worker; automaticallySelected = true; }
+              else setCodingRoutingNotice(`The selected team is no longer available; continuing with ${activeBot.name}.`);
+            } else if (data.suggestion) {
+              const specialist = bots.find(bot => bot.id === data.suggestion!.bot.id);
+              if (specialist) { targetBot = specialist; automaticallySelected = true; }
+              else setCodingRoutingNotice(`The selected specialist is no longer available; continuing with ${activeBot.name}.`);
+            }
+            if (data.notice) setCodingRoutingNotice(data.notice);
+          } else setCodingRoutingNotice(`Automatic routing is unavailable; continuing with ${activeBot.name}.`);
+        } else if (navigation === navigationRef.current && routingRequest.current === controller) {
+          setCodingRoutingNotice(`Automatic routing is unavailable; continuing with ${activeBot.name}.`);
         }
-      } catch { /* A suggestion is optional; keep the selected bot if unavailable. */ }
+      } catch { if (navigation === navigationRef.current && routingRequest.current === controller) setCodingRoutingNotice(`Automatic routing is unavailable; continuing with ${activeBot.name}.`); }
       finally { clearTimeout(timeout); }
-      if (navigation !== navigationRef.current || routingRequest.current !== controller) return;
-      routingRequest.current = null; dispatch({ type: "routingFinished", offer: suggestion });
-      if (suggestion) return;
+      if (navigation !== navigationRef.current || routingRequest.current !== controller) { retainFollowUp(); return; }
+      routingRequest.current = null; dispatch({ type: "routingFinished", offer: null });
     }
 
+    const codingOrchestrator = codingPair ? bots.find(bot => bot.id === codingPair!.orchestratorBotId) : undefined;
+    const orchestrated = Boolean(codingPair);
+    const resumeMain = override && hostedCoding ? bots.find(bot => bot.id === hostedCoding.orchestratorBotId) : undefined;
+    const executionBot = orchestrated ? codingOrchestrator : resumeMain ?? targetBot;
+    const selectedModel = executionBot?.endpoint && executionBot.model ? { endpoint: executionBot.endpoint, model: executionBot.model } : choice;
+    if (!selectedModel) { setUploadError("Choose a model for the bot before sending this task."); retainFollowUp(); return; }
     dispatch({ type: "routingCleared" });
     const switchingBot = targetBot.id !== activeBotId;
+    const sameCodingTeam = conversationCoding?.workerBotId === codingPair?.workerBotId && conversationCoding?.orchestratorBotId === codingPair?.orchestratorBotId;
+    const newCodingChat = orchestrated && !sameCodingTeam;
+    if ((switchingBot || newCodingChat) && !canLeaveEditor()) { retainFollowUp(); return; }
     navigationRef.current += 1;
     stopSpeaking();
     dispatch({ type: "runStarted", resume: Boolean(override) });
@@ -767,17 +837,19 @@ export default function Home() {
 
     // A conversation has to exist before the first message can be stored
     // against it.
-    let conversationId = switchingBot ? null : activeId;
+    // A coding task gets its own worker-hosted chat even when entered in the worker's ordinary chat.
+    let conversationId = switchingBot || newCodingChat ? null : activeId;
     if (!conversationId) {
       let created: Conversation | null = null;
       try {
-        const response = await fetch("/api/conversations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ bot_id: targetBot.id, ...(switchingBot && activeId ? { routingSourceConversationId: activeId } : {}) }) });
+        const response = await fetch("/api/conversations", { method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal, body: JSON.stringify({ bot_id: targetBot.id,
+          ...(codingPair ? { codingTask: true, codingMode: "automatic", codingWorkerBotId: codingPair.workerBotId, codingSourceBotId: activeBotId, ...(activeId ? { codingSourceConversationId: activeId } : {}) } : switchingBot && activeId ? { routingSourceConversationId: activeId } : {}) }) });
         const data: { conversation?: Conversation; error?: string } = await response.json();
         if (!response.ok || !data.conversation) throw new Error(data.error || "Could not create this chat.");
         created = data.conversation;
       } catch (error) { if (abortRef.current === controller) setUploadError((error as Error).message); }
-      if (!created) { if (abortRef.current === controller) { dispatch({ type: "runFinished" }); streamingRef.current = false; abortRef.current = null; } return; }
-      if (abortRef.current !== controller) return;
+      if (!created) { if (abortRef.current === controller) { dispatch({ type: "runFinished" }); streamingRef.current = false; abortRef.current = null; } retainFollowUp(); return; }
+      if (abortRef.current !== controller) { retainFollowUp(); return; }
       conversationId = created.id;
       setActiveId(created.id);
       dispatch({ type: "conversationCreated", conversation: created });
@@ -794,6 +866,9 @@ export default function Home() {
 
     const turnId = `turn-${Date.now()}`;
 
+    setSubmittedCoding({ conversationId, pair: codingPair
+      ? codingPair
+      : override ? hostedCoding ?? null : null });
     if (!override && followUpText === undefined) { setDraft(""); setPending([]); }
     dispatch({ type: "turnAdded", id: turnId, question, attachments });
     jumpToLatest();
@@ -802,22 +877,23 @@ export default function Home() {
     // the bot tab and the preview panel stay here. The stage fallback bot and
     // the conversation id are deliberately the values captured when this send
     // started, not the current render.
+    let streamedRunId: string | null = null;
     const apply = (event: StreamEvent) => {
       if (abortRef.current !== controller) return;
       // The reducer ignores these three (their effects are below); skipping the dispatch skips a page render per event.
-      if (event.type !== "code_preview" && event.type !== "title" && event.type !== "browser_view") dispatch({ type: "streamEvent", turnId, conversationId: conversationId!, fallbackBotId: activeBotId, event });
+      if (event.type !== "code_preview" && event.type !== "title" && event.type !== "browser_view") dispatch({ type: "streamEvent", turnId, conversationId: conversationId!, fallbackBotId: executionBot?.id ?? targetBot.id, event });
       switch (event.type) {
         case "code_preview":
           showAutomaticReview(previewTarget(event.preview));
           break;
         // The run's browser opened a page: its live view, unless the user closed the panel for this run (the reducer decides).
         case "browser_view":
-          if (event.conversationId === conversationId && typeof event.runId === "string") {
-            const target: BrowserViewTarget = { kind: "browser", conversationId: event.conversationId, runId: event.runId };
+          { const target = browserTargetForRun(event, conversationId, streamedRunId);
+          if (target) {
             setBrowserRun(current => current?.conversationId === target.conversationId && current.runId === target.runId ? current : target);
             browserSeen.current = { runId: target.runId, navigation: navigationRef.current };
             showAutomaticReview(target);
-          }
+          } }
           break;
         case "handoff":
           setConversations(current => current.map(chat => chat.id === conversationId ? { ...chat, bot_id: event.handoff.to.id, handoffBotIds: [...new Set([...(chat.handoffBotIds ?? []), event.handoff.from.id])] } : chat));
@@ -828,6 +904,7 @@ export default function Home() {
           void loadConversations();
           break;
         case "run":
+          if (event.run.conversation_id === conversationId) streamedRunId = event.run.id;
           { const target = artifactFromRun(event.run); if (target) showAutomaticReview(target); }
           break;
         case "user_message":
@@ -854,7 +931,8 @@ export default function Home() {
         body: JSON.stringify({
           conversationId,
           resume: Boolean(override),
-          ...(decision ? { keepCurrentBot: true } : {}),
+          ...(orchestrated ? { codingTask: true, codingMode: "automatic" } : {}),
+          ...(automaticallySelected && !orchestrated ? { keepCurrentBot: true } : {}),
           message: { content: question, attachments },
           endpoint: selectedModel.endpoint,
           model: selectedModel.model,
@@ -868,7 +946,13 @@ export default function Home() {
         rejectedBeforeRun = !response.ok;
         if (rejectedBeforeRun && abortRef.current === controller) {
           setUploadError(message);
-          if (!override) setComposers(current => ({ ...current, [conversationId!]: { text: question, attachments } }));
+          if (!override) setComposers(current => {
+            const existing = current[conversationId!];
+            return { ...current, [conversationId!]: {
+              text: followUpText !== undefined && existing?.text ? `${question}\n\n${existing.text}` : question,
+              attachments: followUpText !== undefined ? existing?.attachments ?? attachments : attachments,
+            } };
+          });
         }
         if (abortRef.current === controller) dispatch({ type: "turnFailed", turnId, message });
         return;
@@ -894,6 +978,7 @@ export default function Home() {
         const snapshot: ConversationSnapshot = await fetch(`/api/conversations/${conversationId}`).then(response => response.json());
         if (navigation === navigationRef.current && !abortRef.current) {
           dispatch({ type: "recovered", snapshot, turns: rejectedBeforeRun ? null : toTurns(snapshot.messages, snapshot.runs) });
+          setSubmittedCoding(null);
           if (!rejectedBeforeRun) {
             const target = snapshotPreview(snapshot.runs, snapshot.codePreview);
             if (target) showAutomaticReview(target);
@@ -901,7 +986,7 @@ export default function Home() {
         }
       } catch { /* Last rendered data is still available. */ }
     }
-  }, [activeId, activeBot, activeBotId, bots, botSaving, choice, conversationLoading, delegation, historicalBotView, draft, loadConversations, pending, routingOffer, running, setDraft, setPending, jumpToLatest, setActiveId, showAutomaticReview]);
+  }, [activeId, activeBot, activeBotId, bots, botSaving, choice, conversationLoading, delegation, historicalBotView, draft, loadConversations, pending, running, setDraft, setPending, jumpToLatest, setActiveId, showAutomaticReview, hostedCoding, conversationCoding, canLeaveEditor, composerKey]);
 
   // Stable handlers for the memoised turns. Continue always sends with the latest `send`, which changes per keystroke.
   const sendRef = useRef(send);
@@ -1021,7 +1106,7 @@ export default function Home() {
     if (!followUp || running || conversationLoading || followUp.conversationId !== activeId) return;
     const text = followUp.text;
     setFollowUp(null);
-    void send(undefined, undefined, text);
+    void send(undefined, text);
   }, [followUp, running, conversationLoading, activeId, send]);
 
   // Reopening a conversation can observe an existing run without a second agent.
@@ -1046,9 +1131,15 @@ export default function Home() {
         }
         dispatch({ type: "polled", snapshot: data, turns: toTurns(data.messages, data.runs) });
         const active = findActiveRun(data.runs);
-        if (data.codePreview && data.codePreview.runId === (active ?? data.runs.at(-1))?.id) showAutomaticReview(previewTarget(data.codePreview));
+        const childBrowser = browserTargetForRun(data.browserView, activeId, active?.id ?? null);
+        if (childBrowser) {
+          setBrowserRun(current => current?.conversationId === childBrowser.conversationId && current.runId === childBrowser.runId ? current : childBrowser);
+          if (browserSeen.current?.runId !== childBrowser.runId || browserSeen.current.navigation !== navigation) {
+            browserSeen.current = { runId: childBrowser.runId, navigation }; showAutomaticReview(childBrowser);
+          }
+        } else if (data.codePreview && data.codePreview.runId === (active ?? data.runs.at(-1))?.id) showAutomaticReview(previewTarget(data.codePreview));
         // A run that browses while this chat is observed, not streamed: its live view shows once, as browser_view would.
-        if (active && (browserSeen.current?.runId !== active.id || browserSeen.current.navigation !== navigation)) {
+        if (!childBrowser && active && (browserSeen.current?.runId !== active.id || browserSeen.current.navigation !== navigation)) {
           const view = await fetch(`/api/browser?conversationId=${encodeURIComponent(activeId)}&runId=${encodeURIComponent(active.id)}`, { signal: controller.signal, cache: "no-store" })
             .then(response => response.ok ? response.json() as Promise<{ active?: boolean }> : null);
           if (view?.active && !controller.signal.aborted && navigation === navigationRef.current) {
@@ -1106,7 +1197,7 @@ export default function Home() {
     <ResizableChatLayout>
       <header className="sp-topbar">
         <h1 className="sp-page-title">{tasksOpen ? "Tasks" : agentSettingsOpen ? "Settings" : conversations.find(item => item.id === activeId)?.title || "New chat"}</h1>
-        {!agentSettingsOpen && !tasksOpen && running && browserRun && browserRun.conversationId === activeId && browserRun.runId === runId && reviewTarget?.kind !== "browser"
+        {!agentSettingsOpen && !tasksOpen && running && browserRun && browserTargetForRun(browserRun, activeId, runId) && reviewTarget?.kind !== "browser"
           && <BrowserViewButton onOpen={() => openReview(browserRun)} />}
         {!agentSettingsOpen && !tasksOpen && activeId && <ExportObsidianButton key={activeId} kind="chat" conversationId={activeId} label="Export chat" disabled={running} />}
 
@@ -1197,7 +1288,9 @@ export default function Home() {
           {!agentSettingsOpen && !tasksOpen && <BotTasks key={activeBotId} botId={activeBotId} onOpen={openBotTasks} />}
       {tasksOpen && <TasksPanel key={`${activeBotId}:${taskToEdit || "list"}`} bot={activeBot} initialTaskId={taskToEdit} endpoints={endpoints ?? []} choice={choice} workspace={workspace?.root} onClose={() => setTasksOpen(false)} onOpenConversation={id => { if (canLeaveEditor()) { setTasksOpen(false); void openConversation(id); } }} />}
       {agentSettingsOpen && <AgentSettings onBotsImported={setBots} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setAgentSettingsOpen(false); void openConversation(id); }} localModels={localModelsPanel} localConnection={localConnection} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} section={settingsSection} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { catalogRequest.current?.abort(); setLocalConnection(null); setSettingsRevision(value => value + 1); }} />}
-          <div className={cx("sp-chat-layout", Boolean(reviewTarget) && "sp-chat-reviewing")} hidden={agentSettingsOpen || tasksOpen}>
+          {deleteRecovery && <DeleteConversationRecovery key={`${deleteRecovery.id}:${deleteRecovery.forget}`} recovery={deleteRecovery} disabled={running}
+            onClose={() => setDeleteRecovery(null)} onOpenConversation={id => { setTasksOpen(false); void openConversation(id); }} onRetry={() => removeConversation(deleteRecovery.id, deleteRecovery.forget)} />}
+          <ResizableReviewLayout hidden={agentSettingsOpen || tasksOpen} panel={reviewTarget && <CodeReview target={reviewTarget} onClose={closeReview} onEditLockChange={onEditLockChange} notice={reviewNotice} />}>
           <div className="sp-panel">
             {delegation && <div className="sp-delegated-session" role="region" aria-label="Delegated session">
               <div><strong>Delegated session · Read-only</strong><small>{running ? "Live work updates here. " : ""}Continue or stop this task in the parent chat.</small></div>
@@ -1215,7 +1308,7 @@ export default function Home() {
                   </p>
                 </div>
               ) : (
-                visibleTurns.map(turn => <ChatTurn key={turn.id} turn={turn} bot={activeBot} historical={historicalBotView}
+                visibleTurns.map(turn => <ChatTurn key={turn.id} turn={turn} bot={activeBot} historical={historicalBotView} coding={turn.id === lastVisibleTurnId ? displayedCoding ?? undefined : undefined}
                   canContinue={!delegation && !running && turn.id === lastVisibleTurnId} onOpenBot={openBotView} onReviewFile={openReview}
                   onOpenConversation={openConversationById} onContinue={continueTask} />)
               )}
@@ -1239,9 +1332,9 @@ export default function Home() {
                 </div>}
                 {queued.length > 0 && <div className="sp-queued" role="list" aria-label="Queued messages">
                   {queued.map(item => <div key={item.id} className="sp-queued-item" role="listitem"><span className="sp-queued-label">Queued</span><span className="sp-queued-text">{item.content}</span><button type="button" aria-label="Remove queued message" onClick={() => void removeQueued(item.id)}>×</button></div>)}
-                  <div className="sp-queued-footer"><small>{activeBot.name} reads {queued.length === 1 ? "this" : "these"} at the next step.</small><button type="button" className="sp-queued-now" onClick={() => void sendNow()}>Send now</button></div>
+                  <div className="sp-queued-footer"><small>{shownCodingTeam ? "The coding team" : activeBot.name} reads {queued.length === 1 ? "this" : "these"} at the next step.</small><button type="button" className="sp-queued-now" onClick={() => void sendNow()}>Send now</button></div>
                 </div>}
-                <textarea ref={inputRef} className="sp-input" rows={1} value={draft} aria-label="Message" placeholder={running ? `Add to the task, ${activeBot.name} reads it at the next step…` : "Ask anything, or work on a file…"} disabled={conversationLoading || routingChecking}
+                <textarea ref={inputRef} className="sp-input" rows={1} value={draft} aria-label="Message" placeholder={running ? "Add to the task for the next step…" : "Ask anything, or work on a file…"} disabled={conversationLoading || routingChecking}
                   onChange={event => setDraft(event.target.value)}
                   onPaste={event => {
                     const images = Array.from(event.clipboardData.items).filter(item => item.kind === "file" && item.type.startsWith("image/"))
@@ -1263,15 +1356,16 @@ export default function Home() {
                   {running && <button type="button" className="sp-send sp-queue" onClick={() => void queueDraft()} disabled={!draft.trim() || !runId}
                     aria-label="Queue message"><span aria-hidden="true">↑</span></button>}
                   <button type="button" className="sp-send" onClick={() => running ? void stop() : void send()}
-                    disabled={running ? stopping || !runId : botSaving || conversationLoading || uploading || routingChecking || (!draft.trim() && !pending.length) || (!activeBot.model && !choice)}
+                    disabled={running ? stopping || !runId : botSaving || conversationLoading || uploading || routingChecking || (!draft.trim() && !pending.length) || (!activeBot.model && !choice && !bots.some(bot => bot.model))}
                     aria-label={running ? "Stop agent" : "Send message"}><span aria-hidden="true">{running ? stopping || !runId ? "…" : "■" : "↑"}</span></button>
                 </div>
               </div>
-              <div className="sp-composer-meta"><span>{routingChecking ? <span role="status">Checking for a specialist…</span> : running ? "Enter queues for the next step · Ctrl+Enter sends now · ■ stops" : "Enter to send · Shift+Enter for a new line · C dictates (Esc leaves the box)"}</span><ApprovalMode /><span>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span></div>
+              {shownCodingTeam && <div className="sp-coding-mode" role="status"><span>{shownCodingWorker} writes code · {shownCodingReviewer} reviews</span></div>}
+              {codingRoutingNotice && <p className="sp-coding-routing-notice" role="status">{codingRoutingNotice}</p>}
+              <div className="sp-composer-meta"><span>{routingChecking ? <span role="status">Choosing who handles this task…</span> : running ? "Enter queues for the next step · Ctrl+Enter sends now · ■ stops" : "Enter to send · Shift+Enter for a new line · C dictates (Esc leaves the box)"}</span><ApprovalMode /><span>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span></div>
             </div>}
           </div>
-          {reviewTarget && <CodeReview target={reviewTarget} onClose={closeReview} onEditLockChange={onEditLockChange} notice={reviewNotice} />}
-          </div>
+          </ResizableReviewLayout>
         </main>
       </div>
 
@@ -1312,10 +1406,6 @@ export default function Home() {
           </footer>
         </div>
       </div>}
-      {routingOffer && <BotRoutingPrompt current={activeBot} suggested={routingOffer.bot} reason={routingOffer.reason}
-        onCancel={() => dispatch({ type: "routingCleared" })}
-        onKeep={() => void send(undefined, { botId: activeBotId, question: routingOffer.question, attachments: routingOffer.attachments })}
-        onAccept={() => void send(undefined, { botId: routingOffer.bot.id, question: routingOffer.question, attachments: routingOffer.attachments })} />}
       {workspaceOpen && (
         <div className="sp-modal" role="dialog" aria-modal="true" aria-label="Working folder">
           <div className="sp-modal-card">

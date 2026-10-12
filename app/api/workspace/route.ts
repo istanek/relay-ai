@@ -1,6 +1,6 @@
 import { listWorkspace, readWorkspaceFile, setWorkspaceRoot, workspaceRoot, workspaceWeight, writeWorkspaceFile, resolveInside } from "@/lib/workspace";
-import { db, getRun, listMessages, saveVerification } from "@/lib/db";
-import { isAbsolute, relative } from "node:path";
+import { getRun, listMessages, saveVerification } from "@/lib/db";
+import { FileChangeConflict, withIdleWorkspace } from "@/lib/fileChanges";
 import { sameOriginJson } from "@/lib/http";
 
 export const runtime = "nodejs";
@@ -123,15 +123,12 @@ export async function PATCH(request: Request) {
     if (body.runId && !run) return Response.json({ error: "No such run." }, { status: 404 });
     const root = run?.workspace ?? workspaceRoot();
     if (body.root !== root) throw new Error("The working folder changed. Reopen this file from Workspace.");
-    const target = resolveInside(body.file, root);
-    const active = db().prepare("SELECT workspace FROM runs WHERE status = 'running'").all() as { workspace: string }[];
-    if (active.some(item => { const rel = relative(item.workspace, target); return !isAbsolute(rel) && rel !== ".." && !rel.startsWith("..\\") && !rel.startsWith("../"); })) {
-      return Response.json({ error: "An agent is still working in this folder. Your edits are kept here; save after it finishes or stop the agent first." }, { status: 409 });
-    }
-    const before = readWorkspaceFile(body.file, root); // existing regular UTF-8 text file only
-    if (before.sha256 !== body.expectedHash) return Response.json({ error: "The file changed on disk. Your edits have been kept. Copy them or cancel and reload the file before merging your changes." }, { status: 409 });
-    const file = writeWorkspaceFile(body.file, body.content, root, body.expectedHash);
-    if (run) saveVerification(run.conversation_id, null);
-    return Response.json({ root, ...file }, { headers: { "cache-control": "no-store" } });
-  } catch (error) { return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 }); }
+    return withIdleWorkspace(root, () => {
+      const before = readWorkspaceFile(body.file, root); // existing regular UTF-8 text file only
+      if (before.sha256 !== body.expectedHash) return Response.json({ error: "The file changed on disk. Your edits have been kept. Copy them or cancel and reload the file before merging your changes." }, { status: 409 });
+      const file = writeWorkspaceFile(body.file, body.content, root, body.expectedHash);
+      if (run) saveVerification(run.conversation_id, null);
+      return Response.json({ root, ...file }, { headers: { "cache-control": "no-store" } });
+    });
+  } catch (error) { return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: error instanceof FileChangeConflict ? 409 : 400 }); }
 }

@@ -19,6 +19,7 @@
 .withdrawn > summary > span { color: var(--sp-muted); font-weight: 400; }
 .withdrawn > summary:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 3px; border-radius: 3px; }
 .withdrawn :global(.sp-reply) { opacity: 0.75; }
+.unconfirmed { margin: 0 0 18px; }
 /* The reviewer flagged the answer above and a correction follows it. Said once, where the answer ends. */
 .corrected { margin: 10px 0 0; padding: 8px 12px; font-size: 13px; line-height: 1.55; color: var(--sp-ink);
   border-left: 3px solid var(--sp-warn, #b4791f); background: color-mix(in srgb, var(--sp-warn, #b4791f) 9%, transparent); border-radius: 0 7px 7px 0; }

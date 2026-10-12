@@ -2,6 +2,7 @@
 import WorkerResults from "./WorkerResults";
 import TaskOversight from "./TaskOversight";
 import StageAttachments from "./StageAttachments";
+import ReleaseWorkspace from "./ReleaseWorkspace";
 import ResearchChecksView, { sourceCheckIds } from "./ResearchChecksView";
 import { memo, useMemo, useState } from "react";
 import { ExportObsidianButton } from "./ObsidianSettings";
@@ -9,34 +10,11 @@ import type { AgentRun, Attachment, RunReceipt, RunStats, ToolStageState } from 
 import type { ReviewFile } from "./CodeReview";
 import { isMarkdown, isImage, OpenFileButton } from "./ArtifactPreview";
 type Stage = { id: string; label: string; detail?: string; state: ToolStageState; attachments?: Attachment[] };
-import { continuationBrief, isReviewReason, reviewGapNotes, reviewRows, reviewSummary, runNotice } from "@/lib/reviewPresentation";
+import { continuationBrief, isReviewReason, reviewGapNotes, reviewRows, receiptReviewSummary, runNotice } from "@/lib/reviewPresentation";
 
 const NO_STAGES: Stage[] = [];
 
 /** Memoised with ChatTurn: a long chat renders its receipts again only when that turn changes. */
-/**
- * The way out of a reservation nothing else clears. Only a background command that finishes settles an action on its
- * own; when that confirmation never arrives, this is what releases the workspace, and the record keeps that the user
- * released it rather than that the outcome was learned.
- */
-function ReleaseWorkspace({ runId }: { runId: string }) {
-  const [busy, setBusy] = useState(false), [error, setError] = useState(""), [released, setReleased] = useState(false);
-  if (released) return <p role="status">Released. Writing in this workspace works again; the action stays in the record as reviewed, not confirmed.</p>;
-  return <div className="sp-run-outcome" data-tone="warning" role="alert">
-    <span className="sp-outcome-icon" aria-hidden="true">!</span>
-    <span><strong>An action has an unknown outcome.</strong><span> · Writing is paused for this workspace until you have looked at what it did; it will not be repeated automatically.</span></span>
-    <button type="button" disabled={busy} onClick={async () => {
-      setBusy(true); setError("");
-      try {
-        const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/release`, { method: "POST" });
-        const data = await response.json(); if (!response.ok) throw new Error(data.error);
-        setReleased(true);
-      } catch (cause) { setError((cause as Error).message); } finally { setBusy(false); }
-    }}>{busy ? "Releasing…" : "I have reviewed it · release"}</button>
-    {error && <small role="alert">{error}</small>}
-  </div>;
-}
-
 export default memo(function RunReceiptView({ run, stats, error, steps, stages = NO_STAGES, onContinue, onReviewFile, onOpenConversation }: { run?: AgentRun; stats?: RunStats | null; error?: string | null; steps: number; stages?: Stage[]; onContinue?: (brief?: string) => void; onReviewFile?: (target: ReviewFile) => void; onOpenConversation?: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   const receipt = useMemo(() => {
@@ -44,7 +22,10 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
   }, [run?.receipt]);
   const sources = useMemo(() => Array.from(new Map((receipt?.sources ?? []).map(source => [source.url, source])).values()), [receipt]);
   const commands = useMemo(() => (receipt?.commands ?? []).filter(command => typeof command?.command === "string"), [receipt]);
-  const verification = receipt?.verification, notice = runNotice(run, error), review = reviewSummary(receipt?.semanticReview);
+  const verification = receipt?.verification, notice = runNotice(run, error), review = receiptReviewSummary(receipt);
+  const codingWorkers = receipt?.codingWorkers ?? [];
+  const workerChanges = codingWorkers.reduce((total, worker) => total + (worker.recordedChanges ?? 0), 0);
+  const unknownWorkerChanges = codingWorkers.some(worker => worker.recordedChanges === null);
   const brief = useMemo(() => continuationBrief(receipt?.semanticReview), [receipt]);
   const researchIds = useMemo(() => receipt?.semanticReview ? sourceCheckIds(receipt.semanticReview) : new Set<string>(), [receipt]);
   // tokensPerSecond divides by the whole run, tools and review included; the model's own rate is shown beside it when measured.
@@ -52,7 +33,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
   if (!run && !stats && !error) return null;
   return <div className="sp-run-result">
     {!!receipt?.changes.length && run && onReviewFile && <div className="sp-changed-files" aria-label="Changed files">{Array.from(new Map(receipt.changes.map(change => [change.path, change])).values()).map(change =>
-      <div className="sp-artifact-chip" key={change.path}><button type="button" className="sp-review-file" aria-label={`Review ${change.path}`} onClick={() => onReviewFile({ kind: "file", path: change.path, root: run.workspace, runId: run.id, sha256: change.sha256 })}><span aria-hidden="true">‹/›</span><span>{change.path}</span><small>{isMarkdown(change.path) || isImage(change.path) ? "Preview" : "Review"}</small></button><OpenFileButton target={{ kind: "file", path: change.path, root: run.workspace, runId: run.id }} /></div>
+      <div className="sp-artifact-chip" key={change.path}><button type="button" className="sp-review-file" aria-label={`Review ${change.path}`} onClick={() => onReviewFile({ kind: "file", path: change.path, root: run.workspace, runId: run.id, sha256: change.sha256, changeId: change.changeId, view: isMarkdown(change.path) || isImage(change.path) || !change.changeId ? "current" : "changes" })}><span aria-hidden="true">‹/›</span><span>{change.path}</span><small>{isMarkdown(change.path) || isImage(change.path) ? "Preview" : change.changeId ? "Changes" : "Review"}</small></button><OpenFileButton target={{ kind: "file", path: change.path, root: run.workspace, runId: run.id }} /></div>
     )}</div>}
     {/* Pictures the run only looked at. They are not changes, so they get their own row rather than a wrong label, and
         the same two buttons: open the panel, or hand the file to the image viewer. */}
@@ -81,7 +62,9 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
         : ` · ${stats.tokensPerSecond} tok/s`} · {(stats.ms / 1000).toFixed(1)}s</p>}
       {/* A run the reviewer held back resumes with what the reviewer said, not with the same sentence every other run gets. */}
       {(notice || run?.status === "needs_review") && onContinue && <button type="button" className="sp-continue" onClick={() => onContinue(brief ?? undefined)}>{brief ? "Continue and address the review" : "Continue task"}</button>}
-      {receipt && <><p>{receipt.changes.length} file changes · {verification ? verification.passed ? `${verification.results.length} checks passed` : "Checks failed" : "No acceptance checks run"}</p>
+      {receipt && <><p>{codingWorkers.length
+        ? <>{receipt.changes.length} main-bot changes · {workerChanges} recorded worker change{workerChanges === 1 ? "" : "s"}{unknownWorkerChanges && " · some worker records unavailable"}</>
+        : <>{receipt.changes.length} file changes</>} · {verification?.results.length ? verification.passed ? `${verification.results.length} checks passed` : "Checks failed" : "No acceptance checks run"}</p>
     {receipt.task && <small>Recorded task {receipt.task.taskId} · attempt {receipt.task.attempt} · criteria version {receipt.task.contractVersion}</small>}
     {receipt.operations?.some(operation => ["executing", "outcome_unknown"].includes(operation.state)) && run && <ReleaseWorkspace runId={run.id} />}
     {receipt.contract && <div className="sp-receipt-contract">
@@ -95,6 +78,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
     {/* Receipts written before lib/receipts.ts skipped a failed call's error row hold entries without a command. */}
     {commands.length > 0 && <ul>{commands.map((command, index) => <li key={index}><code>{command.command.slice(0, 300)}</code> · {command.background ? "ran in the background" : `exit ${command.exitCode ?? "unknown"}`}{command.timedOut ? " · timed out" : ""}{command.cancelled ? " · cancelled" : ""}</li>)}</ul>}
     {verification && <ul>{verification.results.map((result, index) => <li key={index}>{result.passed ? "✓" : "✗"} {result.check.description}: {result.detail}</li>)}</ul>}
+    {!!verification?.projectChecks?.notes.length && <div className="sp-verification-notes"><strong>Verification limits</strong><ul>{verification.projectChecks.notes.map((note, index) => <li key={index}>{note}</li>)}</ul></div>}
     {receipt.semanticReview && <div className="sp-jev-review">
       <strong>{review?.label}</strong><p>{review?.detail}</p>
       {(receipt.semanticReview.status === "unavailable" || receipt.semanticReview.status === "concern") && review?.detail !== receipt.semanticReview.detail && <p>{receipt.semanticReview.detail}</p>}

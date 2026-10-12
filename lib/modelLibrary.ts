@@ -16,6 +16,7 @@ import { requestedWindow } from "./localWindow";
 import type { HardwareSnapshot, ModelFit, ModelMemoryMetadata } from "./modelFitTypes";
 import { isModelWeightFile } from "./modelFiles";
 import { replaceFile } from "./replaceFile";
+import { wait } from "./limits";
 import { managedModelSnapshot, modelPathInside, modelRelativePath, selectImageProjector, snapshotProjector, verifyModelFile, type ModelSnapshot } from "./modelVision";
 export { llamaExecutable } from "./nativeRuntime";
 
@@ -203,6 +204,21 @@ async function downloadModelFile(job: DownloadJob & { controller: AbortControlle
   } finally { await handle.close(); }
   if (count !== file.bytes || (file.sha256 && sha.digest("hex") !== file.sha256) || (!file.sha256 && file.blobId && git.digest("hex") !== file.blobId)) throw new Error(`Integrity check failed for ${file.path}.`);
 }
+/** Windows scanners can briefly hold a completed staging directory. Never retry against unchecked paths or an occupied destination. */
+async function publishModelDirectory(stage: string, destination: string, signal: AbortSignal) {
+  const root = modelHome(), delays = [20, 40, 60, 80, 100];
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    modelPathInside(root, stage); modelPathInside(root, destination);
+    if (existsSync(destination)) throw new Error("This model version is already installed.");
+    try { renameSync(stage, destination); return; }
+    catch (error) {
+      if (process.platform !== "win32" || attempt >= delays.length || !["EPERM", "EBUSY", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      await wait(delays[attempt], signal);
+    }
+  }
+}
+
 async function downloadFiles(job: DownloadJob & { controller: AbortController }, manifest: HubManifest, selected: HubFile[], format: ModelFormat, autoSetup: boolean, runtimeId?: string) {
   const stage = join(modelHome(), ".downloads", job.id);
   try {
@@ -213,9 +229,7 @@ async function downloadFiles(job: DownloadJob & { controller: AbortController },
     job.controller.signal.throwIfAborted();
     writeFileSync(modelPathInside(modelHome(), join(stage, "spark-model.json")), JSON.stringify({ repo: manifest.repo, revision: manifest.revision, format, runtime: runtimeId, files: selected.map(f => f.path), ...(format === "gguf" ? { imageProjector: selectImageProjector(selected) } : {}) }));
     mkdirSync(modelPathInside(modelHome(), dirname(job.destination)), { recursive: true });
-    if (existsSync(job.destination)) throw new Error("This model version is already installed.");
-    modelPathInside(modelHome(), job.destination); modelPathInside(modelHome(), stage);
-    renameSync(stage, job.destination); job.status = "completed";
+    await publishModelDirectory(stage, job.destination, job.controller.signal); job.status = "completed";
   } catch (error) {
     job.status = job.controller.signal.aborted ? "cancelled" : "failed"; job.error = job.status === "cancelled" ? "Download cancelled." : (error as Error).message;
     // Remove only files owned by this download; no recursive delete of user folders.
@@ -329,7 +343,8 @@ export async function importModelFiles(files: string[], label: string, server?: 
         const after = statSync(file); if (before.size !== after.size || before.mtimeMs !== after.mtimeMs) throw new Error("The source model changed during import.");
       }
       writeFileSync(modelPathInside(modelHome(), join(stage, "spark-model.json")), JSON.stringify({ importedFrom: files, server }));
-      job.controller.signal.throwIfAborted(); mkdirSync(modelPathInside(modelHome(), dirname(destination)), { recursive: true }); renameSync(modelPathInside(modelHome(), stage), modelPathInside(modelHome(), destination)); job.status = "completed";
+      job.controller.signal.throwIfAborted(); mkdirSync(modelPathInside(modelHome(), dirname(destination)), { recursive: true });
+      await publishModelDirectory(stage, destination, job.controller.signal); job.status = "completed";
     } catch (error) { job.status = job.controller.signal.aborted ? "cancelled" : "failed"; job.error = (error as Error).message; for (const file of files) { try { await unlink(modelPathInside(modelHome(), modelPathInside(stage, basename(file)))); } catch { /* absent or unsafe */ } } }
     finally { try { journal(job); } catch { /* Keep in-memory failure when the journal path changed. */ } }
   })();

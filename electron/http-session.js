@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { session } from "electron";
 import { appPermissionAllowed } from "./app-permissions.js";
+export { protectAppNavigation } from "./app-navigation.js";
 
 export const SESSION_HEADER = "x-spark-desktop-session";
 export function createDesktopHttpSession(origin) {
@@ -43,13 +44,4 @@ export function trustedAppSession(http) {
     } finally { callback({ requestHeaders: headers }); }
   });
   return { session: isolated, register(contents) { clients.add(contents.id); contents.once("destroyed", () => clients.delete(contents.id)); } };
-}
-
-export function protectAppNavigation(contents, origin, openExternal) {
-  const same = value => { try { return new URL(value).origin === origin; } catch { return false; } };
-  const external = value => { try { const url = new URL(value); if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password) void openExternal(value); } catch { /* Invalid link. */ } };
-  contents.on("will-navigate", (event, value) => { if (!same(value)) { event.preventDefault(); external(value); } });
-  contents.on("will-redirect", (event, value) => { if (!same(value)) event.preventDefault(); });
-  contents.on("will-attach-webview", event => event.preventDefault());
-  contents.setWindowOpenHandler(({ url }) => { external(url); return { action: "deny" }; });
 }

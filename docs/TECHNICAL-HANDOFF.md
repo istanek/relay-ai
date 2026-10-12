@@ -1,5 +1,1172 @@
 # Technical handoff: RTX Spark AI
 
+## Release 1.7.0 - 12 October 2026
+
+This is the versioned snapshot of the work developed after 1.6.0. It supersedes
+the historical development checkpoints below. Release destination:
+[GitLab v1.7.0](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.7.0).
+See [release notes](RELEASE-1.7.0.md) for the user-facing changes. The application
+version, lockfile, README and embedded Settings > About guide all identify 1.7.0.
+
+The release includes automatic specialist routing with bounded role instructions,
+main-bot/worker coding orchestration, ordered coding/review output, guarded text
+diffs and Undo, project verification and loop recovery, and the research source
+preparation/citation improvements recorded below. Jev remains advisory for answer
+review; incomplete evidence is neither a confirmed error nor a verification pass.
+The latest live Einstein run is one successful routing observation, not a measured
+classification accuracy or proof of every claim in its report.
+
+### Final local validation
+
+- Clean `npm ci` in `.release/release-1.7.0-build`: 621 packages. Native Windows
+  ARM64, Node 22.23.2; host checks confirmed native SQLite, canvas and sharp.
+- Full regression suite: 1,543 passed, zero failed, one POSIX-only skip (1,544 total,
+  about 164 seconds). TypeScript passed. Lint: zero errors, 31 existing warnings.
+- Production Next build/bundle passed. Build ID: `cL6DlEl1ELG1YOynKIWKG`.
+  All 347 product source files match the working source; the isolated build adds
+  only explicit Next/Turbopack root paths. It contains no developer profile.
+- Payload audits and comparison with the checkout's known credentials passed for
+  both targets: 17,835 ARM64 runtime files and 17,836 x64 runtime files. Git index
+  audit also passed; installers, profiles, configuration and keys stay outside Git.
+- Actual NSIS decoder extraction verified every file against the unpacked app:
+  17,907 ARM64 files and 17,908 x64 files, including the main EXE and external DLLs.
+- The structural architecture audit passed for both targets: ten native DLL/Node
+  binaries per architecture, complete payload manifests, locked native-package
+  integrity and final installer checksums. Use the same `ELECTRON_BUILDER_CACHE`
+  as packaging (`.release/builder-cache` here); the reviewed shared NSIS ia32
+  helper is checked against that cache and is not an ARM64 runtime dependency.
+- Clean-profile packaged smoke passed outside the checkout: ARM64 **native**, x64
+  **emulated on ARM64** (`--allow-emulated`). Each checks empty history/tasks,
+  HTTP isolation, native encrypted vault/main-process bridge, actual packaged
+  sharp resize/PNG decode, PDF/canvas, DOCX/text upload and a mock-provider chat.
+  No personal profile or paid/live inference was used. Visual inspection used only
+  the application's `webContents.capturePage()` output.
+
+The earlier full isolated Electron orchestration check also passed on the same
+product changes, covering coding/noncoding routing, contextual continuation,
+approvals, delayed navigation, worker output, source review and Stop.
+
+### Artifacts and retained proof
+
+Local artifacts: `.release/release-1.7.0-build/dist/` (ignored, not committed).
+
+| Installer | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `RTX-Spark-AI-1.7.0-windows-arm64-setup.exe` | 177516695 | `53c335c76b2d01e8d2b35daab641155673774b0d879167e36b4b57e369fa0da2` |
+| `RTX-Spark-AI-1.7.0-windows-x64-setup.exe` | 184687691 | `215a32dfdf1011aaedbece3554b9599a01791b247f7dce61b2c271f4c0545e41` |
+
+The release has two installers, `SHA256SUMS.txt` and both
+`manifest-win32-{arch}.json` payload manifests. Publication verifies all five
+local file hashes against GitLab's server-computed `file_sha256` metadata before
+creating the release. This is registry integrity verification, not a claim that
+all uploaded installer bytes were downloaded again. Existing releases and their
+files must never be overwritten.
+
+Local proof locations (not committed):
+
+- `tests/.tmp/release-1.7.0-{npm-ci,tests,lint,typecheck,package,architecture}.log`;
+  `release-1.7.0-private-{arm64,x64}.log` and `release-1.7.0-smoke-{arm64,x64}.log`.
+- `.release/release-1.7.0-source-proof.json` records product-source equality.
+- Under `.release/release-1.7.0-build/`: `tests/.tmp/release-arch-proof.json`,
+  `tests/.tmp/ci-host-proof.json`, `tests/.tmp/ui-packaged/{arm64,x64}-proof.json`
+  and app-only captures; `.release/nsis-extraction-CGaArV/proof.json` (ARM64)
+  and `.release/nsis-extraction-rlpk4F/proof.json` (x64).
+
+The installers remain unsigned. x64 emulation is not native Intel/AMD validation;
+no macOS installer was built. GitLab CI now requests a `windows-arm64` runner,
+but no runner/service was provisioned in this release work. The checks above are
+local results, not a claim of a successful GitLab pipeline. Both installers
+preserve the existing application profile; no installed app or user data was
+changed during packaging and testing.
+
+## Development history leading to 1.7.0 - 12 October 2026
+
+The following checkpoints record work on `codex/coding-orchestration` before the
+1.7.0 version bump and packaging described above. The user confirmed Windows ARM as
+the primary development/test platform. One ARM64 GitLab runner is sufficient initially;
+an optional x64 runner would provide separate native Intel/AMD verification.
+
+### Live research rerun and release assessment - 12 October 2026
+
+User-supplied export `mv5gh9udr8k3ud` confirms Einstein (`ownerBotId: reviewer`)
+handled the original Windows ARM64/WSL comparison. The preceding version-3
+`routing.task_decision` selected `stay` at probability .92, confidence .91. This
+is one successful live retention decision, not a general routing accuracy score.
+
+The run took about 92 seconds, with 19 successful tools, no recorded failures,
+retries or output cutoffs, and no repair loop. The Markdown report's recorded
+SHA-256 matches the saved file. All four deterministic source-fetch checks passed;
+these establish fetched sources, not the truth of every claim in the report.
+
+Jev was available (624 ms). Its advisory result was `uncertain` / `possible concern`,
+leaving the run at `needs_review`. The official-citation criterion leaned unmet
+(.83 probability, .74 confidence). One historical Vulkan comparison was not shown
+by the paired current-release page; a GPU-installation citation lacked matching
+tool evidence. Four additional claim units and 41 unlinked blocks were outside
+the bounded citation checks. The report also overstated some support: it called
+all references fetched despite snippet-only entries, and a positive table cell
+for WSL Vulkan was qualified later as theoretical/unverified. These are answer
+quality/coverage limitations; do not weaken Jev thresholds or claim full factual
+verification to obtain a green label.
+
+The complete suite on the current routing preview passed 1,543 tests, zero
+failures, one POSIX-only skip (1,544 total, about 160 s). Log:
+`tests/.tmp/research-routing-release-full-tests.log`. Together with the already
+passed TypeScript, lint, production build/bundle and isolated Electron workflow
+checks below, no new harness blocker was found. The code is ready for a versioned
+release package. Before publication, rebuild and smoke-test the installer from
+this final source; the older ARM64 installer below predates the routing fix.
+This assessment does not publish a release or modify the user's run/history.
+
+### Research role routing correction - 12 October 2026
+
+The user reported technical research repeatedly moving from Einstein to Elon.
+Read-only inspection of the existing profile confirmed both bots are permitted
+teammates with the intended roles. The last three routing decisions selected
+Elon for the same Windows ARM64/WSL runtime comparison at probability .85/.86/.86
+and confidence .83/.84/.84. Earlier similar choices stayed with Einstein only
+because they were below the unchanged .85 probability gate. This was not a
+missing bot or a changed model assignment.
+
+`automaticTaskRoute` previously sent only short descriptions. It now includes
+bounded role-instruction excerpts, preserving both the beginning and ending
+scope/exclusions. Complete profile text is secret-masked before excerpting.
+Both current-bot and transfer criteria compare topic, depth, requested deliverable
+and evidence needs; using web search or official sources alone does not imply a
+quick news digest. Quick news and deep technical comparison are distinguished
+generically, without hardcoding names or model IDs. Obsolete database IDs such as
+`researcher`/`reviewer` are omitted from the candidate roster shown to Jev; array
+indices map its answer to actual profiles locally. Decision metadata is version 3.
+
+All candidates and the latest prompt remain present. Optional role excerpts shrink
+and may be explicitly omitted to retain the existing 8 KB limit for a 20-bot team.
+Missing role information is not inferred as unrestricted scope. Existing confidence
+gates, one-call timeout, permissions, account-content restrictions and same-chat
+coding continuity are unchanged. Profiles, model settings and history were not
+modified. The relevant TypeSafe State/Choice/intent-routing patterns were adapted;
+there was no live Jev call and no measured classification-accuracy claim.
+
+69 focused routing, start-judgment and transport regressions pass; TypeScript and
+lint on the changed files pass. Fixtures include overlapping quick/deep research
+roles, misleading names/legacy IDs, reordered teams, multilingual comparisons and
+news requests, current-specialist retention, secret fragments, profile changes
+during inference and 20-bot state limits. Mock labels test the supplied evidence
+and routing mechanics; the user's next live research run must check actual Jev
+selection and latency.
+
+Fresh native ARM64 production build/bundle:
+`.release/research-routing-20261012/.next-routing`, build
+`mwwKTtY5gThzA1blRLwWh`. Logs: `tests/.tmp/research-routing-*`.
+The full isolated Electron orchestration check passed: automatic coding and
+noncoding routing, explicit stay, uncertain/unavailable fallbacks, contextual
+continuation, delayed-choice navigation guards, live worker output, child approval,
+independent source review and Stop. Proofs are in the preview's
+`tests/.tmp/ui-coding-orchestration/`. `.release/Spustit-coding-test.cmd` selects
+this build; close installed Spark first. Its manual launch uses the existing
+profile; automated checks used a clean temporary profile and mock services.
+This source preview supersedes the older candidate for routing tests; the older
+installer described below does not include this correction. No new installer,
+version, tag or publication was produced for this follow-up.
+
+### GitHub source recovery and ARM64 release candidate - 12 October 2026
+
+Latest supplied Einstein export `mv5dr5v8u2wfxs` completed its research in about
+90 seconds (15/160 shared requests, 21 successful tools). Jev responded in 2,797 ms.
+Its concern was the unmet official-citation criterion; no decided factual
+contradiction was found. An HTTP-200 GitHub `Unicorn!` outage page had been archived
+and accepted by `source_url`. Several successful raw GitHub documentation reads
+did not pair with citations to the equivalent blob URLs. These were evidence
+preparation defects, not an orchestration loop or proof of a model error.
+
+`sourcePageQuality` recognizes narrow GitHub outage/sign-in and Cloudflare wall
+signatures. Fetching rejects them, with the existing one-shot render fallback
+available for genuine recovery. Historical page-shaped results are also excluded
+from source matching, source-date scanning, newly built receipt source lists and
+deterministic URL checks. Ordinary documents quoting the messages remain eligible.
+This is not a universal page-quality detector and does not rewrite old judgments.
+
+`sourceUrlIdentity` pairs official GitHub blob/raw views only for the same
+repository, exact path and `main`, `master` or full commit hash. Recorded successful
+pages/redirects take precedence. Only actual fetched documents establish the
+fallback; snippets do not. Queries, ambiguous refs, encoded/noncanonical paths
+and host spellings cannot acquire aliases through URL normalization. The actual
+fetched URL and message ID stay in the record. Mutable refs do not establish an
+immutable snapshot. Source availability is not factual verification.
+
+New regression coverage includes HTTP-200 failures, rendered fallback/cancellation,
+legacy source checks and receipts, identity/provenance boundaries, and a mock Jev
+integration showing that a current outage timestamp cannot refresh old source
+content. Advisory behavior, thresholds, claim/source budgets and personal state
+are unchanged. No live Jev request or historical-review rewrite was performed.
+
+Clean `npm ci` in `.release/jev-release-ready-20261012` followed by the final full
+suite passed 1,538 tests, zero failures and one POSIX-only skip (1,539 total).
+TypeScript passed; ESLint has zero errors and 31 existing warnings. Production
+build and bundle passed on native Windows ARM64 Node v22.23.2. Build directory:
+`.next-release`; build ID: `nXwx9s3sIJGmH8UHK0Kji`. Logs: `tests/.tmp/jev-ready-*`.
+The first type check caught use of `findLast` outside the configured JS library;
+the final code uses the compatible reverse/find equivalent.
+
+The ARM64 candidate keeps version 1.6.0 only for local validation and is not a new
+published release. Do not overwrite the existing v1.6.0 assets with it. The unsigned
+installer is in `.release/jev-release-ready-20261012/artifacts/`:
+`RTX-Spark-AI-1.6.0-windows-arm64-setup.exe`, 177,513,042 bytes,
+SHA-256 `9c8a27462ef8f6c796554171a528f76f2d57b26129027f6739d0800ef23f5644`.
+Payload/private-data audits passed. The actual NSIS decoder extracted all 17,907
+files with byte-identical SHA-256 results, including Electron's EXE/DLLs. Proof:
+candidate `.release/nsis-extraction-jNWpCo/proof.json`. This tests registry-free
+extraction, not installation over the user's existing application.
+
+The isolated Electron Jev UI suite passed all advisory, bounded network-recovery,
+source/context provenance, three-theme and search-relevance scenarios. Candidate
+proofs and app-only captures are in `tests/.tmp/ui-jev-review/`; root log is
+`tests/.tmp/jev-ready-ui.log`. The clean dependency install initially lacked the
+Electron test binary; its official install.js installed locked 44.4.1 from cache
+before the successful rerun.
+
+Packaged startup also passed on native ARM64 with a disposable empty profile and
+the complete runtime copied outside the checkout. It verified fresh history/tasks,
+authenticated API boundaries, encrypted vault, PDF/canvas, DOCX/text uploads and a
+mock chat. The enhanced smoke additionally asserts native host/app architecture
+and loads sharp exclusively from the package, checking resize, PNG decode and
+actual RGBA pixels. A test-only dynamic-import issue in Playwright's main-process
+evaluation was fixed using `process.getBuiltinModule`; production was unchanged.
+Proof/capture: candidate `tests/.tmp/ui-packaged/arm64-proof.json` and `arm64.png`.
+Root log: `tests/.tmp/jev-ready-packaged-smoke.log`. No installed profile, account
+or live inference was used. Native x64/macOS and live Jev accuracy were not tested.
+
+`.release/Spustit-coding-test.cmd` now selects this candidate; its `--check` path
+passes. Close installed Spark first when using this launcher: manual preview
+launches intentionally use the existing settings/history, unlike isolated tests.
+No version bump, tag, Git push or release publication was performed.
+
+### Citation continuity and pre-release validation - 12 October 2026
+
+Latest supplied Einstein export `mv5ab67otxhepg` completed in about 90 seconds,
+using 13/160 shared requests. All 16 tool steps finished, including three searches
+and ten page fetches. Jev answered in 936 ms: three source checks supported and
+three unclear, with no decided contradiction. Fifteen unlinked sentence units
+remain outside review. Passing URL/fetch checks is not factual verification.
+
+Mixed Czech opening quotes with straight closing quotes kept several sentences
+in one check. `researchSentences` now accepts practical mixed double-quote styles,
+preserves nested quotations and speech attribution, and recognizes paired closing
+Markdown emphasis. Already closed emphasis cannot turn a later filename glob into
+a sentence boundary. Unclosed quotes conservatively retain the remaining text.
+The claim text and offsets are never rewritten to manufacture simpler assertions.
+
+An exactly named release can now obtain separately labelled `earlier_sentence`
+context from an earlier directly cited sentence in the same paragraph, in addition
+to the existing `previous_paragraph` case. Repository identity and version must
+match; competing source candidates remain ambiguous. Future citations, unrelated
+version mentions, command examples and transitive contextual sources are excluded.
+Original evidence IDs survive. Both source roles share four-source/3,000-character
+limits, and added context never clears missing explicit-citation coverage. The UI
+shows each origin in its own collapsed disclosure, including old receipts safely.
+
+TypeSafe questions distinguish presence in a release from first appearance. This
+does not establish that Vulkan first shipped in b11429: that still requires source
+evidence of the historical claim. Thresholds, advisory-only behavior, the six-check
+limit and 24 kB payload bound are unchanged; no answer is automatically rewritten.
+
+A read-only reconstruction using the exported paragraph shapes and already
+excerpted passages now splits KleidiAI into three sentences, Ollama into four and
+vLLM into three. The isolated llama.cpp historical sentence receives b11429 as
+earlier-sentence context, but falls outside the six-check cap when all four
+reconstructed paragraphs are combined. This is not an exact replay: the export
+does not contain the complete final Markdown or original source bodies. No live
+Jev request was made and historical judgments remain unchanged.
+
+Research validation: 174 focused tests passed, including 16 parser regressions,
+nine continuity cases and a new batched-request/persistence integration.
+
+The first full-suite pass exposed five 16k-context regressions and one Windows
+test-fixture race. Research/X prompt growth consumed the last available room in
+the small-window cases. Equivalent, more concise instructions remove 166 UTF-8
+bytes without changing context/output reservations or weakening tests; all 39
+compaction/prefix cases now pass. The model-publication fixture could hit EPERM
+while moving its own staging ancestor before creating a junction. A bounded,
+path-confined setup retry now deliberately exercises that condition, while the
+production guard still rejects the redirected path before another publication
+attempt. Production model storage code was not changed for that test repair.
+
+Final full suite: 1,505 passed, zero failures, one expected POSIX-permissions test
+skipped on Windows (1,506 total). TypeScript and production build/bundle pass.
+Full ESLint has zero errors and 31 existing unused-variable warnings. Host runtime
+is native Windows ARM64 Node v22.23.2. Logs are `tests/.tmp/jev-continuity-*`, with
+`jev-continuity-full-tests-final.log` for the clean final full run.
+
+Preview: `.release/jev-citation-continuity-20261012/.next-jev-citation-continuity`,
+build ID `0KXEuAxMknm89kDCnlgTA`. The final isolated Electron review check passed,
+including the mixed earlier-sentence/previous-paragraph source disclosures,
+context-only unchecked state, escaped passages and safe links, historical receipts,
+socket retry/recovery, three themes, advisory-only behavior and search relevance.
+Proof and app-only captures are in this preview's `tests/.tmp/ui-jev-review/`,
+notably `source-checks-proof.json` and `source-context-dark.png`. The log is
+`tests/.tmp/jev-continuity-ui-final.log`. The existing
+`.release/Spustit-coding-test.cmd` launcher now selects this build; close installed
+Spark first. This launcher uses the existing user profile, unlike isolated tests.
+No installer, version bump, tag, release publication or Git push has
+been performed in this checkpoint. Personal configuration/history and old
+judgments remain untouched. Tests use disposable profiles and mock providers;
+live Jev accuracy and packaged-installer smoke remain separate release checks.
+
+### Sentence-level research review - 12 October 2026
+
+Latest Einstein export `mv58fzc9narrje` completed in about 130 seconds using 16/160
+requests. Fifteen tool results included seven searches and five fetches (three
+succeeded, two failed). Jev responded in 1,323 ms: one of six source claims was
+supported, three unclear and two not shown, with no confident contradiction.
+Three more cited blocks and eight unlinked blocks were outside its checks. This
+run is below the old 24-result cap, so it cannot demonstrate that particular fix.
+The export does not contain all original source bodies or the full final answer.
+
+Several checks combined many independently verifiable assertions. The Ollama
+comparison also cited only development docs in its own paragraph, although the
+preceding paragraph cited the release being compared. `researchChecks` now splits
+complete sentences conservatively and selects them round-robin across paragraphs,
+within the existing six-check and 24 kB ceilings. Compound clauses stay together.
+Full parent `answer_context` preserves pronouns, scope and later caveats; questions
+explicitly prohibit using answer prose as proof. Claim limit stays 1,200 characters;
+parents over 2,400 characters are omitted, never silently stripped of caveats.
+
+Links belong to their sentence; generic citation-only trailers can cover their
+paragraph. Tests protect parenthesized citation placement, factual link labels,
+quoted punctuation, inline code and Czech date ordinals. A unique, exactly named
+release from the previous paragraph may supply separately labelled contextual
+evidence when a direct source has the same GitHub/raw GitHub repository identity.
+This never clears missing explicit citation coverage. No fuzzy domain/repository
+mapping is performed: the historical `docs.ollama.com` versus GitHub comparison
+does not match that rule. New authoring instructions ask bots to cite both sides
+directly beside each comparison, including previously cited sources.
+
+UI disclosures show the answer context and separately attributed contextual sources,
+collapsed by default. Old receipts, escaped text, safe URLs and context-only
+unchecked states remain supported. Review stays advisory, with unchanged thresholds,
+one batched request and no automatic rewrites. Historical receipts are unchanged.
+
+Validation: 148 targeted tests pass, including 22 sentence/provenance regressions
+and two request/persistence integrations. TypeScript, targeted lint and independent
+review passed. This verifies deterministic preparation and mocked behavior, not
+live Jev accuracy. No installer, API-key changes, personal database writes or push.
+Production build and bundle also passed. Preview:
+`.release/jev-claim-units-20261012/.next-jev-claim-units`, build ID
+`8DZjXPmXZi6gqN3pcCQYw`. Logs use `tests/.tmp/jev-claim-units-`.
+The complete isolated `ui-jev-review` Electron regression passed, including the
+new collapsed context/provenance fixture, safe links/escaped HTML, historical
+receipts, advisory-only behavior, retries, relevance and three themes. Proof and
+own-application capture are under the preview's `tests/.tmp/ui-jev-review/`
+(`source-checks-proof.json`, `source-context-dark.png`). The launcher
+`.release/Spustit-coding-test.cmd` now selects this build. Close installed Spark
+before launching; the launcher itself uses existing settings/history, while tests
+used only disposable profiles and mock providers.
+
+### Research sources displaced by later recalls — 12 October 2026
+
+New Einstein export `mv56j5yr4k4vkg` completed in about 278 seconds using 40/160
+shared requests and saved `llm-windows-arm64-report.md`. Its four deterministic
+file/content checks passed; these do not verify the research claims. Two page
+fetches failed with 404. Jev answered in 1,155 ms with an uncertain, incomplete
+source review, not a service outage. Only one of six prepared claims had any
+paired source; seven further cited claims and ten unlinked blocks were outside
+those checks. The original omitted source bodies are not included in this export,
+so their specific dates and factual support cannot be reconstructed from it.
+
+The concrete bug was local selection: `reviewEvidence` keeps the last 24 of 55
+tool results. Twenty retained results were `obs_recall`, one was `fetch_page`, and
+three were file/verification actions. The source restoration and date scan were
+derived from this already-filtered list, so 31 omitted tools could never supply
+their recorded pages to citation checks. The separate receipt source list confirms
+that relevant pages had been fetched earlier. Do not copy signed asset URL query
+strings from this export into diagnostics or fixtures.
+
+`researchEvidence` now builds a separate local inventory of the current run's
+original fetch/search/X results. Only the existing bounded claim/source passages
+are transmitted: six claims, up to four sources sharing 3,000 characters per claim,
+24 kB research checks and the existing overall state ceiling. The general evidence
+cap and its omission diagnostics remain accurate and unchanged. Stable source IDs
+refer directly to original message rows, including those absent from the general
+evidence index. Request/final redirect pairing requires recorded call ID and tool
+name; retries use original arguments before redaction and mark supersession even
+when a later retry failed. Known secrets are redacted before passage preparation.
+Earlier-run fallback remains limited to follow-ups with at most three current
+tool results and research among the newest eight eligible prior tool results.
+Recalls and assistant prose never become independently fetched source evidence.
+
+Validation: 118 targeted regressions passed, including 11 collector tests and three
+new reviewAnswer integration cases. They reproduce early sources displaced by
+49 later calls, preserve source kinds/provenance/receipt caching, exclude superseded
+success after a failed retry, retain redaction and keep mocked not_shown judgments
+uncertain. TypeScript and targeted ESLint passed. Independent code review found no
+actionable issue. No live Jev evaluation or personal database access was performed;
+better input coverage is not a measurement of improved semantic accuracy. Logs use
+`tests/.tmp/jev-source-inventory-`. Production build/bundle passed, with existing
+dynamic-filesystem tracing warnings. The isolated preview is ready at
+`.release/jev-source-inventory-20261012/.next-jev-source-inventory`; the launcher
+`.release/Spustit-coding-test.cmd` selects it. No installer or push.
+
+### Einstein research run and source dates — 12 October 2026
+
+The user supplied research run `mv52pzl6mcihd5` and confirmed it belongs to Einstein,
+not Picas. It completed in about 95.6 seconds, used 14/160 shared requests, saved
+`windows11-arm64-llm-support.md` and passed its three file/content checks. Both
+recorded operations completed; this export contains no unknown operation blocking
+deletion. No recorded tool execution failed, although two fetched pages were
+titled "Page Not Found"; that is not proof every retrieved URL was useful.
+
+Jev responded in 627 ms. Four of six source checks were supported and two unclear.
+The OpenCL passage stops before the claimed MSVC prohibition. The Ollama passage
+contains the ARM64 filename and size, but the visible date/version belongs to the
+preceding AMD64 asset; the ARM64 date and release header were omitted. Five further
+cited claims and ten unlinked prose blocks remain outside the bounded checks.
+No vLLM claim is among the six checked. The incomplete review is therefore not a
+service failure, confirmed contradiction or full verification. Limits, thresholds,
+advisory policy and the historical receipt remain unchanged.
+
+There was also a deterministic bug: `researchCurrency` used a word boundary after
+YYYY-MM-DD, which rejects ISO API timestamps because the following T is a word
+character. Old prose dated September 20, 2024 then produced a false 752-day warning
+despite 2026 timestamps in the supplied source passage. The parser now recognizes
+timestamps, rejects impossible calendar dates and counts age in UTC calendar days.
+Its local scan uses original successful source text/report/snippets, before the
+remote evidence budget clips them; tool arguments, retrieval metadata, failed and
+superseded results do not supply source dates. Nothing adds full source pages to
+the remote payload. This remains a heuristic for dates found in source content,
+not publication-date extraction or proof that every claim is current.
+
+Validation: 49 targeted regressions passed, including ten date-parser tests and
+two integration cases through reviewAnswer. They reproduce the old warning, keep
+a fresh timestamp outside the transmitted excerpts while avoiding false stale
+advice, reject metadata/error dates and keep not_shown claims unverified. No live
+Jev call or personal database access was made. TypeScript, targeted ESLint and
+isolated production build/bundle passed; logs use `tests/.tmp/jev-currency-`.
+The new preview `.release/jev-currency-20261012/.next-jev-currency` includes the
+previous deletion/icon fixes and is selected by `.release/Spustit-coding-test.cmd`.
+No installer, release or Git push was made. The previous Electron UI checks still
+cover those unchanged controls; this correction changes only local date analysis.
+
+### Deleting a stopped chat with an unconfirmed action — 12 October 2026
+
+The Picas screenshot showed a stopped run and a generic deletion failure. We did
+not inspect or change the personal database, so its exact stored blocker remains
+unconfirmed. The reproducible path is an interrupted `generate_image`: its result
+is recorded as `outcome_unknown`, and deleting the chat correctly refuses to erase
+that evidence. The UI previously discarded the server's explanation and offered
+only "Try again", hiding the existing recovery mechanism.
+
+DELETE now returns the exact blocked operation/run/conversation identifiers and
+the server reason, with no operation arguments or raw error details. The UI opens
+a review dialog that can return to the original chat, mark the action explicitly
+as reviewed using the existing release endpoint, and retry the requested deletion.
+Cancelling or merely opening this dialog releases nothing. Delete and forget keeps
+its original intent, and unrelated deletion errors retain their server explanation.
+The existing receipt recovery control is shared with the dialog. A release remains
+`reviewed`, never `completed`, and does not repeat the external action. The release
+endpoint now also rejects a still-running run or live in-process entry, even if the
+database already displays a terminal status.
+
+Validation: 22 isolated backend regressions passed (lifecycle, delegated chats and
+three new deletion cases). A real interrupted image tool operation blocks deletion
+without erasing evidence; explicit review enables deletion; delegated-child
+provenance and unrelated history are preserved; a live tool cannot be released.
+The real-Electron UI fixture separately controls API replies to exercise navigation,
+Cancel, recovery from the dialog and from Run details, retry and Delete and forget;
+it passed, including the existing stale-list, snapshot and stream navigation races.
+Only application-owned captures were taken. The real user's chat was not deleted
+by these checks. Capture: the preview's `tests/.tmp/ui-conversation-reset/`.
+The final UI rerun after theming the inspection button also passed; log:
+`tests/.tmp/icon-diagnostics-delete-ui.log`.
+
+### Image-service diagnostics — 12 October 2026
+
+The user reported that generating Emil's profile icon waited and then showed the
+generic "Could not generate the icon" error. The icon route discarded every
+underlying error. The user subsequently confirmed that the external API was not
+working and that its API key needs replacement; no live provider failure was
+reproduced or repaired here.
+
+Image failures now carry code-owned categories and stages. Authentication,
+model/route, rate limit, provider error, network failure, the local five-minute
+deadline, malformed/unsupported responses and image decoding are distinguished.
+HTTP 202 is reported as an unsupported asynchronous job, not an empty successful
+generation. A provider HTTP 504 is distinct from our deadline. Public errors and
+diagnostics contain allowlisted status/codes, stage and elapsed time, never raw
+provider bodies, request URLs, descriptions, credentials or nested error text.
+There is no automatic resubmission, and cancelling retains the existing avatar.
+
+The icon editor shows elapsed time during generation and keeps Cancel available.
+Only Use this icon followed by saving the bot applies a successful preview.
+Validation: 56 relevant isolated tests passed, including ten image-error
+cases and three route tests. These cover safe error reporting, no automatic
+retry, retained bot data, the busy guard and invalid descriptions without API
+dispatch. The real-Electron test with a local mock Images API passed all five
+scenarios: success requires explicit preview selection and Save; HTTP 401/504/202
+keep the current avatar and do not retry; Cancel aborts the provider request and
+a later explicit generation succeeds. No renderer errors occurred. Proof and
+app-only captures: the preview's `tests/.tmp/ui-bot-icon/`; log:
+`tests/.tmp/icon-diagnostics-ui.log`. The user must save a working key in the
+configured connection; no live image service was called.
+
+The combined source-only preview is
+`.release/icon-diagnostics-20261012/.next-icon-diagnostics`, including the Jev
+source preparation changes below. TypeScript, targeted ESLint and production
+build/bundle passed; logs use `tests/.tmp/icon-diagnostics-`. No installer,
+release, Git push or personal configuration/database change was made.
+The local `.release/Spustit-coding-test.cmd` launcher selects this preview and its
+check-only mode passed (final build `17d5rwE4qoAQiMUiOSsel`). Close the installed
+application before using it with the existing personal settings/history.
+
+### Jev source preparation — 12 October 2026
+
+The next export (`mv4z832uh86ek1`) is a different outcome from the network failure
+below. Jev returned in 1,746 ms. The run used 12/160 shared requests and saved its
+research report. Only `criterion_1` (each key claim has an official-source URL)
+caused `needs_review`: unmet 0.77, met 0.12, not_shown 0.11, confidence 0.66. This
+crosses the stored decided threshold but not the concern confidence threshold;
+the existing advisory negative-lean rule explains "possible concern". Three source
+checks returned not_shown, and unsupported_completion was undecided at 0.60.
+These are not confirmed factual errors. No thresholds, status routing or automatic
+rewriting policy were changed to make this report pass.
+
+The receipt exposes concrete preparation limits: a cited vLLM gpu.html URL did
+not match its fetched gpu/ redirect, two multi-fact paragraphs lost a third cited
+source at the old two-source cap, and single lexical windows omitted relevant
+identifiers while selecting repetitive release metadata. The report and exported
+checks were inspected as evidence, without reading the personal conversation DB.
+The exact complete historical request was not recovered or re-judged.
+
+The generic correction pairs successful fetch requested/final URLs using the
+recorded call ID and tool name. Raw research arguments and results are restored
+before this pairing, independently of general-review clipping; final URLs retain
+provenance and aliases are deduplicated. No path/query/domain equivalence is
+guessed. Up to four sources now share the existing 3,000-character claim budget;
+short snippets leave room for longer pages. `lib/researchPassages.ts` selects up
+to three ordered verbatim windows per source, prioritizing exact identifiers,
+versions and quoted phrases over repeated generic words. It merges overlap,
+counts visible omission markers in the budget and preserves UTF-16 boundaries.
+The six-claim, 1,200-character claim and 24,000-byte total limits remain.
+
+This is bounded lexical selection, not a truth detector. Unlinked prose still
+includes non-factual introductions, long compound claims may remain partially
+covered, and missing citations remain missing. The low-confidence criterion
+judgment may be legitimate even after fixing source selection. The original
+research report is not thereby verified, and historical receipts are unchanged.
+
+Validation: 121 relevant tests passed with isolated configuration/databases and
+mock providers. This includes ten selector tests, seven redirect tests and two
+tests through the actual review request and persisted receipt, including a
+general argument budget exhausted before the redirect. TypeScript, targeted lint
+and isolated production build/bundle passed. Logs use `tests/.tmp/jev-evidence-`.
+New local preview: `.release/jev-evidence-20261012/.next-jev-evidence`.
+The full real-Electron Jev regression passed on that preview, including source
+details and persisted receipts, advisory concerns, socket recovery/unavailability,
+relevance, all three themes and deterministic recovery. Proof and app-only captures
+are under its `tests/.tmp/ui-jev-review/`; log: `tests/.tmp/jev-evidence-ui.log`.
+No live Jev request, installer, release or Git push was made.
+
+### Jev network recovery — 12 October 2026
+
+The next user export (`mv4yhtargdeh8y`) completed research and wrote its report,
+using 15/160 shared requests. Its final Jev review was unavailable with only
+`fetch failed` after 10,584 ms, no returned judgments and no recorded usage.
+This identifies a transport failure, not a negative review or request-budget
+exhaustion. The export lacks the nested cause; DNS, connection and service-side
+causes cannot be distinguished retrospectively. The prepared source checks now
+contain substantive cited prose (four blocks, eight unlinked blocks); the service
+failure means none received a judgment. The report is not thereby verified.
+
+`askTypeSafe` previously retried HTTP 429/529 only. Fetch rejection and a failed
+response-body read bypassed recovery. The final review now retries allowlisted
+transient transport errors and HTTP 429/500/502/503/504/529, at most three dispatched
+attempts under the same 30-second deadline. Startup/relevance judgments retain one
+attempt. All metered retries pass through task accounting and parent/closing
+reserves. Stop, exhausted budget, certificate failures, unclassified errors and
+malformed JSON/schema do not start another attempt. Safe diagnostics retain only
+known error codes and attempt count, not nested messages, addresses or credentials.
+An unavailable cached judgment no longer blocks an explicit new review invocation;
+successful cached judgments still reuse their result. Merely viewing/reloading a
+receipt never triggers a fresh paid review or re-runs the task.
+
+The neutral review summary names network transfer failures and timeouts, including
+historical `fetch failed` receipts. It retains "not checked" instead of implying a
+negative judgment. Provider details remain behind the existing disclosure.
+
+Validation: 153 relevant regressions passed, including 12 new transport tests and
+two presentation tests, using only isolated databases and local mocks. TypeScript,
+targeted ESLint and isolated build/bundle passed. Logs are in `tests/.tmp/` with
+the `jev-network-` prefix. The fresh preview is
+`.release/jev-network-20261012/.next-jev-network`. The complete real-Electron
+Jev regression passed, including actual socket resets: recovery on attempt two
+and neutral unavailable after three attempts, with the original answer retained,
+no rewrite and no fresh review on reload. Mock timings were 542 ms and 1,561 ms;
+these are local fixture measurements, not live TypeSafe latency. Existing source,
+advisory, relevance, theme and recovery cases also passed without renderer errors.
+Proof and app-only captures are under the preview's `tests/.tmp/ui-jev-review/`,
+including `network-proof.json`; log: `tests/.tmp/jev-network-ui.log`.
+The local launcher selects this preview and its check-only mode passed. No live
+Jev request, installer, release or Git push was made.
+
+### Message controls, resizable panel, request limits and citation pairing
+
+The next user feedback requested fewer repeated actions, a wider adjustable result
+panel and more shared task requests. Prompts/responses now use icon-only Copy with
+accessible labels, tooltips and copied/error feedback. Automatic sentence reading
+remains controlled by Settings > Voice; idle Read aloud buttons are removed. Only
+active synthesis/playback exposes the small Stop icon. Existing cancellation and
+queue behavior remain in place.
+
+`ResizableReviewLayout` adds a pointer-captured divider for all right-panel content,
+with Left/Right, Home/End, Escape cancellation and double-click reset. The optional
+width preference is stored locally and clamped to a 360 px chat and 320 px panel;
+narrow windows retain stacking. Resizing does not remount the active file editor.
+
+Settings > Agent > Advanced settings now exposes Model requests per task, an integer
+from 1 to 1,000. The new fallback is 160. An explicit saved value wins, followed by
+legacy task.roundLimit and SPARK_TASK_MAX_ROUNDS; omitted fields in old API clients
+preserve the effective setting. New tasks snapshot the value. Existing task rows,
+Continue, worker review reserves, timeouts and other provider limits are unchanged.
+The preceding coding export exhausted 80 requests; it did not exhaust its context
+window. Raising this allowance can increase running time and paid model usage.
+
+The later research export `mv4vymvc3axbwk` completed using 20/80 requests, saved
+`llm-windows-arm64-srovnani.md` and passed its file-exists check. Its source review
+checked bibliography labels instead of substantive conclusions, with 20 unlinked
+blocks and excerpted general inputs. `researchChecks.ts` now skips only recognized
+metadata entries within Sources sections; factual/ambiguous anchor labels remain
+checked, and subsequent headings end the section. New regressions preserve missing
+evidence and prevent bibliography links from attributing preceding assertions.
+Research prompt guidance asks for citations adjacent to claims and original pages
+retrieved through recorded `fetch_page`. This does not certify the old report,
+change reviewer thresholds or trigger automatic rewriting.
+
+The isolated preview is `.release/message-actions-20261012/.next-actions`.
+Production build and bundle passed. The expanded research instruction initially
+cost about 167 additional estimated tokens and regressed five tight 16k-context
+cases. Replacing the existing research paragraph with concise combined guidance
+fixed them without changing compaction or weakening assertions; its 39 focused
+tests passed. The subsequent full suite had 1,378 passes, one POSIX-only skip and
+one stale generated feature-guide failure. Regenerating `lib/featureGuide.ts`
+resolved that mismatch; all four feature-guide tests then passed. No remaining
+test failure is known. Logs: `tests/.tmp/message-actions-tests-final.log`,
+`message-actions-context.log` and `message-actions-guide-final.log`.
+
+TypeScript and targeted ESLint passed. Both real-Electron regressions passed with
+local providers and isolated profiles: `ui-read-aloud.mjs` checks exact clipboard
+payloads, icon status, the actual automatic-reading Settings control, streamed
+playback before the model finishes, Stop, queue/navigation cancellation and visible
+provider failure; `ui-file-changes.mjs` checks real drag/keyboard/cancel/limits,
+close/reopen/reload persistence, narrow layout and the existing diff/edit/Undo flow.
+There were no renderer errors. Their proofs and inspected application-only captures
+are in the preview's `tests/.tmp/ui-read-aloud/` and `ui-file-changes/`; logs are
+`tests/.tmp/message-actions-speech-ui.log` and `message-actions-file-ui.log`.
+The final rebuild adds the concise prompt and current generated guide after UI
+validation; UI component code is unchanged. Build/bundle logs use the
+`tests/.tmp/message-actions-{build,bundle}-final.log` names.
+
+`.release/Spustit-coding-test.cmd` selects this preview; `start-local-fix.mjs --check`
+verified its files without opening or stopping the user's app. Close the old app
+and use this launcher when ready to test. New runs use the citation guidance;
+old receipts are unchanged. No installer, release or Git push is part of this
+follow-up; personal configuration and history are not used by the tests.
+
+### Chronological coding conversation and review capacity
+
+The next shopping-list export (`mv4dj4xohiei4g`) again used all 80 shared requests.
+Its receipt records 24 parent rounds, one exhausted child, and a context estimate
+of 35,461 against a 262,144 limit, with no compaction or output cutoff. It does
+not contain the child's full tool trace, so which individual browser interactions
+the worker performed cannot be reconstructed from that export alone.
+
+The user's requested presentation is one timeline: Spark announces delegation,
+Mia works below it, then Spark reviews below Mia; repairs append another pair.
+The old component rendered every worker above every parent response. Child blocks
+now attach to the exact parent dispatch round, using saved tool-call identity and
+a live stage/timestamp fallback. Tool-only parent rounds survive reload so their
+anchors remain available. Parent updates are retained in order, and a returned
+implementation is labelled review pending while the parent remains active. The
+existing follow-scroll mechanism observes appended worker content and respects
+manual scrolling away from the bottom.
+
+Each new child persists a review reserve of one third of the remaining shared
+requests, bounded to 3–24; legacy children retain their three-request reserve.
+All child requests, including transport retries and auxiliary calls, respect it
+and preserve a separate worker closing slot. This does not increase configured
+attempt limits, deadlines or the task's total allowance. The parent receives
+bounded recorded browser observations and verification results, with missing,
+excerpted and potentially stale evidence marked. Its own full source inspection
+and fresh verification remain required; guidance targets missing/risky behavior
+instead of blindly replaying every recorded worker interaction.
+
+The malformed check used nested `powershell -Command` with C-style escaping.
+PowerShell accepted the outer syntax while parsing a different inner program.
+Preflight now rejects nested inline/encoded PowerShell checks and asks for direct
+PowerShell or an explicit script file; explicit verification also applies this
+preflight to saved contracts without executing invalid text. A separate mistake
+was `expected: "exit 0"`, which is a literal stdout requirement, not an exit-code
+expectation. New command checks accept an empty expected value as omission, and
+help explains the distinction. Existing nonempty/frozen requirements are retained.
+Harness-generated preflight rejection ends recovery as incomplete; script errors
+remain eligible for ordinary repair. These changes do not certify the original
+shopping-list app or retroactively pass its failed checker.
+
+### Jev research relevance extension
+
+At the user's request for another Jev feature to test in the morning, `web_search`
+now optionally assesses relevance of up to eight existing result snippets in one
+metered Jev batch. High-relevance candidates move first; all results are retained.
+Uncertainty, missing answers and outages preserve provider order. The activity
+detail exposes the judgment and structured scores remain bound to source URLs.
+Coding tasks and connected Google content skip this step. The 2.5-second timeout,
+shared request reserve and cancellation remain authoritative. This does not verify
+truth or freshness and never triggers answer rewriting. See
+`docs/JEV-TARGETED-CHECKS.md` for the adapted mechanism, thresholds and test limits.
+
+### Windows model publication and morning preview
+
+The full regression uncovered a transient Windows `EPERM` renaming a completed
+download directory from `.downloads` to its managed model destination. Downloads
+and imports now share a bounded publication retry (20/40/60/80/100 ms; 300 ms total),
+only for Windows sharing errors. Every attempt rechecks path confinement, missing
+destination and cancellation; it never overwrites an existing model. Seven new
+regressions cover recovery, exhaustion, Stop, concurrent destination creation,
+redirected staging and imports. The focused model suites passed 31/31.
+
+The current isolated preview is `.release/coding-timeline-20261012/.next-timeline`.
+The real-Electron timeline regression passed with saved ordering, appended live
+worker output, follow-scroll, manual scroll preservation, review-pending state and
+reopen persistence. It also retained artifact/navigation/approval checks. Proof:
+`.release/coding-timeline-20261012/tests/.tmp/ui-coding-orchestration/proof.json`;
+log: `tests/.tmp/coding-timeline-ui.log`. Application-only captures were inspected.
+
+The extended real-Electron Jev regression passed all advisory, source-check,
+recovery and theme cases. Its new search fixture made one relevance batch and one
+separate final advisory review, retained both search results, promoted the relevant
+result and displayed `Jev relevance ranked` without rewriting the response.
+Proof/capture: `.release/coding-timeline-20261012/tests/.tmp/ui-jev-review/`
+(`search-relevance-proof.json`, `search-relevance-ranked.png`); log:
+`tests/.tmp/coding-timeline-jev-ui.log`. These use local mock providers and isolated
+profiles; they do not measure live Jev accuracy or certify the user's generated app.
+
+Final regression: **1,371 passed, zero failed, one POSIX-only skip** (1,372 total),
+in `tests/.tmp/coding-timeline-tests-final2.log`. TypeScript passed; full ESLint
+reported zero errors and 31 warnings, with the later changed files separately
+passing targeted lint. Final production build and bundle passed; logs are
+`tests/.tmp/coding-timeline-build-final2.log` and `coding-timeline-bundle-final2.log`
+in the same folder. The earlier full runs exposed the Windows publication issue;
+the final successful run includes its fix. One earlier vision security-fixture
+setup returned HTTP 500 instead of its expected symlink error; the unchanged fixture
+passed both focused and final full suites. The UI-tested production code changed
+only in model publication before the final rebuild, covered by the new regressions.
+`.release/Spustit-coding-test.cmd` now selects this preview. Close the old process,
+launch it and begin a new task; older malformed frozen checks are not rewritten.
+No installer, release or Git push was made for this overnight development work.
+
+### Coding workers and the native browser
+
+The next task-list test exposed a deterministic tool-policy omission:
+`workerPolicy.ts` allowed coding children to write and run commands but omitted
+`browser`. The desktop had the native bridge and Mia's unrestricted profile
+allowed tools, yet the delegated catalog and direct execution both filtered it
+out. Read-only metadata from the reported profile showed zero browser calls in
+the two coding attempts. This confirms the missing built-in capability; it does
+not establish whether the separate `agent-browser` CLI was installed or tried.
+
+Coding children now receive the native browser when their bot profile permits it
+and the desktop bridge exists. The browser uses the child's own session and
+normal approvals; research/review delegates remain read-only. Guidance asks for
+interaction with the actual page rather than presenting a simulated copy of
+its logic as UI verification. No CLI installation or personal-profile changes
+are required. The focused Electron regression is `scripts/ui-coding-browser.mjs`.
+
+The child's browser events now carry their registered parent identity into the
+visible coding chat. The live panel still addresses the child's own browser
+session. Snapshots recover that same target; unrelated/stale runs cannot replace
+the current panel. Closing and reopening it preserves the child session.
+
+### Task-list run: invalid checker, budgets and auxiliary chats
+
+The later supplied task-list export exhausted **80/80 shared model requests**.
+It does not establish context-window exhaustion or the exact per-child stopping
+condition. Four coding children were registered, three `budget_exhausted` and one
+`needs_review`. The implementation also had a hidden 12-round child cap; it now
+uses the remaining shared budget with a parent reserve. Configured/Auto attempt
+limits, child timeouts and persistent shared accounting still apply.
+
+The fourth frozen acceptance command was natural language, `browser-based manual
+verification steps`. PowerShell could not resolve its first word. This led to
+attempts to create wrappers and repeated repairs even after actual browser checks.
+New Windows contracts now receive command-name availability checks in addition to
+syntax parsing, with candidate commands never executed and module autoload off.
+Older coding contracts receive the same preflight before delegation/completion.
+A recorded, unambiguously attributed top-level missing-command failure terminates
+as `needs_review`; ordinary application/script failures remain repairable. Failed
+checks stay failed. The helper does not prove what an executable does: a wrapper
+already present on PATH can pass availability lookup. The old contract is not
+rewritten. Start a new task to establish valid checks.
+
+Registered coding-child attempts were also included in the main chat catalog,
+although they already have inline coding details. This explains how auxiliary Mia
+attempts could appear as separate chats and all disappear with their parent.
+The main catalog now omits registered coding children, while their detail/history
+routes remain available. Deletion returns the actual removed family IDs; the UI
+clears their rows, drafts and bot pointers together. Sequenced list reads cannot
+restore stale rows after a delete or overwrite a newer refresh. Independent chats
+and research delegates are retained. The exact user's deletion sequence was not
+reproduced against their personal database; validation uses isolated fixtures.
+
+New preview: `.release/coding-browser-20261011/.next-browser`. Production build and
+bundle passed. Full regression: **1,340 passed, zero failed, one POSIX-only skip**
+(1,341 total). After narrowing checker-error attribution, **46 final targeted checks
+passed**, covering ordinary script failures, terminal missing commands, cancellation,
+contract preflight and the extended worker budget. TypeScript and ESLint passed.
+Primary logs are `tests/.tmp/coding-browser-tests-final.log`,
+`coding-browser-build.log`, `coding-browser-bundle.log`, and
+`coding-browser-recovery-final.log` in the same directory. These are local harness
+measurements with mocked model providers, not a measure of live model accuracy.
+
+The real desktop entry point (`electron/main.js`) passed the new browser regression:
+five native browser actions changed the actual page DOM and confirmed localStorage
+after reopening it. The child's live panel appeared in the visible chat, closed and
+reopened the same session, and Spark independently read and verified the result.
+No browser session/window leaked. Own-application captures were visually checked.
+Log: `tests/.tmp/coding-browser-ui.log`; proof and captures:
+`.release/coding-browser-20261011/tests/.tmp/ui-coding-browser-1791756223583/`.
+The first passing run's screenshot raced renderer paint; the fixture now waits for
+paint before capturing. The final rerun passed without product changes.
+
+The existing isolated Electron conversation-reset regression also passed against
+this preview, including a stale pre-delete sidebar response, delayed DELETE while
+navigating to another chat, stale snapshots/streams, drafts, New chat and bot
+switching. Independent chats remained visible after deleting the active chat.
+Log: `tests/.tmp/coding-browser-conversation-ui.log`; own-application captures:
+`.release/coding-browser-20261011/tests/.tmp/ui-conversation-reset/`.
+The launcher `.release/Spustit-coding-test.cmd` now selects this preview; its
+`start-local-fix.mjs --check` passed without opening the personal profile.
+No installer/release was made. Close the prior app and use a new task for testing.
+
+### Verification recovery from the expense-app test
+
+The subsequent expense-app export (`mv4b8kfsukysam`) did include Spark as the
+orchestrator. Its frozen external-resource command contained malformed nested
+PowerShell quoting and failed with `TerminatorExpectedAtEndOfString`. The file,
+two substring checks and independent HTML syntax/page-load check passed; none of
+those alone proves the full interactive acceptance criteria. Seven repeated
+verifications retained the same failed command. The model tried to replace the
+frozen contract, which was correctly refused, while completion kept retracting
+its explanations. The generic stagnation guard eventually stopped the run after
+69 shared requests. Jev answer review was not applicable to this coding workflow;
+it was not the source of the correction loop. This is evidence from the supplied
+run, not a live provider benchmark.
+
+The fix validates Windows command-check syntax before saving a new contract,
+without executing candidate commands. Completion retains failure explanations
+and bounds recovery against unchanged verification inputs instead of repeatedly
+rerunning the same failed check. Frozen criteria and normal command approvals
+remain authoritative. Worker prose retains its original bot identity and any
+unconfirmed status. Expanded Run details scrolls with the conversation rather
+than sticking over its own content.
+
+Replacement preview source: `.release/verification-recovery-20261011`, output
+`.next-recovery`. Final full suite: **1,325 passed, zero failed, one POSIX-only skip**
+(1,326 total). TypeScript, ESLint (zero errors, 31 existing warnings), production
+build and bundle passed. Logs: `tests/.tmp/verification-recovery-tests-final.log`,
+`verification-recovery-typecheck.log`, `verification-recovery-lint.log`,
+`verification-recovery-build-final.log` and `verification-recovery-bundle-final.log`
+in the same directory. The initial full run exposed an overly verbose tool help
+string that crowded 16k contexts, one obsolete retraction assertion and a transient
+Windows config-fixture rename lock. The final help is shorter than the original;
+the context assertions stayed unchanged and passed. No credentials or personal
+conversation records were changed.
+
+The focused real-Electron workflow passed using isolated profiles and local mock
+providers, with no browser console errors. It verified automatic routing, live
+worker text/code, child approvals and independent source review, followed by
+synthetic interrupted-worker transitions: original prose and its warning stay
+visible, repairs append, and unconfirmed prose has no read-aloud action. Expanded
+Run details uses a static summary which leaves the viewport while scrolling.
+The receipt capture was visually checked using the application's own surface.
+Log: `tests/.tmp/verification-recovery-ui.log`; proof and captures:
+`.release/verification-recovery-20261011/tests/.tmp/ui-coding-orchestration/`.
+An initial UI fixture exceeded the existing 12-criterion limit; it was corrected
+to use 12 longer criteria before the passing run, without a product change.
+UI script syntax and lint checks also passed. These checks validate harness
+behavior, not live model or Jev accuracy.
+
+`.release/Spustit-coding-test.cmd` now selects this preview. Close the installed
+app before launching it with existing settings/history. Test the expense task
+as a new task: the older run still contains its original frozen malformed check.
+No installer or release was created; the previous preview remains intact.
+
+### Follow-up fixes from the first user test
+
+The reported todo edit ran as a standalone Mia task, not a hidden Spark review.
+The preceding creation had a Spark-owned coding task, passing checks and Jev N/A;
+the edit had no coding-team receipt and only the automatic HTML syntax/page-load
+check recorded by `verify_task`. That check alone does not prove edit/persistence
+behavior. The local routing log selected `continue_code` with confidence 0.79;
+its exact selected probability was not logged, so it cannot be reconstructed as a
+measured value. The old code offered duplicate current-bot/team options and could
+fall back to solo work when its decision threshold was not met.
+
+The router now removes equivalent destinations and preserves an existing permitted
+coding team on uncertainty/unavailability, with current access rechecked. Explicit,
+confident direct-answer decisions still allow explanations without a coding run.
+New decision metadata records the selected probability, confidence and policy result
+without prompts. The regression uses synthetic probability 0.84/confidence 0.79;
+this is a boundary fixture, not the original provider response or an accuracy claim.
+
+The answer's relative `todo.html` link previously navigated the whole app to Next's
+404. Chat Markdown now opens workspace-relative files through the existing side
+panel using the owning run's workspace; the explicit HTML Open action still opens
+the default application. Invalid/traversing/absolute local links do not receive file
+access. External HTTP(S) links stay external. Electron additionally restricts main
+window navigation to the chat shell, and a fallback not-found page offers Return to
+chat. The worker button now uses the shared theme and says Open coding details;
+its existing delegated-session view has Back to parent chat.
+
+Earlier isolated preview: `.release/automatic-team-fix-20261011/.next-fix`.
+Full regression passed: **1,313 passed, zero failed, one POSIX-only skip** (1,314 total).
+TypeScript, full ESLint (zero errors, 31 existing warnings), production build and
+bundle passed. Logs: `tests/.tmp/team-fix-{tests,typecheck,lint,build,bundle}.log`.
+Expanded real-Electron validation exited 0 with local mock providers and no console
+errors. It covered worker/parent file-link ownership, explicit HTML Open, a missing
+file retaining the shell/draft, light/dark/black button styling, exact-parent return,
+the low-confidence coding continuation with independent review, and navigation races.
+Native shell navigation blocked a legacy relative link while the composer remained
+editable with real keyboard input. A programmatically forced 404 returned to chat
+without losing history. Stop cancelled parent and child; Continue kept the original
+task/team, reviewer model and expected Ask preflight without a new routing judgment.
+Log: `tests/.tmp/team-fix-ui.log`; proof and own-application captures:
+`.release/automatic-team-fix-20261011/tests/.tmp/ui-coding-orchestration/`.
+The final fixture loads the production navigation guard through an opt-in test-shell
+flag; this avoids unsupported dynamic imports in Playwright's Electron evaluation.
+It checks the native guard last to avoid Playwright locator navigation auto-waits
+after a deliberately blocked link. Both UI scripts passed syntax and lint checks.
+These checks validate harness behavior, not live model or Jev accuracy.
+At that checkpoint `.release/Spustit-coding-test.cmd` targeted this fixed preview. Its path check
+passed without opening the personal profile. Close the installed Spark before manual
+launch, which uses existing settings/history. No installer or release was created.
+The previous preview remains intact; no personal profile
+or conversation data was edited during diagnosis or testing.
+
+### Development features
+
+- **Automatic teams:** the composer and Agent settings have no routing/team mode menus.
+  One bounded Jev `task_route` decision uses permitted bot descriptions to select a
+  coding worker, a non-coding specialist, or the current bot. Coding opens in the
+  worker's chat; the saved main orchestrator (Spark by default) reviews with its own
+  model. Profile model assignments remain unchanged.
+  The main bot plans, dispatches
+  one writable worker at a time, reads its actual files and verifies them. Root request
+  budgets, immutable criteria, writer reservations, approvals and Stop apply across
+  children; three requests remain reserved for the parent. New automatic tasks have
+  no separate fixed repair count. Continue keeps the budget and original policy,
+  including legacy repair caps. Registered coding roots/children skip Jev plan and
+  answer review and persist a neutral `Jev: Not applicable` receipt; initial intent
+  classification remains available. Read-only research workers stay separate. Implementation and
+  evidence limits: [CODING-ORCHESTRATION.md](CODING-ORCHESTRATION.md).
+- **Automatic coding checks:** existing project test/typecheck/build scripts plus supported
+  syntax checks join completion verification. No installation occurs. Exact commands and
+  selected source/configuration hashes bind Ask approvals. Skipped checks appear in
+  Run details > Verification limits. See [CODING-VERIFICATION.md](CODING-VERIFICATION.md).
+- **Diff and guarded Undo:** `lib/fileChanges.ts` records durable before/after snapshots
+  for `write_file` / `edit_file`; receipts link to Changes beside Current file. Undo
+  checks current hashes, original integrity, confinement and idle workspace ownership,
+  then restores one original or removes one created file. It preserves newer edits;
+  editor Save shares the transaction guard. Limits: UTF-8 text, 2 MiB/side, 256 MiB per
+  profile, no shell/binary Undo. Snapshots survive context compaction/restart and follow
+  chat deletion. API is explicitly included in `httpPerimeter.ts`.
+- **Benchmark:** five small bilingual tasks run through the real harness against isolated
+  mock providers by default. Independent outcomes, run status, time and usage remain
+  separate. Explicit real mode uses only supplied benchmark configuration. Jev front
+  evaluation preserves context and distinguishes abstentions/outages. These fixtures
+  measure harness behavior; no paid model-quality or Jev accuracy claim was made.
+  See [AGENT-BENCHMARK.md](AGENT-BENCHMARK.md).
+- **CI:** pipeline targets `windows-arm64`, deduplicates branch/MR pipelines correctly,
+  verifies native Node/runner/modules and serializes packaging. The runner is prepared,
+  not registered or installed as a service. See [WINDOWS-ARM64-RUNNER.md](WINDOWS-ARM64-RUNNER.md).
+
+Earlier preview source/build: `.release/automatic-team-20261011`, with `.next-team` output.
+Native ARM64 validation: **1,304 passed, zero failed, one POSIX-only skip** (1,305 total).
+After that suite, snapshot recovery was corrected to refresh conversation/team metadata;
+its focused `chat-view` suite passed 10/10, including the new stale-label regression.
+Final TypeScript, full ESLint (zero errors, 31 existing warnings), last-change lint,
+production build and desktop bundle passed. Logs: `tests/.tmp/automatic-team-{tests,
+recovery,typecheck,lint,final-lint,build,bundle}.log`. The initial suite overlapped a
+guide regeneration and hit a transient Windows download-fixture rename lock; the
+frozen rerun passed without a product change to downloads.
+The final real-Electron workflow exited 0 with a clean isolated profile and no saved
+coding-team configuration. It covered descriptor-based routing, worker-hosted prose
+and live code, child-bound Ask approvals, independent parent source-read recovery,
+Jev N/A, contextual continuation after an explanation, ordinary specialist routing,
+neutral uncertainty/outage handling and navigation cancelling a pending decision
+without losing the new draft. Stop cancelled both parent and child. Continue retained
+the original task/team and reviewer model, requested the expected preflight command
+approval, made no new `task_route` call, and stopped both resumed runs cleanly.
+There were no console/provider errors. Log: `tests/.tmp/automatic-team-ui.log`;
+proof and own-application captures:
+`.release/automatic-team-20261011/tests/.tmp/ui-coding-orchestration/`.
+`parent-reviewed.png` was visually inspected. Earlier fixture attempts assumed the
+wrong Continue request field, omitted its preflight approval and raced navigation;
+the corrected fixture awaits actual UI readiness and records the retained task/team.
+No product changes were needed after the final production build for these fixes.
+The preview excludes personal profiles, private environment files and conversation
+databases. Automated checks use temporary profiles and local mocks.
+At that checkpoint, `.release/Spustit-coding-test.cmd` targeted this earlier preview
+and its `--check` passed without opening the personal profile. The launcher now uses
+the follow-up fix preview documented above. No new installer, release or paid API call.
+
+### Automatic task routing and worker-hosted coding
+
+The user requested semantic recognition of short, multilingual and misspelled
+requests, then visible implementation in the coder's chat while the main bot reviews.
+`lib/taskRouting.ts` asks one bounded Jev Choice (`task_route`) through `judgeStart`:
+`stay`, `unclear`, permitted `job_N`/`code_N` options and, where applicable,
+`continue_code`. Options use bot descriptions and actual tool/team eligibility,
+not hard-coded names or keyword lists. The single attempt has a 2.5-second deadline,
+a 3,000-character prompt bound and an 8,000-byte state ceiling. Selected probability
+>=0.85 and confidence >=0.75 are application thresholds, not measured accuracy.
+Missing configuration, unavailable or uncertain judgments retain the current chat
+and show a neutral routing explanation. A persisted coding team keeps its reviewer
+after current eligibility checks; uncertainty must not downgrade it to solo coding.
+Equivalent current-bot/team destinations are deduplicated. A confident direct-answer
+decision can still stay solo. `routing.task_decision` records choice, selected
+probability, confidence and the policy outcome without prompt text.
+See [CODING-ORCHESTRATION.md](CODING-ORCHESTRATION.md).
+
+The UI always requests automatic routing, without a mode menu or a second specialist
+confirmation dialog. Explicit tool handoffs retain their separate approval path.
+`POST /api/bots/suggest` returns `automatic: true` with either a `coding` pair or a
+`suggestion`. Coding creation/send uses `codingTask: true, codingMode: "automatic"`;
+creation includes the chosen `codingWorkerBotId` and source provenance. The API and
+old intent helper retain compatibility with earlier explicit-mode clients; those
+modes are not current UI instructions.
+
+`coding_routes` persists identities, provenance and routing policy only. Only the
+currently submitted prompt and attachments enter a new chat. The earlier broad
+context-transfer proposal was rejected by automatic approval review and was not
+implemented. Source account provenance still constrains recipients. Tool/team/grant
+checks repeat before routing and execution, including changes during classification.
+The active root run belongs to the main bot; writable children retain their own
+profiles, approvals and run IDs. Bot models/connections are not rewritten by routing.
+
+The UI renders real worker prose alongside the main bot's planning/review, previews
+child code while generated and restores activity after navigation. Coding metadata
+is per run; same-bot read-only research delegates are not treated as coding workers.
+Worker reasoning and tool payloads are excluded from its displayed answer. Public
+prose stays visible across retries, including rejected or interrupted rows explicitly
+marked as not accepted as final; those rows have no Read aloud control. A
+contextual coding follow-up finds the latest coding run in the same chat, even after
+an explanation, and retains that pair and its own history without copying a prior
+transcript elsewhere. An ordinary explanation does not inherit a coding label.
+
+Automatic tasks pin `repairPolicy: "budget"`. The main bot requests repairs based
+on its source inspection and real check results, within the shared request/time
+limits. Dispatch requires at least five requests; three remain reserved for the
+parent. Continue preserves policy and consumption, including fixed caps on old tasks.
+
+`lib/reviewApplicability.ts` identifies actual persisted coding roots and registered
+children. They skip plan review and final `review_answer`; initial intent judgments
+remain available. `RunReceipt.jevReview` stores
+`{ applicability: "not_applicable", reason: "coding_orchestration" }`. UI, exports
+and journals show `Jev: Not applicable` neutrally. This does not certify the code:
+failed commands, missing reads, stops and incomplete review keep their real outcomes.
+Ordinary tasks and read-only research workers remain reviewable. Stored historical
+Jev judgments are preserved rather than relabelled.
+
+Reference mechanisms adapted from [Pydantic's TypeSafe integration](https://pydantic.dev/docs/ai/models/typesafe/):
+typed finite decisions, bounded input and explicit uncertainty, with thresholds to
+be evaluated on labelled application data. The existing TypeScript transport
+implements these; no Python/Pydantic dependency was added. The documentation's
+examples are not local measurements, and no live-routing accuracy is claimed.
+
+### Earlier automatic-coding preview validation (superseded UI policy)
+
+The intent fixture contains 41 development scenarios across 14 language labels;
+mock tests exercise transport and policy, not live Jev classification accuracy.
+Native ARM64 validation: **1,286 passed, zero failed, one POSIX-only skip** (1,287
+total); TypeScript passed, full ESLint had zero errors and the same 31 existing
+warnings. Fresh isolated production build and bundle passed. Logs are
+`tests/.tmp/coding-auto-{tests,typecheck,lint,build,bundle}.log`. The previous preview
+remains intact; this change has no new installer or release.
+
+The fresh real-Electron test passed auto routing from a third bot, a mixed-language
+typo prompt, the worker-owned chat, real worker prose/code before approval, child-bound
+Ask approvals, the missing-source-read recovery, independent main-bot checks, Current
+bot override, disabled auto mode, restoration after navigation, stale-decision
+cancellation and parent Stop aborting the child's held HTTP stream. Console and mock
+provider errors were empty. Proof and application-only captures are in
+`.release/coding-auto-20261011/tests/.tmp/ui-coding-orchestration/`; log:
+`tests/.tmp/coding-auto-ui.log`. The launcher path check passed without opening the
+personal profile. Test-only corrections matched the stored `bot_snapshot` shape,
+included the expected advisory review with Jev enabled, and matched the latest user
+request rather than a marker also present in the bot's existing workspace journal.
+No product fixes were required after the final build. No live provider calls were made.
+
+### Coding-review correction after the user's test
+
+The reported HTML run produced the file and passed its final four checks, but the
+main bot had implemented the task itself before dispatch and never read the current
+source after the worker returned. Its hash command did not satisfy source review.
+The one review reminder had already been spent on missing delegation; the final
+explanation was then withdrawn. This was an orchestration failure, not a parent
+Jev judgment. Personal run metadata was inspected read-only; it was not copied here.
+
+The correction excludes built-in file writes from the opted-in main bot and checks
+for missing source reads before explicit parent verification can ask for approval
+or run commands. Separate phase/worker reminders are bounded to three per run.
+Terminal incomplete review preserves the final explanation and receives a specific
+Code review incomplete notice, including compatible historical errors. Continue
+retains its baseline verification path; old command-only tasks with recorded worker
+artifacts retain a usable review scope. Ordinary chats retain direct coding tools.
+See [CODING-ORCHESTRATION.md](CODING-ORCHESTRATION.md) for evidence boundaries.
+
+Correction validation on Windows ARM64: **1,263 passed, zero failed, one POSIX-only
+skip** (1,264 total); TypeScript passed; full ESLint had zero errors and 31 existing
+warnings. A fresh isolated production build and bundle passed. Logs are
+`tests/.tmp/coding-review-fix-{tests,typecheck,lint,build,bundle}.log`.
+
+The expanded real-Electron mock test passed configuration/model routing, worker
+Ask approvals, real file writes, deliberately premature parent verification
+(refused before approval), recovery through reading and successful fresh checks,
+and parent Stop cancelling the child. Proof and app-only captures are under
+`.release/coding-review-fix-20261011/tests/.tmp/ui-coding-orchestration/`; the log is
+`tests/.tmp/coding-review-fix-ui.log`. The test initially queried raw tool rows from
+the presentation API; its assertion was corrected to use the API's `toolCalls`.
+No product change was needed for that test-script error. These are harness tests
+with local mock models, not evidence of live model quality. The launcher above now
+selected that corrected build at the time; the previous preview was left intact.
+
+### Earlier development validation, before the coding-review correction
+
+- Native Windows ARM64: **1,253 tests passed, zero failed, one POSIX-only permission
+  test skipped** (1,254 total); TypeScript passed; ESLint had zero errors and 31
+  existing warnings. Log files: `tests/.tmp/coding-final-tests.log`,
+  `coding-final-typecheck.log` and `coding-final-lint.log` in the same directory.
+- Fresh isolated production build and bundle passed (`coding-final-build.log`,
+  `coding-final-bundle.log`). Native Node, SQLite, canvas and sharp checks passed;
+  `tests/.tmp/ci-host-proof.json` records the ARM64 host. No new installer was built.
+- Real-Electron `scripts/ui-coding-orchestration.mjs` passed with local mock
+  providers: saved main/worker configuration, model routing, child-bound Ask
+  approvals, real file writes, fresh parent reads/checks and parent Stop cancelling
+  the active worker. The parent receipt keeps its own changes separate from direct
+  worker changes; Continue cannot double-count older attempts.
+- Real-Electron `scripts/ui-file-changes.mjs` passed: durable snapshots and receipt
+  links, diff history, light/dark/narrow layouts, rejection of Undo over a later
+  edit, manual editor Save, successive original restoration and removal of a file
+  created by the agent without deleting its sibling. Screenshots/proofs for both
+  scripts are under the preview's `tests/.tmp/ui-coding-orchestration/` and
+  `tests/.tmp/ui-file-changes/`; logs are `tests/.tmp/coding-final-ui-*.log` in the
+  main checkout. Captures use only the application's own Electron surface.
+- The five-task mock benchmark passed 5/5 on final code; report:
+  `tests/.tmp/coding-final-benchmark/report.md`. The Jev front fixture has 12
+  development labels and passed dry validation. No paid provider calls or live
+  model-quality/Jev-accuracy calibration was performed.
+- `git diff --check` passed. Work remains on `codex/coding-orchestration`, without
+  a new commit, push, release or installer. CI configuration was inspected locally;
+  GitLab server-side validation, runner registration and its first real job remain
+  pending. Native Intel/AMD execution was not tested in this development round.
+
 ## Current release checkpoint — 11 October 2026, 1.6.0
 
 Version **1.6.0** follows 1.5.0. See [release notes](RELEASE-1.6.0.md) for downloads,

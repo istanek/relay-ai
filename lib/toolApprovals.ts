@@ -17,6 +17,8 @@ import { resolveInside, MAX_READ_BYTES } from "./workspace";
 import { destructiveCommand, keyStoreReach, mcpServerReach } from "./commandSafety";
 import type { CommandRisk } from "./types";
 import { log } from "./log";
+import { codingParentRun } from "./codingOrchestrationState";
+import { assertProjectCheckInputs, type ProjectCheckPlan } from "./projectChecks";
 
 type Pending = { request: ToolApprovalRequest; decide: (approved: boolean) => void; verify: () => string };
 const shared = globalThis as typeof globalThis & { sparkToolApprovals?: Map<string, Pending> };
@@ -41,6 +43,7 @@ function approvalBinding(request: ToolApprovalRequest, context: ToolContext): st
   // A schedule binds the bot that will own it: a model or connection change before the decision invalidates the request.
   const target = request.handoff ? getBot(request.handoff.to.id) : request.schedule ? getBot(request.schedule.bot.id) : null;
   const targetEndpoint = target ? resolveEndpoint(target.endpoint || endpoint.id) : null;
+  if (request.tool === "verify_task" && request.args.projectChecks) assertProjectCheckInputs(request.args.projectChecks as ProjectCheckPlan, request.workspace);
   let file: unknown = null;
   if (["write_file", "edit_file"].includes(request.tool) && typeof request.args.path === "string") {
     const target = resolveInside(request.args.path, request.workspace);
@@ -57,7 +60,8 @@ function approvalBinding(request: ToolApprovalRequest, context: ToolContext): st
   // permission set. OAuth credential refresh is not a grant change.
   return digest({ runId: run.id, actor, profile, endpoint, model: context.model || profile.model || run.model,
     target, targetEndpoint, targetModel: target ? target.model || context.model || run.model : null,
-    grants: googleAccountsForBot(actor).map(account => ({ id: account.id, services: account.services, calendarIds: account.calendarIds })), file });
+    grants: googleAccountsForBot(actor).map(account => ({ id: account.id, services: account.services, calendarIds: account.calendarIds })), file,
+    ...(request.tool === "verify_task" ? { contract: getAgentState(request.conversationId).contract } : {}) });
 }
 
 function persistApproval(request: ToolApprovalRequest, context: ToolContext): () => string {
@@ -82,7 +86,11 @@ function expireApproval(id: string, reason: string) {
 }
 
 export function pendingApprovals(conversationId: string) {
-  return [...pending().values()].map(entry => entry.request).filter(request => request.conversationId === conversationId && getRun(request.runId)?.status === "running");
+  return [...pending().values()].map(entry => {
+    const parentRunId = codingParentRun(entry.request.runId);
+    return parentRunId ? { ...entry.request, parentRunId } : entry.request;
+  }).filter(request => getRun(request.runId)?.status === "running" &&
+    (request.conversationId === conversationId || getRun(request.parentRunId ?? "")?.conversation_id === conversationId));
 }
 
 export function decideApproval(id: string, runId: string, approved: boolean) {
@@ -107,13 +115,16 @@ export function decideApproval(id: string, runId: string, approved: boolean) {
   pending().delete(id);
   log("info", "approval.decided", { runId, tool: entry.request.tool, approved, risk: entry.request.risk?.kind ?? null });
   // Declining a transfer, a schedule or a browser action is an answer the agent continues from; declining an action stops the run.
-  if (!approved && !entry.request.handoff && !entry.request.schedule && !entry.request.browser) stopRun(runId);
+  if (!approved && !entry.request.handoff && !entry.request.schedule && !entry.request.browser) {
+    stopRun(runId);
+    const parent = codingParentRun(runId); if (parent) stopRun(parent);
+  }
   entry.decide(approved);
 }
 
 /** Commands an action would run: the command itself, a fused verification, or the contract's command checks. */
-function actionCommands(tool: string, args: Record<string, unknown>, checks: { target: string }[]): string[] {
-  const commands = checks.map(check => check.target);
+function actionCommands(tool: string, args: Record<string, unknown>, checks: { target: string; script?: string }[]): string[] {
+  const commands = checks.flatMap(check => [check.target, ...(check.script ? [check.script] : [])]);
   if (tool === "run_command" && typeof args.command === "string") commands.push(args.command);
   if (typeof args.verify_command === "string") commands.push(args.verify_command);
   return commands;
@@ -198,7 +209,8 @@ async function askConsent(request: ToolApprovalRequest, context: ToolContext): P
 
 export async function approveCodingAction(tool: string, args: Record<string, unknown>, context: ToolContext, workspace: string): Promise<void> {
   const ask = harnessSettings().approvalMode === "ask";
-  const checks = tool === "verify_task" ? getAgentState(context.conversationId).contract?.checks.filter(check => check.kind === "command") ?? [] : [];
+  const checks = tool === "verify_task" ? Array.isArray(args.checks) ? args.checks as { target: string; script?: string }[]
+    : getAgentState(context.conversationId).contract?.checks.filter(check => check.kind === "command") ?? [] : [];
   // Auto mode still pauses for a command that reaches beyond the task: ending other processes, deleting outside the
   // workspace, power, disks or registry, the app's saved keys, or an encoded command; and for a script that reaches
   // for the keys, before it is written.
@@ -211,7 +223,7 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   if (!context.runId) throw new Error("Ask for approval requires an active agent run; no action was executed.");
   const { signal, resume } = pauseRunForApproval(context.runId);
   const request: ToolApprovalRequest = { id: randomUUID(), runId: context.runId, conversationId: context.conversationId,
-    tool, workspace, args: structuredClone(checks.length ? { checks } : args), created: Date.now(), ...(risk ? { risk } : {}) };
+    tool, workspace, args: structuredClone(checks.length ? { ...args, checks } : args), created: Date.now(), ...(risk ? { risk } : {}) };
   log("info", "approval.requested", { runId: context.runId, tool, mode: ask ? "ask" : "auto", risk: risk?.kind ?? null });
   const abortSignal = context.signal ? AbortSignal.any([context.signal, signal]) : signal;
   try {

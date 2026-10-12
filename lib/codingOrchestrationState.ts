@@ -1,0 +1,90 @@
+import { createHash } from "node:crypto";
+import { db, getRun, getSetting, listMessages, listRuns, setSetting } from "./db";
+import { getBot } from "./bots";
+import { resolveEndpoint } from "./provider";
+import { taskContext } from "./taskCoordinator";
+import { splitHandle } from "./observations";
+import type { BotProfile } from "./botTypes";
+
+export type CodingOrchestrationConfig = { orchestratorBotId: string; workerBotId: string; maxRepairs: number; autoRouting: boolean };
+type Pinned = CodingOrchestrationConfig & { worker: BotProfile; endpoint: string; model: string; connectionHash: string; repairPolicy?: "budget" };
+const defaults: CodingOrchestrationConfig = { orchestratorBotId: "spark", workerBotId: "spark", maxRepairs: 1, autoRouting: false };
+export function codingOrchestrationConfig(): CodingOrchestrationConfig {
+  const raw = getSetting("coding.orchestration");
+  return raw ? { autoRouting: true, ...JSON.parse(raw) } : { ...defaults };
+}
+export function validateCodingConfig(value: unknown): CodingOrchestrationConfig {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Choose a coding orchestrator and worker.");
+  const v = value as Record<string, unknown>;
+  if (Object.keys(v).some(key => !["orchestratorBotId", "workerBotId", "maxRepairs", "autoRouting"].includes(key))) throw new Error("Unknown coding setting.");
+  if (v.autoRouting !== undefined && typeof v.autoRouting !== "boolean") throw new Error("Choose whether to route coding requests automatically.");
+  if (![v.orchestratorBotId, v.workerBotId].every(id => typeof id === "string" && id.length > 0 && id.length <= 100)) throw new Error("Choose both coding bots.");
+  if (!Number.isInteger(v.maxRepairs) || Number(v.maxRepairs) < 0 || Number(v.maxRepairs) > 2) throw new Error("Choose zero to two coding repair attempts.");
+  const config = v as CodingOrchestrationConfig, main = getBot(config.orchestratorBotId), worker = getBot(config.workerBotId);
+  for (const name of ["set_task_contract", "read_file", "verify_task"]) if (main.tools && !main.tools.includes(name)) throw new Error(`${main.name} needs ${name} for coding orchestration.`);
+  if (worker.tools && !worker.tools.some(name => ["write_file", "edit_file", "run_command"].includes(name))) throw new Error(`${worker.name} needs file editing or command tools.`);
+  return { orchestratorBotId: main.id, workerBotId: worker.id, maxRepairs: config.maxRepairs, autoRouting: v.autoRouting !== false };
+}
+export function saveCodingOrchestrationConfig(value: unknown) {
+  const config = validateCodingConfig(value); setSetting("coding.orchestration", JSON.stringify(config)); return config;
+}
+export const codingConnectionHash = (endpoint: ReturnType<typeof resolveEndpoint>) => createHash("sha256").update(JSON.stringify(endpoint)).digest("hex");
+export function prepareCodingConfig(value = codingOrchestrationConfig(), fallback?: { endpoint?: string; model?: string }, automatic = false): Pinned {
+  const config = validateCodingConfig(value), worker = getBot(config.workerBotId);
+  const endpoint = resolveEndpoint(worker.endpoint || fallback?.endpoint), model = worker.model || fallback?.model || "";
+  if (!model) throw new Error("Choose a model for the coding worker.");
+  return { ...config, worker, endpoint: endpoint.id, model, connectionHash: codingConnectionHash(endpoint), ...(automatic ? { repairPolicy: "budget" as const } : {}) };
+}
+export function codingStore() {
+  const handle = db();
+  handle.exec(`CREATE TABLE IF NOT EXISTS coding_tasks (
+    task_id TEXT PRIMARY KEY REFERENCES agent_tasks(id) ON DELETE CASCADE,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, config TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS coding_workers (
+    run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+    task_id TEXT NOT NULL REFERENCES coding_tasks(task_id) ON DELETE CASCADE,
+    parent_run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, ordinal INTEGER NOT NULL,
+    UNIQUE(task_id,ordinal));
+    CREATE TABLE IF NOT EXISTS coding_worker_budgets (
+    run_id TEXT PRIMARY KEY REFERENCES coding_workers(run_id) ON DELETE CASCADE,
+    parent_reserve INTEGER NOT NULL CHECK(parent_reserve BETWEEN 3 AND 24));`);
+  return handle;
+}
+export function pinCodingConfig(runId: string, config: Pinned) {
+  const task = taskContext(runId), run = getRun(runId);
+  if (!task || !run || task.parentRunId) throw new Error("Coding mode requires a root run.");
+  codingStore().prepare("INSERT INTO coding_tasks VALUES (?,?,?)").run(task.taskId, run.conversation_id, JSON.stringify(config));
+  db().prepare("UPDATE agent_tasks SET owner_bot_id=? WHERE id=?").run(config.orchestratorBotId, task.taskId);
+}
+export function codingTask(runId?: string): (Pinned & { taskId: string; conversationId: string }) | null {
+  const task = taskContext(runId); if (!task || task.parentRunId) return null;
+  const row = codingStore().prepare("SELECT * FROM coding_tasks WHERE task_id=?").get(task.taskId) as { config: string; conversation_id: string } | undefined;
+  return row ? { ...JSON.parse(row.config), taskId: task.taskId, conversationId: row.conversation_id } : null;
+}
+export function codingConversation(conversationId?: string) {
+  return conversationId ? codingTask(listRuns(conversationId).find(run => run.status === "running")?.id) : null;
+}
+export function codingChildren(runId: string) {
+  const task = codingTask(runId); if (!task) return [];
+  return codingStore().prepare("SELECT r.*,w.ordinal FROM coding_workers w JOIN runs r ON r.id=w.run_id WHERE w.task_id=? ORDER BY w.ordinal").all(task.taskId) as (NonNullable<ReturnType<typeof getRun>> & { ordinal: number })[];
+}
+export function codingParentRun(childRunId: string): string | undefined {
+  return (codingStore().prepare("SELECT parent_run_id FROM coding_workers WHERE run_id=?").get(childRunId) as { parent_run_id: string } | undefined)?.parent_run_id;
+}
+/** Recorded mutation paths and explicit contract targets, never paths invented by worker prose. */
+export function codingArtifactPaths(runId?: string): string[] {
+  if (!runId) return [];
+  const paths = new Set<string>();
+  for (const child of codingChildren(runId)) for (const row of listMessages(child.conversation_id)) {
+    if (row.run_id !== child.id || row.role !== "tool" || !["write_file", "edit_file"].includes(row.name)) continue;
+    try { const value = JSON.parse(splitHandle(row.content).content); if (typeof value.path === "string") paths.add(value.path); } catch { /* Missing evidence stays missing. */ }
+  }
+  return [...paths];
+}
+export function codingInstruction(runId?: string): string {
+  const config = codingTask(runId); if (!config) return "";
+  const repairs = config.repairPolicy === "budget"
+    ? "You decide whether another repair is needed from source inspection and test results. Continue repairs until the original checks pass, a real blocker prevents progress, or the shared request/time budget is exhausted; there is no separate fixed repair count."
+    : `Use at most ${config.maxRepairs} repair attempts across this entire task including Continue.`;
+  return `\n\nCODING ORCHESTRATION: You plan and review; ${config.worker.name} implements. Briefly announce delegation, then use dispatch_coding_worker for implementation and code repairs; never write files yourself, including through shell. Define the original contract with a real command assertion and file_exists/file_contains output paths BEFORE dispatch; manual/browser steps belong in acceptance prose. Send a self-contained assignment. After handback, read all current resulting source files yourself (every needed page/line), inspect recorded workerEvidence, and run verify_task BEFORE your final answer. Worker prose, hashes and its checks cannot replace your source inspection or verification. Use browser observations to target missing or risky behavior instead of blindly repeating every worker interaction; excerpts and stale evidence do not prove coverage. Browser tests must exercise the actual page. Send concrete defects back for repair, then review again. ${repairs} Retain frozen checks. Announce completion only after review and checks pass; otherwise state precisely what remains unverified. A worker handback is not task completion. Shared budgets and approvals still apply.`;
+}

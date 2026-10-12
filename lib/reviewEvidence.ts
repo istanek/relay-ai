@@ -17,6 +17,7 @@ export type StateEvidenceItem = { id: string; tool: string; state: string; reque
  * the informational gap earlier_runs_omitted.
  */
 export const FEW_TOOL_ROWS = 3, EARLIER_ROWS = 8;
+export const RESEARCH_TOOLS: ReadonlySet<string> = new Set(["x_search", "web_search", "fetch_page"]);
 /** Rows the harness writes around a run's own actions (the lessons after it, recovery from a cut-off or interrupted
  * response). No answer claims them as work, so an earlier run's would only take a follow-up's few slots. */
 const EARLIER_SKIPPED: ReadonlySet<string> = new Set(["learn_run", "recover_output", "recover_stream"]);
@@ -77,14 +78,10 @@ export type PreparedEvidence = { evidence: StateEvidenceItem[]; index: EvidenceI
   /** Earlier runs' results supplied, and those considered but left out. */
   earlierRuns: number; earlierOmitted: number };
 
-/**
- * Share a bounded budget across observations instead of clipping every source at 1.8 KB. rows: this run's; earlierRows:
- * the conversation's earlier runs' (tool calls and results), used only when this run has at most FEW_TOOL_ROWS results.
- * suppliedBytes counts every result sent; originalBytes and omittedTools are this run's, as before earlier runs came in.
- */
-export function reviewEvidence(rows: Row[], budget = 18000, redact: (text: string) => string = text => text, earlierRows: Row[] = []): PreparedEvidence {
+/** Recorded calls only. Callers still match the result's tool name as well as its call ID. */
+export function reviewToolCalls(rows: Row[]): Map<string, { name: string; arguments: string }> {
   const calls = new Map<string, { name: string; arguments: string }>();
-  for (const row of [...earlierRows, ...rows]) {
+  for (const row of rows) {
     if (row.role !== "assistant" || !row.tool_calls) continue;
     try {
       const parsed = JSON.parse(row.tool_calls);
@@ -93,6 +90,51 @@ export function reviewEvidence(rows: Row[], budget = 18000, redact: (text: strin
       }
     } catch { /* Legacy records may not retain valid arguments. Never infer them. */ }
   }
+  return calls;
+}
+
+/**
+ * Local source inventory, independent of the general review's last-24-results and byte limits.
+ * Research commonly finishes with many recalls/file operations, which must not evict the pages
+ * its answer cites. Only prepareResearchChecks' bounded passages leave this process, never this
+ * whole inventory. Earlier runs retain the same few-result / newest-eight-candidate policy.
+ */
+export function researchEvidence(rows: Row[], redact: (text: string) => string = text => text, earlierRows: Row[] = []): StateEvidenceItem[] {
+  const results = (list: Row[]) => list.filter(row => row.role === "tool" && row.name !== "review_answer");
+  const current = results(rows);
+  const earlier = current.length <= FEW_TOOL_ROWS
+    ? results(earlierRows).filter(row => !EARLIER_SKIPPED.has(row.name)).slice(-EARLIER_ROWS) : [];
+  const calls = reviewToolCalls([...earlierRows, ...rows]);
+  const items = [...earlier.map(row => ({ row, earlier: true })), ...current.map(row => ({ row, earlier: false }))]
+    .filter(({ row }) => RESEARCH_TOOLS.has(row.name)).map(({ row, earlier }) => {
+      const call = calls.get(row.tool_call_id || "");
+      const paired = call?.name === row.name ? call : undefined;
+      const evidence: StateEvidenceItem = { id: row.id, tool: row.name, state: row.state,
+        requested_action: paired ? redact(paired.arguments) : null, action_excerpted: false,
+        result: redact(botToolText(row.name, splitHandle(row.content).content)), excerpted: false,
+        ...(earlier ? { earlier_run: true as const } : {}) };
+      return { evidence, key: paired ? JSON.stringify([row.name, actionKey(paired.arguments)]) : null };
+    });
+  // Compute retries before any truncation or redaction can collapse two different actions.
+  // A later failed attempt still supersedes an earlier result, just as in the general review.
+  const latest = new Map<string, string>();
+  for (let index = items.length - 1; index >= 0; index--) {
+    const { evidence, key } = items[index];
+    if (key === null) continue;
+    const replacement = latest.get(key);
+    if (replacement) evidence.superseded_by = replacement;
+    else latest.set(key, evidence.id);
+  }
+  return items.map(item => item.evidence);
+}
+
+/**
+ * Share a bounded budget across observations instead of clipping every source at 1.8 KB. rows: this run's; earlierRows:
+ * the conversation's earlier runs' (tool calls and results), used only when this run has at most FEW_TOOL_ROWS results.
+ * suppliedBytes counts every result sent; originalBytes and omittedTools are this run's, as before earlier runs came in.
+ */
+export function reviewEvidence(rows: Row[], budget = 18000, redact: (text: string) => string = text => text, earlierRows: Row[] = []): PreparedEvidence {
+  const calls = reviewToolCalls([...earlierRows, ...rows]);
   const results = (list: Row[]) => list.filter(row => row.role === "tool" && row.name !== "review_answer");
   const prepare = (row: Row) => ({ row, original: splitHandle(row.content).content, result: redact(botToolText(row.name, splitHandle(row.content).content)) });
   const all = results(rows), selected = all.slice(-24).map(prepare);

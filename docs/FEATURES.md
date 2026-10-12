@@ -49,8 +49,29 @@ the time.
 - **Delegation** (`delegate_tasks`) sends several bounded subtasks out at once. These workers are
   **read-only** and return findings for the caller to weigh. Use it for research and second
   opinions.
+- **Automatic task routing** uses one short Jev decision over the permitted bots' descriptions
+  and bounded role instructions. It compares the requested topic, depth, deliverable and
+  evidence needs, so quick news and deep technical research can reach different specialists.
+  A self-contained request can open the suitable specialist's chat without a routing menu.
+  Unclear requests and unavailable routing retain the current chat. If that chat already
+  has a coding team, it keeps its reviewer; uncertainty does not silently make the coder work alone.
+  A clear request for a direct answer stays with the selected bot.
+  Only your submitted message and attachments enter a new chat; earlier history is not copied.
+- **Coding cooperation** opens implementation work in the selected coder's chat. The saved main
+  orchestrator, or Spark by default, plans, sends work to the coder, reads the resulting source
+  and runs its own checks. Worker prose and live code appear alongside that review. A coding
+  follow-up keeps the same team and chat, even after an intervening explanation. Each bot keeps
+  its existing model and connection; a cloud main bot can review a local worker's code.
+  Workers run one at a time with the same action approvals. The main bot can request repairs
+  within the shared request/time budgets; there is no separate fixed repair count for new
+  automatic tasks. Continue preserves the task's remaining budget and any older repair cap.
 
-Both limits are enforced in code, not by asking the model nicely.
+Routing does not grant permissions. Team access, action approvals and budgets remain enforced.
+
+**Settings > Agent > Advanced settings > Model requests per task** controls the shared
+allowance for new tasks (1–1,000; default 160 unless already configured). The main bot,
+workers and auxiliary decisions share it. Existing tasks keep their recorded allowance
+on Continue. Higher values can cost more and run longer; time and provider limits still apply.
 
 ---
 
@@ -66,12 +87,33 @@ run commands.
   one line. Windows line endings are handled: a file with CRLF stays CRLF.
 - Every write goes to a temporary file first and is renamed into place, so an interrupted write
   never leaves half a file.
-- Nothing outside the working folder is reachable — including through symlinks.
+- File tools confine paths to the working folder, including through symlinks. Shell commands
+  run with your account permissions and are not an operating-system sandbox.
 - Commands run under a Windows Job Object, so stopping a run stops its whole process tree.
   Destructive commands pause for approval even in Auto mode.
 
-**Workspace browser** in the sidebar shows what is there. Clicking a file the agent changed opens
-it in a review panel beside the chat, with the diff, syntax highlighting and copy.
+**Workspace browser** in the sidebar shows what is there. Clicking a code file the agent changed
+opens **Changes** beside the chat, showing recorded before/after text and individual edits.
+**Current file** retains syntax highlighting, editing and copy. Markdown and images open in preview.
+File links in answers also open this side panel. For HTML, use **Open** to launch it in
+the default application. **Open coding details** shows the worker's own recorded chat;
+**Back to parent chat** returns to the main task.
+
+Drag the divider between the chat and side panel to adjust their widths. The app remembers
+the width; double-click the divider to reset it. When focused, Left/Right adjust it and
+Home/End select the limits. Narrow windows retain the stacked layout.
+
+**Undo this change** restores the recorded original only if the file still matches that change
+and no agent is working in the folder. Undoing creation removes only that unchanged file.
+Later edits prevent Undo. Snapshots cover `write_file` and `edit_file`, up to 2 MiB per text version
+and 256 MiB per profile; shell changes and binary files do not have text Undo. Deleting the source
+chat removes its snapshots.
+
+For coding, completion also looks for existing project test, typecheck and build scripts, plus
+JavaScript/Python syntax checks. These checks install nothing, obey approvals, and show skipped
+checks in **Run details > Verification limits**. Passing checks supports the result; it does not
+guarantee all requested behavior. A coding orchestrator must inspect the resulting files and run
+fresh checks itself before completion, even when the worker reports success.
 
 ### The web
 
@@ -119,14 +161,15 @@ window is allowed the clipboard and audio, and nothing else — the camera is re
 
 ### Reading answers aloud
 
-Every reply has a **Read aloud** button beside Copy. The audio is made when you press it and thrown
-away when it stops; nothing is kept.
-
 With automatic reading enabled in **Settings > Voice**, complete sentences start speaking while
 the agent is still writing. Reasoning, tool arguments and code blocks are skipped. Stop, leaving
-the chat or sending a new request cancels the automatic queue; a manual reading takes precedence.
+the chat or sending a new request cancels the automatic queue. A small Stop icon appears only
+while speech is being prepared or played; there is no repeated Read aloud action on idle replies.
 The voice provider still needs time to synthesise each audio piece. Opening an old chat does not
-start reading it.
+start reading it. Audio is discarded when playback stops.
+
+Prompts and responses use an overlapping-squares Copy icon with an accessible label and tooltip.
+Successful copying briefly shows a checkmark; a clipboard failure is also indicated.
 
 Windows' own synthesiser is there with no setup, so you can hear it working straight away — it is
 robotic, and on most machines it speaks only English. For a real voice, point **Settings > Voice** at
@@ -225,6 +268,12 @@ until you resume it. History for each task shows its last 20 runs.
 **Jev** supplies advisory judgments about an answer and its recorded evidence. It cannot approve
 actions or automatically rewrite the answer. Uncertainty stays in the review details; deterministic
 file and command checks can still trigger repairs.
+
+For the coding workflow, Jev helps select the team before work starts but does not review its plan
+or final code answer. The coding runs show **Jev: Not applicable** in neutral text: source review
+belongs to the main orchestrator and the actual tests. This does not mean the tests passed; failed
+checks and incomplete source review remain separate, visible outcomes. Ordinary chats and research
+keep their advisory Jev checks.
 
 For cited research, **Source checks** shows selected claims beside the recorded passages Jev saw.
 Each can be supported, contradicted or not shown by that passage. Missing evidence stays neutral;
