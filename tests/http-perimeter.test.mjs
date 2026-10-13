@@ -55,6 +55,14 @@ test("production fails closed; dev remains local with exact Origin on writes", (
   assert.throws(() => localOrigin("https://remote.test"));
 });
 
+test("the bot folder picker requires an authenticated same-origin JSON POST", () => {
+  assert.equal(check(request("/api/bots/folders", "POST")), 200);
+  assert.equal(check(request("/api/bots/folders", "POST", { [SESSION_HEADER]: "" })), 401);
+  assert.equal(check(request("/api/bots/folders", "POST", { origin: "https://evil.test" })), 403);
+  assert.equal(check(request("/api/bots/folders", "POST", { "content-type": "text/plain" })), 415);
+  for (const method of ["GET", "HEAD", "DELETE", "PATCH"]) assert.equal(check(request("/api/bots/folders", method)), 405);
+});
+
 test("explicit standalone session requires both origin and a strong token", () => {
   const token = process.env.SPARK_HTTP_TOKEN, origin = process.env.SPARK_HTTP_ORIGIN;
   try {

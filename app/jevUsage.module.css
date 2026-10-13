@@ -1,0 +1,12 @@
+.usage { margin-block: 12px; min-width: 0; font-size: 12px; }
+.usage summary { cursor: pointer; }
+.usage p { margin-block: 8px; overflow-wrap: anywhere; }
+.totals { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 16px; }
+.totals dt { color: var(--sp-muted); }
+.totals dd { margin: 0; font-variant-numeric: tabular-nums; }
+.note { color: var(--sp-muted); }
+.tableScroll { max-width: 100%; overflow-x: auto; }
+.usage table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.usage th, .usage td { text-align: left; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--sp-line); overflow-wrap: anywhere; }
+.usage tbody th { font-weight: normal; }
+.usage td { font-variant-numeric: tabular-nums; }

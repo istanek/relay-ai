@@ -13,6 +13,8 @@ import { useUiPreferences } from "./UiPreferences";
 import BotTransfer from "./BotTransfer";
 import AboutSettings from "./AboutSettings";
 import DiagnosticsSettings from "./DiagnosticsSettings";
+import TailscaleConnections from "./TailscaleConnections";
+import { appendRemoteConnection, emptyRemoteConnectionForm, hasRemoteConnectionForm, nextRemoteConnectionId, remoteConnectionFromForm, type RemoteConnectionDraft } from "@/lib/remoteModelConnection";
 import { LocalWindowNote } from "./LocalWindowLimits";
 import ServerContextWindow, { windowSavesSettled, type WindowSaved } from "./ServerContextWindow";
 import type { BotProfile } from "@/lib/botTypes";
@@ -54,6 +56,8 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
   section?: { id: string } | null }) {
   const [settings, setSettings] = useState<HarnessSettings | null>(null);
   const [connections, setConnections] = useState<ConnectionSettings | null>(null);
+  const [remoteForm, setRemoteForm] = useState(emptyRemoteConnectionForm);
+  const [remoteFormOpen, setRemoteFormOpen] = useState(false);
   const [tab, setTab] = useState(section?.id ?? "connections");
   const card = useRef<HTMLDivElement>(null), openedWith = useRef(section);
   // A section asked for while Settings is open comes from the model menu, which closes with focus in it: focus moves
@@ -111,14 +115,22 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
   useEffect(() => { if (localConnection) mergeLocal(localConnection); }, [localConnection, mergeLocal]);
   const windowSaved = (saved: WindowSaved) => { mergeLocal(saved.connection); setWindowRevision(value => value + 1); };
   const edited = useMemo(() => Boolean(settings && connections && savedDraft && JSON.stringify({ settings, connections }) !== JSON.stringify(savedDraft)), [settings, connections, savedDraft]);
-  const dirty = edited || Boolean(typeSafeKey || removeTypeSafeKey);
+  const dirty = edited || Boolean(typeSafeKey || removeTypeSafeKey) || hasRemoteConnectionForm(remoteForm);
   const save = async () => {
     setSaving(true); setError(""); setSavedNotice("");
     try {
+      let draft = connections;
+      if (draft && hasRemoteConnectionForm(remoteForm)) {
+        try {
+          draft = appendRemoteConnection(draft, remoteConnectionFromForm(remoteForm), [...(savedDraft?.connections.endpoints ?? []), ...endpoints]).connections;
+        } catch (error) {
+          setTab("connections"); setRemoteFormOpen(true);
+          throw error;
+        }
+      }
       // The local server window saves on its own: send the saved window, never an older copy this draft may hold.
       // A save that does not answer within 15 s must not keep Settings locked; the read below still gets what is saved.
       await Promise.race([windowSavesSettled(), new Promise(resolve => setTimeout(resolve, 15000))]);
-      let draft = connections;
       const local = draft?.endpoints.find(endpoint => endpoint.localServer);
       if (draft && local) {
         const current = await fetch("/api/agent-settings", { cache: "no-store" }).then(response => response.ok ? response.json() : null).catch(() => null);
@@ -129,6 +141,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
         body: JSON.stringify({ ...settings, connections: draft, removeTypeSafeKey, ...(typeSafeKey ? { typeSafeApiKey: typeSafeKey } : {}) }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
+      setRemoteForm(emptyRemoteConnectionForm()); setRemoteFormOpen(false);
       setTypeSafeKey(""); onSaved();
       // A key notice this save brought (the OS key store failed to save): the editor stays open, showing the saved state.
       const notice = typeof data.keyNotice === "string" ? data.keyNotice : "";
@@ -166,6 +179,12 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
       setTestResults(current => ({ ...current, [endpoint.id]: data.error || `Connected · ${data.models.length} models available` }));
     } catch (error) { if (!controller.signal.aborted) setTestResults(current => ({ ...current, [endpoint.id]: (error as Error).message })); }
     finally { if (!controller.signal.aborted) setTesting(""); }
+  };
+  const addRemoteConnection = (draft: RemoteConnectionDraft) => {
+    if (!connections) throw new Error("Wait for settings to load.");
+    const added = appendRemoteConnection(connections, draft, [...(savedDraft?.connections.endpoints ?? []), ...endpoints]);
+    setConnections(added.connections); setRemoteForm(emptyRemoteConnectionForm());
+    setExpandedConnection(added.endpoint.id);
   };
   const updateSearch = (patch: Partial<ConnectionSettings>) => {
     if (testing === ollamaSearchTest) { testController.current?.abort(); testController.current = null; setTesting(""); }
@@ -239,6 +258,8 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
             <label className="sp-add-connection"><span>Add connection</span><select aria-label="Add connection" value="" disabled={connections.endpoints.length >= 16} onChange={event => addConnection(event.target.value)}><option value="">+ Add</option>{Object.entries(presets).map(([id, preset]) => <option value={id} key={id}>{preset.label}</option>)}</select></label>
           </div>
           {keyNotice && !savedNotice && <p className="sp-modal-note" role="status">{keyNotice}</p>}
+          <TailscaleConnections connectionId={nextRemoteConnectionId([...connections.endpoints, ...(savedDraft?.connections.endpoints ?? []), ...endpoints])} canAdd={connections.endpoints.length < 16} onAdd={addRemoteConnection}
+            form={remoteForm} setForm={setRemoteForm} open={remoteFormOpen} setOpen={setRemoteFormOpen} />
           {connections.endpoints.map(endpoint => {
             const expanded = expandedConnection === endpoint.id, discovered = endpoints.find(item => item.id === endpoint.id);
             // The local llama-server's thinking budgets, while it serves a thinking model that can use them (lib/reasoningMenu.ts).

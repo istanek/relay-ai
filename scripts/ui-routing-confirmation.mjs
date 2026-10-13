@@ -1,0 +1,255 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { buildDirectory, fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
+import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
+
+// Native desktop UI with isolated profile/database and local mocks only. Routing judgments and chat
+// responses are fixtures: this tests consent, models, attachments and navigation, not Jev accuracy.
+// Capture only this application's webContents; never the user's desktop.
+const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
+const output = join(root, "tests/.tmp/ui-routing-confirmation"); mkdirSync(output, { recursive: true });
+const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
+const bots = [
+  { id: "spark", name: "Spark", model: "spark-review-model", endpoint: "main", description: "Coordinate work and review code." },
+  { id: "reviewer", name: "Einstein", model: "einstein-research-model", endpoint: "research", description: "Research technical questions using sources." },
+  { id: "fixture-mia", name: "Mia", model: "mia-local-model", endpoint: "local", description: "Write and test code." },
+].map(bot => ({ ...bot, avatar: "✦", color: "#a78bfa", instructions: bot.description, handoffs: true,
+  teammates: ["spark", "reviewer", "fixture-mia"].filter(id => id !== bot.id) }));
+const [spark, einstein, mia] = bots;
+const pair = { orchestratorBotId: spark.id, workerBotId: mia.id };
+const labels = { main: "Review fixture", research: "Research fixture", local: "Local fixture" };
+const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII=";
+const attachment = { id: "fixture-image", name: "fixture.png", mime: "image/png", kind: "image", text: "", data: image, note: "" };
+const snapshots = new Map(), sent = [], created = [], suggestions = [], errors = [], providerErrors = [];
+const proof = { mockedJudgments: true, realInference: false };
+let app, server, page, log = "", proposal = "specialist", heldSuggestion, createDelay = 0;
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const provider = await fakeProvider((_body, response, _count, request) => {
+  if (request.method !== "GET") { providerErrors.push("Unexpected inference request"); response.writeHead(500); response.end("No inference allowed"); return; }
+  response.end(JSON.stringify({ data: bots.map(bot => ({ id: bot.model })) }));
+}, { metadata: true });
+const env = { ...process.env };
+for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete env[name];
+Object.assign(env, { NODE_ENV: "production", HOSTNAME: "127.0.0.1", SPARK_CHAT_DB: join(temp.path, "test.db"),
+  SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path,
+  LLAMA_MODEL_DIRS: join(temp.path, "no-models"), OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false",
+  SPARK_DEFAULT_TEAM: "presets", SPARK_MCP_HIDDEN: "*", LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url,
+  LLM_TEST_TYPE: "openai", LLM_TEST_LABEL: "Fixture", LLM_MODEL: spark.model });
+
+async function until(check, label, timeout = 15000) {
+  const deadline = Date.now() + timeout;
+  for (;;) { const value = await check(); if (value) return value; if (Date.now() >= deadline) throw new Error(`Timed out: ${label}`); await wait(50); }
+}
+const dialog = () => page.getByRole("dialog", { name: "Confirm task transfer", exact: true });
+const textbox = () => page.getByRole("textbox", { name: "Message", exact: true });
+const sendButton = () => page.getByRole("button", { name: "Send message", exact: true });
+const botTab = bot => page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: bot.name, exact: true });
+async function capture(name) {
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+  writeFileSync(join(output, name), Buffer.from(png, "base64"));
+}
+async function fresh(bot = spark) {
+  if (await dialog().isVisible()) await page.keyboard.press("Escape");
+  await botTab(bot).click();
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await until(() => textbox().isEditable(), "fresh editable draft");
+  await until(async () => (await textbox().inputValue()) === "", "fresh draft is empty");
+}
+async function propose(prompt, withImage = false) {
+  await textbox().fill(prompt);
+  if (withImage) {
+    await page.locator('input[type="file"]').setInputFiles({ name: attachment.name, mimeType: attachment.mime, buffer: Buffer.from(image.split(",")[1], "base64") });
+    await page.locator(".sp-staged").getByText(attachment.name, { exact: true }).waitFor();
+  }
+  const baseline = { sent: sent.length, created: created.length };
+  await sendButton().click(); await dialog().waitFor();
+  assert.equal(sent.length, baseline.sent, "A proposed transfer cannot send a model request before consent.");
+  assert.equal(created.length, baseline.created, "A proposed transfer cannot create a conversation before consent.");
+  return { ...baseline, ticket: suggestions.at(-1).ticket, prompt };
+}
+async function finished(count) {
+  await until(() => sent.length === count, "one request submitted");
+  await page.getByText(`Fixture answer ${count}.`, { exact: true }).waitFor();
+  await until(() => sendButton().isVisible(), "run completed");
+  await dialog().waitFor({ state: "hidden" });
+  return sent.at(-1);
+}
+function assertSubmission(request, expectedBot, ticket, prompt, withImage = false) {
+  assert.equal(request.model, expectedBot.model); assert.equal(request.endpoint, expectedBot.endpoint);
+  assert.equal(request.message.content, prompt); assert.equal(request.jevUsageBatch, ticket);
+  assert.deepEqual(request.message.attachments, withImage ? [attachment] : []);
+}
+async function showModels(current, target, reviewer) {
+  const text = await dialog().innerText();
+  for (const bot of [current, target, reviewer].filter(Boolean)) {
+    assert.ok(text.includes(bot.model), `Confirmation shows ${bot.name}'s exact model.`);
+    assert.ok(text.includes(labels[bot.endpoint]), `Confirmation shows ${bot.name}'s endpoint label.`);
+  }
+}
+
+try {
+  const socket = createServer(); await new Promise(resolve => socket.listen(0, "127.0.0.1", resolve));
+  const port = socket.address().port; await new Promise(resolve => socket.close(resolve));
+  const base = `http://127.0.0.1:${port}`;
+  Object.assign(env, standaloneSession(base).env, { PORT: String(port) });
+  server = spawn(process.execPath, [join(root, buildDirectory(root, ".next-preview"), "standalone/server.js")],
+    { cwd: temp.path, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  server.stdout.on("data", bytes => log += bytes); server.stderr.on("data", bytes => log += bytes);
+  await until(async () => { if (server.exitCode !== null) throw new Error(log); try { return (await sessionFetch(env, base)).ok; } catch { return false; } }, "isolated server starts", 20000);
+  delete env.ELECTRON_RUN_AS_NODE;
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")],
+    env: { ...env, SPARK_UI_URL: base, SPARK_UI_PROFILE: join(temp.path, "profile") } });
+  page = await app.firstWindow(); page.setDefaultTimeout(15000); page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/api/bots", route => route.fulfill({ json: { bots } }));
+  await page.route("**/api/models", route => route.fulfill({ json: { endpoints: bots.map(bot => ({ id: bot.endpoint, label: labels[bot.endpoint], baseUrl: provider.url, type: "openai", models: [bot.model] })) } }));
+  await page.route("**/api/upload", route => route.fulfill({ json: { attachments: [attachment], failures: [] } }));
+  await page.route("**/api/bots/suggest", async route => {
+    const request = route.request().postDataJSON(), ticket = `fixture-routing-ticket-${suggestions.length + 1}`;
+    suggestions.push({ ...request, ticket });
+    const result = { automatic: true, checkedBotId: request.botId, jevUsageBatch: ticket, coding: proposal === "coding" ? pair : null,
+      suggestion: proposal === "specialist" ? { bot: einstein, reason: "Einstein specializes in technical research." } : null };
+    if (heldSuggestion) { heldSuggestion.started = true; await heldSuggestion.promise; }
+    await route.fulfill({ json: result }).catch(error => { if (!/closed|aborted|canceled/i.test(error.message)) throw error; });
+  });
+  await page.route("**/api/conversations", async route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { conversations: [...snapshots.values()].map(item => ({ ...item.conversation, running: false })) } });
+    const body = route.request().postDataJSON(); created.push(body);
+    if (createDelay) await wait(createDelay);
+    const bot = bots.find(item => item.id === body.bot_id), id = `fixture-chat-${created.length}`;
+    const conversation = { id, bot_id: bot.id, title: `Fixture ${bot.name} ${created.length}`, endpoint: bot.endpoint, model: bot.model, created: Date.now(), updated: Date.now(), ...(body.codingTask ? { coding: pair } : {}) };
+    snapshots.set(id, { conversation, messages: [], runs: [], plan: [], contract: null });
+    await route.fulfill({ json: { conversation } });
+  });
+  await page.route("**/api/conversations/*", route => route.fulfill({ json: snapshots.get(new URL(route.request().url()).pathname.split("/").at(-1)) }));
+  await page.route("**/api/runs/*/workers", route => route.fulfill({ json: { workers: [] } }));
+  await page.route("**/api/tool-approvals*", route => route.fulfill({ json: { approvals: [] } }));
+  await page.route("**/api/chat", route => {
+    const body = route.request().postDataJSON(); sent.push(body);
+    const snapshot = snapshots.get(body.conversationId), bot = body.codingTask ? spark : bots.find(item => item.id === snapshot.conversation.bot_id);
+    const run = { id: `fixture-run-${sent.length}`, conversation_id: body.conversationId, workspace: temp.path, endpoint: body.endpoint, model: body.model,
+      status: "completed", started: Date.now() - 50, ended: Date.now(), error: "", stats: "", receipt: "", bot_snapshot: JSON.stringify(bot), ...(body.codingTask ? { coding: pair } : {}) };
+    const answer = `Fixture answer ${sent.length}.`, messageId = `${run.id}-answer`;
+    snapshot.runs.unshift(run); snapshot.messages.push({ id: `${run.id}-user`, role: "user", content: body.message.content, attachments: body.message.attachments, runId: run.id },
+      { id: messageId, role: "assistant", content: answer, state: "done", bot, runId: run.id });
+    const events = [{ type: "run", run }, { type: "speaker", messageId, bot }, { type: "delta", text: answer }, { type: "done" }];
+    return route.fulfill({ contentType: "text/event-stream", body: events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("") });
+  });
+  await page.reload(); await page.emulateMedia({ reducedMotion: "reduce" }); await textbox().waitFor();
+  await fresh();
+
+  const cancel = await propose("Compare SQLite and PostgreSQL using official sources.", true);
+  assert.equal(suggestions.at(-1).hasImages, true); await showModels(spark, einstein);
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    await capture(`specialist-${theme}.png`);
+  }
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(760, 920));
+  assert.equal(await dialog().evaluate(element => element.scrollWidth > element.clientWidth + 1), false, "Confirmation fits a narrow window.");
+  await capture("specialist-narrow.png");
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1360, 1000));
+  await page.keyboard.press("Escape"); await dialog().waitFor({ state: "hidden" });
+  assert.equal(await textbox().inputValue(), cancel.prompt);
+  assert.equal(await page.locator(".sp-staged").getByText(attachment.name, { exact: true }).count(), 1);
+  assert.equal(sent.length, cancel.sent); assert.equal(created.length, cancel.created);
+  await sendButton().click(); await dialog().waitFor();
+  await dialog().getByRole("button", { name: "Cancel transfer", exact: true }).click();
+  await dialog().waitFor({ state: "hidden" }); assert.equal(await textbox().inputValue(), cancel.prompt);
+  proof.cancel = { escapeAndClose: true, retainedDraftAndAttachment: true, noConversationOrRun: true };
+
+  await sendButton().click(); await dialog().waitFor();
+  const stayTicket = suggestions.at(-1).ticket;
+  await dialog().getByRole("button", { name: "Stay with Spark", exact: true }).click();
+  let request = await finished(1);
+  assertSubmission(request, spark, stayTicket, cancel.prompt, true);
+  assert.equal(request.keepCurrentBot, true); assert.equal(request.codingTask, undefined); assert.equal(created.at(-1).bot_id, spark.id);
+  assert.equal(await botTab(spark).getAttribute("aria-pressed"), "true");
+  const sourceChat = request.conversationId;
+  proof.stay = { sameBotAndModel: true, attachmentsAndTicket: true };
+
+  const transfer = await propose("Research the supplied chart.", true);
+  createDelay = 250;
+  // Two same-tick activations exercise the handler guard rather than Playwright waiting for a vanished modal.
+  await dialog().getByRole("button", { name: "Transfer to Einstein", exact: true }).evaluate(button => { button.click(); button.click(); });
+  request = await finished(2); await wait(350); createDelay = 0;
+  assert.equal(sent.length, transfer.sent + 1); assert.equal(created.length, transfer.created + 1);
+  assertSubmission(request, einstein, transfer.ticket, transfer.prompt, true);
+  assert.equal(request.keepCurrentBot, true); assert.equal(request.codingTask, undefined);
+  assert.equal(created.at(-1).bot_id, einstein.id); assert.equal(created.at(-1).routingSourceConversationId, sourceChat);
+  assert.equal(snapshots.get(sourceChat).messages.length, 2, "Transfer preserves existing source history.");
+  assert.equal(await botTab(einstein).getAttribute("aria-pressed"), "true");
+  proof.specialist = { acceptedOnce: true, targetModel: true, sourceHistoryPreserved: true, attachmentsAndTicket: true };
+
+  await fresh(spark); proposal = "coding";
+  const codingStay = await propose("Make a counter application."); await showModels(spark, mia, spark);
+  await dialog().getByRole("button", { name: "Stay with Spark", exact: true }).click();
+  request = await finished(3); assertSubmission(request, spark, codingStay.ticket, codingStay.prompt);
+  assert.equal(request.keepCurrentBot, true); assert.equal(request.codingTask, undefined); assert.equal(created.at(-1).codingTask, undefined);
+  proof.codingStay = { noDelegation: true, selectedModelPreserved: true };
+
+  await fresh(einstein);
+  const coding = await propose("Build an offline counter application.", true); await showModels(einstein, mia, spark);
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; }); await capture("coding-team-dark.png");
+  await dialog().getByRole("button", { name: "Transfer to Mia", exact: true }).click();
+  request = await finished(4); assertSubmission(request, spark, coding.ticket, coding.prompt, true);
+  assert.equal(request.codingTask, true); assert.equal(request.codingMode, "automatic");
+  assert.equal(created.at(-1).bot_id, mia.id); assert.equal(created.at(-1).codingWorkerBotId, mia.id); assert.equal(created.at(-1).codingTask, true);
+  assert.equal(await botTab(mia).getAttribute("aria-pressed"), "true");
+  const codingChat = request.conversationId, countBeforeFollowUp = created.length;
+  await textbox().fill("Also add a Reset button."); await sendButton().click();
+  request = await finished(5);
+  assert.equal(request.conversationId, codingChat); assert.equal(request.codingTask, true); assert.equal(created.length, countBeforeFollowUp);
+  assert.equal(await dialog().count(), 0, "An already accepted identical coding team does not prompt again.");
+  proof.coding = { workerHostedChat: true, orchestratorModel: true, reviewerModelVisible: true, sameTeamContinuesWithoutPrompt: true };
+
+  await fresh(mia);
+  const sameWorkerPrompt = "Create another application from this ordinary Mia chat.", sameWorkerCreated = created.length;
+  await textbox().fill(sameWorkerPrompt); await sendButton().click();
+  request = await finished(6); assertSubmission(request, spark, suggestions.at(-1).ticket, sameWorkerPrompt);
+  assert.equal(await dialog().count(), 0, "An appropriate bot already selected by the user does not require a transfer dialog.");
+  assert.equal(request.codingTask, true); assert.equal(request.codingMode, "automatic");
+  assert.equal(created.length, sameWorkerCreated + 1); assert.equal(created.at(-1).bot_id, mia.id);
+  assert.equal(await botTab(mia).getAttribute("aria-pressed"), "true");
+  proof.sameWorker = { noTransferConfirmation: true, workerRemainsSelected: true, orchestratorStillReviews: true };
+
+  await fresh(spark); proposal = "specialist";
+  const reload = await propose("Research this after I confirm.");
+  await page.reload(); await textbox().waitFor(); await wait(350);
+  assert.equal(await dialog().count(), 0); assert.equal(sent.length, reload.sent); assert.equal(created.length, reload.created);
+  proof.reload = { noImplicitSubmission: true, noStaleConfirmation: true };
+
+  await fresh(spark);
+  let release;
+  heldSuggestion = { started: false, promise: new Promise(resolve => { release = resolve; }) };
+  await textbox().fill("Research this, but I will navigate before the suggestion."); await sendButton().click();
+  await until(() => heldSuggestion.started, "routing response is held");
+  assert.equal(await page.getByRole("button", { name: "Model", exact: true }).isDisabled(), true, "The model choice is stable while the routing request is in flight.");
+  const staleCount = { sent: sent.length, created: created.length };
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await until(() => textbox().isEditable(), "new chat after cancelled routing");
+  await textbox().fill("Keep this new draft."); release(); heldSuggestion = null; await wait(500);
+  assert.equal(sent.length, staleCount.sent); assert.equal(created.length, staleCount.created);
+  assert.equal(await dialog().count(), 0); assert.equal(await textbox().inputValue(), "Keep this new draft.");
+  assert.equal(await botTab(spark).getAttribute("aria-pressed"), "true");
+  proof.navigation = { staleSuggestionCannotMoveOrSubmit: true, newDraftPreserved: true, modelPickerDisabledDuringRouting: true };
+
+  proposal = "none";
+  await sendButton().click(); request = await finished(7);
+  assert.equal(request.model, spark.model); assert.equal(request.codingTask, undefined);
+  proof.stayDecision = { noConfirmationRequired: true };
+  assert.deepEqual(errors, []); assert.deepEqual(providerErrors, []);
+  writeFileSync(join(output, "proof.json"), JSON.stringify({ ...proof, darkLightAndNarrow: true, sent: sent.length, created: created.length, errors }, null, 2));
+  console.log("PASS: routing confirmation before mutations, cancel/stay/accept, exact models and attachments, coding reviewer, no redundant same-worker confirmation, same-team continuation, duplicate guard and stale navigation/reload. Isolated mocked UI; no inference.");
+} catch (error) {
+  if (page && !page.isClosed()) { console.error((await page.locator("body").innerText()).slice(-6000)); await capture("failure.png").catch(() => {}); }
+  throw error;
+} finally {
+  await app?.close().catch(() => {});
+  if (server && server.exitCode === null) { server.kill(); await Promise.race([once(server, "exit"), wait(4000)]); }
+  await provider.close(); writeFileSync(join(output, "server.log"), log); temp.cleanup();
+}

@@ -1,0 +1,15 @@
+.access { min-width: 0; }
+.folders { margin-top: 20px; }
+.label { display: block; margin-bottom: 8px; font-size: 12px; color: var(--sp-muted); }
+.folder { display: flex; align-items: center; gap: 8px; margin-block: 8px; }
+.folder input { flex: 1; }
+.access button { font: inherit; cursor: pointer; }
+.access button:disabled { opacity: .5; cursor: default; }
+.access .add { padding: 8px 12px; border: 1px solid var(--sp-line-strong); border-radius: 8px; background: var(--sp-surface); color: var(--sp-muted); font-size: 12px; }
+.add:hover:not(:disabled) { color: var(--sp-ink); border-color: var(--sp-accent); }
+.add:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 3px; }
+.access .remove { display: grid; place-items: center; flex: 0 0 32px; height: 32px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--sp-muted); }
+.remove svg { width: 18px; height: 18px; }
+.access .remove:hover { color: var(--sp-ink); background: transparent; }
+.access .remove:focus-visible { outline: none; color: var(--sp-accent); }
+.remove:focus-visible svg { stroke-width: 3; }

@@ -18,6 +18,7 @@ import { destructiveCommand, keyStoreReach, mcpServerReach } from "./commandSafe
 import type { CommandRisk } from "./types";
 import { log } from "./log";
 import { codingParentRun } from "./codingOrchestrationState";
+import { assertComputerToolAccess } from "./computerAccess";
 import { assertProjectCheckInputs, type ProjectCheckPlan } from "./projectChecks";
 
 type Pending = { request: ToolApprovalRequest; decide: (approved: boolean) => void; verify: () => string };
@@ -208,7 +209,8 @@ async function askConsent(request: ToolApprovalRequest, context: ToolContext): P
 }
 
 export async function approveCodingAction(tool: string, args: Record<string, unknown>, context: ToolContext, workspace: string): Promise<void> {
-  const ask = harnessSettings().approvalMode === "ask";
+  const computerAccess = assertComputerToolAccess(tool, context);
+  const ask = Boolean(computerAccess) || harnessSettings().approvalMode === "ask";
   const checks = tool === "verify_task" ? Array.isArray(args.checks) ? args.checks as { target: string; script?: string }[]
     : getAgentState(context.conversationId).contract?.checks.filter(check => check.kind === "command") ?? [] : [];
   // Auto mode still pauses for a command that reaches beyond the task: ending other processes, deleting outside the
@@ -241,5 +243,6 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
       abortSignal.addEventListener("abort", abort, { once: true });
     });
     abortSignal.throwIfAborted();
+    assertComputerToolAccess(tool, context);
   } finally { pending().delete(request.id); expireApproval(request.id, "The waiting run ended; approval cannot authorize a later attempt."); resume(); }
 }

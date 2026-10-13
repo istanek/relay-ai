@@ -3,6 +3,7 @@ import { Fragment, useCallback, useEffect, useState } from "react";
 import type { DiagnosticsReport } from "@/lib/diagnostics";
 import { reviewWeekLine } from "@/lib/reviewPresentation";
 import { LocalWindowLimits } from "./LocalWindowLimits";
+import JevUsageView from "./JevUsageView";
 
 const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 const duration = (seconds: number) => seconds < 90 ? `${seconds} s` : seconds < 5400 ? `${Math.round(seconds / 60)} min` : `${(seconds / 3600).toFixed(1)} h`;
@@ -167,6 +168,7 @@ export default function DiagnosticsSettings() {
       <dl><dt>Approval mode</dt><dd>{report.settings.approvalMode}</dd><dt>Jev</dt><dd>{report.settings.typeSafeEnabled ? `on · ${report.settings.typeSafeModel}` : "off"}</dd><dt>Context</dt><dd>{report.settings.contextTokens.toLocaleString("en-US")} tokens · {report.settings.maxOutputTokens.toLocaleString("en-US")} output · {report.settings.maxRunSeconds} s per run</dd><dt>Default model</dt><dd>{report.settings.defaultModel || "picker choice"}</dd></dl>
       <h3>Speed</h3>
       <SpeedSection speed={report.speed} />
+      {report.jevUsage && <><h3>Jev · last {report.jevUsage.days} days</h3><JevUsageView usage={report.jevUsage.summary} /></>}
       <h3>Recent warnings and errors</h3>
       {report.recentLog.length ? <ol className="sp-diagnostics-log">{report.recentLog.map((entry, index) => <li key={index}><span className={`sp-diagnostics-level is-${entry.level}`}>{entry.level}</span> <time dateTime={entry.ts}>{entry.ts.replace("T", " ").slice(0, 19)}</time> <strong>{entry.event}</strong> <code>{entry.detail}</code></li>)}</ol> : <p className="sp-modal-note">Nothing in the tail of the current log.</p>}
     </>}

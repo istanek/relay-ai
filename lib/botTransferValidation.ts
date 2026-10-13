@@ -1,5 +1,7 @@
 import type { BotBundle, TransferOptions } from "./botTransferTypes";
 import { validBotImage } from "./botImage";
+import { ALL_TOOL_NAMES } from "./toolMetadata";
+import { parseComputerAccess } from "./computerAccessPolicy";
 const fail = () => { throw new Error("Invalid configuration file or mapping. Use a Spark bots export (version 1), with valid bot references and bounded fields."); };
 const obj = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : fail();
 const str = (value: unknown, max: number, empty = false): string => typeof value === "string" && value.length <= max && !value.includes("\0") && (empty || !!value.trim()) ? value : fail();
@@ -16,8 +18,13 @@ export function parseBotBundle(input: unknown): BotBundle {
     if (Boolean(endpoint) !== Boolean(model)) fail(); if (endpoint) id(endpoint);
     const color = str(bot.color, 7), avatar = str(bot.avatar, 16); if (!/^#[0-9a-f]{6}$/i.test(color) || /[<>\r\n]/.test(avatar)) fail();
     if (bot.avatarImage !== undefined && !validBotImage(bot.avatarImage)) fail();
+    const tools = bot.tools === undefined ? undefined : arr(bot.tools, ALL_TOOL_NAMES.size).map(value => {
+      const name = str(value, 100); if (!ALL_TOOL_NAMES.has(name)) fail(); return name;
+    });
+    if (tools) unique(tools);
+    const computerAccess = bot.computerAccess === undefined ? undefined : parseComputerAccess(bot.computerAccess);
     return { id: id(bot.id), name: str(bot.name, 40), avatar, color, ...(bot.avatarImage ? { avatarImage: bot.avatarImage as string } : {}), description: str(bot.description, 240), instructions: str(bot.instructions, 4000),
-      handoffs: bool(bot.handoffs), endpoint, model, teammates: arr(bot.teammates, 19).map(id) };
+      handoffs: bool(bot.handoffs), endpoint, model, teammates: arr(bot.teammates, 19).map(id), ...(tools ? { tools } : {}), ...(computerAccess ? { computerAccess } : {}) };
   });
   if (!bots.length) fail(); unique(bots.map(bot => bot.id));
   for (const bot of bots) { unique(bot.teammates); if (bot.teammates.some(peer => peer === bot.id || !bots.some(candidate => candidate.id === peer))) fail(); }

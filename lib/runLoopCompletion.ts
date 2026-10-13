@@ -137,6 +137,10 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
     ctx.emit({ type: "error", message: verdict.finalReason });
     return "break";
   }
+  // Computer troubleshooting verifies each repair with explicit approved commands.
+  // Never discover and execute unrelated package scripts or replay a coding contract
+  // from this workspace automatically for a protected computer-access profile.
+  if (!speaker.bot.computerAccess) {
   const task = getAgentState(ctx.conversationId);
   const recordedCheckerFailure = invalidCheckerReason(task.verification);
   if (recordedCheckerFailure) return requirePassingVerification(deps, round, verificationInputs(ctx).fingerprint);
@@ -183,6 +187,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   }
   const verificationGap = ctx.runId ? codingReviewState(ctx.runId, true) : null;
   if (verificationGap) return requireCodingReview(deps, round, verificationGap);
+  }
   // Both actual coding participants use the checks above and the orchestrator's
   // source review. Jev may still classify the initial request; it does not review their answers.
   if (harnessSettings().typeSafeEnabled && ctx.runId && !codingReviewApplicability(ctx.runId) && !hasGoogleSources(ctx.conversationId)) {
@@ -218,6 +223,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
 /** Continue reruns the saved checks under the same tool approvals. The actual latest result is appended to history before asking the model to repair it. */
 export async function runResumeVerification(deps: { ctx: RunContext; speaker: Speaker; ledger: RunLedger; verdict: LoopVerdict }): Promise<void> {
   const { ctx, speaker, ledger, verdict } = deps;
+  if (speaker.bot.computerAccess) return;
   const id = `resume_verify_${ctx.runId ?? Date.now()}`;
   addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "verify_task", arguments: "{}" } }]) });
   ctx.emit({ type: "stage", id, label: "Checking the unfinished task", icon: "chart", state: "active" });

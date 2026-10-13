@@ -31,7 +31,7 @@ const contract = {
   checks: [{ kind: "file_exists", target: "result.cjs", description: "Result exists" },
     { kind: "command", target: "node check.cjs", description: "Execute the original acceptance check" }],
 };
-const errors = [], providerErrors = [], calls = [], intentCalls = [], chatRequests = [], routingRequests = [], proof = {}, held = { started: false, closed: false };
+const errors = [], providerErrors = [], calls = [], intentCalls = [], chatRequests = [], conversationRequests = [], routingRequests = [], proof = {}, held = { started: false, closed: false };
 const heldIntent = { started: false, released: false, release: null };
 const descriptions = { main: "Coordinates specialists and independently reviews software.", worker: "Builds and debugs software applications.",
   colleague: "Explains mathematics and physics.", specialist: "Writes reports and edits prose." };
@@ -183,6 +183,7 @@ async function start() {
   page.on("request", request => {
     if (request.method() !== "POST") return;
     if (request.url().endsWith("/api/chat")) chatRequests.push(request.postDataJSON());
+    if (request.url().endsWith("/api/conversations")) conversationRequests.push(request.postDataJSON());
     if (request.url().endsWith("/api/bots/suggest")) routingRequests.push(request.postDataJSON());
   });
   await page.waitForFunction(() => document.querySelector('[aria-label="Model"]')?.textContent?.includes("main-model"));
@@ -298,7 +299,11 @@ async function newChat() {
   await page.getByRole("heading", { name: "New chat", exact: true }).waitFor();
   await until(() => page.getByRole("textbox", { name: "Message", exact: true }).isEditable(), "new chat has rendered an editable composer");
 }
-async function send(text, coding = true, directBot = colleague) {
+const transferDialog = () => page.getByRole("dialog", { name: "Confirm task transfer", exact: true });
+async function send(text, coding = true, directBot = colleague, options = {}) {
+  const transfer = Object.hasOwn(options, "transfer") ? options.transfer : coding ? worker : null;
+  const decision = options.decision ?? "transfer";
+  const before = { chats: chatRequests.length, conversations: conversationRequests.length, calls: calls.length, judgments: intentCalls.length };
   await page.getByRole("textbox", { name: "Message", exact: true }).fill(text);
   const sendButton = page.getByRole("button", { name: "Send message", exact: true });
   await until(() => sendButton.isEnabled(), "the rendered draft can be sent");
@@ -307,12 +312,30 @@ async function send(text, coding = true, directBot = colleague) {
   const [request, accepted] = await Promise.all([
     page.waitForRequest(request => request.url().endsWith("/api/chat") && request.method() === "POST"),
     page.waitForResponse(response => response.url().endsWith("/api/chat") && response.request().method() === "POST"),
-    sendButton.click(),
+    (async () => {
+      await sendButton.click();
+      if (!transfer) return;
+      const dialog = transferDialog();
+      await dialog.waitFor();
+      assert.equal(chatRequests.length, before.chats, "A routing suggestion must wait for the user's choice before starting a run.");
+      assert.equal(conversationRequests.length, before.conversations, "A routing suggestion must not create a target chat before confirmation.");
+      assert.equal(calls.length, before.calls, "No execution model is called while the routing choice is pending.");
+      assert.ok((await dialog.textContent()).includes(transfer.model), "The proposed destination's model is visible before the user chooses.");
+      if (coding) assert.ok((await dialog.textContent()).includes(main.model), "A coding route also identifies the reviewer's model.");
+      const name = decision === "stay" ? `Stay with ${directBot.name}` : `Transfer to ${transfer.name}`;
+      await dialog.getByRole("button", { name, exact: true }).click();
+    })(),
   ]);
   const sent = request.postDataJSON();
   assert.equal(accepted.status(), 200, "The submitted run is accepted before its durable snapshot is inspected.");
   assert.equal(sent.codingTask === true, coding); assert.equal(sent.model, coding ? "main-model" : directBot.model); assert.equal(sent.endpoint, "test");
   if (coding) assert.equal(sent.codingMode, "automatic");
+  assert.equal(await transferDialog().isVisible(), false, "The resolved routing choice must leave no dialog behind.");
+  if (transfer) {
+    assert.equal(intentCalls.length, before.judgments + 1, "Accepting or declining reuses the original routing judgment.");
+    assert.match(sent.jevUsageBatch, /^[a-f0-9]{64}$/, "The routing usage ticket reaches the chosen run.");
+    if (decision === "stay") assert.equal(sent.keepCurrentBot, true, "Staying is enforced by the server, not just by the visible tab.");
+  }
   const snapshot = await until(async () => {
     const data = await api(`/api/conversations/${sent.conversationId}`); return data.runs.length ? data : null;
   }, "root run is recorded");
@@ -512,9 +535,9 @@ try {
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
   proof.codingDetails = { label: "Open coding details", styles: detailStyles, childConversationId: child.conversation_id, returnedToParentConversationId: normal.conversationId };
   proof.completed = { ...normal, sourceConversationId: introduction.conversationId, visibleBotId: worker.id, childRunId: child.id,
-    autoRouted: true, noSavedCodingConfiguration: true, jevReview: "not_applicable", priorChatTextNotTransferred: true, multilingualTypoPrompt: codingPrompt, liveWorkerProse: true, liveCodePreview: true, steps,
+    autoRouted: true, routingConfirmed: true, noSavedCodingConfiguration: true, jevReview: "not_applicable", priorChatTextNotTransferred: true, multilingualTypoPrompt: codingPrompt, liveWorkerProse: true, liveCodePreview: true, steps,
     approved: approved.map(({ id, runId, parentRunId, tool }) => ({ id, runId, parentRunId, tool })), checksPassed: true, changeId: changes[0].id };
-  console.log("PASS: automatic routing, live worker text/code, child approval and independent source review.");
+  console.log("PASS: confirmed routing, live worker text/code, child approval and independent source review.");
   if (shortCheck) {
     const reopenedDetails = page.locator(".sp-receipt").last();
     if (!await reopenedDetails.evaluate(element => element.open)) await reopenedDetails.locator("summary").click();
@@ -535,7 +558,7 @@ try {
   assert.equal(await page.locator(".sp-coding-mode").count(), 0, "Reopening the chat preserves earlier coding work without mislabelling the direct latest reply.");
   proof.hostedCurrentBot.historicalWorkerActivityRestored = true;
   const continuedPrompt = "CONTINUE_CODE: otestuj to ještě jednou, bez změny výsledku.";
-  const contextual = await send(continuedPrompt);
+  const contextual = await send(continuedPrompt, true, colleague, { transfer: null });
   assert.equal(contextual.conversationId, normal.conversationId, "A contextual implementation follow-up after an ordinary explanation keeps the existing worker chat and its context.");
   const continued = await finishCoding(contextual);
   const continuedChildren = (await api(`/api/runs/${contextual.runId}/workers`)).workers;
@@ -554,6 +577,14 @@ try {
   assert.equal(intentCalls.length, intentBeforeOverride + 1, "The automatic decision honors the user's explicit request to stay.");
   assert.equal(await botButton(colleague).getAttribute("aria-pressed"), "true");
   proof.currentBotOverride = { ...direct, stayedWithBotId: colleague.id, explicitPromptHonored: true };
+  await newChat();
+  const declined = await send("STAY_TRANSFER: make a aplication exporting 42.", false, colleague, { transfer: worker, decision: "stay" });
+  await ordinaryFinished(declined);
+  assert.equal(await botButton(colleague).getAttribute("aria-pressed"), "true", "Declining a coding route keeps the selected colleague and its model.");
+  const declinedSnapshot = await api(`/api/conversations/${declined.conversationId}`);
+  const declinedBot = JSON.parse(declinedSnapshot.runs.at(-1).bot_snapshot);
+  assert.equal(declinedBot.id, colleague.id); assert.equal(declinedBot.handoffs, false);
+  proof.declinedCodingTransfer = { ...declined, stayedWithBotId: colleague.id, model: colleague.model, noWorkerCreated: true, handoffsDisabledForRun: true };
   console.log("PASS: contextual coding, direct explanations, explicit stay and historical worker activity after reopening.");
 
   for (const [marker, text] of [["ROUTING_UNCERTAIN", "Automatic task routing was uncertain"], ["ROUTING_OUTAGE", "Automatic task routing is unavailable"]]) {
@@ -568,13 +599,13 @@ try {
   }
   await newChat();
   assert.equal(await page.locator(".sp-coding-routing-notice").count(), 0, "The prior routing notice does not leak into a new chat.");
-  const report = await send("SPECIALIST_REPORT: Write a concise report about solar power.", false, specialist);
+  const report = await send("SPECIALIST_REPORT: Write a concise report about solar power.", false, specialist, { transfer: specialist });
   await ordinaryFinished(report);
   assert.equal(await botButton(specialist).getAttribute("aria-pressed"), "true");
   await page.getByText("The writing specialist delivers the requested solar-power report.", { exact: true }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "Switch bot", exact: false }).count(), 0, "A clear automatic specialist choice needs no routing approval dialog.");
-  proof.nonCodingSpecialist = { ...report, selectedBotId: specialist.id, model: specialist.model };
-  console.log("PASS: neutral uncertainty/outage fallbacks and automatic noncoding specialist selection.");
+  assert.equal(await transferDialog().isVisible(), false, "An accepted specialist transfer closes its confirmation.");
+  proof.nonCodingSpecialist = { ...report, selectedBotId: specialist.id, model: specialist.model, routingConfirmed: true };
+  console.log("PASS: neutral uncertainty/outage fallbacks and confirmed noncoding specialist selection.");
 
   await botButton(colleague).click();
   await newChat();
@@ -623,6 +654,7 @@ try {
   const resumedBody = (await resumedRequest).postDataJSON(); assert.equal((await resumedResponse).status(), 200);
   assert.equal(resumedBody.conversationId, cancelled.conversationId); assert.equal(resumedBody.resume, true);
   assert.equal(resumedBody.model, "main-model"); assert.equal(intentCalls.length, intentBeforeContinue);
+  assert.equal(await transferDialog().isVisible(), false, "Continue resumes the pinned team without asking to transfer again.");
   const resumedApprovals = [];
   await until(async () => {
     const pending = (await api(`/api/tool-approvals?conversationId=${cancelled.conversationId}`)).approvals[0];

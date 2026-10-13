@@ -58,9 +58,22 @@ export function migrateTaskSchema(handle: DatabaseSync) {
       created INTEGER NOT NULL, expires INTEGER NOT NULL, decided INTEGER, consumed INTEGER, reason TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS task_approvals_by_run ON task_approvals(run_id,state);
+    CREATE TABLE IF NOT EXISTS jev_requests (
+      id TEXT PRIMARY KEY, batch_id TEXT,
+      run_id TEXT REFERENCES runs(id) ON DELETE CASCADE,
+      conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,
+      purpose TEXT NOT NULL, model TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER,
+      status TEXT NOT NULL CHECK(status IN ('pending','succeeded','failed')),
+      error TEXT NOT NULL DEFAULT '', input_tokens INTEGER, output_tokens INTEGER, duration_ms INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS jev_requests_run ON jev_requests(run_id);
+    CREATE INDEX IF NOT EXISTS jev_requests_batch ON jev_requests(batch_id);
+    CREATE INDEX IF NOT EXISTS jev_requests_started ON jev_requests(started);
+    CREATE TABLE IF NOT EXISTS jev_usage_tracking (id INTEGER PRIMARY KEY CHECK(id=1), started INTEGER NOT NULL);
     CREATE TRIGGER IF NOT EXISTS immutable_task_contract BEFORE UPDATE ON task_contracts
       BEGIN SELECT RAISE(ABORT,'Task contract versions are immutable'); END;
   `);
+  handle.prepare("INSERT OR IGNORE INTO jev_usage_tracking VALUES (1,?)").run(Date.now());
 }
 
 export function appendTaskEvent(handle: DatabaseSync, taskId: string, runId: string | null, type: string, payload: unknown) {

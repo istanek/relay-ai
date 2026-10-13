@@ -15,6 +15,7 @@ import { log } from "@/lib/log";
 import { codingTask, pinCodingConfig, prepareCodingConfig } from "@/lib/codingOrchestrationState";
 import { assertCodingConversation } from "@/lib/codingRouting";
 import { codingRoute } from "@/lib/codingRouteContext";
+import { bindRoutingUsageToRun } from "@/lib/jevRoutingUsage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -90,6 +91,8 @@ export async function POST(request: Request) {
     finishRun(run.id, "failed", String(error)); dispose();
     return Response.json({ error: "Could not save the message." }, { status: 500 });
   }
+  // Attribution only after the real run/message exists. Continue never borrows a previous routing decision.
+  if (body.resume !== true) bindRoutingUsageToRun(body.jevUsageBatch, run.id, conversationId, content);
   await discardPendingUploads(uploads);
   if (saved.size) {
     const results = [...saved.values()];

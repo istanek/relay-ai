@@ -33,10 +33,14 @@ try {
   assert.deepEqual(bots.map(bot => bot.id), bundled.map(bot => bot.id), "A fresh profile serves the bundled team");
   assert.deepEqual(bots.map(bot => bot.name), bundled.map(bot => bot.name));
   assert.ok(bots.every(bot => bot.endpoint === "" && bot.model === ""), "Bundled bots inherit the default connection");
-  assert.ok(bots.every(bot => typeof bot.avatarImage === "string" && bot.avatarImage.startsWith("data:image/png;base64,")), "Every bundled bot carries its generated avatar");
+  assert.ok(bots.filter(bot => bot.id !== "fixer").every(bot => typeof bot.avatarImage === "string" && bot.avatarImage.startsWith("data:image/png;base64,")), "Existing bundled bots retain their generated avatars");
+  const fixer = bots.find(bot => bot.id === "fixer");
+  assert.ok(fixer, "Fixer is in the fresh-profile default team");
+  assert.deepEqual(fixer.computerAccess, { commands: "disabled", readFolders: [] });
+  assert.equal(fixer.handoffs, false); assert.deepEqual(fixer.teammates, []);
   const tabs = page.getByRole("navigation", { name: "Bots", exact: true });
   for (const bot of bundled) await tabs.getByRole("button", { name: bot.name, exact: true }).waitFor();
-  assert.equal(await tabs.locator("img").count(), bundled.length, "Avatars render as images, not the emoji fallback");
+  assert.equal(await tabs.locator("img").count(), bundled.filter(bot => bot.avatarImage).length, "Generated avatars render as images and Fixer can use its emoji fallback");
   mkdirSync(output, { recursive: true });
   await app.evaluate(async ({ BrowserWindow }) => { await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true }); });
   await page.waitForTimeout(350);
@@ -48,7 +52,7 @@ try {
   const after = (await get("/api/bots")).bots;
   assert.equal(after[1].name, "Renamed scout"); assert.equal(after.length, bundled.length); assert.equal(after[0].avatarImage, bots[0].avatarImage, "Other bots keep their bundled avatars once stored");
   assert.deepEqual(errors, []);
-  writeFileSync(join(output, "proof.json"), JSON.stringify({ bots: bots.map(bot => ({ id: bot.id, name: bot.name, avatarBytes: Math.round(bot.avatarImage.length * 3 / 4) })), errors }, null, 2));
+  writeFileSync(join(output, "proof.json"), JSON.stringify({ bots: bots.map(bot => ({ id: bot.id, name: bot.name, avatarBytes: Math.round((bot.avatarImage?.length ?? 0) * 3 / 4) })), errors }, null, 2));
   console.log(`Default team UI passed: ${bots.map(bot => bot.name).join(", ")} on first launch with avatars; edits persist.`);
 } finally {
   await app?.close().catch(() => {});

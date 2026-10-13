@@ -6,6 +6,8 @@ import { sseData } from "@/lib/sse";
 import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns, type ConversationSnapshot, type Stage, type Turn } from "@/lib/chatTurns";
 import { keepIfEqual } from "@/lib/deepEqual";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "@/lib/chatView";
+import { needsRoutingConfirmation, routingDecisionGate, type RoutingDecision } from "@/lib/routingConfirmation";
+import RoutingConfirmation, { type RoutingProposal } from "./RoutingConfirmation";
 import { stepSummary } from "@/lib/responsePresentation";
 import { stopSpeaking } from "./speakPlayer";
 import { useStreamingReadAloud } from "./useStreamingReadAloud";
@@ -235,6 +237,10 @@ export default function Home() {
   const [submittedCoding, setSubmittedCoding] = useState<{ conversationId: string; pair: CodingPair | null } | null>(null);
   const displayedCoding = submittedCoding?.conversationId === activeId ? submittedCoding.pair : hostedCoding;
   const [codingRoutingNotice, setCodingRoutingNotice] = useState("");
+  const [routingProposal, setRoutingProposal] = useState<RoutingProposal | null>(null);
+  const routingDecision = useRef<ReturnType<typeof routingDecisionGate> | null>(null);
+  const decideRouting = useCallback((decision: RoutingDecision) => { routingDecision.current?.choose(decision); }, []);
+  const routingBusy = routingChecking || routingProposal !== null;
   const shownCodingTeam = displayedCoding;
   const shownCodingWorker = bots.find(bot => bot.id === shownCodingTeam?.workerBotId)?.name || "Worker";
   const shownCodingReviewer = bots.find(bot => bot.id === shownCodingTeam?.orchestratorBotId)?.name || "Orchestrator";
@@ -618,6 +624,7 @@ export default function Home() {
     navigationRef.current += 1;
     stopSpeaking();
     routingRequest.current?.abort(); routingRequest.current = null;
+    setRoutingProposal(null);
     abortRef.current?.abort(); abortRef.current = null; streamingRef.current = false;
     reviewOpener.current = null;
     dispatch({ type: "detach" });
@@ -739,7 +746,7 @@ export default function Home() {
   );
 
   const attachFiles = useCallback(async (files: FileList | File[] | null, source?: "clipboard") => {
-    if (!files?.length || delegation || conversationLoading || routingChecking) return;
+    if (!files?.length || delegation || conversationLoading || routingBusy) return;
     uploadsInFlight.current++;
     setUploading(true);
     setUploadError(null);
@@ -766,7 +773,7 @@ export default function Home() {
       setUploading(--uploadsInFlight.current > 0);
       if (fileRef.current) fileRef.current.value = "";
     }
-  }, [setPending, delegation, conversationLoading, routingChecking]);
+  }, [setPending, delegation, conversationLoading, routingBusy]);
 
   const send = useCallback(async (override?: string, followUpText?: string) => {
     const question = (override ?? followUpText ?? draft).trim();
@@ -774,6 +781,8 @@ export default function Home() {
     let codingPair: CodingPair | null = null;
     let targetBot = activeBot;
     let automaticallySelected = false;
+    // Local to this exact send, never reused by Continue, a draft edit, or another chat.
+    let jevUsageBatch: string | undefined;
     // Claimed queued messages no longer live on the server. A cancelled routing check must leave them in this chat's draft.
     const retainFollowUp = () => {
       if (followUpText === undefined) return;
@@ -782,7 +791,7 @@ export default function Home() {
         return { ...current, [composerKey]: { text: existing ? `${followUpText}\n\n${existing}` : followUpText, attachments: current[composerKey]?.attachments ?? [] } };
       });
     };
-    if ((!question && !attachments.length) || delegation || historicalBotView || running || botSaving || conversationLoading || routingRequest.current) { retainFollowUp(); return; }
+    if ((!question && !attachments.length) || delegation || historicalBotView || running || botSaving || uploading || conversationLoading || routingRequest.current) { retainFollowUp(); return; }
     setCodingRoutingNotice("");
 
     if (!override) {
@@ -793,9 +802,10 @@ export default function Home() {
         const response = await fetch("/api/bots/suggest", { method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal,
           body: JSON.stringify({ botId: activeBotId, message: question, hasImages: attachments.some(item => item.kind === "image"), ...(activeId ? { conversationId: activeId } : {}) }) });
         if (response.ok) {
-          const data: { automatic?: boolean; suggestion?: { bot: BotIdentity; reason: string } | null; coding?: CodingPair | null; notice?: string } = await response.json();
+          const data: { automatic?: boolean; suggestion?: { bot: BotIdentity; reason: string } | null; coding?: CodingPair | null; notice?: string; jevUsageBatch?: string } = await response.json();
           // A stale decision must not move a different chat, clear its draft or show a notice there.
           if (navigation !== navigationRef.current || routingRequest.current !== controller) { retainFollowUp(); return; }
+          if (typeof data.jevUsageBatch === "string") jevUsageBatch = data.jevUsageBatch;
           if (data.automatic === true) {
             if (data.coding) {
               const worker = bots.find(bot => bot.id === data.coding!.workerBotId), main = bots.find(bot => bot.id === data.coding!.orchestratorBotId);
@@ -814,7 +824,28 @@ export default function Home() {
       } catch { if (navigation === navigationRef.current && routingRequest.current === controller) setCodingRoutingNotice(`Automatic routing is unavailable; continuing with ${activeBot.name}.`); }
       finally { clearTimeout(timeout); }
       if (navigation !== navigationRef.current || routingRequest.current !== controller) { retainFollowUp(); return; }
-      routingRequest.current = null; dispatch({ type: "routingFinished", offer: null });
+      dispatch({ type: "routingFinished", offer: null });
+      if (needsRoutingConfirmation(activeBotId, targetBot.id)) {
+        const participant = (bot: BotProfile) => {
+          const model = bot.endpoint && bot.model ? { endpoint: bot.endpoint, model: bot.model } : choice;
+          return { bot, model: model?.model ?? "", connection: endpoints?.find(endpoint => endpoint.id === model?.endpoint)?.label ?? model?.endpoint ?? "" };
+        };
+        const reviewer = codingPair ? bots.find(bot => bot.id === codingPair!.orchestratorBotId) : undefined;
+        const decision = routingDecisionGate(controller.signal);
+        routingDecision.current = decision;
+        setRoutingProposal({ current: participant(activeBot), target: participant(targetBot), ...(reviewer ? { reviewer: participant(reviewer) } : {}) });
+        const answer = await decision.result;
+        if (routingDecision.current === decision) { routingDecision.current = null; setRoutingProposal(null); }
+        if (navigation !== navigationRef.current || routingRequest.current !== controller) { retainFollowUp(); return; }
+        if (answer === "cancel") { routingRequest.current = null; retainFollowUp(); inputRef.current?.focus(); return; }
+        if (answer === "stay") {
+          targetBot = activeBot; codingPair = null;
+          // Enforced server-side for this run, including when the declined suggestion was coding orchestration.
+          automaticallySelected = true;
+          setCodingRoutingNotice("");
+        }
+      }
+      routingRequest.current = null;
     }
 
     const codingOrchestrator = codingPair ? bots.find(bot => bot.id === codingPair!.orchestratorBotId) : undefined;
@@ -842,7 +873,7 @@ export default function Home() {
     if (!conversationId) {
       let created: Conversation | null = null;
       try {
-        const response = await fetch("/api/conversations", { method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal, body: JSON.stringify({ bot_id: targetBot.id,
+        const response = await fetch("/api/conversations", { method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal, body: JSON.stringify({ bot_id: targetBot.id, ...(jevUsageBatch ? { jevUsageBatch } : {}),
           ...(codingPair ? { codingTask: true, codingMode: "automatic", codingWorkerBotId: codingPair.workerBotId, codingSourceBotId: activeBotId, ...(activeId ? { codingSourceConversationId: activeId } : {}) } : switchingBot && activeId ? { routingSourceConversationId: activeId } : {}) }) });
         const data: { conversation?: Conversation; error?: string } = await response.json();
         if (!response.ok || !data.conversation) throw new Error(data.error || "Could not create this chat.");
@@ -931,6 +962,7 @@ export default function Home() {
         body: JSON.stringify({
           conversationId,
           resume: Boolean(override),
+          ...(jevUsageBatch ? { jevUsageBatch } : {}),
           ...(orchestrated ? { codingTask: true, codingMode: "automatic" } : {}),
           ...(automaticallySelected && !orchestrated ? { keepCurrentBot: true } : {}),
           message: { content: question, attachments },
@@ -986,7 +1018,7 @@ export default function Home() {
         }
       } catch { /* Last rendered data is still available. */ }
     }
-  }, [activeId, activeBot, activeBotId, bots, botSaving, choice, conversationLoading, delegation, historicalBotView, draft, loadConversations, pending, running, setDraft, setPending, jumpToLatest, setActiveId, showAutomaticReview, hostedCoding, conversationCoding, canLeaveEditor, composerKey]);
+  }, [activeId, activeBot, activeBotId, bots, botSaving, choice, endpoints, uploading, conversationLoading, delegation, historicalBotView, draft, loadConversations, pending, running, setDraft, setPending, jumpToLatest, setActiveId, showAutomaticReview, hostedCoding, conversationCoding, canLeaveEditor, composerKey]);
 
   // Stable handlers for the memoised turns. Continue always sends with the latest `send`, which changes per keystroke.
   const sendRef = useRef(send);
@@ -1201,7 +1233,7 @@ export default function Home() {
           && <BrowserViewButton onOpen={() => openReview(browserRun)} />}
         {!agentSettingsOpen && !tasksOpen && activeId && <ExportObsidianButton key={activeId} kind="chat" conversationId={activeId} label="Export chat" disabled={running} />}
 
-        <ModelPicker endpoints={endpoints} localServer={localServer} choice={activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice} disabled={botSaving} running={running} runActive={running || conversations.some(chat => chat.running)} onChange={picked => chooseModel(encodeChoice(picked))} onRefresh={() => setSettingsRevision(value => value + 1)} onManage={() => { if (canLeaveEditor()) { setTasksOpen(false); setAgentSettingsOpen(true); } }} onManageLocal={openLocalModels} />
+        <ModelPicker endpoints={endpoints} localServer={localServer} choice={activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice} disabled={botSaving || routingBusy} running={running} runActive={running || conversations.some(chat => chat.running)} onChange={picked => chooseModel(encodeChoice(picked))} onRefresh={() => setSettingsRevision(value => value + 1)} onManage={() => { if (canLeaveEditor()) { setTasksOpen(false); setAgentSettingsOpen(true); } }} onManageLocal={openLocalModels} />
 
 
 
@@ -1334,7 +1366,7 @@ export default function Home() {
                   {queued.map(item => <div key={item.id} className="sp-queued-item" role="listitem"><span className="sp-queued-label">Queued</span><span className="sp-queued-text">{item.content}</span><button type="button" aria-label="Remove queued message" onClick={() => void removeQueued(item.id)}>×</button></div>)}
                   <div className="sp-queued-footer"><small>{shownCodingTeam ? "The coding team" : activeBot.name} reads {queued.length === 1 ? "this" : "these"} at the next step.</small><button type="button" className="sp-queued-now" onClick={() => void sendNow()}>Send now</button></div>
                 </div>}
-                <textarea ref={inputRef} className="sp-input" rows={1} value={draft} aria-label="Message" placeholder={running ? "Add to the task for the next step…" : "Ask anything, or work on a file…"} disabled={conversationLoading || routingChecking}
+                <textarea ref={inputRef} className="sp-input" rows={1} value={draft} aria-label="Message" placeholder={running ? "Add to the task for the next step…" : "Ask anything, or work on a file…"} disabled={conversationLoading || routingBusy}
                   onChange={event => setDraft(event.target.value)}
                   onPaste={event => {
                     const images = Array.from(event.clipboardData.items).filter(item => item.kind === "file" && item.type.startsWith("image/"))
@@ -1347,16 +1379,16 @@ export default function Home() {
                   onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void (running ? queueDraft(event.ctrlKey || event.metaKey) : send()); } }} />
                 <div className="sp-composer-actions">
                   <input ref={fileRef} type="file" multiple hidden accept={ATTACHMENT_ACCEPT} onChange={event => void attachFiles(event.target.files)} />
-                  <button type="button" className="sp-attach" onClick={() => fileRef.current?.click()} disabled={running || uploading || routingChecking} aria-label="Attach files"><span aria-hidden="true">+</span></button>
+                  <button type="button" className="sp-attach" onClick={() => fileRef.current?.click()} disabled={running || uploading || routingBusy} aria-label="Attach files"><span aria-hidden="true">+</span></button>
                   {/* Dictation adds to the draft rather than replacing it, and stays available while the agent runs:
                       what gets queued for the next step is as worth speaking as what starts a task. */}
-                  <Dictation disabled={conversationLoading || routingChecking}
+                  <Dictation disabled={conversationLoading || routingBusy}
                     onText={text => { setDraft(draft.trim() ? `${draft.trim()} ${text}` : text); inputRef.current?.focus(); }}
                     onNeedsSetup={() => { setTasksOpen(false); setSettingsSection({ id: "speech" }); setAgentSettingsOpen(true); }} />
                   {running && <button type="button" className="sp-send sp-queue" onClick={() => void queueDraft()} disabled={!draft.trim() || !runId}
                     aria-label="Queue message"><span aria-hidden="true">↑</span></button>}
                   <button type="button" className="sp-send" onClick={() => running ? void stop() : void send()}
-                    disabled={running ? stopping || !runId : botSaving || conversationLoading || uploading || routingChecking || (!draft.trim() && !pending.length) || (!activeBot.model && !choice && !bots.some(bot => bot.model))}
+                    disabled={running ? stopping || !runId : botSaving || conversationLoading || uploading || routingBusy || (!draft.trim() && !pending.length) || (!activeBot.model && !choice && !bots.some(bot => bot.model))}
                     aria-label={running ? "Stop agent" : "Send message"}><span aria-hidden="true">{running ? stopping || !runId ? "…" : "■" : "↑"}</span></button>
                 </div>
               </div>
@@ -1371,6 +1403,7 @@ export default function Home() {
 
       {botEditor && <BotSettings key={botEditor === "new" ? "new" : botEditor.id} bot={botEditor === "new" ? undefined : botEditor} bots={bots} endpoints={endpoints ?? []} memory={botEditor === "new" ? undefined : <AgentProfile botId={botEditor.id} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setBotEditor(null); setAgentSettingsOpen(false); void openConversation(id); }} />} onClose={() => setBotEditor(null)} onSaved={(updated, saved) => { setBots(updated); setBotEditor(null); if (botEditor === "new") { setActiveBotId(saved.id); setTasksOpen(false); try { localStorage.setItem("spark-chat.bot", saved.id); } catch { /* Optional UI preference. */ } newConversation(); } }} />}
       {workspaceBrowserOpen && <WorkspaceBrowser onReviewFile={target => { setWorkspaceBrowserOpen(false); openReview(target); }} runId={shownRun?.id} onClose={() => setWorkspaceBrowserOpen(false)} onChangeFolder={() => { setWorkspaceBrowserOpen(false); setWorkspaceOpen(true); }} />}
+      {routingProposal && <RoutingConfirmation proposal={routingProposal} onDecide={decideRouting} />}
       {deleteCandidate && <div className="sp-modal" role="dialog" aria-modal="true" aria-label={deleteCandidate.external ? "Hide external model" : "Delete downloaded model"}>
         <div className="sp-modal-card">
           <header><h2>{deleteCandidate.external ? "Hide model from the list?" : "Delete downloaded model?"}</h2><button type="button" aria-label="Close delete confirmation" disabled={localBusy === "delete"} onClick={() => setDeleteCandidate(null)}>×</button></header>

@@ -247,6 +247,7 @@ export type CheckResult = { check: AcceptanceCheck; passed: boolean; detail: str
 export type Verification = { passed: boolean; results: CheckResult[]; checkedAt: number; contractHash?: string; artifacts?: { path: string; sha256: string; bytes: number }[];
   projectChecks?: { notes: string[]; configFiles: { path: string; sha256: string; bytes: number; missing?: true }[] } };
 export type RunReceipt = {
+  jevUsage?: import("./jevUsageTypes").JevUsageSummary;
   /** An explicit workflow exemption, not a successful semantic judgment or a test result. */
   jevReview?: { applicability: "not_applicable"; reason: "coding_orchestration" };
   /** Direct coding children of this attempt only; counts come from their saved receipts, never parent authorship. */

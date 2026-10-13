@@ -53,7 +53,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
       {review && <p className="sp-review-reason" data-tone={review.tone}>{review.detail}</p>}
       {stages.length > 0 && <ol className="sp-run-steps" aria-label="Tool history">{stages.map(stage => <li key={stage.id} data-state={stage.state}><span aria-hidden="true">{stage.state === "active" ? "◌" : stage.state === "queued" ? "○" : stage.state === "done" ? "✓" : stage.state === "unverified" ? "?" : "!"}</span><div><strong>{stage.label}</strong><small>{stage.state === "queued" ? "Queued · waiting for the preceding step" : stage.detail || (stage.state === "active" ? "Working…" : stage.state === "done" ? "Completed" : stage.state)}</small><StageAttachments attachments={stage.attachments} /></div></li>)}</ol>}
       {open && run && <WorkerResults run={run} onOpenConversation={onOpenConversation} />}
-      {open && run && <TaskOversight run={run} />}
+      {open && run && <TaskOversight run={run} initialUsage={receipt?.jevUsage} />}
       {run?.status === "running" && <p role="status">The agent is working. Results update here as each step finishes.</p>}
       {run && run.status !== "running" && <ExportObsidianButton kind="report" runId={run.id} label="Export report to Obsidian" />}
       {(run?.error || error) && !isReviewReason(run?.error || error, receipt?.semanticReview) && <p className="sp-run-error-detail">{run?.error || error}</p>}

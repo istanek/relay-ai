@@ -2,6 +2,7 @@ import { judgedSuggestion, routingRoster, suggestBot, type BotRoutingRequest } f
 import { automaticCodingRoute } from "@/lib/codingIntent";
 import { automaticTaskRoute } from "@/lib/taskRouting";
 import { sameOriginJson } from "@/lib/http";
+import { withRoutingUsageBatch } from "@/lib/jevRoutingUsage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,15 +23,18 @@ export async function POST(request: Request) {
       return Response.json({ error: "Provide a bot and a bounded message to check for a teammate." }, { status: 400, headers });
     }
     routingRoster(body as BotRoutingRequest); // Invalid identity/provenance is a bad request, not an inference outage.
-    if (body.checkCoding === undefined) return Response.json({ checkedBotId: body.botId, ...await automaticTaskRoute(body as BotRoutingRequest, request.signal) }, { headers });
-    // Compatibility for older clients that explicitly select their routing mode.
-    // The saved coding-team policy is evaluated before general specialist suggestions. Its negative/unclear/outage
-    // branch stays in the current chat and never triggers a second Jev request or a conflicting keyword transfer.
-    const coding = body.checkCoding === true ? await automaticCodingRoute(body as BotRoutingRequest, request.signal) : { codingChecked: false, coding: null };
-    if (coding.codingChecked) return Response.json({ checkedBotId: body.botId, suggestion: null, ...coding }, { headers });
-    // Outside automatic coding, preserve the existing advisory specialist workflow.
-    const suggestion = suggestBot(body as BotRoutingRequest) ?? await judgedSuggestion(body as BotRoutingRequest, request.signal);
-    return Response.json({ checkedBotId: body.botId, suggestion }, { headers });
+    const result = await withRoutingUsageBatch(body as BotRoutingRequest, async () => {
+      if (body.checkCoding === undefined) return automaticTaskRoute(body as BotRoutingRequest, request.signal);
+      // Compatibility for older clients that explicitly select their routing mode.
+      // The saved coding-team policy is evaluated before general specialist suggestions. Its negative/unclear/outage
+      // branch stays in the current chat and never triggers a second Jev request or a conflicting keyword transfer.
+      const coding = body.checkCoding === true ? await automaticCodingRoute(body as BotRoutingRequest, request.signal) : { codingChecked: false, coding: null };
+      if (coding.codingChecked) return { suggestion: null, ...coding };
+      // Outside automatic coding, preserve the existing advisory specialist workflow.
+      const suggestion = suggestBot(body as BotRoutingRequest) ?? await judgedSuggestion(body as BotRoutingRequest, request.signal);
+      return { suggestion };
+    });
+    return Response.json({ checkedBotId: body.botId, ...result }, { headers });
   } catch (error) {
     return Response.json({ error: error instanceof SyntaxError ? "Expected a JSON body." : error instanceof Error ? error.message : "Could not check the available teammates." }, { status: 400, headers });
   }

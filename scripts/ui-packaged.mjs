@@ -40,6 +40,105 @@ function scannedPdf() {
   return Buffer.from(text);
 }
 
+async function checkPackagedFixer(app, page, appFetch) {
+  const response = await appFetch("/api/bots");
+  assert.equal(response.status, 200);
+  const roster = (await response.json()).bots;
+  const fixers = roster.filter(bot => bot.id === "fixer");
+  assert.equal(fixers.length, 1, "A fresh packaged profile includes exactly one default Fixer");
+  const fixer = fixers[0], spark = roster.find(bot => bot.id === "spark");
+  assert.equal(fixer.name, "Fixer");
+  assert.deepEqual(fixer.computerAccess, { commands: "disabled", readFolders: [] });
+  assert.equal(fixer.handoffs, false);
+  assert.deepEqual(fixer.teammates, []);
+  assert.equal(fixer.endpoint, "");
+  assert.equal(fixer.model, "");
+  assert.ok(spark?.teammates.includes(fixer.id), "Spark can propose handing computer assistance to Fixer");
+  assert.equal((await appFetch("/api/bots/folders")).status, 405);
+  mkdirSync(join(temp.path, "workspace"), { recursive: true });
+  const grant = join(temp.path, "read-only-folder");
+  mkdirSync(grant);
+  const canonicalGrant = realpathSync(grant);
+  const nav = page.getByRole("navigation", { name: "Bots", exact: true });
+  const settings = page.getByRole("dialog", { name: "Bot settings", exact: true });
+  const folder = settings.getByRole("textbox", { name: "Read-only folder 1", exact: true });
+  const savedAccess = async () => (await (await appFetch("/api/bots")).json()).bots.find(bot => bot.id === fixer.id).computerAccess;
+  const save = async () => {
+    await settings.getByRole("button", { name: "Save bot", exact: true }).click();
+    await settings.waitFor({ state: "hidden" });
+  };
+  // Replace only the OS dialog result. The renderer, HTTP perimeter, bundled
+  // route and real main-process __sparkChatPickFolder bridge remain unmodified.
+  await app.evaluate(({ dialog }, selected) => {
+    if (typeof globalThis.__sparkChatPickFolder !== "function") throw new Error("Packaged native folder picker bridge is missing");
+    const state = { original: dialog.showOpenDialog, calls: [], results: [
+      { canceled: true, filePaths: [] }, { canceled: false, filePaths: [selected] },
+    ] };
+    globalThis.__sparkPackagedFolderSmoke = state;
+    dialog.showOpenDialog = async (...args) => {
+      const parent = args.length === 2 ? args[0] : null, options = args.at(-1);
+      state.calls.push({ parentPresent: Boolean(parent), parentUrl: parent?.webContents.getURL(),
+        title: options.title, defaultPath: options.defaultPath, properties: options.properties });
+      if (!state.results.length) throw new Error("Unexpected extra native folder dialog");
+      return state.results.shift();
+    };
+  }, canonicalGrant);
+  let calls;
+  try {
+    await nav.getByRole("button", { name: fixer.name, exact: true }).click();
+    await page.getByRole("button", { name: "Configure Fixer", exact: true }).click();
+    const protection = settings.getByRole("checkbox", { name: "Computer troubleshooting access", exact: true });
+    assert.equal(await protection.isChecked(), true);
+    assert.equal(await protection.isDisabled(), true);
+    assert.equal(await settings.getByRole("checkbox", { name: "Allow repair commands", exact: true }).isChecked(), false);
+    const choose = async () => {
+      const pending = page.waitForResponse(result => result.url().endsWith("/api/bots/folders") && result.request().method() === "POST");
+      await settings.getByRole("button", { name: "Add folder", exact: true }).click();
+      const result = await pending;
+      assert.equal(result.status(), 200, "The packaged picker POST reaches the real route");
+      return result.json();
+    };
+    assert.deepEqual(await choose(), { canBrowse: true, folder: null });
+    assert.equal(await folder.count(), 0, "Cancel must not add an empty permission row");
+    assert.deepEqual(await savedAccess(), { commands: "disabled", readFolders: [] });
+    assert.deepEqual(await choose(), { canBrowse: true, folder: canonicalGrant });
+    await folder.waitFor();
+    assert.equal(await folder.inputValue(), canonicalGrant);
+    assert.deepEqual(await savedAccess(), { commands: "disabled", readFolders: [] }, "Choosing a folder is a draft; only Save bot grants access");
+    await save();
+    assert.deepEqual(await savedAccess(), { commands: "disabled", readFolders: [canonicalGrant] });
+    await page.reload();
+    await nav.getByRole("button", { name: fixer.name, exact: true }).click();
+    await page.getByRole("button", { name: "Configure Fixer", exact: true }).click();
+    await folder.waitFor();
+    assert.equal(await folder.inputValue(), canonicalGrant, "Saved grants survive a renderer reload");
+    await settings.getByRole("button", { name: "Remove read-only folder 1", exact: true }).click();
+    await save();
+    assert.deepEqual(await savedAccess(), { commands: "disabled", readFolders: [] });
+    calls = await app.evaluate(() => globalThis.__sparkPackagedFolderSmoke.calls);
+    assert.equal(calls.length, 2);
+    for (const call of calls) {
+      assert.equal(call.parentPresent, true);
+      assert.equal(new URL(call.parentUrl).origin, new URL(page.url()).origin);
+      assert.equal(call.title, "Choose a read-only folder for this bot");
+      assert.deepEqual(call.properties, ["openDirectory", "createDirectory"]);
+      assert.equal(realpathSync(call.defaultPath), realpathSync(join(temp.path, "workspace")));
+    }
+  } finally {
+    await app.evaluate(({ dialog }) => {
+      const state = globalThis.__sparkPackagedFolderSmoke;
+      if (state) dialog.showOpenDialog = state.original;
+      delete globalThis.__sparkPackagedFolderSmoke;
+    });
+  }
+  await nav.getByRole("button", { name: spark.name, exact: true }).click();
+  assert.equal(await nav.getByRole("button", { name: spark.name, exact: true }).getAttribute("aria-pressed"), "true");
+  return { freshDefaultPresentOnce: true, readOnlyByDefault: true, commandsDisabled: true, appDefaultModel: true,
+    sparkTeammate: true, realPackagedApiAndBridge: true, nativeOsDialogMocked: true, osDialogVisuallyExercised: false,
+    parentBoundToApp: true, nativeDialogCalls: calls.length, cancellationPreservesGrants: true,
+    selectionDraftUntilSave: true, grantPersistsAfterReload: true, grantRemovedAfterTest: true, returnedToSpark: true };
+}
+
 try {
   // Test outside the checkout: a missing dependency must not silently resolve
   // from the developer's ancestor node_modules directory.
@@ -102,6 +201,7 @@ try {
   const nativeArchitectureMatched = info.arch === process.arch;
   const architectureCheck = allowEmulated ? "x64 package runs emulated on Windows ARM64" : "native architecture matches host";
   assert.equal(info.version, JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version);
+  const fixer = await checkPackagedFixer(app, page, appFetch);
   const nativeImage = await app.evaluate(async ({ app }) => {
     const { createRequire } = process.getBuiltinModule("node:module");
     const { realpathSync } = process.getBuiltinModule("node:fs");
@@ -206,9 +306,9 @@ try {
   writeFileSync(join(output, `${info.arch}.png`), Buffer.from(png, "base64"));
   assert.deepEqual(errors, []);
   writeFileSync(join(output, `${info.arch}-proof.json`), JSON.stringify({ passed: true, ...info, hostArch: process.arch, nativeArchitectureMatched, executionMode,
-    nativeImage, installedProfileUsed: false, bundleCopiedOutsideCheckout: true, provider: "isolated mock", externalInferenceRequests: false,
-    checks: [architectureCheck, "unauthenticated HTTP rejected", "fresh history and tasks", "native encrypted Google vault", "private main-process bridge", "public accounts API", "packaged sharp resize and PNG decode", "native PDF render", "DOCX/text upload", "fixture chat"] }, null, 2));
-  console.log(`PASS: packaged ${executionMode} ${info.arch} ${info.version} on ${process.arch} host; fresh profile, empty history/tasks, native Google vault and encrypted credentials, private main-process bridge, public accounts API, packaged sharp resize/PNG decode, native PDF rendering, DOCX/text upload and mock chat.`);
+    nativeImage, fixer, installedProfileUsed: false, bundleCopiedOutsideCheckout: true, provider: "isolated mock", externalInferenceRequests: false,
+    checks: [architectureCheck, "unauthenticated HTTP rejected", "fresh history and tasks", "default restricted Fixer", "packaged folder picker bridge (OS dialog results mocked)", "native encrypted Google vault", "private main-process bridge", "public accounts API", "packaged sharp resize and PNG decode", "native PDF render", "DOCX/text upload", "fixture chat"] }, null, 2));
+  console.log(`PASS: packaged ${executionMode} ${info.arch} ${info.version} on ${process.arch} host; fresh profile, empty history/tasks, default restricted Fixer and real packaged folder-picker bridge (OS dialog results mocked), native Google vault and encrypted credentials, private main-process bridge, public accounts API, packaged sharp resize/PNG decode, native PDF rendering, DOCX/text upload and mock chat.`);
 } catch (error) {
   const output = join(root, "tests/.tmp/ui-packaged"); mkdirSync(output, { recursive: true });
   writeFileSync(join(output, "failure.log"), diagnostics);

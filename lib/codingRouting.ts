@@ -20,6 +20,7 @@ export function automaticCodingConfig(input: RoutingInput, workerBotId: string):
 }
 function assertCodingAccess(input: RoutingInput, config: CodingOrchestrationConfig) {
   const current = getBot(input.botId);
+  if (current.computerAccess) throw new Error("Protected computer-assistance bots cannot route tasks into coding orchestration. Choose a coding bot in the interface.");
   for (const id of new Set([config.orchestratorBotId, config.workerBotId])) {
     if (id !== current.id && !current.teammates.includes(id)) throw new Error("The coding team is not in this bot's allowed teammates. Check Bot settings.");
   }

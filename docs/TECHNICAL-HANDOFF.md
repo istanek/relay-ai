@@ -1,5 +1,552 @@
 # Technical handoff: RTX Spark AI
 
+## Release 1.8.0 - 13 October 2026
+
+This is the versioned snapshot of the work developed after 1.7.0 and supersedes
+the historical preview checkpoints below. Release destination:
+[GitLab v1.8.0](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v1.8.0).
+See [release notes](RELEASE-1.8.0.md) and [test checklist](TESTING.md). The version,
+lockfile and embedded Settings > About guide identify 1.8.0. The clean source
+stage is `.release/release-1.8.0-build`, BUILD_ID `m5PRaWkANayZnRzIsECvL`.
+
+### Included behavior
+
+- Fixer is included in the default team. Fresh profiles start with read-only
+  diagnostics; existing profiles receive the one-time addition without replacing
+  customizations or resurrecting a deleted Fixer. Profile imports preserve the
+  troubleshooting restrictions but reset repair permission and local folder grants.
+  Every enabled repair command/runtime setup requires its own approval, even in
+  Auto. The shell retains normal OS permissions and is not confined by folder grants.
+- Add folder uses the desktop folder picker; selection remains a draft until
+  Save bot. Cancel, duplicate selection, failure and browser manual fallback are
+  handled. The route is registered in the central HTTP perimeter.
+- Suggested task transfers show the participants and models. Transfer, Stay and
+  Cancel preserve their distinct behavior; a suitable task in the selected
+  specialist's chat proceeds directly. The transfer dialog has a plain close X.
+- Tailscale connection setup supports device discovery, manual URLs and explicit
+  model-list testing. Direct Save includes the pending connection, section switches
+  retain the draft, and saved models enter the picker without restarting.
+- Jev usage records actual dispatches by purpose, including startup routing,
+  retries, workers and Continue. Missing usage remains unknown; request time is
+  not task elapsed time or a billing amount. Citation preparation preserves factual
+  paragraph/table claims and their source context. Review remains bounded and
+  advisory; coding validation belongs to the orchestrator and actual checks.
+
+### Completed validation
+
+The isolated staging install used `npm ci` (621 packages) with native Windows
+ARM64 Node 22.23.2. SQLite, canvas and sharp native dependency checks passed.
+The full suite passed 1,645 tests, zero failures and one POSIX-only skip
+(1,646 total, 172.4 seconds). TypeScript, Next production build and bundle passed.
+Full lint reported zero errors and 31 warnings. The product source proof covers
+369 files.
+
+ARM64 payload validation recorded 17,847 files. Actual NSIS extraction via the
+decoder verified 17,919 files. The real packaged ARM64 application passed an
+isolated fresh-profile smoke test: default Fixer, mock-provider chat, PDF/DOCX,
+sharp, credential vault, and the real authenticated folder API/main-process
+bridge. The Windows dialog's result was mocked at the OS boundary; this does
+not mean the literal Windows selection dialog was visually tested.
+
+Automated checks used isolated profiles and local provider fixtures, not personal
+conversations or live model accuracy measurements. Source and package checks are
+separate; earlier preview proofs do not substitute for the current installer audit.
+
+### Final package checks and artifacts
+
+x64 payload validation recorded 17,848 files, and actual NSIS decoder extraction
+verified 17,920 files (ARM64: 17,847 and 17,919 respectively). Both package audits
+against the checkout's known build credentials passed. The source index audit
+checks all 776 tracked source files; profiles, credentials and installers stay
+outside Git. Product-source equality was rechecked after packaging: all 369
+files match, with only explicit isolated Next/Turbopack root paths adapted.
+
+The architecture audit passed for both targets: ten native DLL/Node binaries
+each, exact payload manifests, locked canvas/sharp package integrity and installer
+checksums. The shared NSIS ia32 helper is an individually reviewed packaging
+exception, not an ARM64 runtime dependency. Use the same ELECTRON_BUILDER_CACHE
+as packaging (`.release/builder-cache`) when repeating this check.
+
+The x64 packaged smoke also passed under Windows ARM emulation. Both app bundles
+were copied outside the checkout and started with fresh isolated profiles. Checks
+cover default restricted Fixer, save-only folder grants, reload/removal, the real
+folder API/native bridge (OS results mocked), HTTP isolation, native encrypted
+vault, sharp image processing, PDF rendering, DOCX/text upload and mock chat.
+Own-window captures from webContents.capturePage were visually inspected; no
+desktop screenshots were used. No installed app or personal profile was changed.
+
+Local artifacts are in `.release/release-1.8.0-build/dist/`:
+
+| Installer | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `RTX-Spark-AI-1.8.0-windows-arm64-setup.exe` | 177523882 | `165b86b6dadc419555e1d173bfa1c4f69c54dd5af05131614c538ecb301067b2` |
+| `RTX-Spark-AI-1.8.0-windows-x64-setup.exe` | 184695834 | `23849be8f46ba94b4d93df5526155ce0af9dc9a6bb71a66b699b88cf1de92399` |
+
+The five release assets are the two installers, SHA256SUMS.txt and both
+manifest-win32-{arm64,x64}.json files. Publication requires remote main and
+tag v1.8.0 to match the intended source commit and verifies each asset against
+GitLab's server-computed file_sha256 before creating the release. Existing
+releases are immutable. This is registry metadata verification, not a claim
+that every uploaded installer byte was downloaded again.
+
+Retained local proof (ignored):
+
+- `tests/.tmp/release-1.8.0-{npm-ci,host,tests,lint,tsc,package,architecture}.log`,
+  private-{arm64,x64}, smoke-{arm64,x64} and source-audit logs with the same prefix.
+- `.release/release-1.8.0-source-proof.json`.
+- Under the clean stage: `tests/.tmp/ci-host-proof.json`,
+  `tests/.tmp/release-arch-proof.json`, `tests/.tmp/ui-packaged/{arm64,x64}-proof.json`
+  and app-only captures; NSIS proofs: `.release/nsis-extraction-D0EjKv/proof.json`, `.release/nsis-extraction-Sukrv8/proof.json`.
+
+The Windows installers are unsigned. ARM64 startup was native; x64 startup was
+emulated and does not establish native Intel/AMD behavior. No macOS package was
+built. Checks above are local results, not a claim of a successful GitLab CI
+pipeline; no runner/service was provisioned. The literal Windows selection
+dialog and installation over a user's existing profile were not exercised.
+
+## Development history leading to 1.8.0
+
+## Release readiness check - 13 October 2026
+
+The readiness rerun caught a missing /api/bots/folders entry in API_POLICIES:
+the previous picker UI mock hid the central middleware's 404. The endpoint is
+now explicitly JSON POST only. A new perimeter test checks authentication,
+origin, body and method restrictions; ui-fixer now probes the real authenticated
+POST and rejects GET before mocking the OS dialog result.
+
+Final full regression suite: 1,643 passed, zero failures, one POSIX-only skip
+(1,644 tests), tests/.tmp/release-readiness-final-20261013.log. Full ESLint has
+zero errors and 31 warnings; changed-file lint passes. Production build,
+TypeScript and bundle pass (release-readiness-build-20261013.log).
+The corrected native ARM64 Electron UI passes too, including the real API through
+middleware before OS-result mocks (release-readiness-ui-20261013.log). The native
+Windows folder dialog itself remains part of the manual packaged smoke check.
+
+Both preview launchers select .release/jev-layout-20261013/.next-release-ready,
+build ql4myfMq2xudAtatT5sAm; launcher --check passes. The duplicate folder-picker
+checkpoint in root HANDOFF.md was consolidated.
+
+Ready to prepare the next release candidate, not a published or installer-tested
+release. Version remains 1.7.0. Still required before publication: new version/
+release notes, clean staged dependencies, architecture-specific packaging and
+private-data/native-architecture/NSIS extraction audits, fresh-profile packaged
+startup (including real folder dialog), checksums and GitLab publication.
+Historical 1.7.0 installer proofs do not establish current-package readiness.
+No installer, version bump, commit or push was made for this readiness question.
+
+## Fixer native folder selection - 13 October 2026
+
+`ComputerAccessSettings` Add folder calls POST `/api/bots/folders`, which reuses
+Electron's `__sparkChatPickFolder` with an optional dialog title. Existing workspace,
+skills and Obsidian callers retain their default behavior. The new route is guarded
+by same-origin JSON and validates the selected directory with `validateComputerAccess`.
+It returns a canonical draft path; it never saves bot permissions or selects a new
+workspace. Cancel returns null, no native picker offers manual entry, picker errors
+are displayed, and duplicate Windows path spellings do not create duplicate rows.
+The user must still Save bot. UI controls are disabled while choosing a folder.
+
+Manual user reports: first repair command declined, second accepted with FIXER_OK;
+an additional folder read succeeded after correcting test.txt to test.txt.txt.
+These screenshots do not independently prove the removal/revocation scenario.
+
+Validation: four new route tests pass (canonical selection, no grant/workspace
+mutation, cancel versus absent picker, invalid selections and same-origin guard).
+TypeScript, changed-file lint, build/bundle and isolated ARM64 Electron UI pass.
+The UI mocks only the OS result boundary and checks cancel/error/select/duplicate,
+actual save/reload and diagnostics, plus dark/light/narrow app captures. The native
+Windows dialog itself was not visually exercised. Logs are
+`tests/.tmp/fixer-folder-{build,ui}.log`; proof/captures are under preview
+`tests/.tmp/ui-fixer`. Full-suite validation for the preceding Fixer work is below.
+
+The combined preview launchers select `.release/jev-layout-20261013/.next-fixer-folder`,
+build `I0uLizB3i62tus1hf2Jw4`. No installer, version change, release or push.
+
+## Fixer: computer diagnostics and approved repairs - 13 October 2026
+
+The user requested implementing the previously discussed Fixer for the combined
+test preview. It now appears once in fresh/existing real profiles, links from
+Spark's permitted teammates and inherits the selected app model unless configured
+otherwise. Existing custom profiles, name collisions, full teams and deleted
+Fixers are preserved. The neutral preset test roster deliberately skips migration.
+
+`BotProfile.computerAccess` holds `commands: disabled | ask` and up to eight
+canonical local read-only folder paths. `computer_info` reads fixed OS/CPU/memory
+and executable-presence data without executing programs or returning identity or
+environment dumps. Presence is explicitly not a working-installation/version
+check. `computer_files` reads/lists a selected grant with bounded existing file
+helpers; absolute paths, traversal, ADS, escaped junctions and replaced roots fail.
+The shared workspace remains readable. Bot settings can revoke command permission
+or remove grants. Persisted protection cannot be silently omitted by older clients.
+
+`computerToolAllowed` intersects the visible catalog and actual execution before
+early delegation/setup branches. Protected profiles may only diagnose/read/search,
+plus `run_command` and `ensure_runtime` when enabled. These always use exact-action
+approval even in Auto; background commands are blocked. Live access is compared to
+the dispatch snapshot again after awaits and workspace queueing, including calls
+without an explicit bot snapshot. Approval binding already includes the full live
+profile, so changing access invalidates a waiting decision. Normal OS privileges
+still apply to approved commands: neither workspace nor folder grants sandbox the
+shell, and no administrator rights are granted automatically.
+
+Other mutation channels (including fused file verification, MCP/skill setup, bot
+editing, delegated coding and scheduled actions) are unavailable to protected
+profiles. Completion/Continue do not automatically run project scripts or replay
+an earlier coding contract. Repairs must be checked through explicit diagnostics
+or a separately approved command. Existing Jev advisory review remains. The bot's
+persona explains this narrower workflow instead of calling unavailable contracts.
+Ordinary bots' prompt text is preserved to avoid changing tight context budgets.
+
+Existing description-based Jev routing distinguishes computer setup from building
+software. Fixer is a specialist job candidate, never a coding worker or reviewer.
+Converted protected bots cannot transfer through retained teammate preferences or
+manual/legacy routing APIs. TypeSafe's deterministic-workflow principle is reused;
+there is no new provider API integration or probabilistic authorization.
+
+Bot import previously discarded tool restrictions; it now validates/preserves
+them. Imported protected profiles keep protection but reset command permission
+and local folder grants, with an explicit compatibility warning. Merging an older
+bundle cannot erase an existing protection boundary.
+
+Validation: 1,638 passing tests, zero failures, one POSIX-only skip; TypeScript,
+changed-file ESLint and production build/bundle passed. New tests cover migration,
+imports, routing, path boundaries, direct forged actions, Auto approvals for every
+command/runtime setup, rejection and grant revocation. Native ARM64 Electron UI
+uses the actual bots/settings/chat APIs with isolated configuration and a local
+model fixture; it checks persistence, revocation, real computer_info output and
+dark/light/narrow own-window captures. No real provider inference or software
+installation was used. Logs are `tests/.tmp/fixer-{full-final,build-final,ui-final}.log`.
+An initial full run caught 16k budget regressions from global prompt additions;
+those additions were removed, the protected-only persona retained, and the final
+full suite passed. No limits or assertions were relaxed.
+
+Launch `.release/Spustit-Spark-test.cmd` (or the Jev launcher) after closing the
+installed app. Both select `.release/jev-layout-20261013/.next-fixer-final`, build
+`C5OjOR3wEFiFxVwzZgNTf`, with the earlier transfer/Jev/Tailscale changes included.
+This manual preview uses the normal profile; automated tests do not. No installer,
+version bump, release, commit or push was requested or performed for this feature.
+
+## Transfer close icon and user test results - 13 October 2026
+
+The user confirmed that all transfer/confirmation scenarios work, and requested
+a plain close X without the rounded focus ring. `RoutingConfirmation` now uses
+a small SVG X with a transparent, borderless hit target in default/hover/focus
+states. Keyboard focus remains visible through accent color and a heavier X
+stroke; the other dialog buttons keep their focus outlines. Cancel/Escape,
+accessible naming and the routing workflow are unchanged.
+
+Read-only audit of the three user-supplied exports (exports were not copied into
+source control; all numbers are observed in these runs, not general accuracy):
+
+- `point_1.json`, run `mv6fum8arh7iqb`: Einstein, DeepSeek v4.1 Flash on Ollama
+  cloud; completed in 62.9 s, 13 tools, report written, 3/3 deterministic checks.
+  Jev 4/4 requests succeeded. Six factual table checks: one supported, four not
+  shown, one unclear; no contradiction. Coverage: 23 omitted, 25 unlinked units.
+- `point_2.json`, run `mv6fwut09uk2do`: Spark retained GLM-5.3-flash on the
+  GB300 Tailscale connection; completed in 19.5 s with five source fetches.
+  Jev 3/3 requests succeeded; five supported claims and one unclear; no
+  contradiction. Coverage: 14 omitted, 28 unlinked units. Bot/model outcomes
+  corroborate Transfer versus Stay; the explicit click is not in the exports.
+- `programing.json`, run `mv6g1qm9uqln30`: Spark parent and a completed coding
+  worker; 58.4 s, one worker file change (`pocitadlo.html`, 2,987 bytes), 5/5
+  checks passed, 36/160 shared requests. No recorded failures or budget stop.
+  Jev correctly N/A for code validation; two successful startup calls only.
+  The receipt proves file/content checks and isolated page-load validation,
+  not actual +/minus/Reset/reload interactions. This download contains a receipt,
+  not the complete conversation/browser trace. Spark's normal current-file-read
+  and fresh-verification completion gates remain in force.
+
+The citation-layout fix is active: checks contain factual, labelled table units
+instead of URL lists. Remaining research quality work is passage retrieval:
+Czech claims can select navigation/introductory English source text rather than
+the relevant section. English quotations helped five claims in the second run.
+Some citations also do not establish the assertion (e.g. an installation chapter
+cannot establish every architecture claim); incomplete review is not always a
+false alarm. Separately, table rows currently occupy distinct selection groups,
+so an early table can take all six review slots. Consider retaining section
+diversity without recombining independent table facts. No Jev thresholds,
+coverage counters or semantic outcomes were changed in this UI-only follow-up.
+
+TypeScript, changed-file lint, production build/bundle and the isolated native
+ARM64 Electron routing flow passed. Dark/light own-window captures were visually
+checked. Preview: `.release/jev-layout-20261013/.next-dialog-close`, build
+`Y4bFP6fApIwkuPFmO8TW_`. Both Spark/Jev test launchers select it; close installed
+Spark first. Manual preview uses existing settings/history; automated checks used
+temporary profiles and mock providers. Logs: `tests/.tmp/dialog-close-build.log`,
+`dialog-close-ui.log`; captures/proof in the preview's
+`tests/.tmp/ui-routing-confirmation`. No installer, release or push was requested.
+
+## Jev factual citation units - 13 October 2026
+
+The user requested this fix in the same test preview as transfer confirmation.
+`lib/researchChecks.ts` now binds a clearly citation-only trailing line/list to
+the adjacent factual paragraph, including URL/document labels. The paragraph's
+actual assertions drive passage retrieval and Jev questions. Metadata-only
+citations no longer replace the assertions being judged. Headings, bibliography
+sections, blockquotes and code blocks stop citation inheritance.
+
+Comparison tables retain column labels and row identity. A dedicated Sources
+column or explicit `Table sources:` trailer can cite the row/table respectively;
+otherwise each factual cell retains its own citations. A cited first-column
+assertion is preserved independently, while empty cells/source-only tables do
+not invent claim checks. Missing citations, fetched sources and skipped units
+remain visible. Exact evidence provenance, source-quality checks, thresholds,
+the six-check/24 KB budget and advisory-only behavior are unchanged.
+
+Adapted mechanism: the live TypeSafe citation cookbook's narrow claim/recorded
+passage comparison and separation of source lookup from semantic judgment:
+https://docs.typesafe.ai/cookbooks/citation_check . This is local deterministic
+input preparation, not a new API integration or a claim about model accuracy.
+
+Read-only replay of research run `mv6bokcwt4ppac`: the saved five checks contained
+four URL lists and an entire 11-row table. Newly prepared input contains four
+actual narrative claims and one scoped comparison cell, with no per-check
+source-limit omission. Coverage changed from 30 unlinked/1 omitted to 19
+unlinked/29 omitted because the table/paragraphs now expose genuine individual
+units; 21,475 bytes fit, a sixth check does not. This long report remains only
+partially reviewed. Replay did not call a model or rewrite historical judgments.
+
+Validation: 157 focused research/integration regressions pass, including 24 new
+layout/provider-input cases. Tests use authored sources, local mock providers and
+isolated profiles/databases. They cover question input, source passage selection,
+receipt/cache persistence and preservation of gaps despite a favorable mock
+judgment. Full native ARM64 suite: 1,615 passed, no failures and one POSIX-only
+skip. TypeScript, changed-file lint and production build/bundle passed. The
+combined preview is `.release/jev-layout-20261013/.next-jev-layout`, build
+`1J-o15hB93SfQAjOLEzSu`. Both `.release/Spustit-Spark-test.cmd` and
+`.release/Spustit-Jev-test.cmd` select it; close installed Spark first. The manual
+preview uses the existing profile. Native ARM64 Electron routing-confirmation
+flow passed in dark/light/narrow modes after correcting the staged Electron
+runtime path. Logs: `tests/.tmp/jev-layout-focused.log`, `jev-layout-full-tests.log`,
+`jev-layout-build.log`, `jev-layout-ui.log`; own-window captures/proof live in the
+preview's `tests/.tmp/ui-routing-confirmation` folder. No live inference was used.
+No installer/release/push or personal settings/history modification is part of
+this task. Published version remains 1.7.0.
+
+## Confirm task transfers - 13 October 2026
+
+The user wants automatic routing to propose a different bot, then wait for a
+choice, because they sometimes prefer the current bot's model. They explicitly
+clarified that a task suited to the already selected bot must proceed without
+a dialog. This includes a fresh coding task already entered in Mia's chat:
+normal Spark review remains enabled. No manual routing menu was reintroduced.
+
+`app/page.tsx` retains the exact pending send while `RoutingConfirmation` shows
+current/target models and connections, plus the reviewer for coding. No new chat
+or run starts before Transfer/Stay. Stay clears the proposed coding route and
+uses existing server-side `keepCurrentBot` enforcement for that run, without
+editing bot settings. Both choices reuse the original Jev usage ticket; neither
+repeats inference. Escape/close leaves draft+attachments intact. Navigation or
+unmount cancels the single-settlement decision gate, and queued follow-ups are
+returned to their original composer. The inference timeout ends before human
+waiting. Model selection is disabled throughout routing so the displayed and
+submitted model cannot drift through a concurrent picker change. Existing server
+permission checks still run when creating the conversation and starting the run.
+
+Validation: full native ARM64 suite passed 1,591 tests, zero failures and one
+POSIX-only skip (`tests/.tmp/routing-confirmation-tests.log`). After the user's
+same-bot clarification, eight targeted routing/guide tests passed again, plus
+TypeScript and changed-file lint. Isolated production build/bundle passed:
+`.release/routing-confirmation-20261013/.next-routing-confirmation`, build
+`uS7EEKjrwYmWNLBqa3fOA` (`routing-confirmation-build.log`). Native ARM64 Electron
+checks passed with temporary profiles and local mock providers:
+
+- `scripts/ui-routing-confirmation.mjs`: specialist/coding accept and stay,
+  exact models, no pre-consent mutation, attachments/ticket preservation,
+  duplicate clicks, Escape/close, same-worker direct work, unchanged team
+  continuation, stale navigation/reload and dark/light/narrow appearance.
+- `scripts/ui-coding-orchestration.mjs`: actual API orchestration with mock
+  models, confirmed coding/specialist routing, Stay using the current model,
+  server-enforced handoff blocking, independent review, existing-team follow-ups,
+  Continue, approvals, Stop and navigation cancellation.
+
+Logs: `tests/.tmp/routing-confirmation-ui.log`, `routing-coding-ui.log`.
+Own-window capturePage captures/proof are retained inside the preview's
+`tests/.tmp/ui-routing-confirmation` and `tests/.tmp/ui-coding-orchestration`.
+Manual launcher `.release/Spustit-Spark-test.cmd` (also the existing Jev test
+launcher) uses the user's settings/history; close installed Spark first. The
+automated tests never used that profile. No installer, release, push or personal
+configuration mutation. Published 1.7.0 is unchanged.
+
+The subsequent citation-unit checkpoint above fixes the preceding real-run
+audit's URL-list/whole-table preparation defects. The supplied coding run
+independently passed Mia's and Spark's browser checks.
+
+Discussed next: a Fixer bot for Windows ARM64 diagnostics, installation and repair.
+The user endorsed the concept and asked how to configure access. Current Bot
+settings expose tool groups, while workspace and approval mode are shared.
+Any future per-bot folder/system access rules must be enforced by tools; a prompt
+or the existing file-tool path confinement does not sandbox PowerShell. Proposed
+diagnostics-first behavior and confirmed system changes are design only, not a
+shipped Fixer profile or computer-access permission system.
+
+## Jev usage and measured quality - 13 October 2026
+
+After the user's real Tailscale validation, the next approved work was to measure
+Jev's decisions and expose all its requests, tokens and latency. No thresholds,
+bot permissions, approval policy or working-request allowances were changed.
+This work and the Tailscale changes remain local; published 1.7.0 is unchanged.
+
+`lib/jevUsage.ts` records actual TypeSafe HTTP dispatches, including startup
+routing, retries and failed requests. It stores only attribution, purpose/model,
+timestamps, safe error categories, timing and provider-reported token counts.
+Missing usage is NULL; reported zero remains zero. The new `jev_requests` table
+is independent of task-budget accounting, so startup calls do not newly consume
+working requests. Receipt export exposes fresh run totals; the task endpoint
+aggregates workers and Continue; Diagnostics exposes the last seven days,
+including unattributed/aborted preflight calls. Existing history is not backfilled
+as free usage; the tracking start is displayed. Attached rows cascade on chat
+deletion, so this is a retained local ledger, not a provider billing statement.
+HTTP success is labelled received, never a correct judgment. Unfinished attempts
+may be in progress or interrupted. Durations are sums, not task wall-clock time.
+
+`lib/jevRoutingUsage.ts` correlates pre-run requests using a random one-shot
+10-minute ticket, prompt hash, actual saved message and server-validated bot/chat
+destination. Newly routed conversations register inside their normal creation
+transaction. Changed prompts, stale navigation, replay, unrelated chats and
+Continue cannot borrow a routing result. Tickets confer no execution permission.
+Telemetry write failures are best-effort and cannot discard a valid judgment
+or prevent an already-budgeted HTTP request; SQLite fault injection covers both
+INSERT and UPDATE failure paths.
+
+`Jev usage` is a collapsed disclosure in Run details, with per-purpose counts,
+input/output tokens and request time, plus a weekly view in Settings > Diagnostics.
+No monetary cost is inferred without billing rates. A zero-record scope says
+"No recorded requests" rather than implying old calls were free.
+
+Live evaluation: `docs/JEV-QUALITY-2026-10-13.md` describes the new authored CZ/EN
+fixture and repeatable production-path runner. One bounded pass made 20 calls to
+jev-1.13.0, all HTTP 200: 10/10 routing decisions agreed, 2/2 intended abstentions,
+6/6 source decisions agreed and 2/2 absent passages remained coverage gaps.
+Median case time: routing 284 ms, sources 306 ms. Provider usage: 36,492 input and
+1,962 output tokens. This is a small development smoke set, not broad accuracy,
+confidence calibration or live-web retrieval validation. No tuning followed.
+The installed credentials were accessed in memory via an isolated helper;
+original profile file hashes were unchanged. Raw sanitized proof lives in
+`tests/.tmp/jev-quality-live-20261013/`.
+
+Validation: full native ARM64 suite passed 1,586 tests, zero failures and one
+POSIX-only skip (`tests/.tmp/jev-all-tests.log`). After the final telemetry fault
+guard and wording fixes, all 25 new regressions passed (`jev-new-tests.log`).
+TypeScript and changed-file lint passed. The isolated production build/bundle
+passed at `.release/jev-measurement-20261013/.next-jev`, build
+`9SkiEL6TaVFfXXFM4QmP9` (`tests/.tmp/jev-preview-build.log`).
+The isolated native ARM64 Electron check also passed, using real seeded metadata
+and no inference: run/task/week totals, unknown versus zero tokens, unfinished
+requests, collapsed disclosure, light/dark appearance and narrow window.
+Own-app captures and proof: `tests/.tmp/ui-jev-usage/`; execution log:
+`tests/.tmp/jev-usage-ui.log`. Preview launcher: `.release/Spustit-Jev-test.cmd`
+(validated with `start-local-fix.mjs --check`). Close installed Spark first;
+manual preview uses existing settings/history, unlike the isolated automated checks.
+No installer was built and nothing was pushed.
+
+## User validation: Tailscale - 13 October 2026
+
+After testing the save/picker fix below, the user confirmed: "tailscale je overeno,
+jede to" (Tailscale is verified and works). The live-connection validation item is
+therefore complete for the user's setup. This is user-reported evidence; no new
+automated live-network measurement or broader server/platform coverage is claimed.
+Including the feature in the next published release remains pending.
+
+## Tailscale save/picker fix - 12 October 2026
+
+The user found that a filled Tailscale form disappeared without saving and its
+models were absent from the top picker. Reproduced in isolated native ARM64
+Electron on the original preview: direct **Save settings** returned 200 and
+closed Settings, but persisted only the old endpoint. The helper's local state
+was separate from the parent's saved connections and was discarded on tab change.
+Baseline evidence: `tests/.tmp/ui-tailscale-baseline/proof.json`.
+
+The settings editor now owns the pending form and its expanded state. Main Save
+validates and stages this pending endpoint using the same immutable helper as
+Add connection. Failed validation/save retains the form; invalid input returns
+to the Connections editor. Explicit Add clears the helper after staging, so the
+following Save cannot append it twice. Saved IDs remain reserved to prevent a
+new server from inheriting old credentials. The existing onSaved catalog refresh
+is reused; the active model remains selected. Saved servers are ordinary
+connection cards below the helper, not prefilled helper entries.
+
+Regression coverage now includes direct Save without Add, tab retention,
+invalid-URL rejection, immediate picker update **without reload**, reopening the
+saved card, explicit Add/Save without duplicates, and authenticated post-save
+catalog requests. Unit checks cover persisted config serialization, failed-save
+retry staging, unchanged baselines, duplicate/cap rejection and reserved key IDs.
+See `scripts/ui-tailscale.mjs` and `tests/remote-model-connection.test.mjs`.
+
+Fresh preview: `.release/tailscale-save-20261012/.next-tailscale`, build
+`e4wKS5U8LPbfU9BAed33D`; `.release/Spustit-Tailscale-test.cmd` now selects it.
+Close the installed Spark before launching; the manual preview uses existing
+settings/history. No installer, release, push or personal configuration change
+was made for this fix.
+
+Validation: 25 targeted checks, TypeScript, changed-file lint, production
+build/bundle and the expanded native ARM64 Electron regression passed. The UI
+test recorded exactly two settings saves and 11 authenticated metadata requests,
+with no reload before either picker assertion. App-only dark/light captures were
+inspected. Proof: `tests/.tmp/ui-tailscale/proof.json`; UI/build logs:
+`tests/.tmp/tailscale-save-ui.log` and `tailscale-save-build.log`.
+The broad suite recorded 1,561 passes, one failure and one POSIX-only skip:
+the existing orchestration test "phase reminders are keyed by worker and capped
+at three per parent context" hit its run timeout during concurrent build/testing.
+All 26 tests in that file passed on the isolated rerun, including the timed-out
+test in about 6.2 seconds; this does not establish the precise cause of the
+original timeout. No orchestration code was changed.
+Full-suite log: `tests/.tmp/tailscale-save-full-tests.log`; isolated rerun:
+`tests/.tmp/tailscale-save-orchestration-recheck.log`. All connection tests used
+mock providers and a temporary profile; no real tailnet reachability is claimed.
+
+## Development after 1.7.0: remote model connections over Tailscale
+
+The user requested access to remote model endpoints and explicitly selected that
+scope instead of remote control of the harness. Settings > Connections now has a
+collapsed Tailscale helper. It reads the installed client's status and visible
+devices on opening/Refresh, suggests URLs for Ollama, llama.cpp, vLLM, LM Studio
+and other OpenAI-compatible servers, and supports manual URLs, ports/proxy paths
+and optional model-service keys. Test remote server uses the existing provider
+model-list route; Add connection creates an unsaved ordinary connection. Save
+settings persists it and the existing model picker discovers its models.
+
+Implementation: `app/TailscaleConnections.tsx`, `app/tailscale.module.css`,
+`lib/remoteModelConnection.ts`, `lib/tailscale.ts`, `lib/tailscaleTypes.ts`,
+`app/api/tailscale/route.ts`, and small AgentSettings/perimeter integration.
+The read-only CLI uses fixed argv `status --json`, absolute installed executable
+lookup, no shell, hidden window, 8-second timeout and 4 MiB output bound. The
+response exposes only bounded device name/DNS/IP/online state (up to 200 peers),
+omitting account, authentication and node-key data. Concurrent refreshes coalesce;
+completed snapshots are not cached. Unknown online state stays unknown. A
+Tailscale-online device is not evidence of a working model service. Missing CLI,
+stopped daemon, sign-in/approval and userspace-mode states get explicit guidance.
+
+No installation/login/firewall changes, remote runtime starts, public exposure,
+automatic peer/port scans or live inference. Existing model APIs and secret
+storage are reused. New IDs reserve both saved and draft connections, preventing
+a removed-but-unsaved connection's stored key from leaking into a new draft.
+Destination edits clear draft keys and abort stale probe results. CLI lookup
+supports Windows ARM64/x64 and standard macOS/Linux locations; actual OS/network
+coverage beyond the Windows ARM64 mock integration is not claimed.
+
+Setup: [TAILSCALE.md](TAILSCALE.md). Official CLI, MagicDNS, Serve and package docs
+inform the implementation. TypeSafe's deterministic-code guidance applies here;
+Jev does not decide networking, authorization or reachability.
+
+Validation: 22 targeted regressions (12 CLI/status, 4 remote connection/config,
+6 HTTP perimeter) pass, as do TypeScript and changed-file lint. Fresh isolated
+production build/bundle: `.release/tailscale-20261012/.next-tailscale`, build ID
+`oHEZ1RCyZu_AghRR13-mc`. Native ARM64 Electron check
+`scripts/ui-tailscale.mjs` passed against this build: missing/login/connected
+states, five server presets, manual URL, folding, explicit authenticated probes,
+401 secret-echo suppression, no automatic probes or saves, one draft/save/reload
+cycle, model catalog/picker and unchanged selected model. Dark/light screenshots
+were captured through the application's webContents and visually checked.
+Proof: `tests/.tmp/ui-tailscale/proof.json`; logs `tests/.tmp/tailscale-*.log`.
+All providers/status were isolated fixtures; no real tailnet or personal profile
+was touched by validation. Full regression suite: 1,559 passed, zero failures,
+one existing POSIX-only skip (1,560 total, about 172 seconds).
+
+Manual preview launcher: `.release/Spustit-Tailscale-test.cmd`. Close the installed
+Spark first; launching this preview deliberately uses the existing settings and
+history. No installer, version bump, tag or publication was made for this change;
+the published 1.7.0 installers do not include it.
+
 ## Release 1.7.0 - 12 October 2026
 
 This is the versioned snapshot of the work developed after 1.6.0. It supersedes

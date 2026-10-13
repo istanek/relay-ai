@@ -20,7 +20,7 @@ locally in SQLite; nothing goes anywhere you did not configure.
 
 ## The team
 
-Five bots come with a fresh profile. They are starting points, not fixtures — edit any of them,
+Six bots come with a fresh profile. They are starting points, not fixtures — edit any of them,
 or make your own, up to 20.
 
 | | What it is for |
@@ -30,6 +30,7 @@ or make your own, up to 20.
 | **Einstein** | Deep research. Papers, specifications, hard analysis. Bottom line first, with a stated confidence and what would change it. |
 | **Picaso** | Images and graphic design. Writes the prompt, generates, then *looks* at the result before handing it over. |
 | **Mia** | Code. Websites, scripts, debugging, builds. Records acceptance checks before it writes, and a change is done when the checks pass. |
+| **Fixer** | Computer diagnostics, Windows ARM64 compatibility, installation troubleshooting and repairs you approve. Starts read-only. |
 
 The row above the chat switches between them, and each keeps its own list of conversations.
 A bot has a name, an avatar, a specialty, personality instructions, optionally its own model and
@@ -39,6 +40,27 @@ connection, and a list of teammates it is allowed to involve.
 specialty, instructions, avatar, tools — and can edit an existing one. The tools for this join
 the catalog only when a conversation is about building a bot, so they cost nothing the rest of
 the time.
+
+### Fixer's access to this computer
+
+Select **Fixer → Bot settings → Computer access**. It can inspect fixed OS, CPU,
+memory and executable-presence diagnostics, read the shared workspace, and read up to
+eight additional folders you explicitly select. **Add folder** opens the system folder
+picker in the desktop app; browser sessions accept a typed path. Canceling the picker
+changes nothing; **Save bot** applies the selected folders. Runtime presence does not prove that
+a program works or that its version is compatible.
+
+Enable **Allow repair commands** to offer shell commands and managed Python/Node
+runtime setup. Every command or installation waits for confirmation, including in
+global Auto mode. Commands run with your normal Windows permissions and can reach
+beyond those folders; the workspace is not an OS sandbox. No administrator access
+is granted automatically. Verify a repair with a separate approved diagnostic command.
+
+Troubleshooting profiles cannot delegate actions, install MCP/skills, modify bots,
+or run automatic project checks through other tools. Their protection stays enabled;
+disable repair commands or remove folders to reduce access. Importing a profile resets
+its repair permission and machine-specific folder grants. Existing installations get
+Fixer once without replacing your bots; deleting Fixer keeps it deleted.
 
 ### How work moves between them
 
@@ -52,7 +74,11 @@ the time.
 - **Automatic task routing** uses one short Jev decision over the permitted bots' descriptions
   and bounded role instructions. It compares the requested topic, depth, deliverable and
   evidence needs, so quick news and deep technical research can reach different specialists.
-  A self-contained request can open the suitable specialist's chat without a routing menu.
+  Before switching to a different bot, a confirmation shows the current and suggested bots'
+  models and connections (plus the reviewer for coding). **Transfer** opens the suggested bot;
+  **Stay** keeps this request with the current bot and its model. Cancel or Escape preserves the
+  draft and attachments. A request suited to the already selected bot proceeds without a dialog,
+  including coding in the coder's own chat; its normal independent review still applies.
   Unclear requests and unavailable routing retain the current chat. If that chat already
   has a coding team, it keeps its reviewer; uncertainty does not silently make the coder work alone.
   A clear request for a direct answer stays with the selected bot.
@@ -282,8 +308,18 @@ in the answer, and a model judgment is not a guarantee of truth.
 
 **Settings → Diagnostics** now says what it caught in the last seven days: how many runs it
 verified, how many it held back, and the reason behind the held-back ones most often. A week it
-held nothing back is a week it cost tokens and changed nothing — that is a thing worth being able
-to see.
+held nothing back does not show whether its judgments were right; routing and source-check
+accuracy need separate, labelled evaluations.
+
+**Run details > Jev usage** shows actual Jev requests across the task, including its workers and
+Continue attempts, grouped by purpose. It includes startup routing, retries, provider-reported
+input/output tokens and measured request time. Startup decisions are visible here without newly
+consuming the agent's working-request allowance. A received response is not a correctness pass.
+Missing token counts remain unknown; partial totals and unfinished requests are labelled. Request
+time sums individual calls and can overlap, so it is not the task's elapsed time. Diagnostics also
+shows a seven-day usage summary, including routing calls that never started a task. Earlier calls
+are not reconstructed; deleting a chat removes its attached usage. These are local measurements,
+not a provider invoice, and no monetary price is inferred.
 
 ---
 
@@ -298,6 +334,13 @@ Point the app at whatever you have:
   recent runs at each reasoning level.
 - **Ollama**, local or on your network, with bounded LAN discovery.
 - **Any OpenAI-compatible endpoint**, and Anthropic's API.
+- **Remote models over Tailscale** — open **Settings → Connections → Tailscale**
+  to read the local client's status and choose a device. Pick Ollama, llama.cpp,
+  vLLM, LM Studio or an OpenAI-compatible server, adjust its URL/port, test the
+  model list, then **Save settings** to include the filled form. **Add connection**
+  lets you prepare several servers before saving. Drafts survive section switches;
+  saved models appear in the picker without restarting. Manual URLs work even when
+  local device discovery is unavailable. See [setup and troubleshooting](TAILSCALE.md).
 
 The model picker is per bot, and remembers. Differences between backends — whether a server
 accepts a named tool choice, a thinking field, a reasoning budget — are detected once per endpoint

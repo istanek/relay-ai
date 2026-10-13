@@ -1,5 +1,6 @@
 /** Shared presentation data; safe to import in the browser. */
 export const STAGE_LABELS: Record<string, string> = {
+  computer_info: "Checking this computer", computer_files: "Reading an allowed folder",
   google_list_accounts: "Checking Google account access",
   gmail_search: "Searching Gmail", gmail_read_messages: "Reading selected emails", gmail_read_thread: "Reading an email thread",
   drive_search: "Searching Google Drive", drive_read_document: "Reading a Google document",
@@ -28,6 +29,7 @@ export const STAGE_LABELS: Record<string, string> = {
   memory: "Updating long-term memory", session_search: "Searching past chats", user_profile: "Working with your profile",
 };
 export const STAGE_ICONS: Record<string, string> = {
+  computer_info: "chart", computer_files: "folder",
   google_list_accounts: "list", gmail_search: "search", gmail_read_messages: "docs", gmail_read_thread: "docs",
   drive_search: "search", drive_read_document: "docs", calendar_list_calendars: "list", calendar_list_events: "list",
   ensure_runtime: "chart",
@@ -54,6 +56,7 @@ export const STAGE_ICONS: Record<string, string> = {
  * complete statement and nothing is silently left out.
  */
 export const TOOL_GROUPS: { id: string; label: string; note: string; tools: string[] }[] = [
+  { id: "computer", label: "Computer diagnostics", note: "Fixed system diagnostics and additional read-only folders, only for bots with computer access configured.", tools: ["computer_info", "computer_files"] },
   { id: "research", label: "Research", note: "Web search, X.com research, page reading and recall of earlier results.", tools: ["web_search", "x_search", "fetch_page", "obs_recall"] },
   { id: "workspace", label: "Workspace reading", note: "Listing, reading and searching files; viewing images.", tools: ["list_files", "read_file", "search_files", "view_image"] },
   { id: "editing", label: "Files and commands", note: "Writing and editing files, running commands, preparing a development runtime.", tools: ["write_file", "edit_file", "run_command", "ensure_runtime"] },

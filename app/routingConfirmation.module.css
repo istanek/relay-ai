@@ -1,0 +1,24 @@
+.dialog { width: min(580px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); margin: auto; padding: 24px; box-sizing: border-box; overflow: auto; color: var(--sp-ink); background: var(--sp-surface); border: 1px solid var(--sp-line); border-radius: 20px; box-shadow: 0 24px 80px #0005; }
+.dialog::backdrop { background: #0007; }
+.dialog header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.dialog h2 { margin: 0; font-size: 20px; line-height: 1.4; }
+.dialog p { margin: 12px 0 20px; color: var(--sp-muted); font-size: 14px; line-height: 1.5; }
+.dialog button { font: inherit; color: var(--sp-ink); background: transparent; border: 1px solid var(--sp-line); border-radius: 10px; padding: 10px 14px; cursor: pointer; overflow-wrap: anywhere; }
+.dialog button:hover { background: var(--sp-inset); }
+.dialog button:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 3px; }
+.dialog .close { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--sp-muted); }
+.dialog .close svg { width: 20px; height: 20px; }
+.dialog .close:hover { background: transparent; color: var(--sp-ink); }
+.dialog .close:focus-visible { outline: none; color: var(--sp-accent); }
+.dialog .close:focus-visible svg { stroke-width: 3; }
+.options { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.participant { display: flex; align-items: flex-start; gap: 12px; padding: 14px; border: 1px solid var(--sp-line); border-radius: 12px; min-width: 0; }
+.participant > div { min-width: 0; overflow-wrap: anywhere; }
+.participant small, .participant strong, .participant span { display: block; }
+.participant small { color: var(--sp-muted); font-size: 12px; margin-bottom: 4px; }
+.participant strong { font-size: 15px; margin-bottom: 5px; }
+.participant div > span { font-size: 12px; color: var(--sp-muted); line-height: 1.5; }
+.reviewer { margin-top: 12px; }
+.dialog footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+.dialog .transfer { color: var(--sp-accent); border-color: var(--sp-accent); }
+@media (max-width: 520px) { .dialog { padding: 20px; } .options { grid-template-columns: 1fr; } .dialog footer { flex-direction: column-reverse; } }

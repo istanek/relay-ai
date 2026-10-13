@@ -1,6 +1,8 @@
 export type BotIdentity = { id: string; name: string; avatar: string; color: string; avatarImage?: string };
 /** `tools` is an allow-list of catalog tool names; absent means every tool the app offers (TOOL_GROUPS in toolMetadata edits it by group). */
-export type BotProfile = BotIdentity & { description: string; instructions: string; handoffs: boolean; endpoint: string; model: string; teammates: string[]; tools?: string[] };
+/** Protected computer assistance. Additional folders are read-only; commands always need approval. */
+export type ComputerAccess = { commands: "disabled" | "ask"; readFolders: string[] };
+export type BotProfile = BotIdentity & { description: string; instructions: string; handoffs: boolean; endpoint: string; model: string; teammates: string[]; tools?: string[]; computerAccess?: ComputerAccess };
 export type BotHandoff = { from: BotIdentity; to: BotIdentity; reason: string };
 export const DEFAULT_BOT: BotProfile = {
   id: "spark", name: "Spark", avatar: "✦", color: "#a78bfa",

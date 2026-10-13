@@ -13,7 +13,8 @@ import { prepareResearchChecks } from "./researchChecks";
 import { reviewLogFields } from "./reviewLog";
 import type { CoverageGap, ReviewAnswer, ReviewThresholds, SemanticReview } from "./types";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
-import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
+import { taskModelFetch, reportTaskResponseUsage, taskUsageRunId } from "./taskUsageContext";
+import { beginJevRequest, finishJevRequest } from "./jevUsage";
 import { isTaskBudgetError } from "./taskCoordinator";
 import { typeSafeTransportFailure, typeSafeTransportMessage } from "./typeSafeTransport";
 import { sourcePageIssue } from "./sourcePageQuality";
@@ -143,7 +144,7 @@ export function reviewLanguage(text: string): "cs" | "en" | "other" {
  * the run has written anything may not: the user is watching an empty reply, so it gets one short attempt and its
  * caller treats silence as no opinion.
  */
-async function askTypeSafe(request: unknown, options: { model: string; purpose: string; rejectedEvent: string; timeoutMs: number; attempts: number; signal?: AbortSignal; runId?: string; redactText: (text: string) => string; spendRound?: boolean }) {
+async function askTypeSafe(request: unknown, options: { model: string; purpose: string; rejectedEvent: string; timeoutMs: number; attempts: number; signal?: AbortSignal; runId?: string; conversationId?: string; redactText: (text: string) => string; spendRound?: boolean }) {
   const key = process.env.TYPESAFE_API_KEY?.trim();
   if (!key) throw new Error("TypeSafe API key is not configured.");
   const base = (process.env.TYPESAFE_BASE_URL || "https://api.typesafe.ai/v1").replace(/\/$/, "");
@@ -155,15 +156,28 @@ async function askTypeSafe(request: unknown, options: { model: string; purpose: 
     for (let attempt = 0; attempt < options.attempts; attempt++) {
       requestSignal.throwIfAborted();
       const send = { method: "POST", redirect: "error" as const, headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify(request), signal: requestSignal };
-      let response: Response | undefined, data;
+      let response: Response | undefined;
+      let data: Awaited<ReturnType<Response["json"]>>;
+      let usageId: string | undefined, dispatchedAt = 0;
+      const dispatched = () => {
+        dispatchedAt = performance.now();
+        try { usageId = beginJevRequest({ purpose: options.purpose, model: options.redactText(options.model), runId: options.runId || taskUsageRunId(), conversationId: options.conversationId }); }
+        catch { /* Optional telemetry must not block dispatch or spend allowance without making the request. */ }
+      };
+      const settled = (error?: string) => {
+        try { if (usageId) finishJevRequest(usageId, { error, inputTokens: data?.usage?.input_tokens, outputTokens: data?.usage?.output_tokens, durationMs: performance.now() - dispatchedAt }); }
+        catch { /* Preserve the provider outcome. An unfinished metadata row does not invalidate a judgment. */ }
+      };
       try {
         attempts += 1;
         // Every dispatched retry goes through the same task meter and durable parent/closing reserve.
-        response = options.spendRound === false ? await fetch(endpoint, send)
-          : await taskModelFetch({ purpose: options.purpose, endpoint: "typesafe", model: options.model }, endpoint, send);
+        response = options.spendRound === false ? (dispatched(), await fetch(endpoint, send))
+          : await taskModelFetch({ purpose: options.purpose, endpoint: "typesafe", model: options.model }, endpoint, send, dispatched);
         // A dropped response body is a transport failure too; malformed JSON is not retryable.
         if (response.ok) data = await response.json();
+        settled(response.ok ? undefined : `HTTP_${response.status}`);
       } catch (error) {
+        settled(options.signal?.aborted ? "AbortError" : requestSignal.aborted ? "TimeoutError" : error instanceof SyntaxError ? "InvalidResponse" : "TransportError");
         options.signal?.throwIfAborted(); requestSignal.throwIfAborted();
         if (isTaskBudgetError(error)) throw error;
         if (!typeSafeTransportFailure(error).retryable || attempt === options.attempts - 1) throw new Error(typeSafeTransportMessage(error, attempts));
@@ -220,7 +234,7 @@ export function typeSafeMask(): (text: string) => string {
  * careful reader could answer from the request alone - what kind of work this is, and who should do it.
  *
  * Three rules keep it honest. It never blocks: any failure, timeout, missing key or switched-off reviewer resolves
- * null and the run proceeds exactly as it did before. It never waits: one short attempt and no retry, because the
+ * null and the run proceeds exactly as it did before. It waits for only one short attempt and no retry, because the
  * user is looking at an empty reply. And it never decides: the caller turns the number into a suggestion or a
  * sentence in the prompt, or a route allowed by the user's saved workflow policy and code-owned access checks.
  * A judgment never authorizes tools, expands access, or bypasses action approvals.
@@ -240,7 +254,7 @@ export async function judgeStart(input: {
   questions: Record<string, Question>;
   runId?: string;
   signal?: AbortSignal;
-  /** Optional in-run assistance must use the shared request/usage ledger. Startup callers retain their policy. */
+  /** Whether to spend a shared working request. All dispatched calls also have independent usage telemetry. */
   metered?: boolean;
 }): Promise<Record<string, StartAnswer> | null> {
   const settings = harnessSettings();
@@ -266,7 +280,7 @@ export async function judgeStart(input: {
     const request = JSON.parse(JSON.stringify({ state, model: settings.typeSafeModel, questions: input.questions },
       (_key, value) => typeof value === "string" ? mask(value) : value));
     const data = await askTypeSafe(request, { model: settings.typeSafeModel, purpose: input.purpose, timeoutMs: START_TIMEOUT_MS,
-      attempts: 1, signal: input.signal, runId: input.runId, redactText: mask, spendRound: input.metered === true, rejectedEvent: "judge.rejected" });
+      attempts: 1, signal: input.signal, runId: input.runId, conversationId: input.conversationId, redactText: mask, spendRound: input.metered === true, rejectedEvent: "judge.rejected" });
     const answers: Record<string, StartAnswer> = {};
     for (const [id, definition] of Object.entries(input.questions)) {
       const raw = data.answers?.[id];

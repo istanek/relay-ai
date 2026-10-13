@@ -276,11 +276,11 @@ function installTaskPausedAlert() {
 
 function installFolderPicker() {
   globalThis.__sparkChatOpenFile = (path) => shell.openPath(path);
-  globalThis.__sparkChatPickFolder = async (current) => {
+  globalThis.__sparkChatPickFolder = async (current, title = "Choose the agent's workspace") => {
     // The app window, never a hidden reader or an offscreen agent browser window.
     const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
     const options = {
-      title: "Choose the agent's workspace",
+      title,
       defaultPath: current,
       properties: ["openDirectory", "createDirectory"],
     };

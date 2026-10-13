@@ -4,6 +4,7 @@ import type { RunStatus } from "@/lib/types";
 import { assertBotRoutingTransfer, bindBotRoutingTransfer } from "@/lib/botRouting";
 import { assertCodingRoute, automaticCodingConfig, bindCodingRoute } from "@/lib/codingRouting";
 import { codingStore } from "@/lib/codingOrchestrationState";
+import { registerRoutingUsageTarget } from "@/lib/jevRoutingUsage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -48,6 +49,7 @@ export async function POST(request: Request) {
       const conversation = createConversation(title || "New chat", botId);
       const coding = codingInput ? bindCodingRoute(conversation.id, codingInput, body.codingMode === "auto", body.codingMode === "automatic" ? body.codingWorkerBotId : undefined) : undefined;
       if (body?.routingSourceConversationId !== undefined) bindBotRoutingTransfer(body.routingSourceConversationId, conversation.id);
+      registerRoutingUsageTarget(body?.jevUsageBatch, conversation.id, body?.codingSourceConversationId ?? body?.routingSourceConversationId);
       db().exec("COMMIT");
       return Response.json({ conversation: { ...conversation, ...(coding ? { coding } : {}) } });
     } catch (error) { db().exec("ROLLBACK"); throw error; }

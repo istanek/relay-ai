@@ -66,6 +66,9 @@ async function inspect(bundle: BotBundle, options: TransferOptions, signal?: Abo
     if (report.replacingBots.length || report.replacingTasks.length) issue("warning", "Existing configuration", "Matching IDs will be updated. Existing chats and run history stay; updated tasks become paused.", "Choose Create copies to keep existing bot and task settings unchanged.");
   }
   if (currentBots.length + bundle.bots.length - report.replacingBots.length > 20) issue("error", "Bot limit", "This import would exceed 20 bots.", "Choose Update matching IDs or reduce the exported bot set.");
+  for (const bot of bundle.bots) if (bot.computerAccess || options.mode === "merge" && currentBots.some(current => current.id === bot.id && current.computerAccess)) {
+    issue("warning", `Computer access: ${bot.name}`, "Protected computer access is retained, but command permission and additional folder grants will be reset on this computer.", "Review Bot settings > Computer access after import. Commands start disabled and no extra folders are granted.");
+  }
   if (currentTasks.length + bundle.tasks.length - report.replacingTasks.length > 100) issue("error", "Task limit", "This import would exceed 100 tasks.", "Choose Update matching IDs or remove unused tasks first.");
   const bindings = refs.map(ref => ({ sourceEndpoint: ref.endpoint, sourceModel: ref.model, ...mappedModel(options, ref.endpoint, ref.model), available: false }));
   const inherited = bundle.bots.some(bot => !bot.endpoint), choice = defaultChoice();
@@ -154,6 +157,8 @@ export async function importBotBundle(token: string, signal?: AbortSignal) {
     if (revision() !== preview.revision) throw new Error("Local configuration changed. Check compatibility again before importing.");
     const { bundle, options } = preview, botIds = new Map(bundle.bots.map(bot => [bot.id, options.mode === "copy" ? randomUUID() : bot.id]));
     const profiles = bots(), mappedBots = bundle.bots.map(bot => ({ ...bot, id: botIds.get(bot.id)!, teammates: bot.teammates.map(id => botIds.get(id)!),
+      ...(bot.computerAccess || profiles.some(current => current.id === botIds.get(bot.id) && current.computerAccess)
+        ? { computerAccess: { commands: "disabled" as const, readFolders: [] } } : {}),
       ...(bot.endpoint ? mappedModel(options, bot.endpoint, bot.model) : {}) }));
     setSetting("bot_profiles", JSON.stringify([...profiles.filter(bot => !mappedBots.some(b => b.id === bot.id)), ...mappedBots]));
     const insert = db().prepare(`INSERT INTO scheduled_tasks (id,bot_id,name,prompt,workspace,endpoint,model,enabled,next_run,interval_minutes,cron,timezone,created) VALUES (?,?,?,?,?,?,?,0,?,?,?,?,?)

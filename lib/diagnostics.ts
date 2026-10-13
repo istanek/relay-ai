@@ -15,6 +15,7 @@ import { reviewWeek } from "./reviewWeek";
 import { configPath, protectionNote, secretProtection } from "./secretStore";
 import { knownSecretValues } from "./secretValues";
 import { catalogBreakdown } from "./localWindowMinimum";
+import { jevUsageWeek } from "./jevUsage";
 
 /**
  * What a support conversation needs first: where this app keeps its data,
@@ -42,6 +43,7 @@ export type DiagnosticsReport = {
   floor: { tools: number; prompt: number; envelope: number; reserved: number; minimum: number; fits: number | null; headroom: number; largest: { name: string; tokens: number }[] };
   /** What Jev decided over the last seven days: whether the reviewer is earning its place now, not ever. */
   review: ReviewWeek;
+  jevUsage?: ReturnType<typeof jevUsageWeek>;
   speed: { models: SpeedModel[]; recent: SpeedRun[] };
   recentLog: { ts: string; level: string; event: string; detail: string }[];
 };
@@ -242,7 +244,7 @@ export function diagnosticsReport(local: LocalWindowFacts | null = null): Diagno
     scheduler: { running: schedulerRunning() },
     engine: (() => { const check = lastEngineCheck(); return check ? { installed: check.installed, installedAt: check.installedAt, latest: check.latest, ...(check.published ? { published: check.published } : {}) } : null; })(),
     floor: catalogBreakdown(),
-    review: reviewWeek(),
+    review: reviewWeek(), jevUsage: jevUsageWeek(),
     speed: speedReport(),
     recentLog: recentLogEntries(logFile),
   }), config);

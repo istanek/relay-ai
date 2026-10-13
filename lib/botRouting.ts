@@ -68,6 +68,7 @@ export function assertBotRoutingTransfer({ sourceConversationId, targetBotId }: 
   if (!source) throw new Error("The original conversation no longer exists.");
   if (getConversationDelegation(source.id)) throw new Error("Delegated worker chats cannot be transferred. Continue the parent task instead.");
   const current = getBot(source.bot_id), target = getBot(targetBotId);
+  if (current.computerAccess) throw new Error("Protected computer-assistance bots cannot transfer their task to another bot. Choose another bot in the interface.");
   if (target.id === current.id || !current.teammates.includes(target.id)) throw new Error("This bot is not an allowed teammate. Check the team settings.");
   assertGoogleConversationAccess(source.id, current.id);
   assertGoogleConversationAccess(source.id, target.id);
@@ -102,7 +103,7 @@ export function keepRunWithCurrentBot(run: AgentRun) {
  * work from the same list, so a permission check can never apply to one and not the other.
  */
 export function routingRoster(input: BotRoutingRequest): { current: BotProfile; permitted: BotProfile[]; followUp: boolean } {
-  const current = getBot(input.botId), roster = bots().filter(bot => current.teammates.includes(bot.id) && bot.id !== current.id);
+  const current = getBot(input.botId), roster = current.computerAccess ? [] : bots().filter(bot => current.teammates.includes(bot.id) && bot.id !== current.id);
   if (input.conversationId) {
     const source = getConversation(input.conversationId);
     if (!source || source.bot_id !== current.id || getConversationDelegation(source.id)) throw new Error("Choose the current conversation's bot before checking a teammate.");

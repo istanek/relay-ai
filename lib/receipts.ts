@@ -7,6 +7,7 @@ import { operationsForRun } from "./toolOperations";
 import { codingStore, codingTask } from "./codingOrchestrationState";
 import { codingReviewApplicability } from "./reviewApplicability";
 import { sourcePageIssue } from "./sourcePageQuality";
+import { jevUsageForRun } from "./jevUsage";
 
 export function buildReceipt(runId: string): RunReceipt {
   const run = getRun(runId);
@@ -16,7 +17,7 @@ export function buildReceipt(runId: string): RunReceipt {
   const receipt: RunReceipt = { status: run.status, objective: state.contract?.objective ?? "", userRequest: messages.find(row => row.role === "user")?.content ?? "",
     workspace: run.workspace, ...(run.error ? { error: run.error } : {}), changes: [], viewed: [], commands: [], sources: [], failures: [], contract: state.contract,
     verification: state.verification, semanticReview: getJudgment(runId) ? JSON.parse(getJudgment(runId)!.response) : null, stats: run.stats ? JSON.parse(run.stats) : null,
-    task: taskContext(runId), operations: operationsForRun(runId) };
+    task: taskContext(runId), operations: operationsForRun(runId), jevUsage: jevUsageForRun(runId) };
   // Preserve real judgments on older runs when their receipt is rebuilt.
   // N/A describes the workflow even if a coding run stopped or its checks failed.
   if (!receipt.semanticReview) {

@@ -21,6 +21,7 @@ export function validateCodingConfig(value: unknown): CodingOrchestrationConfig 
   if (![v.orchestratorBotId, v.workerBotId].every(id => typeof id === "string" && id.length > 0 && id.length <= 100)) throw new Error("Choose both coding bots.");
   if (!Number.isInteger(v.maxRepairs) || Number(v.maxRepairs) < 0 || Number(v.maxRepairs) > 2) throw new Error("Choose zero to two coding repair attempts.");
   const config = v as CodingOrchestrationConfig, main = getBot(config.orchestratorBotId), worker = getBot(config.workerBotId);
+  if (main.computerAccess || worker.computerAccess) throw new Error("Protected computer-assistance bots cannot be a coding orchestrator or worker.");
   for (const name of ["set_task_contract", "read_file", "verify_task"]) if (main.tools && !main.tools.includes(name)) throw new Error(`${main.name} needs ${name} for coding orchestration.`);
   if (worker.tools && !worker.tools.some(name => ["write_file", "edit_file", "run_command"].includes(name))) throw new Error(`${worker.name} needs file editing or command tools.`);
   return { orchestratorBotId: main.id, workerBotId: worker.id, maxRepairs: config.maxRepairs, autoRouting: v.autoRouting !== false };

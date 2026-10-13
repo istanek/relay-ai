@@ -19,15 +19,18 @@ export function withTaskUsagePhase<T>(purpose: string, work: () => T, allowCompl
   return current ? usageContext.run({ ...current, purpose, allowCompleted }, work) : work();
 }
 
+export function taskUsageRunId() { return usageContext.getStore()?.runId; }
+
 /** Every dispatched HTTP attempt is reserved, including provider compatibility retries.
  * No prompt, credentials or response body are copied into this ledger. */
-export async function taskModelFetch(request: Pick<TaskUsage, "purpose" | "endpoint" | "model">, input: string | URL, init: RequestInit): Promise<Response> {
+export async function taskModelFetch(request: Pick<TaskUsage, "purpose" | "endpoint" | "model">, input: string | URL, init: RequestInit, onDispatch?: () => void): Promise<Response> {
   init.signal?.throwIfAborted();
   const current = usageContext.getStore();
   const reserveClosing = current?.reserveClosing && (current.purpose !== "closing_summary" || Boolean(taskContext(current.runId)?.parentRunId));
   const requestId = current ? reserveTaskRound(current.runId, { allowCompleted: current.allowCompleted, reserveClosing,
     request: { ...request, purpose: current.purpose || request.purpose } }) : undefined;
   try {
+    onDispatch?.();
     const response = await fetch(input, init);
     if (requestId) {
       responses.set(response, requestId);

@@ -112,12 +112,12 @@ function prose(markdown: string): string {
   for (const line of markdown.split(/\r?\n/)) {
     if (fence) {
       if (new RegExp(`^ {0,3}${fence[0]}{${fence.length},}\\s*$`).test(line)) fence = "";
-      lines.push("");
+      lines.push("\0");
       continue;
     }
     const opening = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-    if (opening) { fence = opening[1]; lines.push(""); }
-    else if (/^(?: {4}|\t)/.test(line)) lines.push("");
+    if (opening) { fence = opening[1]; lines.push("\0"); }
+    else if (/^(?: {4}|\t)/.test(line)) lines.push("\0");
     else lines.push(line);
   }
   return lines.join("\n");
@@ -261,6 +261,113 @@ function passageBudgets(sources: ResearchSource[]): number[] {
 }
 
 type ClaimUnit = { claim: string; referenceText: string; urls: string[]; cited: boolean };
+
+/** These labels name documents, not factual assertions. Never infer a destination from a label. */
+function citationMetadata(label: string, literals: Map<string, string>): boolean {
+  if (genericCitationLabel(label, literals)) return true;
+  const value = plain(label, literals).replace(/^(\*\*|__)(.*)\1$/u, "$2");
+  return /^(?:https?:\/\/)?[\w.-]+\.[a-z]{2,}(?:\/[^\s]*)?$/iu.test(value)
+    || /^(?:docs?|documentation|dokumentace|releases?(?: API| notes)?|quickstart|PR\s*#?\d+|issue\s*#?\d+|[\w.-]+(?:\/[\w.-]+)+|[\w-]+\.(?:md|mdx|ya?ml))$/iu.test(value);
+}
+
+/** Only a physical citation-only line can extend the preceding paragraph's scope. */
+function citationTrailer(block: string, references: Map<string, string>, literals: Map<string, string>, table = false): CitationText | null {
+  if (/^\s{0,3}(?:#{1,6}\s|>)/m.test(block)) return null;
+  const parsed = citations(block, references, literals);
+  if (!parsed.cited || parsed.labels.some(label => !citationMetadata(label, literals))) return null;
+  let outside = plain(parsed.outside, literals);
+  if (table) {
+    const prefix = /^(?:table sources?|sources? for (?:the )?table|zdroje? (?:pro )?tabulky|zdroje? (?:pro )?tabulku)\s*:/iu;
+    if (!prefix.test(outside)) return null;
+    outside = outside.replace(prefix, "");
+  } else outside = outside.replace(/^(?:sources?|references?|zdroje?|citace)\s*:/iu, "");
+  return /^[\s\p{P}\p{S}]*$/u.test(outside) ? parsed : null;
+}
+
+type ResearchBlock = { text: string; table?: { headers: string[]; rows: string[][] } };
+
+/** Inline code is already protected. Escaped pipes remain part of their original cell. */
+function tableCells(line: string): string[] | null {
+  const cells: string[] = [];
+  let cell = "", separators = 0;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (char === "\\" && index + 1 < line.length) { cell += char + line[++index]; continue; }
+    if (char === "|") { cells.push(cell.trim()); cell = ""; separators += 1; }
+    else cell += char;
+  }
+  if (!separators) return null;
+  cells.push(cell.trim());
+  if (cells[0] === "") cells.shift();
+  if (cells.at(-1) === "") cells.pop();
+  return cells;
+}
+
+function researchBlocks(text: string): ResearchBlock[] {
+  const blocks: ResearchBlock[] = [];
+  // Quoted material and surrounding prose have separate citation scope even
+  // when Markdown contains no blank line between them.
+  const sourceLines = text.split("\n");
+  text = sourceLines.map((line, index) => index > 0
+    && /^ {0,3}>/.test(line) !== /^ {0,3}>/.test(sourceLines[index - 1]) ? `\n${line}` : line).join("\n");
+  for (const block of text.replace(/^( {0,3}#{1,6}\s[^\n]*)$/gm, "\n\n$1\n\n")
+    .replace(/\0+/g, "\n\n\0\n\n").split(/\n\s*\n|\n(?=\s{0,3}(?:[-*+]\s|\d+[.)]\s))/)) {
+    if (!block.trim()) continue;
+    const lines = block.split("\n");
+    let start = 0;
+    for (let index = 0; index + 1 < lines.length; index += 1) {
+      const headers = tableCells(lines[index]), separator = tableCells(lines[index + 1]);
+      if (!headers || headers.length < 2 || !separator || headers.length !== separator.length
+        || !separator.every(cell => /^:?-{3,}:?$/.test(cell))) continue;
+      if (index > start) blocks.push({ text: lines.slice(start, index).join("\n") });
+      const rows: string[][] = [];
+      let end = index + 2;
+      for (; end < lines.length; end += 1) {
+        const row = tableCells(lines[end]);
+        if (!row || row.length !== headers.length) break;
+        rows.push(row);
+      }
+      blocks.push({ text: lines.slice(index, end).join("\n"), table: { headers, rows } });
+      start = end; index = end - 1;
+    }
+    if (start < lines.length) blocks.push({ text: lines.slice(start).join("\n") });
+  }
+  return blocks;
+}
+
+const withTrailers = (unit: ClaimUnit, trailers: CitationText[]): ClaimUnit => ({ ...unit,
+  cited: unit.cited || trailers.some(trailer => trailer.cited),
+  urls: [...new Set([...unit.urls, ...trailers.flatMap(trailer => trailer.urls)])],
+});
+type PreparedClaims = { claim: string; units: ClaimUnit[]; urls: string[]; referenceText: string };
+
+function tableClaims(table: NonNullable<ResearchBlock["table"]>, trailers: CitationText[], references: Map<string, string>, literals: Map<string, string>): PreparedClaims[] {
+  const headers = table.headers.map(header => plain(citations(header, references, literals).text, literals));
+  const sourceColumns = headers.map(header => SOURCE_HEADING.test(header.replace(/\*\*|__/g, "")));
+  return table.rows.map(row => {
+    const cells = row.map(cell => citations(cell, references, literals));
+    const rowSources = cells.filter((_cell, index) => sourceColumns[index]);
+    const facts = cells.map((cell, index) => ({ cell, index })).filter(({ index }) => !sourceColumns[index]);
+    const label = ({ cell, index }: typeof facts[number]) => `${headers[index]}: ${plain(cell.text, literals)}`;
+    const hasText = (cell: CitationText) => !!plain(cell.text, literals);
+    const claim = facts.filter(({ cell }) => hasText(cell)).map(label).join("; ");
+    const makeUnit = (text: string, citedCells: CitationText[]): ClaimUnit => withTrailers({ claim: text,
+      referenceText: releaseReferenceText(text, literals), urls: citedCells.flatMap(cell => cell.urls),
+      cited: citedCells.some(cell => cell.cited) }, [...rowSources, ...trailers]);
+    // A dedicated Sources column explicitly scopes its citations to the row.
+    // Otherwise each data cell keeps its own citations and the first column is its row key.
+    const sharedRow = (rowSources.some(cell => cell.cited) || trailers.length > 0) && facts.every(({ cell }) => !cell.cited);
+    const key = facts[0], keyLabel = key && hasText(key.cell) ? label(key) : "";
+    const units = sharedRow ? (claim ? [makeUnit(claim, [])] : []) : facts.flatMap((fact, index) => {
+      if (!hasText(fact.cell) || (index === 0 && !fact.cell.cited)) return [];
+      // A directly cited first column may itself be an assertion, not merely an identity.
+      // Retain it independently without lending its citation to the other cells.
+      return [makeUnit(index > 0 && keyLabel ? `${keyLabel}; ${label(fact)}` : label(fact), [fact.cell])];
+    });
+    return { claim, units, urls: units.flatMap(unit => unit.urls), referenceText: claim };
+  });
+}
+
 function claimUnits(parsed: CitationText, literals: Map<string, string>): ClaimUnit[] {
   // Mask link labels only for boundary detection. Their exact text remains in the claim.
   let mask = parsed.text, claimText = parsed.text;
@@ -346,13 +453,14 @@ export function prepareResearchChecks(answer: string, evidence: StateEvidenceIte
     return "";
   });
   // Explicit citations stay inside their paragraph/list item. Sentence boundaries retain parent qualifications.
-  const blocks = withoutDefinitions.replace(/^( {0,3}#{1,6}\s[^\n]*)$/gm, "\n\n$1\n\n")
-    .split(/\n\s*\n|\n(?=\s{0,3}(?:[-*+]\s|\d+[.)]\s))/);
+  const blocks = researchBlocks(withoutDefinitions);
   let bibliographyLevel: number | null = null;
   let previous: { claim: string; sources: ResearchSource[] } | null = null;
   const groups: Omit<ResearchClaimCheck, "id">[][] = [];
-  for (const block of blocks) {
-    if (!block.trim()) continue;
+  for (let blockIndex = 0; blockIndex < blocks.length; blockIndex += 1) {
+    const entry = blocks[blockIndex];
+    let block = entry.text;
+    if (block.includes("\0")) { previous = null; continue; }
     const heading = /^\s{0,3}(#{1,6})\s+([^\n]*)$/.exec(block.trim());
     if (heading) {
       previous = null;
@@ -363,6 +471,25 @@ export function prepareResearchChecks(answer: string, evidence: StateEvidenceIte
     }
     if (SOURCE_HEADING.test(block.trim().replace(/^\*\*(.*)\*\*$/, "$1"))) { bibliographyLevel = 7; previous = null; continue; }
     if (bibliographyLevel === 7 && /^\*\*[^\n]+\*\*$/.test(block.trim())) bibliographyLevel = null;
+    const trailers: CitationText[] = [];
+    if (bibliographyLevel === null) {
+      if (!entry.table) {
+        const lines = block.split("\n");
+        while (lines.length > 1) {
+          const trailer = citationTrailer(lines.at(-1)!, references, literals);
+          if (!trailer) break;
+          trailers.unshift(trailer); lines.pop();
+        }
+        block = lines.join("\n");
+      }
+      // A clearly cited continuation may be separated by a blank line. Headers,
+      // code and factual list items are hard boundaries; bibliographies never lend citations.
+      while (blockIndex + 1 < blocks.length && !blocks[blockIndex + 1].table) {
+        const trailer = citationTrailer(blocks[blockIndex + 1].text, references, literals, !!entry.table);
+        if (!trailer) break;
+        trailers.push(trailer); blockIndex += 1;
+      }
+    }
     const parsed = citations(block, references, literals), claim = plain(parsed.text, literals);
     const prior = previous;
     previous = null;
@@ -370,39 +497,44 @@ export function prepareResearchChecks(answer: string, evidence: StateEvidenceIte
     let outsideCode = parsed.outside;
     for (const token of literals.keys()) outsideCode = outsideCode.replaceAll(token, " ");
     const outside = plain(outsideCode, literals).replace(/[\s\p{P}\p{S}\d]+/gu, " ").trim();
-    if (!outside || /^(?:sources?|references?|zdroje?|citace|see also|viz)$/i.test(outside)) continue;
+    if (!entry.table && (!outside || /^(?:sources?|references?|zdroje?|citace|see also|viz)$/i.test(outside))) continue;
     if (!/[\p{L}]/u.test(claim)) continue;
-    const units = claimUnits(parsed, literals), group: Omit<ResearchClaimCheck, "id">[] = [];
-    previous = { claim: releaseReferenceText(parsed.text, literals), sources: uniqueSources(parsed.urls.flatMap(url => sourceForUrl(available, url) ?? [])) };
-    const earlier: CitationContext[] = prior ? [{ ...prior, provenance: "previous_paragraph" }] : [];
-    for (const unit of units) {
-      if (!unit.cited) { result.unlinkedClaims += 1; continue; }
-      const paired = unit.urls.map(url => sourceForUrl(available, url));
-      const matched = uniqueSources(paired.filter((source): source is ResearchSource => !!source));
-      const selected = matched.slice(0, MAX_SOURCES), reasons: string[] = [];
-      const related = contextualSources(unit.referenceText, selected, earlier);
-      // Only original, explicitly paired sources enter subsequent context; never
-      // contextual sources or a later sentence. Review slot limits do not erase citations.
-      earlier.push({ claim: unit.referenceText, sources: matched, provenance: "earlier_sentence" });
-      if (unit.claim.length > MAX_CLAIM || claim.length > MAX_CONTEXT) { result.omittedClaims += 1; continue; }
-      const missing = paired.filter(source => !source).length;
-      if (!unit.urls.length) reasons.push("The citation has no usable HTTP(S) URL.");
-      else if (missing) reasons.push(`${missing} cited source(s) have no usable matching tool evidence.`);
-      if (matched.length > selected.length) reasons.push(`${matched.length - selected.length} matching cited source(s) omitted by the source limit.`);
-      const contextual = related.slice(0, MAX_SOURCES - selected.length);
-      if (related.length) reasons.push("Additional evidence was cited earlier in the same paragraph or in the previous paragraph, not explicitly cited for this claim. Citation coverage remains incomplete.");
-      if (related.length > contextual.length) reasons.push(`${related.length - contextual.length} related source(s) omitted by the source limit.`);
-      const allSources = [...selected, ...contextual], budgets = passageBudgets(allSources);
-      const passages = allSources.map((source, index) => {
-        const text = sourcePassage(source.text, unit.claim, budgets[index]);
-        return { ...source, text, excerpted: source.excerpted || text !== source.text };
-      });
-      group.push({ claim: unit.claim, sources: passages.slice(0, selected.length),
-        ...(units.length > 1 ? { answer_context: claim } : {}),
-        ...(contextual.length ? { contextual_sources: passages.slice(selected.length) as ResearchContextSource[] } : {}),
-        ...(reasons.length ? { reason: reasons.join(" ") } : {}) });
+    const preparations: PreparedClaims[] = entry.table ? tableClaims(entry.table, trailers, references, literals)
+      : [{ claim, units: claimUnits(parsed, literals).map(unit => withTrailers(unit, trailers)),
+        referenceText: releaseReferenceText(parsed.text, literals), urls: [...parsed.urls, ...trailers.flatMap(trailer => trailer.urls)] }];
+    for (const preparation of preparations) {
+      const { units, claim } = preparation, group: Omit<ResearchClaimCheck, "id">[] = [];
+      if (!entry.table) previous = { claim: preparation.referenceText, sources: uniqueSources(preparation.urls.flatMap(url => sourceForUrl(available, url) ?? [])) };
+      const earlier: CitationContext[] = !entry.table && prior ? [{ ...prior, provenance: "previous_paragraph" }] : [];
+      for (const unit of units) {
+        if (!unit.cited) { result.unlinkedClaims += 1; continue; }
+        const paired = unit.urls.map(url => sourceForUrl(available, url));
+        const matched = uniqueSources(paired.filter((source): source is ResearchSource => !!source));
+        const selected = matched.slice(0, MAX_SOURCES), reasons: string[] = [];
+        const related = contextualSources(unit.referenceText, selected, earlier);
+        // Only original, explicitly paired sources enter subsequent context; never
+        // contextual sources or a later sentence. Review slot limits do not erase citations.
+        earlier.push({ claim: unit.referenceText, sources: matched, provenance: "earlier_sentence" });
+        if (unit.claim.length > MAX_CLAIM || claim.length > MAX_CONTEXT) { result.omittedClaims += 1; continue; }
+        const missing = paired.filter(source => !source).length;
+        if (!unit.urls.length) reasons.push("The citation has no usable HTTP(S) URL.");
+        else if (missing) reasons.push(`${missing} cited source(s) have no usable matching tool evidence.`);
+        if (matched.length > selected.length) reasons.push(`${matched.length - selected.length} matching cited source(s) omitted by the source limit.`);
+        const contextual = related.slice(0, MAX_SOURCES - selected.length);
+        if (related.length) reasons.push("Additional evidence was cited earlier in the same paragraph or in the previous paragraph, not explicitly cited for this claim. Citation coverage remains incomplete.");
+        if (related.length > contextual.length) reasons.push(`${related.length - contextual.length} related source(s) omitted by the source limit.`);
+        const allSources = [...selected, ...contextual], budgets = passageBudgets(allSources);
+        const passages = allSources.map((source, index) => {
+          const text = sourcePassage(source.text, unit.claim, budgets[index]);
+          return { ...source, text, excerpted: source.excerpted || text !== source.text };
+        });
+        group.push({ claim: unit.claim, sources: passages.slice(0, selected.length),
+          ...(units.length > 1 ? { answer_context: claim } : {}),
+          ...(contextual.length ? { contextual_sources: passages.slice(selected.length) as ResearchContextSource[] } : {}),
+          ...(reasons.length ? { reason: reasons.join(" ") } : {}) });
+      }
+      if (group.length) groups.push(group);
     }
-    if (group.length) groups.push(group);
   }
   // First check one sentence from each section, then a second: a long introduction must not occupy every slot.
   for (let round = 0; groups.some(group => group.length > round); round += 1) for (const group of groups) {

@@ -38,6 +38,7 @@ export const API_POLICIES: Record<string, Policy> = {
   "/api/agent-settings": READ_POST, "/api/agent-settings/test": JSON_POST,
   "/api/agent-settings/test-search": JSON_POST, "/api/artifacts": READ_POST,
   "/api/bots": READ_POST, "/api/bots/icon": READ_POST,
+  "/api/bots/folders": JSON_POST,
   "/api/bots/suggest": JSON_POST, "/api/bots/transfer": READ_POST,
   // The agent browser's live view: its status and End browser session; frames are read-only (lib/browserView.ts).
   "/api/browser": READ_POST, "/api/browser/frame": READ,
@@ -48,6 +49,7 @@ export const API_POLICIES: Record<string, Policy> = {
   "/api/local-models/window": READ_POST, "/api/local-models/speed": READ,
   "/api/model-choice": JSON_POST, "/api/model-library": READ_POST,
   "/api/model-recommendations": READ, "/api/models": READ,
+  "/api/tailscale": READ,
   "/api/obsidian": READ_POST,
   // Setting up the speech runtime, and the recording itself. The recording is multipart for the same reason an
   // attachment is: it is a file, and this is the one body shape the perimeter lets a file through in.
