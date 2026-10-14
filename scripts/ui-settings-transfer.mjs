@@ -57,7 +57,7 @@ try {
   };
   const openSettings = async () => page.getByRole("button", { name: "Settings", exact: true }).click();
   await openSettings(); await page.getByRole("button", { name: "About", exact: true }).click();
-  const about = page.getByRole("region", { name: "About RTX SPARK AI", exact: true });
+  const about = page.getByRole("region", { name: "About Relay AI", exact: true });
   await about.getByText(version, { exact: true }).waitFor(); await about.getByText("@Igor Stanek™", { exact: true }).waitFor();
   assert.equal(await about.locator("dd").innerText(), version);
   await capture("about-light.png");

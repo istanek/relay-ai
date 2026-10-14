@@ -16,6 +16,7 @@ import { codingTask, pinCodingConfig, prepareCodingConfig } from "@/lib/codingOr
 import { assertCodingConversation } from "@/lib/codingRouting";
 import { codingRoute } from "@/lib/codingRouteContext";
 import { bindRoutingUsageToRun } from "@/lib/jevRoutingUsage";
+import { isPortableFixer, portableBot } from "@/lib/portableFixer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,6 +27,10 @@ export async function POST(request: Request) {
   const conversationId = String(body?.conversationId ?? "");
   const conversation = getConversation(conversationId);
   if (!conversation) return Response.json({ error: "No such conversation." }, { status: 404 });
+  if (isPortableFixer() && (conversation.bot_id !== portableBot().id || body.codingTask === true
+    || body.endpoint !== undefined && body.endpoint !== "portable" || body.model !== undefined && body.model !== portableBot().model)) {
+    return Response.json({ error: "Portable Fixer uses its own bot and configured connection." }, { status: 400 });
+  }
   if (body?.keepCurrentBot !== undefined && typeof body.keepCurrentBot !== "boolean") return Response.json({ error: "Choose whether to keep the current bot." }, { status: 400 });
   if (body?.codingTask !== undefined && typeof body.codingTask !== "boolean") return Response.json({ error: "Choose whether this is a coding task." }, { status: 400 });
   if (body?.codingMode !== undefined && (body.codingTask !== true || !["auto", "manual", "automatic"].includes(body.codingMode))) return Response.json({ error: "Choose a valid coding route." }, { status: 400 });
@@ -61,7 +66,7 @@ export async function POST(request: Request) {
     if (localModelChanging(endpoint.baseUrl)) throw new Error("The local model is loading. Wait for it to finish, or select another server.");
     const pinned = coding && !continuingCoding ? prepareCodingConfig(coding, { endpoint: endpoint.id, model }, body.codingMode === "automatic" || codingRoute(conversationId)?.automatic === 2) : null;
     if (coding) assertGoogleConversationAccess(conversationId, coding.workerBotId);
-    entry = beginRun(conversationId, ensureWorkspace(previous?.workspace || workspaceRoot()), endpoint.id, model, undefined, { resume: body.resume === true, botId: bot.id });
+    entry = beginRun(conversationId, ensureWorkspace(isPortableFixer() ? workspaceRoot() : previous?.workspace || workspaceRoot()), endpoint.id, model, undefined, { resume: body.resume === true, botId: bot.id });
     if (pinned) pinCodingConfig(entry.run.id, pinned);
     if (body.keepCurrentBot === true && !coding) keepRunWithCurrentBot(entry.run);
   } catch (error) {

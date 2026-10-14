@@ -1,4 +1,7 @@
 .sp-account-settings { margin-bottom: 26px; padding-bottom: 24px; border-bottom: 1px solid var(--sp-line); }
+.sp-account-settings a { color: var(--sp-accent); text-decoration: underline; text-underline-offset: 3px; }
+.sp-account-settings a:hover { color: var(--sp-ink); }
+.sp-account-settings a:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 3px; border-radius: 2px; }
 .sp-account-intro { display: flex; align-items: center; gap: 12px; }
 .sp-account-intro h3 { margin: 0 !important; padding: 0 !important; border: 0 !important; }
 .sp-account-intro p { margin: 5px 0 0; }

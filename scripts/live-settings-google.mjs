@@ -83,7 +83,7 @@ try {
   if (!googleOnly) {
   await page.getByRole("button", { name: "About", exact: true }).click();
   const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
-  const about = page.getByRole("region", { name: "About RTX SPARK AI", exact: true });
+  const about = page.getByRole("region", { name: "About Relay AI", exact: true });
   await about.getByText(version, { exact: true }).waitFor(); await about.getByText("@Igor Stanek™", { exact: true }).waitFor();
   proof.aboutVersion = version; proof.aboutCredit = true;
   stage = "real-transfer-export";

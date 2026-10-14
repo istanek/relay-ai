@@ -29,6 +29,9 @@ const READ_POST: Policy = { methods: ["GET", "HEAD", "POST"], body: "json" };
  * is a separate one-use loopback listener in googleWorkspace.ts, not an exception
  * to this app origin's authentication. */
 export const API_POLICIES: Record<string, Policy> = {
+  "/api/portable": READ_POST,
+  "/api/portable-export": READ_POST,
+  "/api/portable-app-export": READ_POST,
   "/api/accounts": READ_POST, "/api/agent-memory": READ_POST,
   // Listing the daily copies, taking one, and putting one back: the restore replaces the live database, so it is
   // a POST the user makes from Settings > Diagnostics and never a GET anything could follow into.
@@ -72,6 +75,14 @@ export function apiPolicy(path: string): Policy | undefined {
   if (/^\/api\/runs\/[a-zA-Z0-9_-]+\/(stop|release)$/.test(path)) return { methods: ["POST"], body: "none" };
 }
 
+/** Portable mode exposes only the single protected assistant's UI operations. */
+function portablePolicy(path: string): Policy | undefined {
+  if (["/api/portable", "/api/conversations", "/api/tool-approvals"].includes(path)) return READ_POST;
+  if (["/api/chat", "/api/bots/folders"].includes(path)) return JSON_POST;
+  if (/^\/api\/conversations\/[a-zA-Z0-9_-]+$/.test(path)) return { methods: ["GET", "HEAD", "DELETE"], body: "none" };
+  if (/^\/api\/runs\/[a-zA-Z0-9_-]+\/stop$/.test(path)) return { methods: ["POST"], body: "none" };
+}
+
 const denied = (status: number, message: string) => Response.json({ error: message }, {
   status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" },
 });
@@ -103,7 +114,8 @@ export function checkHttpRequest(request: Request, options: { session?: HttpSess
   // as a non-simple body format. Native dev clients must supply the exact Origin.
   if (!session && !["GET", "HEAD"].includes(method) && origin !== expected.origin) return denied(403, "Development writes require the exact application Origin.");
   if (!url.pathname.startsWith("/api/")) return ["GET", "HEAD"].includes(method) ? null : denied(405, "Method not allowed.");
-  const policy = apiPolicy(url.pathname);
+  const portable = process.env.SPARK_PORTABLE_FIXER === "1";
+  const policy = portable ? portablePolicy(url.pathname) : url.pathname === "/api/portable" ? undefined : apiPolicy(url.pathname);
   if (!policy) return denied(404, "No such application endpoint.");
   if (!policy.methods.includes(method)) return denied(405, "Method not allowed.");
   if (["GET", "HEAD"].includes(method)) return null;

@@ -1,4 +1,4 @@
-# What RTX Spark AI does
+# What Relay AI does
 
 A guide for someone who is going to *use* the app. It says what is there, what it will ask you
 before doing, and where the limits are. For installing and configuring it, read the
@@ -19,6 +19,13 @@ locally in SQLite; nothing goes anywhere you did not configure.
 ---
 
 ## The team
+
+**Search previous chats** with the search icon beside **New chat**, or press
+**Ctrl+K** (**Cmd+K** on Mac). Search covers titles and visible messages across
+all bots, including Czech text without diacritics. Each match shows its bot and
+a short excerpt. Opening a match selects that chat and scrolls to the message;
+your current draft is kept. Search runs locally and does not send history to a
+model. Internal tool records and hidden coding-worker chats are not searched.
 
 Six bots come with a fresh profile. They are starting points, not fixtures — edit any of them,
 or make your own, up to 20.
@@ -61,6 +68,32 @@ or run automatic project checks through other tools. Their protection stays enab
 disable repair commands or remove folders to reduce access. Importing a profile resets
 its repair permission and machine-specific folder grants. Existing installations get
 Fixer once without replacing your bots; deleting Fixer keeps it deleted.
+
+### Export Fixer to USB
+
+Open **Settings → Connections → Portable Fixer** in the Windows desktop app.
+Choose a saved connection and model, enter an export password twice, choose the
+USB folder, then select **Export Fixer app**. The export includes the app, Fixer's
+icon and that connection's existing API key encrypted with the password. Progress
+and cancellation are available. It creates a new folder without replacing an
+existing export. ARM64 Relay AI exports ARM64 Fixer; x64 Relay AI exports x64.
+
+Keep the entire exported folder together and open **Start Fixer.cmd**. It prepares
+a local copy under `%LOCALAPPDATA%\Relay AI\Fixer`, then reuses it on later starts.
+It adds **Fixer** to Start/Windows Search and **Settings > Apps > Installed apps**.
+The Start shortcut works without the USB drive. Uninstall offers to keep or delete
+Fixer's local chats, connections and workspace; Relay AI and the USB export stay intact.
+Chats and workspace stay in that local copy. Unlock the
+connection with the export password at each launch. No Node.js installation is
+needed to start it. Repair commands and folder access start disabled; main-app
+chats and other credentials are not copied. **Export connection only** downloads
+an encrypted JSON for an existing Fixer. See **Test connection** in Fixer's
+**Connection & access** to check the unlocked connection.
+
+**Lock connection** keeps the encrypted key for the next password unlock.
+**Forget saved key** clears the saved connection in that copy; it does not revoke
+the provider key. Restore it by importing **Fixer connection.json** from the
+original export. `portable-manifest.json` describes the app and contains no key.
 
 ### How work moves between them
 
@@ -328,7 +361,10 @@ not a provider invoice, and no monetary price is inferred.
 Point the app at whatever you have:
 
 - **Local, in this app** — download a GGUF from Hugging Face and run it on a llama.cpp server the
-  app manages and restarts for you. For each model the library also shows how to run the same file
+  app manages for you. Models start when you press **Load**. To restore the last loaded model on
+  every app launch, enable **Load the last local model when Relay AI starts** in **Settings >
+  Local models**. This saves immediately and applies to the next startup; changing it does not
+  stop a running model. For each model the library also shows how to run the same file
   under Ollama, LM Studio, vLLM or SGLang if you would rather. Settings → Local models shows the
   context window the server actually gave you and what limited it, and the measured speed of your
   recent runs at each reasoning level.

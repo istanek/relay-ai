@@ -61,7 +61,7 @@ $callback = [SparkLauncherWindows+EnumProc] {
     [void][SparkLauncherWindows]::GetWindowRect($handle, [ref]$rect)
     $windows.Add([pscustomobject]@{ pid=[int]$ownerPid; handle=$handle.ToInt64().ToString(); visible=[SparkLauncherWindows]::IsWindowVisible($handle); minimized=[SparkLauncherWindows]::IsIconic($handle); className=$className.ToString(); title=$title.ToString(); width=$rect.Right-$rect.Left; height=$rect.Bottom-$rect.Top })
     if ($CloseOwnedWindows -and $className.ToString() -eq 'Chrome_WidgetWin_1') { [void][SparkLauncherWindows]::PostMessage($handle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
-    if ($HideOwnedMainWindows -and $className.ToString() -eq 'Chrome_WidgetWin_1' -and $title.ToString() -eq 'RTX SPARK AI' -and ($rect.Right-$rect.Left) -ge 720 -and ($rect.Bottom-$rect.Top) -ge 520) { [void][SparkLauncherWindows]::ShowWindowAsync($handle, 0) }
+    if ($HideOwnedMainWindows -and $className.ToString() -eq 'Chrome_WidgetWin_1' -and $title.ToString() -eq 'Relay AI' -and ($rect.Right-$rect.Left) -ge 720 -and ($rect.Bottom-$rect.Top) -ge 520) { [void][SparkLauncherWindows]::ShowWindowAsync($handle, 0) }
   }
   return $true
 }

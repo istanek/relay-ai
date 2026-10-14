@@ -34,7 +34,7 @@ export function backupAgentRun(runId: string) {
       const botId = memoryBotId(journal.bot_id);
       const notes = restricted ? [] : listAgentMemories(run.workspace, "", botId);
       // memorySafeText masks key-named variables; maskKnownSecrets adds the MCP tokens and env values (lib/secretValues.ts).
-      const content = restricted ? agentJournalMetadata(runId, botId) : maskKnownSecrets(memorySafeText(`---\nsource: RTX Spark AI\ntype: agent-history\nbot_id: ${JSON.stringify(botId)}\nrun_id: ${JSON.stringify(runId)}\nstatus: ${JSON.stringify(run.status)}\n---\n\n${journal.content}\n## Bot memory at task completion\n\n${notes.map(note => `### ${note.key}\n\n${note.value}\n\nScope: ${note.scope}\nSource conversation: ${note.source_conversation_id || "user settings"}\n`).join("\n") || "No saved notes."}\n`));
+      const content = restricted ? agentJournalMetadata(runId, botId) : maskKnownSecrets(memorySafeText(`---\nsource: Relay AI\ntype: agent-history\nbot_id: ${JSON.stringify(botId)}\nrun_id: ${JSON.stringify(runId)}\nstatus: ${JSON.stringify(run.status)}\n---\n\n${journal.content}\n## Bot memory at task completion\n\n${notes.map(note => `### ${note.key}\n\n${note.value}\n\nScope: ${note.scope}\nSource conversation: ${note.source_conversation_id || "user settings"}\n`).join("\n") || "No saved notes."}\n`));
       const digest = createHash("sha256").update(content).digest("hex").slice(0, 16);
       // The same folder an export writes to, so one bot is one folder in the vault rather than two - the id here and
       // the display name there. The id remains the fallback for a bot that has since been deleted.
@@ -95,7 +95,7 @@ export function exportObsidian(input: { kind: "chat" | "report" | "file"; conver
     return `${folder}/${stem} ${created.replace(/[:.]/g, "-")} ${randomUUID().slice(0, 8)}${extension}`;
   };
   const note = (folder: string, title: string) => unique(`${home}/${folder}`, `${day} ${slug(title)}`, ".md");
-  const header = (category: string, title: string) => `---\nsource: RTX Spark AI\ntype: ${JSON.stringify(category)}\ncreated: ${JSON.stringify(created)}\n${conversation ? `chat_id: ${JSON.stringify(conversation.id)}\n` : ""}${run ? `run_id: ${JSON.stringify(run.id)}\n` : ""}---\n\n# ${safeText(title)}\n\n`;
+  const header = (category: string, title: string) => `---\nsource: Relay AI\ntype: ${JSON.stringify(category)}\ncreated: ${JSON.stringify(created)}\n${conversation ? `chat_id: ${JSON.stringify(conversation.id)}\n` : ""}${run ? `run_id: ${JSON.stringify(run.id)}\n` : ""}---\n\n# ${safeText(title)}\n\n`;
   let chatPath = "";
   if (conversation) {
     chatPath = note("Chats", conversation.title);

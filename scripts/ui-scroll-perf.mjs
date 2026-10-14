@@ -360,9 +360,18 @@ try {
   const page = await appWindow(app); page.setDefaultTimeout(60000); page.on("pageerror", error => errors.push(error.message));
   const box = page.getByRole("textbox", { name: "Message", exact: true });
   await box.waitFor();
-  const shell = await app.evaluate(({ app: electronApp, BrowserWindow }) => {
+  const shell = await app.evaluate(async ({ app: electronApp, BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0];
-    return { visible: window.isVisible(), bounds: window.getContentBounds(), gpu: electronApp.getGPUFeatureStatus(), electron: process.versions.electron, chrome: process.versions.chrome };
+    const basic = await electronApp.getGPUInfo("basic").catch(() => null);
+    // Only renderer/driver strings, never hardware IDs or full adapter metadata.
+    const gpuInfo = basic ? {
+      devices: basic.gpuDevice?.map(device => ({ active: device.active, vendor: device.vendorString,
+        renderer: device.deviceString, driverVendor: device.driverVendor, driverVersion: device.driverVersion })),
+      glRenderer: basic.auxAttributes?.glRenderer, glVendor: basic.auxAttributes?.glVendor,
+      glVersion: basic.auxAttributes?.glVersion, displayType: basic.auxAttributes?.displayType,
+    } : null;
+    return { visible: window.isVisible(), bounds: window.getContentBounds(), gpu: electronApp.getGPUFeatureStatus(), gpuInfo,
+      architecture: process.arch, electron: process.versions.electron, chrome: process.versions.chrome };
   });
   const rafRate = () => page.evaluate(() => new Promise(done => { const seen = []; const tick = t => { seen.push(t); requestAnimationFrame(tick); }; requestAnimationFrame(tick); setTimeout(() => done({ frames: seen.length, visibility: document.visibilityState }), 1000); }));
   const rafWithoutCapturer = await rafRate();
@@ -378,12 +387,43 @@ try {
     const data = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG().toString("base64"));
     writeFileSync(join(output, name), Buffer.from(data, "base64"));
   };
+  const menus = [];
+  const menuClick = async (label, locator, target) => {
+    await page.evaluate(target => {
+      window.__menuClick = new Promise(resolve => {
+        let started = 0, observer;
+        const finish = value => { observer?.disconnect(); clearTimeout(timeout); document.removeEventListener("click", clicked, true); resolve(value); };
+        const ready = () => {
+          const node = target.selector ? document.querySelector(target.selector) : null;
+          return target.theme ? document.documentElement.dataset.theme === target.theme : Boolean(node?.getClientRects().length);
+        };
+        const check = () => {
+          if (!ready()) return;
+          observer?.disconnect();
+          const eventToDomMs = performance.now() - started;
+          requestAnimationFrame(() => setTimeout(() => finish({ eventToDomMs, eventToAfterFrameMs: performance.now() - started }), 0));
+        };
+        const clicked = () => {
+          started = performance.now(); observer = new MutationObserver(check);
+          observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true }); check();
+        };
+        const timeout = setTimeout(() => finish({ error: "Menu did not become ready within 10 seconds." }), 10000);
+        document.addEventListener("click", clicked, { once: true, capture: true });
+      });
+    }, target);
+    const before = performance.now();
+    await locator.click();
+    const timing = await page.evaluate(() => window.__menuClick);
+    assert.equal(timing.error, undefined, `${label}: ${timing.error}`);
+    menus.push({ label, eventToDomMs: round(timing.eventToDomMs), eventToAfterFrameMs: round(timing.eventToAfterFrameMs),
+      playwrightActionMs: round(performance.now() - before) });
+  };
   const choose = async theme => {
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("region", { name: "Settings", exact: true }).getByRole("button", { name: "Appearance", exact: true }).click();
-    await page.getByRole("group", { name: "Color theme", exact: true }).getByRole("button", { name: theme, exact: true }).click();
+    await menuClick("Open settings (data ready)", page.getByRole("button", { name: "Settings", exact: true }), { selector: ".sp-settings-body" });
+    await menuClick("Open appearance", page.getByRole("region", { name: "Settings", exact: true }).getByRole("button", { name: "Appearance", exact: true }), { selector: '[role="group"][aria-label="Color theme"]' });
+    await menuClick(`Select ${theme} theme`, page.getByRole("group", { name: "Color theme", exact: true }).getByRole("button", { name: theme, exact: true }), { theme: theme.toLowerCase() });
     await page.waitForFunction(value => document.documentElement.dataset.theme === value, theme.toLowerCase());
-    await page.getByRole("button", { name: "Close settings", exact: true }).click();
+    await menuClick("Close settings (chat visible)", page.getByRole("button", { name: "Close settings", exact: true }), { selector: ".sp-stream" });
     await page.locator(".sp-stream").waitFor();
     await toBottom();
   };
@@ -633,7 +673,7 @@ try {
   const buildId = existsSync(join(root, BUILD, "BUILD_ID")) ? readFileSync(join(root, BUILD, "BUILD_ID"), "utf8").trim() : null;
   const report = { created: new Date().toISOString(), build: { dir: BUILD, buildId, commit }, runSeconds: Math.round((Date.now() - started) / 1000), reps: REPS,
     settings: { scrollPx: SCROLL_PX, scrollSpeed: SCROLL_SPEED, wheelMethod, stream: { chars: STREAM_TEXT.length, chunkChars: STREAM_CHUNK, everyMs: STREAM_EVERY_MS }, typed: TYPED.length },
-    environment: { ...environment, rafWithoutCapturer, rafWithCapturer, window: shell, scroller }, fixture: { seeded: seed, rendered: fixture, openSeededChatMs: openMs }, summary, scenarios: results,
+    environment: { ...environment, rafWithoutCapturer, rafWithCapturer, window: shell, scroller }, fixture: { seeded: seed, rendered: fixture, openSeededChatMs: openMs }, menus, summary, scenarios: results,
     attributionAnchors: attributor.anchorCounts(), errors };
   writeFileSync(OUT, JSON.stringify(report, null, 2));
   assert.deepEqual(errors, [], "no page errors during the run");

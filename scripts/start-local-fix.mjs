@@ -9,8 +9,8 @@ const executable = join(root, 'node_modules', 'electron', 'dist', process.platfo
 for (const file of [executable, join(root, build, 'BUILD_ID'), join(root, build, 'standalone', 'server.js')]) {
   if (!existsSync(file)) throw new Error(`Local fix is not built: ${file}`);
 }
-console.log(`Starting local Spark fix (${readFileSync(join(root, build, 'BUILD_ID'), 'utf8').trim()}).`);
-console.log('Close the installed Spark app first. This launch uses your existing Spark settings and history.');
+console.log(`Starting Relay AI preview (${readFileSync(join(root, build, 'BUILD_ID'), 'utf8').trim()}).`);
+console.log('Close the installed app first. This launch uses your existing settings and history.');
 if (!process.argv.includes('--check')) {
   const env = { ...process.env, NODE_ENV: 'production', SPARK_BUILD_DIR: build };
   delete env.ELECTRON_RUN_AS_NODE;

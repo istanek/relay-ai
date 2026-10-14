@@ -43,7 +43,7 @@ import { ensureWorkspace } from "./workspace";
  * catalog stays the same there.
  */
 
-export const DESKTOP_ONLY = "The built-in browser runs only inside the RTX SPARK AI desktop app; this server was started without it. Use fetch_page for page text, or start the app with npm run app.";
+export const DESKTOP_ONLY = "The built-in browser runs only inside the Relay AI desktop app; this server was started without it. Use fetch_page for page text, or start the app with npm run app.";
 const FIDELITY_NOTE = "Chrome/Edge block module scripts and fetch from file:// when the file is double-clicked; serve it (for example npx serve) or inline the code.";
 
 // The tool's schema is lib/browserSchema.ts, apart from this runner: lib/tools.ts reads it while its catalog loads.

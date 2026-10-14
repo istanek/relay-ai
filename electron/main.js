@@ -7,6 +7,8 @@ import { pathToFileURL } from "node:url";
 import { createDesktopHttpSession, trustedAppSession, protectAppNavigation, SESSION_HEADER } from "./http-session.js";
 import { installHtmlVerifier } from "./html-verifier.js";
 import { installAgentBrowser } from "./browser-sessions.js";
+import { lockPortableSession, preparePortableMode } from "./portable-mode.js";
+import { createPortableAppExport } from "./portable-export.js";
 
 /**
  * The window, and the server under it.
@@ -22,15 +24,23 @@ import { installAgentBrowser } from "./browser-sessions.js";
 
 // Before config.env is loaded and the server sets its own variables: a model's commands start from this, not from
 // process.env (lib/commandEnvironment.ts).
-globalThis.__sparkChatLaunchEnvironment = Object.freeze({ ...process.env });
-
 const here = dirname(fileURLToPath(import.meta.url));
 const projectRoot = join(here, "..");
+const portable = preparePortableMode(process.env, projectRoot);
+const displayName = portable ? "Fixer" : "Relay AI";
+const appIcon = extension => join(projectRoot, "build", `${portable ? "fixer-icon" : "icon"}.${extension}`);
+globalThis.__sparkChatLaunchEnvironment = Object.freeze({ ...process.env });
+
 const standalone = join(projectRoot, process.env.SPARK_BUILD_DIR || ".next", "standalone");
 
 // A separate profile supports isolated packaged-app checks without touching a
 // tester's or developer's existing history. Normal launches keep their profile.
 if (process.env.SPARK_CHAT_PROFILE) app.setPath("userData", process.env.SPARK_CHAT_PROFILE);
+if (portable) {
+  app.setName("Fixer");
+  app.setPath("sessionData", portable.browser);
+  if (process.platform === "win32") app.setAppUserModelId("com.istanek.spark-fixer-portable");
+}
 
 /**
  * No page this app loads (the agent browser, the HTML verifier, the page
@@ -71,6 +81,9 @@ function desktopLog(level, event, fields = {}) {
 /** In development the Next dev server is already running; just point at it. */
 const devUrl = process.env.SPARK_CHAT_DEV_URL;
 let mainWindow = null;
+// A splash can close or time out before the local server has created the real window.
+// That auxiliary window disappearing must not terminate a cold startup.
+let startupInProgress = true;
 if (!app.requestSingleInstanceLock()) app.exit(0);
 app.on("second-instance", () => {
   // Auxiliary render/verification windows are deliberately hidden. Restore only
@@ -243,9 +256,9 @@ function installApprovalAlert() {
         ensure_runtime: "install a development runtime", install_skill: "install a skill", install_mcp_server: "add an MCP server",
         handoff_to_bot: "hand the task to another bot", schedule_task: "schedule a task", browser: "send a browser request", create_bot: "create a bot" }[request?.tool];
       const notification = new Notification({
-        title: "RTX SPARK AI is waiting",
+        title: `${displayName} is waiting`,
         body: what ? `The agent asks to ${what}.` : "The agent is waiting for your approval.",
-        icon: join(projectRoot, "build", "icon.png"),
+        icon: appIcon("png"),
       });
       // Clicking it is the point: it brings the window forward, where the card with the action is.
       notification.on("click", () => { if (!window.isDestroyed()) { if (window.isMinimized()) window.restore(); window.show(); window.focus(); } });
@@ -266,7 +279,7 @@ function installTaskPausedAlert() {
       const notification = new Notification({
         title: `Schedule paused: ${String(paused?.name ?? "a task").slice(0, 60)}`,
         body: String(paused?.reason ?? "It failed too many times in a row.").slice(0, 200),
-        icon: join(projectRoot, "build", "icon.png"),
+        icon: appIcon("png"),
       });
       notification.on("click", () => { if (window && !window.isDestroyed()) { if (window.isMinimized()) window.restore(); window.show(); window.focus(); } });
       notification.show();
@@ -289,6 +302,23 @@ function installFolderPicker() {
   };
 }
 
+/** The main app exports only its packaged, manifest-listed runtime; profile data comes from the encrypted API request. */
+function installPortableAppExport() {
+  const exporter = createPortableAppExport({
+    runtimeRoot: app.isPackaged ? dirname(app.getPath("exe")) : process.env.SPARK_PORTABLE_EXPORT_RUNTIME,
+    architecture: process.arch,
+    pickDirectory: async () => {
+      const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+      const options = { title: "Choose a folder or USB drive for Fixer", properties: ["openDirectory", "createDirectory"] };
+      const selected = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
+      return selected.canceled ? null : selected.filePaths[0] ?? null;
+    },
+  });
+  globalThis.__sparkPortableAppExport = Object.freeze({ status: exporter.status, pickDestination: exporter.pickDestination,
+    validateDestinationToken: exporter.validateDestinationToken, start: exporter.start, cancel: exporter.cancel });
+  globalThis.__sparkShutdownPortableExport = exporter.shutdown;
+}
+
 async function startServer() {
   if (devUrl) {
     const target = new URL(devUrl);
@@ -303,7 +333,9 @@ async function startServer() {
   process.env.PORT = String(port);
   process.env.HOSTNAME = "127.0.0.1";
   createDesktopHttpSession(`http://127.0.0.1:${port}`);
-  process.chdir(standalone);
+  // An archived portable server can read through Electron's ASAR filesystem,
+  // but the OS working directory must be a physical folder.
+  process.chdir(portable && projectRoot.endsWith(".asar") ? portable.workspace : standalone);
 
   await import(pathToFileURL(join(standalone, "server.js")).href);
 
@@ -320,13 +352,13 @@ function createWindow(url) {
   const http = globalThis.__sparkChatHttpSession;
   const trusted = http ? trustedAppSession(http) : null;
   const window = new BrowserWindow({
-    width: 1180,
-    height: 820,
-    minWidth: 720,
+    width: portable ? 620 : 1180,
+    height: portable ? 780 : 820,
+    minWidth: portable ? 420 : 720,
     minHeight: 520,
     backgroundColor: "#eceef0",
-    title: "RTX SPARK AI",
-    icon: join(projectRoot, "build", process.platform === "darwin" ? "icon.png" : "icon.ico"),
+    title: displayName,
+    icon: appIcon(process.platform === "darwin" ? "png" : "ico"),
     show: false,
     webPreferences: {
       // The page talks to its own server over HTTP and needs nothing from
@@ -340,6 +372,15 @@ function createWindow(url) {
   mainWindow = window;
   window.once("closed", () => {
     if (mainWindow === window) mainWindow = null;
+    if (portable) {
+      // Closing Fixer is the end of its unlocked session, not a background mode.
+      // Explicit quit also closes any auxiliary window that would otherwise keep
+      // window-all-closed from firing.
+      lockPortableSession();
+      try { globalThis.__sparkChatStopRuns?.(); } catch { /* Shutdown retries the run cleanup. */ }
+      app.quit();
+      return;
+    }
     // Offscreen agent browser windows count as windows: without this, window-all-closed never fires.
     void globalThis.__sparkChatStopBrowser?.();
   });
@@ -348,9 +389,9 @@ function createWindow(url) {
   Menu.setApplicationMenu(null);
 
   trusted?.register(window.webContents);
-  protectAppNavigation(window.webContents, new URL(url).origin, target => shell.openExternal(target));
+  protectAppNavigation(window.webContents, new URL(url).origin, target => shell.openExternal(target), portable ? "/portable" : "/");
   window.once("ready-to-show", () => window.show());
-  void window.loadURL(url);
+  void window.loadURL(portable ? new URL("/portable", url).href : url);
 
   return window;
 }
@@ -359,20 +400,29 @@ function createWindow(url) {
  * The window shown while the local server starts. Nothing can be served until it answers, so this is a
  * file on disk with no script, font or image fetched from anywhere.
  */
+const closingSplashes = new WeakSet();
 function createSplash() {
   try {
     const splash = new BrowserWindow({
-      width: 460, height: 260, frame: false, transparent: true, resizable: false, movable: true,
-      alwaysOnTop: true, skipTaskbar: false, show: false, title: "RTX SPARK AI",
-      backgroundColor: "#00000000",
-      icon: join(projectRoot, "build", process.platform === "darwin" ? "icon.png" : "icon.ico"),
-      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+      width: 460, height: 260, frame: false, transparent: false, resizable: false, movable: true,
+      alwaysOnTop: true, skipTaskbar: false, show: false, title: displayName,
+      backgroundColor: "#5a86f8",
+      icon: appIcon(process.platform === "darwin" ? "png" : "ico"),
+      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false },
     });
-    splash.once("ready-to-show", () => {
-      splash.show();
-      tellSplash(splash, 0, "", app.getVersion());
-    });
-    void splash.loadFile(join(here, "splash.html"));
+    const painted = new Promise(resolve => splash.once("ready-to-show", resolve));
+    const loaded = splash.loadFile(join(here, "splash.html"), { query: { portable: portable ? "1" : "0", version: app.getVersion() } });
+    // First paint can precede image decoding. Finish the complete local frame while hidden;
+    // never flash a partially painted transparent surface or show it after the main window.
+    const timeout = setTimeout(() => closeSplash(splash), 4000);
+    splash.once("closed", () => clearTimeout(timeout));
+    void Promise.all([loaded, painted]).then(async () => {
+      if (splash.isDestroyed() || closingSplashes.has(splash)) return;
+      const ready = await splash.webContents.executeJavaScript("window.sparkSplash?.ready ?? false");
+      if (splash.isDestroyed() || closingSplashes.has(splash)) return;
+      if (ready === true) splash.show();
+      else closeSplash(splash);
+    }).catch(() => closeSplash(splash)).finally(() => clearTimeout(timeout));
     return splash;
   } catch {
     // A splash that cannot open is not a reason for the app not to start.
@@ -389,13 +439,15 @@ function tellSplash(splash, percent, label, version) {
 }
 
 function closeSplash(splash) {
-  if (!splash || splash.isDestroyed()) return;
+  if (!splash || splash.isDestroyed() || closingSplashes.has(splash)) return;
+  closingSplashes.add(splash);
+  if (!splash.isVisible()) { splash.destroy(); return; }
   // Long enough for the bar to finish its last move, short enough that nobody waits for it.
   setTimeout(() => { if (!splash.isDestroyed()) splash.close(); }, 260);
 }
 
 function showFailure(error) {
-  const window = new BrowserWindow({ width: 640, height: 320, title: "RTX SPARK AI" });
+  const window = new BrowserWindow({ width: 640, height: 320, title: displayName, icon: appIcon(process.platform === "darwin" ? "png" : "ico") });
   mainWindow = window;
   window.once("closed", () => { if (mainWindow === window) mainWindow = null; });
   Menu.setApplicationMenu(null);
@@ -403,7 +455,7 @@ function showFailure(error) {
   void window.loadURL(
     "data:text/html;charset=utf-8," +
       encodeURIComponent(
-        `<body style="font:14px Inter,'Segoe UI',sans-serif;background:#eceef0;color:#15191c;padding:28px">
+        `<title>${displayName}</title><body style="font:14px Inter,'Segoe UI',sans-serif;background:#eceef0;color:#15191c;padding:28px">
            <h1 style="font-size:19px;margin:0 0 10px">The app could not start</h1>
            <p style="color:#5c666e;line-height:1.6">${message}</p>
          </body>`,
@@ -413,7 +465,8 @@ function showFailure(error) {
 
 app.whenReady().then(async () => {
   process.env.SPARK_CHAT_CONFIG_FILE ??= join(app.getPath("userData"), "config.env");
-  loadConfig();
+  if (!portable) loadConfig();
+  else globalThis.__sparkChatConfigFiles = Object.freeze([]);
 
   if (!devUrl) {
     // Keep the database with the user's other data, not inside the installed
@@ -422,13 +475,16 @@ app.whenReady().then(async () => {
   }
 
   // Installed before the server starts, so the very first tool call can use them.
-  installPageRenderer();
-  installHtmlVerifier();
-  installAgentBrowser();
+  if (!portable) {
+    installPageRenderer();
+    installHtmlVerifier();
+    installAgentBrowser();
+    installSecureStorage();
+    installPortableAppExport();
+  }
   installFolderPicker();
   installApprovalAlert();
   installTaskPausedAlert();
-  installSecureStorage();
 
   const splash = createSplash();
   try {
@@ -444,6 +500,8 @@ app.whenReady().then(async () => {
     closeSplash(splash);
     desktopLog("error", "app.start_failed", { error: String(error?.message ?? error).slice(0, 500) });
     showFailure(error);
+  } finally {
+    startupInProgress = false;
   }
 
   app.on("activate", () => {
@@ -460,12 +518,28 @@ app.whenReady().then(async () => {
 let readyToQuit = false;
 let shutdownStarted = false;
 app.on("before-quit", (event) => {
-  if (!readyToQuit && (globalThis.__sparkChatShutdown || globalThis.__sparkChatStopDownloads || globalThis.__sparkChatStopRuntime || globalThis.__sparkChatStopMcp || globalThis.__sparkChatStopDevelopment || globalThis.__sparkChatStopLocalModel || globalThis.__sparkChatStopGoogle || globalThis.__sparkChatStopBrowser)) {
+  if (portable) lockPortableSession();
+  if (!readyToQuit && (globalThis.__sparkChatShutdown || globalThis.__sparkChatStopDownloads || globalThis.__sparkChatStopRuntime || globalThis.__sparkChatStopMcp || globalThis.__sparkChatStopDevelopment || globalThis.__sparkChatStopLocalModel || globalThis.__sparkChatStopGoogle || globalThis.__sparkChatStopBrowser || globalThis.__sparkShutdownPortableExport)) {
     event.preventDefault();
     if (!shutdownStarted) {
       shutdownStarted = true;
       desktopLog("info", "app.quit", {});
-      Promise.all([globalThis.__sparkChatShutdown?.(), globalThis.__sparkChatStopDownloads?.(), globalThis.__sparkChatStopRuntime?.(), globalThis.__sparkChatStopMcp?.(), globalThis.__sparkChatStopDevelopment?.(), globalThis.__sparkChatStopLocalModel?.(), globalThis.__sparkChatStopGoogle?.(), globalThis.__sparkChatStopBrowser?.()]).catch(() => {}).finally(() => { readyToQuit = true; app.quit(); });
+      const finish = () => {
+        if (readyToQuit) return;
+        if (deadline) clearTimeout(deadline);
+        readyToQuit = true;
+        app.quit();
+      };
+      // Runs normally get up to ten seconds to stop. A stuck provider or cleanup
+      // must not leave portable Fixer running invisibly after its window closes.
+      const deadline = portable ? setTimeout(() => {
+        desktopLog("warn", "app.portable_shutdown_timeout", {});
+        finish();
+      }, 12000) : null;
+      const stops = [globalThis.__sparkChatShutdown, globalThis.__sparkChatStopDownloads, globalThis.__sparkChatStopRuntime, globalThis.__sparkChatStopMcp, globalThis.__sparkChatStopDevelopment, globalThis.__sparkChatStopLocalModel, globalThis.__sparkChatStopGoogle, globalThis.__sparkChatStopBrowser, globalThis.__sparkShutdownPortableExport];
+      const cleanup = stops.map(stop => Promise.resolve().then(() => stop?.()));
+      // Portable cleanup runs every hook even if one throws synchronously.
+      (portable ? Promise.allSettled(cleanup) : Promise.all(cleanup)).catch(() => {}).finally(finish);
     }
     return;
   }
@@ -477,7 +551,7 @@ app.on("before-quit", (event) => {
   }
 });
 
-app.on("window-all-closed", () => app.quit());
+app.on("window-all-closed", () => { if (!startupInProgress) app.quit(); });
 // After sleep the server's fetch transport still holds connections from before the network changed (lib/networkReset.ts).
 app.whenReady().then(() => {
   powerMonitor.on("suspend", () => desktopLog("info", "app.suspend"));

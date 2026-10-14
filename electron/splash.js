@@ -6,6 +6,16 @@
 // alive - and it stops short of the end, because only the main process knows it has arrived.
 const bar = document.getElementById("bar");
 const stage = document.getElementById("stage");
+document.getElementById("version").textContent = new URLSearchParams(location.search).get("version") || "";
+if (new URLSearchParams(location.search).get("portable") === "1") {
+  document.title = "Fixer";
+  document.getElementById("app-name").textContent = "Fixer";
+  document.getElementById("app-description").textContent = "Your portable computer assistant";
+  document.querySelector(".mark svg").setAttribute("hidden", "");
+  const icon = document.getElementById("fixer-icon");
+  icon.src = "../build/fixer-icon.png";
+  icon.hidden = false;
+}
 let shown = 0;
 let target = 8;
 
@@ -17,6 +27,20 @@ setInterval(() => {
 }, 180);
 
 window.sparkSplash = {
+  ready: (async () => {
+    await document.fonts.ready;
+    const icon = document.getElementById("fixer-icon");
+    if (!icon.hidden) {
+      try { await icon.decode(); }
+      catch {
+        // A missing local icon must not leave startup blank or wait forever.
+        icon.hidden = true;
+        document.querySelector(".mark svg").removeAttribute("hidden");
+      }
+    }
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return true;
+  })(),
   set(percent, label) {
     target = Math.max(target, percent);
     if (percent >= 100) { shown = 100; paint(); }

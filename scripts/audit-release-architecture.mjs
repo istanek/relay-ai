@@ -76,7 +76,8 @@ try {
     fail(existsSync(join(app, "package.json")), `Packaged ${arch} application is not ready`);
     fail(json(join(app, "package.json")).version === version, `${arch} app version mismatch`);
     fail(json(join(app, ".next", "standalone", "package.json")).version === version, `${arch} standalone version mismatch`);
-    const appExe = join(folder, "RTX SPARK AI.exe"), appMachine = machine(appExe);
+    // Retain inspection of existing audited runtimes while new builds use Relay AI.
+    const appExe = ["Relay AI.exe", "RTX SPARK AI.exe"].map(name => join(folder, name)).find(existsSync) || join(folder, "Relay AI.exe"), appMachine = machine(appExe);
     fail(appMachine.architecture === arch, `${arch} app executable is ${appMachine.architecture}`);
     report.appExecutable = { path: portable(relative(folder, appExe)), ...appMachine };
     for (const file of filesUnder(folder)) {
@@ -138,7 +139,7 @@ try {
   const archiveTool = [process.env.SPARK_7ZIP_AUDIT_EXE, "C:/Program Files/7-Zip/7z.exe", "C:/Program Files (x86)/7-Zip/7z.exe", join(root, "node_modules/7zip-bin/win/x64/7za.exe")].find(path => path && existsSync(path));
   proof.archiveTester = archiveTool ? { path: archiveTool, sha256: digest(readFileSync(archiveTool)) } : { available: false };
   proof.installers = architectures.map(arch => {
-    const name = `RTX-Spark-AI-${version}-windows-${arch}-setup.exe`, file = join(dist, name), bytes = readFileSync(file), sha256 = digest(bytes);
+    const name = `Relay-AI-${version}-windows-${arch}-setup.exe`, file = join(dist, name), bytes = readFileSync(file), sha256 = digest(bytes);
     fail(sums.get(name) === sha256, `Installer does not match final SHA256SUMS: ${name}`);
     let archiveIntegrity = { performed: false, limitation: "No existing 7-Zip tool found; only hashes and unpacked payload were verified." };
     if (archiveTool) {

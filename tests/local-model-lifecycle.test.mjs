@@ -2,13 +2,14 @@ import test, { afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import childProcess from "node:child_process";
+import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeDb, getSetting, setSetting } from "../lib/db.ts";
 import * as local from "../lib/localModels.ts";
 import { readConfig } from "../lib/provider.ts";
-import { POST as loadModel, DELETE as stopModel } from "../app/api/local-models/route.ts";
+import { GET as readModels, POST as loadModel, DELETE as stopModel } from "../app/api/local-models/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { ggufHeader, laguna, llama, qwen3next } from "./ggufFixture.mjs";
 import { localWindowFacts } from "../lib/localWindowFacts.ts";
@@ -33,7 +34,7 @@ afterEach(() => {
 });
 
 /** Every process and HTTP request is simulated; these tests cannot stop a real server. */
-function setup() {
+function setup({ autoRestore = true } = {}) {
   temp = tempWorkspace();
   for (const key of Object.keys(process.env)) if (/^(LLM_|LLAMA_|SPARK_)/.test(key)) delete process.env[key];
   useProvider("https://cloud.example/v1");
@@ -45,6 +46,8 @@ function setup() {
     LLAMA_PORT: "18080", LLAMA_SERVER_EXE: process.execPath,
     LLAMA_LOAD_TIMEOUT_MS: "30", LLAMA_STOP_TIMEOUT_MS: "30",
   });
+  // Lifecycle tests opt in when exercising restoration. Missing preference is separately covered below.
+  if (autoRestore !== null) local.saveLocalModelAutoRestore(autoRestore);
   const folder = join(process.env.SPARK_AGENT_HOME, "models");
   mkdirSync(folder, { recursive: true });
   const first = join(folder, "qwen-fixture.gguf"), second = join(folder, "second-fixture.gguf");
@@ -118,6 +121,80 @@ test("successful load survives app shutdown and is restored once with a usable c
   const endpoints = readConfig().endpoints;
   assert.equal(endpoints.filter(endpoint => endpoint.baseUrl === localUrl).length, 1);
   assert.equal(endpoints.find(endpoint => endpoint.id === "test").baseUrl, "https://cloud.example/v1");
+});
+
+const startupRequest = (autoRestore, extra = {}, origin = "http://localhost") => new Request("http://localhost/api/local-models", {
+  method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify({ action: "startup", autoRestore, ...extra }),
+});
+
+test("a missing startup preference keeps the remembered local model unloaded", async () => {
+  const h = setup({ autoRestore: null }); setSetting("models.lastLoadedFile", h.first);
+  assert.equal(local.localModelAutoRestore(), false);
+  await local.restoreLocalModel();
+  assert.equal(h.children.length, 0); assert.equal(h.requests.length, 0);
+  assert.equal(getSetting("models.lastLoadedFile"), h.first);
+  const loaded = await local.loadLocalModel(h.first);
+  assert.equal(loaded.running, true);
+  assert.equal(local.localModelAutoRestore(), false, "Explicit Load never opts in to loading on app startup.");
+});
+
+test("disabled startup persists, never scans or launches, and still permits explicit Load", async () => {
+  const h = setup();
+  assert.equal(local.localModelAutoRestore(), true, "This fixture explicitly opted in to automatic restoration.");
+  setSetting("models.lastLoadedFile", h.first);
+  const response = await loadModel(startupRequest(false));
+  assert.equal(response.status, 200); assert.deepEqual(await response.json(), { autoRestore: false });
+  closeDb();
+  assert.equal(local.localModelAutoRestore(), false, "The preference survives reopening its database.");
+  const scan = mock.method(fs, "readdirSync", () => { throw new Error("Disabled startup must not enumerate any model directory."); });
+  syncBuiltinESMExports();
+  await Promise.all([local.restoreLocalModel(), local.restoreLocalModel()]);
+  delete globalThis.sparkChatLlama;
+  await local.restoreLocalModel();
+  assert.equal(scan.mock.callCount(), 0);
+  assert.equal(h.children.length, 0); assert.equal(h.requests.length, 0); assert.equal(h.nativeCommands.length, 0);
+  assert.equal(getSetting("models.lastLoadedFile"), h.first);
+  scan.mock.restore(); syncBuiltinESMExports();
+
+  const loaded = await local.loadLocalModel(h.first);
+  assert.equal(loaded.running, true); assert.equal(h.children.length, 1);
+  assert.equal(local.localModelAutoRestore(), false, "Loading on demand does not re-enable startup loading.");
+  await local.shutdownLocalModel(); delete globalThis.sparkChatLlama;
+  await local.restoreLocalModel();
+  assert.equal(h.children.length, 1);
+  assert.equal(getSetting("models.lastLoadedFile"), h.first);
+});
+
+test("startup preference reads and validation do not probe models or alter the remembered file", async () => {
+  const h = setup(); setSetting("models.lastLoadedFile", h.first);
+  const initial = await readModels(new Request("http://localhost/api/local-models?preferences=1"));
+  assert.deepEqual(await initial.json(), { autoRestore: true });
+  assert.equal(h.requests.length, 0); assert.equal(h.children.length, 0);
+  for (const value of ["false", null, 0]) {
+    assert.equal((await loadModel(startupRequest(value))).status, 400);
+    assert.equal(local.localModelAutoRestore(), true);
+  }
+  assert.equal((await loadModel(startupRequest(false, { file: h.first }))).status, 400);
+  assert.equal((await loadModel(startupRequest(false, {}, "https://foreign.example"))).status, 403);
+  assert.equal(getSetting("models.lastLoadedFile"), h.first);
+  assert.equal(h.requests.length, 0); assert.equal(h.children.length, 0);
+  await loadModel(startupRequest(false));
+  const status = await readModels(new Request("http://localhost/api/local-models?status=1"));
+  assert.equal((await status.json()).autoRestore, false);
+});
+
+test("changing startup loading leaves the running model alone and takes effect next startup", async () => {
+  const h = setup(); await local.loadLocalModel(h.first);
+  await loadModel(startupRequest(false));
+  assert.equal(h.children[0].alive, true); assert.equal(h.kills.length, 0);
+  await local.shutdownLocalModel(); delete globalThis.sparkChatLlama;
+  await local.restoreLocalModel(); assert.equal(h.children.length, 1);
+  await loadModel(startupRequest(true));
+  await local.restoreLocalModel();
+  assert.equal(h.children.length, 1, "Enabling the future startup preference does not initiate a load now.");
+  delete globalThis.sparkChatLlama;
+  await local.restoreLocalModel();
+  assert.equal(h.children.length, 2); assert.equal(h.children[1].alive, true);
 });
 
 test("explicit Stop clears the remembered model even after its process already exited", async () => {

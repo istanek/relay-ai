@@ -84,6 +84,18 @@ test("save validates canonical existing folders and cannot drop established prot
   assert.deepEqual(bundledBots([...BOT_PRESETS, FIXER_BOT]).at(-1).computerAccess, FIXER_BOT.computerAccess);
 });
 
+test("bare Windows drive names explain full-drive grants without granting relative paths", { skip: process.platform !== "win32" }, () => {
+  for (const path of ["C:", "c:", " D: "]) {
+    assert.throws(() => validateComputerAccess({ commands: "disabled", readFolders: [path] }), error => {
+      assert.match(error.message, /drive-relative/);
+      assert.ok(error.message.includes(`${path.trim()}\\`));
+      assert.match(error.message, /trailing backslash/);
+      return true;
+    });
+  }
+  assert.throws(() => validateComputerAccess({ commands: "disabled", readFolders: ["C:folder"] }), /absolute local folder/);
+});
+
 test("export preserves tool restrictions and protected mode; import resets local grants and shell permission", async () => {
   const temp = setup(); migrate();
   const server = await fakeProvider((_body, res) => res.end(JSON.stringify({ data: [{ id: "test-model" }] })), { metadata: true }); cleanup.push(() => server.close());

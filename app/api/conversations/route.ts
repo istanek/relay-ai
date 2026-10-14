@@ -5,11 +5,23 @@ import { assertBotRoutingTransfer, bindBotRoutingTransfer } from "@/lib/botRouti
 import { assertCodingRoute, automaticCodingConfig, bindCodingRoute } from "@/lib/codingRouting";
 import { codingStore } from "@/lib/codingOrchestrationState";
 import { registerRoutingUsageTarget } from "@/lib/jevRoutingUsage";
+import { isPortableFixer } from "@/lib/portableFixer";
+import { searchConversations } from "@/lib/conversationSearch";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request?: Request) {
+  const params = request ? new URL(request.url).searchParams : null;
+  if (params?.has("search")) {
+    try {
+      const rawLimit = params.get("limit");
+      const result = searchConversations(params.get("search") ?? "", rawLimit === null ? 40 : Number(rawLimit));
+      return Response.json(result, { headers: { "cache-control": "no-store" } });
+    } catch (error) {
+      return Response.json({ error: error instanceof Error ? error.message : "Could not search chats." }, { status: 400, headers: { "cache-control": "no-store" } });
+    }
+  }
   // Coding attempts are already shown inside their task and in Open coding details.
   // Keep their records and detail routes, but do not duplicate each attempt as another sidebar chat.
   const codingChildren = new Set((codingStore().prepare("SELECT r.conversation_id FROM coding_workers w JOIN runs r ON r.id=w.run_id").all() as { conversation_id: string }[]).map(row => row.conversation_id));
@@ -26,6 +38,7 @@ export async function POST(request: Request) {
   let title = "", botId = "spark";
   try {
     const body = await request.json().catch(() => ({}));
+    if (isPortableFixer() && (body?.codingTask === true || body?.routingSourceConversationId !== undefined)) throw new Error("Portable Fixer does not transfer tasks.");
     title = String(body?.title ?? "").trim();
     botId = getBot(body?.bot_id === undefined ? undefined : String(body.bot_id)).id;
     if (body?.codingTask !== undefined && typeof body.codingTask !== "boolean") throw new Error("Choose whether this is a coding task.");

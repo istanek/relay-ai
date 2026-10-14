@@ -14,6 +14,7 @@ import BotTransfer from "./BotTransfer";
 import AboutSettings from "./AboutSettings";
 import DiagnosticsSettings from "./DiagnosticsSettings";
 import TailscaleConnections from "./TailscaleConnections";
+import PortableConnectionExport from "./PortableConnectionExport";
 import { appendRemoteConnection, emptyRemoteConnectionForm, hasRemoteConnectionForm, nextRemoteConnectionId, remoteConnectionFromForm, type RemoteConnectionDraft } from "@/lib/remoteModelConnection";
 import { LocalWindowNote } from "./LocalWindowLimits";
 import ServerContextWindow, { windowSavesSettled, type WindowSaved } from "./ServerContextWindow";
@@ -254,7 +255,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
           <p className="sp-modal-note">{ui.saving ? "Saving…" : "Applies to the whole app, including chats, settings and code."}</p>
         </div>}
         {tab === "connections" && <div className="sp-agent-fields">
-          <div className="sp-connections-intro"><p className="sp-modal-note">Manage where your models run. Keys stay on this device{keyProtection === "os" ? ", encrypted with the operating system’s key store" : ""}.</p>
+          <div className="sp-connections-intro"><p className="sp-modal-note">Manage where your models run. Keys are stored on this device{keyProtection === "os" ? ", encrypted with the operating system's key store" : ""}. You can explicitly export a password-protected connection for Portable Fixer below.</p>
             <label className="sp-add-connection"><span>Add connection</span><select aria-label="Add connection" value="" disabled={connections.endpoints.length >= 16} onChange={event => addConnection(event.target.value)}><option value="">+ Add</option>{Object.entries(presets).map(([id, preset]) => <option value={id} key={id}>{preset.label}</option>)}</select></label>
           </div>
           {keyNotice && !savedNotice && <p className="sp-modal-note" role="status">{keyNotice}</p>}
@@ -295,6 +296,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
               </div>}
             </section>;
           })}
+          <PortableConnectionExport key={JSON.stringify(savedDraft?.connections.endpoints)} />
           <label className="sp-check-field"><input type="checkbox" checked={connections.ollamaDiscovery !== false} onChange={event => setConnections({ ...connections, ollamaDiscovery: event.target.checked })} /><span>Find Ollama on the local network<small>Available models appear in the model picker.</small></span></label>
           <details className="sp-help-details"><summary>Network discovery details</summary><p>Checks this computer and up to two nearby private network segments on port 11434. Ollama must allow network connections. Add other servers by URL in Advanced options.</p></details>
         </div>}
@@ -334,8 +336,6 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
         </div>}
         {tab === "agent" && <div className="sp-agent-fields">
           <p className="sp-modal-note">Ready to use with the defaults. Choose a model in the top-right corner and describe your task. The agent chooses its tools and works in the selected workspace.</p>
-          <label className="sp-agent-field"><span>Coding approvals</span><select value={settings.approvalMode || "auto"} onChange={event => setSettings({ ...settings, approvalMode: event.target.value as HarnessSettings["approvalMode"] })}><option value="auto">Auto approval</option><option value="ask">Ask for approval</option></select></label>
-          <p className="sp-modal-note">Ask pauses before file writes, edits, commands, runtime setup and MCP calls. You see the action and choose Approve once or Reject and stop. Reading files does not need approval. Auto runs these actions directly with your account permissions.</p>
           <label className="sp-check-field"><input type="checkbox" checked={settings.saveAttachments !== false} onChange={event => setSettings({ ...settings, saveAttachments: event.target.checked })} /><span>Save chat attachments into the workspace (attachments/)<small>A file you attach is copied unchanged into the chat&apos;s workspace when you send the message, so the agent can open it with its file tools and commands. An existing file is never overwritten. When off, attachments are only read into the conversation.</small></span></label>
           <DevelopmentSettings />
           <ContextSelect value={settings.contextTokens} onChange={contextTokens => setSettings({ ...settings, contextTokens: contextTokens || 32768 })} />
@@ -364,7 +364,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
         <span>{dirty ? "Other sections have unsaved changes." : "Model changes apply immediately."}</span>
         <div className="sp-footer-actions">{dirty && <button type="button" className="is-primary" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button>}
           <button type="button" className={dirty ? undefined : "is-primary"} onClick={onClose}>Done</button></div>
-      </> : ["identity", "appearance", "mcp", "skills", "obsidian", "speech", "transfer", "diagnostics", "about"].includes(tab) ? <><span>{tab === "about" ? "" : tab === "diagnostics" ? "Read-only. Copy the report when asking for help." : tab === "appearance" ? "Appearance is saved automatically." : tab === "speech" ? "Listening and speaking both run on this machine. Nothing is sent anywhere." : tab === "transfer" ? "Review compatibility before importing." : "Each section has its own Save control."}</span><button type="button" onClick={onClose}>Done</button></> : <><span>{keyProtection === "os" ? "Keys are stored encrypted in this profile, never in an export." : "Keys are stored in the app's local configuration."}</span><button type="button" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button></>}</footer>
+      </> : ["identity", "appearance", "mcp", "skills", "obsidian", "speech", "transfer", "diagnostics", "about"].includes(tab) ? <><span>{tab === "about" ? "" : tab === "diagnostics" ? "Read-only. Copy the report when asking for help." : tab === "appearance" ? "Appearance is saved automatically." : tab === "speech" ? "Listening and speaking both run on this machine. Nothing is sent anywhere." : tab === "transfer" ? "Review compatibility before importing." : "Each section has its own Save control."}</span><button type="button" onClick={onClose}>Done</button></> : <><span>{keyProtection === "os" ? "Keys are stored encrypted in this profile. Portable export uses a separate password." : "Keys are stored in the app's local configuration."}</span><button type="button" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button></>}</footer>
     </div>
   </section>;
 }

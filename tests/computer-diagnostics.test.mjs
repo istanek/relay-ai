@@ -1,14 +1,29 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, parse, relative } from "node:path";
 import { computerFiles, computerInfo } from "../lib/computerDiagnostics.ts";
+import { validateComputerAccess } from "../lib/fixerBot.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const cleanups = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); });
 const temp = () => { const item = tempWorkspace(); cleanups.push(() => item.cleanup()); return realpathSync(item.path); };
 const access = root => ({ commands: "disabled", readFolders: [root] });
+
+test("a granted drive root reads and lists only the requested isolated fixture", () => {
+  const fixture = temp(), root = parse(fixture).root;
+  const file = join(fixture, "diagnostic.txt");
+  writeFileSync(file, "fixture on a granted drive");
+  const granted = validateComputerAccess(access(root));
+  assert.equal(granted.readFolders[0], realpathSync(root));
+  const path = relative(root, file);
+  assert.equal(computerFiles({ folder: 0, action: "read", path }, granted).content, "fixture on a granted drive");
+  const listing = computerFiles({ folder: 0, action: "list", path: relative(root, fixture) }, granted);
+  assert.deepEqual(listing.entries.map(entry => entry.path), [path]);
+  assert.throws(() => computerFiles({ folder: 0, action: "read", path: file }, granted), /relative path/);
+  assert.throws(() => computerFiles({ folder: 0, action: "read", path: "../diagnostic.txt" }, granted), /relative path/);
+});
 
 test("computer diagnostics exposes fixed facts and executable presence without machine identity or secrets", () => {
   const original = process.env.FIXER_DIAGNOSTICS_SECRET;

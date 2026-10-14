@@ -1,4 +1,704 @@
-# Technical handoff: RTX Spark AI
+# Technical handoff: Relay AI
+
+## Relay AI 1.9.0 build - 14 October 2026
+
+The user confirmed that Fixer installs, uninstalls and reinstalls successfully,
+and previously confirmed Lock/Unlock connection. They requested build 1.9.0.
+Package and lockfile root versions are now 1.9.0. README and
+`docs/RELEASE-1.9.0.md` describe the cumulative changes since 1.8.0, including
+Relay AI branding, standalone encrypted Fixer export, Windows integration,
+chat search and manual local-model startup. The generated in-app guide now
+contains the 1.9.0 notes; its test checks the current Relay AI name.
+
+Final BUILD_ID: `NvSdIMPNBkjnKwwZxSVP9`. The isolated source/build root is
+`.release/relay-ai-1.9.0-build`, with `.next-release` and `dist` beneath it.
+Both Windows packages use the same compiled app and architecture-specific
+locked native dependencies. The source proof is
+`.release/release-1.9.0-source-proof.json`: 513 product/build-script files match
+the working checkout, with only explicit Next root isolation adapted.
+An earlier build with the previous guide is retained under
+`before-guide-build` and is not a deliverable.
+
+The final installers are named `Relay-AI-1.9.0-windows-arm64-setup.exe` and
+`Relay-AI-1.9.0-windows-x64-setup.exe`. Delivery is to `dist/1.9.0`, with
+SHA256SUMS, payload manifests, blockmaps and release notes. The existing
+`.release/Spustit-Relay-AI.cmd` also selects this final build and its ARM64
+portable-export runtime; its check-only startup validation passes.
+No actual user installation/profile was changed by the build checks. After
+confirming Fixer installation, removal and reinstallation, the user explicitly
+requested GitLab publication. The release target is `v1.9.0` in
+`istanek/sparkai`, with both installers, SHA256SUMS and both payload manifests.
+Publication verifies the remote main/tag commit and GitLab registry hashes;
+the local publication proof is `.release/release-1.9.0-publish-proof.json`.
+
+Validation:
+
+- TypeScript, guide/test ESLint, isolated production build and bundle pass.
+- Full Windows regression run: 1,819 passed, 7 failed, 1 POSIX-only skipped
+  (`tests/.tmp/release-1.9.0-tests.log`). The generated guide/name checks were
+  corrected. Host-stall timeouts and one transient Windows file replacement
+  failure were rerun serially without changing production behavior. All 73
+  affected tests passed (`release-1.9.0-tests-affected.log`), covering every
+  failed case. This is not a claim of a wholly green single full run. The
+  earlier restricted-sandbox log is retained separately; it lacked permission
+  for native Windows temporary-directory/process operations.
+- Both app payload audits match 17,908 files, excluding private/development
+  files and known credentials. The actual NSIS decoder extracted and SHA-256
+  matched 17,992 ARM64 / 17,993 x64 files against their packaged runtime.
+- Final architecture, locked-native-package and checksum audit passes:
+  `.release/relay-ai-1.9.0-build/tests/.tmp/release-arch-proof.json`.
+  Each architecture has 14 matching native binaries and two reviewed helpers.
+  A separate 7z t was unavailable; actual NSIS decoder extraction and exact
+  hash comparison were performed as recorded above. Final delivery copies
+  are byte/hash verified in `.release/release-1.9.0-delivery-proof.json`.
+  ARM64 installer: 294,075,663 bytes; x64 installer: 313,694,886 bytes.
+- Main-app UI proofs are in `tests/.tmp/release-1.9.0-ui-main-arm64/` and
+  `tests/.tmp/release-1.9.0-ui-main-x64/`: version 1.9.0 and final BUILD_ID,
+  fresh profile/history, default restricted Fixer, HTTP protection, encrypted
+  Google vault, native image/PDF/DOCX handling, folder-picker bridge and mock
+  chat all pass. App-only captures were visually inspected. OS folder-picker
+  results are mocked; no desktop screenshots or real provider requests.
+- Full Fixer export proofs are in
+  `tests/.tmp/release-1.9.0-ui-export-arm64/proof.json` and
+  `tests/.tmp/release-1.9.0-ui-export-x64/proof.json`. Both actual 84-file exports
+  pass saved-key/model mock probes, password locking, cancellation/recovery,
+  Windows shortcut/registration, local startup without USB, keep-data and
+  delete-data uninstall, reinstall, retained history/forgotten-key state, and
+  preservation of the USB source and unrelated files. No UI errors.
+
+ARM64 execution is native; x64 runs under ARM emulation, not physical Intel/AMD
+hardware. Copy timings are local fixtures, not physical USB benchmarks. Both
+installers remain unsigned. Stable app identity and NSIS old-shortcut handling
+were inspected for rename continuity; an actual upgrade of the user's installed
+profile was not performed. The main-app installer contains no user API keys;
+Fixer receives its password-encrypted connection only during a user export.
+
+## Fixer Windows app registration and uninstall - 14 October 2026
+
+The user confirmed Lock/Unlock connection works and requested a discoverable
+local Fixer application with uninstall support. Complete exports now include
+`scripts/portable-windows-integration.ps1` as `runtime/windows-integration.ps1`.
+After verified local preparation, the launcher registers the local executable
+in the current user's Start menu (`Relay AI/Fixer.lnk`) and Installed apps.
+The shortcut has no arguments and uses the local EXE icon/working directory.
+The HKCU uninstall entry uses Registry64 on a 64-bit OS. No administrator rights
+are needed. Explicitly launching a newer export updates the same owned entry.
+Registration failures show a warning and still allow the local app to start.
+
+The helper stores ownership receipts and a stable uninstaller under
+`%LOCALAPPDATA%/Relay AI/Fixer/_registration`. Unrelated or edited shortcuts and
+registry entries are preserved. Registration publishes atomically with rollback;
+copy, registration and uninstall share a named mutex. The Windows uninstall
+entry starts a hidden PowerShell host and a native confirmation dialog.
+Data deletion is unchecked by default; Cancel changes nothing. Default removal
+keeps local profile/history/workspace. Explicit data removal deletes only owned
+local copies, leaving USB exports, Relay AI and unrelated files intact. Locked
+files produce a retry path, never forced process termination. Recursive deletion
+rejects junctions. Small management receipts remain for recovery, without keys,
+chats or workspace content.
+
+A kept-data uninstall marks the owned export `runtimeRemoved`. The same USB
+export can restore its runtime without reseeding its profile or restoring a
+forgotten key. Interrupted restores are retryable, and unexpected existing
+runtime files fail validation instead of being overwritten. PrepareOnly remains
+free of shell registration unless RegisterApp and both isolated test overrides
+are explicitly supplied. Windows PowerShell 5 atomic replacement uses
+`[NullString]::Value`; path normalization preserves drive roots.
+
+Final production BUILD_ID: `2zIN4XNMxlJm4dS3i15lV`, in
+`.release/relay-ai-build/.next-fixer-windows`. Preview roots are
+`.release/Relay-AI-Fixer-Windows-ARM64/win-arm64-unpacked` and
+`.release/Relay-AI-Fixer-Windows-x64/win-unpacked`. Both recipes contain 81 files;
+complete exports contain 84. `.release/Spustit-Relay-AI.cmd` targets this build
+and its ARM64 preview. Previous previews remain available. Version is still
+1.8.0; this correction does not publish a release or build an NSIS installer.
+The user must make a fresh complete export; existing USB copies do not update.
+
+Validation:
+
+- Launcher/reinstall: 25 passed. Windows registration/uninstall: 18 passed.
+- Full suite: 1,824 passed, 2 failed, 1 POSIX-only skipped. The failures were a
+  stale generated feature guide and transient Windows sharing during export
+  directory publication. Regenerated the guide and added bounded rename retries
+  that revalidate staging/destination before retrying; all 15 affected tests
+  passed afterward. No other regression failed.
+- TypeScript, changed-file lint and the fresh production build/bundle passed.
+- Native dialog proof: `tests/.tmp/ui-portable-uninstall/proof.json` verifies
+  visible controls, unchecked delete-data default, nonmutating Cancel and
+  successful keep-data uninstall. Uses process-scoped UI automation, no desktop
+  screenshots.
+- Final ARM64 full UI proof:
+  `tests/.tmp/ui-fixer-windows-final-arm64/proof.json`: 84 files, export 2.806 s,
+  first local preparation/registration 10.933 s, repeat 3.297 s, reinstall
+  12.061 s. No UI errors.
+- Final x64 full UI proof:
+  `tests/.tmp/ui-fixer-windows-final-x64/proof.json`: 84 files, export 4.686 s,
+  first preparation/registration 12.985 s, repeat 3.168 s, reinstall 12.452 s.
+  No UI errors. x64 runs under Windows ARM emulation.
+- Both final builds verify actual shortcut and Registry64 contents, startup
+  while the mock USB directory is detached, password locking/unlocking,
+  retained history/workspace and forgotten-key state, both uninstall choices,
+  reinstall, and preservation of unrelated files and the USB source.
+
+All checks use isolated profiles, mock credentials, test Programs folders and
+HKCU test subkeys. They do not register the user's real Fixer or modify their
+profile. Timings are local-disk fixtures, not physical USB measurements. Windows
+can retain a closed EXE handle briefly; the UI test waits up to 10 seconds for
+exclusive access before uninstalling (observed up to 5.8 s under x64 emulation).
+
+## Fixer local-copy launcher and password lifecycle - 14 October 2026
+
+Final application BUILD_ID is `BtSDaBv4L_KsGY1T7jkKW` in the isolated
+`.release/relay-ai-build/.next-fixer-local` tree. Version remains 1.8.0.
+Fresh ARM64/x64 preview runtimes are under `.release/Relay-AI-Fixer-Local-*`.
+`.release/Spustit-Relay-AI.cmd` now targets this build and the new ARM64 runtime.
+No installer, commit, push or release was requested in this correction turn.
+
+The user authorized copying USB Fixer locally before starting it. Build-time
+export preparation now includes a PowerShell copy helper and exact hashed
+`local-copy-files.json`; the desktop exporter adds a unique `exportId` to its
+public record. `Start Fixer.cmd` invokes the helper before Electron loads.
+The default cache is `%LOCALAPPDATA%\Relay AI\Fixer\<exportId>`. Only runtime
+files and strict public/encrypted connection metadata seed a new copy. Existing
+local profiles/history/workspaces are preserved; no forgotten vault is restored
+from USB. Runtime integrity is checked on reuse. Owned staging cleanup is
+nonrecursive and rejects links/junctions; original source folders are untouched.
+
+Fixer main-window close now invokes the shared synchronous vault lock, aborts
+runs and explicitly quits even if auxiliary windows remain. A 12-second bound
+protects portable cleanup against hung hooks; Relay shutdown behavior is retained.
+Replacing the session object invalidates in-flight unlocks. Redaction values
+remain until process exit so pending logs continue to redact credentials.
+`Lock connection` clears live credentials/access but leaves encrypted disk bytes.
+
+The user's Ollama cloud restore failure followed selecting the public
+`portable-manifest.json` after Forget. That file has no encrypted connection.
+The exporter now creates top-level `Fixer connection.json` containing only the
+same authenticated encrypted envelope; it remains on the source export, not the
+automatic local copy. Import preflight rejects app manifests immediately. Old
+intact profile wrappers are accepted only by extracting/authenticating `vault`;
+their public destination/permissions are never trusted. Forget persists a
+`requiresKey` marker to block requests until import/manual key restoration.
+Fresh unauthenticated local endpoints retain their existing behavior. Forget
+does not revoke a provider credential or invalidate encrypted backup files.
+
+Verification so far:
+
+- Full project suite: 1804 passed, 1 POSIX-only skipped, 0 failed, 1805 total
+  (`tests/.tmp/fixer-local-suite.log`); tsc and changed-file ESLint passed.
+- Isolated Next production build and bundle passed with the existing dynamic
+  filesystem-tracing warnings, no new build failure.
+- Real close/auxiliary-window/hung-cleanup proof:
+  `tests/.tmp/ui-portable-lifecycle/proof.json` (290 ms normal, 12.14 s hung).
+- Final actual ARM64 encrypted connection UI proof:
+  `tests/.tmp/ui-fixer-local-connection/proof.json`: manifest rejected before
+  password, missing-key probe disabled, same-JSON reimport exact key/model,
+  Lock preserves encrypted bytes, native X-close exits and restarts locked,
+  no persisted plaintext fixture key/password. App-only screenshots inspected.
+- All 23 final Windows launcher checks pass, including missing `Get-FileHash`
+  and a native addon with a path over 500 characters. Initial actual package
+  checks exposed unavailable `Get-FileHash` and PS5 `MAX_PATH` handling. Built-in
+  .NET stream hashing and extended-length filesystem paths solve these while
+  retaining ordinary absolute-path validation and junction/UNC rejection.
+- Actual final ARM64 full export/local-launch proof:
+  `tests/.tmp/ui-fixer-local-export-arm64/proof.json`: 83 files, 656,850,620 bytes,
+  export 3.307 s, first local preparation 8.261 s, repeat preparation 1.630 s.
+  Exact fixture key/model reached only the local mock provider. Cancellation,
+  settings reopen and lost-start response recovery pass. Native X-close plus
+  repeat preparation preserved local history/workspace and the forgotten-key
+  state, leaving the source profile unchanged. These copy timings are local-disk
+  fixtures, not USB benchmarks.
+- Actual final x64 full export/local-launch proof:
+  `tests/.tmp/ui-fixer-local-export-x64/proof.json`: 83 files, export 4.553 s,
+  first local preparation 10.856 s, repeat 1.471 s. Same key/model/password,
+  native close, local history/workspace/forgotten-key preservation and original
+  source profile checks pass without UI errors. This is x64 under ARM emulation.
+
+Local fixture measurements are not physical USB throughput results. x64 checks
+on this machine use Windows ARM emulation, not a physical Intel/AMD computer.
+
+## Compact Fixer export and accurate progress - 14 October 2026
+
+The latest performance work replaces the almost 18,000-file USB copy with a
+prebuilt portable ASAR. The old export reached half of its bytes after just
+42 files, leaving 17,940 files; even 90% of bytes left 4,310 files. An isolated
+1,944-small-file sample attributed most time to open/realpath/lstat, not writing.
+The production fix avoids those operations by packing once during release
+preparation, rather than weakening per-export integrity or path checks.
+
+- `preparePortableExport` is now async and uses pinned `@electron/asar` 3.4.1.
+  The release afterSign hook awaits it. Version 2 manifests list the archive and
+  native unpacked libraries; version 1 remains readable.
+- App source is fully audited before packing. Portable metadata/marker and
+  exactly one recognized Next cwd line are explicit overlays. Every header path,
+  type, size and actual content hash is matched to audited input. Unexpected
+  entries/links, path collisions, gaps/overlap/trailing data, native byte mismatch
+  and wrong native architecture fail preparation. See docs/PORTABLE-FIXER.md.
+- `electron/portable-export.js` uses `original-fs` under Electron: ordinary fs
+  treats app.asar as a directory and cannot read its physical bytes. Node tests
+  retain normal fs. Destination identity/path, exclusive-create, SHA-256/size,
+  file sync, cancellation cleanup and launcher-last behavior remain in place.
+- `electron/main.js` and the archived generated server use the physical portable
+  workspace as cwd. Next reads its application assets inside the archive;
+  native libraries remain adjacent under app.asar.unpacked. Nothing expands to
+  a temporary app tree on launch. The ordinary installed app stays unpacked.
+- Native progress includes completedFiles/totalFiles and archive|files layout.
+  UI shows files and MB together. The archive bar uses bytes; the legacy bar
+  uses files to avoid the old misleading byte-based final stretch. The UI smoke
+  checks live metrics, both final counts and records full exportDurationMs.
+
+Build: `15eDF5bV3cWGdHi5XB2Uh`, `.release/relay-ai-build/.next-export-fast`.
+New test runtimes: `.release/Relay-AI-Fast-Export-ARM64/win-arm64-unpacked` and
+`.release/Relay-AI-Fast-Export-x64/win-unpacked`. They reuse the audited matching
+Electron/native dependency closure, replace only new compiled app/electron files,
+materialize aliases from each target's dependencies and regenerate full audits.
+The previous preview folders/build were left intact. The existing
+`.release/Spustit-Relay-AI.cmd` now points to the new ARM64 preview; launcher
+preflight passes. No installer/publishing/version change occurred in this turn.
+
+Validation: 113 portable tests pass (including 11 preparation regressions),
+TypeScript, changed-file ESLint, isolated Next build and bundle pass. Restricted
+shell runs hit permission errors starting PowerShell/renaming a junction fixture;
+rerunning those isolated checks with the required permissions passes.
+
+Real full UI exports: ARM64 2.770 seconds / 642,306,766 bytes, x64 under ARM
+emulation 4.686 seconds / 653,376,750 bytes, both 80 files including the encrypted
+profile and record. Prior local-folder exports took about 269.5 and 346 seconds
+for almost 18,000 files. Workloads/cache differ, so these are observed local
+improvements, not controlled USB benchmarks. Native picker bridge, cancellation
+preserving existing contents, lost-start-response recovery, reopening progress,
+actual exported Fixer launch, password unlock and exact fixture key/model probe
+all pass on both architectures. Proofs: `tests/.tmp/ui-portable-fast-export-arm64/`
+and `tests/.tmp/ui-portable-fast-export-x64/` (`proof.json` and app-only captures).
+Full final ARM64 and x64 ASAR functional smokes also pass diagnostics, allowed drive-root
+fixture read, command denial/approval, real PowerShell output, Stop, history,
+deletion and restart isolation (`tests/.tmp/portable-fast-fixer-ui-arm64/proof.json and tests/.tmp/portable-fast-fixer-ui-x64/proof.json`).
+
+The main installed payload grows by approximately 234 MB of prepared archive plus
+37 MB native libraries (exact build-dependent size); the exported Fixer contains
+only the archive layout. Physical USB and physical Intel/AMD hardware remain
+unmeasured. x64 runs here use Windows ARM emulation.
+
+## Complete Fixer export from Relay AI - 14 October 2026
+
+The user's final feature for this release is exporting the entire standalone
+Fixer to a USB/local folder from Settings > Connections > Portable Fixer. The
+architecture is automatic and follows the running app (`process.arch`): ARM64
+exports ARM64, x64 exports x64 even under ARM emulation. There is no architecture
+selector or runtime download. The existing searchable model picker and the
+secondary Export connection only JSON flow remain available.
+
+Implementation:
+
+- `scripts/prepare-portable-export.mjs` creates an immutable allowlist and
+  prebranded Fixer EXE/package/portable-marker/launcher overlays from the exact
+  audited Windows release runtime. `scripts/release.mjs` invokes it in
+  `afterSign`, after Windows version/icon editing, before NSIS archiving;
+  `afterPack` is too early for the final EXE metadata. Both Fixer icons are
+  included in the main release. Support lives at `resources/portable-export/`.
+- `electron/portable-export.js` issues expiring one-use native-folder tokens,
+  copies only manifest-listed files asynchronously, verifies SHA-256/size,
+  refuses redirected/escaping paths and creates a fresh version/architecture
+  folder without overwriting an existing export. Cancellation and shutdown
+  clean up only files it created, preserving unrelated additions. The launcher
+  is written last, after runtime/profile verification. `portable-manifest.json`
+  records the build, architecture and file count.
+- `/api/portable-app-export` is authenticated, main-app-only and same-origin.
+  Strict bounded input accepts saved endpoint/model/password and a native
+  destination token, never an arbitrary output path, key or grants. Shared
+  `lib/portableExportConnection.ts` retains exactly the saved server URL,
+  protocol and API key. Only public metadata and the encrypted envelope cross
+  the native copy bridge. A shared crypto slot bounds concurrent exports.
+- A new `profile/portable.json` contains only the selected connection metadata
+  and password-encrypted vault. First launch opens Fixer locked, with repair
+  commands disabled and no additional folder grants. No main-app chats, profile,
+  cache, other connections, local models, MCP configuration or skills are copied.
+- UI shows progress, cancellation and the completed path. Closing/reopening
+  Settings resumes progress. A lost start response is reconciled against native
+  status, so an accepted copy stays visible and cancellable. Password fields
+  clear on submission/collapse; consumed destination selections clear too.
+
+Build/test checkpoint: final Next BUILD_ID `9OC_MOc4c3Xit0O5hGIUq`, isolated
+`.release/relay-ai-build/.next-release`; TypeScript, changed-file ESLint,
+Next build/bundle and full suite 1,772 pass / zero fail / one skip. The first
+real packaged test exposed a false positive treating Next's dependency directory
+`@edge-runtime/cookies` as a browser Cookies file; fixed by matching private
+cookie files only at the final path segment, with native/builder regressions.
+The complete runtime also exposed redundant quadratic ancestry checks in the
+native copy path: the initial ARM run copied 6,293 of 17,982 files in about
+4 minutes 25 seconds. Native picker, cancellation, lost-start-response recovery
+and reopening Settings passed before the full-copy check. This measurement is
+from an isolated local folder with simultaneous ARM/x64 tests, not USB throughput.
+The copier now makes one fresh ancestry walk for an existing destination tree,
+checking every owned ancestor's identity, instead of rescanning each prefix.
+New directory creation still checks its parent first. A 245-file nested fixture
+improved from 8.2-8.6 seconds to 2.3 seconds (about 3.6x); see
+`tests/.tmp/portable-export-perf/results.json`. This synthetic measurement is
+separate from the full-app export. All 110 portable regressions pass after this
+change, including mid-copy junction and replaced-ancestor tests. The slow initial
+copies were explicitly cancelled via their authenticated APIs and cleaned up
+before updating either runtime; no source files changed during those copies.
+The final native ARM64 UI flow passes: actual packaged Relay AI, native picker
+cancellation, an interrupted copy cleaned without changing pre-existing files,
+lost accepted-start response recovery, Settings reopen during copying, a full
+650,705,477-byte export, then launching the actual exported `runtime/Fixer.exe`.
+It starts locked; unlocking uses the exact saved fixture key and selected model
+against a local mock provider. Repair commands remain disabled. Evidence:
+`tests/.tmp/ui-portable-app-export-arm64/proof.json`, `copying.png`, `complete.png`
+and `exported-fixer-unlocked.png`. Captures use only Electron's app surface.
+The matching x64 full-flow check also passes under Windows ARM emulation,
+exporting 661,775,013 bytes; its corresponding proof/captures are in
+`tests/.tmp/ui-portable-app-export-x64/`. Both reported zero page errors and
+verified that the original mock key/model reached only the mock provider, with
+no tool calls. These are actual release-runtime exports, not synthetic runtime
+fixtures. Final full copy took 269.5 seconds on ARM64 and about 346 seconds on
+x64 while both tests ran concurrently. They used local test folders: physical
+USB throughput and a physical Intel/AMD machine were not tested.
+
+Reproduce with `SPARK_PLAYWRIGHT_MODULE` pointing to Playwright's `index.mjs` and
+`SPARK_EXPORT_TIMEOUT_MS=1800000`, then run
+`node scripts/ui-portable-app-export.mjs --exe <unpacked Relay AI.exe> --output <proof-folder>`.
+The native picker result alone is mocked; encryption, copy, exported executable,
+unlock and inference probe use the actual application paths. The test uses only
+isolated profiles and fixture keys. Final native engine SHA-256:
+`9a93162ee8a4a9077c81d3b12c1454898a4a3d084ee7c1ab437d55ea408eb6cd`.
+
+The main test runtime is `.release/Relay-AI-Export-ARM64/win-arm64-unpacked`;
+x64 uses `.release/Relay-AI-Export-x64/win-unpacked`. Both use cached, verified
+Electron 44.4.1 and matching locked native dependencies. For local test builds
+only, the isolated release script sets `electronDist` to the existing audited
+shell; the production script still uses the lockfile version normally. The ARM
+preview's compiled server was refreshed after the response-recovery UI fix,
+keeping its audited native dependency closure, then app/support hashes were
+regenerated (`tests/.tmp/fixer-export-preview-refresh-proof.json`).
+No new installer, published release, commit or push is part of this checkpoint.
+
+## Startup responsiveness and manual model loading - 13 October 2026
+
+The user narrowed slow redraw/click response to the period just after startup,
+then explicitly chose to load local models only when pressing Load. The default
+is now manual. Settings > Local models exposes "Load the last local model when
+Relay AI starts"; it saves immediately and changes the next startup only.
+`models.autoRestore` is a boolean stored in SQLite (missing/invalid defaults to
+false). A disabled restore returns before model enumeration, probes or process
+launch. It preserves `models.lastLoadedFile`; explicit Load does not opt into
+automatic startup, and changing the preference never stops a running model.
+The preference endpoint and component state avoid waiting on local-server
+discovery or being overwritten by the regular status poll.
+
+Evidence, with limits:
+
+- Read-only aggregate inspection of the real profile found 11 chats / 365
+  messages; the aggregate history query took 6 ms. No message contents or
+  credentials were printed or copied. Startup log event/timing projections
+  showed local-model auto-restoration taking roughly 28-47 seconds on this
+  machine. The latest launch quit before that model finished loading.
+- `scripts/ui-startup-perf.mjs` uses the actual native ARM64 Electron main
+  process and production page, 11 small mock chats and a local mock provider.
+  First Settings click to populated content was 25 ms, first Appearance 2.5 ms;
+  no JavaScript long tasks. GPU compositing/rasterization are enabled. Main show
+  preceded first paint by 182 ms, with three initial 65-95 ms animation frames
+  reporting zero JS blocking time. This fixture has no real model restoration,
+  so it does not prove that the user's original startup lag is gone.
+- The large-chat controlled fixture (40 turns, 23,447 DOM nodes) reported frame
+  p95 about 17 ms and typing p95 19 ms. That benchmark drives a hidden app surface
+  with capture enabled; it is not a measurement of the user's visible desktop.
+  Reports: `tests/.tmp/ui-startup-perf/results.json` and
+  `tests/.tmp/ui-scroll-perf/relay-current.json`.
+- 34 focused lifecycle/connection tests pass: defaults, disabled startup without
+  scanning or spawning, manual Load, restart persistence, opt-in restoration,
+  existing-process preservation, strict input and foreign-origin rejection.
+  Four feature-guide checks, TypeScript and focused lint pass.
+
+The repeated `server.started` event comes from Next standalone calling
+instrumentation through separate bundle copies. Existing process-global guards
+prevent a second model restore/scheduler. It is not evidence of two llama
+processes. No provider/key changes, real model download, profile edits, installer,
+release or push were performed for this change.
+
+Current main preview build: **EA8RSqYkqjnTumKu0EUCv**, Next build and bundle pass,
+in `.release/relay-ai-build/.next-portable`. Start
+`.release/Spustit-Relay-AI.cmd` after closing the installed application. This
+supersedes the preceding main preview build. Existing Fixer-*-Final packages
+remain valid and unchanged because portable startup skips local-model restoration.
+`scripts/ui-local-startup-preference.mjs` passes against this final build through
+three native ARM64 Electron launches: default off, explicit on survives restart,
+explicit off survives restart, exactly two saves, no inference/model startup or
+page errors. It uses real preference API/SQLite with isolated mock metadata.
+Proof and checked app-only capture: `tests/.tmp/ui-local-startup-preference/`.
+
+## Local chat search, connection probe and startup paint - 13 October 2026
+
+The approved main-app addition is global chat search; output libraries and
+project organization remain ideas, not implemented scope. The sidebar search
+icon and Ctrl/Cmd+K open a modal searching titles and public message content
+across bots. `lib/conversationSearch.ts` uses bounded parameterized SQLite
+queries with Unicode case/accent folding; no FTS migration or provider call.
+The route returns stable message IDs and excerpts, excluding tool/reasoning
+fields, withdrawn replies and hidden coding-worker chats. Navigation preserves
+drafts and editor guards, opens the proper bot view, reveals ordinary folded
+updates and pauses follow-to-bottom before focusing the matching message.
+
+Portable `Test connection` uses only the saved server-side endpoint/model/key.
+`lib/portableProbe.ts` sends one non-streaming, 64-token request for OpenAI,
+Ollama or Anthropic protocols. The 30-second deadline includes reading the
+bounded response; redirects and retries are disabled. Friendly typed statuses
+replace raw provider errors. Locked/unconfigured/unsaved settings and active
+tasks are guarded. Abort/revision guards discard stale UI results. This may
+consume a small provider quota; it creates no chat or computer action.
+
+The startup splash is opaque, and waits for local fonts, the bundled portrait
+and two paint frames before showing. A bounded wait and a closing-window guard
+prevent a delayed splash from reopening over the main app. This addresses the
+reported partially drawn startup frame without claiming a measured compositor
+root cause. `startupInProgress` also prevents the timed-out splash closing the
+last window from quitting Electron while the server is still starting. Normal
+main-window closure still quits. `scripts/ui-splash.mjs` exercises both brands
+and delayed startup through the actual main process with an isolated local page.
+
+Handoff search uses the same `toTurns`/`botConversationTurns` projection as the
+chat. Cyclic transfers can hide an older message in every bot view; those rows
+are omitted before applying the result limit. A match records the bot view
+that can actually display it. Public rows and handoff metadata are read without
+loading unrelated tool outputs or reasoning text into the search projection.
+
+Ready build: **dGhf2PRiv0NBXJoAgSgj3** from
+`.release/relay-ai-build/.next-portable`. Main test launcher is
+`.release/Spustit-Relay-AI.cmd`; it uses the existing main profile after closing
+the installed app. Portable outputs are `.release/Fixer-ARM64-Final` and
+`.release/Fixer-x64-Final`, each with `Start Fixer.cmd` and `runtime/Fixer.exe`.
+Older `*-Ready` and naming-only folders are superseded. No installer or release
+was published, and source changes remain uncommitted.
+
+Final integration proofs:
+
+- `tests/.tmp/ui-chat-search/proof.json`: real cross-bot title/message search,
+  focus/scroll, folded updates, draft preservation, keyboard, stale/deleted hits.
+- `tests/.tmp/ui-splash/proof.json`: actual main-process startup, opaque complete
+  splash, one show, delayed readiness/server, and normal main-window exit.
+- `tests/.tmp/relay-ready-connection-ui/proof.json`: actual encrypted main export,
+  packaged import/unlock/restart, saved-key-only inference probe, success/latency,
+  invalid key/model/unavailable/timeout cases, unsaved/busy/stale guards and no
+  added history or persisted plaintext. Also model search/single-model UI and
+  readable account links.
+- `tests/.tmp/portable-ui-{arm64,x64}/proof.json`: actual EXE cold launch,
+  diagnostics, drive-root fixture read, denied/approved harmless command, Stop,
+  chat deletion/draft preservation, restart and access/key reset. ARM64 native;
+  x64 under ARM emulation, not a physical Intel/AMD host.
+
+Tests use disposable profiles and local mock providers; no private configuration
+is copied into a package. Physical USB and live-provider testing remain user
+checks. App-only captures were inspected; no desktop capture was used.
+
+## Relay AI and Fixer naming - 13 October 2026
+
+The user selected Relay AI as the main product name. Portable starts as Fixer,
+with a dedicated page metadata layout so the root title cannot reset it to the
+main application's name. Native main/splash/failure windows and notifications
+use the matching product name. Splash query switches to the bundled Fixer icon
+and heading before the window is shown. Main internal Electron package name
+remains spark-chat; portable profile/session paths stay explicitly pinned.
+No user data migration, key re-encryption or stored bot rename is performed.
+
+Portable packaging accepts exactly one Relay AI.exe or legacy RTX SPARK AI.exe
+runtime input and outputs only Fixer.exe. Its copied PE icon and VERSIONINFO
+strings use Fixer; versions, translations and machine type are retained.
+Original audited runtimes are untouched. Future main installers/artifacts use
+Relay AI/Relay-AI names, with the same appId. No installer/publish was run.
+
+Full integrated suite: 1,736 pass, zero failures, one skip. The subsequent
+handoff projection/startup/probe regression run passes 25 tests. TypeScript and
+changed UI lint pass, as do production build/bundle and the final chat search
+UI check. Existing UI checks assert Relay AI metadata, stable main app identity,
+and Fixer native/document/app names after initial launch and restart. No live
+provider credentials are used by any of these tests.
+
+## Portable Fixer usability fixes - 13 October 2026
+
+The USB prototype now reads explicitly granted whole-drive roots. The prior
+`ensureWorkspace` always called recursive mkdir, which Windows rejects for an
+existing `C:\`; it now checks existing directories and creates only on ENOENT.
+Bare `C:` is still rejected as drive-relative, with guidance to use `C:\`.
+Regression reads/listings use only temporary fixtures under a granted drive.
+
+Portable conversation rows now have an accessible plain X. Running chats are
+protected; confirmed deletion clears the selected chat or preserves another
+chat/draft. Failed deletes retain history, and stale list results cannot restore
+deleted rows. New chats appear immediately while running. The existing Fixer
+portrait was exported by reading only its avatar scalar from the saved bot
+profile; no connection keys/history were extracted. The bounded source PNG is
+`build/fixer-avatar.png`; `scripts/make-fixer-icon.mjs` regenerates the PNG/ICO and
+`lib/portableAvatar.ts`. Packaging changes only a copy of the executable's icon
+resources, preserves architecture and records the branded EXE/icon hashes.
+
+Main app: portable model lists have local case-insensitive search, selection is
+preserved while filtering, and a one-model endpoint shows a read-only name unless
+the saved ID disagrees with the discovered model. Google account setup links use
+theme colors instead of browser blue. The redundant Agent-settings approval
+selector was removed; the composer control and saved policy remain intact.
+
+Fresh isolated build: `DunqzL0RVEGOxrIQBiGzq` at
+`.release/portable-fixes-build/.next-portable`. New portable folders are
+`.release/Fixer-Portable-ARM64-Updated` and `.release/Fixer-Portable-x64-Updated`.
+Never replace an active runtime. Preserve an existing portable `profile/` and
+`workspace/` when copying the new runtime to USB; a fresh folder can import the
+same encrypted connection JSON. No installer, release or push in this iteration.
+
+The main launcher `.release/Spustit-Spark-export.cmd` targets the fresh build and
+retains the ordinary app profile. Final full suite: 1,715 passed, zero failures,
+one skip (1,716 tests). TypeScript/ESLint/Next build/bundle and both architecture
+packaging audits passed. Native ARM and emulated x64 actual packaged UI runs
+passed whole-drive fixture reads, exported avatar, deleted-chat persistence,
+failed deletes, draft preservation, approvals, stop/restart and isolation:
+`tests/.tmp/portable-ui-{arm64,x64}/proof.json`. Main export/import flow passed
+case-insensitive search, empty-result selection preservation, single-model
+display, stale request handling, black-theme link contrast (8.49:1), unchanged
+encrypted key/model import and password unlock:
+`tests/.tmp/portable-fixes-connection-ui/proof.json`. These use fixture credentials
+and app-only captures, not live providers, physical USB or physical Intel/AMD.
+
+## Portable export model picker - 13 October 2026
+
+The initial export displayed only a text field prefilled with the saved Grok ID.
+It now loads a dropdown from the selected connection. Model discovery uses the
+existing provider adapters behind GET /api/portable-export?endpointId=<saved-id>;
+it validates that exact saved connection, performs no LAN/all-provider scan,
+keeps keys server-side and sanitizes errors and returned IDs. The configured
+fallback is not reported as discovered: the UI separately labels an unlisted
+saved value, supports Refresh models and an explicit manual-ID toggle.
+Aborted/late responses cannot overwrite a different selected connection's list.
+
+Fresh main-preview build: 0ZB8j0g30zC3lDg8RbsW4, staged at
+.release/portable-model-picker-build/.next-portable. The existing launcher
+.release/Spustit-Spark-export.cmd now targets it; close the previous Spark app
+first. Portable ciphertext/import is unchanged, so existing ARM64/x64
+*-Connections folders remain compatible. Focused 42 tests, TypeScript, ESLint,
+Next build and bundle passed. No live provider keys used by development checks.
+Real native ARM UI check passed against the existing portable bundle: loading,
+connection-specific lists, ignored stale replies, error/manual fallback, selection
+of a nondefault listed model, encrypted export/import and restart/unlock preserving
+that model and the same mock key. No plaintext fixture credentials in profiles.
+Proof: tests/.tmp/portable-model-picker-ui/proof.json; app-only capture:
+tests/.tmp/portable-model-picker-ui/main-model-selected.png.
+
+## Portable NVIDIA connection reuse - 13 October 2026
+
+The user's follow-up requests NVIDIA Inference in Portable Fixer with the same
+key already saved in the main app. Settings > Connections now exposes an explicit
+encrypted connection export. `/api/portable-export` is ordinary-mode only and
+resolves an exact saved endpoint ID server-side; no URL/key override or discovered
+endpoint can redirect the credential. It exports ciphertext only, using the shared
+`lib/portableConnection.ts` fixed scrypt + AES-256-GCM envelope.
+
+Portable settings import the envelope/password, persist encrypted data in
+`profile/portable.json`, and unlock after restart. Plain connection metadata is
+restored from authenticated ciphertext on unlock; modified metadata cannot redirect
+the decrypted key. Wrong passwords do not mutate state. Current machine grants
+are preserved on import but reset each launch. Async settings operations recheck
+active runs immediately before an atomic commit and reject concurrent mutations.
+The UI includes NVIDIA Inference's `https://inference-api.nvidia.com/v1` preset;
+an imported saved gateway URL remains unchanged. No live credentials were read
+into development tooling or used for tests. See docs/PORTABLE-FIXER.md for workflow.
+
+This supersedes the first prototype's missing encrypted-vault limitation below.
+Custom bot export is still outside this iteration; the protected Fixer is fixed.
+Source remains uncommitted; this is a test build, not a release or installer.
+
+Fresh build ID: `eYkH4GhYYVTOrohRyZptd`. ARM folder:
+`.release/Fixer-Portable-ARM64-Connections`; x64 folder:
+`.release/Fixer-Portable-x64-Connections`. Prior prototype folders are unchanged.
+`.release/Spustit-Spark-export.cmd` opens the main app against the fresh isolated
+build and the existing ordinary Spark profile (close the installed Spark first).
+No actual user key was exported during development; the user supplies an export
+password in the UI. No new profile or inherited grants are silently copied.
+
+Validation: complete suite 1,706 passed / 1,707 total, one expected skip, zero
+failures; TypeScript, focused ESLint, Next build and bundle passed. Both packages
+passed native architecture/private-file/dependency audits (258 locked reusable
+dependencies; ARM 17,820 app files, x64 17,821). Actual native ARM UI roundtrip
+passed in `scripts/ui-portable-connection.mjs`: real saved fixture-key export via
+the normal app's secret store, genuine download, import into the copied packaged
+Fixer, same key reaching a local mock provider, restart locking, wrong-password
+rejection, password-only unlock and plaintext scans of both profiles.
+Evidence: `tests/.tmp/portable-connection-ui/proof.json`, app-only PNG captures,
+and `tests/.tmp/portable-connections-ui.log`. Physical USB and live NVIDIA API
+testing remain user checks. A minor cosmetic follow-up: the native import-file
+input is visible beside the custom file button because its hiding selector has
+lower specificity; selection and import still pass the real UI test.
+
+The fresh x64 package also passed `scripts/ui-portable-fixer.mjs` under Windows
+ARM emulation: real read-only diagnostics, rejected and approved harmless repair,
+Stop, history reload, startup navigation and per-launch key/access reset. Log:
+`tests/.tmp/portable-connections-ui-x64.log`; captures/proof in
+`tests/.tmp/portable-ui-x64`. This is not a physical Intel/AMD machine test.
+
+## Portable Fixer prototype - 13 October 2026
+
+The user approved a first portable prototype after the 1.8.0 release. It opens
+the dedicated `/portable` interface with one built-in, protected Fixer. It reuses
+the existing chat loop, history, SSE presentation and exact-action approval APIs;
+it does not create a second agent engine or add Jev routing. The normal harness
+remains a separate mode. `/api/portable` is unavailable outside portable mode,
+whose HTTP perimeter exposes only the small set of routes needed by this UI.
+
+The connection URL, protocol and model are saved in the portable profile's
+`portable.json`; chat history also belongs to that profile. The API key is entered
+for each app launch and remains in process memory. It is not stored with the
+connection. Changing the destination clears the prior service's key. Repair
+permission and additional read-only folder grants also reset for each process,
+so moving the portable folder does not carry machine-specific access to another
+computer. Connection settings can be changed only while no task is running.
+
+Fixer starts with read-only diagnostics. Enabling repair commands still requires
+individual approval for every command/runtime setup. The approval card shows the
+actual action arguments and offers Approve once or Deny; denial stops a command
+run. Approved commands retain normal OS privileges, not a workspace sandbox.
+Add folder uses the existing native picker and saves only the selected draft
+grants for the current launch. The UI includes chat history, New chat, streaming
+answers, activity details, error recovery and Stop. Stop sends the empty POST
+required by the existing endpoint's HTTP policy.
+
+This prototype has a fixed Fixer profile. Exporting a selected custom bot and a
+portable encrypted credential vault are not implemented. The session key must
+be re-entered after restart; ordinary connection settings and conversation
+history remain in the portable folder. Do not describe it as leaving no files
+behind or carrying an encrypted profile.
+
+Validation: 1,675 regression tests passed, zero failures and one skipped test
+(1,676 total); TypeScript and production build/bundle passed. After the packaged
+test found a loading indicator hiding saved history, the portable load handler
+now clears it on success too. Startup history cannot override a later New chat
+selection. Electron's navigation guard allows only the selected shell path:
+`/portable` here and `/` in the ordinary harness. All 16 focused navigation,
+boot and packaging checks pass; changed UI/script lint passes.
+
+Final isolated build: `.release/portable-fixer-build`, BUILD_ID
+`H1zZAw3zbWqnhcE84tFOe`. Ready folders are `.release/Fixer-Portable-ARM64` and
+`.release/Fixer-Portable-x64`, each with `Start Fixer.cmd`. Keep the whole folder
+together. Both packaging audits passed with 258 matching runtime dependencies;
+Next aliases are materialized from the chosen architecture's audited runtime,
+not from the build host's native modules. Initial candidates under
+`.release/portable-initial-*` are obsolete and must not be distributed.
+
+Actual packaged smoke passed on native ARM64 and emulated x64, each copied
+outside the checkout to a path containing spaces. It checks direct EXE boot,
+profile/environment isolation, the real computer_info tool, rejection and
+approval of a harmless PowerShell marker command, the native folder bridge,
+Stop, history reload/restart, startup navigation, minimum window size, key
+absence from saved profile bytes, and reset of access grants. Inference is a
+local mock; no live paid provider or physical USB/Intel computer was tested.
+Only the OS folder-dialog result is mocked. Visual captures use the app's own
+webContents.capturePage(), never the desktop.
+
+Evidence: `tests/.tmp/portable-full-verified.log`, `portable-build-final.log`,
+`portable-package-{arm64,x64}-final.log`, `portable-ui-{arm64,x64}-final.log`,
+and `tests/.tmp/portable-ui-{arm64,x64}/proof.json` plus own-surface PNGs.
+Portable manifest SHA-256: ARM64
+`AFED27DBDC2DDB5F299B98C90E52420A9581D9BB6A22B7255467012923D0FB44`;
+x64 `5366564E7352AF201A14F48FE341A1AFA93E68B1BA2F22F229502D7BE36674C9`.
+See `docs/PORTABLE-FIXER.md` for usage and build instructions. No new installer,
+version bump, release publication, commit or push was performed for this
+prototype. The 1.8.0 checkpoints below remain release history.
 
 ## Release 1.8.0 - 13 October 2026
 

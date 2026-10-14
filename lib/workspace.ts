@@ -17,10 +17,16 @@ export const MAX_READ_BYTES = 2 * 1024 * 1024;
 const hash = (content: string) => createHash("sha256").update(content).digest("hex");
 
 export function workspaceRoot(): string {
+  if (process.env.SPARK_PORTABLE_FIXER === "1") {
+    const root = process.env.AGENT_WORKSPACE;
+    if (!root || !isAbsolute(root)) throw new Error("Start Portable Fixer with its portable launcher.");
+    return resolve(root);
+  }
   return resolve(/* turbopackIgnore: true */ getSetting(WORKSPACE_SETTING) || process.env.AGENT_WORKSPACE || join(homedir(), "Spark Workspace"));
 }
 
 export function setWorkspaceRoot(candidate: string): string {
+  if (process.env.SPARK_PORTABLE_FIXER === "1") throw new Error("Portable Fixer keeps its workspace in the portable folder. Add read-only folders in Connection & access.");
   const raw = String(candidate ?? "").trim();
   if (!isAbsolute(raw)) throw new Error("Choose a full, absolute folder path.");
   const root = ensureWorkspace(resolve(raw));
@@ -31,8 +37,16 @@ export function setWorkspaceRoot(candidate: string): string {
 export const commandTimeoutMs = () => boundedNumber(process.env.AGENT_COMMAND_TIMEOUT_MS, 120000, 100, 600000);
 
 export function ensureWorkspace(root = workspaceRoot()): string {
-  mkdirSync(root, { recursive: true });
-  if (!statSync(root).isDirectory()) throw new Error(`${root} is not a folder.`);
+  let info;
+  try { info = statSync(root); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    mkdirSync(root, { recursive: true });
+    info = statSync(root);
+  }
+  // Windows rejects mkdir on an existing drive root, even with recursive: true.
+  // Reads of a granted drive must not attempt to create that directory.
+  if (!info.isDirectory()) throw new Error(`${root} is not a folder.`);
   return root;
 }
 

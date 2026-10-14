@@ -1,0 +1,275 @@
+"use client";
+
+import { useCallback, useEffect, useReducer, useRef, useState, type FormEvent } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { chatViewReducer, EMPTY_CHAT_VIEW } from "@/lib/chatView";
+import { toTurns, type ConversationSnapshot, type Turn } from "@/lib/chatTurns";
+import { sseData } from "@/lib/sse";
+import type { Conversation, StreamEvent } from "@/lib/types";
+import PortableSettings from "./PortableSettings";
+import PortableApproval from "./PortableApproval";
+import { portableJson, type PortableConfig } from "./portableTypes";
+import "./portable.css";
+
+function Shield() {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="m12 3 8 3v5c0 5-5 9-8 10-3-1-8-5-8-10V6l8-3Z" /><path d="m8 12 3 3 5-6" /></svg>;
+}
+
+function FixerAvatar({ image }: { image?: string }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  return image && failed !== image ? <img src={image} alt="" onError={() => setFailed(image)} /> : <Shield />;
+}
+
+function Copy({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { if (!copied && !failed) return; const timer = setTimeout(() => { setCopied(false); setFailed(false); }, 2000); return () => clearTimeout(timer); }, [copied, failed]);
+  return <button className="pf-icon-button pf-copy" type="button" title={failed ? "Could not copy" : copied ? "Copied" : "Copy"} aria-label={failed ? "Could not copy" : copied ? "Copied" : "Copy message"}
+    onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true)).catch(() => setFailed(true))}>
+    {copied ? <span aria-hidden="true">✓</span> : <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></svg>}
+  </button>;
+}
+
+function Markdown({ text }: { text: string }) {
+  return <div className="pf-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+    a: ({ href, children }) => /^https?:\/\//i.test(href ?? "") ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
+    img: ({ alt }) => <span>{alt || "Image reference"}</span>,
+  }}>{text}</ReactMarkdown></div>;
+}
+
+function ConversationTurn({ turn, name, avatarImage }: { turn: Turn; name: string; avatarImage?: string }) {
+  const parts = turn.responses?.filter(part => part.content.trim()) ?? [];
+  const active = [...turn.stages].reverse().find(stage => stage.state === "active");
+  return <article className="pf-turn">
+    <div className="pf-user"><div>{turn.question}</div><Copy text={turn.question} /></div>
+    <div className="pf-assistant"><div className="pf-speaker"><span className="pf-small-mark"><FixerAvatar image={avatarImage} /></span><strong>{name}</strong>{!turn.done && <span className="pf-live-label">Working</span>}</div>
+      {parts.length ? parts.map(part => part.withdrawn ? <details key={part.id} className="pf-withdrawn"><summary>Earlier response · {part.withdrawn}</summary><Markdown text={part.content} /></details> : <div key={part.id} className="pf-response"><Markdown text={part.content} />{part.corrected && <p className="pf-note">Correction: {part.corrected}</p>}<Copy text={part.content} /></div>) : turn.reply ? <><Markdown text={turn.reply} /><Copy text={turn.reply} /></> : !turn.done ? <p className="pf-working" role="status">{active?.label || "Thinking…"}</p> : null}
+      {!turn.done && active && (parts.length > 0 || turn.reply) && <p className="pf-working" role="status">{active.label}</p>}
+      {turn.stages.length > 0 && <details className="pf-activity"><summary>Activity · {turn.stages.length} {turn.stages.length === 1 ? "step" : "steps"}</summary><ol>{turn.stages.map(stage => <li key={stage.id} className={`pf-step pf-step-${stage.state}`}><span>{stage.state === "done" ? "✓" : stage.state === "error" ? "!" : stage.state === "active" ? "…" : "·"}</span><div><strong>{stage.label}</strong>{stage.detail && <pre>{stage.detail}</pre>}</div></li>)}</ol></details>}
+      {turn.error && <p className="pf-error" role="alert">{turn.error}</p>}
+      {turn.done && turn.run && turn.run.status !== "completed" && <p className="pf-note">Run {turn.run.status.replaceAll("_", " ")}{turn.run.error && !turn.error ? ` · ${turn.run.error}` : ""}</p>}
+    </div>
+  </article>;
+}
+
+export default function PortablePage() {
+  const [config, setConfig] = useState<PortableConfig | null>(null);
+  const [startupError, setStartupError] = useState("");
+  const [settings, setSettings] = useState(false);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState("");
+  const [sending, setSending] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [view, dispatch] = useReducer(chatViewReducer, EMPTY_CHAT_VIEW);
+  const activeIdRef = useRef<string | null>(null);
+  const stream = useRef<AbortController | null>(null);
+  const sendLock = useRef(false);
+  const deleteLock = useRef<string | null>(null);
+  const historyRevision = useRef(0);
+  const navigation = useRef(0);
+  const transcript = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const mounted = useRef(true);
+  const busy = sending || view.running;
+  const deletingActive = deletingId !== null && deletingId === activeId;
+
+  const reloadHistory = useCallback(async (botId: string, signal?: AbortSignal) => {
+    const revision = historyRevision.current;
+    const data = await portableJson<{ conversations: Conversation[] }>("/api/conversations", { signal });
+    const own = data.conversations.filter(conversation => conversation.bot_id === botId);
+    if (mounted.current && !signal?.aborted && revision === historyRevision.current) setConversations(own);
+    return own;
+  }, []);
+
+  const loadConversation = useCallback(async (id: string, botId: string, signal?: AbortSignal) => {
+    if (deleteLock.current === id) return;
+    const ticket = ++navigation.current;
+    activeIdRef.current = id; setActiveId(id); setError(""); following.current = true;
+    dispatch({ type: "detach" }); dispatch({ type: "loading", loading: true });
+    try {
+      const snapshot = await portableJson<ConversationSnapshot>(`/api/conversations/${encodeURIComponent(id)}`, { signal });
+      if (!mounted.current || ticket !== navigation.current || signal?.aborted) return;
+      if (snapshot.conversation.bot_id !== botId) throw new Error("This chat belongs to a different bot.");
+      dispatch({ type: "opened", snapshot, turns: toTurns(snapshot.messages, snapshot.runs) });
+    } catch (caught) {
+      if (mounted.current && ticket === navigation.current && !signal?.aborted) setError(caught instanceof Error ? caught.message : "Could not open the chat.");
+    } finally {
+      if (mounted.current && ticket === navigation.current && !signal?.aborted) dispatch({ type: "loading", loading: false });
+    }
+  }, []);
+
+  useEffect(() => {
+    mounted.current = true;
+    const controller = new AbortController();
+    const startupNavigation = navigation.current;
+    const start = async () => {
+      try {
+        const next = await portableJson<PortableConfig>("/api/portable", { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setConfig(next); setSettings(!next.configured);
+        const chats = await reloadHistory(next.bot.id, controller.signal);
+        if (!controller.signal.aborted && navigation.current === startupNavigation && !sendLock.current && chats[0]) await loadConversation(chats[0].id, next.bot.id, controller.signal);
+      } catch (caught) { if (!controller.signal.aborted) setStartupError(caught instanceof Error ? caught.message : "Could not start Fixer."); }
+    };
+    void start();
+    return () => { mounted.current = false; controller.abort(); stream.current?.abort(); };
+  }, [loadConversation, reloadHistory]);
+
+  // Reopened or disconnected streams observe the same durable run rather than starting another one.
+  useEffect(() => {
+    if (!activeId || !view.running || sending) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const snapshot = await portableJson<ConversationSnapshot>(`/api/conversations/${encodeURIComponent(activeId)}`, { signal: controller.signal });
+        if (!controller.signal.aborted && activeIdRef.current === activeId) dispatch({ type: "polled", snapshot, turns: toTurns(snapshot.messages, snapshot.runs) });
+      } catch { if (!controller.signal.aborted) setError("Could not refresh this run. Retrying; you can still stop it."); }
+      finally { if (!controller.signal.aborted) timer = setTimeout(poll, 1200); }
+    };
+    void poll();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [activeId, view.running, sending]);
+
+  useEffect(() => {
+    const node = transcript.current;
+    if (node && following.current) node.scrollTop = node.scrollHeight;
+  }, [view.turns, view.running, view.conversationLoading, activeId]);
+
+  const newChat = () => {
+    if (busy || sendLock.current) return;
+    navigation.current++; activeIdRef.current = null; setActiveId(null); setDraft(""); setError("");
+    dispatch({ type: "detach" }); following.current = true; input.current?.focus();
+  };
+
+  const removeConversation = async (chat: Conversation) => {
+    if (deleteLock.current || (activeIdRef.current === chat.id ? busy || sendLock.current : chat.running)) return;
+    deleteLock.current = chat.id; setDeletingId(chat.id); setError("");
+    try {
+      const result = await portableJson<{ deletedConversationIds?: string[] }>(`/api/conversations/${encodeURIComponent(chat.id)}`, { method: "DELETE" });
+      if (!mounted.current) return;
+      const removed = new Set([chat.id, ...(Array.isArray(result.deletedConversationIds) ? result.deletedConversationIds.filter(id => typeof id === "string") : [])]);
+      // An older list request must not restore the chat after deletion succeeds.
+      historyRevision.current++;
+      setConversations(current => current.filter(item => !removed.has(item.id)));
+      // Navigation may have changed while the server was deleting a background chat.
+      if (activeIdRef.current && removed.has(activeIdRef.current)) {
+        navigation.current++; activeIdRef.current = null; setActiveId(null); setDraft("");
+        dispatch({ type: "detach" }); following.current = true; requestAnimationFrame(() => input.current?.focus());
+      }
+    } catch (caught) {
+      if (mounted.current) setError(`Could not delete "${chat.title}": ${caught instanceof Error ? caught.message : "Try again."}`);
+    } finally {
+      deleteLock.current = null;
+      if (mounted.current) setDeletingId(null);
+    }
+  };
+
+  const send = async (event: FormEvent) => {
+    event.preventDefault();
+    const question = draft.trim();
+    if (!config?.configured || !question || busy || sendLock.current || view.conversationLoading || (activeIdRef.current !== null && deleteLock.current === activeIdRef.current)) return;
+    navigation.current++;
+    sendLock.current = true; setSending(true); setError(""); following.current = true;
+    const controller = new AbortController(); stream.current = controller;
+    const turnId = `portable-${crypto.randomUUID()}`;
+    let id = activeIdRef.current;
+    let accepted = false;
+    let addedTurn = false;
+    try {
+      if (!id) {
+        const data = await portableJson<{ conversation: Conversation }>("/api/conversations", {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ bot_id: config.bot.id }), signal: controller.signal,
+        });
+        if (!mounted.current || controller.signal.aborted) return;
+        id = data.conversation.id; activeIdRef.current = id; setActiveId(id);
+        historyRevision.current++;
+        setConversations(current => [data.conversation, ...current.filter(chat => chat.id !== id)]);
+        dispatch({ type: "conversationCreated", conversation: data.conversation });
+      }
+      dispatch({ type: "runStarted", resume: false });
+      dispatch({ type: "turnAdded", id: turnId, question, attachments: [] }); addedTurn = true;
+      setDraft("");
+      const response = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal,
+        body: JSON.stringify({ conversationId: id, message: { content: question, attachments: [] }, keepCurrentBot: true }) });
+      if (!response.ok || !response.body) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || `Could not start the run (${response.status}).`);
+      }
+      accepted = true;
+      for await (const payload of sseData(response.body, controller.signal)) {
+        if (!mounted.current || activeIdRef.current !== id) break;
+        let update: StreamEvent;
+        try { update = JSON.parse(payload) as StreamEvent; } catch { continue; }
+        if (update.type === "title") setConversations(current => current.map(chat => chat.id === id ? { ...chat, title: update.title } : chat));
+        else dispatch({ type: "streamEvent", turnId, conversationId: id, fallbackBotId: config.bot.id, event: update });
+      }
+    } catch (caught) {
+      if (!mounted.current || controller.signal.aborted) return;
+      const message = caught instanceof Error ? caught.message : "Could not complete the request.";
+      setError(message);
+      if (addedTurn) dispatch({ type: "turnFailed", turnId, message });
+      if (!accepted) setDraft(question);
+    } finally {
+      if (mounted.current && stream.current === controller) {
+        stream.current = null; sendLock.current = false; setSending(false);
+        dispatch({ type: "runFinished", turnId });
+        if (id) {
+          try {
+            const snapshot = await portableJson<ConversationSnapshot>(`/api/conversations/${encodeURIComponent(id)}`);
+            if (mounted.current && activeIdRef.current === id && !stream.current) dispatch({ type: "recovered", snapshot, turns: toTurns(snapshot.messages, snapshot.runs) });
+          } catch { if (mounted.current && activeIdRef.current === id) setError("Could not refresh the saved run. Reopen this chat to check its status."); }
+        }
+        if (mounted.current) { void reloadHistory(config.bot.id).catch(() => setError("Could not refresh chat history.")); input.current?.focus(); }
+      }
+    }
+  };
+
+  const stop = async () => {
+    if (!view.runId || view.stopping) return;
+    dispatch({ type: "stopping", stopping: true }); setError("");
+    try { await portableJson(`/api/runs/${encodeURIComponent(view.runId)}/stop`, { method: "POST" }); }
+    catch (caught) { setError(caught instanceof Error ? caught.message : "Could not stop the run."); dispatch({ type: "stopping", stopping: false }); }
+  };
+
+  if (startupError) return <main className="pf-shell pf-unavailable"><div className="pf-empty-mark"><Shield /></div><h1>Fixer is unavailable</h1><p role="alert">{startupError}</p><p>Open the app with its portable launcher, then try again.</p><button onClick={() => location.reload()}>Retry</button></main>;
+  if (!config) return <main className="pf-shell pf-unavailable"><div className="pf-empty-mark"><Shield /></div><p role="status">Opening Fixer…</p></main>;
+  const title = view.openedConversation?.title || "New chat";
+  return <main className="pf-shell">
+    <aside className="pf-sidebar"><div className="pf-brand"><span className="pf-brand-mark"><FixerAvatar image={config.bot.avatarImage} /></span><div><strong>{config.bot.name}</strong><span>PORTABLE</span></div></div>
+      <button type="button" className="pf-new-chat" disabled={busy} onClick={newChat}><span aria-hidden="true">＋</span> New chat</button>
+      <span className="pf-eyebrow pf-history-label">CONVERSATIONS</span>
+      <nav className="pf-history" aria-label="Conversations">{conversations.length ? conversations.map(chat => {
+        const running = activeId === chat.id ? busy : chat.running;
+        const deleting = deletingId === chat.id;
+        return <div key={chat.id} className="pf-history-row" aria-busy={deleting || undefined}>
+          <button type="button" className="pf-history-open" disabled={busy || deleting} aria-current={activeId === chat.id ? "page" : undefined} onClick={() => { setDraft(""); void loadConversation(chat.id, config.bot.id); }}><span>{chat.title}</span>{running && <i aria-label="Running" />}</button>
+          <button type="button" className="pf-icon-button pf-history-delete" aria-label={`Delete chat: ${chat.title}`} title={running ? "Stop this run before deleting the chat" : deleting ? "Deleting chat" : "Delete chat"} disabled={Boolean(running) || deletingId !== null} onClick={() => void removeConversation(chat)}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+          </button>
+        </div>;
+      }) : <p className="pf-note">Your chats appear here.</p>}</nav>
+      <div className="pf-sidebar-bottom"><span className="pf-access-dot" />{config.bot.computerAccess.commands === "ask" ? "Repairs require approval" : "Read-only diagnostics"}</div>
+    </aside>
+    <section className="pf-main" aria-label="Portable chat">
+      <header className="pf-header"><div><h1>{title}</h1><span>{config.connection.model || "Connect a model to begin"}</span></div><button type="button" disabled={busy} onClick={() => setSettings(true)}>Settings</button></header>
+      <div ref={transcript} className="pf-transcript" role="region" aria-label="Conversation" onScroll={event => { const node = event.currentTarget; following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 100; }}>
+        {view.conversationLoading ? <p className="pf-note" role="status">Loading chat…</p> : !view.turns.length ? <div className="pf-empty"><span className="pf-empty-mark"><FixerAvatar image={config.bot.avatarImage} /></span><span className="pf-eyebrow">YOUR COMPUTER, UNDERSTOOD</span><h2>What needs fixing?</h2><p>Diagnose a problem, check your setup, or plan a repair.<br />You decide before any command runs.</p>{!config.configured && <button className="pf-primary" type="button" onClick={() => setSettings(true)}>Set up a connection</button>}</div> : view.turns.map(turn => <ConversationTurn key={turn.id} turn={turn} name={config.bot.name} avatarImage={config.bot.avatarImage} />)}
+      </div>
+      <div className="pf-composer-area">
+        {activeId && view.runId && view.running && <PortableApproval key={view.runId} conversationId={activeId} runId={view.runId} />}
+        {error && <p className="pf-error" role="alert">{error}</p>}
+        <form className="pf-composer" onSubmit={event => void send(event)}><textarea ref={input} aria-label="Message" rows={2} value={draft} placeholder={config.configured ? "Describe the issue…" : "Set up a model connection first"}
+          disabled={!config.configured || view.conversationLoading || deletingActive} maxLength={200000} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!busy) event.currentTarget.form?.requestSubmit(); } }} />
+          {busy ? <button type="button" className="pf-send pf-stop" aria-label="Stop run" disabled={!view.runId || view.stopping} onClick={() => void stop()}>{view.stopping ? "…" : "■"}</button> : <button type="submit" className="pf-send" aria-label="Send message" disabled={!config.configured || !draft.trim() || view.conversationLoading || deletingActive}>↑</button>}
+        </form>
+        <div className="pf-composer-note"><span>Enter to send · Shift+Enter for a new line</span><span>{config.bot.computerAccess.commands === "ask" ? "Every command asks" : "Read-only"}</span></div>
+      </div>
+    </section>
+    {settings && <PortableSettings config={config} onClose={() => setSettings(false)} onSaved={next => { setConfig(next); setSettings(false); setError(""); }} />}
+  </main>;
+}

@@ -9,7 +9,7 @@ if ! command -v node >/dev/null || ! command -v npm >/dev/null; then
   echo "Install Node.js 24 LTS from https://nodejs.org, then run this script again."
   exit 1
 fi
-echo "Building RTX Spark AI test packages for Apple Silicon and Intel."
+echo "Building Relay AI test packages for Apple Silicon and Intel."
 npm ci
 npm test
 npm run typecheck

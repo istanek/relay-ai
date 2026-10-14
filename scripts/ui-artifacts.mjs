@@ -167,10 +167,12 @@ try {
   await settings.getByText("Development environment", { exact: true }).click();
   await settings.getByText("Node.js", { exact: true }).waitFor();
   await settings.getByText("Python", { exact: true }).waitFor();
-  await settings.getByLabel("Coding approvals").selectOption("ask");
-  await shot("coding-approval-settings.png");
+  assert.equal(await settings.getByLabel("Coding approvals").count(), 0);
+  await shot("agent-settings.png");
   await settings.getByRole("button", { name: "Save settings", exact: true }).click();
   await settings.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Approvals: auto", exact: true }).click();
+  await page.getByRole("button", { name: "Approvals: ask", exact: true }).waitFor();
   const saved = await (await sessionFetch(env, url + "/api/agent-settings")).json();
   assert.equal(saved.connections.imageAlwaysUse, true); assert.equal(saved.settings.approvalMode, "ask");
   assert.equal(saved.connections.endpoints.length, 5); assert.ok(!JSON.stringify(saved).includes("test-only-"));

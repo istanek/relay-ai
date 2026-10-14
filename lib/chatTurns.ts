@@ -21,6 +21,8 @@ export type PresentedRun = AgentRun & { coding?: { orchestratorBotId: string; wo
 export type Turn = {
   responses?: ResponsePart[];
   id: string;
+  /** Persisted user message anchor for opening a result from global chat search. */
+  questionMessageId?: string;
   question: string;
   attachments: Attachment[];
   stages: Stage[];
@@ -129,6 +131,7 @@ export function toTurns(messages: StoredMessage[], runs: PresentedRun[] = []): T
       if (previous && message.runId && previous.run?.id === message.runId) { previous.run = undefined; previous.stats = null; previous.error = null; previous.done = true; }
       turns.push({
         id: `turn-${turns.length}`,
+        ...(message.id ? { questionMessageId: message.id } : {}),
         question: message.content,
         attachments: message.attachments ?? [],
         stages: [],

@@ -17,6 +17,7 @@ import { describeError, log } from "./log";
 import { runFinishedFields } from "./runTelemetry";
 import { stopBackgroundCommands } from "./backgroundCommands";
 import { closeBrowserSession } from "./browserTool";
+import { maskKnownSecrets } from "./secretValues";
 
 /** How the run's last Jev review routed it (reviewRoute); null when no review ran. */
 function lastReviewRoute(runId: string): ReviewRoute | null {
@@ -70,7 +71,7 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
     }
   } catch (error) {
     const reason = controller.signal.aborted ? controller.signal.reason : error;
-    const message = reason instanceof Error ? reason.message : String(reason);
+    const message = maskKnownSecrets(reason instanceof Error ? reason.message : String(reason));
     const status = controller.signal.aborted ? (reason?.name === "TimeoutError" ? "budget_exhausted" : "stopped") : isTaskBudgetError(error) ? "budget_exhausted" : "failed";
     finishRun(run.id, status, message, stats);
     if (status === "failed") emit({ type: "error", message });

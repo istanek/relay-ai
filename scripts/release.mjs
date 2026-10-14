@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { build, Platform, Arch } from "electron-builder";
 import { auditRelease, secretNeedles } from "./release-audit.mjs";
 import { auditNsisExtraction, configureNsisCompression } from "./nsis-extraction.mjs";
+import { preparePortableExport } from "./prepare-portable-export.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -80,8 +81,7 @@ for (const arch of arches) {
   }
   cpSync(join(root, "electron"), join(stage, "electron"), { recursive: true });
   mkdirSync(join(stage, "build"));
-  cpSync(join(root, "build/icon.ico"), join(stage, "build/icon.ico"));
-  cpSync(join(root, "build/icon.png"), join(stage, "build/icon.png"));
+  for (const name of ["icon.ico", "icon.png", "fixer-icon.ico", "fixer-icon.png"]) cpSync(join(root, "build", name), join(stage, "build", name));
   writeFileSync(join(stage, "package.json"), JSON.stringify({ name: manifest.name, version: manifest.version, private: true, type: "module", main: "electron/main.js", description: manifest.description, author: manifest.author, license: manifest.license }, null, 2) + "\n");
   const modules = join(server, "node_modules");
   const serverManifest = JSON.parse(readFileSync(join(server, "package.json"), "utf8"));
@@ -124,19 +124,19 @@ for (const arch of arches) {
   const files = auditRelease(stage, secrets);
   writeFileSync(join(output, `manifest-${platform}-${arch}.json`), JSON.stringify({ version: manifest.version, platform, arch, files }, null, 2));
   console.log(`Audited ${files.length} files for ${platform} ${arch}.`);
-  let packagedFiles;
+  let packagedFiles, portableExportFiles;
   const config = {
-    appId: "com.istanek.rtx-spark-ai", productName: "RTX SPARK AI", extends: null,
+    appId: "com.istanek.rtx-spark-ai", productName: "Relay AI", extends: null,
     electronVersion: lock.packages["node_modules/electron"].version,
     directories: { app: stage, output, buildResources: join(root, "build") },
     files: ["electron/**", "build/**", "package.json", "!node_modules/**"],
     asar: false, npmRebuild: false, nodeGypRebuild: false,
-    win: { icon: join(root, "build/icon.ico"), signExecutable: false, artifactName: "RTX-Spark-AI-${version}-windows-${arch}-setup.${ext}" },
+    win: { icon: join(root, "build/icon.ico"), signExecutable: false, artifactName: "Relay-AI-${version}-windows-${arch}-setup.${ext}" },
     nsis: { oneClick: false, perMachine: false, allowElevation: false, allowToChangeInstallationDirectory: true, createDesktopShortcut: true, deleteAppDataOnUninstall: false, runAfterFinish: false },
-    mac: { icon: join(root, "build/icon.png"), category: "public.app-category.productivity", identity: "-", hardenedRuntime: false, notarize: false, artifactName: "RTX-Spark-AI-${version}-macos-${arch}.${ext}" },
+    mac: { icon: join(root, "build/icon.png"), category: "public.app-category.productivity", identity: "-", hardenedRuntime: false, notarize: false, artifactName: "Relay-AI-${version}-macos-${arch}.${ext}" },
     publish: null,
     afterPack: async context => {
-      const appFolder = platform === "win32" ? join(context.appOutDir, "resources/app") : join(context.appOutDir, "RTX SPARK AI.app/Contents/Resources/app");
+      const appFolder = platform === "win32" ? join(context.appOutDir, "resources/app") : join(context.appOutDir, "Relay AI.app/Contents/Resources/app");
       // Electron-builder's file filters strip nested node_modules. Preserve
       // the exact audited Next runtime before the installer/signing steps.
       cpSync(server, join(appFolder, ".next/standalone"), { recursive: true, dereference: true });
@@ -148,6 +148,18 @@ for (const arch of arches) {
         expected.delete(file.path);
       }
       if (expected.size) throw new Error(`Packaged runtime is missing ${[...expected.keys()].slice(0, 3).join(", ")}`);
+    },
+    afterSign: async context => {
+      if (platform === "win32") {
+        // Build the same-architecture USB export from this exact audited runtime,
+        // after Windows version/icon editing and before NSIS archives it.
+        // electron-builder runs this hook after resource editing even when
+        // signExecutable is false. No profile/config data enters the overlay.
+        if (!packagedFiles) throw new Error("Audit the app before preparing its portable export.");
+        const portable = await preparePortableExport({ runtime: context.appOutDir, arch, secrets });
+        portableExportFiles = auditRelease(join(context.appOutDir, "resources", "portable-export"), secrets);
+        console.log(`Prepared ${portable.files.length} verified Fixer export entries for ${arch}.`);
+      }
     },
   };
   const target = platform === "win32" ? Platform.WINDOWS : Platform.MAC;
@@ -166,9 +178,11 @@ for (const arch of arches) {
   // afterPack verified the exact payload before archiving. Windows packaging
   // leaves it unchanged; macOS signing can change embedded native binaries.
   if (!packagedFiles) throw new Error("The packaged payload was not audited.");
-  if (platform === "darwin") packagedFiles = auditRelease(join(output, arch === "arm64" ? "mac-arm64" : "mac", "RTX SPARK AI.app/Contents/Resources/app"), secrets);
-  writeFileSync(join(output, `manifest-${platform}-${arch}.json`), JSON.stringify({ version: manifest.version, platform, arch, files: packagedFiles }, null, 2));
+  if (platform === "darwin") packagedFiles = auditRelease(join(output, arch === "arm64" ? "mac-arm64" : "mac", "Relay AI.app/Contents/Resources/app"), secrets);
+  if (platform === "win32" && !portableExportFiles) throw new Error("The portable export support was not audited.");
+  writeFileSync(join(output, `manifest-${platform}-${arch}.json`), JSON.stringify({ version: manifest.version, platform, arch, files: packagedFiles,
+    ...(portableExportFiles ? { portableExport: { root: "resources/portable-export", files: portableExportFiles } } : {}) }, null, 2));
 }
-const artifacts = readdirSync(output).filter(name => name.startsWith(`RTX-Spark-AI-${manifest.version}-`) && /\.(?:exe|dmg|zip)$/.test(name));
+const artifacts = readdirSync(output).filter(name => name.startsWith(`Relay-AI-${manifest.version}-`) && /\.(?:exe|dmg|zip)$/.test(name));
 writeFileSync(join(output, "SHA256SUMS.txt"), artifacts.map(name => `${createHash("sha256").update(readFileSync(join(output, name))).digest("hex")}  ${name}`).join("\n") + "\n");
 console.log(`Release artifacts and SHA256SUMS.txt are in ${output}`);

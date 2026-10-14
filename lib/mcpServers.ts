@@ -163,7 +163,7 @@ async function connection(id: string, signal?: AbortSignal): Promise<Session> {
     const generation = generations().get(id);
     const controller = new AbortController(); controllers().set(id, controller);
     const setupSignal = combinedSignal(signal ? AbortSignal.any([signal, controller.signal]) : controller.signal, 300000);
-    const client = new Client({ name: "RTX-Spark-AI", version: "0.1.0" }), stderr: string[] = [];
+    const client = new Client({ name: "Relay AI", version: "0.1.0" }), stderr: string[] = [];
     opening().set(id, client);
     client.onerror = () => { /* Report through the active request, never log secret-bearing protocol messages. */ };
     client.onclose = () => { if (sessions().get(id)?.client === client) sessions().delete(id); };

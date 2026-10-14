@@ -11,6 +11,7 @@ import { streamAnthropic, completeAnthropic } from "./anthropicChat";
 import { hostedProtocol, isOllamaEndpoint, providerHeaders } from "./providerProtocol";
 import { systemMessagesFirst } from "./messageOrder";
 import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
+import { isPortableFixer, portableEndpoint } from "./portableFixer";
 import { isTaskBudgetError } from "./taskCoordinator";
 import { assertImageInputSupported, hasImageInput, ImageInputUnsupportedError, isImageInputRejection } from "./imageInput";
 import { llamaToolSchema } from "./llamaToolSchema";
@@ -62,6 +63,11 @@ export const envKey = (id: string, suffix: string) => `LLM_${id.toUpperCase().re
 const reasoningChoice = (value?: string): { reasoning?: ReasoningChoice } => isReasoningChoice(value) && value !== "auto" ? { reasoning: value } : {};
 export function readConfig() {
   const settings = harnessSettings();
+  if (isPortableFixer()) {
+    const endpoint = portableEndpoint();
+    return { endpoints: [endpoint], defaultModel: endpoint.model || "", enableThinking: true,
+      temperature: 0.3, maxTokens: settings.maxOutputTokens, maxRounds: settings.maxRounds };
+  }
   const ids = (process.env.LLM_ENDPOINTS ?? "").split(",").map(id => id.trim()).filter(Boolean);
   const endpoints: Endpoint[] = ids.length ? ids.map(id => ({
     id, label: process.env[envKey(id, "LABEL")] ?? id,
@@ -85,6 +91,10 @@ export function readConfig() {
 
 export type LlmConfig = ReturnType<typeof readConfig>;
 export function resolveEndpoint(id?: string): Endpoint {
+  if (isPortableFixer()) {
+    if (id && id !== "portable") throw new Error("Use the portable connection configured in Connection & access.");
+    return portableEndpoint();
+  }
   const endpoints = readConfig().endpoints;
   const endpoint = id ? endpoints.find(item => item.id === id) ?? discoveredEndpoint(id) : endpoints[0];
   if (!endpoint) throw new Error(id ? `Endpoint "${id}" is no longer configured. Choose another endpoint.` : "No endpoint is configured.");

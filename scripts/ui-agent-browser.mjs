@@ -637,12 +637,8 @@ try {
   // closed shadow root named on the card); the four declined never arrive, the allowed like arrives once. Then one click's
   // two different POSTs to one address: one card that counts them, declined, neither arriving.
   step("switch to Ask mode");
-  const settings = page.getByRole("region", { name: "Settings", exact: true });
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await settings.getByRole("button", { name: "Agent", exact: true }).click();
-  await settings.getByLabel("Coding approvals").selectOption("ask");
-  await settings.getByRole("button", { name: "Save settings", exact: true }).click();
-  await settings.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Approvals: auto", exact: true }).click();
+  await page.getByRole("button", { name: "Approvals: ask", exact: true }).waitFor();
   step("bypass run in Ask mode");
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await box.waitFor();

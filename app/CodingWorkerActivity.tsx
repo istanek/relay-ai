@@ -19,8 +19,8 @@ function identity(worker: Worker): BotIdentity {
 }
 
 /** The child keeps its own durable run, identity and approvals; its prose is also visible in the task's main chat. */
-export default memo(function CodingWorkerActivity({ run, parts, running, workerId, onOpenConversation, onOpenBot }: {
-  run: AgentRun; parts: ResponsePart[]; running: boolean; workerId: string; onOpenConversation: (id: string) => void; onOpenBot?: (id: string) => void;
+export default memo(function CodingWorkerActivity({ run, parts, running, workerId, onOpenConversation, onOpenBot, searchMessageId }: {
+  run: AgentRun; parts: ResponsePart[]; running: boolean; workerId: string; onOpenConversation: (id: string) => void; onOpenBot?: (id: string) => void; searchMessageId?: string;
 }) {
   const runId = run.id;
   const [snapshot, setSnapshot] = useState<{ runId: string; workers: Worker[] }>({ runId, workers: [] });
@@ -64,7 +64,7 @@ export default memo(function CodingWorkerActivity({ run, parts, running, workerI
       </section></div>;
   };
   return <>
-    <TurnResponses parts={parts} done={!running} onOpenBot={onOpenBot} run={run}
+    <TurnResponses parts={parts} done={!running} onOpenBot={onOpenBot} run={run} searchMessageId={searchMessageId}
       afterPart={part => workers.filter(worker => anchored.get(worker.id) === part.id).map(renderWorker)} />
     {/* Old/incomplete records with no dispatch anchor stay after known parent prose, never above the task. */}
     {workers.filter(worker => !anchored.get(worker.id)).map(renderWorker)}

@@ -1,4 +1,4 @@
-import { changeLocalModel, loadLocalModel, localServerState, stopLocalServer } from "@/lib/localModels";
+import { changeLocalModel, loadLocalModel, localModelAutoRestore, localServerState, saveLocalModelAutoRestore, stopLocalServer } from "@/lib/localModels";
 import { listOfflineModels } from "@/lib/offlineModels";
 import { db } from "@/lib/db";
 import { sameOriginJson } from "@/lib/http";
@@ -14,24 +14,34 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 900;
 
 export async function GET(request?: Request) {
+  // This preference does not need model enumeration or a potentially slow local server probe.
+  if (request && new URL(request.url).searchParams.get("preferences") === "1") return Response.json({ autoRestore: localModelAutoRestore() }, { headers: { "cache-control": "no-store" } });
   // Settings > Connections: what sets and limits the local server window. Reads no server.
   if (request && new URL(request.url).searchParams.get("window") === "1") return Response.json({ window: await localWindowFacts() }, { headers: { "cache-control": "no-store" } });
   const server = await localServerState();
   const normalize = (url: string) => url.replace("localhost", "127.0.0.1").replace(/\/+$/, "");
   const connection = connectionSettings().endpoints.find(item => item.type === "openai" && normalize(item.baseUrl) === normalize(server.baseUrl));
   const statusOnly = request && new URL(request.url).searchParams.get("status") === "1";
-  return Response.json({ ...(!statusOnly ? { models: listOfflineModels() } : {}), server, connection }, { headers: { "cache-control": "no-store" } });
+  return Response.json({ ...(!statusOnly ? { models: listOfflineModels() } : {}), server, connection, autoRestore: localModelAutoRestore() }, { headers: { "cache-control": "no-store" } });
 }
 
 export async function POST(request: Request) {
   if (!sameOriginJson(request)) return Response.json({ error: "Expected same-origin JSON." }, { status: 403 });
-  if (busy()) return Response.json({ error: "Wait for background agents to finish before reloading a local model." }, { status: 409 });
-  let file = "";
+  let input;
   try {
-    file = String((await request.json())?.file ?? "").trim();
+    input = await request.json();
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid body");
   } catch {
-    return Response.json({ error: "Expected a JSON body with a file." }, { status: 400 });
+    return Response.json({ error: "Expected a JSON object." }, { status: 400 });
   }
+  if (input.action === "startup") {
+    if (Object.keys(input).some(key => !["action", "autoRestore"].includes(key))) return Response.json({ error: "Unknown startup preference." }, { status: 400 });
+    try { return Response.json({ autoRestore: saveLocalModelAutoRestore(input.autoRestore) }); }
+    catch (error) { return Response.json({ error: (error as Error).message }, { status: 400 }); }
+  }
+  if (input.action !== undefined) return Response.json({ error: "Unknown local model action." }, { status: 400 });
+  if (busy()) return Response.json({ error: "Wait for background agents to finish before reloading a local model." }, { status: 409 });
+  const file = String(input.file ?? "").trim();
   if (!file) return Response.json({ error: "A model file is required." }, { status: 400 });
 
   try {

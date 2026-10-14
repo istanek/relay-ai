@@ -38,7 +38,7 @@ const api = `https://${host}/api/v4/projects/${encodeURIComponent(projectPath)}`
 
 const distDir = resolve(process.env.SPARK_RELEASE_OUT || join(root, "dist"));
 const files = [
-  `RTX-Spark-AI-${version}-windows-x64-setup.exe`, `RTX-Spark-AI-${version}-windows-arm64-setup.exe`,
+  `Relay-AI-${version}-windows-x64-setup.exe`, `Relay-AI-${version}-windows-arm64-setup.exe`,
   "SHA256SUMS.txt", "manifest-win32-x64.json", "manifest-win32-arm64.json",
 ].map(name => join(distDir, name));
 for (const file of files) if (!existsSync(file)) { console.error(`Missing release file: ${file}`); process.exit(2); }
@@ -110,10 +110,10 @@ for (const file of files) {
   links.push({ name, url: `https://${host}/api/v4/projects/${project.id}${packagePath}`, link_type: name.endsWith(".exe") ? "package" : "other" });
 }
 const description = readFileSync(notesPath, "utf8");
-if (dry) { console.log(`would ${existing ? "update" : "create"} release ${tag} "${manifest.productName ?? "RTX SPARK AI"} ${version}" with ${links.length} links`); process.exit(0); }
+if (dry) { console.log(`would ${existing ? "update" : "create"} release ${tag} "Relay AI ${version}" with ${links.length} links`); process.exit(0); }
 // A replaced release keeps its links: their URLs are the package paths just overwritten, so they
 // already serve the new files. Only the description is rewritten, with whatever the notes now say.
 const release = existing
-  ? await call(`/releases/${encodeURIComponent(tag)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: `RTX SPARK AI ${version}`, description }) })
-  : await call("/releases", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tag_name: tag, name: `RTX SPARK AI ${version}`, description, assets: { links } }) });
+  ? await call(`/releases/${encodeURIComponent(tag)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: `Relay AI ${version}`, description }) })
+  : await call("/releases", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tag_name: tag, name: `Relay AI ${version}`, description, assets: { links } }) });
 console.log(`Release ${existing ? "updated" : "created"}: https://${host}/${project.path_with_namespace}/-/releases/${encodeURIComponent(tag)} (${release.assets?.links?.length ?? 0} links)`);

@@ -47,6 +47,11 @@ export function useStickToBottom(active: boolean) {
   const jump = useCallback(() => {
     pinned.current = true; jumpPending.current = true; settleUntil.current = performance.now() + SETTLE_MS;
   }, []);
+  /** An explicit jump to earlier content must stay there, including while a background run updates. */
+  const pause = useCallback(() => {
+    pinned.current = false; jumpPending.current = false; settleUntil.current = 0;
+    lastTop.current = scrollerRef.current?.scrollTop ?? 0;
+  }, []);
 
   useLayoutEffect(() => {
     // The receipt that closes a run arrives with the same commit that ends it; keep following it in.
@@ -126,5 +131,5 @@ export function useStickToBottom(active: boolean) {
     };
   }, [toBottom]);
 
-  return { scrollerRef, contentRef, jump };
+  return { scrollerRef, contentRef, jump, pause };
 }

@@ -395,7 +395,8 @@ try {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("region", { name: "Settings", exact: true });
   await settings.getByRole("button", { name: "Agent", exact: true }).click();
-  await settings.getByRole("combobox", { name: "Coding approvals", exact: true }).waitFor();
+  await settings.getByRole("combobox", { name: "Context window", exact: true }).waitFor();
+  assert.equal(await settings.getByRole("combobox", { name: "Coding approvals", exact: true }).count(), 0);
   assert.equal(await settings.getByRole("region", { name: "Coding orchestration", exact: true }).count(), 0);
   for (const name of ["Main orchestrator", "Coding worker", "Repair attempts after review"]) assert.equal(await settings.getByRole("combobox", { name, exact: true }).count(), 0);
   assertNoSavedCodingConfiguration(); await shot("automatic-settings.png");

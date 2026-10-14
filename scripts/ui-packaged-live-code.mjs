@@ -13,7 +13,7 @@ import { input, checker, prompt } from "./live-code-fixture.mjs";
 if (!process.argv.includes("--run")) { console.log("Prepared only. Wait for package/runtime coordination, then use --run --exe <packaged executable>."); process.exit(0); }
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const argument = name => { const index = process.argv.indexOf(name); return index >= 0 ? process.argv[index + 1] : undefined; };
-const executable = realpathSync(resolve(argument("--exe") || join(root, "dist/win-unpacked/RTX SPARK AI.exe")));
+const executable = realpathSync(resolve(argument("--exe") || join(root, "dist/win-unpacked/Relay AI.exe")));
 const bundle = dirname(executable);
 assert.ok(existsSync(join(bundle, "resources", "app.asar")) || existsSync(join(bundle, "resources", "app", "package.json")), "Expected a built desktop package");
 assert.ok(process.env.SPARK_PLAYWRIGHT_MODULE, "Set SPARK_PLAYWRIGHT_MODULE to the existing automation runtime");

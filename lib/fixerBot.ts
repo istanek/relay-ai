@@ -16,6 +16,7 @@ export function validateComputerAccess(input: unknown): ComputerAccess {
   const access = parseComputerAccess(input);
   const folders = access.readFolders.map(value => {
     const path = value.trim();
+    if (process.platform === "win32" && /^[a-z]:$/i.test(path)) throw new Error(`"${path}" is drive-relative. For read-only access to the whole drive, choose "${path}\\" including the trailing backslash.`);
     if (!isAbsolute(path) || /^[\\/]{2}/.test(path) || process.platform === "win32" && !/^[a-z]:[\\/]/i.test(path)) throw new Error("Choose an absolute local folder for computer access.");
     let actual: string;
     try { actual = realpathSync(resolve(path)); if (!statSync(actual).isDirectory()) throw new Error("Not a folder"); }

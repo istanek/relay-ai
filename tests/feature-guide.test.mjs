@@ -14,7 +14,7 @@ test("the guide and the release notes in the app are the ones in the repository"
 test("About carries this version's own notes, so an update can say what changed", () => {
   const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
   assert.ok(notesSource().endsWith(`RELEASE-${version}.md`), "the notes follow the version in package.json");
-  assert.ok(RELEASE_NOTES.includes(`RTX SPARK AI ${version}`), "and they are this version's");
+  assert.ok(RELEASE_NOTES.startsWith(`# Relay AI ${version}\n`), "and they use the current name and version");
   assert.doesNotMatch(RELEASE_NOTES, /\]\((?!https?:\/\/)[^)]+\)/, "no bundled link points at a repository file");
 });
 

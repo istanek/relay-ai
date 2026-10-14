@@ -53,7 +53,7 @@ export function StepRows({ steps }: { steps: NonNullable<ResponsePart["steps"]> 
   </ol>;
 }
 
-function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, afterPart }: { parts: ResponsePart[]; done: boolean; onOpenBot?: (botId: string) => void; run?: Pick<AgentRun, "id" | "workspace">; preserveUpdates?: boolean; afterPart?: (part: ResponsePart) => ReactNode }) {
+function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, afterPart, searchMessageId }: { parts: ResponsePart[]; done: boolean; onOpenBot?: (botId: string) => void; run?: Pick<AgentRun, "id" | "workspace">; preserveUpdates?: boolean; afterPart?: (part: ResponsePart) => ReactNode; searchMessageId?: string }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const runId = run?.id, workspace = run?.workspace;
   const artifactContext = useMemo(() => runId && workspace ? { id: runId, workspace } : undefined, [runId, workspace]);
@@ -61,8 +61,10 @@ function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, a
   // A coding timeline keeps its dispatch rounds as durable insertion points for the worker and subsequent review.
   const keepTimeline = Boolean(afterPart);
   const { visible, history, activeMessageId } = useMemo(() => presentResponses(parts, !done || preserveUpdates || keepTimeline), [parts, done, preserveUpdates, keepTimeline]);
+  useEffect(() => { if (searchMessageId && history.some(part => part.id === searchMessageId && part.content.trim())) setHistoryOpen(true); }, [searchMessageId, history]);
   return <ChatArtifactContext.Provider value={artifactContext}>
-    {visible.map(part => <Fragment key={part.id}><section className={part.content.trim() && !part.withdrawn ? "sp-bot-response" : undefined} data-bot-id={part.bot.id} data-response-id={part.id}>
+    {visible.map(part => <Fragment key={part.id}><section className={part.content.trim() && !part.withdrawn ? "sp-bot-response" : undefined} data-bot-id={part.bot.id} data-response-id={part.id}
+      data-message-id={part.content.trim() && !part.withdrawn ? part.id : undefined} data-search-match={part.id === searchMessageId || undefined} tabIndex={part.id === searchMessageId ? -1 : undefined}>
       {/* Taken back mid-run. It is folded rather than removed, because it was on screen being read. */}
       {part.withdrawn
         ? preserveUpdates ? <div className={styles.unconfirmed} data-response-status="not-final">
@@ -90,7 +92,8 @@ function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, a
     {history.length > 0 && <details className={styles.history} aria-label="Run activity" open={historyOpen} onToggle={event => setHistoryOpen(event.currentTarget.open)}>
       <summary>Run activity <span>· {history.length} {history.length === 1 ? "entry" : "entries"}</span></summary>
       {historyOpen && <ol className={styles.entries}>
-        {history.map(part => <li key={part.id} data-bot-id={part.bot.id}>
+        {history.map(part => <li key={part.id} data-bot-id={part.bot.id} data-message-id={part.content.trim() ? part.id : undefined}
+          data-search-match={part.id === searchMessageId || undefined} tabIndex={part.id === searchMessageId ? -1 : undefined}>
           <header><strong>{part.bot.name}</strong><span>{part.content.trim() ? "Update" : "Thinking"}</span></header>
           {part.content.trim() && <><div className="sp-reply"><ResponseText content={part.content} /></div><div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy update" iconOnly /></div></>}
           {part.thinking.trim() && <pre className={styles.thinking} aria-label={`${part.bot.name} thinking`}>{part.thinking}</pre>}

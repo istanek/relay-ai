@@ -31,12 +31,13 @@ const ESSENTIAL = new Set(["PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC",
  * Electron's run-as-Node switch, and the server's mode and Next.js internals: with NODE_ENV=production `npm install`
  * leaves devDependencies out, and with __NEXT_PRIVATE_STANDALONE_CONFIG a `next build` in the workspace uses this app's config.
  */
-const INTERNAL = /^(?:SPARK_(?:HTTP|DESKTOP|CHAT|MCP)_\w*|SPARK_AGENT_HOME|SPARK_BUILD_DIR|ELECTRON_RUN_AS_NODE|NODE_ENV|NEXT_RUNTIME|__NEXT_\w*|NEXT_PRIVATE_\w*)$/i;
+const INTERNAL = /^(?:SPARK_(?:HTTP|DESKTOP|CHAT|MCP|PORTABLE)_\w*|SPARK_AGENT_HOME|SPARK_BUILD_DIR|ELECTRON_RUN_AS_NODE|NODE_ENV|NEXT_RUNTIME|__NEXT_\w*|NEXT_PRIVATE_\w*)$/i;
 /** A secret-looking name in the app's own settings (.env.example) is the app's key, however it arrived. */
 const APP_SECRET = /^(?:LLM|TYPESAFE|SEARCH|X_SEARCH|IMAGE_GENERATOR|REDUCER)_\w*(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)/i;
 
 /** The names the app's config files define, read at each call so a key saved in Settings counts at once. Values are never kept. */
 function configuredNames(): Set<string> {
+  if (process.env.SPARK_PORTABLE_FIXER === "1") return new Set();
   const files = new Set([process.env.SPARK_CHAT_CONFIG_FILE, ...(shared.__sparkChatConfigFiles ?? []), ...WORKING_FILES.map(name => join(/* turbopackIgnore: true */ process.cwd(), name))]);
   const names = new Set<string>();
   for (const file of files) {

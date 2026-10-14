@@ -16,7 +16,7 @@ export function harnessSettings(): HarnessSettings {
     maxOutputTokens: boundedNumber(saved.maxOutputTokens ?? process.env.LLM_MAX_TOKENS, RECOMMENDED_OUTPUT_TOKENS, 128, 65536),
     reducerEndpoint: String(saved.reducerEndpoint ?? process.env.REDUCER_ENDPOINT ?? ""),
     reducerModel: String(saved.reducerModel ?? process.env.REDUCER_MODEL ?? ""),
-    typeSafeEnabled: saved.typeSafeEnabled ?? process.env.TYPESAFE_ENABLED === "true",
+    typeSafeEnabled: process.env.SPARK_PORTABLE_FIXER === "1" ? false : saved.typeSafeEnabled ?? process.env.TYPESAFE_ENABLED === "true",
     // Pinned: the review thresholds and question wording were written against this version (models.md advises pinning once thresholds are tuned).
     typeSafeModel: String(saved.typeSafeModel ?? process.env.TYPESAFE_MODEL ?? "jev-1.13.0"),
     approvalMode: saved.approvalMode === "ask" ? "ask" : "auto",

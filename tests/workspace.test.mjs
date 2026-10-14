@@ -1,8 +1,8 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
-import { join } from "node:path";
-import { readWorkspaceFile, writeWorkspaceFile, editWorkspaceFile, resolveInside, listWorkspace, searchWorkspace, runWorkspaceCommand, workspaceWeight } from "../lib/workspace.ts";
+import { join, parse, relative } from "node:path";
+import { ensureWorkspace, readWorkspaceFile, writeWorkspaceFile, editWorkspaceFile, resolveInside, listWorkspace, searchWorkspace, runWorkspaceCommand, workspaceWeight } from "../lib/workspace.ts";
 import { replaceFile } from "../lib/replaceFile.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
@@ -12,6 +12,26 @@ const temp = () => { const item = tempWorkspace(); cleanups.push(() => item.clea
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const quote = text => `'${text.replaceAll("'", "''")}'`;
 const runNode = file => process.platform === "win32" ? `& ${quote(process.execPath)} ${quote(file)}` : `${quote(process.execPath)} ${quote(file)}`;
+
+test("an existing drive root resolves without attempting to create it", () => {
+  const fixture = temp(), root = parse(fixture).root;
+  const file = join(fixture, "root-grant.txt");
+  writeFileSync(file, "isolated root access fixture");
+  assert.equal(ensureWorkspace(root), root);
+  assert.equal(resolveInside(".", root), root);
+  assert.equal(resolveInside(relative(root, file), root), file);
+  assert.equal(readWorkspaceFile(relative(root, file), root).content, "isolated root access fixture");
+});
+
+test("workspace initialization still creates missing directories and rejects files", () => {
+  const fixture = temp(), missing = join(fixture, "new", "workspace"), file = join(fixture, "file.txt");
+  assert.equal(ensureWorkspace(missing), missing);
+  assert.deepEqual(listWorkspace(".", 1, missing), []);
+  writeFileSync(file, "keep this file");
+  assert.throws(() => ensureWorkspace(file), /not a folder/);
+  assert.throws(() => ensureWorkspace(join(file, "child")));
+  assert.equal(readFileSync(file, "utf8"), "keep this file");
+});
 
 test("literal search accepts one file and preserves line numbers and workspace boundaries", () => {
   const root = temp(), outside = temp();

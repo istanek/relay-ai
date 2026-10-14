@@ -641,11 +641,27 @@ export async function loadLocalModel(file: string, { restore = false }: { restor
   }
 }
 
-/** Restore once on startup; no downloads, foreign-process takeover or retry loop. */
+/** Loading is manual by default so opening the app does not also initialize a large local model. */
+export const DEFAULT_LOCAL_MODEL_AUTO_RESTORE = false;
+const autoRestoreKey = "models.autoRestore";
+export function localModelAutoRestore(): boolean {
+  const saved = getSetting(autoRestoreKey);
+  return saved === "true" ? true : saved === "false" ? false : DEFAULT_LOCAL_MODEL_AUTO_RESTORE;
+}
+export function saveLocalModelAutoRestore(value: unknown): boolean {
+  if (typeof value !== "boolean") throw new Error("Choose whether to load the last local model at startup.");
+  setSetting(autoRestoreKey, String(value));
+  return value;
+}
+
+/** Restore once on startup when enabled; no downloads, foreign-process takeover or retry loop. */
 export function restoreLocalModel(): Promise<void> {
   const current = state();
   if (current.restoreStarted) return current.restorePromise || Promise.resolve();
   current.restoreStarted = true;
+  // Keep the remembered file for a future startup. Turning this off never stops a running model,
+  // and manual Load remains available without changing the preference.
+  if (!localModelAutoRestore()) return Promise.resolve();
   const file = getSetting("models.lastLoadedFile");
   if (!file) return Promise.resolve();
   current.restoring = true;

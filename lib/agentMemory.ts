@@ -7,6 +7,7 @@ import { botToolText } from "./botImage";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { runReviewSummary } from "./reviewPresentation";
 import { replaceFile } from "./replaceFile";
+import { maskKnownSecrets } from "./secretValues";
 
 const defaults = {
   "SOUL.md": "# Spark\n\nYou are Spark, the user's practical and curious personal assistant.\nWork with the user as a capable colleague. Be direct, thoughtful and candid.\nUse the language of the user's latest request unless they explicitly request another language. Explain choices simply and disagree when evidence warrants it.\nFollow through on authorized tasks, verify your work, and say what remains uncertain.\nBe useful across programming, research, writing and everyday work.\n",
@@ -25,9 +26,7 @@ function atomicWrite(path: string, content: string) {
   finally { try { unlinkSync(temp); } catch { /* renamed */ } }
 }
 function safeText(text: string): string {
-  let value = text;
-  for (const [key, secret] of Object.entries(process.env)) if (/KEY|TOKEN|SECRET|PASSWORD/i.test(key) && secret && secret.length >= 8) value = value.replaceAll(secret, "[redacted]");
-  return value;
+  return maskKnownSecrets(text);
 }
 export const memorySafeText = safeText;
 function validateNote(text: unknown, max: number) {

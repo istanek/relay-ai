@@ -30,10 +30,12 @@ function mcpValues(raw: string | undefined): string[] {
 
 export function knownSecretValues(): string[] {
   const values = new Set<string>();
+  const portable = (globalThis as typeof globalThis & { __sparkPortableSecretValues?: Set<string> }).__sparkPortableSecretValues;
+  for (const value of portable ?? []) values.add(value);
   for (const [name, value] of Object.entries(process.env)) if (value && SECRET_NAME.test(name)) values.add(value);
   for (const value of mcpValues(process.env.SPARK_MCP_SERVERS)) values.add(value);
   // Longest first, so a key that contains another one is removed whole.
-  return [...values].filter(value => value.length >= 8 && value !== "not-needed" && !isMarker(value)).sort((a, b) => b.length - a.length);
+  return [...values].filter(value => (value.length >= 8 || Boolean(value && portable?.has(value))) && value !== "not-needed" && !isMarker(value)).sort((a, b) => b.length - a.length);
 }
 
 /** Every known key in `text`, also in its JSON-escaped form, becomes the replacement. */

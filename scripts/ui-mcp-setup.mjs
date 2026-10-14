@@ -45,8 +45,8 @@ try {
   app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")], env: electronEnv });
   page = await app.firstWindow(); page.on("pageerror", error => errors.push(error.message)); await page.waitForFunction(() => document.querySelector('[aria-label="Model"]')?.textContent?.includes("test-model"));
   const settings = page.getByRole("region", { name: "Settings", exact: true });
-  await page.getByRole("button", { name: "Settings", exact: true }).click(); await settings.getByRole("button", { name: "Agent", exact: true }).click();
-  await settings.getByLabel("Coding approvals").selectOption("ask"); await settings.getByRole("button", { name: "Save settings", exact: true }).click(); await settings.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Approvals: auto", exact: true }).click();
+  await page.getByRole("button", { name: "Approvals: ask", exact: true }).waitFor();
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Install the MCP server documented at " + provider.url + "/docs"); await page.getByRole("button", { name: "Send message" }).click();
   const approval = page.getByRole("region", { name: "Approval required" }); await approval.getByText("connected-fixture", { exact: true }).first().waitFor();
   // Nothing is registered while the approval is pending. A fresh profile is no longer empty - it ships with
@@ -57,7 +57,9 @@ try {
   await page.getByRole("button", { name: "Settings", exact: true }).click(); await settings.getByRole("button", { name: "Accounts and MCP", exact: true }).click();
   const connected = settings.locator(".sp-integration-card").filter({ hasText: "Connected fixture" }); await connected.getByText(/connected.*1 tools/).waitFor();
   assert.equal(await connected.getByRole("link", { name: "Setup documentation" }).getAttribute("href"), provider.url + "/docs"); await shot("installed-server.png");
-  await settings.getByRole("button", { name: "Agent", exact: true }).click(); await settings.getByLabel("Coding approvals").selectOption("auto"); await settings.getByRole("button", { name: "Save settings", exact: true }).click();
+  await settings.getByRole("button", { name: "Close settings", exact: true }).click();
+  await page.getByRole("button", { name: "Approvals: ask", exact: true }).click();
+  await page.getByRole("button", { name: "Approvals: auto", exact: true }).waitFor();
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await page.getByRole("textbox", { name: "Message", exact: true }).fill("Install the credentials variant from " + provider.url + "/docs"); await page.getByRole("button", { name: "Send message" }).click();
   await page.getByText("Server saved. Enter SERVICE_API_KEY in Settings > Accounts and MCP → MCP servers.", { exact: true }).waitFor(); await page.getByRole("button", { name: "Send message" }).waitFor();
   await page.getByRole("button", { name: "Settings", exact: true }).click(); await settings.getByRole("button", { name: "Accounts and MCP", exact: true }).click();

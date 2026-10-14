@@ -1,9 +1,9 @@
 /** The main window is the chat shell, not a viewer for generated pages or API responses. */
-export function protectAppNavigation(contents, origin, openExternal) {
+export function protectAppNavigation(contents, origin, openExternal, shellPath = "/") {
   const urlOf = value => { try { return new URL(value); } catch { return null; } };
   const shellPage = value => {
     const url = urlOf(value);
-    return url?.origin === origin && url.pathname === "/" && !url.username && !url.password;
+    return url?.origin === origin && url.pathname === shellPath && !url.username && !url.password;
   };
   const external = value => {
     const url = urlOf(value);

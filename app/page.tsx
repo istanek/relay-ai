@@ -40,6 +40,7 @@ import { BrowserViewButton } from "./BrowserView";
 import { browserTargetForRun } from "@/lib/browserViewTarget";
 import { loadConversationList } from "@/lib/conversationList";
 import { useStickToBottom } from "./useStickToBottom";
+import ChatSearch, { type ChatSearchResult } from "./ChatSearch";
 import type {
   Attachment,
   BrowserViewTarget,
@@ -178,16 +179,17 @@ function StepHistory({ stages }: { stages: Stage[] }) {
   </details>;
 }
 
-const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, coding: liveCoding, onOpenBot, onReviewFile, onOpenConversation, onContinue }: ChatTurnProps) {
+const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, coding: liveCoding, onOpenBot, onReviewFile, onOpenConversation, onContinue, searchMessageId }: ChatTurnProps & { searchMessageId?: string }) {
   const parts = useMemo(() => turn.responses?.length ? turn.responses : [{ id: turn.id, bot, content: turn.reply, thinking: turn.thinking }],
     [turn.responses, turn.id, turn.reply, turn.thinking, bot]);
   const coding = turn.run?.coding ?? liveCoding;
   return <article className="sp-turn">
-    {turn.question && <div className="sp-prompt"><p className="sp-said">{turn.question}</p><div className="sp-message-actions"><CopyCodeButton content={turn.question} label="Copy prompt" iconOnly /></div></div>}
+    {turn.question && <div className="sp-prompt" data-message-id={turn.questionMessageId} data-search-match={Boolean(searchMessageId && turn.questionMessageId === searchMessageId) || undefined}
+      tabIndex={searchMessageId && turn.questionMessageId === searchMessageId ? -1 : undefined}><p className="sp-said">{turn.question}</p><div className="sp-message-actions"><CopyCodeButton content={turn.question} label="Copy prompt" iconOnly /></div></div>}
     <AttachmentChips items={turn.attachments} root={turn.run?.workspace} />
     {coding && turn.run && !historical
-      ? <CodingWorkerActivity run={turn.run} parts={parts} running={!turn.done} workerId={coding.workerBotId} onOpenConversation={onOpenConversation} onOpenBot={onOpenBot} />
-      : <TurnResponses parts={parts} done={turn.done || historical} onOpenBot={onOpenBot} run={turn.run} />}
+      ? <CodingWorkerActivity run={turn.run} parts={parts} running={!turn.done} workerId={coding.workerBotId} onOpenConversation={onOpenConversation} onOpenBot={onOpenBot} searchMessageId={searchMessageId} />
+      : <TurnResponses parts={parts} done={turn.done || historical} onOpenBot={onOpenBot} run={turn.run} searchMessageId={searchMessageId} />}
     {(turn.done || historical) && <StepHistory stages={turn.stages} />}
 
     {!historical && <RunReceiptView onReviewFile={onReviewFile} onOpenConversation={onOpenConversation} run={turn.run} stats={turn.stats} error={turn.error} steps={turn.stages.length} stages={turn.stages}
@@ -257,6 +259,9 @@ export default function Home() {
   const [queued, setQueued] = useState<{ id: string; content: string }[]>([]);
   const [followUp, setFollowUp] = useState<{ conversationId: string; text: string } | null>(null);
   const [agentSettingsOpen, setAgentSettingsOpen] = useState(false);
+  const [chatSearchOpen, setChatSearchOpen] = useState(false);
+  const [searchTarget, setSearchTarget] = useState<{ conversationId: string; messageId: string; navigation: number } | null>(null);
+  const searchFocused = useRef<typeof searchTarget>(null);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [settingsRevision, setSettingsRevision] = useState(0);
   const catalogRequest = useRef<AbortController | null>(null);
@@ -297,6 +302,19 @@ export default function Home() {
     if (!reviewLocked.current) return true;
     dispatch({ type: "notice", notice: "Save or cancel editing before closing this file or changing views. Your edits are still here." }); return false;
   }, []);
+  const openChatSearch = useCallback(() => {
+    if (routingBusy || botSaving || (running && !runId) || !canLeaveEditor()) return;
+    setChatSearchOpen(true);
+  }, [routingBusy, botSaving, running, runId, canLeaveEditor]);
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "k" || event.isComposing) return;
+      if (document.querySelector("dialog[open], [role='dialog']")) return;
+      event.preventDefault(); openChatSearch();
+    };
+    document.addEventListener("keydown", shortcut);
+    return () => document.removeEventListener("keydown", shortcut);
+  }, [openChatSearch]);
   // The reducer refuses the run the user closed and keeps an identical file target's reference.
   const showAutomaticReview = useCallback((target: ReviewTarget) => { if (reviewLocked.current) return; dispatch({ type: "previewShown", target }); }, []);
   const reviewOpener = useRef<HTMLElement | null>(null);
@@ -308,6 +326,7 @@ export default function Home() {
   const abortRef = useRef<AbortController | null>(null);
   const stick = useStickToBottom(running);
   const jumpToLatest = stick.jump;
+  const chatContentRef = stick.contentRef, pauseFollowing = stick.pause;
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const openReview = useCallback((target: ReviewTarget) => {
@@ -632,23 +651,33 @@ export default function Home() {
     setCodingRoutingNotice("");
     setSubmittedCoding(null);
     setBrowserRun(null); browserSeen.current = null;
+    setSearchTarget(null); searchFocused.current = null;
     return navigationRef.current;
   }, []);
 
   const openConversation = useCallback(
-    async (id: string, viewBotId?: string) => {
-      if (!canLeaveEditor()) return;
+    async (id: string, viewBotId?: string, targetMessageId?: string | null) => {
+      if (!canLeaveEditor()) return false;
       setAgentSettingsOpen(false);
       const navigation = detachView(); setActiveId(id); dispatch({ type: "loading", loading: true });
       try {
-      const response = await fetch(`/api/conversations/${id}`);
+      const response = await fetch(`/api/conversations/${id}`, targetMessageId !== undefined ? { signal: AbortSignal.timeout(15000) } : undefined);
       if (!response.ok) throw new Error("Could not open this conversation.");
       const data: ConversationSnapshot = await response.json();
-      if (navigation !== navigationRef.current) return;
+      if (navigation !== navigationRef.current) return false;
       setActiveId(id);
       // toTurns runs here, inside the try, so a malformed snapshot is still swallowed below and never throws inside the reducer.
-      dispatch({ type: "opened", snapshot: data, turns: toTurns(data.messages, data.runs) });
-      const selectedBot = viewBotId && data.conversation.handoffBotIds?.includes(viewBotId) ? viewBotId : data.conversation.bot_id || "spark";
+      const loadedTurns = toTurns(data.messages, data.runs);
+      const owner = data.conversation.bot_id || "spark";
+      let selectedBot = viewBotId && data.conversation.handoffBotIds?.includes(viewBotId) ? viewBotId : owner;
+      if (targetMessageId) {
+        const candidates = [...new Set([selectedBot, owner, ...(data.conversation.handoffBotIds ?? [])])];
+        const matchingBot = candidates.find(botId => botConversationTurns(loadedTurns, botId, owner).some(turn =>
+          turn.questionMessageId === targetMessageId || turn.responses?.some(part => part.id === targetMessageId && part.content.trim() && !part.withdrawn)));
+        if (!matchingBot) throw new Error("This message is no longer available in the chat.");
+        selectedBot = matchingBot;
+      }
+      dispatch({ type: "opened", snapshot: data, turns: loadedTurns });
       setActiveBotId(selectedBot);
       try { localStorage.setItem("spark-chat.bot", selectedBot); } catch { /* Optional UI preference. */ }
       lastBotChats.current[selectedBot] = id;
@@ -657,12 +686,24 @@ export default function Home() {
       const target = browser ?? snapshotPreview(data.runs, data.codePreview);
       if (target) showAutomaticReview(target);
       setUploadError(null);
-      jumpToLatest();
-      } catch (error) { if (navigation === navigationRef.current) setUploadError((error as Error).message); }
+      if (targetMessageId) setSearchTarget({ conversationId: id, messageId: targetMessageId, navigation });
+      else jumpToLatest();
+      return true;
+      } catch (error) { if (navigation === navigationRef.current) setUploadError((error as Error).message); return false; }
       finally { if (navigation === navigationRef.current) dispatch({ type: "loading", loading: false }); }
     },
     [detachView, canLeaveEditor, showAutomaticReview, jumpToLatest, setActiveId],
   );
+
+  const openSearchResult = async (result: ChatSearchResult): Promise<string | null> => {
+    if (routingBusy || botSaving || (running && !runId)) return "Wait for the current task to start before changing chats.";
+    if (!canLeaveEditor()) return "Save or cancel the file edit before opening another chat.";
+    setTasksOpen(false);
+    const opened = await openConversation(result.conversationId, result.botId, result.messageId);
+    if (!opened) return "Could not open this result. The chat or message may have been deleted. Search again.";
+    setChatSearchOpen(false);
+    return null;
+  };
 
   const newConversation = useCallback(() => {
     if (!canLeaveEditor()) return;
@@ -1200,6 +1241,28 @@ export default function Home() {
   const pinnedElsewhere = shownRun?.workspace && workspace?.root && !samePath(shownRun.workspace, workspace.root) ? workspace.root : "";
   const visibleTurns = useMemo(() => botConversationTurns(turns, activeBotId, conversationOwner), [turns, activeBotId, conversationOwner]);
   const lastVisibleTurnId = visibleTurns.at(-1)?.id;
+  useEffect(() => {
+    if (!searchTarget || searchFocused.current === searchTarget || chatSearchOpen || conversationLoading
+      || searchTarget.conversationId !== activeId || searchTarget.navigation !== navigationRef.current) return;
+    const content = chatContentRef.current;
+    if (!content) return;
+    let frame = 0;
+    const focus = () => {
+      const target = [...content.querySelectorAll<HTMLElement>("[data-message-id]")].find(node => node.dataset.messageId === searchTarget.messageId && node.getClientRects().length);
+      if (!target) return;
+      observer.disconnect();
+      frame = requestAnimationFrame(() => {
+        if (searchTarget.navigation !== navigationRef.current || searchTarget.conversationId !== activeIdRef.current) return;
+        pauseFollowing(); target.focus({ preventScroll: true }); target.scrollIntoView({ block: "center", behavior: "instant" });
+        searchFocused.current = searchTarget;
+      });
+    };
+    // An ordinary intermediate answer may first need to expand its Run activity fold.
+    const observer = new MutationObserver(focus);
+    observer.observe(content, { childList: true, subtree: true });
+    focus();
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
+  }, [searchTarget, chatSearchOpen, conversationLoading, activeId, visibleTurns, chatContentRef, pauseFollowing]);
 
   useStreamingReadAloud({
     scope: `${activeId ?? "new"}:${activeBotId}:${navigationRef.current}`,
@@ -1241,11 +1304,14 @@ export default function Home() {
 
       <div className="sp-body">
         <nav id="conversation-sidebar" className="sp-sidebar" aria-label="Chats">
-          <div className="sp-brand"><span><Glyph name="spark" /></span><strong>RTX SPARK AI</strong></div>
+          <div className="sp-brand"><span><Glyph name="spark" /></span><strong>Relay AI</strong></div>
           <div className="sp-rail">
+            <div className="sp-chat-actions">
             <button type="button" className="sp-rail-item sp-new-chat" onClick={() => { setTasksOpen(false); newConversation(); }} disabled={running && !runId}>
               <span className="sp-plus" aria-hidden="true">+</span><span>New chat</span>
             </button>
+            <button type="button" className="sp-search-chats" aria-label="Search chats" title="Search all chats (Ctrl+K)" disabled={routingBusy || botSaving || (running && !runId)} onClick={openChatSearch}><Glyph name="search" /></button>
+            </div>
 
             <button type="button" className="sp-rail-item" aria-current={tasksOpen ? "page" : undefined} onClick={() => openBotTasks()}><Glyph name="list" /><span>Tasks</span></button>
             <div className="sp-rail-label sp-bot-chat-label"><BotAvatar bot={activeBot} />{activeBot.name} chats</div>
@@ -1340,7 +1406,7 @@ export default function Home() {
                   </p>
                 </div>
               ) : (
-                visibleTurns.map(turn => <ChatTurn key={turn.id} turn={turn} bot={activeBot} historical={historicalBotView} coding={turn.id === lastVisibleTurnId ? displayedCoding ?? undefined : undefined}
+                visibleTurns.map(turn => <ChatTurn key={turn.id} turn={turn} bot={activeBot} historical={historicalBotView} coding={turn.id === lastVisibleTurnId ? displayedCoding ?? undefined : undefined} searchMessageId={searchTarget?.conversationId === activeId ? searchTarget.messageId : undefined}
                   canContinue={!delegation && !running && turn.id === lastVisibleTurnId} onOpenBot={openBotView} onReviewFile={openReview}
                   onOpenConversation={openConversationById} onContinue={continueTask} />)
               )}
@@ -1496,6 +1562,7 @@ export default function Home() {
         </div>
       )}
 
+      {chatSearchOpen && <ChatSearch onSelect={openSearchResult} onClose={() => setChatSearchOpen(false)} />}
     </ResizableChatLayout>
     </CodeReviewContext.Provider>
   );

@@ -38,6 +38,29 @@ export default function LocalModelsPage({ view, onView, models, scanned, server,
   const [facts, setFacts] = useState<LocalWindowFacts | null>(null), [factsError, setFactsError] = useState(""), [factsRevision, setFactsRevision] = useState(0);
   const [connected, setConnected] = useState<boolean | null>(null), [speed, setSpeed] = useState<LocalSpeed | null | undefined>(undefined);
   const [summary, setSummary] = useState<LibrarySummary>({ active: false, progress: null, external: 0 }), [help, setHelp] = useState(false);
+  const [autoRestore, setAutoRestore] = useState<boolean | null>(null), [startupSaving, setStartupSaving] = useState(false), [startupError, setStartupError] = useState("");
+  const startupRequest = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/local-models?preferences=1", { cache: "no-store", signal: controller.signal }).then(async response => {
+      const data = await response.json();
+      if (!response.ok || typeof data.autoRestore !== "boolean") throw new Error(data.error || "Could not read the startup preference.");
+      if (!controller.signal.aborted) setAutoRestore(data.autoRestore);
+    }).catch(error => { if (!controller.signal.aborted) setStartupError((error as Error).message); });
+    return () => { controller.abort(); startupRequest.current?.abort(); };
+  }, []);
+  const saveStartup = async (enabled: boolean) => {
+    if (startupRequest.current) return;
+    const controller = new AbortController(); startupRequest.current = controller;
+    setStartupSaving(true); setStartupError("");
+    try {
+      const response = await fetch("/api/local-models", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "startup", autoRestore: enabled }), signal: controller.signal });
+      const data = await response.json();
+      if (!response.ok || typeof data.autoRestore !== "boolean") throw new Error(data.error || "Could not save the startup preference.");
+      if (!controller.signal.aborted) setAutoRestore(data.autoRestore);
+    } catch (error) { if (!controller.signal.aborted) setStartupError((error as Error).message); }
+    finally { if (startupRequest.current === controller) startupRequest.current = null; if (!controller.signal.aborted) setStartupSaving(false); }
+  };
   const tabs = useRef<Partial<Record<LocalView, HTMLButtonElement | null>>>({});
   const current: LocalView = view ?? (!scanned || models.length || server?.ours || server?.loading ? "installed" : "get");
   const changing = Boolean(busy || server?.loading);
@@ -99,10 +122,12 @@ export default function LocalModelsPage({ view, onView, models, scanned, server,
     <div className="sp-lm-help" id="sp-lm-help" role="note" aria-label="How local models work" hidden={!help}><ul>
       <li>One model runs at a time. Load starts it and selects it for {botName}; another Load switches to that model.</li>
       <li>Loading starts llama-server on port {server?.port ?? "8080"}. The Local · llama.cpp connection talks to it.</li>
-      <li>The last loaded model starts again with the app. Stop turns that off until you load a model again.</li>
+      <li>When startup loading is enabled, the last loaded model starts again with the app. Stop clears that remembered model. Otherwise, use Load when you need it.</li>
       <li>The server context window is how much text the model reads at once. A change applies at the next Load or Reload.</li>
       <li>GGUF models run in this app. Safetensors need a separate server, such as vLLM.</li>
     </ul></div>
+    <label className="sp-check-field"><input type="checkbox" checked={autoRestore === true} disabled={autoRestore === null || startupSaving} onChange={event => void saveStartup(event.target.checked)} /><span>Load the last local model when Relay AI starts</span></label>
+    {startupError && <p className="sp-modal-warn" role="alert">{startupError}</p>}
     <section className="sp-lm-panel" role="tabpanel" id="sp-lm-panel-installed" aria-labelledby="sp-lm-tab-installed" tabIndex={-1} hidden={current !== "installed"}>
       <RunningModelCard server={server} models={models} busy={busy} failure={failure} facts={facts} factsError={factsError} blocked={blocked} botName={botName} selected={selected} connected={connected} speed={speed}
         onReload={onLoad} onStop={onStop} onWindowSaved={windowSaved} onWindowFailed={() => setFactsRevision(value => value + 1)} />

@@ -18,7 +18,7 @@ if (allowEmulated) {
   assert.equal(process.platform, "win32", "--allow-emulated is only supported on Windows ARM64");
   assert.equal(process.arch, "arm64", "--allow-emulated requires a native ARM64 test runner");
 }
-const executable = resolve(executableArgs[0] || `dist/win-${allowEmulated ? "x64" : "arm64"}-unpacked/RTX SPARK AI.exe`);
+const executable = resolve(executableArgs[0] || `dist/${allowEmulated ? "win-unpacked" : "win-arm64-unpacked"}/Relay AI.exe`);
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
 const temp = tempWorkspace(); let app, diagnostics = "";
 const isolated = mkdtempSync(join(tmpdir(), "spark-packaged-"));

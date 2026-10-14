@@ -14,8 +14,8 @@ import UiPreferencesProvider from "./UiPreferences";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "RTX SPARK AI",
-  description: "A chat client for Ollama, local or in the cloud.",
+  title: "Relay AI",
+  description: "Your personal agent workspace for chat, research, code and files.",
 };
 
 export default function RootLayout({
