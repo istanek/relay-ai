@@ -49,6 +49,8 @@ export type Conversation = {
   delegation?: ConversationDelegation;
   running?: boolean;
   lastRunStatus?: RunStatus;
+  lastRunId?: string;
+  awaitingApproval?: boolean;
   lastRunEnded?: number | null;
   id: string;
   title: string;

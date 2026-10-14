@@ -1,5 +1,242 @@
 # Technical handoff: Relay AI
 
+## Relay AI 2.0.0 release preparation - 14 October 2026
+
+The user authorized GitLab release 2.0.0 and explicitly requested comparison
+against `v1.9.0`. Standalone Fixer, ARM64/x64 export, encrypted connection,
+per-launch unlock, USB/local preparation, Windows registration/uninstall and
+Test connection already shipped in 1.9.0. In 2.0.0 Fixer changes only its appearance
+and header controls. Its export, vault, installer and access implementation are
+unchanged. The GitLab description makes this distinction explicit.
+
+Changes since 1.9.0: focused chat/header/sidebar, bot settings tabs, team activity
+and approval visibility, compact connection/local-model presentation, selected
+connection versus health, stale test-result cancellation, preserved avatars,
+bounded sidebar widths/Ctrl+K, compact export feedback, complete focus outlines,
+and routing fallback that no longer treats an uncertain ordinary follow-up as a
+coding task solely because its chat previously used a coding team.
+
+Final isolated build: `.release/relay-ai-2.0.0-build`; BUILD_ID
+`FDcEeqkdHjT1sR6x_HbiJ`. Both installers use the same compiled application and
+locked target-native dependencies. Package/lockfile versions, release notes and
+generated in-app guide are 2.0.0. Source proof covers 832 files; final changes
+after that snapshot are documentation/local-launcher updates only. The unrelated
+`tests/relay-ui-design-preview.cjs` remains local and is excluded from the release.
+
+Validation:
+
+- Full Windows regression suite: 1,832 pass, zero failures, one skipped.
+- Standalone TypeScript, production build and bundle pass. Full lint: zero errors,
+  31 existing warnings.
+- Focused main-app and Fixer Electron UI checks pass against the final build,
+  including themes, narrow layouts, settings outlines and preserved avatars.
+- Packaged ARM64 native and x64 under Windows ARM emulation both pass isolated
+  fresh-profile, folder-picker bridge, encrypted Google vault, native image/PDF,
+  DOCX/text upload and mock-chat checks. No physical Intel/AMD machine was tested.
+- Both actual packaged Fixer exports pass saved-key/model probes, isolated Windows
+  registration, local shortcut startup without USB and uninstall/reinstall checks.
+- Architecture/private-file/native-package audit passes: 17,913 ARM64 / 17,914 x64
+  app files, 14 matching native binaries and two reviewed helpers per target.
+  Actual NSIS decoder extraction and SHA-256 comparison also pass. The first
+  structural audit omitted the shared builder-cache path; rerunning with the
+  same cache used by packaging verified the existing reviewed NSIS helper.
+- Installers remain unsigned. Tests use disposable profiles and mock providers;
+  they do not establish live-provider availability or Jev judgment accuracy.
+
+Logs: `tests/.tmp/release-2.0.0-{tests,lint,types,build,ui-chat,ui-fixer,architecture}.log`,
+`release-2.0.0-packaged-{arm64,x64}.log`, and
+`release-2.0.0-export-{arm64,x64}/proof.json`. Staging architecture proof is
+`tests/.tmp/release-arch-proof.json` beneath the isolated build root. Delivery
+and final source audits are `.release/release-2.0.0-{delivery-proof,final-source-audit}.json`.
+
+Final artifacts go to `dist/2.0.0`: both installers, SHA256SUMS and payload
+manifests. Both local launchers select this final build and its ARM64 export
+runtime; launcher check passes. Re-export Fixer to get its refreshed appearance.
+Release target: `https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v2.0.0`.
+Publication must verify main/tag identity and the five GitLab registry assets;
+the local publication proof records the actual outcome. Historical checkpoints
+below retain their original preview/build status.
+
+## Settings focus clipping - 14 October 2026
+
+The zero left inset of `.sp-settings-body` clipped the global 2px outline with
+3px offset. Its scrollport now reserves 5px on the left/top/bottom, with a -5px
+left margin preserving content alignment. Bot settings similarly reserve 5px
+vertically; both use scroll padding. Search and portable settings already have
+sufficient field insets and were left unchanged.
+
+Production build/typecheck/bundle and `tests/ui-focused-chat.mjs` pass. Added
+actual focused-element clipping checks for both export passwords, bot name and
+connection URL; export checked in light/dark/black and at 390px. Reviewed app-only
+captures show complete outlines. Test locator click handles asynchronous form
+replacement (the initial scrollIntoView attempt raced that replacement).
+Logs: `tests/.tmp/focused-borders-{build,ui}.log`; screenshots:
+`tests/.tmp/ui-focused-chat/export-focus-*.png`. Other existing UI checks also pass.
+
+Launcher now selects `.next-focused-borders`, BUILD_ID `pUwJwR--FkB8ZXRP1NdNN`;
+`--check` passes. Existing focused-Fixer export runtime is retained because no
+portable UI or behavior changed. No release, installer, commit or push.
+
+## Standalone Fixer focused design - 14 October 2026
+
+`app/portable/portable.css` now matches Relay AI's focused dark appearance:
+anthracite surfaces, violet actions/selection/links, shared UI/heading fonts,
+quieter borders, neutral code blocks and matching settings/approval surfaces.
+The compact header centers the title/model and uses the same sliders icon for
+Settings. Fixer's generated avatar, compact history and all connection/access
+behavior remain unchanged. Portable keeps its own dark appearance.
+
+New isolated Electron scenario `tests/ui-focused-fixer.mjs` covers the real
+portable route with an encrypted synthetic key, unlock/test/lock, chat,
+one approved fixed PowerShell marker, preserved avatar and 1000/780/390px
+layouts. It captures only app surfaces under `tests/.tmp/ui-focused-fixer/`.
+TypeScript/build/bundle and changed-page ESLint passed. The UI scenario passed.
+
+Build: `.next-focused-fixer`, BUILD_ID `irD70kNiqfUTUFzuGpflN`.
+A fresh ARM64 preview export runtime is validated under
+`.release/focused-fixer-preview-runtime`. It reuses the 1.9.0 Electron shell and
+native ABI modules with the fresh app build; dependency versions are checked.
+Copying only Next's traced dependencies is insufficient outside the checkout
+(missing dynamically required app-route-turbo runtime); include the complete
+released production dependency closure, as the release staging process does.
+The export payload is rebuilt by preparePortableExport and audited for private
+paths, credentials, architecture and archive integrity. The full exported-app
+scenario `scripts/ui-portable-fixer.mjs` passed: diagnostics, denied/approved
+commands, granted folder reads, restart, key/grant clearing and chat deletion.
+Logs: `tests/.tmp/focused-fixer-{build,lint,ui,runtime,export,packaged}.log`.
+Proofs: `tests/.tmp/ui-focused-fixer/proof.json`,
+`tests/.tmp/portable-ui-arm64/proof.json`, and
+`tests/.tmp/focused-fixer-runtime-proof.json`.
+The root preview launcher selects this build and the fresh export runtime.
+Re-export Fixer from that preview to obtain the new UI; existing copies are
+unchanged. No installer, release, commit or push.
+
+## Team activity and compact export feedback - 14 October 2026
+
+Header activity opens a compact list of working tasks, newly completed results
+and tasks needing approval/review or ending in failure/interruption/limit.
+Opening a row uses the existing chat navigation and unsaved-editor guards.
+The selected bot also shows its latest task status beside its name.
+Actual run states drive this UI; Jev is not called to infer execution status.
+
+Conversation listing adds latest run ID and a pending-approval boolean. Coding
+child approvals roll up to the visible parent; child chats remain excluded.
+Completed results stay new until their chat is visible after loading and the
+run has ended. A local notification cursor survives reopening; first use skips
+historical terminal results, and pending approvals remain visible even after
+visiting the chat. This is local UI history, not a server-wide notification inbox.
+
+Header exports now show a short Exported / Export failed disclosure. The path
+or error expands in a bounded panel without changing the header height. Other
+export locations retain their existing feedback.
+
+Root preview launcher now selects `.next-focused-activity`, BUILD_ID
+`HHUEisHRZThCm6wIjU8W2`. TypeScript, ESLint, build/bundle, 4/4 activity tests,
+the coding-child approval regression and isolated Electron UI scenario passed.
+The scenario checks real export bounds/disclosure, completion in another chat,
+opening/acknowledging its result, approval attention and narrow layout.
+Checks and proof are under
+`tests/.tmp/focused-activity-*` and `tests/.tmp/ui-focused-chat/`.
+No installer, release, commit or push is part of this change.
+
+## Header bot settings and centered chat title - 14 October 2026
+
+The active bot's settings button moved from the team menu footer to the header,
+beside the bot name. It uses the existing editor and disabled-state rules;
+individual teammate configuration and New bot remain in the team menu.
+The chat title is centered in equal-width header columns. Below 1000px it
+stays visible on a centered second row, leaving bot/model controls separate.
+Generated avatars, drafts, models and agent behavior are unchanged.
+The existing isolated Electron check now opens the active editor via the
+header button and checks title centering and narrow-window overlap.
+
+Passed: TypeScript (production build), changed-file ESLint, build/bundle and
+the isolated Electron UI scenario, including settings, streaming, both themes
+and 390px layout. Logs: `tests/.tmp/focused-header-{build,lint,ui}.log`.
+The same root preview launcher now selects `.next-focused-header`, BUILD_ID
+`Z7H7RGsVDfc6C333QDWIP`. No installer, release or push was made.
+
+## Focused chat feedback: sidebar, connection icons and follow-up routing — 14 October 2026
+
+The user's follow-up run `mv7xqpoqfw96ne` asked whether the generated HTML could
+be sent by email without other files. Local routing metadata at
+`2026-10-14T09:56:39.410Z` recorded `stay`, probability 0.54, confidence 0.50,
+but the application changed that to `coding / existing_team_uncertain`.
+That activated the independent coding gate despite no coding worker or contract.
+The yellow warning was a harness workflow mismatch, not proof of a defect in the HTML.
+The export shows four commands (three exit 1, one exit 0), but omits command output;
+it does not establish the precise shell failures or complete artifact correctness.
+
+`taskRouting.ts` now preserves the old coding pair below the normal transfer
+threshold only when a valid leading choice is `continue_code`. Uncertain
+stay/specialist/unclear results and unavailable/invalid classification stay with
+the current bot; coding history alone does not activate implementation. Explicit
+Continue retains its pinned run mode. Actual coding choices still require the
+worker and independent reviewer. No keyword/language-specific classifier or
+additional Jev request was added. Confidence handling was checked against live
+TypeSafe confidence documentation; local mock tests establish application policy,
+not measured live Jev accuracy. Existing warning history is retained.
+
+Sidebar widths are limited to 224–360 CSS pixels and, on desktop, at most a
+third of the window (with the 224px minimum). Old saved widths are clamped on
+read; pointer/keyboard bounds and rendered/accessible sizes agree. Search text
+and Ctrl+K do not wrap. Connection symbols are SVG server/cloud icons, not
+checkbox-like Unicode glyphs; the separate LAN discovery checkbox stays unchanged.
+
+Targeted regression: 68/68 routing, coding review and UI preference tests;
+the extended HTTP follow-up regression passed in a separate 16/16 run.
+TypeScript and changed-file ESLint pass. Logs are in
+`tests/.tmp/focused-feedback-{tests,followup,types,lint}.log`.
+The isolated Electron scenario now also checks sidebar min/max by keyboard and
+dragging, shortcut layout and connection glyphs. Preview build and screenshots
+passed against `.next-focused-feedback`, BUILD_ID `BJkBNJQlkBnaLwNyOBcKc`.
+Build/bundle and launcher `--check` pass. UI log:
+`tests/.tmp/focused-feedback-ui.log`; app-only captures:
+`tests/.tmp/ui-focused-chat/`. `Spustit-Relay-AI-Nahled.cmd` now selects this
+build, leaving the previous build and release untouched. Restart via this
+launcher to test. No release, installer, commit or push was made.
+
+## Focused chat UI preview - 14 October 2026
+
+Implemented the user's attached Focused chat design using existing Home,
+settings and model controls. Generated bot avatars are unchanged. The header
+now owns `BotMenu`; the sidebar exposes search, Tasks and Your team. The empty
+chat groups its greeting/composer; suggestions only fill a draft. Existing
+conversation streaming, approvals and review panels retain their handlers.
+`focusedChat.css` supplies shared light/dark tokens and narrow-window layout.
+
+Connections use grouped expandable rows with independent selection/health
+labels. Editing a draft aborts its in-flight connection test, preventing stale
+success from marking a different draft as available. Local model rows are
+grouped and context/runtime details collapse; startup behavior is unchanged.
+Bot settings share a draft across Profile, Instructions, Model, Collaboration
+and Tools & access; avatar generation opens only through Change avatar.
+Hidden invalid form fields reveal their tab before focusing the field.
+
+No agent/Jev, routing authorization, credentials, storage or API behavior was
+changed. No release/installer was produced. The pre-existing untracked
+`tests/relay-ui-design-preview.cjs` reference helper is preserved unchanged.
+
+Local preview: `Spustit-Relay-AI-Nahled.cmd`, `.next-focused`, BUILD_ID
+`9VO17klGsBbcu_4VSLNYU`. Close the installed app first; the launcher deliberately
+uses the existing desktop profile. Its `--check` mode passes without opening
+the profile. The published 1.9.0 launcher and packages remain available.
+
+Validation: TypeScript, changed-file ESLint, production build/bundle and final
+isolated Electron scenario pass. `tests/ui-focused-chat.mjs` verifies draft
+preservation, suggestions, keyboard controls, bot validation/save/cancel,
+unchanged avatars, connection save/status/stale responses, manual local loading,
+long chat, streaming/Stop, approvals, light/dark and narrow windows. Screenshots
+capture only `webContents.capturePage()`. Final proof and screenshots live at
+`tests/.tmp/ui-focused-chat/`; log `tests/.tmp/focused-ui-final.log`.
+
+Full suite: 1,825 pass, one fail, one platform skip. The sole failure was an
+existing portable uninstall Windows file-replacement lock; its entire test
+file passes 18/18 serially. Logs: `focused-tests.log` and
+`focused-windows-recheck.log` under `tests/.tmp`. This is not a claim of a green
+single full-suite run. See `docs/FOCUSED-CHAT-PREVIEW.md` for launch/reproduction,
+all four screenshot paths, scope and legacy UI-script selector limitations.
+
 ## Relay AI 1.9.0 build - 14 October 2026
 
 The user confirmed that Fixer installs, uninstalls and reinstalls successfully,

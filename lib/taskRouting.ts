@@ -76,9 +76,10 @@ export async function automaticTaskRoute(input: BotRoutingRequest, signal?: Abor
   const fallback = (reason: string, detail: string) => {
     if (signal?.aborted) return finish(stay(), "cancelled");
     if (!unchanged()) return finish(stay("The team or its permissions changed; this request stays with the current bot."), "access_changed");
-    // An inconclusive classifier cannot remove the independent review policy already recorded in this exact chat.
-    // This keeps the existing pair and context; it never creates a team or transfers history on an uncertain choice.
-    return currentTeam
+    // Preserve review for a valid, leading continuation choice even below the transfer threshold.
+    // Chat history alone is not a new coding request: uncertain stay/specialist/unclear choices,
+    // unavailable routing and invalid responses must not turn a question about an artifact into implementation.
+    return currentTeam && reason === "uncertain" && judgment?.choice === "continue_code"
       ? finish({ automatic: true, suggestion: null, coding: currentTeam, notice: `${detail}; this chat keeps its existing coding team and independent review.` }, `existing_team_${reason}`)
       : finish(stay(`${detail}; this request stays with the current bot.`), reason);
   };

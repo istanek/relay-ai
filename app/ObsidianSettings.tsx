@@ -5,13 +5,13 @@ export async function obsidianAction(body: Record<string, unknown>) {
   const response = await fetch("/api/obsidian", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const data = await response.json(); if (!response.ok) throw new Error(data.error || "Obsidian export failed."); return data;
 }
-export function ExportObsidianButton({ kind, runId, conversationId, file, root, label = "Export to Obsidian", disabled = false }: { kind: "chat" | "report" | "file"; runId?: string; conversationId?: string; file?: string; root?: string; label?: string; disabled?: boolean }) {
+export function ExportObsidianButton({ kind, runId, conversationId, file, root, label = "Export to Obsidian", disabled = false, compact = false }: { kind: "chat" | "report" | "file"; runId?: string; conversationId?: string; file?: string; root?: string; label?: string; disabled?: boolean; compact?: boolean }) {
   const [busy, setBusy] = useState(false), [status, setStatus] = useState(""), [error, setError] = useState(false);
   return <span className="sp-obsidian-export"><button type="button" disabled={busy || disabled} onClick={async () => {
     setBusy(true); setStatus(""); setError(false);
     try { const result = await obsidianAction({ action: "export", kind, runId, conversationId, file, root }); setStatus(`Saved: ${result.path}`); }
     catch (error) { setError(true); setStatus((error as Error).message); } finally { setBusy(false); }
-  }}>{busy ? "Exporting…" : label}</button>{status && <small role={error ? "alert" : "status"} className={error ? "sp-modal-warn" : ""}>{status}</small>}</span>;
+  }}>{busy ? "Exporting…" : label}</button>{status && (compact ? <details className="sp-export-result"><summary role={error ? "alert" : "status"}>{error ? "Export failed" : "Exported"}</summary><span>{status}</span></details> : <small role={error ? "alert" : "status"} className={error ? "sp-modal-warn" : ""}>{status}</small>)}</span>;
 }
 
 export default function ObsidianSettings() {

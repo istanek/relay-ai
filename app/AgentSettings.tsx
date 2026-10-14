@@ -52,7 +52,7 @@ function KeyField({ label, configured, value = "", removed = false, required = f
   </div>;
 }
 
-export default function AgentSettings({ endpoints, onClose, onSaved, localModels, localConnection, onModelsOpen, workspace, onOpenConversation, onBotsImported, section }: { endpoints: EndpointModels[]; onClose: () => void; onSaved: () => void; localModels: ReactNode; localConnection?: Connection | null; onModelsOpen: () => void; workspace?: string; onOpenConversation: (id: string) => void; onBotsImported: (bots: BotProfile[]) => void;
+export default function AgentSettings({ selectedConnectionId, endpoints, onClose, onSaved, localModels, localConnection, onModelsOpen, workspace, onOpenConversation, onBotsImported, section }: { selectedConnectionId?: string; endpoints: EndpointModels[]; onClose: () => void; onSaved: () => void; localModels: ReactNode; localConnection?: Connection | null; onModelsOpen: () => void; workspace?: string; onOpenConversation: (id: string) => void; onBotsImported: (bots: BotProfile[]) => void;
   /** A section to show, such as "local" from the model menu: a new object each time, so Settings already open switches too. */
   section?: { id: string } | null }) {
   const [settings, setSettings] = useState<HarnessSettings | null>(null);
@@ -155,6 +155,8 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
     finally { setSaving(false); }
   };
   const updateConnection = (id: string, patch: Partial<Connection>) => {
+    // A test result describes the exact draft it tested, never edits made while it was in flight.
+    if (testing === id) { testController.current?.abort(); testController.current = null; setTesting(""); }
     setConnections(current => current && ({ ...current, endpoints: current.endpoints.map(endpoint => endpoint.id === id ? { ...endpoint, ...patch } : endpoint) }));
     setTestResults(current => ({ ...current, [id]: "" }));
   };
@@ -177,7 +179,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
     try {
       const response = await fetch("/api/agent-settings/test", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(endpoint), signal: controller.signal });
       const data = await response.json();
-      setTestResults(current => ({ ...current, [endpoint.id]: data.error || `Connected · ${data.models.length} models available` }));
+      if (!controller.signal.aborted && testController.current === controller) setTestResults(current => ({ ...current, [endpoint.id]: data.error || `Connected · ${data.models.length} models available` }));
     } catch (error) { if (!controller.signal.aborted) setTestResults(current => ({ ...current, [endpoint.id]: (error as Error).message })); }
     finally { if (!controller.signal.aborted) setTesting(""); }
   };
@@ -261,15 +263,27 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
           {keyNotice && !savedNotice && <p className="sp-modal-note" role="status">{keyNotice}</p>}
           <TailscaleConnections connectionId={nextRemoteConnectionId([...connections.endpoints, ...(savedDraft?.connections.endpoints ?? []), ...endpoints])} canAdd={connections.endpoints.length < 16} onAdd={addRemoteConnection}
             form={remoteForm} setForm={setRemoteForm} open={remoteFormOpen} setOpen={setRemoteFormOpen} />
-          {connections.endpoints.map(endpoint => {
+          <div className="sp-connections-list" aria-label="Model connections">{connections.endpoints.map(endpoint => {
             const expanded = expandedConnection === endpoint.id, discovered = endpoints.find(item => item.id === endpoint.id);
             // The local llama-server's thinking budgets, while it serves a thinking model that can use them (lib/reasoningMenu.ts).
             const reasoning = connectionReasoningOptions({ type: endpoint.type, localServer: endpoint.localServer, thinking: discovered?.thinking }, endpoint.reasoning);
             let address = endpoint.baseUrl; try { address = new URL(address).host; } catch { /* A new connection can have no URL yet. */ }
             return <section className={`sp-connection-card${expanded ? " is-expanded" : ""}`} key={endpoint.id} aria-label={endpoint.label}>
               <button type="button" className="sp-connection-heading" aria-expanded={expanded} aria-controls={`connection-${endpoint.id}`} onClick={() => setExpandedConnection(expanded ? null : endpoint.id)}>
-                <span className="sp-connection-symbol" aria-hidden="true">{endpoint.type === "ollama" ? "◈" : "▣"}</span><span><strong>{endpoint.label}</strong><small>{address || "Set a server URL"}{discovered?.models.length ? ` · ${discovered.models.length} models` : ""}</small></span>
-                {discovered?.error && !discovered.models.length && <em>Offline</em>}<span className="sp-connection-chevron" aria-hidden="true">⌄</span>
+                <span className="sp-connection-symbol" aria-hidden="true"><svg viewBox="0 0 24 24">{endpoint.type === "ollama"
+                  ? <path d="M7 18h11a4 4 0 0 0 .5-8 6.5 6.5 0 0 0-12.6-1.5A4.8 4.8 0 0 0 7 18Z" />
+                  : <><rect x="3" y="3" width="18" height="7" rx="2" /><rect x="3" y="14" width="18" height="7" rx="2" /><path d="M7 6.5h.01M7 17.5h.01M12 6.5h5M12 17.5h5" /></>}</svg></span><span><strong>{endpoint.label}</strong><small>{address || "Set a server URL"}{discovered?.models.length ? ` · ${discovered.models.length} ${discovered.models.length === 1 ? "model" : "models"}` : ""}</small></span>
+                <span className="sp-connection-badges">{selectedConnectionId === endpoint.id && <span className="sp-selected-badge">Selected</span>}<span className="sp-connection-health">{(() => {
+                  // A selected or manually entered model is not evidence of availability.
+                  const saved = savedDraft?.connections.endpoints.find(item => item.id === endpoint.id);
+                  const changed = !saved || saved.baseUrl !== endpoint.baseUrl || saved.type !== endpoint.type || saved.model !== endpoint.model || Boolean(endpoint.apiKey || endpoint.removeKey);
+                  if (testing === endpoint.id) return "Checking";
+                  if (testResults[endpoint.id]?.startsWith("Connected")) return "Available";
+                  if (testResults[endpoint.id]) return "Test failed";
+                  if (changed) return "Not checked";
+                  if (discovered?.error) return /No answer|fetch failed|ECONN|ENOTFOUND|EHOST|network|connection refused/i.test(discovered.error) ? "Offline" : "Needs attention";
+                  return discovered?.models.length ? "Available" : "Not checked";
+                })()}</span></span><span className="sp-connection-chevron" aria-hidden="true">⌄</span>
               </button>
               {expanded && <div className="sp-connection-editor" id={`connection-${endpoint.id}`}>
                 <div className="sp-field-pair">
@@ -295,7 +309,7 @@ export default function AgentSettings({ endpoints, onClose, onSaved, localModels
                 </div>
               </div>}
             </section>;
-          })}
+          })}</div>
           <PortableConnectionExport key={JSON.stringify(savedDraft?.connections.endpoints)} />
           <label className="sp-check-field"><input type="checkbox" checked={connections.ollamaDiscovery !== false} onChange={event => setConnections({ ...connections, ollamaDiscovery: event.target.checked })} /><span>Find Ollama on the local network<small>Available models appear in the model picker.</small></span></label>
           <details className="sp-help-details"><summary>Network discovery details</summary><p>Checks this computer and up to two nearby private network segments on port 11434. Ollama must allow network connections. Add other servers by URL in Advanced options.</p></details>

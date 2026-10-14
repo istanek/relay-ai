@@ -23,6 +23,7 @@ import { readConfig, resolveEndpoint } from "../lib/provider.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 import { GET as conversationSnapshot } from "../app/api/conversations/[id]/route.ts";
+import { GET as conversationList } from "../app/api/conversations/route.ts";
 import { installFakeBrowser } from "./fakeBrowser.mjs";
 import { GET as configGet, POST as configPost } from "../app/api/coding-orchestration/route.ts";
 
@@ -511,11 +512,17 @@ test("worker Ask approval is bound to child, visible from parent; rejection stop
   const pending = await waitFor(() => pendingApprovals(p.conv.id)[0]);
   assert.notEqual(pending.runId, p.entry.run.id); assert.equal(pending.parentRunId, p.entry.run.id);
   assert.notEqual(pending.conversationId, p.conv.id);
+  const listing = (await (await conversationList()).json()).conversations;
+  const parentChat = listing.find(chat => chat.id === p.conv.id);
+  assert.equal(parentChat.awaitingApproval, true, "Team activity exposes the worker approval on its visible parent chat");
+  assert.equal(parentChat.lastRunId, p.entry.run.id);
+  assert.equal(listing.some(chat => chat.id === pending.conversationId), false, "Do not count the hidden worker as another task");
   decideApproval(pending.id, pending.runId, false);
   await assert.rejects(work, /Stopped by the user/);
   assert.equal(p.entry.controller.signal.aborted, true);
   assert.equal(getRun(pending.runId).status, "stopped");
   assert.deepEqual(pendingApprovals(p.conv.id), []);
+  assert.equal((await (await conversationList()).json()).conversations.find(chat => chat.id === p.conv.id).awaitingApproval, false);
 });
 
 test("Stop propagates to a child waiting on its provider and keeps one serial child", async () => {

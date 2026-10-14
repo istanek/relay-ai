@@ -80,6 +80,17 @@ test("worker-hosted coding run retains the main reviewer identity and isolated c
   assert.deepEqual(snapshot.conversation.coding, conversation.coding);
   assert.ok(provider.requests.filter(body => body.stream).every(body => body.model === "main-model"));
   assert.ok(provider.requests.every(body => !JSON.stringify(body).includes("PRIVATE_PRIOR_CONTEXT_SENTINEL")));
+  const followUp = await chat(req("chat", { conversationId: conversation.id,
+    message: { content: "Can I email the HTML file by itself, or does it need other files?" }, endpoint: "test", model: "worker-model" }));
+  assert.equal(followUp.status, 200); await followUp.text();
+  const afterQuestion = await (await getChat(new Request("http://localhost"), { params: Promise.resolve({ id: conversation.id }) })).json();
+  const questionRun = afterQuestion.runs.at(-1);
+  assert.equal(codingTask(questionRun.id), null, "A new ordinary question does not inherit the previous run's coding gate.");
+  assert.equal(JSON.parse(questionRun.bot_snapshot).id, "coder");
+  assert.doesNotMatch(questionRun.error ?? "", /Coding review incomplete/);
+  assert.equal(afterQuestion.conversation.coding, undefined, "The visible current workflow is an ordinary answer.");
+  assert.equal(codingRoute(conversation.id).worker_bot_id, "coder", "The saved route remains available for actual coding follow-ups.");
+  assert.deepEqual(afterQuestion.runs.find(run => run.id === snapshot.runs.at(-1).id).coding, conversation.coding);
 });
 test("coding worker live DTO includes active prose and excludes reasoning and withdrawn text", async () => {
   const { tmp } = await setup(); saveCodingOrchestrationConfig(pair);

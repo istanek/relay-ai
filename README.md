@@ -15,7 +15,7 @@ be produced on a Mac or a macOS CI runner.
 What the app can do, for someone who is going to use it:
 [the feature guide](docs/FEATURES.md).
 
-Version **1.9.0**: [release notes](docs/RELEASE-1.9.0.md).
+Version **2.0.0**: [release notes](docs/RELEASE-2.0.0.md).
 Windows x64 and ARM64 packages are listed on
 [GitLab releases](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases).
 
@@ -164,8 +164,8 @@ memory estimate, not a speed benchmark; see [checks and limits](docs/MODEL-COMPA
 
 ## Bot workspaces and cron
 
-Select a bot in the row above the chat. The sidebar shows that bot's conversations;
-its schedules appear directly below the bot row. **Bot settings** configures its
+Select a bot in the header menu or **Your team**. The sidebar shows that bot's conversations;
+**Tasks** opens its schedules. The settings icon beside the bot configures its
 name, emoji/initials or generated avatar, color, personality, model connection and allowed
 teammates. **+ Bot** adds a profile. The model picker changes the selected bot's
 model, without changing other bots. Existing chats belong to Spark.
@@ -182,7 +182,7 @@ five-field expression such as `0 9 * * 1-5` (weekdays at 09:00). Choose its time
 zone and check the upcoming dates. Clicking a schedule above the chat opens its
 editor. App and computer must remain running; this does not install an OS service.
 
-**Bot settings > Generated icon** creates a preview with the configured image
+**Bot settings > Profile > Change avatar** creates a preview with the configured image
 service. Select **Use this icon**, then save the bot. Only a small 96 x 96 PNG is
 stored; existing avatar display sizes stay the same.
 

@@ -59,7 +59,15 @@ async function checkPackagedFixer(app, page, appFetch) {
   const grant = join(temp.path, "read-only-folder");
   mkdirSync(grant);
   const canonicalGrant = realpathSync(grant);
-  const nav = page.getByRole("navigation", { name: "Bots", exact: true });
+  const nav = page.getByRole("region", { name: "Your team", exact: true });
+  const selectBot = async name => {
+    await page.getByRole("button", { name: /^Choose bot:/ }).click();
+    await nav.getByRole("button", { name, exact: true }).click();
+  };
+  const editAccess = async () => {
+    await page.getByRole("button", { name: "Bot settings", exact: true }).click();
+    await settings.getByRole("tab", { name: "Tools & access", exact: true }).click();
+  };
   const settings = page.getByRole("dialog", { name: "Bot settings", exact: true });
   const folder = settings.getByRole("textbox", { name: "Read-only folder 1", exact: true });
   const savedAccess = async () => (await (await appFetch("/api/bots")).json()).bots.find(bot => bot.id === fixer.id).computerAccess;
@@ -85,8 +93,8 @@ async function checkPackagedFixer(app, page, appFetch) {
   }, canonicalGrant);
   let calls;
   try {
-    await nav.getByRole("button", { name: fixer.name, exact: true }).click();
-    await page.getByRole("button", { name: "Configure Fixer", exact: true }).click();
+    await selectBot(fixer.name);
+    await editAccess();
     const protection = settings.getByRole("checkbox", { name: "Computer troubleshooting access", exact: true });
     assert.equal(await protection.isChecked(), true);
     assert.equal(await protection.isDisabled(), true);
@@ -108,8 +116,8 @@ async function checkPackagedFixer(app, page, appFetch) {
     await save();
     assert.deepEqual(await savedAccess(), { commands: "disabled", readFolders: [canonicalGrant] });
     await page.reload();
-    await nav.getByRole("button", { name: fixer.name, exact: true }).click();
-    await page.getByRole("button", { name: "Configure Fixer", exact: true }).click();
+    await selectBot(fixer.name);
+    await editAccess();
     await folder.waitFor();
     assert.equal(await folder.inputValue(), canonicalGrant, "Saved grants survive a renderer reload");
     await settings.getByRole("button", { name: "Remove read-only folder 1", exact: true }).click();
@@ -131,8 +139,8 @@ async function checkPackagedFixer(app, page, appFetch) {
       delete globalThis.__sparkPackagedFolderSmoke;
     });
   }
-  await nav.getByRole("button", { name: spark.name, exact: true }).click();
-  assert.equal(await nav.getByRole("button", { name: spark.name, exact: true }).getAttribute("aria-pressed"), "true");
+  await selectBot(spark.name);
+  assert.equal(await page.getByRole("button", { name: "Choose bot: " + spark.name, exact: true }).count(), 1);
   return { freshDefaultPresentOnce: true, readOnlyByDefault: true, commandsDisabled: true, appDefaultModel: true,
     sparkTeammate: true, realPackagedApiAndBridge: true, nativeOsDialogMocked: true, osDialogVisuallyExercised: false,
     parentBoundToApp: true, nativeDialogCalls: calls.length, cancellationPreservesGrants: true,

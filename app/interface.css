@@ -353,7 +353,8 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-settings-content > header { display: flex; justify-content: space-between; align-items: center; gap: 15px; margin: 4px 0 12px; }
 .sp-settings-content > header h2 { font-size: 17px; margin: 0; font-weight: 600; }
 .sp-settings-content > header button { background: none; border: 0; color: var(--sp-muted); font-size: 22px; cursor: pointer; padding: 0 5px; }
-.sp-settings-body { padding: 0 8px 0 0; flex: 1; min-height: 0; overflow-y: auto; }
+/* The 2px focus outline plus its 3px offset must fit inside the scrollport. */
+.sp-settings-body { padding: 5px 8px 5px 5px; margin-left: -5px; flex: 1; min-height: 0; overflow-y: auto; scroll-padding-block: 5px; }
 .sp-agent-fields { gap: 12px; }
 .sp-agent-field { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 6px; font-size: 11px; }
 .sp-agent-field > span { color: var(--sp-muted); }

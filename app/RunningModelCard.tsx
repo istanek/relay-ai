@@ -54,7 +54,7 @@ export default function RunningModelCard({ server, models, busy, failure, facts,
   if (state === "checking") status = "Checking the local server…";
   else if (state === "stopping") status = "Stopping local model…";
   else if (state === "loading") status = <>{server?.restoring ? "Restoring" : "Loading"} <strong>{loadingName}</strong>…</>;
-  else if (state === "running") status = <>Serving <strong>{server!.model}</strong> on port {server!.port}{server!.contextTokens ? ` · ${tokens(server!.contextTokens)}-token window` : ""}{selected ? ` · selected for ${botName}` : ""} · starts with the app</>;
+  else if (state === "running") status = <>Serving <strong>{server!.model}</strong> on port {server!.port}{server!.contextTokens ? ` · ${tokens(server!.contextTokens)}-token window` : ""}{selected ? ` · selected for ${botName}` : ""}</>;
   else if (state === "unresponsive") status = "Local model is not responding";
   else if (state === "busy") status = `Port ${server!.port} is busy`;
   else status = models.length ? "Nothing loaded · choose Load on an installed model" : "Nothing loaded · get a model to start";
@@ -81,9 +81,11 @@ export default function RunningModelCard({ server, models, busy, failure, facts,
     {blocked && <small className="sp-lm-reason" id={reasonId}>{blocked}</small>}
     {foreign && <p className="sp-modal-warn">Another server is using port {server!.port}{server!.model ? ` (${server!.model})` : ""}, started outside this app. Stop it in the app that started it before loading a local model.</p>}
     {failure && <p className="sp-modal-warn" role="alert">{failure}</p>}
+    <details className="sp-lm-runtime-details"><summary>Context &amp; runtime details</summary>
     {facts && shown ? <ServerContextWindow layout="inline" value={facts.setting ?? facts.legacy} agent={facts.agent} facts={shown} idle={state === "idle" || state === "busy"} disabledReason={blocked} describedBy={describedBy}
       creates={connected === false} onSaved={onWindowSaved} onFailed={onWindowFailed} />
       : <p className="sp-lm-window-summary">{factsError || "Checking the server context window…"}</p>}
+    </details>
     {stats.length > 0 && <p className="sp-lm-now-stats">{stats.map((item, index) => <span key={index} className={item.warn ? "is-warning" : undefined}>{item.text}</span>)}</p>}
   </section>;
 }

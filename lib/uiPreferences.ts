@@ -37,7 +37,10 @@ export function uiPreferences(): UiPreferences {
     stored = value;
   } catch { return preferences; }
   if (typeof stored.theme === "string" && themes.includes(stored.theme)) preferences.theme = stored.theme as Theme;
-  if (validSidebarWidth(stored.sidebarWidth)) preferences.sidebarWidth = stored.sidebarWidth;
+  // Clamp widths saved by earlier layouts without discarding other preferences.
+  if (typeof stored.sidebarWidth === "number" && Number.isInteger(stored.sidebarWidth) && stored.sidebarWidth > 0) {
+    preferences.sidebarWidth = Math.max(SIDEBAR_WIDTH.min, Math.min(SIDEBAR_WIDTH.max, stored.sidebarWidth));
+  }
   try { if (stored.pinnedModels) preferences.pinnedModels = pins(stored.pinnedModels); } catch { /* Invalid pins start empty. */ }
   preferences.modelReasoning = reasoningChoices(stored.modelReasoning, false);
   return preferences;

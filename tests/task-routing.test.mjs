@@ -272,7 +272,7 @@ test("same-chat coding edits retain review while questions stay current", async 
   assert.equal(listMessages(conversation.id).length, 3); assert.equal(listConversations().length, 1);
 });
 
-test("uncertain follow-up classification preserves the existing review policy and logs its final decision", async () => {
+test("a leading coding continuation preserves existing review below the new-transfer threshold", async () => {
   const { temp, judge, server } = await setup(), { input } = codingChat(temp);
   const explanation = beginRun(input.conversationId, temp.path, "test", "test-model", undefined, { botId: "writer" });
   addMessage(input.conversationId, "assistant", "An explanation with no implementation.", { runId: explanation.run.id });
@@ -292,7 +292,7 @@ test("uncertain follow-up classification preserves the existing review policy an
   assert.equal(decision.decision, "coding"); assert.equal(decision.reason, "existing_team_uncertain");
   assert.equal(decision.conversationId, input.conversationId); assert.equal(decision.orchestratorBotId, "spark");
   assert.doesNotMatch(JSON.stringify(events), /private-routing-fixture-text|Add editing|Build a calculator/);
-  for (const select of [() => "unclear", () => ({ choice: "stay", p: .6 }), () => ({ choice: "continue_code", p: .7 })]) {
+  for (const select of [() => ({ choice: "continue_code", p: .7 })]) {
     judge.select = select;
     assert.deepEqual((await automaticTaskRoute(input)).coding, existingPair);
   }
@@ -302,18 +302,38 @@ test("uncertain follow-up classification preserves the existing review policy an
   assert.equal(last.reason, "current_role"); assert.equal(last.selectedProbability, .96);
 });
 
-test("unavailable routing retains only this chat's existing coding pair, never a new or different chat's team", async () => {
+test("unavailable routing cannot infer a new coding task from chat history", async () => {
   const { temp, judge, server } = await setup(), { input } = codingChat(temp);
   judge.status = 503;
-  assert.deepEqual((await automaticTaskRoute(input)).coding, existingPair);
+  assert.equal((await automaticTaskRoute(input)).coding, null);
   delete process.env.TYPESAFE_API_KEY;
-  assert.deepEqual((await automaticTaskRoute(input)).coding, existingPair);
-  assert.deepEqual((await automaticTaskRoute({ ...input, message: "x".repeat(3001) })).coding, existingPair);
-  assert.deepEqual((await automaticTaskRoute({ ...input, message: "界".repeat(2800) })).coding, existingPair);
+  assert.equal((await automaticTaskRoute(input)).coding, null);
+  assert.equal((await automaticTaskRoute({ ...input, message: "x".repeat(3001) })).coding, null);
+  assert.equal((await automaticTaskRoute({ ...input, message: "界".repeat(2800) })).coding, null);
   assert.equal((await automaticTaskRoute({ botId: "writer", message: input.message })).coding, null);
   const other = createConversation("Unrelated chat", "writer");
   assert.equal((await automaticTaskRoute({ ...input, conversationId: other.id })).coding, null);
   assert.equal(server.requests.length, 1); assert.equal(listConversations().length, 2);
+});
+
+test("uncertain artifact questions do not require a worker just because this chat used one", async () => {
+  const { temp, judge } = await setup(), { input } = codingChat(temp);
+  const message = "muzu vzit jen ten html a poslat ho emailem, nebo potrebuji i jine soubory?";
+  for (const select of [
+    body => { const raw = jevAnswers(body, { task_route: { choice: "stay", p: .54 } }).answers.task_route; raw.confidence = .5; return raw; },
+    body => ({ choice: optionFor(body, "writing"), p: .44 }),
+    () => "unclear",
+  ]) {
+    judge.select = select;
+    const result = await automaticTaskRoute({ ...input, message });
+    assert.equal(result.coding, null); assert.equal(result.suggestion, null);
+    assert.match(result.notice, /stays with the current bot/);
+    const event = JSON.parse(readFileSync(join(temp.path, "logs", "spark-chat.log"), "utf8").trim().split("\n").at(-1));
+    assert.equal(event.decision, "stay"); assert.equal(event.reason, "uncertain");
+  }
+  judge.select = () => "continue_code";
+  assert.deepEqual((await automaticTaskRoute({ ...input, message: "Now add an export button." })).coding, existingPair);
+  assert.equal(listConversations().length, 1); assert.equal(listMessages(input.conversationId).length, 1);
 });
 
 test("existing-team uncertainty cannot bypass permission changes or cancellation", async () => {

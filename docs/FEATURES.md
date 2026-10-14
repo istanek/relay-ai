@@ -39,7 +39,10 @@ or make your own, up to 20.
 | **Mia** | Code. Websites, scripts, debugging, builds. Records acceptance checks before it writes, and a change is done when the checks pass. |
 | **Fixer** | Computer diagnostics, Windows ARM64 compatibility, installation troubleshooting and repairs you approve. Starts read-only. |
 
-The row above the chat switches between them, and each keeps its own list of conversations.
+The bot menu in the header switches between them, and each keeps its own list of conversations.
+The settings icon beside the bot opens its profile, instructions, model, collaboration and tools tabs.
+The header activity overview shows working tasks, new results and approvals needing attention;
+select an entry to open its chat. **Your team** and **Tasks** are also available in the sidebar.
 A bot has a name, an avatar, a specialty, personality instructions, optionally its own model and
 connection, and a list of teammates it is allowed to involve.
 

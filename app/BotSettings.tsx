@@ -1,5 +1,5 @@
 "use client";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DEFAULT_BOT, type BotProfile } from "@/lib/botTypes";
 import { TOOL_GROUPS } from "@/lib/toolMetadata";
 import { computerToolAllowed } from "@/lib/computerAccessPolicy";
@@ -12,12 +12,34 @@ export default function BotSettings({ bot, bots, endpoints, memory, onClose, onS
   memory?: ReactNode;
 }) {
   const [draft, setDraft] = useState<BotProfile>(bot ?? { ...DEFAULT_BOT, id: "", name: "", description: "", instructions: "", avatar: "🤖", teammates: ["spark"] });
+  const tabs = [["profile", "Profile"], ["instructions", "Instructions"], ["model", "Model"], ["collaboration", "Collaboration"], ["access", "Tools & access"]] as const;
+  const [tab, setTab] = useState<string>("profile"), [avatarOpen, setAvatarOpen] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    formRef.current?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus();
+    return () => { previous?.focus(); };
+  }, []);
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const set = <K extends keyof BotProfile>(key: K, value: BotProfile[K]) => setDraft(current => ({ ...current, [key]: value }));
   const toolGroups = TOOL_GROUPS.map(group => ({ ...group, tools: group.tools.filter(tool => computerToolAllowed(tool, draft.computerAccess)) })).filter(group => group.tools.length);
   const availableTools = toolGroups.flatMap(group => group.tools);
   return <div className="sp-modal" role="dialog" aria-modal="true" aria-label={bot ? "Bot settings" : "New bot"}>
-    <form className="sp-modal-card sp-bot-settings" onSubmit={async event => {
+    <form ref={formRef} className="sp-modal-card sp-bot-settings" onKeyDown={event => {
+      if (event.key === "Escape" && !busy) { event.preventDefault(); event.stopPropagation(); onClose(); }
+      if (event.key === "Tab") {
+        const fields = [...(formRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex="0"]') ?? [])].filter(element => element.getClientRects().length);
+        const first = fields[0], last = fields.at(-1);
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+      }
+    }} onInvalidCapture={event => {
+      event.preventDefault();
+      const input = event.target as HTMLInputElement, panel = input.closest<HTMLElement>('[data-bot-tab]');
+      if (panel) setTab(panel.dataset.botTab!);
+      setError(input.validationMessage);
+      requestAnimationFrame(() => input.focus());
+    }} onSubmit={async event => {
       event.preventDefault(); setBusy(true); setError("");
       try {
         const response = await fetch("/api/bots", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(draft) });
@@ -26,12 +48,24 @@ export default function BotSettings({ bot, bots, endpoints, memory, onClose, onS
       } catch (error) { setError((error as Error).message); } finally { setBusy(false); }
     }}>
       <header><h2><BotAvatar bot={draft} /> {bot ? `${bot.name} settings` : "Create a bot"}</h2><button type="button" disabled={busy} aria-label="Close bot settings" onClick={onClose}>×</button></header>
+      <div className="sp-editor-tabs" role="tablist" aria-label="Bot settings sections">{tabs.map(([id, label], index) => <button key={id} type="button" role="tab" id={`bot-tab-${id}`} aria-controls={`bot-panel-${id}`} aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)} onKeyDown={event => {
+        const next = event.key === "ArrowRight" ? (index + 1) % tabs.length : event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : null;
+        if (next !== null) { event.preventDefault(); setTab(tabs[next][0]); document.getElementById(`bot-tab-${tabs[next][0]}`)?.focus(); }
+      }}>{label}</button>)}</div>
       <div className="sp-bot-settings-body">
+      <section role="tabpanel" id="bot-panel-profile" aria-labelledby="bot-tab-profile" data-bot-tab="profile" hidden={tab !== "profile"}>
+      <div className="sp-avatar-overview"><BotAvatar bot={draft} /><div><strong>{draft.name || "New bot"}</strong><p>Your bot's identity</p></div><button type="button" aria-expanded={avatarOpen} onClick={() => setAvatarOpen(value => !value)}>Change avatar</button></div>
       <label>Name<input required maxLength={40} value={draft.name} onChange={event => set("name", event.target.value)} /></label>
       <div className="sp-task-fields"><label>Avatar (emoji or initials)<input required maxLength={16} value={draft.avatar} onChange={event => set("avatar", event.target.value)} /></label><label>Color<input type="color" value={draft.color} onChange={event => set("color", event.target.value)} /></label></div>
       <label>Specialty<input required maxLength={240} value={draft.description} onChange={event => set("description", event.target.value)} placeholder="What should teammates ask this bot to do?" /></label>
-      <BotIconEditor bot={draft} disabled={busy} onChange={image => set("avatarImage", image)} />
+      {avatarOpen && <BotIconEditor bot={draft} disabled={busy} onChange={image => set("avatarImage", image)} />}
+      </section>
+      <section role="tabpanel" id="bot-panel-instructions" aria-labelledby="bot-tab-instructions" data-bot-tab="instructions" hidden={tab !== "instructions"}>
       <label>Personality and instructions<textarea aria-label="Personality and instructions" required rows={4} maxLength={4000} value={draft.instructions} onChange={event => set("instructions", event.target.value)} /></label>
+      {memory && <details className="sp-bot-memory"><summary>Memory &amp; history for {draft.name}</summary>{memory}</details>}
+      </section>
+      <section role="tabpanel" id="bot-panel-model" aria-labelledby="bot-tab-model" data-bot-tab="model" hidden={tab !== "model"}>
+      <p className="sp-modal-note">Choose a connection and model for this bot, or keep the app default. Changes apply to new runs.</p>
       <div className="sp-task-fields">
         {/* Choosing a connection used to fill in that connection's first model, which reads as the app having
             picked one at random. It now clears the field: the next control is where the model is chosen. */}
@@ -45,10 +79,14 @@ export default function BotSettings({ bot, bots, endpoints, memory, onClose, onS
           {endpoints.find(item => item.id === draft.endpoint)?.models.map(model => <option key={model} value={model}>{model}</option>)}
         </select></label>
       </div>
+      </section>
+      <section role="tabpanel" id="bot-panel-collaboration" aria-labelledby="bot-tab-collaboration" data-bot-tab="collaboration" hidden={tab !== "collaboration"}>
       <fieldset><legend>Collaboration</legend>{draft.computerAccess ? <p className="sp-modal-note">Troubleshooting runs stay with this bot. Switch bots explicitly for other work.</p> : <><label className="sp-bot-check"><input type="checkbox" checked={draft.handoffs} onChange={event => set("handoffs", event.target.checked)} />Allow this bot to hand the conversation to a teammate</label>
         <p className="sp-modal-note">Choose who this bot can hand off to or ask for a second opinion. Teammates use their own models. Parallel workers return read-only findings; the coordinator compares them and decides the next step.</p>
         {bots.filter(item => item.id !== draft.id).map(item => <label key={item.id} className="sp-bot-check"><input type="checkbox" checked={draft.teammates.includes(item.id)} onChange={event => set("teammates", event.target.checked ? [...draft.teammates, item.id] : draft.teammates.filter(id => id !== item.id))} /><BotAvatar bot={item} />{item.name}<small>{item.description}</small></label>)}</>}
       </fieldset>
+      </section>
+      <section role="tabpanel" id="bot-panel-access" aria-labelledby="bot-tab-access" data-bot-tab="access" hidden={tab !== "access"}>
       <ComputerAccessSettings value={draft.computerAccess} protectedBot={Boolean(bot?.computerAccess)} disabled={busy} onChange={value => set("computerAccess", value)} />
       <fieldset><legend>Tools</legend>
         <label className="sp-bot-check"><input type="checkbox" checked={draft.tools !== undefined} onChange={event => set("tools", event.target.checked ? availableTools : undefined)} />Limit this bot to selected tool groups</label>
@@ -58,8 +96,8 @@ export default function BotSettings({ bot, bots, endpoints, memory, onClose, onS
           return <label key={group.id} className="sp-bot-check"><input type="checkbox" checked={whole} ref={element => { if (element) element.indeterminate = partial; }} onChange={event => set("tools", event.target.checked ? [...new Set([...selected, ...group.tools])] : selected.filter(tool => !group.tools.includes(tool)))} />{group.label} <small>· {group.tools.length}</small></label>;
         })}
       </fieldset>
-      <p className="sp-modal-note">Bot and model settings apply to new runs. Your workspace and personal profile are shared; computer access is configured per bot. General approvals are in Settings &rarr; Agent, and troubleshooting commands always require confirmation. Each bot keeps its own task history and learned notes; an existing schedule keeps its saved model.</p>
-      {memory && <details className="sp-bot-memory"><summary>Memory &amp; history for {draft.name}</summary>{memory}</details>}
+      <p className="sp-modal-note">Bot and model settings apply to new runs. Your workspace and personal profile are shared; computer access is configured per bot. General approvals are below the message field, and troubleshooting commands always require confirmation. Each bot keeps its own task history and learned notes; an existing schedule keeps its saved model.</p>
+      </section>
       </div>
       {error && <p role="alert" className="sp-modal-warn">{error}</p>}
       <footer><button type="button" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" disabled={busy}>{busy ? "Saving…" : "Save bot"}</button></footer>

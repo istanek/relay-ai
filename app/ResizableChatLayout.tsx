@@ -10,9 +10,11 @@ export default function ResizableChatLayout({ children }: { children: ReactNode 
   const handle = useRef<HTMLDivElement>(null);
   const drag = useRef<{ pointer: number; startX: number; startWidth: number; width: number } | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
+  const [navigationOpen, setNavigationOpen] = useState(false);
+  const navigationToggle = useRef<HTMLButtonElement>(null);
   const [maximum, setMaximum] = useState<number>(SIDEBAR_WIDTH.max);
   const width = preview ?? preferences.sidebarWidth;
-  const visibleWidth = Math.min(width, maximum);
+  const visibleWidth = Math.max(SIDEBAR_WIDTH.min, Math.min(width, maximum));
   const clamp = (value: number) => Math.max(SIDEBAR_WIDTH.min, Math.min(maximum, Math.round(value)));
 
   function finish(save: boolean) {
@@ -27,7 +29,7 @@ export default function ResizableChatLayout({ children }: { children: ReactNode 
   useEffect(() => {
     const element = shell.current!;
     const observer = new ResizeObserver(([entry]) => {
-      setMaximum(Math.max(SIDEBAR_WIDTH.min, Math.min(SIDEBAR_WIDTH.max, Math.floor(entry.contentRect.width / 2))));
+      setMaximum(Math.max(SIDEBAR_WIDTH.min, Math.min(SIDEBAR_WIDTH.max, Math.floor(entry.contentRect.width / 3))));
     });
     observer.observe(element);
     const cancel = () => {
@@ -40,7 +42,11 @@ export default function ResizableChatLayout({ children }: { children: ReactNode 
     return () => { observer.disconnect(); window.removeEventListener("blur", cancel); };
   }, []);
 
-  return <div ref={shell} className={`sp-shell${preview === null ? "" : " sp-sidebar-dragging"}`} style={{ "--sp-sidebar-width": `${width}px` } as CSSProperties}>
+  return <div ref={shell} className={`sp-shell${preview === null ? "" : " sp-sidebar-dragging"}${navigationOpen ? " sp-navigation-open" : ""}`} style={{ "--sp-sidebar-width": `${visibleWidth}px` } as CSSProperties}
+    onKeyDown={event => { if (event.key === "Escape" && navigationOpen) { setNavigationOpen(false); navigationToggle.current?.focus(); } }}
+    onClick={event => { if ((event.target as HTMLElement).closest(".sp-sidebar button")) setNavigationOpen(false); }}>
+    <button type="button" ref={navigationToggle} className="sp-mobile-navigation" aria-label={navigationOpen ? "Close navigation" : "Open navigation"} aria-expanded={navigationOpen} aria-controls="conversation-sidebar" onClick={() => setNavigationOpen(value => !value)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={navigationOpen ? "m6 6 12 12M18 6 6 18" : "M4 6h16M4 12h16M4 18h16"} /></svg></button>
+    {navigationOpen && <button type="button" className="sp-navigation-backdrop" aria-label="Dismiss navigation" onClick={() => { setNavigationOpen(false); navigationToggle.current?.focus(); }} />}
     {children}
     <div
       ref={handle}

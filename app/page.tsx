@@ -14,7 +14,7 @@ import { useStreamingReadAloud } from "./useStreamingReadAloud";
 import TasksPanel from "./TasksPanel";
 import BotAvatar from "./BotAvatar";
 import BotSettings from "./BotSettings";
-import BotTasks from "./BotTasks";
+import BotMenu from "./BotMenu";
 import { DEFAULT_BOT, type BotProfile, type BotIdentity } from "@/lib/botTypes";
 import AgentSettings from "./AgentSettings";
 import ApprovalMode from "./ApprovalMode";
@@ -23,6 +23,8 @@ import Dictation from "./Dictation";
 import { ATTACHMENT_ACCEPT } from "@/lib/attachmentTypes";
 import AgentProfile from "./AgentProfile";
 import { ExportObsidianButton } from "./ObsidianSettings";
+import TeamActivity from "./TeamActivity";
+import { taskActivity } from "@/lib/teamActivity";
 import ModelPicker from "./ModelPicker";
 import ResizableChatLayout from "./ResizableChatLayout";
 import ResizableReviewLayout from "./ResizableReviewLayout";
@@ -1273,11 +1275,13 @@ export default function Home() {
   const turnsBeforeTakeover = Math.max(0, handoffTakeoverIndex(turns, activeBotId));
   const botStatus = (botId: string) => {
     const chats = conversations.filter(chat => chat.bot_id === botId);
+    if (chats.some(chat => chat.awaitingApproval)) return "attention";
     if (chats.some(chat => chat.running) || (conversationOwner === botId && running)) return "working";
     const latest = chats.filter(chat => chat.lastRunStatus).sort((a, b) => (b.lastRunEnded ?? 0) - (a.lastRunEnded ?? 0))[0];
-    return latest?.lastRunStatus === "completed" ? "completed" : null;
+    return latest ? taskActivity(latest)?.kind ?? null : null;
   };
   // The card says when the loaded model is the one the active bot uses (the model menu's choice).
+  const [teamOpen, setTeamOpen] = useState(false);
   const pickedModel = activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice;
   const serverUrl = (url: string) => url.replace("localhost", "127.0.0.1").replace(/\/+$/, "");
   const localSelected = Boolean(localServer?.model && pickedModel?.model === localServer.model && endpoints?.some(endpoint => endpoint.id === pickedModel.endpoint && serverUrl(endpoint.baseUrl) === serverUrl(localServer.baseUrl)));
@@ -1291,15 +1295,16 @@ export default function Home() {
     <CodeReviewContext.Provider value={openReview}>
     <ResizableChatLayout>
       <header className="sp-topbar">
+        <BotMenu bots={bots} active={activeBot} open={teamOpen} onOpen={setTeamOpen} disabled={botSaving || routingBusy || (running && !runId)} onSelect={selectBot} onConfigure={setBotEditor} onCreate={() => setBotEditor("new")} status={botStatus} />
         <h1 className="sp-page-title">{tasksOpen ? "Tasks" : agentSettingsOpen ? "Settings" : conversations.find(item => item.id === activeId)?.title || "New chat"}</h1>
+        <TeamActivity conversations={conversations} bots={bots} visibleConversation={!agentSettingsOpen && !tasksOpen && !botEditor && !conversationLoading && !running && openedConversation?.id === activeId ? activeId : null} disabled={botSaving || routingBusy || (running && !runId)} onOpen={async id => { const opened = await openConversation(id); if (opened) setTasksOpen(false); return opened; }} />
+        <div className="sp-header-actions">
         {!agentSettingsOpen && !tasksOpen && running && browserRun && browserTargetForRun(browserRun, activeId, runId) && reviewTarget?.kind !== "browser"
           && <BrowserViewButton onOpen={() => openReview(browserRun)} />}
-        {!agentSettingsOpen && !tasksOpen && activeId && <ExportObsidianButton key={activeId} kind="chat" conversationId={activeId} label="Export chat" disabled={running} />}
+        {!agentSettingsOpen && !tasksOpen && activeId && <ExportObsidianButton key={activeId} kind="chat" conversationId={activeId} label="Export chat" disabled={running} compact />}
 
         <ModelPicker endpoints={endpoints} localServer={localServer} choice={activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice} disabled={botSaving || routingBusy} running={running} runActive={running || conversations.some(chat => chat.running)} onChange={picked => chooseModel(encodeChoice(picked))} onRefresh={() => setSettingsRevision(value => value + 1)} onManage={() => { if (canLeaveEditor()) { setTasksOpen(false); setAgentSettingsOpen(true); } }} onManageLocal={openLocalModels} />
-
-
-
+        </div>
       </header>
 
       <div className="sp-body">
@@ -1310,10 +1315,11 @@ export default function Home() {
             <button type="button" className="sp-rail-item sp-new-chat" onClick={() => { setTasksOpen(false); newConversation(); }} disabled={running && !runId}>
               <span className="sp-plus" aria-hidden="true">+</span><span>New chat</span>
             </button>
-            <button type="button" className="sp-search-chats" aria-label="Search chats" title="Search all chats (Ctrl+K)" disabled={routingBusy || botSaving || (running && !runId)} onClick={openChatSearch}><Glyph name="search" /></button>
+            <button type="button" className="sp-search-chats" aria-label="Search chats" title="Search all chats (Ctrl+K)" disabled={routingBusy || botSaving || (running && !runId)} onClick={openChatSearch}><Glyph name="search" /><span>Search chats</span><kbd>Ctrl+K</kbd></button>
             </div>
 
             <button type="button" className="sp-rail-item" aria-current={tasksOpen ? "page" : undefined} onClick={() => openBotTasks()}><Glyph name="list" /><span>Tasks</span></button>
+            <button type="button" className="sp-rail-item" aria-expanded={teamOpen} onClick={() => setTeamOpen(true)} disabled={botSaving || routingBusy || (running && !runId)}><Glyph name="spark" /><span>Your team</span></button>
             <div className="sp-rail-label sp-bot-chat-label"><BotAvatar bot={activeBot} />{activeBot.name} chats</div>
             {conversations.filter(conversation => (conversation.bot_id || "spark") === activeBotId || conversation.handoffBotIds?.includes(activeBotId)).map((conversation) =>
               renaming === conversation.id ? (
@@ -1382,14 +1388,12 @@ export default function Home() {
         </nav>
 
         <main className="sp-main">
-          <div className="sp-bot-bar"><nav className="sp-bot-tabs" aria-label="Bots">{bots.map(bot => { const status = botStatus(bot.id); return <button key={bot.id} type="button" aria-label={bot.name} aria-pressed={activeBotId === bot.id} disabled={botSaving || (running && !runId)} onClick={() => selectBot(bot.id)}><BotAvatar bot={bot} /><span>{bot.name}</span>{status === "working" && <span className="sp-bot-working" role="img" aria-label="Bot is working" />}{status === "completed" && <span className="sp-bot-completed" role="img" aria-label="Bot completed its latest task">✓</span>}</button>; })}<button type="button" onClick={() => setBotEditor("new")} disabled={botSaving}>+ Bot</button></nav><button className="sp-bot-configure" type="button" disabled={botSaving} onClick={() => setBotEditor(activeBot)} aria-label={`Configure ${activeBot.name}`}>Bot settings</button></div>
-          {!agentSettingsOpen && !tasksOpen && <BotTasks key={activeBotId} botId={activeBotId} onOpen={openBotTasks} />}
       {tasksOpen && <TasksPanel key={`${activeBotId}:${taskToEdit || "list"}`} bot={activeBot} initialTaskId={taskToEdit} endpoints={endpoints ?? []} choice={choice} workspace={workspace?.root} onClose={() => setTasksOpen(false)} onOpenConversation={id => { if (canLeaveEditor()) { setTasksOpen(false); void openConversation(id); } }} />}
-      {agentSettingsOpen && <AgentSettings onBotsImported={setBots} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setAgentSettingsOpen(false); void openConversation(id); }} localModels={localModelsPanel} localConnection={localConnection} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} section={settingsSection} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { catalogRequest.current?.abort(); setLocalConnection(null); setSettingsRevision(value => value + 1); }} />}
+      {agentSettingsOpen && <AgentSettings selectedConnectionId={pickedModel?.endpoint} onBotsImported={setBots} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setAgentSettingsOpen(false); void openConversation(id); }} localModels={localModelsPanel} localConnection={localConnection} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} section={settingsSection} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { catalogRequest.current?.abort(); setLocalConnection(null); setSettingsRevision(value => value + 1); }} />}
           {deleteRecovery && <DeleteConversationRecovery key={`${deleteRecovery.id}:${deleteRecovery.forget}`} recovery={deleteRecovery} disabled={running}
             onClose={() => setDeleteRecovery(null)} onOpenConversation={id => { setTasksOpen(false); void openConversation(id); }} onRetry={() => removeConversation(deleteRecovery.id, deleteRecovery.forget)} />}
           <ResizableReviewLayout hidden={agentSettingsOpen || tasksOpen} panel={reviewTarget && <CodeReview target={reviewTarget} onClose={closeReview} onEditLockChange={onEditLockChange} notice={reviewNotice} />}>
-          <div className="sp-panel">
+          <div className={cx("sp-panel", visibleTurns.length === 0 && !delegation && !historicalBotView && "sp-chat-empty")}>
             {delegation && <div className="sp-delegated-session" role="region" aria-label="Delegated session">
               <div><strong>Delegated session · Read-only</strong><small>{running ? "Live work updates here. " : ""}Continue or stop this task in the parent chat.</small></div>
               <button type="button" onClick={() => void openConversation(delegation.parentConversationId)}>← Back to parent chat</button>
@@ -1399,12 +1403,7 @@ export default function Home() {
             <div className="sp-stream" ref={stick.scrollerRef}>
               <div className={cx("sp-stream-content", visibleTurns.length === 0 && "empty")} ref={stick.contentRef}>
               {visibleTurns.length === 0 ? (
-                <div className="sp-intro">
-                  <span className="sp-intro-spark"><BotAvatar bot={activeBot} /></span><h1>What shall we work on?</h1>
-                  <p>
-                    {activeBot.name} · {activeBot.description}
-                  </p>
-                </div>
+                null
               ) : (
                 visibleTurns.map(turn => <ChatTurn key={turn.id} turn={turn} bot={activeBot} historical={historicalBotView} coding={turn.id === lastVisibleTurnId ? displayedCoding ?? undefined : undefined} searchMessageId={searchTarget?.conversationId === activeId ? searchTarget.messageId : undefined}
                   canContinue={!delegation && !running && turn.id === lastVisibleTurnId} onOpenBot={openBotView} onReviewFile={openReview}
@@ -1422,6 +1421,12 @@ export default function Home() {
             {!historicalBotView && running && contract && <p className="sp-context-note">Task: {contract.objective}</p>}
             {historicalBotView && <div className="sp-delegated-context"><div><strong>Task transferred to {bots.find(bot => bot.id === conversationOwner)?.name || conversationOwner}</strong><small>This is {activeBot.name}'s handoff history. Continue in the recipient's chat.</small></div><button type="button" onClick={() => activeId && void openConversation(activeId)}>Open current task</button></div>}
             {!delegation && !historicalBotView && <div className="sp-composer-wrap">
+              {visibleTurns.length === 0 && (                <div className="sp-intro">
+                  <span className="sp-intro-spark"><BotAvatar bot={activeBot} /></span><h1>What shall we work on?</h1>
+                  <p>
+                    {activeBot.name} · {activeBot.description}
+                  </p>
+                </div>)}
               {running && activeId && runId && <ToolApproval key={`${activeId}:${runId}`} conversationId={activeId} runId={runId} />}
               <div className="sp-composer">
                 {(pending.length > 0 || uploading || uploadError) && <div className="sp-staged">
@@ -1458,6 +1463,9 @@ export default function Home() {
                     aria-label={running ? "Stop agent" : "Send message"}><span aria-hidden="true">{running ? stopping || !runId ? "…" : "■" : "↑"}</span></button>
                 </div>
               </div>
+              {visibleTurns.length === 0 && !draft.trim() && pending.length === 0 && <div className="sp-start-suggestions" aria-label="Start a conversation">
+                {[["Explore a topic", "Help me research "], ["Build something", "Help me build "], ["Work with a file", "Help me work with this file: "]].map(([label, text]) => <button type="button" key={label} disabled={routingBusy || conversationLoading} onClick={() => { setDraft(text); inputRef.current?.focus(); }}>{label}</button>)}
+              </div>}
               {shownCodingTeam && <div className="sp-coding-mode" role="status"><span>{shownCodingWorker} writes code · {shownCodingReviewer} reviews</span></div>}
               {codingRoutingNotice && <p className="sp-coding-routing-notice" role="status">{codingRoutingNotice}</p>}
               <div className="sp-composer-meta"><span>{routingChecking ? <span role="status">Choosing who handles this task…</span> : running ? "Enter queues for the next step · Ctrl+Enter sends now · ■ stops" : "Enter to send · Shift+Enter for a new line · C dictates (Esc leaves the box)"}</span><ApprovalMode /><span>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span></div>

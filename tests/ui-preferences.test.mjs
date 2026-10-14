@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { closeDb } from "../lib/db.ts";
+import { closeDb, setSetting } from "../lib/db.ts";
 import { uiPreferences, saveUiPreferences } from "../lib/uiPreferences.ts";
 import { PATCH } from "../app/api/ui-preferences/route.ts";
 import { REVIEW_THRESHOLDS, runNotice, reviewSummary } from "../lib/reviewPresentation.ts";
@@ -22,6 +22,15 @@ test("theme, pins and sidebar width survive database reopen and independent pref
   saveUiPreferences({ theme: "black" }); assert.equal(uiPreferences().theme, "black", "the black appearance is a saved choice like the others");
   saveUiPreferences({ theme: "system" }); assert.deepEqual(uiPreferences().pinnedModels, [pins[1]]);
 });
+test("legacy sidebar widths are clamped while new out-of-range writes are rejected", () => {
+  setup();
+  for (const [stored, expected] of [[180, 224], [560, 360], [300, 300]]) {
+    setSetting("ui.preferences", JSON.stringify({ theme: "black", sidebarWidth: stored }));
+    assert.equal(uiPreferences().sidebarWidth, expected); assert.equal(uiPreferences().theme, "black");
+  }
+  for (const sidebarWidth of [223, 361]) assert.throws(() => saveUiPreferences({ sidebarWidth }));
+});
+
 test("invalid UI preferences are rejected atomically without losing saved pins", () => {
   setup(); saveUiPreferences({ pinnedModels: [{ endpoint: "offline", model: "keep-me" }] });
   const before = uiPreferences();
