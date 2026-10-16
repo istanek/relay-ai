@@ -47,7 +47,7 @@ export function runStats(ledger: RunLedger, started: number, endpointLabel: stri
 }
 
 /** Repeated inspections need measured ranges/content rather than exact argument equality; only repeated actions trip the identical-call guard. */
-export const INSPECTION_TOOLS: ReadonlySet<string> = new Set(["read_file", "search_files", "list_files", "view_image", "obs_recall", "history_recall", "session_search", "web_search", "fetch_page", "gmail_search", "gmail_read_thread", "gmail_read_messages", "drive_search", "drive_read_document", "calendar_list_calendars", "calendar_list_events"]);
+export const INSPECTION_TOOLS: ReadonlySet<string> = new Set(["read_file", "search_files", "list_files", "view_image", "view_shared_screen", "obs_recall", "history_recall", "session_search", "web_search", "fetch_page", "gmail_search", "gmail_read_thread", "gmail_read_messages", "drive_search", "drive_read_document", "calendar_list_calendars", "calendar_list_events"]);
 
 /** When a tool's wait for another chat's workspace gives up (lib/toolOperations.ts): the run keeps its closing reserve. */
 export const waitDeadline = (ctx: Pick<RunContext, "remainingMs" | "summaryReserveMs">): number | undefined =>

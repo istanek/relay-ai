@@ -1,5 +1,83 @@
 # What to do next
 
+## After 2.1.0
+
+The four Jev assistance items below are included in 2.1.0, together with Fixer
+images and screen sharing. See [release notes](RELEASE-2.1.0.md).
+
+- Measure the new development and held-out fixtures against live Jev separately
+  from mock integration tests before tuning decision thresholds.
+- Validate x64 on a physical Intel/AMD Windows machine; this ARM64 test host
+  uses Windows x64 emulation.
+- Consider bounded Fixer window interaction, starting with log scrolling, as a
+  separate future feature. Sharing currently reads frames and grants no input control.
+
+
+## After 2.0.0: Jev decision quality and skill suggestions
+
+**15 October 2026 - all four items implemented for the next release preview.**
+See [implementation, evaluation and limits](JEV-ASSISTANCE.md). This includes a
+40-case multilingual development/held-out fixture, advisory skill/tool
+suggestions, validated choice distributions and bounded external-content checks.
+Mock regression and production-build evidence is recorded in the technical
+handoff. A new live quality measurement remains separate: do not infer model
+accuracy from successful mock calls or lower confidence thresholds without data.
+
+The order below preserves the approved scope. Older dated sections are historical
+checkpoints; their open-item statements must be checked against the latest
+[technical handoff](TECHNICAL-HANDOFF.md).
+
+1. **Expand decision-quality evaluation first.** Extend the existing
+   `scripts/jev-quality.mjs` production-path evaluation and CZ/EN fixtures with
+   sanitized cases from the user's failures: Einstein versus Elon, coding
+   continuation versus questions about existing code, Fixer versus Mia, explicit
+   requests to keep the current bot, and ambiguous or context-dependent requests.
+   Include paraphrases, other languages and unchanged control cases. Keep a
+   held-out set separate from cases used to tune descriptions or thresholds.
+   Compare per-case decisions, mistaken transfers, unnecessary abstentions,
+   missing evidence and service failures; measure latency and reported usage.
+   Recheck the full set after changes to bot descriptions, questions or thresholds.
+   Existing baseline: the 13 October bounded live smoke used 20 calls with matching
+   expected outcomes; this is not broad accuracy or confidence calibration.
+
+2. **Add advisory skill/tool suggestions after establishing that baseline.**
+   Start by suggesting relevant installed skills or permitted tool groups to the
+   working agent. Evaluate a shortlist followed by a more detailed comparison,
+   including an explicit no-match result. Keep existing capabilities available
+   when Jev is uncertain or unavailable; do not hide needed tools or grant new
+   permissions. Measure selection quality and total request latency/token usage
+   before considering selective loading. Account for prompt-cache stability and
+   local-model context costs rather than assuming fewer tools is always faster.
+
+3. **Evaluate uncertainty and fallback handling.** Test overlapping candidates
+   and probability split between similar options. Compare the current confidence
+   gates with task-specific probabilities or separate judgments where appropriate;
+   do not lower thresholds blindly or sum unrelated outcomes. Preserve the
+   distinction between missing evidence, disagreement and service outage. Any
+   future fallback model needs its own evaluated policy; generated confidence
+   must not be treated as interchangeable with Jev probabilities.
+
+4. **Explore targeted checks for suspicious external instructions later.**
+   Assess a bounded advisory check before selected external content is used,
+   building on existing source checks and instruction/data separation. Evaluate
+   both attacks and benign quoted instructions, false alarms and added latency.
+   A Jev judgment never authorizes an action or replaces application access rules.
+
+Code validation remains with the orchestrator and actual tests. Jev remains
+advisory and must not resume automatic answer rewriting or repair loops.
+These changes do not alter the published 2.0.0 release.
+
+References informing the plan:
+
+- [Kiva's Jev migration experience](https://zenn.dev/kiva/articles/c325f91bd8eab8):
+  adapt per-case before/after evaluation, explicit candidate scope, probability
+  handling and fallback checks. Its small authored datasets and reported speed,
+  cost and accuracy results are external observations, not Relay AI measurements.
+- [TypeSafe skill suggestion](https://docs.typesafe.ai/cookbooks/skill_suggestion):
+  evaluate shortlist/recheck and no-match behavior as an advisory pattern.
+- [TypeSafe confidence](https://docs.typesafe.ai/confidence): distinguish
+  confidence from outcome probabilities and validate thresholds on our own cases.
+
 **12 October 2026 — user-test fixes and a research extension.** Coding now renders
 one chronological main/worker/review timeline, with explicit pending review and a
 durable review request reserve. Acceptance checks reject nested inline PowerShell

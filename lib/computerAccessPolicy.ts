@@ -1,7 +1,7 @@
 import type { ComputerAccess } from "./botTypes";
 
 const diagnosticTools = new Set([
-  "computer_info", "computer_files", "list_files", "read_file", "search_files", "view_image",
+  "computer_info", "computer_files", "list_files", "read_file", "search_files", "view_image", "view_shared_screen",
   "web_search", "fetch_page", "x_search", "obs_recall", "read_skill", "update_plan", "history_recall", "session_search",
 ]);
 const commandTools = new Set(["run_command", "ensure_runtime"]);

@@ -163,7 +163,8 @@ try {
   const section = settings.locator("details").filter({ has: page.locator("summary", { hasText: /^Portable Fixer$/ }) });
   await section.getByRole("combobox", { name: "Saved connection", exact: true }).selectOption("nvidia");
   await section.getByRole("searchbox", { name: "Search models", exact: true }).fill("portable-app");
-  await section.getByRole("combobox", { name: "Portable model", exact: true }).selectOption(model);
+  await section.getByRole("group", { name: "Matching models", exact: true }).getByRole("button", { name: model, exact: true }).click();
+  assert.equal(await section.getByRole("combobox", { name: "Portable model", exact: true }).inputValue(), model);
   const exportButton = section.getByRole("button", { name: "Export Fixer app", exact: true });
   const pickButton = section.getByRole("button", { name: "Choose folder…", exact: true });
   const fillPassword = async () => {

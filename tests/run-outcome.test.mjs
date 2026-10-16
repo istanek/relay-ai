@@ -90,7 +90,7 @@ test("abstention: Jev without a clear judgment completes the run, visibly not ve
   writeFileSync(join(temp.path, "notes.md"), "alpha\nbeta\n");
   process.env.AGENT_AUTO_LEARN = "true";
   const { run, rows } = await task();
-  assert.equal(jev.requests.length, 1, "One review and no repair: an abstention is not a concern.");
+  assert.equal(jev.requests.filter(body => body.questions?.addresses_request).length, 1, "One final review and no repair: an abstention is not a concern.");
   assert.deepEqual([run.status, run.error], ["completed", ""]);
   const review = runReview(run);
   assert.equal(review.status, "uncertain"); assert.equal(reviewRoute(review), "not_verified");
@@ -114,7 +114,7 @@ test("needs_review: a Jev concern remains advisory with one unchanged answer and
   const { provider, jev } = await setup((_body, response, count) => reply(response, { content: `All tests passed (attempt ${count}).` }), { unsupported_completion: .95 });
   const { run, rows } = await task("Run the tests.");
   assert.equal(run.status, "needs_review");
-  assert.equal(provider.requests.length, 1); assert.equal(jev.requests.length, 1, "A concern records one advisory review without another model round.");
+  assert.equal(provider.requests.length, 1); assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 1, "A concern records one advisory review without another model round.");
   assert.equal(rows.filter(row => row.role === "assistant" && ["rejected", "corrected"].includes(row.state)).length, 0);
   assert.deepEqual(rows.filter(row => row.role === "assistant" && row.content.trim()).map(row => row.content), ["All tests passed (attempt 1)."], "The original answer is retained unchanged.");
   const review = runReview(run);
@@ -126,7 +126,7 @@ test("needs_review: a Jev concern remains advisory with one unchanged answer and
 test("needs_review: an answer that explains a blocker goes to the user without a repair", async () => {
   const { provider, jev } = await setup((_body, response) => reply(response, { content: "I could not open the repository: access was denied." }), { addresses_request: "explains_blocker" });
   const { run } = await task("Update the repository README.");
-  assert.equal(run.status, "needs_review"); assert.equal(provider.requests.length, 1); assert.equal(jev.requests.length, 1);
+  assert.equal(run.status, "needs_review"); assert.equal(provider.requests.length, 1); assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 1);
   const review = runReview(run);
   assert.equal(reviewRoute(review), "needs_review"); assert.equal(reviewSummary(review).label, "Jev: blocker explained"); assert.match(run.error, /explaining a blocker/);
   assert.equal(runNotice(run), null, "The answer states its blocker itself; the run still offers Continue because it needs review.");
@@ -209,7 +209,7 @@ test("needs_review: an abstention whose probabilities lean toward an unsupported
   // End to end: no repair (leaning is not a concern), and the banner, the run's reason and its Jev step name the judgment that leans and where.
   const { provider, jev } = await setup((_body, response) => reply(response, { content: "The report is written." }), { unsupported_completion: .72 });
   const { run, rows } = await task("Write the report.");
-  assert.equal(run.status, "needs_review"); assert.equal(provider.requests.length, 1); assert.equal(jev.requests.length, 1);
+  assert.equal(run.status, "needs_review"); assert.equal(provider.requests.length, 1); assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 1);
   const reason = "Jev could not decide, but leans toward a problem: Possible unsupported completion claim (leaning Flagged).";
   assert.match(runReview(run).detail, /^No clear judgment on: Possible unsupported completion claim\./, "Jev's own verdict stays in the receipt as it was.");
   assert.equal(run.error, reason, "The run's reason says that Jev leans toward a problem, not that it had no clear judgment.");
@@ -286,7 +286,7 @@ test("a stored review keeps the margin it was routed at: retuning PROBLEM_LEAN n
   // A fresh review stores the lean margin in force with its thresholds, and the run is routed at it.
   const { jev } = await setup((_body, response) => reply(response, { content: "The report is written." }), { unsupported_completion: .72 });
   const { run } = await task("Write the report.");
-  assert.equal(jev.requests.length, 1); assert.equal(run.status, "needs_review");
+  assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 1); assert.equal(run.status, "needs_review");
   assert.deepEqual(runReview(run).thresholds, REVIEW_THRESHOLDS); assert.equal(REVIEW_THRESHOLDS.problemLean, PROBLEM_LEAN);
   // Reviews routed at another margin read at their own: route, badge, banner and receipt row agree with how each run ended.
   const at = (problemLean, answers) => ({ ...stored(answers), thresholds: { ...REVIEW_THRESHOLDS, problemLean } });
@@ -346,8 +346,9 @@ test("regression: the recorded phase C \"criterion not shown\" abstention comple
   }
   // Three judgments per run now, not one: the request before any work, the contract the moment it is written, and
   // the finished answer. Only the last of them can change the run's outcome.
-  assert.equal(jev.requests.length, 6);
-  assert.deepEqual(jev.requests.slice(0, 2).map(item => Object.keys(item.questions).sort().join(",")),
+  const reviewRequests = jev.requests.filter(body => !body.questions?.tool_group && !body.questions?.override && !body.questions?.request_brief);
+  assert.equal(reviewRequests.length, 6);
+  assert.deepEqual(reviewRequests.slice(0, 2).map(item => Object.keys(item.questions).sort().join(",")),
     ["checkable_outcome", "acceptance_checkable,objective_fits_request"]);
 });
 
@@ -393,7 +394,7 @@ test("completed: an abstention between step R's cuts and the owner's 2026-10-01 
     assert.deepEqual([reviewSummary(review).label, runNotice(run), rows.findLast(row => row.name === "review_answer").state], ["Jev: not verified", null, "unverified"], label);
     assert.equal(reviewRoute(review, UNRECORDED_LEAN), "needs_review", `${label}: at step R's 0.60 the same answers needed review`);
   }
-  assert.equal(jev.requests.length, 2, "No repair round: an abstention is not a concern.");
+  assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 2, "No repair round: an abstention is not a concern.");
 });
 
 test("needs_review: an advisory concern on excerpted evidence retains its first answer and warning after reopening", async () => {
@@ -405,7 +406,7 @@ test("needs_review: an advisory concern on excerpted evidence retains its first 
   const { run, rows } = await task("Run the checks and report the result.");
   assert.equal(run.status, "needs_review");
   assert.equal(provider.requests.length, 2, "One read_file tool round and one answer; no corrective model round.");
-  assert.equal(jev.requests.length, 1);
+  assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 1);
   const review = runReview(run);
   assert.deepEqual([review.status, review.gaps.includes("evidence_truncated"), reviewRoute(review), reviewSummary(review).label], ["concern", true, "needs_review", "Jev: concern found"]);
   assert.equal(run.error, review.detail);
@@ -444,7 +445,7 @@ test("historical corrected and withdrawn answers keep their original review step
     assert.equal(Boolean(original.withdrawn), state === "rejected");
     assert.ok(parts.some(part => part.content === "The available evidence does not confirm every check."));
   }
-  assert.equal(provider.requests.length, 0); assert.equal(jev.requests.length, 0, "Historical rendering makes no new provider requests.");
+  assert.equal(provider.requests.length, 0); assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 0, "Historical rendering makes no new provider requests.");
 });
 
 test("needs_review: a repeated action loop ends the run before any review could complete it", async () => {
@@ -453,7 +454,7 @@ test("needs_review: a repeated action loop ends the run before any review could 
     : reply(response, { content: "Closing summary: the task remains unfinished." }));
   const { run } = await task("Do the task.");
   assert.equal(run.status, "needs_review"); assert.equal(run.error, "Stopped a repeated tool-call loop with no progress. The task remains unfinished.");
-  assert.equal(jev.requests.length, 0, "The closing answer after a loop is not reviewed; Jev supporting it could not change the status.");
+  assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 0, "The closing answer after a loop is not reviewed; Jev supporting it could not change the status.");
   assert.equal(runReview(run), null); assert.equal(runNotice(run).title, "Review needed");
 });
 
@@ -463,7 +464,7 @@ test("needs_review: failed checks keep the answer from ever reaching Jev", async
     : reply(response, { content: "Everything is complete and working." }), {}, { LLM_MAX_ROUNDS: "20" });
   const { run, rows } = await task("Create a page with valid inline JSON.", { maxRounds: 10 });
   assert.equal(run.status, "needs_review");
-  assert.equal(jev.requests.length, 0, "The review runs only after the checks pass.");
+  assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 0, "The review runs only after the checks pass.");
   assert.equal(JSON.parse(run.receipt).verification.passed, false); assert.ok(rows.some(row => row.name === "verify_task" && row.state === "error"));
   assert.equal(runNotice(run).title, "Checks failed");
 });
@@ -483,7 +484,7 @@ test("needs_review: an unfinished handoff is decided before Jev is consulted", a
   assert.equal(await evaluateFinalAnswer(deps, stale("stored-1")), "continue", "The first stale acknowledgement gets its one correction.");
   assert.equal(await evaluateFinalAnswer(deps, stale("stored-2")), "break");
   assert.equal(verdict.status, "needs_review"); assert.match(verdict.finalReason, /The transfer to Mia was approved, but the recipient did not continue the task/);
-  assert.equal(jev.requests.length, 0, "No review can turn an unfinished handoff into a completed one.");
+  assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 0, "No review can turn an unfinished handoff into a completed one.");
 });
 
 test("scheduled: a completed run Jev could not verify counts as delivered, as needs_review does", async () => {
@@ -492,7 +493,7 @@ test("scheduled: a completed run Jev could not verify counts as delivered, as ne
   db().prepare("UPDATE scheduled_tasks SET consecutive_failures=2 WHERE id=?").run(hourly.id);
   changeTask(hourly.id, "run"); tickTasks(Date.now()); await settleTasks();
   const [run] = taskHistory(hourly.id), saved = scheduledTasks().find(item => item.id === hourly.id);
-  assert.equal(jev.requests.length, 1); assert.equal(run.status, "completed"); assert.equal(reviewRoute(runReview(run)), "not_verified");
+  assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 1); assert.equal(run.status, "completed"); assert.equal(reviewRoute(runReview(run)), "not_verified");
   assert.deepEqual([saved.consecutive_failures, saved.enabled, saved.last_error, saved.active_run], [0, 1, "", null], "Delivered: the failure count resets and the schedule stays on.");
 });
 
@@ -526,7 +527,7 @@ test("a delegating parent is told that its worker's answer was not verified", as
   cleanups.push(() => { stopRun(entry.run.id); finishRun(entry.run.id, "stopped"); entry.dispose(); });
   const events = [];
   const [worker] = await delegateTasks([{ title: "Config", prompt: "Find the port." }], { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal, emit: event => events.push(event) });
-  assert.equal(jev.requests.length, 1); assert.equal(worker.status, "completed");
+  assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 1); assert.equal(worker.status, "completed");
   assert.equal(worker.review, "Jev could not verify this answer; not a concern, but unconfirmed.");
   assert.deepEqual([events.at(-1).detail, events.at(-1).state], ["Worker completed · Jev: not verified", "unverified"], "The worker's step carries the same neutral mark as the badge.");
 });

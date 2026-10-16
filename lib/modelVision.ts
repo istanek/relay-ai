@@ -48,6 +48,9 @@ export function managedModelSnapshot(file: string, root: string): ModelSnapshot 
   }
 }
 
+const modelFamily = (path: string) => basename(path).replace(/\.gguf$/i, "").replace(/-\d+-of-\d+$/i, "")
+  .replace(/[-_](?:BF16|F16|F32|(?:UD-)?(?:I?Q|TQ)[1-8](?:_[A-Z0-9]+)*|(?:MXFP|NVFP)[48](?:_MOE)?)$/i, "").toLowerCase();
+
 export function selectImageProjector(files: ModelFile[], modelPath?: string): ModelFile | undefined {
   const candidates = files.filter(file => isImageProjector(file.path));
   if (!candidates.length) return;
@@ -58,17 +61,22 @@ export function selectImageProjector(files: ModelFile[], modelPath?: string): Mo
     // Unknown/named projectors still require explicit pairing; prefer F16 for
     // compatibility rather than downloading the larger F32 alternative.
     const folders = new Set(candidates.map(file => file.path.split("/").slice(0, -1).join("/")));
-    if (folders.size !== 1 || !candidates.every(file => /^mmproj-(?:F16|BF16|F32)\.gguf$/i.test(basename(file.path))) || !candidates.some(file => basename(file.path).toLowerCase() === "mmproj-f16.gguf")) throw new Error("This repository has several image projectors with ambiguous model pairing. Use a repository with one matching projector or configure the runtime manually.");
-    selected = candidates.find(file => basename(file.path).toLowerCase() === "mmproj-f16.gguf")!;
+    const canonical = candidates.every(file => /^mmproj-(?:F16|BF16|F32)\.gguf$/i.test(basename(file.path))) && candidates.some(file => basename(file.path).toLowerCase() === "mmproj-f16.gguf");
+    // Some converters put the full model name before the projector precision.
+    // Treat those as alternatives only with an exact family match to the chosen
+    // weights. Never use fuzzy name similarity to pair different models.
+    const named = Boolean(modelPath) && candidates.every(file => /^mmproj-.+-(?:F16|BF16|F32|Q8_0)\.gguf$/i.test(basename(file.path))
+      && modelFamily(basename(file.path).replace(/^mmproj-/i, "")) === modelFamily(modelPath!));
+    if (folders.size !== 1 || (!canonical && !named)) throw new Error("This repository has several image projectors with ambiguous model pairing. Use a repository with one matching projector or configure the runtime manually.");
+    const rank = (file: ModelFile) => ["F16", "BF16", "F32", "Q8_0"].indexOf(basename(file.path).match(/-(F16|BF16|F32|Q8_0)\.gguf$/i)![1].toUpperCase());
+    selected = [...candidates].sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path))[0];
   }
   modelRelativePath(selected.path);
   const directory = selected.path.split("/").slice(0, -1).join("/");
   if (modelPath && directory && !modelPath.startsWith(directory + "/")) throw new Error("The available image projector belongs to a different model directory. Configure an explicit matching runtime instead.");
   if (modelPath) {
-    const family = (path: string) => basename(path).replace(/\.gguf$/i, "").replace(/-\d+-of-\d+$/i, "")
-      .replace(/[-_](?:BF16|F16|F32|(?:UD-)?(?:I?Q|TQ)[1-8](?:_[A-Z0-9]+)*|MXFP[48](?:_MOE)?)$/i, "").toLowerCase();
-    const families = new Set(files.filter(file => isModelWeightFile(file.path) && (!directory || file.path.startsWith(directory + "/"))).map(file => family(file.path)));
-    if (families.size > 1 || families.size === 1 && !families.has(family(modelPath))) throw new Error("This repository contains different model families without an explicit image-projector mapping. Automatic image preparation cannot safely pair them; configure the matching runtime manually.");
+    const families = new Set(files.filter(file => isModelWeightFile(file.path) && (!directory || file.path.startsWith(directory + "/"))).map(file => modelFamily(file.path)));
+    if (families.size > 1 || families.size === 1 && !families.has(modelFamily(modelPath))) throw new Error("This repository contains different model families without an explicit image-projector mapping. Automatic image preparation cannot safely pair them; configure the matching runtime manually.");
   }
   if (!Number.isSafeInteger(selected.bytes) || selected.bytes <= 0 || !(/^[a-f0-9]{64}$/.test(selected.sha256 || "") || /^[a-f0-9]{40}$/.test(selected.blobId || ""))) throw new Error("The image projector needs a verified size and checksum in the pinned repository manifest.");
   return selected;

@@ -104,6 +104,36 @@ test("new prepare downloads one pinned projector, accounts for its bytes, and ne
   assert.equal(await preparedProjector(inventory[0].file, modelHome()), join(done.destination, "mmproj-F16.gguf"));
 });
 
+test("named Nemotron projectors pair with NVFP4 weights and exclude correction/draft components", async () => {
+  setup(); const h = await hub();
+  // File layout read from ggml-org/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-GGUF
+  // at 3c91ad1be60865386af92e8147dafb32470b097d. Bytes here are tiny mock payloads.
+  const family = "NVIDIA-Nemotron-3.5-Super-VL-120B-A12B", selected = `${family}-NVFP4.gguf`;
+  h.state.files = new Map([
+    ...["BF16", "NVFP4", "Q4_0", "Q8_0"].map(quant => [`${family}-${quant}.gguf`, weight]),
+    [`lilicorr-${family}-NVFP4.gguf`, Buffer.from("correction")],
+    [`mtp-${family}-BF16.gguf`, Buffer.from("draft")],
+    [`mmproj-${family}-Q8_0.gguf`, Buffer.from("quantized projector")],
+    [`mmproj-${family}-BF16.gguf`, pixels],
+  ]);
+  assert.equal(isModelWeightFile(`lilicorr-${family}-NVFP4.gguf`), false);
+  const fit = await checkModelDownload("owner/model", revision, "gguf", selected);
+  assert.deepEqual(fit.imageComponent, { file: `mmproj-${family}-BF16.gguf`, bytes: pixels.length });
+  assert.equal(fit.downloadBytes, weight.length + pixels.length);
+  h.requests.length = 0;
+  const job = await startModelDownload("owner/model", revision, "gguf", selected, { autoSetup: false });
+  const done = await settled(job.id); assert.equal(done.status, "completed", done.error);
+  const metadata = JSON.parse(readFileSync(join(done.destination, "spark-model.json"), "utf8"));
+  assert.deepEqual(metadata.files, [selected, `mmproj-${family}-BF16.gguf`]);
+  assert.equal(h.requests.filter(url => url.includes("/resolve/")).length, 2);
+  assert.equal(await preparedProjector(join(done.destination, selected), modelHome()), join(done.destination, `mmproj-${family}-BF16.gguf`));
+  const files = [...h.state.files].map(([path, body]) => descriptor(path, body));
+  assert.throws(() => selectImageProjector(files, "Other-NVFP4.gguf"), /ambiguous/);
+  assert.throws(() => selectImageProjector([...files, descriptor("mmproj-Other-BF16.gguf")], selected), /ambiguous/);
+  assert.throws(() => selectImageProjector(files.map(file => file.path.startsWith("mmproj-") ? { ...file, path: `other/${file.path}` } : file), selected), /different model directory/);
+  assert.throws(() => selectImageProjector(files.map(file => file.path === `mmproj-${family}-BF16.gguf` ? { ...file, sha256: undefined } : file), selected), /checksum/);
+});
+
 test("existing snapshot adds only the missing component, reuses verified files, and repairs a missing component", async () => {
   setup(); const h = await hub(), s = snapshot(), before = readFileSync(s.file);
   assert.equal(modelImageSupport(s.file, modelHome()).status, "unprepared");

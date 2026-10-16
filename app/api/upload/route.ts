@@ -3,6 +3,7 @@ import { saveFailure, stashUpload, uploadName } from "@/lib/attachmentFiles";
 import { harnessSettings } from "@/lib/harnessSettings";
 import { log } from "@/lib/log";
 import type { Attachment } from "@/lib/types";
+import { isPortableFixer } from "@/lib/portableFixer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,6 +27,10 @@ export async function POST(request: Request) {
   const files = form.getAll("files").filter((entry): entry is File => entry instanceof File);
   if (!files.length) {
     return Response.json({ error: "No files in the request." }, { status: 400 });
+  }
+  if (isPortableFixer() && (files.length > 20 || files.some(file => !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type) || file.size > 10 * 1024 * 1024)
+    || files.reduce((total, file) => total + file.size, 0) > 20 * 1024 * 1024)) {
+    return Response.json({ error: "Attach PNG, JPEG, WebP or GIF images only (10 MB per image, 20 MB total, at most 20 images)." }, { status: 400 });
   }
 
   // The composer marks pasted pictures: those arrive as "image.png" and get a readable name instead.

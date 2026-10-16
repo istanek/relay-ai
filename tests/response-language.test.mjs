@@ -5,6 +5,16 @@ import { responseLanguageReminder } from "../lib/prompts.ts";
 
 const code = text => detectLanguage(text)?.code ?? null;
 
+test("pasted terminal evidence keeps Czech, but surrounding language changes still work", () => {
+  const history = ["muzes mi prosim opravit instalaci"];
+  const transcript = "PS C:\\Users\\tester> python --version\npython : The term 'python' is not recognized as the name of a cmdlet, function, script file, or operable program.\nCheck the spelling of the name and try again.";
+  assert.equal(code(transcript), null);
+  assert.equal(responseLanguage([...history, transcript])?.code, "cs");
+  assert.equal(responseLanguage([...history, "npm ERR! This is not supported by the current installation\nnpm ERR! Try again with the correct version"])?.code, "cs");
+  assert.equal(responseLanguage([...history, `${transcript}\n\nPlease explain this in English.`])?.code, "en");
+  assert.equal(responseLanguage([...history, `\u0060\u0060\u0060powershell\n${transcript}\n\u0060\u0060\u0060\nPlease explain this in English.`])?.code, "en");
+});
+
 test("a message in either language is read for what it is, with or without diacritics", () => {
   assert.equal(code("can you check draw_generator project and tell me if there is anything we could improve?"), "en");
   assert.equal(code("muzes se podivat na ten projekt a rict mi jestli je tam neco co bychom mohli zlepsit?"), "cs");

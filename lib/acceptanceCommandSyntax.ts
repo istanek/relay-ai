@@ -114,5 +114,10 @@ export async function assertAcceptanceCommandSyntax(checks: TaskContract["checks
   const issues = await acceptanceCommandSyntax(checks, signal, workspace);
   if (!issues.length) return;
   const first = issues[0];
-  throw new Error(`Invalid acceptance command in check ${first.checkIndex + 1}: PowerShell ${first.code} at line ${first.line}, column ${first.column}: ${first.message.slice(0, 300)} The contract was not saved. Correct the command syntax and submit the contract again before starting work. Commands already run in PowerShell; write the check directly instead of nesting powershell -Command.`);
+  const guidance = first.code === "NestedPowerShellCommand"
+    ? "Commands already run in PowerShell; write the check directly instead of nesting powershell -Command."
+    : first.code === "CommandNotFound"
+      ? "Use an installed executable or an explicit script path. Do not create a dummy command merely to pass this check."
+      : String.raw`Check quoting before the reported position: PowerShell does not use backslash to escape quotes. Brackets are valid inside a correctly quoted string; do not remove regex character classes merely to silence the parser. For complex embedded JavaScript/regex, use an explicit check script path instead of nested inline quotes; the script can be created before verification. Preserve the original acceptance condition when repairing syntax; do not weaken it.`;
+  throw new Error(`Invalid acceptance command in check ${first.checkIndex + 1}: PowerShell ${first.code} at line ${first.line}, column ${first.column}: ${first.message.slice(0, 300)} The contract was not saved. Correct the command syntax and submit the contract again before starting work. ${guidance}`);
 }

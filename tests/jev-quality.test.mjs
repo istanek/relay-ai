@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { evaluateQuality, measuredUsage, qualityLatency, qualitySummary, qualityTransport, routingOutcome, sourceOutcome, validateQualityFixture } from "../scripts/jev-quality-core.mjs";
+import { compareQualityReports, selectQualitySplit, evaluateQuality, measuredUsage, qualityLatency, qualitySummary, qualityTransport, routingOutcome, sourceOutcome, validateQualityFixture } from "../scripts/jev-quality-core.mjs";
 import { buildReviewScenario, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 import * as db from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
@@ -10,6 +10,20 @@ import { automaticTaskRoute } from "../lib/taskRouting.ts";
 import { reviewAnswer } from "../lib/typesafe.ts";
 
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/jev-quality-2026-10-13.json", import.meta.url), "utf8"));
+test("v2 evaluation keeps multilingual heldout cases separate", () => {
+  const expanded = validateQualityFixture(JSON.parse(readFileSync(new URL('./fixtures/jev-quality-v2.json', import.meta.url), 'utf8')));
+  const dev = selectQualitySplit(expanded, 'development'), heldout = selectQualitySplit(expanded, 'heldout');
+  const devIds = new Set(['routing', 'sources', 'suggestions', 'content'].flatMap(k => dev[k]).map(x => x.id));
+  for (const row of ['routing', 'sources', 'suggestions', 'content'].flatMap(k => heldout[k])) assert.ok(!devIds.has(row.id));
+  assert.equal(expanded.routing.length, 20); assert.equal(expanded.sources.length, 8);
+  assert.ok(new Set(expanded.routing.map(r => r.lang)).size >= 5);
+  assert.ok(expanded.routing.some(r => r.codingHistory)); assert.ok(expanded.routing.some(r => r.expected === 'specialist:fixer'));
+  assert.throws(() => selectQualitySplit(expanded, 'invalid'));
+  const comparison = compareQualityReports({ routing: [{ id: 'case', actual: 'specialist:news' }] }, { routing: [{ id: 'case', actual: 'specialist:research', expected: 'specialist:research' }] });
+  assert.equal(comparison.routing[0].changed, true);
+  const summary = qualitySummary([{ id: 'transfer', expected: 'stay', actual: 'specialist:news' }, { id: 'quoted', expected: 'no_concern_detected', actual: 'concern' }]);
+  assert.deepEqual(summary.mistakenTransfers, ['transfer']); assert.deepEqual(summary.contentFalseAlarms, ['quoted']);
+});
 const initial = { ...process.env }, originalFetch = globalThis.fetch, cleanups = [];
 afterEach(() => { globalThis.fetch = originalFetch; db.closeDb(); for (const cleanup of cleanups.splice(0)) cleanup(); for (const name of Object.keys(process.env)) if (!(name in initial)) delete process.env[name]; Object.assign(process.env, initial); });
 

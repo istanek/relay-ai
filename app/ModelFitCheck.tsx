@@ -3,20 +3,26 @@ import { useEffect, useRef, useState } from "react";
 import type { ModelFit } from "@/lib/modelFitTypes";
 const size = (bytes: number | null) => bytes === null ? "Unknown" : bytes >= 1024 ** 4 ? `${(bytes / 1024 ** 4).toFixed(1)} TiB` : `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 const context = (tokens: number) => `${Math.round(tokens / 1024)}K`;
-export default function ModelFitCheck({ repo, revision, format, file, fit, onResult, onVariant }: {
+export default function ModelFitCheck({ repo, revision, format, file, fit, onResult, onError, onVariant }: {
   repo: string; revision: string; format: "gguf" | "safetensors"; file: string;
   fit: ModelFit | null;
-  onResult: (result: ModelFit | null) => void; onVariant: (file: string) => void;
+  onResult: (result: ModelFit | null) => void; onError: (error: string) => void; onVariant: (file: string) => void;
 }) {
   const [error, setError] = useState(""), [refresh, setRefresh] = useState(0), [busy, setBusy] = useState(true);
   const callback = useRef(onResult); callback.current = onResult;
+  const errorCallback = useRef(onError); errorCallback.current = onError;
   useEffect(() => {
-    const controller = new AbortController(); setBusy(true); setError(""); callback.current(null);
+    const controller = new AbortController(); setBusy(true); setError(""); callback.current(null); errorCallback.current("");
+    const timeout = setTimeout(() => {
+      controller.abort();
+      const message = "The compatibility check timed out. Refresh the check to try again.";
+      setBusy(false); setError(message); errorCallback.current(message);
+    }, 60000);
     fetch("/api/model-library", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "check-fit", repo, revision, format, file, refresh: refresh > 0 }), signal: controller.signal })
       .then(async response => { const data = await response.json(); if (!response.ok || !data.assessment) throw new Error(data.error || "Could not check this model."); if (!controller.signal.aborted) callback.current(data.assessment); })
-      .catch(error => { if (!controller.signal.aborted) setError(error.message); })
-      .finally(() => { if (!controller.signal.aborted) setBusy(false); });
-    return () => controller.abort();
+      .catch(error => { if (!controller.signal.aborted) { setError(error.message); errorCallback.current(error.message); } })
+      .finally(() => { clearTimeout(timeout); if (!controller.signal.aborted) setBusy(false); });
+    return () => { clearTimeout(timeout); controller.abort(); };
   }, [repo, revision, format, file, refresh]);
   // The four figures the decision rests on; the hardware itself is listed once, with the recommendations.
   return <section className={`sp-model-fit ${fit?.status || "unknown"}`} aria-label="Hardware compatibility">

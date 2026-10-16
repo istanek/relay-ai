@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { acceptanceCommandSyntax } from "../lib/acceptanceCommandSyntax.ts";
+import { acceptanceCommandSyntax, assertAcceptanceCommandSyntax } from "../lib/acceptanceCommandSyntax.ts";
 import { executeTool } from "../lib/tools.ts";
 import { closeDb, createConversation, getAgentState, getRun, finishRun, saveContract, setSetting } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
@@ -15,6 +15,21 @@ afterEach(async () => { globalThis.__sparkChatLaunchEnvironment = launchEnvironm
 const check = command => ({ kind: "command", target: command, description: "Original acceptance condition" });
 const malformed = String.raw`powershell -Command "(Select-String -Path vydaje.html -Pattern '(script[^>]+src=|link[^>]+href=)\"?https?://' -AllMatches).Matches.Count"`;
 const nestedShoppingCheck = String.raw`powershell -Command "if (Select-String -Path nakupy-test.html -Pattern 'src=\"http|href=\"http' -Quiet) { exit 1 } else { exit 0 }"`;
+
+test("parser repair guidance preserves bracket expressions and distinguishes nested shell errors", windowsOnly, async () => {
+  const broken = check("Write-Output ([)");
+  const issues = await acceptanceCommandSyntax([broken]);
+  assert.ok(issues.some(issue => issue.code === "MissingTypename"));
+  await assert.rejects(assertAcceptanceCommandSyntax([broken]), error => {
+    assert.match(error.message, /PowerShell does not use backslash to escape quotes/);
+    assert.match(error.message, /Brackets are valid inside a correctly quoted string/);
+    assert.match(error.message, /Preserve the original acceptance condition/);
+    assert.doesNotMatch(error.message, /instead of nesting powershell/);
+    return true;
+  });
+  assert.deepEqual(await acceptanceCommandSyntax([check("Write-Output '[abc]'"), check("'https://example.test' -match '^https?://[^/]+$'")]), []);
+  await assert.rejects(assertAcceptanceCommandSyntax([check('powershell -Command "exit 0"')]), /instead of nesting powershell -Command/);
+});
 
 test("PowerShell preflight catches the reported nested-quote command before any check executes", windowsOnly, async () => {
   const issues = await acceptanceCommandSyntax([{ kind: "file_exists", target: "vydaje.html", description: "Future output" }, check(malformed)]);

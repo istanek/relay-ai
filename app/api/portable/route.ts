@@ -2,6 +2,7 @@ import { isPortableFixer, portableStatus, updatePortableVault } from "@/lib/port
 import { sameOriginJson } from "@/lib/http";
 import { db } from "@/lib/db";
 import { testPortableConnection } from "@/lib/portableProbe";
+import { stopSharedScreen } from "@/lib/sharedScreen";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -53,6 +54,7 @@ export async function POST(request: Request) {
       if (Object.keys(body).length !== 1) throw new Error("Connection tests use only the saved connection. Save changes before testing.");
       return Response.json({ test: await testPortableConnection(request.signal) }, { headers });
     }
+    stopSharedScreen();
     return Response.json(await updatePortableVault(body, assertIdle), { headers });
   }
   catch (error) { return Response.json({ error: error instanceof Error ? error.message : "Could not save portable settings." }, { status: error instanceof SettingsError ? error.status : 400, headers }); }

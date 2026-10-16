@@ -1,5 +1,96 @@
 # Technical handoff: Relay AI
 
+## Release 2.1.0 validation - 16 October 2026
+
+User authorized the 2.1.0 release and GitLab publication. Changes are documented
+against 2.0.0 in docs/RELEASE-2.1.0.md; Fixer itself predates this version.
+Clean source stage: .release/relay-ai-2.1.0-build, BUILD_ID SYPvvxlkZmmydKm1S2hCY.
+
+Completed checks:
+- Full regression: 1,861 pass, zero failures, one POSIX-only permission skip.
+  TypeScript passes; lint has zero errors and 31 existing warnings.
+- Production Next build and standalone bundle pass.
+- Spark/worker/reviewer UI, confirmation/cancel/stay, Einstein routing, contextual
+  continuation, Stop/Continue, stale navigation and source review pass. Updated
+  test selectors to open the current header bot menu. Tool inventory test now
+  includes view_shared_screen (17 read-only tools).
+- Jev UI states, source coverage, network recovery, relevance ranking and bounded
+  content assistance pass. V2 development and held-out mock preflights pass at
+  22 requests each. These are not live inference quality measurements.
+- Packaged ARM64 main app, actual full Fixer export and isolated Windows
+  install/uninstall/reinstall pass. Export selector test follows clickable search.
+- Packaged Fixer clipboard/images, Czech reminder, native screen permission
+  preflight, fixture sharing lifecycle, approvals, Stop, deletion and restart pass.
+  Only the app surface was captured; OS capture was denied in native preflight.
+- NVIDIA/Ollama model selection, encrypted import/export, lock/restart, wrong
+  password, forget/reimport and no plaintext in isolated profiles pass.
+- ARM64 installer decoder extracted and hash-verified 18,008 payload files.
+
+Packaging now uses electron-builder beforeBuild returning false to declare the
+complete runtime dependencies externally managed. npmRebuild:false bypassed that
+hook and allowed redundant dependency collection. Exact afterPack, portable ASAR
+and NSIS decoder audits remain enabled. App source did not change for this fix.
+
+Final x64 smoke passed under Windows ARM emulation. Its installer decoder
+extracted and hash-verified 18,009 files. Combined architecture/native-package
+and payload-manifest audits pass for both targets (14 native binaries and two
+helper executables each). The reviewed shared 32-bit NSIS helper remains a
+packaging compatibility exception, not a loaded app dependency.
+Final deliverables are in dist/2.1.0; checksum and delivery proof is retained in
+.release/release-2.1.0-delivery-proof.json. Publication target is GitLab tag v2.1.0;
+source commit/tag and remote asset verification are recorded after upload.
+No personal profile or installed app was changed by these tests.
+
+## Jev assistance development preview - 15 October 2026
+
+User approved implementing all four post-2.0.0 roadmap items for the next release.
+They are implemented locally; no new version/tag/publication was requested here.
+See `docs/JEV-ASSISTANCE.md` for mechanisms, limits and evaluation commands.
+
+- Production-path evaluation now supports a 40-case v2 fixture with explicit
+  development/held-out partitions, five routing languages, prior chat/coding
+  context, Fixer roles, skill selection and external-text checks. The original
+  20-case fixture remains the default baseline. Per-case report comparisons,
+  mistaken transfers, unnecessary abstentions and content false alarms/misses
+  supplement existing evidence/outage/latency/token accounting.
+- `lib/jevAssistance.ts` adds a bounded independent skill shortlist + comparison
+  and permitted tool-group suggestion. A fixed advisory note enters run context;
+  catalogs, prompt head and permissions remain intact. It never executes a skill.
+- `lib/jevDecisionPolicy.ts` validates normalized Choice distributions and exposes
+  runner-up/margin. Start and final-review parsers reject malformed distributions;
+  existing confidence gates and current-bot/confirmation behavior are preserved.
+- Successful fetch_page/text-document read_file results may carry a separate
+  advisory external-content check before the next model turn. Original source
+  fields remain intact. Three distinct attempts/run, masked 4 KB head/tail
+  excerpts, explicit incomplete coverage, 2.5 s/request without retries. Both
+  features are metered and preserve answer/parent reserves. Google-provenance
+  conversations and disabled Jev are excluded. No rewriting or permission grants.
+- The full suite exposed a reproducible Windows directory lock while publishing
+  a staged local Fixer copy. The launcher now retries that same validated move
+  briefly; an existing destination still wins and is never overwritten.
+
+Validation: `tests/.tmp/jev-v2-full-final.log`: **1,842 passed, 0 failed,
+1 platform skip** (1,843 total). Targeted integration run: 118 passed. The new
+quality preflight passes separately for development and held-out (22 mock calls
+each), with reports in `tests/.tmp/jev-development/` and `jev-heldout/`.
+These mock outcomes do not establish real Jev accuracy or latency; no new live
+paid evaluation was performed. TypeScript, targeted ESLint, production build and
+bundle passed. Logs: `jev-v2-tsc-final.log`, `jev-v2-lint.log`, `jev-v2-build.log`.
+
+Preview: `.next-jev-v2`, BUILD_ID `9waezRusM_SAWzlGNkE96`.
+`Spustit-Relay-AI-Nahled.cmd` selects it; check-only launch passes. The installed
+app and published 2.0.0 artifacts remain unchanged. Root preview keeps the
+existing ARM64 portable runtime reference. No installer was generated.
+
+The retained UI regression now has bounded locator waits and expects the
+2.0.0 black-theme sidebar (`#101010`). Its new assistance scenario asserts a
+suggestion in the real model request, unchanged source plus content warning,
+visible neutral tool completion and exactly two main-model turns without repair.
+The full real-Electron UI regression passed, including the new assistance
+scenario, source checks, reload, all three themes, diagnostics and deterministic
+recovery. Log: `tests/.tmp/jev-v2-ui-final.log`; proof and application-only capture:
+`tests/.tmp/ui-jev-review/assistance-proof.json` and `advisory-assistance.png`.
+
 ## Relay AI 2.0.0 release preparation - 14 October 2026
 
 The user authorized GitLab release 2.0.0 and explicitly requested comparison
@@ -4004,3 +4095,298 @@ not establish native x64/macOS behavior or the quality of a live external model.
   Do not modify it; use port 3210 or an ephemeral port for this project.
 
 </details>
+# Fixer attachments and fresh-chat ambiguity — 15 October 2026
+
+User feedback: `review.json` recorded the new-chat request “Oprav to prosím.”
+editing `notes-app.html` five times without a task contract. The supplied receipt
+does not contain the exact routing choice or complete model input, so it does not
+prove which memory supplied that target. The observed edits are confirmed; the
+identified code gap was uncertain routing falling through to an unrestricted run.
+
+Short first messages (at most 120 characters), without attachments, now receive
+a bounded semantic brief check. A clear missing-target Choice (.85 probability,
+.75 confidence) runs one clarification response with tools disabled; unsolicited
+tool calls cannot execute. Existing conversations, supplied attachments, resumed,
+scheduled and delegated worker runs bypass this new check. The normal system
+instruction also forbids inventing a task from memory/leftover files. Unavailable
+or inconclusive Jev falls back to that instruction, not a deterministic semantic
+guarantee. One additional request, 2.5-second deadline, no retry; tracked as
+`start_request_brief`. No multilingual accuracy claim from mock tests.
+
+Fixer now supports Ctrl+V image paste and an image picker, staged previews/removal,
+image-only messages, send-error recovery and persisted chat thumbnails. A stale
+upload cannot attach to another chat after navigation. The existing authenticated
+upload endpoint is exposed in portable mode for PNG/JPEG/WebP/GIF only, at most
+20 images, 10 MB per image and 20 MB per request. The model still needs vision
+support. Copy-message controls were already present and are unchanged, as the
+user subsequently confirmed.
+
+Language detection excludes recognizable unfenced terminal transcripts, preserving
+surrounding prose and the prior conversational language. Explicit prose switches
+still work. Prompt instructions were kept compact after regression tests exposed
+the effect of added words on 16k response capacity.
+
+`jev.json` is the SQLite research run: ten successful Jev requests, including
+skill shortlist/recheck and three external-content inspections. Four of six source
+claims were supported, one not shown and one undecided; shortened evidence caused
+an incomplete source review. That is not a service outage or a full accuracy pass.
+The two supplied files do not contain a separate suspicious-document test result.
+
+Validation: 1,847 tests pass, zero fail, one platform skip; TypeScript, targeted lint,
+production build and bundle pass. Preview build YF9EnhEGzUiASsahdqY4X in
+.next-fixer-feedback. Packaged ARM64 UI proves decoded clipboard preview, genuine
+upload/model payload, persisted image and Czech reminder after terminal paste;
+also approvals, stop, deletion, restart and key clearing. Local mocks only. Evidence:
+tests/.tmp/fixer-feedback-full-final.log, fixer-feedback-tsc-final.log,
+fixer-feedback-lint.log, fixer-feedback-build-ready.log, fixer-feedback-ui.log
+and tests/.tmp/portable-ui-arm64/proof.json.
+
+The electron-builder dependency collector stalled; its exact owned process was
+stopped. Fresh application plus unchanged published ARM64 shell were then packaged
+and audited with preparePortableExport (81 entries). The ready export runtime is
+.release/fixer-feedback-direct-runtime, selected by Spustit-Relay-AI-Nahled.cmd;
+check-only launch passes. The incomplete .release/fixer-feedback-runtime is not
+used. Re-export Fixer from this preview; old USB copies cannot update themselves.
+No installer, version change, publication or installed profile change.
+## Shopping receipt follow-up - 15 October 2026
+
+Run mv9u4d96aqa4zf completed after two rejected pre-contract PowerShell commands
+(MissingTypename). Its coding worker completed and all four recorded verification
+checks passed. The export omits rejected commands and browser interaction steps;
+neither exact quoting cause nor full requested functional coverage is established.
+Five Jev requests succeeded; coding review remains not applicable to Jev.
+
+Acceptance syntax feedback now separates parser/quoting issues, nested shells and
+unavailable commands. It explicitly preserves bracket expressions and acceptance
+semantics and suggests an explicit script path for complex embedded code. No
+commands are rewritten or executed by the parser. Ten focused tests and TypeScript
+pass. This source change awaits the next build; the current preview/export runtime
+is unchanged so ongoing user tests can continue.
+
+## Portable Fixer screen sharing - 15 October 2026
+
+The user requested both one-shot screenshots and ongoing screen sharing. The
+portable composer now offers Screenshot and Share screen. The picker lists window
+and monitor names without collecting thumbnails. A fresh, single-use native source
+selection plus a user gesture is required for display media; only Fixer's exact
+top frame on the authenticated app origin is eligible. Camera and screen audio
+remain denied. No preload or remote-control capability was added.
+
+Screenshots stop their stream before becoming ordinary previewable attachments.
+Live sharing uploads a bounded JPEG every three seconds to an authenticated local
+route. The server keeps only the latest frame in memory, scoped to the current
+Fixer conversation; its lease expires after 15 seconds without an update. The
+view_shared_screen tool is offered only with a fresh shared frame and a protected
+computer-access bot. It decodes/resizes pixels through existing image-evidence
+validation and checks the grant again after decoding. Frames actually requested
+by the model are stored as normal tool-image evidence in chat history. Idle sharing
+does not start model requests or new tasks; this is on-demand still-image inspection
+during a run, not autonomous background monitoring or streaming video inference.
+The selected model must support image inputs. UI explains provider transfer/history.
+
+Stop, chat navigation/deletion, settings, page teardown, source ending, renderer
+failure, screen lock and suspend revoke sharing. No sharing state survives restart.
+Commands retain their existing individual approvals; Jev cannot grant screen access.
+Screen progress uses the image hash, not the delivery timestamp. Changing frames
+are inspections rather than repeated actions; unchanged-frame loops remain bounded.
+
+Validation: permission/source grant unit checks, conversation isolation, stale
+lease, decode cancellation, oversized/corrupt frames, authenticated route inventory,
+and progress-loop tests. The first packaged ARM64 UI pass verified screenshot
+upload, actual image payload to a mock model, live tool-image delivery, stop and
+existing clipboard/language/approval/restart/deletion behavior. Screen streams and
+source listings were fixtures, derived only from webContents.capturePage() of the
+app itself. No user's desktop or other application was captured. Actual OS source
+capture and live model vision accuracy remain user acceptance checks.
+
+The lower-concurrency full suite finished with 1,852 passes, one obsolete route
+inventory assertion and one platform skip; the inventory was updated for the new
+screen endpoint and all 23 screen/portable tests passed. Subsequent screen progress
+and recovery tests passed 19/19. TypeScript and targeted lint passed. Logs are under
+tests/.tmp/screen-*.log. The earlier full run's tool/API registry failures were fixed;
+its concurrent-build PowerShell timeout passed in the 39-test isolated recheck.
+
+Preview build .next-fixer-screen includes the earlier acceptance-syntax guidance
+fix as well. No installer, version bump or GitLab publication is part of this task.
+
+Final build ID: 9OOxpIhLf6LGe7SIhPc_W. Audited 81-entry ARM64 export runtime:
+.release/fixer-screen-ready-runtime; packaged fixture .release/Fixer-Screen-Ready-ARM64.
+Root preview launcher selects that runtime and passes its check-only launch.
+The final packaged UI run passed periodic refresh, source-ended cleanup, screenshot
+and tool image delivery, along with existing portable regressions. The refresh test
+now waits for the actual frame response and correctly passes time as the second
+ElectronApplication.evaluate argument. Evidence: tests/.tmp/screen-ui-ready.log,
+tests/.tmp/portable-ui-arm64/proof.json. Final focused run through the project's
+isolated test runner passes 34/34; scripts/ui-portable-fixer.mjs lint also passes.
+User must re-export the complete Fixer from this preview and test a real selected
+window with a vision model. Native source/video remain mocked in automated UI tests.
+
+### Native screen permission correction - 16 October 2026
+
+The user's Permission denied after source selection was reproduced in Electron
+44.4.1 without enumerating or capturing the desktop. Actual getDisplayMedia emits
+a media permission request with an empty mediaTypes array; the microphone-only
+rule rejected it before setDisplayMediaRequestHandler. Once allowed, the native
+securityOrigin includes a trailing slash that also failed the prior comparison.
+
+createScreenPicker now exposes a bounded pendingFor(WebContents) check. The session
+allows the empty-media request only in portable mode, for the known same-origin
+main frame with a live explicit selection. Missing/unknown media types, camera,
+foreign frames, stale and consumed selections remain denied. The display handler
+still enforces exact frame, fresh one-shot selection, user gesture and video-only,
+and recognizes the native origin with its optional terminal slash. Denials return
+an empty stream object, as expected by Electron.
+
+New native regression: scripts/ui-screen-permission.mjs with
+tests/fixtures/electron-screen-permission.mjs. It uses production permission
+handlers and real getDisplayMedia, proving denial without a selection, admission
+with a fresh selection and denial on reuse. It always terminates before any native
+source capture. The packaged UI test now exercises the same real permission path
+for both Screenshot and Share screen before substituting its own-surface video
+fixture. This closes the earlier mocked-getDisplayMedia coverage gap.
+
+29 focused permission/screen/portable tests, TypeScript and targeted lint pass.
+No frontend code/build change: repack the existing .next-fixer-screen production
+build with the corrected native shell sources. No installer or release requested.
+
+Final audited runtime: .release/fixer-screen-permission-runtime (81 entries);
+packaged fixture: .release/Fixer-Screen-Permission-ARM64, same Next BUILD_ID
+9OOxpIhLf6LGe7SIhPc_W. Updated root preview launcher passes check-only. Packaged
+ARM64 UI now passes both actual native permission paths plus the simulated frame
+delivery/refresh/stop and existing portable regressions. Evidence:
+tests/.tmp/screen-permission-ui.log, tests/.tmp/portable-ui-arm64/proof.json with
+nativeScreenPermission. Export a new complete Fixer from this preview; a settings
+JSON alone does not contain this native correction. No actual OS pixels captured.
+
+### Preview launch, export search and first capture frame - 16 October 2026
+
+The preview launcher now detaches Electron with ignored stdio and unrefs it, so
+its terminal exits independently. Explicit --wait retains diagnostic behavior.
+scripts/ui-preview-launcher.mjs proves launcher exit with the isolated app still
+alive, then terminates only its known test process. No personal profile is used.
+
+PortableConnectionExport shows a filtered native listbox while searching instead
+of hiding matches in a closed select. Nonmatching saved selections are omitted
+from the list but remain the actual export selection until explicitly changed.
+Clearing search restores that selection; single-model endpoints remain read-only.
+
+ScreenShare waits for a live, unmuted frame with dimensions and decoded data,
+including when video.play resolves early or never resolves. Stop aborts the wait.
+Sharing becomes visible only after the first frame upload succeeds. Refreshes
+tolerate bounded transient muting. Three retained screen-frames tests cover
+delayed readiness, playback timeout, cancellation and ended capture. Packaged
+UI uses a 600ms initial muted track from its own app surface and passes screenshot,
+sharing, image payload, refresh, source-ended and Stop checks. Native permission
+checks still stop before OS capture. Actual provider latency was not measured.
+
+Validation: 32 focused tests plus final three frame tests, TypeScript, targeted
+lint, production build/bundle, isolated launcher and packaged ARM64 UI pass.
+Build ID: 37Bx1JsICGPJ8yFEoepHK. Runtime .release/fixer-polish-runtime, fixture
+.release/Fixer-Polish-ARM64. Root preview selects .next-fixer-polish and this
+runtime. Export a new complete Fixer to receive these changes.
+
+The initial root build exhausted disk tracing old installers into standalone.
+Removed only the validated failed generated standalone directory. A clean source
+stage .release/fixer-polish-build built successfully; normalized Next's nested
+standalone server layout, bundled and copied the final output to the preview.
+Existing installers, exports and personal configuration/history were preserved.
+No installer, release, version bump or screen-input control was added.
+
+Final connection UI also passes the visible filtered selection and full encrypted
+export/import, lock/restart, forget/reimport flow, with no persisted plaintext.
+The wrong-file import fixture now supplies the real manifest format explicitly;
+minimal proof-bundle metadata is not a real exported manifest. Evidence:
+tests/.tmp/fixer-polish-model-ui.log, fixer-polish-connection-ui/proof.json,
+fixer-polish-screen-ui.log and portable-ui-arm64/proof.json under tests/.tmp.
+
+### Portable export catalog recovery - 16 October 2026
+
+User's NVIDIA Inference screenshot shows an unavailable model list with Opus in
+search. Export had a separate 4s request and discarded catalogs on failure. It
+now waits 15s (other callers keep 4s), reports safe known timeout/auth/rate-limit
+messages, and preserves previously loaded results on failure. AgentSettings also
+supplies its successful catalog, matched by ID, URL and protocol. Fallback is
+labelled as previously loaded, not a fresh availability check. No live provider
+cause can be inferred from the old generic error; no real API credentials used
+for tests. TypeSafe is not used for deterministic lookup or permission decisions.
+
+Search renders direct buttons with selected state; no results show explicit
+guidance, never a phantom Choose a model entry. Manual model IDs and one-model
+read-only display remain. 29 tests pass including >4s mock response and error
+sanitization. Types, lint, production build/bundle and full connection UI pass.
+UI reproduces first failed export lookup with main catalog fallback, failure on
+refresh, selection, no-match and clear, then encrypted export/import and restart.
+Screenshots only from the app's own webContents. Evidence: tests/.tmp/model-picker*
+and model-picker-ui/proof.json. New build jX7U02WLgO4q_mPD7Rsig in
+.next-fixer-models, built from .release/fixer-models-build without personal data.
+
+Audited runtime .release/fixer-models-runtime and fixture .release/Fixer-Models-ARM64
+contain the matching build (81 manifest entries). Preview launcher selects them
+and --check passes. UI export/import test used the unchanged earlier portable
+fixture with the new main-app build; new payload was hash/secret audited. No
+live provider latency or real account availability was verified. No release.
+
+### Portable model selection confirmation - 16 October 2026
+
+User confirmed Selected changed to GLM, but the unchanged open results made the
+choice look unfinished. Clicking a search result now clears the query and returns
+to the normal model field showing the chosen ID. Results have an explicit class
+so the generic classless-settings-button fit-content rule no longer shrinks their
+hit area. The whole row is selectable; cursor indicates interaction.
+
+Extended scripts/ui-portable-connection.mjs with a saved Ollama-protocol fixture
+and GLM catalog. It clicks the right edge of a result, selects another result with
+Enter, checks search closure/selected field, then decrypts the actual downloaded
+fixture export and checks the exact GLM model, Ollama protocol and saved test key.
+No personal credentials or provider traffic. Existing NVIDIA/import/restart
+checks remain. New preview .next-fixer-selection, build Sti0szLdhlHaNNu0fqCGC.
+
+Final full UI check passes with ollamaSelection in proof.json; types/lint and
+production build/bundle pass. Audited matching 81-entry runtime
+.release/fixer-selection-runtime and fixture .release/Fixer-Selection-ARM64 ready.
+Root preview launcher explicitly updated and read back, with --check confirming
+Sti0szLdhlHaNNu0fqCGC (it was still selecting fixer-polish before this update).
+Evidence: tests/.tmp/model-selection-ui.log, model-selection-ui/proof.json,
+model-selection-package.log and own-surface ollama-glm-selected.png.
+
+### Duplicate Windows Search shortcut cleanup - 16 October 2026
+
+USB Start Fixer.cmd, installed app registry and Programs/Relay AI/Fixer.lnk all
+resolved to the current Sti0szLdhlHaNNu0fqCGC export. A separate Programs/Fixer.lnk
+pointed at an old Temp/spark-portable-proof-825UTj fixture, explaining the older
+UI from Windows Search. Verified that exact target before moving only the stale
+shortcut to tests/.tmp/obsolete-fixer-start-shortcut.lnk.bak; verified backup hash
+and current shortcut/registry agreement afterward. No runtime/profile/registry
+changes or rebuild. Current scripts' registration tests use isolated destinations;
+do not introduce real Start Menu test shortcuts. Search may need reopening.
+
+### Engine progress and named projector download fix - 16 October 2026
+
+`ModelLibrary` now separates the runtime byte counter and Cancel setup with a
+wrapping flex row. `ModelFitCheck` reports errors to its parent, clears the waiting
+message on failure and bounds the request at 60 seconds; refresh and variant
+changes retain stale-result cancellation and never bypass disk/memory checks.
+
+The public ggml-org/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-GGUF manifest/card at
+3c91ad1be60865386af92e8147dafb32470b097d showed full-model-name BF16/Q8_0 image
+projectors, NVFP4 weights and a separate lilicorr correction component. The old
+selector mistook these precision alternatives for unrelated projectors.
+`modelVision` accepts named alternatives only in one directory and with an exact
+normalized model-family match, prefers F16/BF16/F32 before Q8_0 and recognizes
+NVFP suffixes. `modelFiles` excludes lilicorr alongside MTP/imatrix from model
+choices. Cross-family/directory and checksum rejection remain tested.
+
+60 targeted model tests pass, including the real repository's filename layout
+with tiny mock bytes through fit, download, inventory and verified projector
+loading. Types/lint/production build/bundle pass. Real-Electron ui-model-fit covers
+error/timeout/retry, stale responses, disk blocking, memory acknowledgment and
+runtime counter/button separation at 1280/900 widths. App-only screenshot inspected:
+tests/.tmp/ui-model-fit/runtime-progress-dark.png. Logs: model-download-*.log.
+No real model weights or inference requested; compatibility with a live runtime
+is still confirmed when loading, rather than inferred from a successful download.
+
+Preview .next-model-download, BUILD_ID CAZLqHUwGftQ02s_xfr-G, built in isolated
+.release/model-download-build. Root preview launcher now selects it and its
+environment-based --check confirmed that build. The unchanged portable Fixer
+payload stays .release/fixer-selection-runtime. No new release, installer or
+installed profile changes.

@@ -293,7 +293,13 @@ async function checkReceiptScroll(details) {
   await shot("receipt-scroll-no-overlay.png");
   proof.receiptScroll = { position: before.position, headerLeavesViewport: true };
 }
-const botButton = bot => page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: bot.name, exact: true });
+const activeBot = bot => page.getByRole("button", { name: `Choose bot: ${bot.name}`, exact: true });
+async function selectBot(bot) {
+  const trigger = page.getByRole("button", { name: /^Choose bot:/ });
+  if (await trigger.getAttribute("aria-expanded") !== "true") await trigger.click();
+  await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: bot.name, exact: true }).click();
+  await activeBot(bot).waitFor();
+}
 async function newChat() {
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await page.getByRole("heading", { name: "New chat", exact: true }).waitFor();
@@ -342,7 +348,7 @@ async function send(text, coding = true, directBot = colleague, options = {}) {
   assert.equal(snapshot.conversation.bot_id, coding ? worker.id : directBot.id);
   if (coding) {
     assert.equal(JSON.parse(snapshot.runs.at(-1).bot_snapshot).id, main.id, "The root execution and review retain the main bot's identity inside the worker-hosted conversation.");
-    assert.equal(await botButton(worker).getAttribute("aria-pressed"), "true", "The coding worker owns the visible chat even though the main bot reviews the root run.");
+    assert.equal(await activeBot(worker).isVisible(), true, "The coding worker owns the visible chat even though the main bot reviews the root run.");
     await page.locator(".sp-coding-mode").filter({ hasText: "Fixture worker writes code · Fixture reviewer reviews" }).waitFor();
   }
   return { conversationId: sent.conversationId, runId: snapshot.runs.at(-1).id };
@@ -401,7 +407,7 @@ try {
   for (const name of ["Main orchestrator", "Coding worker", "Repair attempts after review"]) assert.equal(await settings.getByRole("combobox", { name, exact: true }).count(), 0);
   assertNoSavedCodingConfiguration(); await shot("automatic-settings.png");
   await settings.getByRole("button", { name: "Close settings", exact: true }).click();
-  await botButton(colleague).click();
+  await selectBot(colleague);
   assert.equal(await page.getByRole("combobox", { name: "Task routing", exact: true }).count(), 0, "Task routing is automatic with no manual composer menu.");
   assert.equal(await page.getByRole("button", { name: "Code task", exact: true }).count(), 0);
   const introduction = await send("PRIOR_CHAT_SENTINEL_72af: this earlier discussion must remain in this colleague chat. Please acknowledge.", false);
@@ -493,7 +499,7 @@ try {
   await parentReply.getByRole("link", { name: "Documentation", exact: true }).click();
   await until(async () => (await app.evaluate(() => globalThis.__fixtureExternalLinks)).includes("https://example.com/docs"), "external docs use the native external-link policy");
   assert.equal(page.url(), shellUrl); assert.equal(await composer.inputValue(), "Unsent draft survives artifact links");
-  assert.equal(await botButton(worker).getAttribute("aria-pressed"), "true");
+  assert.equal(await activeBot(worker).isVisible(), true);
   await composer.fill("");
   proof.artifactLinks = { todoHtmlPreview: true, workerRunId: child.id, parentRunId: normal.runId, explicitDefaultAppAction: true, missingFileKeptShell: true, draftPreserved: true, externalLinksPreserved: true };
   console.log("PASS: generated file links open a run-bound preview and cannot navigate away from chat.");
@@ -551,9 +557,9 @@ try {
   assert.equal(await page.locator(".sp-coding-mode").count(), 0, "A direct reply must not claim the earlier coding team is reviewing it.");
   proof.hostedCurrentBot = { ...hostedDirect, answeredByWorkerDirectly: true, noStaleReviewLabel: true };
 
-  await botButton(colleague).click();
+  await selectBot(colleague);
   await page.getByText("The selected colleague answers this request directly.", { exact: true }).waitFor();
-  await botButton(worker).click();
+  await selectBot(worker);
   await page.getByText("The coding worker answers directly without starting the review team.", { exact: true }).waitFor();
   await page.getByRole("region", { name: "Coding worker activity", exact: true }).locator(`[data-worker-run="${child.id}"]`).waitFor();
   assert.equal(await page.locator(".sp-coding-mode").count(), 0, "Reopening the chat preserves earlier coding work without mislabelling the direct latest reply.");
@@ -569,19 +575,19 @@ try {
   await assertCodingJevNotApplicable(contextual.runId); await assertCodingJevNotApplicable(continuedChildren[0].id);
   await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
   proof.contextualCoding = { ...contextual, childRunId: continuedChildren[0].id, afterOrdinaryExplanation: true, keptOriginalChat: true, independentlyReviewed: true };
-  await botButton(colleague).click();
+  await selectBot(colleague);
   await page.getByText("The selected colleague answers this request directly.", { exact: true }).waitFor();
   await newChat();
   const intentBeforeOverride = intentCalls.length;
   const direct = await send("DIRECT_CURRENT: code me app exporting 42, but remain with this bot and do not delegate.", false);
   await ordinaryFinished(direct);
   assert.equal(intentCalls.length, intentBeforeOverride + 1, "The automatic decision honors the user's explicit request to stay.");
-  assert.equal(await botButton(colleague).getAttribute("aria-pressed"), "true");
+  assert.equal(await activeBot(colleague).isVisible(), true);
   proof.currentBotOverride = { ...direct, stayedWithBotId: colleague.id, explicitPromptHonored: true };
   await newChat();
   const declined = await send("STAY_TRANSFER: make a aplication exporting 42.", false, colleague, { transfer: worker, decision: "stay" });
   await ordinaryFinished(declined);
-  assert.equal(await botButton(colleague).getAttribute("aria-pressed"), "true", "Declining a coding route keeps the selected colleague and its model.");
+  assert.equal(await activeBot(colleague).isVisible(), true, "Declining a coding route keeps the selected colleague and its model.");
   const declinedSnapshot = await api(`/api/conversations/${declined.conversationId}`);
   const declinedBot = JSON.parse(declinedSnapshot.runs.at(-1).bot_snapshot);
   assert.equal(declinedBot.id, colleague.id); assert.equal(declinedBot.handoffs, false);
@@ -592,7 +598,7 @@ try {
     await newChat();
     const ordinary = await send(`${marker}: help with this unspecified task.`, false);
     await ordinaryFinished(ordinary);
-    assert.equal(await botButton(colleague).getAttribute("aria-pressed"), "true");
+    assert.equal(await activeBot(colleague).isVisible(), true);
     const notice = page.locator(".sp-coding-routing-notice");
     await notice.waitFor(); assert.ok((await notice.textContent()).includes(text));
     assert.equal(await notice.getAttribute("role"), "status");
@@ -602,13 +608,13 @@ try {
   assert.equal(await page.locator(".sp-coding-routing-notice").count(), 0, "The prior routing notice does not leak into a new chat.");
   const report = await send("SPECIALIST_REPORT: Write a concise report about solar power.", false, specialist, { transfer: specialist });
   await ordinaryFinished(report);
-  assert.equal(await botButton(specialist).getAttribute("aria-pressed"), "true");
+  assert.equal(await activeBot(specialist).isVisible(), true);
   await page.getByText("The writing specialist delivers the requested solar-power report.", { exact: true }).waitFor();
   assert.equal(await transferDialog().isVisible(), false, "An accepted specialist transfer closes its confirmation.");
   proof.nonCodingSpecialist = { ...report, selectedBotId: specialist.id, model: specialist.model, routingConfirmed: true };
   console.log("PASS: neutral uncertainty/outage fallbacks and confirmed noncoding specialist selection.");
 
-  await botButton(colleague).click();
+  await selectBot(colleague);
   await newChat();
   const chatCountBeforeNavigation = chatRequests.length;
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("NAV_CANCEL: make a aplication. I will navigate before the intent judgment returns.");
@@ -620,7 +626,7 @@ try {
   await until(() => heldIntent.released, "held classification was released");
   await page.waitForTimeout(500);
   assert.equal(chatRequests.length, chatCountBeforeNavigation, "A stale coding classification cannot submit a chat after navigation.");
-  assert.equal(await botButton(colleague).getAttribute("aria-pressed"), "true", "A stale coding classification must not switch to the worker.");
+  assert.equal(await activeBot(colleague).isVisible(), true, "A stale coding classification must not switch to the worker.");
   assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).inputValue(), "This new draft must survive the stale routing response.");
   proof.navigationCancelledIntent = { noChatRequest: true, preservedNewDraft: true, stayedWithBotId: colleague.id };
   console.log("PASS: navigation invalidates a delayed intent judgment and preserves the new draft.");

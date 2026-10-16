@@ -29,6 +29,7 @@ const READ_POST: Policy = { methods: ["GET", "HEAD", "POST"], body: "json" };
  * is a separate one-use loopback listener in googleWorkspace.ts, not an exception
  * to this app origin's authentication. */
 export const API_POLICIES: Record<string, Policy> = {
+  "/api/portable/screen": JSON_POST,
   "/api/portable": READ_POST,
   "/api/portable-export": READ_POST,
   "/api/portable-app-export": READ_POST,
@@ -77,6 +78,8 @@ export function apiPolicy(path: string): Policy | undefined {
 
 /** Portable mode exposes only the single protected assistant's UI operations. */
 function portablePolicy(path: string): Policy | undefined {
+  if (path === "/api/portable/screen") return JSON_POST;
+  if (path === "/api/upload") return API_POLICIES["/api/upload"];
   if (["/api/portable", "/api/conversations", "/api/tool-approvals"].includes(path)) return READ_POST;
   if (["/api/chat", "/api/bots/folders"].includes(path)) return JSON_POST;
   if (/^\/api\/conversations\/[a-zA-Z0-9_-]+$/.test(path)) return { methods: ["GET", "HEAD", "DELETE"], body: "none" };

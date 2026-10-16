@@ -5,6 +5,7 @@ import { listMessages, listRuns } from "./db";
 import { judgeStart, typeSafeMask } from "./typesafe";
 import { codingTask, type CodingOrchestrationConfig } from "./codingOrchestrationState";
 import { log } from "./log";
+import { choiceSignals, clearChoice } from "./jevDecisionPolicy";
 
 export type AutomaticTaskRoute = {
   automatic: true;
@@ -142,12 +143,12 @@ export async function automaticTaskRoute(input: BotRoutingRequest, signal?: Abor
     } } });
   const answer = answers?.task_route;
   if (answer?.kind !== "choice") return fallback("unavailable", unavailable);
-  judgment = { choice: answer.value, selectedProbability: answer.probabilities[answer.value], confidence: answer.confidence };
+  judgment = { choice: answer.value, ...choiceSignals(answer)! };
   if (signal?.aborted) return finish(stay(), "cancelled");
   const probabilities = Object.keys(criteria).map(key => answer.probabilities[key]);
   if (Math.abs(probabilities.reduce((sum, p) => sum + p, 0) - 1) > .02
     || answer.probabilities[answer.value] < Math.max(...probabilities)) return fallback("invalid_distribution", unavailable);
-  if (answer.confidence < MIN_CONFIDENCE || answer.probabilities[answer.value] < MIN_PROBABILITY || answer.value === "unclear") return fallback("uncertain", uncertain);
+  if (!clearChoice(answer, MIN_PROBABILITY, MIN_CONFIDENCE) || answer.value === "unclear") return fallback("uncertain", uncertain);
   if (answer.value === "stay") return finish(stay(), "current_role");
   if (!unchanged()) return finish(stay("The team or its permissions changed; this request stays with the current bot."), "access_changed");
   if (answer.value === "continue_code") return currentTeam ? finish({ automatic: true, suggestion: null, coding: currentTeam }, "continue_code") : fallback("invalid_option", unavailable);

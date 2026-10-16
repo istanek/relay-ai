@@ -22,7 +22,9 @@ test("runStats derives estimated tokens from characters only when the provider r
   const joined = runStats(ledger({ modelsUsed: new Set(["Cloud: deepseek", "Local: qwen"]) }), started, "Local");
   assert.equal(joined.model, "Cloud: deepseek → Local: qwen"); assert.equal(joined.endpoint, "Local");
   assert.equal(runStats(ledger(), Date.now(), "Test").ms >= 1, true, "Elapsed time never reads as zero.");
-  assert.equal(INSPECTION_TOOLS.size, 16); assert.ok(INSPECTION_TOOLS.has("read_file")); assert.ok(!INSPECTION_TOOLS.has("write_file"));
+  assert.equal(INSPECTION_TOOLS.size, 17); assert.ok(INSPECTION_TOOLS.has("read_file"));
+  assert.ok(INSPECTION_TOOLS.has("view_shared_screen"), "Reading the explicitly shared frame counts as inspection, not a write.");
+  assert.ok(!INSPECTION_TOOLS.has("write_file")); assert.ok(!INSPECTION_TOOLS.has("computer_command"));
 });
 
 test("prepareClosing bounds the closing answer to 2048 tokens without auxiliary reduction and keeps a smaller ceiling", () => {

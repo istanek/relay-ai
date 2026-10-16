@@ -8,7 +8,7 @@ import { providerHeaders } from "./providerProtocol";
  * one endpoint serving one model was all it needed. Keeping the list is the
  * whole of the server half.
  */
-export async function listModels(endpoint: Endpoint): Promise<EndpointModels> {
+export async function listModels(endpoint: Endpoint, timeoutMs = 4000): Promise<EndpointModels> {
   const base: Omit<EndpointModels, "models" | "error"> = {
     id: endpoint.id,
     label: endpoint.label,
@@ -25,7 +25,7 @@ export async function listModels(endpoint: Endpoint): Promise<EndpointModels> {
       let cursor = "";
       for (let page = 0; page < 10; page++) {
         const params = new URLSearchParams({ limit: "100", ...(cursor ? { after_id: cursor } : {}) });
-        const response = await fetch(`${endpoint.baseUrl}/models?${params}`, { headers, redirect: "error", signal: AbortSignal.timeout(4000) });
+        const response = await fetch(`${endpoint.baseUrl}/models?${params}`, { headers, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
         if (!response.ok) { await response.body?.cancel(); throw new Error(`Endpoint returned ${response.status}.`); }
         const data = await response.json();
         if (!Array.isArray(data.data)) throw new Error("Claude returned an invalid model list.");
@@ -38,7 +38,7 @@ export async function listModels(endpoint: Endpoint): Promise<EndpointModels> {
     }
     const response = await fetch(`${endpoint.baseUrl}/models`, {
       headers, redirect: "error",
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
 
     if (response.ok) {
@@ -52,7 +52,7 @@ export async function listModels(endpoint: Endpoint): Promise<EndpointModels> {
     // Something answered but listed nothing. Ollama has a native side that
     // sometimes knows about tags the OpenAI shim has not been asked for.
     if (endpoint.type === "ollama") {
-      const native = await listOllamaTags(endpoint, headers);
+      const native = await listOllamaTags(endpoint, headers, timeoutMs);
       if (native.length) return { ...base, models: native, error: null };
     }
 
@@ -68,18 +68,18 @@ export async function listModels(endpoint: Endpoint): Promise<EndpointModels> {
     return {
       ...base,
       models: [],
-      error: /timeout|abort/i.test(message) ? "No answer within 4 seconds." : code ? `${message} (${code})` : message,
+      error: /timeout|abort/i.test(message) ? `No answer within ${timeoutMs / 1000} seconds.` : code ? `${message} (${code})` : message,
     };
   }
 }
 
 /** Ollama's own list, one level up from the /v1 shim. */
-async function listOllamaTags(endpoint: Endpoint, headers: Record<string, string>) {
+async function listOllamaTags(endpoint: Endpoint, headers: Record<string, string>, timeoutMs: number) {
   const root = endpoint.baseUrl.replace(/\/v1$/, "");
   try {
     const response = await fetch(`${root}/api/tags`, {
       headers,
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) return [];
     const data = await response.json().catch(() => null);

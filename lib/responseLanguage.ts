@@ -41,7 +41,15 @@ const DIACRITICS = /[ěščřžýáíéůúďťňĚŠČŘŽÝÁÍÉŮÚĎŤŇ]/;
 
 /** The user's own words: fenced code, inline code, URLs and paths are not a language choice. */
 function prose(text: string): string {
-  return text
+  // A pasted terminal transcript is evidence, not the user's choice of language.
+  // Keep prose before/after it; a blank line ends a recognized terminal block.
+  let terminal = false;
+  const withoutTerminal = text.replace(/```[\s\S]*?```/g, " ").split(/\r?\n/).map(line => {
+    if (!line.trim()) { terminal = false; return line; }
+    if (/^\s*(?:PS\s+[A-Z]:\\[^>]*>|[A-Z]:\\[^>]*>|\$\s+\S|[\w.-]+@[^\s]+[:~].*[$#]\s|(?:npm|pnpm)\s+(?:ERR!|error\b|WARN\b)|Traceback \(most recent call last\):|\S+\s*:\s*The term .+ is not recognized|(?:Error|Exception|ModuleNotFoundError|ImportError|CommandNotFoundException):)/i.test(line)) terminal = true;
+    return terminal ? "" : line;
+  }).join("\n");
+  return withoutTerminal
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`[^`]*`/g, " ")
     .replace(/\b[a-z][\w.+-]*:\/\/\S+/gi, " ")

@@ -18,7 +18,8 @@ const catalog = [
   { id: "qwen38-27b", name: "Qwen3.8 27B", repo: "unsloth/Qwen3.8-27B-GGUF", file: "Qwen3.8-27B-UD-Q4_K_M.gguf", bytes: 16464440224 },
   { id: "qwen36-35b", name: "Qwen3.6 35B-A3B", repo: "unsloth/Qwen3.6-35B-A3B-MTP-GGUF", file: "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf", bytes: 22663387424 },
 ].map(entry => ({ ...entry, manifest: { repo: entry.repo, revision: "c".repeat(40), files: [{ path: entry.file, bytes: entry.bytes }] }, error: "", assessment: { ...small, hardware: sparkHardware, status: "caution", title: "May fit, with limitations", downloadBytes: entry.bytes, weightBytes: entry.bytes, kvBytes: null, estimatedBytes: null, memoryBudget: 48 * GiB * .7, reasons: ["Context-cache memory is not verified for this hybrid model."], alternatives: [] } }));
-let app, server, page, log = "", download, mode = "normal", recommendationMode = "normal", recommendationRequests = 0, releaseSlow, notifySlow, checks = 0;
+let app, server, page, log = "", download, mode = "normal", recommendationMode = "normal", recommendationRequests = 0, releaseSlow, notifySlow, checks = 0, stalledCheck;
+let runtimeInstall = { phase: "idle", message: "", downloaded: 0, total: 0 };
 const errors = [];
 const provider = await fakeProvider((_body, response, _n, request) => { assert.equal(request.method, "GET", "UI fit checks must not run inference"); response.end(JSON.stringify({ data: [{ id: "test-model" }] })); }, { metadata: true });
 try {
@@ -48,10 +49,11 @@ try {
     return route.fulfill({ json: q.has("repo") ? manifest : { models: [{ id: manifest.repo, downloads: 1, gated: false }] } });
   });
   await page.route("**/api/model-library", async route => {
-    if (route.request().method() === "GET") return route.fulfill({ json: { settings: { directory: temp.path, llamaExecutable: join(temp.path, "llama-server.exe"), runtimeInstalled: true, tokenConfigured: false, native: { platform: "win32", arch: "arm64", automatic: true, install: { phase: "idle", message: "", downloaded: 0, total: 0 } } }, downloads: [], externalModels: [] } });
+    if (route.request().method() === "GET") return route.fulfill({ json: { settings: { directory: temp.path, llamaExecutable: join(temp.path, "llama-server.exe"), runtimeInstalled: true, tokenConfigured: false, native: { platform: "win32", arch: "arm64", automatic: true, install: runtimeInstall } }, downloads: [], externalModels: [] } });
     const body = route.request().postDataJSON();
     if (body.action === "check-fit") {
       checks++;
+      if (mode === "stalled") { stalledCheck = route; return; }
       const candidate = catalog.find(m => m.repo === body.repo);
       if (candidate) { assert.equal(body.revision, candidate.manifest.revision); assert.equal(body.file, candidate.file); return route.fulfill({ json: { assessment: candidate.assessment } }); }
       if (mode === "slow") { mode = "normal"; notifySlow(); await new Promise(resolve => { releaseSlow = resolve; }); }
@@ -105,6 +107,17 @@ try {
   await file.selectOption("small-Q4.gguf"); await report.getByText("Likely to fit in memory", { exact: true }).waitFor(); releaseSlow(); await page.waitForTimeout(200); assert.equal(await report.getByText("Not recommended for this computer", { exact: true }).count(), 0);
   mode = "disk"; await report.getByRole("button", { name: "Refresh check", exact: true }).click(); await report.getByText("Not enough disk space", { exact: true }).waitFor(); assert.equal(await button.isDisabled(), true); assert.equal(await consent.count(), 0);
   mode = "error"; await report.getByRole("button", { name: "Refresh check", exact: true }).click(); await report.getByRole("alert").waitFor(); assert.equal(await button.isDisabled(), true);
+  await page.getByText("Compatibility check failed. See the details above and refresh the check.", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Checking memory and disk space…", { exact: true }).count(), 0);
+  await page.clock.install(); mode = "stalled";
+  await report.getByRole("button", { name: "Refresh check", exact: true }).click();
+  await report.getByText("Checking this computer and model…", { exact: true }).waitFor();
+  await page.clock.fastForward(60001);
+  await report.getByRole("alert").filter({ hasText: "timed out" }).waitFor();
+  assert.equal(await report.getByRole("button", { name: "Refresh check", exact: true }).isEnabled(), true);
+  assert.equal(await page.getByText("Checking memory and disk space…", { exact: true }).count(), 0);
+  assert.equal(await button.isDisabled(), true);
+  await stalledCheck?.abort().catch(() => {}); await page.clock.resume();
   mode = "unknown"; await report.getByRole("button", { name: "Refresh check", exact: true }).click(); await report.getByText("Memory fit is not fully verified", { exact: true }).waitFor(); assert.equal(await button.isEnabled(), true);
   console.log("Server recheck, stale responses, disk blocking and unknown/error states passed.");
   mode = "normal"; await file.selectOption(manifest.files[0].path); await report.getByText("Not recommended for this computer", { exact: true }).waitFor(); await consent.check(); const accepted = page.waitForResponse(r => r.url().endsWith("/api/model-library") && r.request().method() === "POST" && r.request().postDataJSON().action === "download"); await button.click(); await accepted; assert.equal(download.acknowledgeRisk, true); assert.equal(download.file, manifest.files[0].path);
@@ -113,6 +126,20 @@ try {
   await page.getByRole("button", { name: "Settings", exact: true }).click(); await page.getByRole("button", { name: "Local models", exact: true }).click();
   await page.getByLabel("Search Hugging Face", { exact: true }).fill("fixture/model"); await page.getByRole("button", { name: "Open repo", exact: true }).click(); await file.selectOption("small-Q4.gguf"); await report.getByText("Likely to fit in memory", { exact: true }).waitFor(); await report.scrollIntoViewIfNeeded(); await capture("model-fits-dark.png");
   await back(); await recommendations.scrollIntoViewIfNeeded(); await capture("recommendations-dark.png");
+  runtimeInstall = { phase: "downloading", message: "Installing llama-b11696-bin-win-cuda-13.4-arm64.zip", downloaded: 140.1 * 1024 ** 2, total: 286.3 * 1024 ** 2 };
+  await page.reload();
+  await page.getByRole("button", { name: "Settings", exact: true }).click(); await page.getByRole("button", { name: "Local models", exact: true }).click();
+  await page.getByRole("tab", { name: "Advanced", exact: true }).click();
+  const installation = page.getByRole("status", { name: "Runtime installation", exact: true }).filter({ visible: true });
+  await installation.getByText(runtimeInstall.message, { exact: true }).waitFor();
+  for (const width of [1280, 900]) {
+    await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 900), width);
+    await installation.scrollIntoViewIfNeeded(); await page.waitForTimeout(100);
+    const counter = await installation.locator("small").boundingBox(), cancel = await installation.getByRole("button", { name: "Cancel setup", exact: true }).boundingBox();
+    assert.ok(counter && cancel);
+    assert.ok(cancel.x >= counter.x + counter.width + 12 || cancel.y >= counter.y + counter.height + 8, "Cancel button must stay separated from the byte counter.");
+  }
+  await capture("runtime-progress-dark.png");
   assert.deepEqual(errors, []); assert.ok(checks >= 12);
   console.log("PASS: model suitability UI, full-shard sizes, smaller variants, explicit override, stale/error/disk handling and light/dark themes. No real downloads or inference.");
 } catch (error) { console.error(log.slice(-2000)); if (page) console.error((await page.locator("body").innerText()).slice(-5000)); throw error; }

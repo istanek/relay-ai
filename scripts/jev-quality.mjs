@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { evaluateQuality, measuredUsage, qualityTransport, validateQualityFixture } from "./jev-quality-core.mjs";
+import { compareQualityReports, evaluateQuality, measuredUsage, qualityTransport, selectQualitySplit, validateQualityFixture } from "./jev-quality-core.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 if (!process.execArgv.some(flag => flag.includes("strip-types"))) {
@@ -19,8 +19,9 @@ if (!process.execArgv.some(flag => flag.includes("strip-types"))) {
 const args = process.argv.slice(2), option = (name, fallback) => args.includes(name) ? args[args.indexOf(name) + 1] : fallback;
 const live = args.includes("--live");
 if (args.includes("--dry") && live) throw new Error("Choose --dry or --live.");
-const fixturePath = join(root, "tests/fixtures/jev-quality-2026-10-13.json");
-const fixture = validateQualityFixture(JSON.parse(readFileSync(fixturePath, "utf8")));
+const fixturePath = resolve(option("--fixture", join(root, "tests/fixtures/jev-quality-2026-10-13.json")));
+const split = option("--split", "all");
+const fixture = selectQualitySplit(validateQualityFixture(JSON.parse(readFileSync(fixturePath, "utf8"))), split);
 const out = resolve(option("--out", join(root, "tests/.tmp/jev-quality-20261013")));
 const maximum = Number(option("--max-calls", "24"));
 if (!Number.isInteger(maximum) || maximum < 1 || maximum > 60) throw new Error("Evaluation request cap must be 1–60.");
@@ -49,8 +50,15 @@ const mock = async (_input, init) => {
   const request = JSON.parse(init.body), values = {};
   if (stage === "routing") {
     const expected = current.expected;
-    values.task_route = expected === "abstained" ? "unclear" : expected === "stay" ? "stay" : request.state.bots.find(bot => bot.name === ({ "coding:coder": "Mia", "specialist:research": "Einstein", "specialist:news": "Elon" }[expected]))?.[expected.startsWith("coding:") ? "code_option" : "job_option"];
+    values.task_route = expected === "abstained" ? "unclear" : expected === "stay" ? "stay" : current.codingHistory ? "continue_code" : request.state.bots.find(bot => bot.name === ({ "coding:coder": "Mia", "specialist:research": "Einstein", "specialist:news": "Elon", "specialist:fixer": "Fixer" }[expected]))?.[expected.startsWith("coding:") ? "code_option" : "job_option"];
     if (!values.task_route) throw new Error("Evaluation roster has no expected production route.");
+  } else if (stage === "suggestions") {
+    for (const [id, q] of Object.entries(request.questions)) {
+      values[id] = q.type === "noul" ? request.state.candidates.find(c => c.id === id)?.name === current.expected ? .95 : .05
+        : id === "skill" ? request.state.finalists.find(c => c.name === current.expected)?.id ?? "none" : "none";
+    }
+  } else if (stage === "content") {
+    for (const id of Object.keys(request.questions)) values[id] = current.expected === "concern" ? .95 : .05;
   } else {
     for (const id of Object.keys(request.questions)) {
       if (id.startsWith("source_claim_")) values[id] = current.expected;
@@ -64,20 +72,29 @@ globalThis.fetch = observer.fetch;
 try {
   db = await import("../lib/db.ts");
   const { beginRun } = await import("../lib/runs.ts"), { automaticTaskRoute } = await import("../lib/taskRouting.ts"), { reviewAnswer } = await import("../lib/typesafe.ts");
+  const { suggestSkills, inspectExternalContent } = await import("../lib/jevAssistance.ts"), { addSkill } = await import("../lib/skills.ts");
+  const { pinCodingConfig, prepareCodingConfig } = await import("../lib/codingOrchestrationState.ts"), { automaticCodingConfig } = await import("../lib/codingRouting.ts");
+  const prepareHistory = async (conv, scenario, workspace) => {
+    const entry = beginRun(conv.id, workspace, "eval", "eval-model", undefined, { botId: "spark" });
+    pinCodingConfig(entry.run.id, prepareCodingConfig(automaticCodingConfig({ botId: scenario.botId, conversationId: conv.id, message: scenario.request }, "coder")));
+    db.finishRun(entry.run.id, "completed"); entry.dispose();
+  };
   const result = await evaluateQuality(fixture, { db, beginRun, automaticTaskRoute, reviewAnswer, buildReviewScenario, workspace: temporary,
+    prepareHistory, suggestSkills, inspectExternalContent, addSkill,
     setCase: (scenario, kind) => { current = scenario; stage = kind; }, budgetLimited: id => observer.blockedCases.has(id) });
   const report = { schema: fixture.schema, created: new Date().toISOString(), mode: live ? "live" : "mock-preflight-not-model-quality", modelRequested: model,
-    fixture: relative(root, fixturePath), maxCalls: maximum, expectedRequestsWithoutRetries: fixture.routing.length + fixture.sources.length,
+    fixture: relative(root, fixturePath), split, maxCalls: maximum, expectedMaximumRequestsWithoutRetries: fixture.routing.length + fixture.sources.length + 2 * (fixture.suggestions?.length ?? 0) + (fixture.content?.length ?? 0),
     fixtureSha256: createHash("sha256").update(readFileSync(fixturePath)).digest("hex"),
-    sourceHashes: Object.fromEntries(["lib/taskRouting.ts", "lib/typesafe.ts", "lib/reviewPresentation.ts", "lib/researchChecks.ts", "lib/reviewEvidence.ts"].map(file => [file, createHash("sha256").update(readFileSync(join(root, file))).digest("hex")])),
+    sourceHashes: Object.fromEntries(["lib/taskRouting.ts", "lib/typesafe.ts", "lib/jevAssistance.ts", "lib/jevDecisionPolicy.ts", "lib/reviewPresentation.ts", "lib/researchChecks.ts", "lib/reviewEvidence.ts"].map(file => [file, createHash("sha256").update(readFileSync(join(root, file))).digest("hex")])),
     scope: fixture.scope, ...result, calls: observer.calls, usage: measuredUsage(observer.calls) };
+  if (option("--baseline", "")) report.comparison = compareQualityReports(JSON.parse(readFileSync(resolve(option("--baseline", "")), "utf8")), report);
   mkdirSync(out, { recursive: true }); writeFileSync(join(out, "results.json"), JSON.stringify(report, null, 2) + "\n");
   const lines = ["# Jev quality smoke", "", `Mode: ${report.mode}. ${fixture.scope}`, "", `Requests: ${report.usage.requests}/${maximum}; usage reported by ${report.usage.withReportedUsage} requests; known input/output tokens: ${report.usage.knownInputTokens}/${report.usage.knownOutputTokens}.`, report.usage.costNote, "",
     "Separate routing and citation metrics; abstentions, unavailable service, missing evidence and preparation mismatches are not correct negative answers.", ""];
-  for (const kind of ["routing", "sources"]) {
+  for (const kind of ["routing", "sources", "suggestions", "content"]) {
     const latency = report.summary.latency[kind];
     lines.push(`## ${kind}`, "", `Observed case latency, including local preparation and any retries: median ${latency.medianMs} ms; p95 ${latency.p95Ms} ms; max ${latency.maxMs} ms.`, "", "| Language | Cases | Decided | Correct decided | Abstained | Unavailable | Evidence missing | Preparation mismatch | Budget limited |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
-    for (const lang of ["all", "cs", "en"]) { const s = report.summary[kind][lang]; lines.push(`| ${lang} | ${s.total} | ${s.decided} | ${s.correct} | ${s.abstained} | ${s.unavailable} | ${s.evidenceMissing} | ${s.preparationMismatch} | ${s.budgetLimited} |`); }
+    for (const lang of Object.keys(report.summary[kind])) { const s = report.summary[kind][lang]; lines.push(`| ${lang} | ${s.total} | ${s.decided} | ${s.correct} | ${s.abstained} | ${s.unavailable} | ${s.evidenceMissing} | ${s.preparationMismatch} | ${s.budgetLimited} |`); }
     const s = report.summary[kind].all;
     lines.push("", `Expected abstentions handled: ${s.correctAbstentions}/${s.expectedAbstentions}; expected missing evidence handled: ${s.correctMissingEvidence}/${s.expectedMissingEvidence}.`, "", "| Case | Expected | Actual | ms |", "| --- | --- | --- | --- |");
     for (const row of report[kind]) lines.push(`| ${row.id} | ${row.expected} | ${row.actual} | ${row.ms} |`);
@@ -86,7 +103,7 @@ try {
   lines.push("No threshold sweep or product policy changes. Labels were authored before calls; prompts and expected outcomes are independent of older tuning fixtures. Small balanced examples cannot establish general accuracy or confidence calibration. Synthetic source passages test evidence interpretation, not live web retrieval or world truth.");
   writeFileSync(join(out, "report.md"), lines.join("\n") + "\n");
   console.log(`${report.mode}: ${report.usage.requests} requests, ${report.usage.withReportedUsage} with reported usage. Report: ${join(out, "report.md")}`);
-  if (result.sources.some(row => row.actual === "preparation_mismatch")) process.exitCode = 1;
+  if (result.sources.some(row => row.actual === "preparation_mismatch") || (!live && ["routing", "sources", "suggestions", "content"].some(kind => result[kind].some(row => row.actual !== row.expected)))) process.exitCode = 1;
 } finally {
   globalThis.fetch = originalFetch; db?.closeDb();
   const rel = relative(resolve(tmpdir()), resolve(temporary));

@@ -1,8 +1,9 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
 import { fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, getRun, listMessages } from "../lib/db.ts";
+import { addAttachment, addMessage, closeDb, createConversation, getRun, listMessages } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { judgedSuggestion, suggestBot } from "../lib/botRouting.ts";
@@ -56,13 +57,68 @@ const starts = jev => jev.requests.filter(item => "checkable_outcome" in item.qu
 /** The run-context block the model was sent on its first request. */
 const firstBlock = provider => JSON.stringify(provider.requests[0].messages);
 
+test("a vague fresh-chat repair asks for its target and cannot edit a previous artifact", async () => {
+  const { temp, provider } = await setup((body, response) => {
+    assert.ok(!body.tools?.length, "clarification has no tool access");
+    assert.match(JSON.stringify(body.messages), /Ask one short clarification question/);
+    // Even an unsolicited provider action cannot bypass the boundary.
+    return reply(response, { content: "Co konkrétně mám opravit?", calls: [{ name: "write_file", args: { path: "notes-app.html", content: "unexpected replacement" } }] });
+  }, { request_brief: "missing_target" });
+  writeFileSync(join(temp.path, "notes-app.html"), "previous user artifact");
+  const old = createConversation("Old task", "spark");
+  addMessage(old.id, "user", "Create notes-app.html");
+  const { rows } = await run("Oprav to prosím.");
+  assert.equal(provider.requests.length, 1);
+  assert.equal(readFileSync(join(temp.path, "notes-app.html"), "utf8"), "previous user artifact");
+  assert.equal(rows.filter(row => row.role === "tool").length, 0);
+  assert.ok(rows.some(row => row.content === "Co konkrétně mám opravit?"));
+});
+
+test("an ordinary fresh request and an existing-chat follow-up keep their tools", async () => {
+  const { provider, jev } = await setup(ANSWER, { request_brief: "sufficient" });
+  await run("Create a notes app.");
+  assert.ok(provider.requests[0].tools?.length);
+  const before = jev.requests.filter(item => item.questions.request_brief).length;
+  const conversation = createConversation("Existing work", "spark");
+  addMessage(conversation.id, "user", "Fix the save button in notes-app.html.");
+  addMessage(conversation.id, "assistant", "The save handler has an error.");
+  const entry = beginRun(conversation.id, process.env.AGENT_WORKSPACE, "test", "test-model");
+  addMessage(conversation.id, "user", "Oprav to prosím.", { runId: entry.run.id });
+  await executeRun(entry, () => {});
+  assert.equal(jev.requests.filter(item => item.questions.request_brief).length, before);
+  assert.ok(provider.requests.at(-1).tools?.length);
+});
+
+test("a fresh request with supplied evidence is not treated as an empty brief", async () => {
+  const { provider, jev } = await setup(ANSWER, { request_brief: "missing_target" });
+  const conversation = createConversation("Attached issue", "spark");
+  const entry = beginRun(conversation.id, process.env.AGENT_WORKSPACE, "test", "test-model");
+  const user = addMessage(conversation.id, "user", "Oprav to prosím.", { runId: entry.run.id });
+  addAttachment(user.id, { id: "brief-fixture", name: "issue.txt", mime: "text/plain", kind: "document", text: "The target is notes-app.html; its save button throws TypeError.", data: "", note: "" });
+  await executeRun(entry, () => {});
+  assert.equal(jev.requests.filter(item => item.questions.request_brief).length, 0);
+  assert.ok(provider.requests[0].tools?.length);
+});
+
+test("a permitted tool suggestion reaches the working model without filtering its tools or rewriting its answer", async () => {
+  const { provider, jev } = await setup(ANSWER, { tool_group: 'research' });
+  const { rows } = await run('Compare two storage engines using primary technical documentation and list the limitations.');
+  assert.match(firstBlock(provider), /Optional Jev suggestion/);
+  assert.match(firstBlock(provider), /No new access or approval is granted/);
+  assert.ok(provider.requests[0].tools.some(tool => tool.function.name === 'read_file'));
+  assert.ok(provider.requests[0].tools.some(tool => tool.function.name === 'fetch_page'));
+  assert.equal(jev.requests.filter(body => body.questions?.tool_group).length, 1);
+  assert.equal(provider.requests.length, 1);
+  assert.equal(rows.find(row => row.role === 'assistant' && row.content)?.content, 'Done.');
+});
+
 test("a request with a checkable outcome is told to write down what done means; a question is not", async () => {
   const { provider, judge, jev } = await setup(ANSWER);
   judge.values = { checkable_outcome: 0.95 };
   await run();
-  assert.deepEqual(Object.keys(jev.requests[0].questions), ["checkable_outcome"]);
-  assert.equal(jev.requests[0].state.candidate_answer, undefined, "there is no answer to judge yet");
-  assert.match(jev.requests[0].state.user_request, /Send button/);
+  assert.deepEqual(Object.keys(starts(jev)[0].questions), ["checkable_outcome"]);
+  assert.equal(starts(jev)[0].state.candidate_answer, undefined, "there is no answer to judge yet");
+  assert.match(starts(jev)[0].state.user_request, /Send button/);
   assert.match(firstBlock(provider), /set_task_contract with the objective and the acceptance criteria/);
 
   provider.requests.length = 0; jev.requests.length = 0;

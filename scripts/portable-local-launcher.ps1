@@ -221,7 +221,21 @@ try {
             [IO.File]::Replace((Native-Path $marker), (Native-Path (Join-Path $target 'local-copy.json')), [NullString]::Value)
         } elseif (!(Test-Path -LiteralPath (Native-Path $target))) {
             # An already existing copy wins a simultaneous start; never overwrite it.
-            [IO.Directory]::Move((Native-Path $staging), (Native-Path $target)); $staging = $null
+            # Windows scanners can briefly retain a handle after the last copy.
+            # Retry the same validated move; an existing destination still wins.
+            for ($moveAttempt = 0; $moveAttempt -lt 6; $moveAttempt++) {
+                Assert-PlainPath $staging
+                Assert-PlainPath ([IO.Path]::GetDirectoryName($target))
+                if (Test-Path -LiteralPath (Native-Path $target)) { break }
+                try {
+                    [IO.Directory]::Move((Native-Path $staging), (Native-Path $target))
+                    $staging = $null
+                    break
+                } catch {
+                    if ($moveAttempt -eq 5 -or !($_.Exception.InnerException -is [IO.IOException] -or $_.Exception.InnerException -is [UnauthorizedAccessException])) { throw }
+                    Start-Sleep -Milliseconds (100 * ($moveAttempt + 1))
+                }
+            }
         }
         Write-Progress -Activity 'Copying Fixer to this computer' -Completed
     }

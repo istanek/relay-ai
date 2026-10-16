@@ -149,4 +149,7 @@ export async function updatePortableVault(input: unknown, beforeCommit: () => vo
 }
 
 /** Restart semantics, also used by isolated tests; never writes a key to disk. */
-export function clearPortableSession() { delete shared.__sparkPortableSession; }
+export function clearPortableSession() {
+  (globalThis as { __sparkScreenStop?: () => void }).__sparkScreenStop?.();
+  delete shared.__sparkPortableSession;
+}

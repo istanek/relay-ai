@@ -310,7 +310,7 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
               </div>}
             </section>;
           })}</div>
-          <PortableConnectionExport key={JSON.stringify(savedDraft?.connections.endpoints)} />
+          <PortableConnectionExport key={JSON.stringify(savedDraft?.connections.endpoints)} knownEndpoints={endpoints} />
           <label className="sp-check-field"><input type="checkbox" checked={connections.ollamaDiscovery !== false} onChange={event => setConnections({ ...connections, ollamaDiscovery: event.target.checked })} /><span>Find Ollama on the local network<small>Available models appear in the model picker.</small></span></label>
           <details className="sp-help-details"><summary>Network discovery details</summary><p>Checks this computer and up to two nearby private network segments on port 11434. Ollama must allow network connections. Add other servers by URL in Advanced options.</p></details>
         </div>}

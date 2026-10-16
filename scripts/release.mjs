@@ -130,7 +130,11 @@ for (const arch of arches) {
     electronVersion: lock.packages["node_modules/electron"].version,
     directories: { app: stage, output, buildResources: join(root, "build") },
     files: ["electron/**", "build/**", "package.json", "!node_modules/**"],
-    asar: false, npmRebuild: false, nodeGypRebuild: false,
+    asar: false, nodeGypRebuild: false,
+    // Returning false tells electron-builder that dependencies are managed here.
+    // npmRebuild:false skips this hook and still invokes its redundant collector.
+    // afterPack copies and audits the complete architecture-specific runtime.
+    beforeBuild: async () => false,
     win: { icon: join(root, "build/icon.ico"), signExecutable: false, artifactName: "Relay-AI-${version}-windows-${arch}-setup.${ext}" },
     nsis: { oneClick: false, perMachine: false, allowElevation: false, allowToChangeInstallationDirectory: true, createDesktopShortcut: true, deleteAppDataOnUninstall: false, runAfterFinish: false },
     mac: { icon: join(root, "build/icon.png"), category: "public.app-category.productivity", identity: "-", hardenedRuntime: false, notarize: false, artifactName: "Relay-AI-${version}-macos-${arch}.${ext}" },

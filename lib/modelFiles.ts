@@ -4,5 +4,5 @@ export function isImageProjector(path: string): boolean {
 }
 export function isModelWeightFile(path: string): boolean {
   const name = path.split(/[\\/]/).at(-1) || "";
-  return /\.gguf$/i.test(name) && !isImageProjector(path) && !/^(?:imatrix|mtp)(?:[-_.]|$)/i.test(name);
+  return /\.gguf$/i.test(name) && !isImageProjector(path) && !/^(?:imatrix|mtp|lilicorr)(?:[-_.]|$)/i.test(name);
 }

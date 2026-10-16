@@ -234,6 +234,30 @@ test("empty and failing provider model lists do not claim that the configured mo
   assert.ok(!JSON.stringify(result).includes(fixtureKey)); assert.ok(!result.error.includes("transport echoed"));
 });
 
+test("export model lookup tolerates a response slower than the background discovery limit", async () => {
+  setup();
+  const provider = await fakeProvider(async (_body, response) => {
+    await new Promise(resolve => setTimeout(resolve, 4200));
+    response.end(JSON.stringify({ data: [{ id: "claude-opus-fixture" }] }));
+  }, { metadata: true });
+  cleanups.push(() => provider.close()); process.env.LLM_NVIDIA_URL = provider.url;
+  const result = await (await GET(modelRequest("endpointId=nvidia"))).json();
+  assert.deepEqual(result.models, ["claude-opus-fixture"]);
+  assert.equal(result.error, null);
+});
+
+test("export model lookup reports safe timeout, authentication and rate-limit guidance", async () => {
+  setup();
+  for (const [status, message] of [[401, /rejected access/], [403, /rejected access/], [429, /rate limited/], [503, /Could not refresh/]]) {
+    const stub = mock.method(globalThis, "fetch", async () => new Response(fixtureKey, { status }));
+    const result = await (await GET(modelRequest("endpointId=nvidia"))).json();
+    assert.match(result.error, message); assert.ok(!JSON.stringify(result).includes(fixtureKey));
+    stub.mock.restore();
+  }
+  mock.method(globalThis, "fetch", async () => { throw new DOMException("Timeout", "TimeoutError"); });
+  assert.match((await (await GET(modelRequest("endpointId=nvidia"))).json()).error, /15 seconds/);
+});
+
 test("model-list queries reject overrides, unknown/discovered/duplicate IDs and invalid saved settings before any fetch", async () => {
   setup(); let calls = 0;
   mock.method(globalThis, "fetch", async () => { calls++; throw new Error("Model lookup must not run"); });

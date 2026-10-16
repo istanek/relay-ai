@@ -98,6 +98,13 @@ an encrypted JSON for an existing Fixer. See **Test connection** in Fixer's
 the provider key. Restore it by importing **Fixer connection.json** from the
 original export. `portable-manifest.json` describes the app and contains no key.
 
+Fixer accepts image files and images pasted with **Ctrl+V**, with a preview before
+Send. **Screenshot** attaches one frame from a window or display you choose.
+**Share screen** makes a recent frame available during the task, refreshed about
+every three seconds. A model with image input is required. **Stop**, a chat change,
+connection lock or computer suspend ends sharing. This does not allow clicking,
+typing or scrolling and does not start autonomous monitoring while idle.
+
 ### How work moves between them
 
 - **Handoff** (`handoff_to_bot`) passes the next round to a teammate, with the conversation so
@@ -218,8 +225,8 @@ default, `small` (465 MB) hears Czech and accents noticeably better, and `large-
 the most accurate and about as slow as the recording on a CPU-only machine. All three are
 multilingual; the language can be set or left to be detected per recording.
 
-The app asks for the microphone the first time, and that is the only new thing it can reach: its
-window is allowed the clipboard and audio, and nothing else — the camera is refused by the same rule.
+The app asks for the microphone the first time. Clipboard and audio permissions
+are separate from Fixer's explicit window/display sharing; camera access is refused.
 
 ### Reading answers aloud
 
@@ -330,6 +337,11 @@ until you resume it. History for each task shows its last 20 runs.
 **Jev** supplies advisory judgments about an answer and its recorded evidence. It cannot approve
 actions or automatically rewrite the answer. Uncertainty stays in the review details; deterministic
 file and command checks can still trigger repairs.
+
+It can also suggest an enabled skill or permitted tool group, and flag suspicious
+instructions in selected external pages or text documents. These checks are bounded
+and advisory: they do not grant permissions, remove tools, execute skills or certify
+unchecked content. Uncertain or unavailable results leave normal work available.
 
 For the coding workflow, Jev helps select the team before work starts but does not review its plan
 or final code answer. The coding runs show **Jev: Not applicable** in neutral text: source review

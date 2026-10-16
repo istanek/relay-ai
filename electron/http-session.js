@@ -13,12 +13,12 @@ export function createDesktopHttpSession(origin) {
   return value;
 }
 
-export function trustedAppSession(http) {
+export function trustedAppSession(http, { screenCapture = false, hasScreenSelection = () => false } = {}) {
   const isolated = session.fromPartition(`spark-app-${randomUUID()}`);
   const clients = new Set();
   // The rule itself is in electron/app-permissions.js, which imports nothing and is tested on its own.
   const allowed = (contents, permission, origin, details) =>
-    appPermissionAllowed({ known: clients.has(contents?.id), permission, origin, appOrigin: http.origin, details });
+    appPermissionAllowed({ known: clients.has(contents?.id), permission, origin, appOrigin: http.origin, details, screenCapture, screenSelection: hasScreenSelection(contents) });
   isolated.setPermissionCheckHandler((contents, permission, origin, details) => allowed(contents, permission, origin, details));
   isolated.setPermissionRequestHandler((contents, permission, callback, details) => callback(allowed(contents, permission, details.requestingUrl ? new URL(details.requestingUrl).origin : "", details)));
   isolated.on("will-download", (event, item, contents) => {

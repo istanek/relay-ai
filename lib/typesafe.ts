@@ -18,6 +18,7 @@ import { beginJevRequest, finishJevRequest } from "./jevUsage";
 import { isTaskBudgetError } from "./taskCoordinator";
 import { typeSafeTransportFailure, typeSafeTransportMessage } from "./typeSafeTransport";
 import { sourcePageIssue } from "./sourcePageQuality";
+import { validChoiceDistribution } from "./jevDecisionPolicy";
 
 type NoulQuestion = { type: "noul"; instructions: string; criteria: { true: string; false: string } };
 type ChoiceQuestion = { type: "choice"; instructions: string; criteria: Record<string, string> };
@@ -290,7 +291,8 @@ export async function judgeStart(input: {
       } else {
         const options = Object.keys(definition.criteria);
         if (raw?.type !== "choice" || !options.includes(raw.choice) || !probability(raw.confidence)
-          || !options.every(option => probability(raw.probabilities?.[option]))) throw new Error(`TypeSafe returned an invalid or missing answer for ${id}.`);
+          || !options.every(option => probability(raw.probabilities?.[option]))
+          || !validChoiceDistribution(raw.choice, Object.fromEntries(options.map(option => [option, raw.probabilities[option]])))) throw new Error(`TypeSafe returned an invalid or missing answer for ${id}.`);
         answers[id] = { kind: "choice", value: raw.choice, confidence: raw.confidence,
           probabilities: Object.fromEntries(options.map(option => [option, raw.probabilities[option] as number])) };
       }
@@ -616,6 +618,7 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
         const options = Object.keys(definition.criteria);
         if (raw?.type !== "choice" || !options.includes(raw.choice) || !probability(raw.confidence) || !options.every(option => probability(raw.probabilities?.[option]))) throw new Error(`TypeSafe returned an invalid or missing answer for ${id}.`);
         const distribution = Object.fromEntries(options.map(option => [option, raw.probabilities[option] as number]));
+        if (!validChoiceDistribution(raw.choice, distribution)) throw new Error(`TypeSafe returned an invalid distribution for ${id}.`);
         // Choice answers stay out of `probabilities`: a noul and a choice on the same concept are not comparable numbers.
         answers[id] = decideAnswer(id, { kind: "choice", value: raw.choice, probabilities: distribution, confidence: raw.confidence, decision: "unclear" }, evidenceGap);
       }

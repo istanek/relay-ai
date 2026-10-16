@@ -1,4 +1,4 @@
-import { addMessage, appendRuntimeNote, getAgentState, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock, updateMessage } from "./db";
+import { addMessage, appendRuntimeNote, getAgentState, listAttachments, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock, updateMessage } from "./db";
 import { responseLanguage } from "./responseLanguage";
 import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction } from "./context";
 import { availableTools } from "./tools";
@@ -40,6 +40,8 @@ import { addTime, logCapacity, newSpeedLedger, recordRound, type RoundKind, type
 import { newTurnTelemetry } from "./turnTelemetry";
 import { modelReasoningSnapshot, runReasoning } from "./modelReasoning";
 import { echoAtRunStart } from "./reasoningEcho";
+import { suggestSkills } from "./jevAssistance";
+import { missingRequestBrief } from "./requestBrief";
 import type { ModelReasoning } from "./uiPreferenceTypes";
 export { parseArguments } from "./runLoopDispatch";
 export { readConfig, resolveEndpoint, backendQuirks } from "./provider";
@@ -275,6 +277,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
    * is left to the judge, and anything short of a confident yes says nothing.
    */
   let planJudged = false;
+  let clarifyOnly = false;
   /**
    * An independent read of the contract, the moment it is written.
    *
@@ -312,6 +315,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   if (existingContract) emit({ type: "contract", contract: existingContract });
 
   try {
+    const users = rowsAtStart.filter(row => row.role === "user");
+    if (!options.resume && !options.scheduled && !isWorker() && users.length === 1 && !listAttachments([users[0].id]).length) {
+      clarifyOnly = await missingRequestBrief(users[0].content, { conversationId, runId: options.runId, signal: options.signal });
+    }
     if (options.resume && (existingContract?.checks.length || hasVerifiableArtifacts(conversationId, options.runId)) && !verificationIsCurrent(conversationId, root)) {
       await runResumeVerification({ ctx, speaker, ledger, verdict });
     }
@@ -319,7 +326,18 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     // leaves a file or a command result behind is worth a contract, and almost none of them get one - the reviewer at
     // the end then has nothing to judge but two general questions. The judgment is advisory and fail-open: no answer,
     // a slow service or a switched-off reviewer all leave the block exactly as it was (lib/typesafe.ts).
-    const startJudgment = await checkableOutcomeNote();
+    let assistance = "";
+    if (!options.resume && !clarifyOnly) {
+      try {
+        const advice = await suggestSkills(rowsAtStart.filter(row => row.role === "user").at(-1)?.content ?? "",
+          () => availableTools(speaker.bot, conversationId).map(tool => tool.function.name),
+          { conversationId, runId: options.runId, signal: options.signal, waitUntil: options.remainingMs ? Date.now() + options.remainingMs() - summaryReserveMs : undefined });
+        assistance = advice.note;
+        if (advice.status !== "skipped") emit({ type: "stage", id: `skill_advice_${options.runId ?? conversationId}`, label: "Choosing useful skills with Jev", icon: "docs", state: "done",
+          detail: advice.status === "suggested" ? `Optional suggestion prepared; all permitted tools remain available.${advice.omitted ? ` ${advice.omitted} skills were outside this bounded check.` : ""}` : `No suggestion applied (${advice.status}); the agent keeps its full permitted catalog.` });
+      } catch { options.signal?.throwIfAborted(); /* Optional assistance cannot fail the run. */ }
+    }
+    const startJudgment = [clarifyOnly ? "The current request has no identified target in this new chat. Ask one short clarification question in the user's language. No tools may run in this turn; do not claim to have inspected, repaired or completed anything." : await checkableOutcomeNote(), assistance].filter(Boolean).join("\n\n");
     // After the resume verification, so the recovery packet reports the current check results.
     blockParts = { startJudgment, runStart, taskState: taskRecoveryInstruction(options.runId, { atRunStart: true }), memoryChanges: heads.get(startBot)?.changes ?? "",
       contract: startState.contract, plan: startState.plan, scheduled: options.scheduled ? scheduledRunInstruction(options.scheduled) : "",
@@ -389,7 +407,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         if (force || Date.now() - lastSaved >= 250) { updateMessage(stored.id, content, reasoning, "", "active"); lastSaved = Date.now(); }
       };
       const callbacks = {
-        signal: step.signal, useTools: !final, tools: final ? undefined : availableTools(speaker.bot, conversationId),
+        signal: step.signal, useTools: !final && !clarifyOnly, tools: final || clarifyOnly ? undefined : availableTools(speaker.bot, conversationId),
         onToolArguments: codeProgressReporter(options.runId, root, stored.id, emit),
         onDelta: (text: string) => {
           if (firstDelta && prose.hadProse && text) emit({ type: "delta", text: "\n\n" });
@@ -482,7 +500,17 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       };
       // IDs must be unique across rounds, including models which reuse call_0.
       turn.toolCalls.forEach((call, index) => { call.id = `${stored.id}_${index}`; });
-      updateMessage(stored.id, content, reasoning, turn.toolCalls.length && !final ? JSON.stringify(turn.toolCalls) : "");
+      updateMessage(stored.id, content, reasoning, turn.toolCalls.length && !final && !clarifyOnly ? JSON.stringify(turn.toolCalls) : "");
+
+      // Enforce the clarification boundary even if a provider emits an unsolicited tool call.
+      if (clarifyOnly) {
+        if (!content.trim() || turn.toolCalls.length) {
+          verdict.status = "needs_review";
+          verdict.finalReason = "The task needs a clearer description before any action can run.";
+          emit({ type: "error", message: verdict.finalReason });
+        }
+        break;
+      }
 
       if (final) {
         verdict.status = verdict.closingStatus;

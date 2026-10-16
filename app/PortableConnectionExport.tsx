@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { EndpointModels } from "@/lib/types";
 
 type SavedConnection = { id: string; label: string; baseUrl: string; type: string; model: string; hasKey: boolean };
 type ExportJob = { id: string; state: "copying" | "complete" | "failed" | "cancelled"; layout?: "archive" | "files"; completedBytes: number; totalBytes: number; completedFiles?: number; totalFiles?: number; outputPath?: string; error?: string };
@@ -8,7 +9,7 @@ type AppExportStatus = { available: boolean; architecture: string; appVersion?: 
 const size = (bytes: number) => `${(Math.max(0, bytes) / 1024 / 1024).toFixed(1)} MB`;
 
 /** The server encrypts the saved key; the renderer receives only the encrypted export. */
-export default function PortableConnectionExport() {
+export default function PortableConnectionExport({ knownEndpoints = [] }: { knownEndpoints?: EndpointModels[] }) {
   const [open, setOpen] = useState(false);
   const [connections, setConnections] = useState<SavedConnection[]>([]);
   const [endpointId, setEndpointId] = useState("");
@@ -28,6 +29,8 @@ export default function PortableConnectionExport() {
   const controller = useRef<AbortController | null>(null);
   const operation = useRef<AbortController | null>(null);
   const revision = useRef(0);
+  const knownCatalogs = useRef(knownEndpoints);
+  useEffect(() => { knownCatalogs.current = knownEndpoints; }, [knownEndpoints]);
   const invalidateRequests = useCallback(() => { operation.current?.abort(); operation.current = null; revision.current++; }, []);
   const job = appExport?.job;
   const copying = job?.state === "copying";
@@ -90,15 +93,21 @@ export default function PortableConnectionExport() {
     if (!open || !selected) return;
     const request = new AbortController();
     const id = selected.id;
-    setCatalog({ endpointId: id, models: [], loading: true, error: "" });
+    const known = knownCatalogs.current.find(item => item.id === id && item.type === selected.type
+      && item.baseUrl.replace(/\/+$/, "") === selected.baseUrl && !item.error);
+    const previousModels = (previous: typeof catalog) => previous.endpointId === id && previous.models.length
+      ? previous.models : known?.models || [];
+    setCatalog(previous => ({ endpointId: id, models: previousModels(previous), loading: true, error: "" }));
     fetch(`/api/portable-export?endpointId=${encodeURIComponent(id)}`, { cache: "no-store", signal: request.signal }).then(async response => {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not load available models. Retry or enter the model ID manually.");
       if (data.endpointId !== id || !Array.isArray(data.models) || !data.models.every((item: unknown) => typeof item === "string")) throw new Error("Could not read available models.");
-      if (!request.signal.aborted) setCatalog({ endpointId: id, models: data.models, loading: false, error: typeof data.error === "string" ? data.error : "" });
+      if (!request.signal.aborted) setCatalog(previous => ({ endpointId: id,
+        models: data.error && !data.models.length ? previousModels(previous) : data.models,
+        loading: false, error: typeof data.error === "string" ? data.error : "" }));
     }).catch(caught => {
-      if (!request.signal.aborted) setCatalog({ endpointId: id, models: [], loading: false,
-        error: caught instanceof Error ? caught.message : "Could not load available models. Retry or enter the model ID manually." });
+      if (!request.signal.aborted) setCatalog(previous => ({ endpointId: id, models: previousModels(previous), loading: false,
+        error: caught instanceof Error ? caught.message : "Could not load available models. Retry or enter the model ID manually." }));
     });
     return () => request.abort();
   }, [open, selected, modelRevision]);
@@ -189,16 +198,21 @@ export default function PortableConnectionExport() {
       {manualModel ? <label className="sp-agent-field"><span>Portable model ID</span><input value={model} maxLength={300} autoComplete="off" onChange={event => { setModel(event.target.value); setNotice(""); }} /></label>
         : singleModel ? <label className="sp-agent-field"><span>Portable model</span><input aria-label="Portable model" value={exportModel} readOnly /></label>
         : <><label className="sp-agent-field"><span>Search models</span><input type="search" aria-label="Search models" value={modelQuery} disabled={!selected} maxLength={300} autoComplete="off" placeholder="Filter by model name" onChange={event => setModelQuery(event.target.value)} /></label>
-        <label className="sp-agent-field"><span>Portable model</span><select aria-label="Portable model" value={model} disabled={!selected || modelsLoading} onChange={event => { setModel(event.target.value); setNotice(""); }}>
-          <option value="">{modelsLoading ? "Loading available models…" : "Choose a model"}</option>
-          {model && !models.includes(model) && <option value={model}>{model}{modelsLoading ? " (saved)" : " (not listed)"}</option>}
-          {model && models.includes(model) && !matchingModels.includes(model) && <option value={model}>{model} (selected)</option>}
+        {query ? <div className="sp-agent-field"><span>Portable model</span>
+          <div className="sp-portable-model-results" role="group" aria-label="Matching models">
+            {matchingModels.map(item => <button className="sp-portable-model-result" key={item} type="button" aria-pressed={model === item} onClick={() => { setModel(item); setModelQuery(""); setNotice(""); }}>{item}</button>)}
+            {!matchingModels.length && <p role="status">{modelsLoading ? "Loading available models…" : models.length ? "No models match your search." : "The model list is unavailable. Refresh it or enter a model ID manually."}</p>}
+          </div>
+          {model && <small>Selected: {model}</small>}
+        </div> : <label className="sp-agent-field"><span>Portable model</span><select aria-label="Portable model" value={model} disabled={!selected || modelsLoading || (!models.length && !model)} onChange={event => { setModel(event.target.value); setNotice(""); }}>
+          <option value="">{modelsLoading ? "Loading available models…" : !models.length ? "Model list unavailable" : "Choose a model"}</option>
+          {!query && model && !models.includes(model) && <option value={model}>{model}{modelsLoading ? " (saved)" : " (not listed)"}</option>}
           {matchingModels.map(item => <option key={item} value={item}>{item}</option>)}
-        </select></label>
+        </select></label>}
         {!modelsLoading && models.length > 0 && query && <p className="sp-modal-note" role="status">{matchingModels.length ? `${matchingModels.length} of ${models.length} models match.` : "No models match your search."}{model && !matchingModels.includes(model) ? " Your selected model is kept." : ""}</p>}
         </>}
       {modelsLoading && <p className="sp-modal-note" role="status">Loading available models…</p>}
-      {!modelsLoading && selected && (modelError || !models.length) && <p className="sp-modal-note" role="status">{modelError || "This connection did not list any models."} You can refresh the list or enter a model ID manually.</p>}
+      {!modelsLoading && selected && (modelError || !models.length) && <p className="sp-modal-note" role="status">{modelError || "This connection did not list any models."}{models.length > 0 ? " Showing the previously loaded models for this connection; availability has not been rechecked." : ""} You can refresh the list or enter a model ID manually.</p>}
       <div><button type="button" disabled={!selected || modelsLoading} onClick={() => setModelRevision(value => value + 1)}>Refresh models</button>{" "}
         <button type="button" disabled={!selected} onClick={() => { if (singleModel) setModel(exportModel); setManualModel(value => !value); }}>{manualModel ? "Choose from available models" : "Enter model ID manually"}</button></div>
       <label className="sp-agent-field"><span>Export password</span><input type="password" value={password} minLength={10} maxLength={1024} autoComplete="new-password" onChange={event => setPassword(event.target.value)} /></label>

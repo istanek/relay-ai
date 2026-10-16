@@ -358,6 +358,10 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-agent-fields { gap: 12px; }
 .sp-agent-field { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 6px; font-size: 11px; }
 .sp-agent-field > span { color: var(--sp-muted); }
+.sp-portable-model-results { display: grid; gap: 4px; max-height: 230px; overflow-y: auto; padding: 5px; border: 1px solid var(--sp-line-strong); border-radius: 7px; background: var(--sp-surface); }
+.sp-settings-body .sp-portable-model-results button { display: block; width: 100%; text-align: left; overflow-wrap: anywhere; padding: 10px; border: 0; border-radius: 5px; background: transparent; color: var(--sp-ink); cursor: pointer; }
+.sp-settings-body .sp-portable-model-results button:hover, .sp-settings-body .sp-portable-model-results button[aria-pressed=true] { background: var(--sp-selected); color: var(--sp-accent); }
+.sp-portable-model-results p { margin: 8px; color: var(--sp-muted); }
 .sp-agent-field input:not([type=checkbox]), .sp-agent-field select { border-radius: 7px; padding: 9px 10px; background: var(--sp-surface); border-color: var(--sp-line-strong); font-size: 12px; }
 /* A checkbox took the text-field padding and background with it, which in the dark theme is a white block the
    size of a button. It is a checkbox: let the platform draw one, in the app's colour. */

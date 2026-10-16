@@ -117,10 +117,11 @@ test("a Jev concern retains the original answer and raw review without an automa
   const events = [], outcome = await runChat(conv.id, event => events.push(event), options);
   assert.equal(outcome.status, "needs_review"); assert.equal(model.requests.length, 1, "An advisory concern makes no corrective model request.");
   // The existing start-of-run judgment and one completion review are retained; neither rewrites the answer.
-  assert.equal(judge.requests.length, 2);
-  assert.deepEqual(Object.keys(judge.requests[0].questions), ["checkable_outcome"]);
-  assert.equal(judge.requests[0].state.candidate_answer, undefined, "the start judgment sees the request, never an answer");
-  assert.ok(judge.requests[1].state.candidate_answer, "the review of the answer does");
+  const reviewRequests = judge.requests.filter(body => !body.questions?.tool_group && !body.questions?.request_brief);
+  assert.equal(reviewRequests.length, 2);
+  assert.deepEqual(Object.keys(reviewRequests[0].questions), ["checkable_outcome"]);
+  assert.equal(reviewRequests[0].state.candidate_answer, undefined, "the start judgment sees the request, never an answer");
+  assert.ok(reviewRequests[1].state.candidate_answer, "the review of the answer does");
   assert.ok(!events.some(event => event.type === "replace_reply" || event.type === "correct_reply"), "An advisory concern neither withdraws nor marks the answer corrected.");
   const rows = listMessages(conv.id), answers = rows.filter(row => row.role === "assistant" && row.content.trim());
   assert.deepEqual(answers.map(row => [row.content, row.state]), [["Claimed success attempt 1", "done"]]);

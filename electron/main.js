@@ -1,4 +1,5 @@
-import { app, BrowserWindow, Menu, Notification, dialog, shell, safeStorage, powerMonitor } from "electron";
+import { app, BrowserWindow, Menu, Notification, dialog, shell, safeStorage, powerMonitor, desktopCapturer } from "electron";
+import { createScreenPicker } from "./screen-sharing.js";
 import { createServer } from "node:net";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -350,7 +351,8 @@ async function startServer() {
 
 function createWindow(url) {
   const http = globalThis.__sparkChatHttpSession;
-  const trusted = http ? trustedAppSession(http) : null;
+  let screenPicker;
+  const trusted = http ? trustedAppSession(http, { screenCapture: Boolean(portable), hasScreenSelection: contents => screenPicker?.pendingFor(contents) === true }) : null;
   const window = new BrowserWindow({
     width: portable ? 620 : 1180,
     height: portable ? 780 : 820,
@@ -366,10 +368,24 @@ function createWindow(url) {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
+      ...(portable ? { backgroundThrottling: false } : {}),
       ...(trusted ? { session: trusted.session } : {}),
     },
   });
   mainWindow = window;
+  if (portable && trusted) {
+    const picker = createScreenPicker({ getSources: options => desktopCapturer.getSources(options), contents: window.webContents,
+      origin: new URL(url).origin, onStop: () => globalThis.__sparkScreenStop?.() });
+    screenPicker = picker;
+    globalThis.__sparkScreenPicker = picker;
+    trusted.session.setDisplayMediaRequestHandler(picker.handle);
+    const stopSharing = () => { picker.reset(); if (!window.isDestroyed()) void window.webContents.executeJavaScript("window.dispatchEvent(new Event('fixer-screen-stop'))").catch(() => {}); };
+    window.webContents.on('did-start-navigation', (_event, _url, _inPlace, isMainFrame) => { if (isMainFrame) picker.reset(); });
+    window.webContents.on('render-process-gone', stopSharing);
+    powerMonitor.on('suspend', stopSharing);
+    powerMonitor.on('lock-screen', stopSharing);
+    window.once('closed', () => { picker.reset(); globalThis.__sparkScreenPicker = undefined; powerMonitor.removeListener('suspend', stopSharing); powerMonitor.removeListener('lock-screen', stopSharing); });
+  }
   window.once("closed", () => {
     if (mainWindow === window) mainWindow = null;
     if (portable) {

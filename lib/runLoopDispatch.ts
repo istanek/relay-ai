@@ -9,6 +9,7 @@ import { log } from "./log";
 import { BROWSER_COMMAND_HINT, isBrowserCommand } from "./browserGuidance";
 import type { ToolCall } from "./provider";
 import type { Attachment } from "./types";
+import { inspectExternalContent } from "./jevAssistance";
 import { INSPECTION_TOOLS, waitDeadline, type LoopVerdict, type RepeatGuard, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
 
 /**
@@ -95,6 +96,16 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
     const outcome = result.result as { error?: unknown; cancelled?: boolean; timedOut?: boolean; exitCode?: number | null; running?: boolean } | null;
     if (outcome?.error || outcome?.timedOut || (name === "run_command" && outcome?.exitCode !== 0 && !outcome?.running)) state = "error";
     if (outcome?.cancelled) state = "stopped";
+    if (state === "done") {
+      try {
+        const advice = await inspectExternalContent(name, args, result.result, ctx.progress,
+          { conversationId: ctx.conversationId, runId: ctx.runId, signal: ctx.signal, waitUntil: waitDeadline(ctx) });
+        if (advice) {
+          payload = JSON.stringify({ ...result.result as object, relay_content_review: advice });
+          detail += `; Jev content check: ${advice.status.replaceAll("_", " ")}`;
+        }
+      } catch { ctx.signal?.throwIfAborted(); /* A failed optional check must not discard a successful tool result. */ }
+    }
     // Structured fields only: a command line can carry credentials, and the tool row already holds the text.
     if (state !== "done") log("warn", "tool.result", { runId: ctx.runId, tool: name, state, exitCode: outcome?.exitCode ?? null, timedOut: Boolean(outcome?.timedOut), cancelled: Boolean(outcome?.cancelled) });
     ctx.signal?.throwIfAborted();

@@ -6,6 +6,9 @@ import { tempWorkspace, useProvider, fakeProvider, reply } from "./helpers.mjs";
 import { isPortableFixer, portableStatus, portableBot, portableEndpoint, savePortableSettings, clearPortableSession } from "../lib/portableFixer.ts";
 import { FIXER_AVATAR_IMAGE } from "../lib/portableAvatar.ts";
 import { GET, POST } from "../app/api/portable/route.ts";
+import { POST as upload } from "../app/api/upload/route.ts";
+import { POST as screenAction } from "../app/api/portable/screen/route.ts";
+import { hasSharedScreen, stopSharedScreen } from "../lib/sharedScreen.ts";
 import { POST as createChat } from "../app/api/conversations/route.ts";
 import { bots, getBot, saveBot } from "../lib/bots.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
@@ -43,6 +46,32 @@ function setup() {
   clearPortableSession();
   return { temp, profile, workspace, file: join(profile, "portable.json") };
 }
+
+test("portable screen route requires an unlocked configuration, valid chat, native selection and same-origin session", async () => {
+  setup();
+  const route = "/api/portable/screen";
+  assert.equal((await screenAction(request(route, "POST", { action: "sources" }))).status, 400);
+  savePortableSettings(settings());
+  const chat = createConversation("Shared screen fixture", portableBot().id);
+  let active = false;
+  globalThis.__sparkScreenPicker = { sources: async () => [{ id: "window:fixture", name: "Fixture" }], select: () => {}, active: () => active, reset: () => { active = false; } };
+  try {
+    assert.equal(check(request(route, "POST", { action: "sources" })), 200);
+    assert.equal(check(request(route, "POST", {}, { [SESSION_HEADER]: "wrong" })), 401);
+    assert.equal((await screenAction(request(route, "POST", { action: "sources" }, { origin: "https://external.test" }))).status, 403);
+    assert.deepEqual((await (await screenAction(request(route, "POST", { action: "sources" }))).json()).sources, [{ id: "window:fixture", name: "Fixture" }]);
+    assert.equal((await screenAction(request(route, "POST", { action: "start", conversationId: chat.id, source: "Fixture" }))).status, 400);
+    active = true;
+    assert.equal((await screenAction(request(route, "POST", { action: "start", conversationId: "missing-chat", source: "Fixture" }))).status, 400);
+    const { id } = await (await screenAction(request(route, "POST", { action: "start", conversationId: chat.id, source: "Fixture" }))).json();
+    assert.ok(id);
+    assert.equal((await screenAction(request(route, "POST", { action: "frame", id, conversationId: chat.id, data: "invalid" }))).status, 400);
+    assert.equal((await screenAction(request(route, "POST", { action: "frame", id, conversationId: chat.id, data: "data:image/jpeg;base64,YQ==" }))).status, 200);
+    assert.equal(hasSharedScreen(chat.id), true);
+    clearPortableSession(); assert.equal(hasSharedScreen(chat.id), false);
+    assert.equal((await screenAction(request(route, "POST", { action: "stop", id }))).status, 200);
+  } finally { stopSharedScreen(); delete globalThis.__sparkScreenPicker; }
+});
 function settings(overrides = {}) { return { connection: { ...connection }, commands: "disabled", readFolders: [], ...overrides }; }
 function request(path = "/api/portable", method = "GET", body, headers = {}) {
   return new Request(httpSession.origin + path, { method, headers: { host: "127.0.0.1:3219", origin: httpSession.origin,
@@ -217,9 +246,25 @@ test("a task starting while a settings request body arrives prevents that settin
   assert.equal(portableBot().computerAccess.commands, "disabled");
 });
 
+test("portable image upload extracts clipboard images and rejects other file types", async () => {
+  setup();
+  const form = new FormData();
+  form.append("source", "clipboard");
+  form.append("files", new File([Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aO1sAAAAASUVORK5CYII=", "base64")], "image.png", { type: "image/png" }));
+  const response = await upload(new Request("http://localhost/api/upload", { method: "POST", body: form }));
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.attachments.length, 1);
+  assert.equal(data.attachments[0].kind, "image");
+  assert.match(data.attachments[0].data, /^data:image\/png;base64,/);
+  const other = new FormData();
+  other.append("files", new File(["not an image"], "script.ps1", { type: "text/plain" }));
+  assert.equal((await upload(new Request("http://localhost/api/upload", { method: "POST", body: other }))).status, 400);
+});
+
 test("portable HTTP perimeter exposes only essential routes while preserving session and origin checks", () => {
   setup();
-  const allowed = [["/api/portable", "GET"], ["/api/portable", "POST"], ["/api/chat", "POST"], ["/api/bots/folders", "POST"],
+  const allowed = [["/api/portable", "GET"], ["/api/portable", "POST"], ["/api/portable/screen", "POST"], ["/api/chat", "POST"], ["/api/bots/folders", "POST"],
     ["/api/conversations", "GET"], ["/api/conversations", "POST"], ["/api/conversations/test-id", "GET"], ["/api/conversations/test-id", "HEAD"],
     ["/api/conversations/test-id", "DELETE"], ["/api/tool-approvals", "GET"], ["/api/tool-approvals", "POST"], ["/api/runs/test-id/stop", "POST"]];
   for (const [path, method] of allowed) {
@@ -227,7 +272,11 @@ test("portable HTTP perimeter exposes only essential routes while preserving ses
     assert.equal(check(request(path, method, undefined, { [SESSION_HEADER]: "" })), 401, `${path} needs session`);
     assert.equal(check(request(path, method, undefined, { origin: "https://outside.example" })), 403, `${path} needs matching origin`);
   }
-  const visible = new Set(["/api/portable", "/api/chat", "/api/bots/folders", "/api/conversations", "/api/tool-approvals"]);
+  const visible = new Set(["/api/portable", "/api/portable/screen", "/api/chat", "/api/bots/folders", "/api/conversations", "/api/tool-approvals", "/api/upload"]);
+  assert.equal(check(request("/api/portable/screen", "GET")), 405);
+  assert.equal(check(request("/api/upload", "POST", undefined, { "content-type": "multipart/form-data; boundary=fixture" })), 200);
+  assert.equal(check(request("/api/upload", "POST", undefined, { "content-type": "multipart/form-data; boundary=fixture", [SESSION_HEADER]: "" })), 401);
+  assert.equal(check(request("/api/upload", "POST", undefined, { "content-type": "multipart/form-data; boundary=fixture", origin: "https://outside.example" })), 403);
   for (const path of Object.keys(API_POLICIES).filter(path => !visible.has(path))) assert.equal(check(request(path, "POST")), 404, path);
   for (const path of ["/api/runs/id/workers", "/api/runs/id/receipt", "/api/runs/id/task", "/api/runs/id/release"]) assert.equal(check(request(path, "POST")), 404);
   assert.equal(check(request("/api/tool-approvals", "PATCH")), 405);

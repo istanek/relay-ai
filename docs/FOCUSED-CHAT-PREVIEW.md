@@ -1,5 +1,14 @@
 # Focused chat preview
 
+## Current 2.1.0 build
+
+The root preview launcher now selects `.release/relay-ai-2.1.0-build/.next-release`
+and the matching ARM64 packaged export runtime in that stage’s `dist/win-arm64-unpacked`.
+Build ID: `SYPvvxlkZmmydKm1S2hCY`. Close the installed application first.
+Use `Spustit-Relay-AI-Nahled.cmd --check` to validate without opening a profile.
+See [2.1.0 release notes](RELEASE-2.1.0.md). The sections below retain earlier
+design checkpoints and their historical build paths.
+
 The focused-chat design is included in Relay AI 2.0.0. This document describes
 its local preview launcher and the design checks. Existing generated bot avatars
 are preserved. See [2.0.0 release notes](RELEASE-2.0.0.md) for changes since 1.9.0.

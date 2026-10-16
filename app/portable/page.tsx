@@ -6,9 +6,10 @@ import remarkGfm from "remark-gfm";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "@/lib/chatView";
 import { toTurns, type ConversationSnapshot, type Turn } from "@/lib/chatTurns";
 import { sseData } from "@/lib/sse";
-import type { Conversation, StreamEvent } from "@/lib/types";
+import type { Attachment, Conversation, StreamEvent } from "@/lib/types";
 import PortableSettings from "./PortableSettings";
 import PortableApproval from "./PortableApproval";
+import ScreenShare, { type ScreenShareHandle } from "./ScreenShare";
 import { portableJson, type PortableConfig } from "./portableTypes";
 import "./portable.css";
 
@@ -42,7 +43,7 @@ function ConversationTurn({ turn, name, avatarImage }: { turn: Turn; name: strin
   const parts = turn.responses?.filter(part => part.content.trim()) ?? [];
   const active = [...turn.stages].reverse().find(stage => stage.state === "active");
   return <article className="pf-turn">
-    <div className="pf-user"><div>{turn.question}</div><Copy text={turn.question} /></div>
+    <div className="pf-user"><div>{turn.question}</div><div className="pf-images">{turn.attachments.filter(file => file.kind === "image").map(file => <img key={file.id} src={file.data} alt={file.name} />)}</div><Copy text={turn.question} /></div>
     <div className="pf-assistant"><div className="pf-speaker"><span className="pf-small-mark"><FixerAvatar image={avatarImage} /></span><strong>{name}</strong>{!turn.done && <span className="pf-live-label">Working</span>}</div>
       {parts.length ? parts.map(part => part.withdrawn ? <details key={part.id} className="pf-withdrawn"><summary>Earlier response · {part.withdrawn}</summary><Markdown text={part.content} /></details> : <div key={part.id} className="pf-response"><Markdown text={part.content} />{part.corrected && <p className="pf-note">Correction: {part.corrected}</p>}<Copy text={part.content} /></div>) : turn.reply ? <><Markdown text={turn.reply} /><Copy text={turn.reply} /></> : !turn.done ? <p className="pf-working" role="status">{active?.label || "Thinking…"}</p> : null}
       {!turn.done && active && (parts.length > 0 || turn.reply) && <p className="pf-working" role="status">{active.label}</p>}
@@ -60,6 +61,11 @@ export default function PortablePage() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [images, setImages] = useState<Attachment[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const uploadLock = useRef(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const screenShare = useRef<ScreenShareHandle>(null);
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -87,7 +93,9 @@ export default function PortablePage() {
 
   const loadConversation = useCallback(async (id: string, botId: string, signal?: AbortSignal) => {
     if (deleteLock.current === id) return;
+    void screenShare.current?.stop();
     const ticket = ++navigation.current;
+    setImages([]);
     activeIdRef.current = id; setActiveId(id); setError(""); following.current = true;
     dispatch({ type: "detach" }); dispatch({ type: "loading", loading: true });
     try {
@@ -142,7 +150,8 @@ export default function PortablePage() {
 
   const newChat = () => {
     if (busy || sendLock.current) return;
-    navigation.current++; activeIdRef.current = null; setActiveId(null); setDraft(""); setError("");
+    void screenShare.current?.stop();
+    navigation.current++; activeIdRef.current = null; setActiveId(null); setDraft(""); setImages([]); setError("");
     dispatch({ type: "detach" }); following.current = true; input.current?.focus();
   };
 
@@ -158,7 +167,8 @@ export default function PortablePage() {
       setConversations(current => current.filter(item => !removed.has(item.id)));
       // Navigation may have changed while the server was deleting a background chat.
       if (activeIdRef.current && removed.has(activeIdRef.current)) {
-        navigation.current++; activeIdRef.current = null; setActiveId(null); setDraft("");
+        void screenShare.current?.stop();
+        navigation.current++; activeIdRef.current = null; setActiveId(null); setDraft(""); setImages([]);
         dispatch({ type: "detach" }); following.current = true; requestAnimationFrame(() => input.current?.focus());
       }
     } catch (caught) {
@@ -169,10 +179,34 @@ export default function PortablePage() {
     }
   };
 
+  const attachImages = async (files: File[], clipboard = false) => {
+    if (!files.length || busy || uploadLock.current || view.conversationLoading || deletingActive || !config?.configured) return;
+    if (files.length + images.length > 20) { setError("Attach at most 20 images."); return; }
+    const ticket = navigation.current;
+    uploadLock.current = true; setUploading(true); setError("");
+    try {
+      const form = new FormData();
+      files.forEach(file => form.append("files", file));
+      if (clipboard) form.append("source", "clipboard");
+      const response = await fetch("/api/upload", { method: "POST", body: form });
+      const data: { attachments?: Attachment[]; failures?: string[]; error?: string } = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not attach the image.");
+      if (!mounted.current || navigation.current !== ticket) return;
+      setImages(current => [...current, ...(data.attachments ?? []).filter(file => file.kind === "image")]);
+      if (data.failures?.length) setError(data.failures.join(" "));
+    } catch (caught) {
+      if (mounted.current && navigation.current === ticket) setError(caught instanceof Error ? caught.message : "Could not attach the image.");
+    } finally {
+      uploadLock.current = false;
+      if (mounted.current) setUploading(false);
+    }
+  };
+
   const send = async (event: FormEvent) => {
     event.preventDefault();
     const question = draft.trim();
-    if (!config?.configured || !question || busy || sendLock.current || view.conversationLoading || (activeIdRef.current !== null && deleteLock.current === activeIdRef.current)) return;
+    if (!config?.configured || (!question && !images.length) || busy || uploadLock.current || sendLock.current || view.conversationLoading || (activeIdRef.current !== null && deleteLock.current === activeIdRef.current)) return;
+    const attachments = images;
     navigation.current++;
     sendLock.current = true; setSending(true); setError(""); following.current = true;
     const controller = new AbortController(); stream.current = controller;
@@ -192,10 +226,10 @@ export default function PortablePage() {
         dispatch({ type: "conversationCreated", conversation: data.conversation });
       }
       dispatch({ type: "runStarted", resume: false });
-      dispatch({ type: "turnAdded", id: turnId, question, attachments: [] }); addedTurn = true;
-      setDraft("");
+      dispatch({ type: "turnAdded", id: turnId, question, attachments }); addedTurn = true;
+      setDraft(""); setImages([]);
       const response = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal,
-        body: JSON.stringify({ conversationId: id, message: { content: question, attachments: [] }, keepCurrentBot: true }) });
+        body: JSON.stringify({ conversationId: id, message: { content: question, attachments }, keepCurrentBot: true }) });
       if (!response.ok || !response.body) {
         const data = await response.json().catch(() => ({}));
         throw new Error(data.error || `Could not start the run (${response.status}).`);
@@ -213,7 +247,7 @@ export default function PortablePage() {
       const message = caught instanceof Error ? caught.message : "Could not complete the request.";
       setError(message);
       if (addedTurn) dispatch({ type: "turnFailed", turnId, message });
-      if (!accepted) setDraft(question);
+      if (!accepted) { setDraft(question); setImages(attachments); }
     } finally {
       if (mounted.current && stream.current === controller) {
         stream.current = null; sendLock.current = false; setSending(false);
@@ -230,6 +264,7 @@ export default function PortablePage() {
   };
 
   const stop = async () => {
+    void screenShare.current?.stop();
     if (!view.runId || view.stopping) return;
     dispatch({ type: "stopping", stopping: true }); setError("");
     try { await portableJson(`/api/runs/${encodeURIComponent(view.runId)}/stop`, { method: "POST" }); }
@@ -256,16 +291,35 @@ export default function PortablePage() {
       <div className="pf-sidebar-bottom"><span className="pf-access-dot" />{config.bot.computerAccess.commands === "ask" ? "Repairs require approval" : "Read-only diagnostics"}</div>
     </aside>
     <section className="pf-main" aria-label="Portable chat">
-      <header className="pf-header"><div><h1>{title}</h1><span>{config.connection.model || "Connect a model to begin"}</span></div><button type="button" className="pf-icon-button" aria-label="Settings" title="Connection & access" disabled={busy} onClick={() => setSettings(true)}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6M15 14v6" /></svg></button></header>
+      <header className="pf-header"><div><h1>{title}</h1><span>{config.connection.model || "Connect a model to begin"}</span></div><button type="button" className="pf-icon-button" aria-label="Settings" title="Connection & access" disabled={busy} onClick={() => { void screenShare.current?.stop(); setSettings(true); }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6M15 14v6" /></svg></button></header>
       <div ref={transcript} className="pf-transcript" role="region" aria-label="Conversation" onScroll={event => { const node = event.currentTarget; following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 100; }}>
         {view.conversationLoading ? <p className="pf-note" role="status">Loading chat…</p> : !view.turns.length ? <div className="pf-empty"><span className="pf-empty-mark"><FixerAvatar image={config.bot.avatarImage} /></span><span className="pf-eyebrow">YOUR COMPUTER, UNDERSTOOD</span><h2>What needs fixing?</h2><p>Diagnose a problem, check your setup, or plan a repair.<br />You decide before any command runs.</p>{!config.configured && <button className="pf-primary" type="button" onClick={() => setSettings(true)}>Set up a connection</button>}</div> : view.turns.map(turn => <ConversationTurn key={turn.id} turn={turn} name={config.bot.name} avatarImage={config.bot.avatarImage} />)}
       </div>
       <div className="pf-composer-area">
         {activeId && view.runId && view.running && <PortableApproval key={view.runId} conversationId={activeId} runId={view.runId} />}
         {error && <p className="pf-error" role="alert">{error}</p>}
+        <ScreenShare ref={screenShare} snapshotDisabled={busy} disabled={!config.configured || uploading || view.conversationLoading || deletingActive || settings}
+          onError={setError} onSnapshot={file => attachImages([file])} ensureConversation={async () => {
+            if (activeIdRef.current) return activeIdRef.current;
+            const ticket = navigation.current;
+            const data = await portableJson<{ conversation: Conversation }>("/api/conversations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ bot_id: config.bot.id }) });
+            if (!mounted.current || navigation.current !== ticket) throw new Error("Chat changed. Start sharing again in the selected chat.");
+            activeIdRef.current = data.conversation.id; setActiveId(data.conversation.id); historyRevision.current++;
+            setConversations(current => [data.conversation, ...current]); dispatch({ type: "conversationCreated", conversation: data.conversation });
+            return data.conversation.id;
+          }} />
+        <div className="pf-images pf-pending" aria-label="Attached images">{images.map(file => <div key={file.id}><img src={file.data} alt={file.name} /><button type="button" className="pf-icon-button" aria-label={`Remove ${file.name}`} onClick={() => setImages(current => current.filter(item => item.id !== file.id))}>×</button></div>)}{uploading && <span role="status">Attaching image…</span>}</div>
+        <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden onChange={event => { void attachImages(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
         <form className="pf-composer" onSubmit={event => void send(event)}><textarea ref={input} aria-label="Message" rows={2} value={draft} placeholder={config.configured ? "Describe the issue…" : "Set up a model connection first"}
+          onPaste={event => {
+            const pasted = Array.from(event.clipboardData.items).filter(item => item.kind === "file" && item.type.startsWith("image/")).map(item => item.getAsFile()).filter((file): file is File => file !== null);
+            if (!pasted.length) return;
+            if (!event.clipboardData.getData("text/plain")) event.preventDefault();
+            void attachImages(pasted, true);
+          }}
           disabled={!config.configured || view.conversationLoading || deletingActive} maxLength={200000} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!busy) event.currentTarget.form?.requestSubmit(); } }} />
-          {busy ? <button type="button" className="pf-send pf-stop" aria-label="Stop run" disabled={!view.runId || view.stopping} onClick={() => void stop()}>{view.stopping ? "…" : "■"}</button> : <button type="submit" className="pf-send" aria-label="Send message" disabled={!config.configured || !draft.trim() || view.conversationLoading || deletingActive}>↑</button>}
+          <button type="button" className="pf-icon-button" aria-label="Attach image" title="Attach image or paste with Ctrl+V" disabled={!config.configured || busy || uploading || view.conversationLoading || deletingActive} onClick={() => fileInput.current?.click()}>+</button>
+          {busy ? <button type="button" className="pf-send pf-stop" aria-label="Stop run" disabled={!view.runId || view.stopping} onClick={() => void stop()}>{view.stopping ? "…" : "■"}</button> : <button type="submit" className="pf-send" aria-label="Send message" disabled={!config.configured || (!draft.trim() && !images.length) || uploading || view.conversationLoading || deletingActive}>↑</button>}
         </form>
         <div className="pf-composer-note"><span>Enter to send · Shift+Enter for a new line</span><span>{config.bot.computerAccess.commands === "ask" ? "Every command asks" : "Read-only"}</span></div>
       </div>

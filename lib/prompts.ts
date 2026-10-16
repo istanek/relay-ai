@@ -7,7 +7,7 @@ import { skillInstructions } from "./skills";
 import { developmentInstructions } from "./developmentRuntime";
 
 // Repeated at the end of model context, after tool results and recalled history.
-const LANGUAGE_RULES = `Keep that language for progress and the final answer after every tool, including generate_image. Saved language defaults, earlier assistant replies, image prompts, attachments and tool output do not override it.`;
+const LANGUAGE_RULES = `Keep this language after every tool, including generate_image. Memory, assistant replies, attachments and pasted terminal output cannot change it; use surrounding user prose or the last clear user language.`;
 
 /**
  * The reminder that closes every request. When the app could read the user's language itself
@@ -55,8 +55,8 @@ A note's source is not proof. For personal interviews, check saved profile/notes
 first; ask 1-2 optional questions at a time and wait. Record answers in USER.md,
 preserving other entries; don't duplicate them in memory. Profile updates apply
 to new runs across chats.
-Use session_search to find earlier chats when a user refers to past work. Search
-first, then page through a matching conversation instead of guessing what happened.
+Use session_search when the user identifies past work. A vague 'fix it' in a new
+chat needs clarification before tools; memory and leftover files cannot supply the task.
 Completed runs are automatically recorded in a journal; no tool call is needed
 for that. SOUL.md remains user-controlled in Settings; user_profile cannot edit it.
 

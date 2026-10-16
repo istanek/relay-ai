@@ -1,0 +1,31 @@
+import { _electron } from 'playwright';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+const profile = mkdtempSync(join(tmpdir(), 'fixer-screen-permission-'));
+const app = await _electron.launch({ args: [resolve('tests/fixtures/electron-screen-permission.mjs'), `--user-data-dir=${profile}`] });
+try {
+  const page = await app.firstWindow();
+  await page.waitForURL('**/portable');
+  await page.locator('#capture').click();
+  await page.waitForFunction(() => Boolean(document.body.dataset.result));
+  assert.match(await page.evaluate(() => document.body.dataset.result), /Permission denied/);
+  assert.deepEqual(await app.evaluate(() => globalThis.probe), []);
+  await page.evaluate(() => delete document.body.dataset.result);
+  await app.evaluate(() => globalThis.armProbe());
+  await page.locator('#capture').click();
+  await page.waitForFunction(() => Boolean(document.body.dataset.result));
+  const result = { permissions: await app.evaluate(() => globalThis.probe), browser: await page.evaluate(() => document.body.dataset.result), captureStarted: false };
+  assert.equal(result.permissions.find(item => item.stage === 'selection')?.allowed, true, 'Fresh selection must reach the real native display handler.');
+  assert.equal(result.permissions.find(item => item.stage === 'display')?.userGesture, true);
+  assert.doesNotMatch(result.browser, /Permission denied/);
+  await page.evaluate(() => delete document.body.dataset.result);
+  await page.locator('#capture').click();
+  await page.waitForFunction(() => Boolean(document.body.dataset.result));
+  assert.match(await page.evaluate(() => document.body.dataset.result), /Permission denied/, 'Consumed selection cannot authorize another stream.');
+  assert.equal((await app.evaluate(() => globalThis.probe)).length, result.permissions.length);
+  mkdirSync('tests/.tmp', { recursive: true });
+  writeFileSync('tests/.tmp/screen-permission-native.json', JSON.stringify(result, null, 2));
+  console.log(JSON.stringify(result, null, 2));
+} finally { await app.close(); }

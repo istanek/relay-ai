@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { appWindow, fakeProvider, reply } from "../tests/helpers.mjs";
+import { decryptPortableConnection } from "../lib/portableConnection.ts";
 
 // Real main-app export, real packaged portable import/unlock and real HTTP requests to a local fake provider.
 // Only the download destination is selected by the harness; the export API, encryption and file are genuine.
@@ -46,12 +47,16 @@ const fixtureKey = "portable-export-existing-nvidia-fixture-key-only";
 const secondaryKey = "portable-export-secondary-fixture-key-only";
 const fixturePassword = "portable export fixture password only";
 const model = "portable-connection-fixture";
+const glmModel = "glm-5.3-flash:cloud";
 const errors = [], observed = [];
 let app, page, phase = "imported", probeMode = "ok", releaseProbe;
 const probes = [];
 const proof = { fixtureOnly: true, architecture: manifest.architecture, sourceBuild: readFileSync(join(source, buildDir, "BUILD_ID"), "utf8").trim(),
   copiedOutsideCheckout: true, surfaceCaptureOnly: true };
 const provider = await fakeProvider(async (body, response, _count, request) => {
+  if (request.url.startsWith("/ollama/")) return response.end(JSON.stringify(request.method === "GET"
+    ? { data: [{ id: "ollama-default-fixture" }, { id: glmModel }, { id: "glm-4.7:cloud" }] }
+    : { model_info: {}, capabilities: ["completion", "tools"] }));
   if (request.method === "GET") return response.end(JSON.stringify({ data: request.url.startsWith("/secondary/")
     ? [{ id: "secondary-model-fixture" }, { id: "secondary-extra-fixture" }] : [{ id: "main-default-fixture" }, { id: model }] }));
   try {
@@ -230,7 +235,11 @@ async function checkForgetAndReimport() {
   await dialog().getByText("Import the encrypted connection or save its API key before testing.", { exact: true }).waitFor();
   const importSection = dialog().locator("details.pf-import");
   if (!await importSection.evaluate(details => details.open)) await importSection.locator("summary").click();
-  await dialog().getByLabel("Encrypted connection file", { exact: true }).setInputFiles(join(portableCopy, "portable-manifest.json"));
+  // Runtime proof bundles can have minimal metadata; exercise the real export format.
+  await dialog().getByLabel("Encrypted connection file", { exact: true }).setInputFiles({
+    name: "portable-manifest.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ format: "spark-fixer-portable", version: 1 })),
+  });
   await dialog().getByRole("alert").filter({ hasText: "This is the app manifest, not an encrypted connection." }).waitFor();
   assert.equal(await dialog().getByLabel("Import password", { exact: true }).count(), 0, "The manifest is rejected before asking for its nonexistent password.");
   assert.equal(await dialog().getByRole("button", { name: "Import and unlock", exact: true }).count(), 0);
@@ -296,11 +305,13 @@ async function checkLockConnection() {
 
 try {
   // The real main-app secret-store migration encrypts this fake saved key before export.
-  writeFileSync(join(mainProfile, "config.env"), ["LLM_ENDPOINTS=nvidia,secondary", `LLM_NVIDIA_URL=${provider.url}`,
+  writeFileSync(join(mainProfile, "config.env"), ["LLM_ENDPOINTS=nvidia,secondary,ollama", `LLM_NVIDIA_URL=${provider.url}`,
     "LLM_NVIDIA_LABEL=NVIDIA Inference", "LLM_NVIDIA_TYPE=openai", `LLM_NVIDIA_KEY=${fixtureKey}`,
     "LLM_NVIDIA_MODEL=main-default-fixture", "LLM_MODEL=main-default-fixture", "OLLAMA_LAN_DISCOVERY=false",
     `LLM_SECONDARY_URL=${provider.url.replace(/\/v1$/, "/secondary/v1")}`, "LLM_SECONDARY_LABEL=Secondary fixture",
     "LLM_SECONDARY_TYPE=openai", `LLM_SECONDARY_KEY=${secondaryKey}`, "LLM_SECONDARY_MODEL=secondary-model-fixture",
+    `LLM_OLLAMA_URL=${provider.url.replace(/\/v1$/, "/ollama/v1")}`, "LLM_OLLAMA_LABEL=Ollama cloud",
+    "LLM_OLLAMA_TYPE=ollama", `LLM_OLLAMA_KEY=${secondaryKey}`, "LLM_OLLAMA_MODEL=ollama-default-fixture",
     "TYPESAFE_ENABLED=false", "SPARK_MCP_HIDDEN=*", "AGENT_AUTO_LEARN=false", ""].join("\n"));
   const env = { ...cleanEnvironment(), SPARK_BUILD_DIR: buildDir, SPARK_CHAT_PROFILE: mainProfile,
     SPARK_AGENT_HOME: join(mainProfile, "agent"), SPARK_LOG_DIR: join(mainProfile, "logs"),
@@ -363,7 +374,7 @@ try {
   await settings.getByText("Portable Fixer", { exact: true }).click();
   await until(() => modelRequestSeen, "the selected connection's model request starts");
   const portableSection = settings.locator("details").filter({ has: page.locator("summary", { hasText: /^Portable Fixer$/ }) });
-  const picker = () => portableSection.getByRole("combobox", { name: "Portable model", exact: true });
+  const picker = () => portableSection.locator('select[aria-label="Portable model"]');
   const savedConnection = () => portableSection.getByLabel("Saved connection", { exact: false });
   try {
     assert.equal(await picker().isDisabled(), true, "The picker accurately shows a loading model list.");
@@ -392,22 +403,67 @@ try {
   await portableSection.getByLabel("Portable model ID", { exact: true }).fill("manual-fallback-fixture");
   assert.equal(await portableSection.getByLabel("Portable model ID", { exact: true }).inputValue(), "manual-fallback-fixture");
   await capture("main-model-fallback");
+  await savedConnection().selectOption("ollama");
+  const ollamaSearch = portableSection.getByRole("searchbox", { name: "Search models", exact: true });
+  await ollamaSearch.fill("GLM");
+  const ollamaMatches = portableSection.getByRole("group", { name: "Matching models", exact: true });
+  const glm = ollamaMatches.getByRole("button", { name: glmModel, exact: true });
+  await glm.waitFor();
+  const bounds = await glm.boundingBox(), listBounds = await ollamaMatches.boundingBox();
+  assert.ok(bounds.width > listBounds.width * .9, "The entire result row must be clickable, not just its text.");
+  await glm.click({ position: { x: bounds.width - 10, y: bounds.height / 2 } });
+  assert.equal(await ollamaSearch.inputValue(), "", "Choosing GLM closes the search results.");
+  assert.equal(await picker().inputValue(), glmModel, "GLM must appear in the main selected-model field.");
+  assert.equal(await ollamaMatches.count(), 0);
+  await ollamaSearch.fill("GLM");
+  const otherGlm = ollamaMatches.getByRole("button", { name: "glm-4.7:cloud", exact: true });
+  await otherGlm.focus(); await otherGlm.press("Enter");
+  assert.equal(await picker().inputValue(), "glm-4.7:cloud");
+  await ollamaSearch.fill("GLM"); await glm.click();
+  await capture("ollama-glm-selected");
+  const ollamaDownload = join(isolated, "ollama-connection.json");
+  await settings.getByLabel("Export password", { exact: true }).fill(fixturePassword);
+  await settings.getByLabel("Confirm export password", { exact: true }).fill(fixturePassword);
+  await app.evaluate(({ BrowserWindow }, destination) => {
+    BrowserWindow.getAllWindows().find(item => item.webContents.getURL().startsWith("http"))
+      .webContents.session.once("will-download", (_event, item) => item.setSavePath(destination));
+  }, ollamaDownload);
+  await settings.getByRole("button", { name: "Export connection only", exact: true }).click();
+  await until(() => existsSync(ollamaDownload) && readFileSync(ollamaDownload, "utf8").endsWith("\n"), "Ollama export downloaded");
+  const ollamaConnection = await decryptPortableConnection(JSON.parse(readFileSync(ollamaDownload, "utf8")), fixturePassword);
+  assert.equal(ollamaConnection.model, glmModel); assert.equal(ollamaConnection.type, "ollama");
+  assert.equal(ollamaConnection.apiKey, secondaryKey);
+  proof.ollamaSelection = { wholeRowClick: true, keyboardSelection: true, closesResults: true, exactModelAndKeyExported: true };
+  await page.route(primaryListing, route => route.fulfill({ status: 200, contentType: "application/json",
+    body: JSON.stringify({ endpointId: "nvidia", models: [], error: "Fixture initial export lookup failed." }) }), { times: 1 });
   await settings.getByLabel("Saved connection", { exact: false }).selectOption("nvidia");
   const search = portableSection.getByRole("searchbox", { name: "Search models", exact: true });
   await search.fill("CONNECTION");
-  await until(async () => await picker().locator(`option[value="${model}"]`).count() === 1, "case-insensitive model search");
-  await picker().selectOption(model);
+  const matches = portableSection.getByRole("group", { name: "Matching models", exact: true });
+  await matches.getByRole("button", { name: model, exact: true }).waitFor();
+  await portableSection.getByText(/^Fixture initial export lookup failed\./).waitFor();
+  assert.equal(await matches.getByRole("button", { name: "main-default-fixture", exact: true }).count(), 0);
+  await matches.getByRole("button", { name: model, exact: true }).click();
   assert.equal(await picker().inputValue(), model);
+  assert.equal(await search.inputValue(), "");
+  await search.fill("CONNECTION");
+  await capture("main-filtered-models");
+  await page.route(primaryListing, route => route.fulfill({ status: 200, contentType: "application/json",
+    body: JSON.stringify({ endpointId: "nvidia", models: [], error: "The model server did not answer within 15 seconds." }) }), { times: 1 });
+  await portableSection.getByRole("button", { name: "Refresh models", exact: true }).click();
+  await portableSection.getByText(/Showing the previously loaded models/).waitFor();
+  assert.equal(await matches.getByRole("button", { name: model, exact: true }).getAttribute("aria-pressed"), "true", "Failed refresh preserves the selected matching model.");
   await search.fill("model-not-present-anywhere");
   await portableSection.getByText("No models match your search. Your selected model is kept.", { exact: true }).waitFor();
-  assert.equal(await picker().inputValue(), model);
-  assert.equal(await picker().locator('option[value="main-default-fixture"]').count(), 0);
+  assert.equal(await matches.getByRole("button").count(), 0, "Unmatched saved selection must not appear among search results.");
   await search.fill("");
   await until(async () => await picker().locator('option[value="main-default-fixture"]').count() === 1, "clearing search restores full list");
+  assert.equal(await picker().inputValue(), model, "Searching must not silently change the exported model.");
   await picker().scrollIntoViewIfNeeded(); await capture("main-model-selected");
   proof.modelPicker = { loadingState: true, connectionSpecificModels: true, staleResponseIgnored: true,
     failureManualFallback: true, nondefaultListedModelSelected: true, caseInsensitiveSearch: true,
-    emptySearchKeepsSelection: true, clearRestoresList: true, singleModelHasNoPicker: true };
+    emptySearchKeepsSelection: true, clearRestoresList: true, singleModelHasNoPicker: true,
+    mainCatalogFallback: true, failedRefreshKeepsMatches: true, visibleClickableResults: true };
   await settings.getByLabel("Export password", { exact: true }).fill(fixturePassword);
   await settings.getByLabel("Confirm export password", { exact: true }).fill(fixturePassword);
   await capture("main-export");

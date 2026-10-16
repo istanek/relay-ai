@@ -38,6 +38,34 @@ const provider = await fakeProvider((body, response, _count, request) => {
     }
     const lastUser = body.messages.map(message => message.role).lastIndexOf("user");
     const tool = body.messages.slice(lastUser + 1).findLast(message => message.role === "tool");
+    if (phase === "screen-snapshot") {
+      assert.ok(body.messages[lastUser].content.some(part => part.type === "image_url"));
+      observed.push("screen-snapshot");
+      return reply(response, { content: "Screen snapshot received." });
+    }
+    if (phase === "screen-live") {
+      assert.ok(body.tools.some(tool => tool.function.name === "view_shared_screen"));
+      const screen = body.messages.findLast(message => message.role === "tool" && message.name === "view_shared_screen");
+      if (!screen) return reply(response, { calls: [{ name: "view_shared_screen", args: {} }] });
+      const value = JSON.parse(screen.content);
+      assert.equal(value.source, "Fixer test window");
+      assert.ok(Date.now() - value.capturedAt < 15000);
+      assert.ok(body.messages.slice(body.messages.indexOf(screen) + 1).some(message => Array.isArray(message.content) && message.content.some(part => part.type === "image_url")));
+      observed.push("screen-live");
+      return reply(response, { content: "Current shared frame inspected." });
+    }
+    if (phase === "clipboard-image") {
+      const message = body.messages[lastUser];
+      assert.ok(Array.isArray(message.content) && message.content.some(part => part.type === "image_url" && part.image_url.url.startsWith("data:image/png;base64,")));
+      assert.match(JSON.stringify(body.messages), /write all user-facing prose in Czech/);
+      observed.push("clipboard-image");
+      return reply(response, { content: "Obrázek dorazil, pokračuji česky." });
+    }
+    if (phase === "shell-language") {
+      assert.match(JSON.stringify(body.messages), /write all user-facing prose in Czech/);
+      observed.push("shell-language");
+      return reply(response, { content: "Výpis je podklad, odpovídám dál česky." });
+    }
     if (phase === "diagnose") {
       assert.ok(!body.tools.some(tool => tool.function.name === "run_command"));
       if (!tool) { observed.push("diagnostic-request"); return reply(response, { calls: [{ name: "computer_info", args: {} }] }); }
@@ -160,6 +188,115 @@ try {
   await send("Diagnose this computer without running a command.");
   await page.getByText("Diagnostics completed from the real computer_info tool. No repairs were made.", { exact: true }).waitFor({ timeout: 45000 });
   await idle();
+  phase = "clipboard-image";
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("Můžeš mi prosím vysvětlit tuhle chybu?");
+  await page.getByRole("textbox", { name: "Message", exact: true }).evaluate((node, png) => {
+    const data = new DataTransfer();
+    const bytes = Uint8Array.from(atob(png), char => char.charCodeAt(0));
+    data.items.add(new File([bytes], "image.png", { type: "image/png" }));
+    node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, readFileSync(resolve("build/fixer-icon.png")).toString("base64"));
+  await page.locator(".pf-pending img").waitFor();
+  await page.waitForFunction(() => document.querySelector(".pf-pending img")?.naturalWidth > 0);
+  await capture("clipboard-staged");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await page.getByText("Obrázek dorazil, pokračuji česky.", { exact: true }).waitFor({ timeout: 45000 });
+  await idle();
+  await page.reload();
+  await page.locator(".pf-user .pf-images img").waitFor();
+  phase = "shell-language";
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("PS C:\\Users\\fixture> python --version\npython : The term 'python' is not recognized as the name of a cmdlet, function, script file, or operable program.");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await page.getByText("Výpis je podklad, odpovídám dál česky.", { exact: true }).waitFor({ timeout: 45000 });
+  await idle();
+  proof.clipboardImage = { syntheticPaste: true, realUploadAndModelPayload: true, persistedAfterReload: true };
+  proof.shellLanguage = "Czech reminder retained after English terminal output; mock model";
+  // Exercise the packaged native permission handlers before substituting video.
+  // Supply metadata only and deliberately return no streams after authorization:
+  // this reaches Chromium's real getDisplayMedia path without capturing pixels.
+  await app.evaluate(({ BrowserWindow, desktopCapturer }) => {
+    desktopCapturer.getSources = async () => [{ id: 'window:fixture-only', name: 'Native permission fixture' }];
+    const window = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().includes('/portable'));
+    const picker = globalThis.__sparkScreenPicker;
+    globalThis.__nativeScreenGrants = [];
+    window.webContents.session.setDisplayMediaRequestHandler((request, callback) => {
+      picker.handle(request, streams => {
+        globalThis.__nativeScreenGrants.push(Boolean(streams?.video));
+        callback({});
+      });
+    });
+  });
+  for (const mode of ['Screenshot', 'Share screen']) {
+    await page.getByRole('button', { name: mode, exact: true }).click();
+    await page.getByRole('button', { name: /Native permission fixture/ }).waitFor();
+    const stopped = page.waitForResponse(response => response.url().endsWith('/api/portable/screen') && response.request().postDataJSON()?.action === 'stop');
+    await page.getByRole('button', { name: /Native permission fixture/ }).click();
+    await stopped;
+  }
+  assert.deepEqual(await app.evaluate(() => globalThis.__nativeScreenGrants), [true, true]);
+  proof.nativeScreenPermission = { screenshotAuthorized: true, sharingAuthorized: true, streamsDeliberatelyDeniedBeforeCapture: true };
+  // Only capturePage on Fixer's own surface. The OS source list and video stream
+  // are replaced in this isolated test; never enumerate or capture the desktop.
+  const ownSurface = await app.evaluate(async ({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().includes('/portable'));
+    let active = false;
+    globalThis.__sparkScreenPicker = { sources: async () => [{ id: 'window:test-only', name: 'Fixer test window' }], select: () => { active = true; }, active: () => active, reset: () => { active = false; globalThis.__sparkScreenStop?.(); } };
+    return (await window.webContents.capturePage()).toDataURL();
+  });
+  await page.evaluate(async data => {
+    const image = new Image(); image.src = data; await image.decode();
+    window.__screenTracks = [];
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      const canvas = document.createElement('canvas'); canvas.width = 620; canvas.height = 780;
+      canvas.getContext('2d').drawImage(image, 0, 0, 620, 780);
+      const stream = canvas.captureStream(2);
+      // A real Windows capture can resolve play() while its first frame is muted.
+      const unmuteAt = performance.now() + 600;
+      stream.getVideoTracks().forEach(track => Object.defineProperty(track, 'muted', { get: () => performance.now() < unmuteAt }));
+      const timer = setInterval(() => canvas.getContext('2d').drawImage(image, 0, 0, 620, 780), 500);
+      stream.getTracks().forEach(track => { const stop = track.stop.bind(track); track.stop = () => { clearInterval(timer); stop(); }; window.__screenTracks.push(track); });
+      return stream;
+    };
+  }, ownSurface);
+  await page.getByRole('button', { name: 'Screenshot', exact: true }).click();
+  await page.getByRole('button', { name: 'Cancel screen selection' }).click();
+  assert.equal(await page.evaluate(() => window.__screenTracks.length), 0);
+  phase = 'screen-snapshot';
+  await page.getByRole('button', { name: 'Screenshot', exact: true }).click();
+  await page.getByRole('button', { name: /Fixer test window/ }).click();
+  await page.locator('.pf-pending img').waitFor();
+  assert.equal(await page.evaluate(() => window.__screenTracks.every(track => track.readyState === 'ended')), true);
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Explain this screenshot.');
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await page.getByText('Screen snapshot received.', { exact: true }).waitFor({ timeout: 45000 }); await idle();
+  phase = 'screen-live';
+  await page.getByRole('button', { name: 'Share screen', exact: true }).click();
+  await page.getByRole('button', { name: /Fixer test window/ }).click();
+  await page.locator('.pf-screen-preview').waitFor();
+  await capture('screen-sharing');
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Inspect the currently shared screen.');
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await page.getByText('Current shared frame inspected.', { exact: true }).waitFor({ timeout: 45000 }); await idle();
+  const firstFrameTime = await app.evaluate(() => globalThis.__sparkScreenShare.updated);
+  // Wait for the next completed refresh, allowing native/CI scheduling overhead.
+  // A fixed 3.3-second sleep races the three-second timer plus JPEG/HTTP work.
+  await page.waitForResponse(response => response.ok() && response.url().endsWith('/api/portable/screen') && response.request().postDataJSON()?.action === 'frame', { timeout: 10000 });
+  assert.ok(await app.evaluate((_electron, time) => globalThis.__sparkScreenShare.updated > time, firstFrameTime));
+  const screenStopped = page.waitForResponse(response => response.url().endsWith('/api/portable/screen') && response.request().postDataJSON()?.action === 'stop');
+  await page.getByRole('button', { name: 'Stop sharing', exact: true }).click();
+  await screenStopped;
+  await page.locator('.pf-screen-preview').waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => window.__screenTracks.every(track => track.readyState === 'ended')), true);
+  assert.equal(await app.evaluate(() => Boolean(globalThis.__sparkScreenShare)), false);
+  await page.getByRole('button', { name: 'Share screen', exact: true }).click();
+  await page.getByRole('button', { name: /Fixer test window/ }).click();
+  await page.locator('.pf-screen-preview').waitFor();
+  const endedStop = page.waitForResponse(response => response.url().endsWith('/api/portable/screen') && response.request().postDataJSON()?.action === 'stop');
+  await page.evaluate(() => window.__screenTracks.at(-1).dispatchEvent(new Event('ended')));
+  await endedStop;
+  await page.locator('.pf-screen-preview').waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => window.__screenTracks.every(track => track.readyState === 'ended')), true);
+  proof.screenSharing = { fixtureVideoOnly: true, ownSurfaceCaptureOnly: true, cancelWithoutCapture: true, snapshotStoppedBeforeSend: observed.includes('screen-snapshot'), freshToolImageReceived: observed.includes('screen-live'), refreshes: true, sourceEndedStopsSharing: true, stoppedAndCleared: true };
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await dialog().getByLabel("Allow repair commands", { exact: true }).check();
   // Exercise the native bridge and real folder validation; only the OS dialog response is mocked.

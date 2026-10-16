@@ -4,8 +4,9 @@ const count = (value: number) => value.toLocaleString("en-US");
 const PURPOSE_LABELS: Record<string, string> = {
   start_task_route: "Task routing", start_specialist: "Specialist selection",
   start_coding_intent: "Coding intent",
-  start_checkable: "Task checkability", plan_review: "Plan review",
+  start_checkable: "Task checkability", start_request_brief: "New chat clarification", plan_review: "Plan review",
   research_relevance: "Search relevance", semantic_review: "Answer and source review",
+  skill_shortlist: "Skill and tool suggestions", skill_recheck: "Skill comparison", external_content: "External content check",
 };
 
 /** Purpose values are internal telemetry labels, not provider text or task content. */

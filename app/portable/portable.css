@@ -105,6 +105,11 @@
 .pf-composer-area { flex-shrink: 0; padding: 10px max(26px, calc((100% - 840px) / 2)) 17px; max-height: 65%; display: flex; flex-direction: column; gap: 0; }
 .pf-composer { display: flex; gap: 10px; align-items: flex-end; background: var(--pf-surface); border: 1px solid #4b4c59; border-radius: 15px; padding: 12px; flex-shrink: 0; }
 .pf-composer:focus-within { border-color: var(--pf-accent); }
+.pf-images { display: flex; gap: 8px; flex-wrap: wrap; }
+.pf-images:empty { display: none; }
+.pf-images img { display: block; max-width: 160px; max-height: 120px; object-fit: contain; border-radius: 8px; }
+.pf-pending { max-height: 150px; overflow: auto; margin-bottom: 8px; padding: 4px; }
+.pf-pending > div { display: flex; align-items: flex-start; gap: 4px; }
 .pf-composer textarea { flex: 1; min-width: 0; padding: 2px 4px; border: 0; border-radius: 0; color: var(--pf-text); font: inherit; line-height: 1.6; background: transparent; resize: none; outline: none; }
 .pf-composer textarea:focus-visible { outline: none; }
 .pf-composer textarea::placeholder { color: var(--pf-muted); }
@@ -197,3 +202,18 @@
   .pf-approval-heading { display: block; }
   .pf-approval-heading strong { display: block; }
 }
+.pf-screen-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.pf-screen-actions > button { padding: 5px 10px; font-size: 12px; }
+.pf-screen-live { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; }
+.pf-screen-live > span:not(.pf-access-dot) { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+.pf-screen-live small { display: block; opacity: .7; font-size: 11px; }
+.pf-screen-live button { flex-shrink: 0; padding: 6px 10px; }
+.pf-screen-preview { width: 120px; max-height: 75px; object-fit: contain; border-radius: 6px; }
+.pf-screen-overlay { position: fixed; inset: 0; z-index: 100; background: #0009; display: grid; place-items: center; padding: 20px; }
+.pf-screen-picker { width: min(100%, 560px); max-height: 85vh; overflow-y: auto; padding: 20px; border: 1px solid var(--pf-border, #555); border-radius: 16px; background: var(--pf-bg, #171719); color: var(--pf-text, #eee); }
+.pf-screen-picker header { display: flex; gap: 16px; align-items: center; justify-content: space-between; }
+.pf-screen-picker h2 { font-size: 18px; margin: 0; }
+.pf-screen-picker input { width: 100%; box-sizing: border-box; margin: 10px 0; }
+.pf-screen-sources { display: grid; gap: 8px; padding: 5px; }
+.pf-screen-sources button { text-align: left; overflow-wrap: anywhere; white-space: normal; }
+.pf-screen-sources button span { display: block; font-size: 11px; opacity: .6; }

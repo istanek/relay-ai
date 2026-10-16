@@ -48,7 +48,13 @@ async function until(check, label, timeout = 15000) {
 const dialog = () => page.getByRole("dialog", { name: "Confirm task transfer", exact: true });
 const textbox = () => page.getByRole("textbox", { name: "Message", exact: true });
 const sendButton = () => page.getByRole("button", { name: "Send message", exact: true });
-const botTab = bot => page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: bot.name, exact: true });
+const activeBot = bot => page.getByRole("button", { name: `Choose bot: ${bot.name}`, exact: true });
+async function selectBot(bot) {
+  const trigger = page.getByRole("button", { name: /^Choose bot:/ });
+  if (await trigger.getAttribute("aria-expanded") !== "true") await trigger.click();
+  await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: bot.name, exact: true }).click();
+  await activeBot(bot).waitFor();
+}
 async function capture(name) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
@@ -56,7 +62,7 @@ async function capture(name) {
 }
 async function fresh(bot = spark) {
   if (await dialog().isVisible()) await page.keyboard.press("Escape");
-  await botTab(bot).click();
+  await selectBot(bot);
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await until(() => textbox().isEditable(), "fresh editable draft");
   await until(async () => (await textbox().inputValue()) === "", "fresh draft is empty");
@@ -168,7 +174,7 @@ try {
   let request = await finished(1);
   assertSubmission(request, spark, stayTicket, cancel.prompt, true);
   assert.equal(request.keepCurrentBot, true); assert.equal(request.codingTask, undefined); assert.equal(created.at(-1).bot_id, spark.id);
-  assert.equal(await botTab(spark).getAttribute("aria-pressed"), "true");
+  assert.equal(await activeBot(spark).isVisible(), true);
   const sourceChat = request.conversationId;
   proof.stay = { sameBotAndModel: true, attachmentsAndTicket: true };
 
@@ -182,7 +188,7 @@ try {
   assert.equal(request.keepCurrentBot, true); assert.equal(request.codingTask, undefined);
   assert.equal(created.at(-1).bot_id, einstein.id); assert.equal(created.at(-1).routingSourceConversationId, sourceChat);
   assert.equal(snapshots.get(sourceChat).messages.length, 2, "Transfer preserves existing source history.");
-  assert.equal(await botTab(einstein).getAttribute("aria-pressed"), "true");
+  assert.equal(await activeBot(einstein).isVisible(), true);
   proof.specialist = { acceptedOnce: true, targetModel: true, sourceHistoryPreserved: true, attachmentsAndTicket: true };
 
   await fresh(spark); proposal = "coding";
@@ -199,7 +205,7 @@ try {
   request = await finished(4); assertSubmission(request, spark, coding.ticket, coding.prompt, true);
   assert.equal(request.codingTask, true); assert.equal(request.codingMode, "automatic");
   assert.equal(created.at(-1).bot_id, mia.id); assert.equal(created.at(-1).codingWorkerBotId, mia.id); assert.equal(created.at(-1).codingTask, true);
-  assert.equal(await botTab(mia).getAttribute("aria-pressed"), "true");
+  assert.equal(await activeBot(mia).isVisible(), true);
   const codingChat = request.conversationId, countBeforeFollowUp = created.length;
   await textbox().fill("Also add a Reset button."); await sendButton().click();
   request = await finished(5);
@@ -214,7 +220,7 @@ try {
   assert.equal(await dialog().count(), 0, "An appropriate bot already selected by the user does not require a transfer dialog.");
   assert.equal(request.codingTask, true); assert.equal(request.codingMode, "automatic");
   assert.equal(created.length, sameWorkerCreated + 1); assert.equal(created.at(-1).bot_id, mia.id);
-  assert.equal(await botTab(mia).getAttribute("aria-pressed"), "true");
+  assert.equal(await activeBot(mia).isVisible(), true);
   proof.sameWorker = { noTransferConfirmation: true, workerRemainsSelected: true, orchestratorStillReviews: true };
 
   await fresh(spark); proposal = "specialist";
@@ -235,7 +241,7 @@ try {
   await textbox().fill("Keep this new draft."); release(); heldSuggestion = null; await wait(500);
   assert.equal(sent.length, staleCount.sent); assert.equal(created.length, staleCount.created);
   assert.equal(await dialog().count(), 0); assert.equal(await textbox().inputValue(), "Keep this new draft.");
-  assert.equal(await botTab(spark).getAttribute("aria-pressed"), "true");
+  assert.equal(await activeBot(spark).isVisible(), true);
   proof.navigation = { staleSuggestionCannotMoveOrSubmit: true, newDraftPreserved: true, modelPickerDisabledDuringRouting: true };
 
   proposal = "none";

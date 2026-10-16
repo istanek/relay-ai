@@ -40,15 +40,21 @@ export async function GET(request?: Request) {
       catch { return error("This saved connection has invalid settings. Check Connections and try again.", 400); }
       try {
         // Only the selected, saved endpoint receives its own key. Do not invoke global/LAN discovery.
-        const result = await listModels({ ...endpoint, baseUrl: metadata.baseUrl });
+        const result = await listModels({ ...endpoint, baseUrl: metadata.baseUrl }, 15000);
         const models = new Set<string>(), key = endpoint.apiKey.trim();
         for (const model of result.models) {
           if (typeof model !== "string" || model.length > 300 || !model.trim() || /[\u0000-\u001f\u007f]/.test(model) || model.includes(key)) continue;
           models.add(model.trim());
           if (models.size >= 10_000) break;
         }
+        // Only fixed messages derived from known status strings; never echo provider text.
+        const failure = result.error === "No answer within 15 seconds." ? "The model server did not answer within 15 seconds. Try refreshing the list."
+          : /^Endpoint returned (401|403)\.$/.test(result.error || "") ? "The model server rejected access. Check the saved API key and its permissions."
+          : result.error === "Endpoint returned 429." ? "The model server is busy or rate limited. Try again shortly."
+          : result.error === "Reachable, but serving no models." ? "The server did not return any available models."
+          : "Could not refresh the model list. Check the connection and try again.";
         return Response.json({ endpointId, models: [...models].sort(), error: result.error
-          ? "Could not load the complete model list. Check the saved connection and try again."
+          ? failure
           : models.size ? null : "The server did not return any available models." }, { headers });
       } catch {
         // Provider/transport errors may echo authorization data; never reflect their text here.

@@ -17,7 +17,9 @@ if (!process.argv.includes('--check')) {
   delete env.SPARK_CHAT_DEV_URL;
   // This child is the requested desktop application. SW_HIDE can suppress its
   // first native window even when Electron later calls BrowserWindow.show().
-  const child = spawn(executable, [root], { cwd: root, env, stdio: 'inherit', windowsHide: false });
+  const wait = process.argv.includes('--wait');
+  const child = spawn(executable, [root], { cwd: root, env, stdio: wait ? 'inherit' : 'ignore', detached: !wait, windowsHide: false });
   child.on('error', error => { console.error(error.message); process.exitCode = 1; });
-  child.on('exit', code => { process.exitCode = code ?? 1; });
+  if (wait) child.on('exit', code => { process.exitCode = code ?? 1; });
+  else child.unref();
 }

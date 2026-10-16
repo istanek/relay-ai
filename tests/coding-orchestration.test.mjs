@@ -422,7 +422,7 @@ test("failed original command cannot pass parent review and children cannot weak
   assert.deepEqual(receipt.jevReview, codingNA); assert.equal(receipt.verification.passed, false);
   assert.equal(receiptReviewSummary(receipt).tone, "neutral");
   assert.equal(runNotice({ ...p.entry.run, receipt: JSON.stringify(receipt) }).title, "Checks failed");
-  assert.ok(!s.provider.requests.some(body => body.questions), "failed code checks do not fall back to a probabilistic review");
+  assert.ok(!s.provider.requests.some(body => body.questions?.addresses_request || body.questions?.unsupported_completion), "failed code checks do not fall back to a probabilistic review; advisory skill suggestions are independent");
 });
 
 test("new coding children preserve the durable proportional parent reserve even for auxiliary dispatch", async () => {
