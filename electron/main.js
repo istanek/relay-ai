@@ -1,5 +1,13 @@
-import { app, BrowserWindow, Menu, Notification, dialog, shell, safeStorage, powerMonitor, desktopCapturer } from "electron";
+import { app, BrowserWindow, Menu, Notification, dialog, shell, safeStorage, powerMonitor, desktopCapturer, systemPreferences } from "electron";
+import { desktopMenu, screenSources } from "./desktop-platform.js";
+import { createWindowCatalog } from "./window-catalog.js";
+import { createMonitorCaptureGuard } from "./monitor-capture.js";
 import { createScreenPicker } from "./screen-sharing.js";
+import { createWindowInput } from "./window-input.js";
+import { createChromeTabBridge } from "./chrome-tab-bridge.js";
+import { createChromeTabTrustStore } from "./chrome-tab-trust.js";
+import { combineScreenTransports } from "./screen-transports.js";
+import { chromeExtensionArchive } from "./chrome-extension-package.js";
 import { createServer } from "node:net";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -352,7 +360,7 @@ async function startServer() {
 function createWindow(url) {
   const http = globalThis.__sparkChatHttpSession;
   let screenPicker;
-  const trusted = http ? trustedAppSession(http, { screenCapture: Boolean(portable), hasScreenSelection: contents => screenPicker?.pendingFor(contents) === true }) : null;
+  const trusted = http ? trustedAppSession(http, { screenCapture: true, hasScreenSelection: contents => screenPicker?.pendingFor(contents) === true }) : null;
   const window = new BrowserWindow({
     width: portable ? 620 : 1180,
     height: portable ? 780 : 820,
@@ -368,23 +376,66 @@ function createWindow(url) {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
-      ...(portable ? { backgroundThrottling: false } : {}),
+      backgroundThrottling: false,
       ...(trusted ? { session: trusted.session } : {}),
     },
   });
   mainWindow = window;
-  if (portable && trusted) {
-    const picker = createScreenPicker({ getSources: options => desktopCapturer.getSources(options), contents: window.webContents,
-      origin: new URL(url).origin, onStop: () => globalThis.__sparkScreenStop?.() });
+  if (trusted) {
+    const captureGuard = createMonitorCaptureGuard(window);
+    const picker = createScreenPicker({ windowCatalog: process.platform === 'win32' ? createWindowCatalog() : undefined, getSources: options => screenSources({ platform: process.platform, getStatus: kind => systemPreferences.getMediaAccessStatus(kind), getSources: opts => desktopCapturer.getSources(opts) }, options), contents: window.webContents,
+      origin: new URL(url).origin, path: portable ? '/portable' : '/', onStop: () => { captureGuard.reset(); globalThis.__sparkScreenStop?.(); } });
     screenPicker = picker;
-    globalThis.__sparkScreenPicker = picker;
-    trusted.session.setDisplayMediaRequestHandler(picker.handle);
-    const stopSharing = () => { picker.reset(); if (!window.isDestroyed()) void window.webContents.executeJavaScript("window.dispatchEvent(new Event('fixer-screen-stop'))").catch(() => {}); };
-    window.webContents.on('did-start-navigation', (_event, _url, _inPlace, isMainFrame) => { if (isMainFrame) picker.reset(); });
+    // Load only when Chrome sharing is requested. A damaged optional trust file
+    // must not prevent the rest of Relay/Fixer from starting.
+    let chromeTrust;
+    const trust = () => chromeTrust ??= createChromeTabTrustStore({ filePath: join(app.getPath('userData'), 'chrome-tab-trust.json') });
+    const chrome = createChromeTabBridge({ trustStore: {
+      getPort: () => trust().getPort(), setPort: port => trust().setPort(port),
+      hasTrusted: () => trust().hasTrusted(),
+      remember: (origin, token) => trust().remember(origin, token),
+      verify: (origin, token) => trust().verify(origin, token),
+      revoke: (origin, token) => trust().revoke(origin, token),
+      prove: (...args) => trust().prove(...args), verifyProof: (...args) => trust().verifyProof(...args),
+      revokeCredential: (origin, id) => trust().revokeCredential(origin, id),
+    }, onStop: ({ sourceId, reason }) => {
+      desktopLog("info", "chrome.sharing.ended", { reason });
+      globalThis.__sparkScreenStop?.();
+      if (!window.isDestroyed()) void window.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent('relay-chrome-disconnected', { detail: ${JSON.stringify({ sourceId, reason })} }))`).catch(() => {});
+    } });
+    globalThis.__sparkChromeTabs = chrome;
+    globalThis.__sparkChromeExtensionArchive = () => chromeExtensionArchive(join(projectRoot, 'extensions', 'relay-tab'));
+    const dispatchChromeRequest = (name, detail) => {
+      if (window.isDestroyed()) return;
+      void window.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(name)}, { detail: ${JSON.stringify(detail)} }))`).catch(() => {});
+    };
+    globalThis.__sparkChromeRequestTab = detail => dispatchChromeRequest('relay-chrome-request', detail);
+    globalThis.__sparkChromeCancelRequest = detail => dispatchChromeRequest('relay-chrome-request-cancel', detail);
+    const nativePicker = { ...picker, monitorExcludesApp: captureGuard.supported,
+      async select(id) {
+        await picker.select(id);
+        if (!picker.pendingFor(window.webContents)) throw new Error('Screen selection was cancelled.');
+        await captureGuard.prepare(id);
+        if (!picker.pendingFor(window.webContents)) { captureGuard.reset(); throw new Error('Screen selection was cancelled.'); }
+      } };
+    const nativeInput = process.platform === 'win32' ? createWindowInput({ returnWindow: () => !window.isDestroyed() ? window.getNativeWindowHandle() : undefined }) : undefined;
+    const transports = combineScreenTransports(nativePicker, nativeInput, chrome);
+    globalThis.__sparkScreenPicker = transports.picker;
+    globalThis.__sparkWindowInput = transports.input;
+    globalThis.__sparkScreenRequestFrame = (id, requestId) => {
+      if (window.isDestroyed() || !transports.picker.active()) return;
+      void window.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent('relay-screen-frame-request', { detail: ${JSON.stringify({ id, requestId })} }))`).catch(() => {});
+    };
+    trusted.session.setDisplayMediaRequestHandler((request, callback) => picker.handle(request, result => {
+      if (result.video) captureGuard.started(); else captureGuard.reset();
+      callback(result);
+    }));
+    const stopSharing = () => { transports.picker.reset(); if (!window.isDestroyed()) void window.webContents.executeJavaScript("window.dispatchEvent(new Event('fixer-screen-stop'))").catch(() => {}); };
+    window.webContents.on('did-start-navigation', (_event, _url, _inPlace, isMainFrame) => { if (isMainFrame) transports.picker.reset(); });
     window.webContents.on('render-process-gone', stopSharing);
     powerMonitor.on('suspend', stopSharing);
     powerMonitor.on('lock-screen', stopSharing);
-    window.once('closed', () => { picker.reset(); globalThis.__sparkScreenPicker = undefined; powerMonitor.removeListener('suspend', stopSharing); powerMonitor.removeListener('lock-screen', stopSharing); });
+    window.once('closed', () => { transports.picker.reset(); chrome.dispose(); globalThis.__sparkChromeTabs = undefined; globalThis.__sparkChromeExtensionArchive = undefined; globalThis.__sparkChromeRequestTab = undefined; globalThis.__sparkChromeCancelRequest = undefined; globalThis.__sparkScreenPicker = undefined; globalThis.__sparkWindowInput = undefined; globalThis.__sparkScreenRequestFrame = undefined; powerMonitor.removeListener('suspend', stopSharing); powerMonitor.removeListener('lock-screen', stopSharing); });
   }
   window.once("closed", () => {
     if (mainWindow === window) mainWindow = null;
@@ -401,8 +452,9 @@ function createWindow(url) {
     void globalThis.__sparkChatStopBrowser?.();
   });
 
-  // No menu bar: this is an app window, not a browser.
-  Menu.setApplicationMenu(null);
+  // macOS edit roles enable native Cmd+C/V/A and application controls.
+  const menu = desktopMenu(process.platform, displayName);
+  Menu.setApplicationMenu(menu ? Menu.buildFromTemplate(menu) : null);
 
   trusted?.register(window.webContents);
   protectAppNavigation(window.webContents, new URL(url).origin, target => shell.openExternal(target), portable ? "/portable" : "/");

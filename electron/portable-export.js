@@ -37,7 +37,7 @@ function manifestPath(value) {
 
 function privateFile(value) {
   return /^(?:runtime\/)?(?:profile|workspace|user-data)\//i.test(value)
-    || value.split("/").some(part => /^(?:\.env(?:\..*)?|config\.env|config\.secrets.*|portable\.json|spark-chat\.db(?:-wal|-shm)?)$/i.test(part))
+    || value.split("/").some(part => /^(?:\.env(?:\..*)?|config\.env|config\.secrets.*|chrome-tab-trust\.json(?:\..*)?|portable\.json|spark-chat\.db(?:-wal|-shm)?)$/i.test(part))
     // Chromium's Cookies and Local State are files. A dependency directory named cookies is ordinary app code.
     || /^(?:Cookies|Local State)$/i.test(value.split("/").at(-1));
 }

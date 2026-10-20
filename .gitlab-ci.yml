@@ -89,9 +89,7 @@ macos-preview:
   rules:
     - when: manual
       allow_failure: true
-  needs:
-    - job: verify
-      artifacts: false
+  needs: []
   resource_group: macos-packaging
   timeout: 90 minutes
   parallel:

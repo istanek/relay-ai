@@ -178,7 +178,7 @@ export class RunProgress {
       for (const match of Array.isArray(result.matches) ? result.matches : []) add(`session:${hash(match)}`);
     } else if (name === "update_plan") {
       add("initial-plan"); // Cosmetic plan rewrites cannot hide an inspection loop.
-    } else if (state === "done" && name === "view_shared_screen") {
+    } else if (state === "done" && (name === "view_shared_screen" || name === "read_chrome_tab")) {
       // A newer delivery time is not new evidence when the actual pixels did not change.
       add(`screen:${result.source}:${result.sha256}`);
     } else if (state === "done" && ["write_file", "edit_file", "generate_image", "view_image"].includes(name)) {

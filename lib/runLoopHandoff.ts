@@ -12,6 +12,8 @@ import { botIdentity, type BotHandoff } from "./botTypes";
 import { adoptHandoffCapacity } from "./runBudget";
 import { modelReasoningSnapshot, runReasoning } from "./modelReasoning";
 import { logCapacity } from "./runTelemetry";
+import { hasSelectedSharedScreen } from "./sharedScreen";
+import { hasSelectedBrowserTarget } from "./browserTarget";
 import type { HandoffGuard, OutputBudget, RunContext, RunLedger, Speaker } from "./runLoopState";
 
 /**
@@ -31,6 +33,10 @@ export type HandoffRound = { messages: Message[]; toolCallCount: number; storedI
 export function createHandoffCallback(deps: HandoffDeps, round: HandoffRound): (id: string, reason: string) => Promise<BotHandoff> {
   const { ctx, cfg, speaker, guard, budget, ledger } = deps;
   return async (id, reason) => {
+    const requireNoSharedScreen = () => {
+      if (hasSelectedSharedScreen(ctx.conversationId, speaker.bot.id) || hasSelectedBrowserTarget(ctx.conversationId, speaker.bot.id)) throw new Error("Screen sharing is scoped to the current bot and chat. Continue with view_shared_screen while connected; if it disconnected explain that limitation. Do not transfer this task. The user can stop sharing and select another bot explicitly.");
+    };
+    requireNoSharedScreen();
     if (isWorker() || !speaker.bot.handoffs) throw new Error("Automatic handoffs are disabled for this bot.");
     if (round.toolCallCount !== 1) throw new Error("Handoff must be the only tool call in a round. Other calls are still handled by the current bot.");
     if (speaker.handoffs >= 4) throw new Error("Four handoffs have already been used. Complete the task with the current bot.");
@@ -63,6 +69,7 @@ export function createHandoffCallback(deps: HandoffDeps, round: HandoffRound): (
     ctx.signal?.throwIfAborted();
     assertImageInputSupported(round.messages, { endpoint: nextEndpoint, model: nextModel, ...nextCapacity });
     assertGoogleConversationAccess(ctx.conversationId, target.id);
+    requireNoSharedScreen();
     recordTaskHandoff(ctx.runId, { fromBotId: speaker.bot.id, toBotId: target.id, endpoint: nextEndpoint.id, model: nextModel });
     setGoogleActiveBot(target.id);
     speaker.bot = target; speaker.handoffs++; speaker.endpoint = nextEndpoint; speaker.model = nextModel; ledger.servedModel = nextModel;

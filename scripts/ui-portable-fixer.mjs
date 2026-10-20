@@ -229,7 +229,7 @@ try {
   for (const mode of ['Screenshot', 'Share screen']) {
     await page.getByRole('button', { name: mode, exact: true }).click();
     await page.getByRole('button', { name: /Native permission fixture/ }).waitFor();
-    const stopped = page.waitForResponse(response => response.url().endsWith('/api/portable/screen') && response.request().postDataJSON()?.action === 'stop');
+    const stopped = page.waitForResponse(response => response.url().endsWith('/api/screen') && response.request().postDataJSON()?.action === 'stop');
     await page.getByRole('button', { name: /Native permission fixture/ }).click();
     await stopped;
   }
@@ -272,7 +272,7 @@ try {
   phase = 'screen-live';
   await page.getByRole('button', { name: 'Share screen', exact: true }).click();
   await page.getByRole('button', { name: /Fixer test window/ }).click();
-  await page.locator('.pf-screen-preview').waitFor();
+  await page.locator('.rs-screen-preview').waitFor();
   await capture('screen-sharing');
   await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Inspect the currently shared screen.');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
@@ -280,21 +280,21 @@ try {
   const firstFrameTime = await app.evaluate(() => globalThis.__sparkScreenShare.updated);
   // Wait for the next completed refresh, allowing native/CI scheduling overhead.
   // A fixed 3.3-second sleep races the three-second timer plus JPEG/HTTP work.
-  await page.waitForResponse(response => response.ok() && response.url().endsWith('/api/portable/screen') && response.request().postDataJSON()?.action === 'frame', { timeout: 10000 });
+  await page.waitForResponse(response => response.ok() && response.url().endsWith('/api/screen') && response.request().postDataJSON()?.action === 'frame', { timeout: 10000 });
   assert.ok(await app.evaluate((_electron, time) => globalThis.__sparkScreenShare.updated > time, firstFrameTime));
-  const screenStopped = page.waitForResponse(response => response.url().endsWith('/api/portable/screen') && response.request().postDataJSON()?.action === 'stop');
+  const screenStopped = page.waitForResponse(response => response.url().endsWith('/api/screen') && response.request().postDataJSON()?.action === 'stop');
   await page.getByRole('button', { name: 'Stop sharing', exact: true }).click();
   await screenStopped;
-  await page.locator('.pf-screen-preview').waitFor({ state: 'hidden' });
+  await page.locator('.rs-screen-preview').waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => window.__screenTracks.every(track => track.readyState === 'ended')), true);
   assert.equal(await app.evaluate(() => Boolean(globalThis.__sparkScreenShare)), false);
   await page.getByRole('button', { name: 'Share screen', exact: true }).click();
   await page.getByRole('button', { name: /Fixer test window/ }).click();
-  await page.locator('.pf-screen-preview').waitFor();
-  const endedStop = page.waitForResponse(response => response.url().endsWith('/api/portable/screen') && response.request().postDataJSON()?.action === 'stop');
+  await page.locator('.rs-screen-preview').waitFor();
+  const endedStop = page.waitForResponse(response => response.url().endsWith('/api/screen') && response.request().postDataJSON()?.action === 'stop');
   await page.evaluate(() => window.__screenTracks.at(-1).dispatchEvent(new Event('ended')));
   await endedStop;
-  await page.locator('.pf-screen-preview').waitFor({ state: 'hidden' });
+  await page.locator('.rs-screen-preview').waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => window.__screenTracks.every(track => track.readyState === 'ended')), true);
   proof.screenSharing = { fixtureVideoOnly: true, ownSurfaceCaptureOnly: true, cancelWithoutCapture: true, snapshotStoppedBeforeSend: observed.includes('screen-snapshot'), freshToolImageReceived: observed.includes('screen-live'), refreshes: true, sourceEndedStopsSharing: true, stoppedAndCleared: true };
   await page.getByRole("button", { name: "Settings", exact: true }).click();

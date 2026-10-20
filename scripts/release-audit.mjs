@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 export function privateReleasePath(name) {
   const parts = name.replaceAll("\\", "/").split("/");
-  return parts.some(part => /^(?:\.env(?:\..*)?|config\.env|config\.secrets(?:\..*)?|credentials(?:\..*)?|\.git|\.claude|\.codex|\.agents)$/i.test(part))
+  return parts.some(part => /^(?:\.env(?:\..*)?|config\.env|config\.secrets(?:\..*)?|chrome-tab-trust\.json(?:\..*)?|credentials(?:\..*)?|\.git|\.claude|\.codex|\.agents)$/i.test(part))
     || /\.(?:db(?:-wal|-shm)?|sqlite(?:3)?(?:-wal|-shm)?|pfx|p12|pem|key)$/i.test(name)
     || /^(?:data|tests|docs|skills|app|lib|scripts)\//i.test(name.replaceAll("\\", "/"))
     || /^(?:SOUL|USER|MEMORY|HANDOFF|AGENTS|PLAN)\.md$/i.test(basename(name));

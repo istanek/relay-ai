@@ -63,7 +63,7 @@ test("CI packaging cannot bypass verification and does not require a second Wind
   assert.equal(pipeline.variables.WINDOWS_RUNNER_ARCH, "arm64");
   for (const name of ["windows-preview", "macos-preview"]) {
     const job = pipeline[name];
-    assert.deepEqual(job.needs, [{ job: "verify", artifacts: false }]);
+    assert.deepEqual(job.needs, name === "macos-preview" ? [] : [{ job: "verify", artifacts: false }]);
     assert.deepEqual(job.rules, [{ when: "manual", allow_failure: true }]);
     assert.ok(job.resource_group);
   }
@@ -72,4 +72,14 @@ test("CI packaging cannot bypass verification and does not require a second Wind
   assert.ok(pipeline.verify.script.some(line => line.includes("--native-modules")));
   assert.ok(pipeline["windows-preview"].script.some(line => line.includes("audit-release-architecture.mjs --arch=$env:BUILD_ARCH")));
   assert.ok(pipeline.verify.artifacts.paths.includes("tests/.tmp/ci-host-proof.json"));
+});
+
+test("Mac packaging performs its own checks without waiting for a Windows runner", () => {
+  const commands = pipeline["macos-preview"].script;
+  for (const command of ["npm run lint", "npm test", "npm run typecheck"]) {
+    assert.ok(commands.indexOf(command) >= 0 && commands.indexOf(command) < commands.indexOf("npm run dist:mac"));
+  }
+  const mac = { ...nativeArm, platform: "darwin", runnerExecutableArch: "darwin/arm64" };
+  assert.deepEqual(hostIssues(mac, { platform: "darwin", arch: "arm64" }), []);
+  assert.ok(hostIssues({ ...mac, nodeArch: "x64", nodeBinaryArch: "x64" }, { platform: "darwin", arch: "arm64" }).length);
 });

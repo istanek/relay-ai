@@ -15,7 +15,7 @@ const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8"));
 const work = join(root, ".release"), output = resolve(process.env.SPARK_RELEASE_OUT || join(root, "dist"));
 const platform = process.argv.includes("--mac") ? "darwin" : "win32";
 const requested = process.argv.find(arg => arg.startsWith("--arch="))?.slice(7) || process.env.BUILD_ARCH;
-const arches = requested ? requested.split(",") : ["x64", "arm64"];
+const arches = requested ? requested.split(",") : platform === "darwin" ? [process.arch] : ["x64", "arm64"];
 if (arches.some(arch => !["x64", "arm64"].includes(arch))) throw new Error("Architectures must be x64 and/or arm64.");
 if (platform === "darwin" && process.platform !== "darwin") throw new Error("Build macOS installers on a Mac or macOS GitLab runner: npm ci && npm run dist:mac. Windows installers can be built on this host.");
 mkdirSync(work, { recursive: true }); mkdirSync(output, { recursive: true });
@@ -80,6 +80,7 @@ for (const arch of arches) {
     } });
   }
   cpSync(join(root, "electron"), join(stage, "electron"), { recursive: true });
+  cpSync(join(root, "extensions", "relay-tab"), join(stage, "extensions", "relay-tab"), { recursive: true });
   mkdirSync(join(stage, "build"));
   for (const name of ["icon.ico", "icon.png", "fixer-icon.ico", "fixer-icon.png"]) cpSync(join(root, "build", name), join(stage, "build", name));
   writeFileSync(join(stage, "package.json"), JSON.stringify({ name: manifest.name, version: manifest.version, private: true, type: "module", main: "electron/main.js", description: manifest.description, author: manifest.author, license: manifest.license }, null, 2) + "\n");
@@ -129,7 +130,7 @@ for (const arch of arches) {
     appId: "com.istanek.rtx-spark-ai", productName: "Relay AI", extends: null,
     electronVersion: lock.packages["node_modules/electron"].version,
     directories: { app: stage, output, buildResources: join(root, "build") },
-    files: ["electron/**", "build/**", "package.json", "!node_modules/**"],
+    files: ["electron/**", "extensions/relay-tab/**", "build/**", "package.json", "!node_modules/**"],
     asar: false, nodeGypRebuild: false,
     // Returning false tells electron-builder that dependencies are managed here.
     // npmRebuild:false skips this hook and still invokes its redundant collector.
@@ -137,7 +138,7 @@ for (const arch of arches) {
     beforeBuild: async () => false,
     win: { icon: join(root, "build/icon.ico"), signExecutable: false, artifactName: "Relay-AI-${version}-windows-${arch}-setup.${ext}" },
     nsis: { oneClick: false, perMachine: false, allowElevation: false, allowToChangeInstallationDirectory: true, createDesktopShortcut: true, deleteAppDataOnUninstall: false, runAfterFinish: false },
-    mac: { icon: join(root, "build/icon.png"), category: "public.app-category.productivity", identity: "-", hardenedRuntime: false, notarize: false, artifactName: "Relay-AI-${version}-macos-${arch}.${ext}" },
+    mac: { icon: join(root, "build/icon.png"), category: "public.app-category.productivity", identity: "-", hardenedRuntime: false, notarize: false, extendInfo: { NSMicrophoneUsageDescription: "Relay AI uses the microphone only when you start dictation." }, artifactName: "Relay-AI-${version}-macos-${arch}.${ext}" },
     publish: null,
     afterPack: async context => {
       const appFolder = platform === "win32" ? join(context.appOutDir, "resources/app") : join(context.appOutDir, "Relay AI.app/Contents/Resources/app");

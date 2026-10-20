@@ -26,7 +26,7 @@ const BROWSER_SKILL = /\b(browser|chrom(e|ium)|playwright|puppeteer|selenium|hea
  * The same bytes on every request, since the head is the start of every prompt cache. Worded for a bot whose list
  * lacks the tool and for a skill that only mentions a browser: the tool replaces the skill for pages, nothing else.
  */
-export const BROWSER_SKILL_NOTE = "If you have the browser tool, use it to view, test and click pages instead of this skill, unless the user asks for this skill.";
+export const BROWSER_SKILL_NOTE = "If a Chrome tab or window is shared, use its shared-screen tools; never replace it with a private browser or browser CLI. Otherwise, if you have the browser tool, prefer it to this skill for viewing, testing and clicking pages, unless the user asks for this skill.";
 export const isBrowserSkill = (skill: { name: string; description: string }): boolean => BROWSER_SKILL.test(skill.name) || BROWSER_SKILL.test(skill.description);
 
 /** A command line that drives or opens a browser: the CLI skill, a headless Edge or Chrome, automation libraries, a page or a browser opened from the shell. */

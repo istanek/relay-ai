@@ -1,6 +1,8 @@
 /** Shared presentation data; safe to import in the browser. */
 export const STAGE_LABELS: Record<string, string> = {
   view_shared_screen: "Viewing your shared screen",
+  read_chrome_tab: "Reading your Chrome tab",
+  control_shared_window: "Controlling your shared window",
   computer_info: "Checking this computer", computer_files: "Reading an allowed folder",
   google_list_accounts: "Checking Google account access",
   gmail_search: "Searching Gmail", gmail_read_messages: "Reading selected emails", gmail_read_thread: "Reading an email thread",
@@ -30,6 +32,7 @@ export const STAGE_LABELS: Record<string, string> = {
   memory: "Updating long-term memory", session_search: "Searching past chats", user_profile: "Working with your profile",
 };
 export const STAGE_ICONS: Record<string, string> = {
+  read_chrome_tab: "globe",
   computer_info: "chart", computer_files: "folder",
   google_list_accounts: "list", gmail_search: "search", gmail_read_messages: "docs", gmail_read_thread: "docs",
   drive_search: "search", drive_read_document: "docs", calendar_list_calendars: "list", calendar_list_events: "list",
@@ -57,7 +60,8 @@ export const STAGE_ICONS: Record<string, string> = {
  * complete statement and nothing is silently left out.
  */
 export const TOOL_GROUPS: { id: string; label: string; note: string; tools: string[] }[] = [
-  { id: "computer", label: "Computer diagnostics", note: "Fixed diagnostics, allowed folders and a screen explicitly shared with portable Fixer.", tools: ["computer_info", "computer_files", "view_shared_screen"] },
+  { id: "screen", label: "Shared screen", note: "Screens explicitly shared with this bot, or the active Chrome tab when allowed in the paired extension. Enabling window control allows scrolling. Clicks, typing and keys need individual approval unless you enable them for the current sharing session.", tools: ["view_shared_screen", "read_chrome_tab", "control_shared_window"] },
+  { id: "computer", label: "Computer diagnostics", note: "Fixed diagnostics and allowed folders.", tools: ["computer_info", "computer_files"] },
   { id: "research", label: "Research", note: "Web search, X.com research, page reading and recall of earlier results.", tools: ["web_search", "x_search", "fetch_page", "obs_recall"] },
   { id: "workspace", label: "Workspace reading", note: "Listing, reading and searching files; viewing images.", tools: ["list_files", "read_file", "search_files", "view_image"] },
   { id: "editing", label: "Files and commands", note: "Writing and editing files, running commands, preparing a development runtime.", tools: ["write_file", "edit_file", "run_command", "ensure_runtime"] },

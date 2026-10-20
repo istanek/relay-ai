@@ -67,8 +67,8 @@ test("portable screen route requires an unlocked configuration, valid chat, nati
     assert.ok(id);
     assert.equal((await screenAction(request(route, "POST", { action: "frame", id, conversationId: chat.id, data: "invalid" }))).status, 400);
     assert.equal((await screenAction(request(route, "POST", { action: "frame", id, conversationId: chat.id, data: "data:image/jpeg;base64,YQ==" }))).status, 200);
-    assert.equal(hasSharedScreen(chat.id), true);
-    clearPortableSession(); assert.equal(hasSharedScreen(chat.id), false);
+    assert.equal(hasSharedScreen(chat.id, portableBot().id), true);
+    clearPortableSession(); assert.equal(hasSharedScreen(chat.id, portableBot().id), false);
     assert.equal((await screenAction(request(route, "POST", { action: "stop", id }))).status, 200);
   } finally { stopSharedScreen(); delete globalThis.__sparkScreenPicker; }
 });
@@ -264,7 +264,7 @@ test("portable image upload extracts clipboard images and rejects other file typ
 
 test("portable HTTP perimeter exposes only essential routes while preserving session and origin checks", () => {
   setup();
-  const allowed = [["/api/portable", "GET"], ["/api/portable", "POST"], ["/api/portable/screen", "POST"], ["/api/chat", "POST"], ["/api/bots/folders", "POST"],
+  const allowed = [["/api/chrome-extension", "GET"], ["/api/chrome-extension", "HEAD"], ["/api/portable", "GET"], ["/api/portable", "POST"], ["/api/portable/screen", "POST"], ["/api/screen", "POST"], ["/api/chat", "POST"], ["/api/bots/folders", "POST"],
     ["/api/conversations", "GET"], ["/api/conversations", "POST"], ["/api/conversations/test-id", "GET"], ["/api/conversations/test-id", "HEAD"],
     ["/api/conversations/test-id", "DELETE"], ["/api/tool-approvals", "GET"], ["/api/tool-approvals", "POST"], ["/api/runs/test-id/stop", "POST"]];
   for (const [path, method] of allowed) {
@@ -272,7 +272,8 @@ test("portable HTTP perimeter exposes only essential routes while preserving ses
     assert.equal(check(request(path, method, undefined, { [SESSION_HEADER]: "" })), 401, `${path} needs session`);
     assert.equal(check(request(path, method, undefined, { origin: "https://outside.example" })), 403, `${path} needs matching origin`);
   }
-  const visible = new Set(["/api/portable", "/api/portable/screen", "/api/chat", "/api/bots/folders", "/api/conversations", "/api/tool-approvals", "/api/upload"]);
+  const visible = new Set(["/api/chrome-extension", "/api/portable", "/api/portable/screen", "/api/screen", "/api/chat", "/api/bots/folders", "/api/conversations", "/api/tool-approvals", "/api/upload"]);
+  assert.equal(check(request("/api/chrome-extension", "POST")), 405);
   assert.equal(check(request("/api/portable/screen", "GET")), 405);
   assert.equal(check(request("/api/upload", "POST", undefined, { "content-type": "multipart/form-data; boundary=fixture" })), 200);
   assert.equal(check(request("/api/upload", "POST", undefined, { "content-type": "multipart/form-data; boundary=fixture", [SESSION_HEADER]: "" })), 401);

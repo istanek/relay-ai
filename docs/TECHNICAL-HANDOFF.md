@@ -1,5 +1,264 @@
 # Technical handoff: Relay AI
 
+## Current development status — 20 October 2026
+
+Read [the current handoff](DEVELOPMENT-STATUS-2026-10-20.md) first. The user still
+reports losing Chrome sharing and the agent opening an unrelated earlier HTML
+project instead of summarizing the current page. The latest source is an
+unfinished handoff snapshot, not a working-browser-automation or release claim.
+The older dated sections below are historical; manual per-tab connection
+instructions have been superseded by extension 0.3.4 browser-only pairing.
+
+## Explicit Chrome tab bridge - 19 October 2026
+
+The development preview adds an unpacked Chrome extension for a user-selected
+existing tab. `/api/chrome-extension` serves a fixed-file ZIP through the normal
+desktop HTTP perimeter. A two-minute, one-use random code establishes a remembered
+pairing for the local app profile and Chrome profile. Every later share still
+requires a user-opened **Share Chrome tab** invitation in the current app chat and
+**Connect current tab** in the extension; the saved pairing proof replaces typing
+a code. The IPv4-loopback listener opens only for that invitation/session. Its
+saved port supports reconnect after app restart; if another process occupies it,
+the app uses a new port and the user may need a new pairing code. It never takes
+over an occupied port. The live connection gets a separate in-memory session
+token bound to the extension Origin. Neither provider keys nor website login
+credentials enter the extension package. Sharing remains bound to the app's
+chat/bot/pairing ID. Existing sign-in stays in the connected tab.
+
+Pairing persistence does not persist a selected tab, images, conversation,
+control grant or automatic connection. **Forget pairing** in the extension removes
+its saved pairing; another app or browser profile can require a new first code.
+The UI shows installation/code steps for first pairing and keeps them behind
+**Pair another browser** when the app recognizes a paired browser. Navigating or
+reloading a page still disconnects; reconnect is explicit but normally code-free.
+Unsupported internal pages such as `chrome://extensions` are rejected before
+debugger attach or HTTP pairing, with instructions to choose the intended website.
+The expired/rejected-code, unavailable-app and debugger-denied cases have separate
+bounded messages; arbitrary Chrome errors and connection credentials are not shown.
+
+Reconnect uses mutual HMAC proofs bound to both challenges, the extension Origin,
+listener port and intended operation, instead of sending the saved credential to
+whatever process happens to own that port. The stored origin-bound digest is the
+HMAC key: it is sensitive authentication material, not a harmless password hash.
+Keep the profile-local trust file out of exports, archives and diagnostic output.
+The Chrome profile's remembered credential is sensitive too. Neither the trust
+file nor browser storage is an exportable part of the extension package or a
+portable Fixer runtime. This pairing authenticates the connection only; it never
+authorizes screen sharing or input by itself.
+
+`electron/chrome-tab-bridge.js` serializes bounded capture/inspect/input requests.
+The extension uses a fixed CDP operation set for its exact tab ID, with document
+and viewport checks and authorization before each input event. It cannot submit
+arbitrary CDP methods through this bridge. Navigation, debugger detach, connection
+loss and reset invalidate the connection; no native input fallback is attempted.
+`electron/screen-transports.js` selects the explicit transport. Shared-screen
+scope, user-granted control, optional session input and result-frame verification
+remain in the application. Stopping cannot undo an input event already delivered.
+Fresh connections start read-only, and pending work cannot inherit a replacement
+grant. The native Windows path remains available as a separate source choice.
+
+`scripts/ui-chrome-tab.mjs` exercises the production bridge and extension client
+with real CDP input into one hidden, isolated Electron fixture WebContents. Only
+the Chrome API adapter and page URL metadata are simulated; screenshots are
+explicitly taken with that app-owned WebContents' `capturePage()`. The check passed
+two consecutive scrolls, amount-field click/type/key input, another field and a
+second click/type sequence. Eighteen actions and twenty result images also cover
+a ten-pixel target beside the right scrollbar at normal and 125% browser zoom.
+Coordinates derive from the full captured image, using the tab's container size
+and CSS zoom rather than scrollbar-excluding visual viewport dimensions. Existing fixture cookies
+and form state were preserved; the target stayed hidden and the separate fixture
+foreground window retained focus. A real same-document CDP navigation event
+disconnected the bridge. No user desktop, Chrome profile or native SendInput was
+accessed. This establishes CDP mechanics in the fixture, not compatibility with a
+physical Chrome installation or every website. Those checks remain in
+[SHARED-SCREEN-TEST-PLAN.md](SHARED-SCREEN-TEST-PLAN.md), alongside the
+[install guide](CHROME-TAB-CONTROL.md). No version bump or release is implied.
+
+`scripts/check-chrome-extension-origin.mjs` additionally loaded a fixture MV3
+extension in an isolated headless Chrome 155.0.8059.84 profile. Its actual service
+worker POST supplied the expected `chrome-extension://<fixture-id>` Origin,
+IPv4-loopback Host and JSON content type. The fixture never opened user tabs,
+captured images or sent input. This verifies the real HTTP Origin contract,
+not user-page debugger attachment or the remembered-pairing UI.
+
+## Static capture and full-width preview - 19 October 2026
+
+The previous periodic RVFC requirement could pause a healthy static window and
+revoke its grant before the model's next action. Chromium can suppress unchanged
+desktop frames; RVFC also depends on compositing, whereas our video is detached.
+Capture now requests a bitmap from the already-selected track through
+ImageCapture.grabFrame, with bounded abort/timeout and late-bitmap cleanup. The
+returned bitmap is encoded directly. Unsupported platforms retain strict decoded
+frame fallback; a failed grab never becomes a cached-video success.
+
+On Windows, a hidden persistent metadata helper checks selected HWND/process/start
+identity and minimized/visible state without capture, activation or input. It is
+bound to the picker selection and terminated on reset. Availability is checked
+before acquisition and before accepting an upload: a fresh grab may otherwise
+still contain cached pixels from a minimized WGC source. Unavailable state removes
+the pixels/grant; restoration plus a new frame resumes viewing only. Existing
+scope, post-input barriers, revocation and five-minute pause expiry remain.
+Track mute also sends pause immediately while an upload is pending. Availability
+returns a capture generation; uploads recheck it before and after the native
+probe, so a delayed pre-pause bitmap cannot resume the same selected stream.
+
+Relay and Fixer use a full-composer-width preview with side-by-side controls above
+it. Synthetic static-frame, minimized-source, restore and layout regressions are
+retained. Native physical-window behavior remains a separate user check. Build
+and test results are recorded in HANDOFF.md.
+
+## Paused source capture - 19 October 2026
+
+Minimizing the shared source can mute or end its native track. A live source gap
+now pauses instead of tearing down selection: the serialized renderer sends pause
+after pending uploads, clears preview and waits for newly decoded pixels. Backend
+pause clears data/observed/inputVerification, aborts the grant, increments control
+revision and wakes waiting reads. A frame generation protects asynchronous reads
+against a quick pause/resume. Five minutes from first pause is a fixed deadline,
+not extended by repeated requests; ordinary frame expiry remains fifteen seconds.
+Same-stream new pixels resume viewing only. Ended tracks explain reselecting the
+restored window. Periodic updates also need new decoded frames. Frame/pause HTTP
+requests have a five-second timeout to keep the serialized loop bounded.
+No real target was captured/minimized/restored during automated verification.
+
+## Dynamic session input and returning focus - 19 October 2026
+
+The latest field report was an exact-image guard failure, not a hung run: three
+type/type/click preparations in mvf82742u6pgj8 rejected changed pixels at 3.4-5.0s
+observation age, then paused control. Session permission was enabled. No user
+pixels/amounts were inspected, and no native failures or approval waits occurred.
+
+Explicit session click/type/key input now uses a 15-second observation bound and
+allows pixel changes; per-action approval still requires identical pixels with
+the existing 60-second bound. Same observed frame_id, source/chat/bot/grant,
+active-run, native checks and cancellation remain mandatory. This replaces the
+previous all-input exact-pixel policy only for the optional session mode.
+
+Private native focus-return receipts cover click/type/key as well as scroll.
+The app returns only if it originally held focus and the user did not switch to
+another app. After successful return, a new decoded-frame token/two-upload barrier
+prevents returning pre-focus-change pixels as the next actionable observation.
+Failed/skipped focus return uses the original post-input result; capture timeout
+reports sent/unverified, no image or blind retry. This still requires temporary
+target activation and Windows may deny return. Shared preview is centered below
+the controls, including when session consent is visible.
+
+Validation and final preview path are recorded in HANDOFF.md.
+
+## Optional session input and visual review coverage - 19 October 2026
+
+The user explicitly requested optional session-wide click/type/key permission.
+Allow window control still authorizes scrolling and defaults other input to exact
+per-action approval. A separate checkbox, "Allow clicks, typing and keys without
+asking", creates a replacement ephemeral grant with inputApproval=session for the
+current window/chat/bot. It includes Enter. Mode changes abort older pending work
+and invalidate its observation; stop, navigation, source/model/bot changes and
+restart do not retain it. The model cannot set this flag. Shell-tool approvals,
+native identity/focus/bounds checks and click/type/key pixel freshness are unchanged.
+This supersedes the always-per-action wording in historical entries below.
+
+Relay and Fixer share the checkbox and right-hand thumbnail below their control
+buttons. UI status follows acknowledged server state, discards frame responses
+that race with a control change, and reconciles transport-uncertain changes on
+the next authoritative frame instead of falsely claiming revocation.
+
+Field-limited inspection of run mvf6tce0un68jw found 11 tool images available to
+the acting model but none sent to Jev. Its uncertain unsupported_completion value
+was 0.72; previously the review incorrectly reported complete coverage. Image
+attachment counts are now read without loading pixels, mapped to bounded tool
+evidence, and explicitly reported as images_omitted. Reviewer guidance separates
+image summaries from successful external-action claims. Sent/queued input is
+still dispatch evidence only. No threshold changed and missing images never turn
+a concern into a pass. The old run was not modified or re-judged; its banner is
+not proof that the answer was wrong or that the warning was a false positive.
+
+Validation: 98 targeted tests, TypeScript, lint, production build/bundle and both
+synthetic Electron UI suites passed. UI covers session click/type/Enter in Relay
+Auto/Ask and Fixer Auto, consent withdrawal/reset, transport uncertainty and frame
+races, plus wide/narrow layout. App-only captures visually checked; no real input
+or desktop capture. ARM64 preview/export packaging passed (17,952 app files,
+81 export entries) and seven native helpers plus thirteen build sources match.
+Spustit-Relay-AI-Nahled.cmd selects .release/screen-session-final-build and its
+matching export runtime, BUILD_ID 46jOev5RW6GcsLfBUFHhL. No new release published.
+Existing Fixer copies need a fresh export. Detailed logs are listed in HANDOFF.md.
+
+## Shared context and post-action frames - 19 October 2026
+
+Relay/Fixer place window control directly below Stop sharing. For a normal user
+turn with a live own share and no attachment, runChat dispatches view_shared_screen
+before the first model request. Its actual image bypasses the false missing-target
+clarification for requests like "summarize the article". Worker/scheduled/resumed
+runs and known text-only models do not receive this preflight. Supplied material
+takes precedence, and one frame must not stand in for an unseen whole article.
+
+After input, the main process requests a new decoded frame via a unique token.
+Only the matching serialized upload shortens the two-upload verification barrier;
+an old upload or token cannot. The tool returns postActionScreen plus image pixels
+and a new frame_id, removing the redundant view/model round. A decoded-frame
+timeout keeps regular uploads running. Result timeout is explicitly unverified,
+with no blind retry. Stop/grant changes still abort the operation.
+
+Scroll still needs target foreground. After its fresh frame, a private one-use
+receipt permits best-effort return to the exact Relay/Fixer window only if it was
+originally foreground and the user has not switched elsewhere. Windows may deny
+activation. Native identities/bounds and cancellation are rechecked; no input is
+sent during focus return. This is not background control or a measured real-Chrome
+speedup. 95 targeted tests, TypeScript, lint and production build/bundle passed;
+both Electron surfaces passed synthetic screen/input UI tests. Physical focus
+return and perceived latency remain user checks.
+
+## Scroll consent update - 19 October 2026
+
+The user confirmed native scrolling works and requested no separate approval for
+each scroll after enabling window control. The shared Relay/Fixer component now
+describes that session permission. tools.ts skips per-action approval ONLY for
+scroll after prepareScreenAction captures the valid source/chat/bot grant. Live
+process-local run checks and its abort signal remain mandatory. Click/type/key
+still use the existing exact approval policy, including Auto. Core bounds, fresh
+observations, native checks, post-input verification and revocation are unchanged.
+This supersedes the per-scroll approval description in earlier sections below.
+
+## Shared screen and window control preview - 16 October 2026
+
+Implemented the user's next-round request after 2.1.0. No new version or publication.
+Main Relay bots and standalone Fixer share app/ScreenShare.tsx, lib/screenRoute.ts
+and /api/screen. The old portable route/re-exports remain compatible. Main Electron
+capture now uses the same exact-origin/path/main-frame/user-selection checks.
+Frames and control grants are scoped to source/chat/bot, expire after 15 seconds,
+and stop on navigation, bot/model changes, lock, suspend and close. Handoffs do
+not inherit grants. Known text-only models prompt for a vision model.
+
+Windows input uses electron/window-input.js + a fixed PowerShell/C# helper, with
+JSON on stdin only. Separate Allow window control plus Approve once per action,
+even Auto; click, scroll, text and whitelisted keys. Own app windows, stale pixels,
+changed native target identity/bounds, overlapping actions and revoked grants are
+rejected. Cancellation kills the helper; it cannot undo input already delivered.
+Foreground checks are not an OS sandbox. Monitor sharing remains read-only.
+
+Validation: full regression had 1,866 passes, 2 failures and one skip. Generated
+feature-guide CRLF drift was corrected and its focused check passed; the Windows
+locked-runtime uninstall test passed in isolation after a transient File.Replace
+failure. Final focused suite passed 16/16; TypeScript, targeted lint, production
+Next build and bundle passed. Both isolated Electron UI workflows passed screenshot,
+live-frame tool, mandatory approval, scroll dispatch and new-chat revocation.
+All pixels/input were synthetic; native C# INPUT layout compiled without sending
+input. App-only screenshots visually reviewed in tests/.tmp/ui-shared-screen.
+Real desktop input and physical Intel/AMD Windows validation remain outstanding.
+
+Live Jev V2: 44 requests across development/held-out, 39/40 expected case outcomes,
+one unnecessary held-out routing abstention, no service outage, no threshold tuning.
+See docs/JEV-QUALITY-2026-10-16.md. Source credentials/profile hashes unchanged.
+User checklist and limits: docs/SHARED-SCREEN-TEST-PLAN.md.
+Isolated build: .release/shared-screen-build/.next-release.
+Packaged native ARM64 smoke passed with a fresh profile, mock provider,
+folder-picker bridge, native image/PDF/DOCX handling and encrypted vault.
+Final ARM64 packaging/export completed 17 October: BUILD_ID enFlA4vUPO1bhuQMyVD4W,
+81 verified Fixer export entries. ASAR helper hashes match current sources and
+the common /api/screen route is included. Spustit-Relay-AI-Nahled.cmd now points
+to this build and its dist/win-arm64-unpacked export runtime; --check passed.
+This is an unpublished 2.1.0 development preview, not a new release.
+
+
 ## Release 2.1.0 validation - 16 October 2026
 
 User authorized the 2.1.0 release and GitLab publication. Changes are documented

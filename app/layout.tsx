@@ -9,6 +9,7 @@ import "./bots.css";
 import "./kioskPolish.css";
 import "./fileChanges.css";
 import "./focusedChat.css";
+import "./screenShare.css";
 import { uiPreferences } from "@/lib/uiPreferences";
 import UiPreferencesProvider from "./UiPreferences";
 

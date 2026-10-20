@@ -298,7 +298,7 @@ export default function PortablePage() {
       <div className="pf-composer-area">
         {activeId && view.runId && view.running && <PortableApproval key={view.runId} conversationId={activeId} runId={view.runId} />}
         {error && <p className="pf-error" role="alert">{error}</p>}
-        <ScreenShare ref={screenShare} snapshotDisabled={busy} disabled={!config.configured || uploading || view.conversationLoading || deletingActive || settings}
+        <ScreenShare ref={screenShare} botId={config.bot.id} conversationId={activeId ?? undefined} model={{ endpoint: "portable", model: config.connection.model }} onChooseModel={() => { void screenShare.current?.stop(); setSettings(true); }} snapshotDisabled={busy} disabled={!config.configured || uploading || view.conversationLoading || deletingActive || settings}
           onError={setError} onSnapshot={file => attachImages([file])} ensureConversation={async () => {
             if (activeIdRef.current) return activeIdRef.current;
             const ticket = navigation.current;

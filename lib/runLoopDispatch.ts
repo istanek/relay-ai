@@ -135,7 +135,7 @@ const browserHinted = new WeakSet<object>();
  */
 function browserHintDue(ctx: RunContext, speaker: Speaker, args: Record<string, unknown>, result: unknown): boolean {
   if (!isBrowserCommand(args.command) || browserHinted.has(ctx.progress) || !result || typeof result !== "object" || Array.isArray(result)) return false;
-  if (!availableTools(speaker.bot).some(tool => tool.function.name === "browser")) return false;
+  if (!availableTools(speaker.bot, ctx.conversationId).some(tool => tool.function.name === "browser")) return false;
   browserHinted.add(ctx.progress);
   // How often a model still reaches for a browser command line; never the command, which can carry credentials.
   log("info", "browser.hint", { runId: ctx.runId });

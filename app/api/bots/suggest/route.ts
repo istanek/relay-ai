@@ -4,6 +4,9 @@ import { automaticTaskRoute } from "@/lib/taskRouting";
 import { sameOriginJson } from "@/lib/http";
 import { withRoutingUsageBatch } from "@/lib/jevRoutingUsage";
 
+import { hasSelectedSharedScreen } from "@/lib/sharedScreen";
+import { chromeReadRequested } from "@/lib/chromeAuto";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const headers = { "cache-control": "no-store" };
@@ -23,6 +26,8 @@ export async function POST(request: Request) {
       return Response.json({ error: "Provide a bot and a bounded message to check for a teammate." }, { status: 400, headers });
     }
     routingRoster(body as BotRoutingRequest); // Invalid identity/provenance is a bad request, not an inference outage.
+    if (hasSelectedSharedScreen(body.conversationId, body.botId)) return Response.json({ checkedBotId: body.botId, automatic: true, suggestion: null, coding: null, notice: "Screen sharing keeps this task with the current bot. Stop sharing before transferring to another bot." }, { headers });
+    if (!body.hasImages && chromeReadRequested(body.message, body.conversationId, body.botId)) return Response.json({ checkedBotId: body.botId, automatic: true, suggestion: null, coding: null, notice: "The current Chrome page stays with this bot for inspection." }, { headers });
     const result = await withRoutingUsageBatch(body as BotRoutingRequest, async () => {
       if (body.checkCoding === undefined) return automaticTaskRoute(body as BotRoutingRequest, request.signal);
       // Compatibility for older clients that explicitly select their routing mode.

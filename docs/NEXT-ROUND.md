@@ -1,16 +1,81 @@
 # What to do next
 
+**20 October 2026 — handoff requested:** the user reports that summarizing the
+paired Chrome page still fails, sharing ends, and the agent starts an unrelated
+earlier HTML project. Further fixes were stopped at the user's request.
+See [the current development handoff](DEVELOPMENT-STATUS-2026-10-20.md) for the
+source map, latest failures and limits of the passing fixture tests. This is not
+release-ready. Older Chrome connection instructions below are historical.
+
 ## After 2.1.0
 
 The four Jev assistance items below are included in 2.1.0, together with Fixer
 images and screen sharing. See [release notes](RELEASE-2.1.0.md).
 
-- Measure the new development and held-out fixtures against live Jev separately
-  from mock integration tests before tuning decision thresholds.
-- Validate x64 on a physical Intel/AMD Windows machine; this ARM64 test host
-  uses Windows x64 emulation.
-- Consider bounded Fixer window interaction, starting with log scrolling, as a
-  separate future feature. Sharing currently reads frames and grants no input control.
+**16 October 2026 - next priorities agreed with the user:** make screen features
+common capabilities for every Relay AI bot and standalone Fixer. The items below
+are now implemented in the development preview, with the remaining real-device
+checks below. This is not a new published release.
+
+**Implementation status:** shared screenshots/live frames for main-app bots and
+Fixer, separately granted Windows scroll/click/text/key actions, session scrolling
+permission and click/type/key approval by default are implemented, with an optional
+explicit grant for those inputs for the current sharing session. Shared images
+now supply default context for unaccompanied requests; successful actions request
+an immediate result frame and return it to the model. The two sharing controls
+are side by side above a preview spanning the composer width. Isolated UI flows pass in both applications. Native
+input and physical Intel/AMD Windows checks remain user-controlled; see the
+[test plan and boundaries](SHARED-SCREEN-TEST-PLAN.md). Live Jev measured 44
+requests across both splits, with one unnecessary routing abstention and no
+service failures; see [measured results](JEV-QUALITY-2026-10-16.md). No thresholds
+were changed from this small sample.
+
+**19 October 2026 - Chrome tab preview:** **Share screen → Share Chrome tab**
+connects a user-selected existing Chrome tab through a locally loaded extension,
+preserving that tab's sign-in. The first code pairs the local app/browser profiles
+once. Later shares still require opening **Share Chrome tab** in the intended chat
+and **Connect current tab** in the extension, without another code. **Forget
+pairing** removes that convenience; a different profile or saved-port collision
+can require pairing again. No tab or control permission resumes automatically.
+Viewing starts read-only; the usual separate control
+grant and optional session input apply. Tab input does not activate Chrome or use
+native desktop input. Navigation/detach requires explicit reconnecting, normally
+without another code. The
+isolated Electron CDP fixture verifies real scroll/form input, existing cookie/form
+state and unchanged focus, with app-only screenshots. Physical Chrome extension
+installation/first pairing, code-free reconnect after restart, forgetting pairing,
+ordinary signed-in sites, forms, navigation/revocation and
+a freshly exported Fixer still require user testing. Follow the appended Chrome
+section in the [test plan](SHARED-SCREEN-TEST-PLAN.md) and the
+[Czech/English install guide](CHROME-TAB-CONTROL.md). This remains an unpublished
+preview; no version or release status changes here.
+
+1. **Screenshots and live screen sharing for every bot.** Bring the standalone
+   Fixer experience into the main composer, using a shared implementation for
+   capture, source selection, frame readiness, expiry and stopping. Keep the
+   generated bot icons. Check the selected model's image support and offer a
+   compatible choice when needed; do not silently switch its model. Sharing must
+   belong to the selected source and chat, with explicit handling of bot handoffs
+   and chat changes. Do not simply remove the current portable-only route guard.
+2. **Window interaction, starting with scrolling logs.** Add scrolling first,
+   then clicking and typing, available to every bot through the same tools.
+   Reading the screen and controlling it are separate user grants. Show the active
+   target and an always-available Stop control; reject input when the target or
+   frame is stale, and prevent concurrent agents from controlling it. A handoff
+   must not silently transfer control permission. Terminal typing must preserve
+   command approval requirements. Jev may recommend a tool, but cannot authorize
+   access. Share the implementation with standalone Fixer to keep both products
+   consistent.
+3. **Verify the common workflow on both architectures.** Test capture, first-frame
+   readiness, stop, switching chats/bots, model compatibility and restart behavior
+   in both Relay AI and standalone Fixer. Keep ARM64 as the primary test platform;
+   also validate x64 on a physical Intel/AMD Windows machine, since the current
+   ARM64 host tests x64 through emulation. Automated visual fixtures capture only
+   the application's own surface; live desktop checks remain user-controlled.
+4. **Measure live Jev quality and latency.** Run the new development and held-out
+   fixtures against live Jev separately from mock integration tests before tuning
+   decision thresholds. Prioritize mistaken routing, unnecessary handoffs and
+   incomplete source reviews, without treating uncertainty as a confirmed error.
 
 
 ## After 2.0.0: Jev decision quality and skill suggestions

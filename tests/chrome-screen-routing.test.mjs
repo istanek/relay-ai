@@ -1,0 +1,213 @@
+import test, { afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { tempWorkspace, useProvider } from './helpers.mjs';
+import { getBot } from '../lib/bots.ts';
+import { createConversation, closeDb } from '../lib/db.ts';
+import { screenRequest } from '../lib/screenRoute.ts';
+import { beginChromePair, cancelChromePair, chromePairStatus } from '../lib/chromeTab.ts';
+import { startSharedScreen, stopSharedScreen, setScreenControl, readSharedScreen, prepareScreenAction, hasScreenControl, hasSelectedSharedScreen, hasSharedScreen } from '../lib/sharedScreen.ts';
+import { combineScreenTransports } from '../electron/screen-transports.js';
+import sharp from 'sharp';
+
+const cleanup = [], original = { ...process.env };
+afterEach(() => {
+  stopSharedScreen();
+  for (const key of ['__sparkChromeTabs','__sparkChromePairState','__sparkScreenPicker','__sparkWindowInput','__sparkScreenRequestFrame']) delete globalThis[key];
+  closeDb(); for (const fn of cleanup.splice(0)) fn();
+  for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
+  Object.assign(process.env, original);
+});
+async function setup() {
+  const temp = tempWorkspace(); cleanup.push(() => temp.cleanup()); useProvider('http://127.0.0.1:1/v1');
+  delete process.env.SPARK_PORTABLE_FIXER;
+  Object.assign(process.env, { SPARK_AGENT_HOME: join(temp.path,'agent'), AGENT_WORKSPACE: temp.path, SPARK_CHAT_CONFIG_FILE: join(temp.path,'config.env') });
+  const bot = getBot('spark'), chat = createConversation('Chrome fixture', bot.id), calls = [];
+  const source = { id:`chrome:${randomUUID()}`, name:'Fixture tab' };
+  let state='idle';
+  const data='data:image/jpeg;base64,'+(await sharp({create:{width:10,height:10,channels:3,background:'#345678'}}).jpeg().toBuffer()).toString('base64');
+  const bridge = {
+    begin: async()=>{state='pairing';return {code:'fixture',expiresAt:Date.now()+120000};},
+    status:()=>({state,...(state==='connected'?{source}:{})}),
+    reset:()=>{state='idle';}, active:()=>state==='connected', target:()=>state==='connected'?source:null,
+    availability:async()=>({available:state==='connected'}), capture:async()=>({data,target:{sourceId:source.id,binding:'document-one'}}),
+    inspect:async()=>({connection:'fixture'}), execute:async(target,action,signal)=>{signal.throwIfAborted(); calls.push(action);return {executed:true};},
+  };
+  globalThis.__sparkChromeTabs=bridge;
+  let nativeActive=false;
+  const native={active:()=>nativeActive,target:()=>nativeActive?{id:'window:123:0',name:'Native'}:null,reset:()=>{nativeActive=false;},select:()=>{nativeActive=true;}};
+  const transports=combineScreenTransports(native,{inspect:()=>{throw Error('NATIVE INSPECT');},execute:()=>{throw Error('NATIVE INPUT');},restoreFocus:()=>{throw Error('NATIVE FOCUS');}},bridge);
+  globalThis.__sparkScreenPicker=transports.picker;globalThis.__sparkWindowInput=transports.input;
+  const scope={pairingId:randomUUID(),conversationId:chat.id,botId:bot.id};
+  await beginChromePair(scope,()=>stopSharedScreen());state='connected';
+  return {chat,bot,source,data,bridge,scope,calls};
+}
+function request(body,origin='http://localhost:3210') {
+  return screenRequest(new Request('http://localhost:3210/api/screen',{method:'POST',headers:{'content-type':'application/json',origin},body:JSON.stringify(body)}));
+}
+test('Chrome capture and control stay in the selected tab, with existing approvals and no native input/focus',async()=>{
+  const {chat,bot,source,data,scope,calls}=await setup();
+  const response=await request({...scope,action:'start',source:source.name});assert.equal(response.status,200);const {id}=await response.json();
+  const frame=await request({...scope,id,action:'chromeCapture'});assert.equal(frame.status,200);assert.equal((await frame.json()).data,data);
+  assert.equal(hasScreenControl(chat.id,bot.id),false);
+  await setScreenControl(id,chat.id,bot.id,true);
+  const observed=await readSharedScreen(chat.id,undefined,bot.id);
+  const click=prepareScreenAction(chat.id,bot.id,{action:'click',x:500,y:500,frame_id:observed.result.frame_id});
+  assert.equal(click.requiresApproval,true); click.release();
+  await setScreenControl(id,chat.id,bot.id,true,'session');
+  const second=await readSharedScreen(chat.id,undefined,bot.id);
+  const typing=prepareScreenAction(chat.id,bot.id,{action:'type',text:'Relay test',frame_id:second.result.frame_id});
+  assert.equal(typing.requiresApproval,false);await typing.execute();assert.equal(await typing.restoreFocus(),false);typing.release();
+  assert.equal(calls.length,1);
+  await request({...scope,id,action:'chromeCapture'});await request({...scope,id,action:'chromeCapture'});
+  const third=await readSharedScreen(chat.id,undefined,bot.id);
+  const pending=prepareScreenAction(chat.id,bot.id,{action:'key',key:'Enter',frame_id:third.result.frame_id});
+  stopSharedScreen(id);await assert.rejects(pending.execute());pending.release();assert.equal(calls.length,1);
+});
+test('Chrome API rejects different chat, bot, canceled pairing, and cross-origin submission',async()=>{
+  const {chat,bot,source,scope}=await setup();
+  const other=createConversation('Other',bot.id);
+  assert.equal((await request({...scope,pairingId:randomUUID(),action:'start',source:source.name})).status,400);
+  assert.equal((await request({...scope,conversationId:other.id,action:'start',source:source.name})).status,400);
+  assert.equal((await request({...scope,botId:'mia',action:'start',source:source.name})).status,400);
+  assert.equal((await request({...scope,action:'chromePair'},'https://outside.example')).status,403);
+  const id=startSharedScreen(chat.id,source.name,bot.id);
+  assert.equal((await request({...scope,conversationId:other.id,id,action:'chromeCapture'})).status,400);
+  cancelChromePair(scope);assert.equal((await request({...scope,action:'start',source:source.name})).status,400);
+});
+test('browser-only pairing reports trust without creating a selected screen or granting input',async()=>{
+  const {chat,bot,scope,bridge}=await setup();
+  let remembered=false, state='idle';const modes=[];
+  bridge.begin=async options=>{modes.push(options);state='pairing';return {code:'fixture',expiresAt:Date.now()+120000,remembered};};
+  bridge.status=()=>({state});bridge.active=()=>false;bridge.target=()=>null;
+  bridge.hasRemembered=()=>remembered;bridge.reset=()=>{state='idle';};
+  bridge.capture=async()=>{assert.fail('Pairing must not request a screenshot');};
+  bridge.inspect=async()=>{assert.fail('Pairing must not inspect a tab');};
+  bridge.execute=async()=>{assert.fail('Pairing must not send input');};
+  const browserScope={...scope,pairingId:randomUUID()};
+  const response=await request({...browserScope,action:'chromePair',browserOnly:true});
+  assert.equal(response.status,200);assert.deepEqual(modes,[{automatic:false,browserOnly:true}]);
+  remembered=true;state='paired';
+  const status=await (await request({...browserScope,action:'chromeStatus'})).json();
+  assert.deepEqual(status,{state:'paired'});
+  assert.equal(hasSelectedSharedScreen(chat.id,bot.id),false);
+  assert.equal(hasScreenControl(chat.id,bot.id),false);
+  assert.equal((await request({...browserScope,action:'chromeStatus',botId:'mia'})).status,400);
+  assert.equal((await request({...browserScope,action:'chromePair',browserOnly:true,automatic:true})).status,400);
+  assert.equal(modes.length,1,'An invalid mixed request must not create an invitation');
+  await request({...browserScope,action:'chromeCancel'});
+  assert.equal(bridge.hasRemembered(),true,'Closing successful pairing keeps browser trust');
+  assert.equal((await (await request({...browserScope,action:'chromeStatus'})).json()).state,'idle');
+});
+
+test('pairing cancel before begin and late cancel cannot connect or revoke a replacement',async()=>{
+  const {scope,bridge}=await setup();
+  const canceled={...scope,pairingId:randomUUID()};cancelChromePair(canceled);
+  await assert.rejects(beginChromePair(canceled,()=>{}),/canceled/);
+  let release;bridge.begin=()=>new Promise(resolve=>{release=()=>resolve({code:'fixture',expiresAt:Date.now()+1000});});
+  const pendingScope={...scope,pairingId:randomUUID()};
+  const pending=beginChromePair(pendingScope,()=>{});const rejection=assert.rejects(pending,/canceled/);
+  await new Promise(resolve=>setImmediate(resolve));cancelChromePair(pendingScope);release();await rejection;
+  bridge.begin=async()=>({code:'new',expiresAt:Date.now()+1000});
+  const next={...scope,pairingId:randomUUID()};await beginChromePair(next,()=>{});
+  bridge.status=()=>({state:'pairing'});cancelChromePair(pendingScope);
+  assert.equal(chromePairStatus(next).state,'pairing');assert.equal(chromePairStatus(scope).state,'idle');
+});
+test('a delayed Chrome screenshot cannot cross a stop and source replacement',async()=>{
+  const {chat,bot,source,scope,bridge,data}=await setup();const id=startSharedScreen(chat.id,source.name,bot.id);
+  let release;bridge.capture=()=>new Promise(resolve=>{release=()=>resolve({data});});
+  const response=request({...scope,id,action:'chromeCapture'});await new Promise(resolve=>setImmediate(resolve));
+  stopSharedScreen(id);release();assert.equal((await response).status,400);
+  assert.equal(globalThis.__sparkScreenShare,undefined);
+});
+
+test('Chrome input binds to the observed document, not the initial grant or a newer periodic capture',async()=>{
+  const {chat,bot,source,scope,bridge,data}=await setup();
+  const id=startSharedScreen(chat.id,source.name,bot.id), targets=[];
+  let document='one';
+  bridge.capture=async()=>({data,target:{sourceId:source.id,binding:document}});
+  bridge.execute=async(target)=>{targets.push(target);return {executed:true};};
+  await setScreenControl(id,chat.id,bot.id,true,'session');
+  await request({...scope,id,action:'chromeCapture'});
+  const first=await readSharedScreen(chat.id,undefined,bot.id);
+  document='two'; await request({...scope,id,action:'chromeCapture'});
+  const action=prepareScreenAction(chat.id,bot.id,{action:'click',x:500,y:500,frame_id:first.result.frame_id});
+  await action.execute();action.release();
+  assert.deepEqual(targets,[{sourceId:source.id,binding:'one'}]);
+  await request({...scope,id,action:'chromeCapture'});await request({...scope,id,action:'chromeCapture'});
+  const next=await readSharedScreen(chat.id,undefined,bot.id);
+  const nextAction=prepareScreenAction(chat.id,bot.id,{action:'click',x:500,y:500,frame_id:next.result.frame_id});
+  await nextAction.execute();nextAction.release();
+  assert.deepEqual(targets[1],{sourceId:source.id,binding:'two'});
+});
+
+test('Chrome transition retries keep the share and consent; renderer cannot inject a Chrome frame binding',async()=>{
+  const {chat,bot,source,scope,bridge,data}=await setup();
+  const id=startSharedScreen(chat.id,source.name,bot.id);
+  await request({...scope,id,action:'chromeCapture'});
+  await setScreenControl(id,chat.id,bot.id,true,'session');
+  const share=globalThis.__sparkScreenShare, revision=share.frameRevision;
+  bridge.capture=async()=>{throw Object.assign(new Error('Transition'),{code:'chrome_frame_changed'});};
+  const response=await request({...scope,id,action:'chromeCapture'});
+  assert.equal(response.status,200);assert.equal((await response.json()).retrying,true);
+  assert.equal(share.frameRevision,revision);assert.equal(hasScreenControl(chat.id,bot.id),true);
+  assert.equal((await request({...scope,id,action:'frame',data,target:{sourceId:source.id,binding:'forged'}})).status,400);
+  bridge.capture=async()=>({data});
+  assert.equal((await request({...scope,id,action:'chromeCapture'})).status,400);
+  assert.equal(share.frameRevision,revision);
+});
+
+test('a changed Chrome document rejected before input requires a fresh observation and preserves consent',async()=>{
+  const {chat,bot,source,scope,bridge}=await setup();
+  const id=startSharedScreen(chat.id,source.name,bot.id);
+  await request({...scope,id,action:'chromeCapture'});await setScreenControl(id,chat.id,bot.id,true,'session');
+  const frame=await readSharedScreen(chat.id,undefined,bot.id);
+  bridge.execute=async()=>{throw Object.assign(new Error('Document changed before input'),{code:'chrome_target_changed'});};
+  const action=prepareScreenAction(chat.id,bot.id,{action:'click',x:500,y:500,frame_id:frame.result.frame_id});
+  await assert.rejects(action.execute(),/was not sent/);action.release();
+  assert.equal(hasScreenControl(chat.id,bot.id),true);assert.equal(globalThis.__sparkScreenShare.observed,undefined);
+});
+
+test('a Chrome frame gap pauses stale pixels without disconnecting the paired tab, then recovers',async t=>{
+  const {chat,bot,source,scope,bridge,data}=await setup();
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()});
+  try {
+    const id=startSharedScreen(chat.id,source.name,bot.id);
+    await request({...scope,id,action:'chromeCapture'});
+    await setScreenControl(id,chat.id,bot.id,true,'session');
+    const observed=await readSharedScreen(chat.id,undefined,bot.id);
+    const action=prepareScreenAction(chat.id,bot.id,{action:'click',x:500,y:500,frame_id:observed.result.frame_id});
+    t.mock.timers.tick(15_000);
+    assert.equal(bridge.active(),true,'stale pixels must not disconnect the debugger/paired tab');
+    assert.equal(hasSelectedSharedScreen(chat.id,bot.id),true);
+    assert.equal(hasSharedScreen(chat.id,bot.id),false);
+    assert.equal(hasScreenControl(chat.id,bot.id),false);
+    await assert.rejects(readSharedScreen(chat.id,undefined,bot.id),/paused/);
+    await assert.rejects(action.execute()); action.release();
+    t.mock.timers.tick(30_000);
+    const response=await request({...scope,id,action:'chromeCapture'});
+    assert.equal(response.status,200); assert.equal((await response.json()).data,data);
+    assert.equal(hasSharedScreen(chat.id,bot.id),true);
+    assert.equal(hasScreenControl(chat.id,bot.id),false,'recovery never replays a revoked input grant');
+    assert.ok((await readSharedScreen(chat.id,undefined,bot.id)).images.length);
+    stopSharedScreen(id); t.mock.timers.tick(60_000);
+    assert.equal(bridge.active(),false,'explicit Stop is final');
+  } finally { t.mock.timers.reset(); }
+});
+
+test('a repeatedly unavailable Chrome capture waits within a bounded pause without replaying old frames',async()=>{
+  const {chat,bot,source,scope,bridge,data}=await setup();
+  const id=startSharedScreen(chat.id,source.name,bot.id);
+  await request({...scope,id,action:'chromeCapture'});
+  bridge.capture=async()=>{throw Object.assign(new Error('Read unavailable'),{code:'chrome_read_unavailable'});};
+  for(let n=0;n<3;n++) {
+    const response=await request({...scope,id,action:'chromeCapture'});
+    assert.equal(response.status,200);
+    const status=await response.json(); assert.equal(status.paused,true); assert.equal(status.data,undefined);
+    assert.equal(bridge.active(),true); assert.equal(hasSharedScreen(chat.id,bot.id),false);
+  }
+  bridge.capture=async()=>({data,target:{sourceId:source.id,binding:'recovered'}});
+  assert.equal((await request({...scope,id,action:'chromeCapture'})).status,200);
+  assert.equal(hasSharedScreen(chat.id,bot.id),true);
+});

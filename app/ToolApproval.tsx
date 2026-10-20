@@ -42,7 +42,7 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
   // "Stop asking me this" belongs where the question is asked. Not for a handoff, a schedule or a browser request:
   // those are consents to one action, not a standing mode. Not for a risky action either - that pauses in Auto mode
   // as well, so turning the mode off would not stop it and the button would be a lie.
-  const canStopAsking = !handoff && !schedule && !browser && !request.risk;
+  const canStopAsking = request.tool !== "control_shared_window" && !handoff && !schedule && !browser && !request.risk;
   const title = handoff ? "Transfer this task?" : schedule ? (schedule.timing === "Once" ? "Schedule this task?" : "Schedule this recurring task?") : browser ? "Allow this browser request?" : request.risk ? "Approval required even in Auto mode" : "Approval required";
   const subtitle = handoff ? `${handoff.from.name} → ${handoff.to.name}` : schedule ? (schedule.requestedBy.id === schedule.bot.id ? `${schedule.bot.name}'s Tasks` : `${schedule.requestedBy.name} → ${schedule.bot.name}'s Tasks`) : browser ? `${STAGE_LABELS.browser} · external site` : STAGE_LABELS[request.tool] || request.tool;
   return <section className="sp-tool-approval" aria-label="Approval required">

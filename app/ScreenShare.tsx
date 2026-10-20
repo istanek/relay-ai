@@ -1,0 +1,558 @@
+"use client";
+
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { waitForScreenFrame, captureScreenFrame, NextScreenFrameTimeoutError, ScreenFrameUnavailableError } from "./screenFrames";
+
+type Source = { id: string; name: string };
+type RestorableWindow = { token: string; name: string; application: string };
+type SourceList = { sources: Source[]; restorableWindows?: RestorableWindow[] };
+type InputApproval = "each_action" | "session";
+type ControlStatus = { controlEnabled: boolean; inputApproval?: InputApproval };
+type ChromeReadRequest = { requestId: string; conversationId: string; botId: string; expiresAt: number; replaceSourceId?: string };
+type SharedSession = { kind: "native" | "chrome"; stream?: MediaStream; video?: HTMLVideoElement; controller: AbortController; id?: string; conversationId?: string; botId?: string; sourceId?: string; pairingId?: string; automatic?: ChromeReadRequest; paused?: boolean; pauseRequested?: boolean; timer?: ReturnType<typeof setTimeout>; requestFrame?(requestId: string): void };
+type ChromePairing = { pairingId: string; conversationId: string; botId: string; automatic?: ChromeReadRequest; controller: AbortController; timer?: ReturnType<typeof setTimeout>; expiresAt?: number };
+type ChromeInvitation = { code: string; expiresAt: number; remembered?: boolean };
+export type ScreenShareHandle = { stop(): Promise<void> };
+async function request<T>(body: object, signal?: AbortSignal): Promise<T> {
+  const action = (body as { action?: string }).action;
+  const timeout = AbortSignal.timeout(action === "chromeCapture" ? 12000 : action === "frame" || action === "pause" || action === "availability" || action === "chromeStatus" ? 5000 : 30000);
+  const response = await fetch("/api/screen", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Screen sharing failed.");
+  return data;
+}
+
+function frame(video: HTMLVideoElement, bitmap?: ImageBitmap | null) {
+  const width = bitmap?.width ?? video.videoWidth, height = bitmap?.height ?? video.videoHeight;
+  if (!width || !height || !bitmap && video.readyState < 2) throw new Error("The selected window is not supplying an image. Restore it or choose another window.");
+  const scale = Math.min(1, 1600 / Math.max(width, height));
+  const canvas = document.createElement("canvas"); canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Could not prepare the screen image.");
+  context.drawImage(bitmap ?? video, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.85);
+}
+
+export default forwardRef<ScreenShareHandle, {
+  disabled: boolean; snapshotDisabled: boolean; botId: string; conversationId?: string; scope?: string; model?: { endpoint: string; model: string } | null; onChooseModel?(): void;
+  ensureConversation(): Promise<string>; onSnapshot(file: File): Promise<void>; onError(message: string): void;
+}>(function ScreenShare({ disabled, snapshotDisabled, botId, conversationId: visibleConversationId, scope, model, onChooseModel, ensureConversation, onSnapshot, onError }, ref) {
+  const [picker, setPicker] = useState<"snapshot" | "live" | null>(null);
+  const [sources, setSources] = useState<Source[]>([]);
+  const [sourceError, setSourceError] = useState("");
+  const [restorable, setRestorable] = useState<RestorableWindow[]>([]);
+  const [pending, setPending] = useState(false);
+  const [sharing, setSharing] = useState("");
+  const [paused, setPaused] = useState(false);
+  const [preview, setPreview] = useState("");
+  const [filter, setFilter] = useState("");
+  const [canControlWindow, setCanControlWindow] = useState(false);
+  const [canShareChrome, setCanShareChrome] = useState(false);
+  const [chromeBrowserPaired, setChromeBrowserPaired] = useState(false);
+  const [chromePair, setChromePair] = useState<ChromeInvitation | null>(null);
+  const [automaticPending, setAutomaticPending] = useState(false);
+  const [codeCopied, setCodeCopied] = useState(false);
+  const [monitorExcludesApp, setMonitorExcludesApp] = useState(false);
+  const [control, setControl] = useState(false);
+  const [inputApproval, setInputApproval] = useState<InputApproval>("each_action");
+  const [controlPending, setControlPending] = useState(false);
+  const [modelSupportsImages, setModelSupportsImages] = useState<boolean>();
+  const session = useRef<SharedSession | null>(null);
+  const chromePairing = useRef<ChromePairing | null>(null);
+  const automaticReader = useRef<(request: ChromeReadRequest) => void>(() => {});
+  const revision = useRef(0);
+  const pickerOperation = useRef<symbol | null>(null);
+  const controlChange = useRef({ revision: 0, pending: false });
+  const mounted = useRef(true);
+  const stop = useCallback(async () => {
+    const stoppedRevision = ++revision.current;
+    pickerOperation.current = null;
+    controlChange.current = { revision: controlChange.current.revision + 1, pending: false };
+    const previous = session.current; session.current = null;
+    const pairing = chromePairing.current; chromePairing.current = null;
+    const automatic = pairing?.automatic ?? previous?.automatic;
+    if (automatic) void request({ action: "chromeAutoResult", ...automatic, reason: "cancelled" }).catch(() => {});
+    if (pairing) { pairing.controller.abort(); clearTimeout(pairing.timer); }
+    if (previous) { previous.controller.abort(); clearTimeout(previous.timer); previous.stream?.getTracks().forEach(track => track.stop()); if (previous.video) previous.video.srcObject = null; }
+    if (mounted.current) { setSharing(""); setPaused(false); setPreview(""); setPicker(null); setPending(false); setChromePair(null); setAutomaticPending(false); setCodeCopied(false); setControl(false); setInputApproval("each_action"); setControlPending(false); }
+    const canceled = pairing ?? (previous?.pairingId && previous.conversationId && previous.botId ? { pairingId: previous.pairingId, conversationId: previous.conversationId, botId: previous.botId } : null);
+    // A pairing has no share to stop yet. Its scoped cancel and a late start's
+    // exact-id cleanup must never stop a replacement that connected meanwhile.
+    if (canceled) await request({ action: "chromeCancel", pairingId: canceled.pairingId, conversationId: canceled.conversationId, botId: canceled.botId }).catch(() => {});
+    if (previous?.id) await request({ action: "stop", id: previous.id }).catch(() => {});
+    else if (!canceled && revision.current === stoppedRevision) await request({ action: "stop" }).catch(() => {});
+  }, []);
+  useImperativeHandle(ref, () => ({ stop }), [stop]);
+  useEffect(() => { void stop(); }, [scope, botId, stop]);
+  useEffect(() => {
+    const automatic = chromePairing.current?.automatic ?? session.current?.automatic;
+    if (automatic && (automatic.conversationId !== visibleConversationId || automatic.botId !== botId)) void stop();
+  }, [visibleConversationId, botId, stop]);
+  useEffect(() => { setModelSupportsImages(undefined); void stop(); }, [model?.endpoint, model?.model, stop]);
+  useEffect(() => {
+    mounted.current = true;
+    const ended = () => { void stop(); };
+    const refresh = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: string; requestId?: string }>).detail;
+      if (detail?.id === session.current?.id && typeof detail?.requestId === "string") session.current?.requestFrame?.(detail.requestId);
+    };
+    const chromeRequest = (event: Event) => {
+      const detail = (event as CustomEvent<ChromeReadRequest>).detail;
+      if (detail && typeof detail.requestId === "string" && typeof detail.conversationId === "string" && typeof detail.botId === "string" && typeof detail.expiresAt === "number") automaticReader.current(detail);
+    };
+    const cancelChromeRequest = (event: Event) => {
+      const detail = (event as CustomEvent<ChromeReadRequest>).detail;
+      const automatic = chromePairing.current?.automatic ?? session.current?.automatic;
+      if (automatic && detail?.requestId === automatic.requestId && detail.conversationId === automatic.conversationId && detail.botId === automatic.botId) void stop();
+    };
+    window.addEventListener("fixer-screen-stop", ended);
+    window.addEventListener("relay-screen-frame-request", refresh);
+    window.addEventListener("relay-chrome-request", chromeRequest);
+    window.addEventListener("relay-chrome-request-cancel", cancelChromeRequest);
+    window.addEventListener("pagehide", ended);
+    return () => { mounted.current = false; window.removeEventListener("fixer-screen-stop", ended); window.removeEventListener("relay-screen-frame-request", refresh); window.removeEventListener("relay-chrome-request", chromeRequest); window.removeEventListener("relay-chrome-request-cancel", cancelChromeRequest); window.removeEventListener("pagehide", ended); void stop(); };
+  }, [stop]);
+  useEffect(() => {
+    const disconnected = (event: Event) => {
+      const { sourceId, reason } = (event as CustomEvent<{ sourceId?: string; reason?: string }>).detail ?? {};
+      if (session.current?.kind !== "chrome" || !sourceId || sourceId !== session.current.sourceId) return;
+      void stop();
+      onError(reason === "session_expired" ? "Chrome stopped responding. Browser pairing is saved; your next page request can reconnect automatically."
+        : reason === "input_interrupted" || reason === "action_timeout" || reason === "action_aborted" ? "Chrome input was interrupted. Its result is uncertain; no action was retried. Browser pairing is still saved."
+        : "Chrome tab sharing ended. Browser pairing is still saved; your next page request can reconnect automatically.");
+    };
+    window.addEventListener("relay-chrome-disconnected", disconnected);
+    return () => window.removeEventListener("relay-chrome-disconnected", disconnected);
+  }, [onError, stop]);
+
+  const open = async (mode: "snapshot" | "live") => {
+    if (disabled || pending || pickerOperation.current) return;
+    const operation = Symbol();
+    const opening = revision.current + 1;
+    const stopping = stop();
+    pickerOperation.current = operation;
+    await stopping;
+    if (!mounted.current || revision.current !== opening) {
+      if (pickerOperation.current === operation) pickerOperation.current = null;
+      return;
+    }
+    const ticket = revision.current;
+    onError("");
+    setPicker(mode); setPending(true); setSources([]); setRestorable([]); setSourceError(""); setFilter("");
+    try {
+      const capability = await request<{ supportsImages: boolean | null; windowControlSupported?: boolean; monitorExcludesApp?: boolean; chromeTabSupported?: boolean; chromeBrowserPaired?: boolean }>({ action: "capabilities", ...model });
+      if (!mounted.current || revision.current !== ticket) return;
+      setModelSupportsImages(capability.supportsImages ?? undefined);
+      setCanControlWindow(capability.windowControlSupported === true);
+      setMonitorExcludesApp(capability.monitorExcludesApp === true);
+      setCanShareChrome(capability.chromeTabSupported === true);
+      setChromeBrowserPaired(capability.chromeBrowserPaired === true);
+      if (capability.supportsImages === false) { setPicker(null); onError("This model cannot read images. Choose a vision model before sharing."); return; }
+      try {
+        const data = await request<SourceList>({ action: "sources" });
+        if (mounted.current && revision.current === ticket) { setSources(data.sources); setRestorable(data.restorableWindows ?? []); }
+      } catch (error) {
+        if (mode !== "live" || !capability.chromeTabSupported) throw error;
+        if (mounted.current && revision.current === ticket) setSourceError(error instanceof Error ? error.message : "Could not list windows. Chrome tab sharing is still available.");
+      }
+    } catch (error) { if (mounted.current && revision.current === ticket) { setPicker(null); onError(error instanceof Error ? error.message : "Could not list windows."); } }
+    finally {
+      if (pickerOperation.current === operation) pickerOperation.current = null;
+      if (mounted.current && revision.current === ticket) setPending(false);
+    }
+  };
+
+  const refreshSources = useCallback(async () => {
+    if (!picker || pending || pickerOperation.current || chromePairing.current) return;
+    const operation = Symbol();
+    pickerOperation.current = operation;
+    const ticket = ++revision.current;
+    setPending(true); setSources([]); setRestorable([]); setSourceError(""); onError("");
+    try {
+      const data = await request<SourceList>({ action: "sources" });
+      if (mounted.current && revision.current === ticket) { setSources(data.sources); setRestorable(data.restorableWindows ?? []); }
+    } catch (error) {
+      if (mounted.current && revision.current === ticket) setSourceError(error instanceof Error ? error.message : "Could not refresh windows.");
+    } finally {
+      if (pickerOperation.current === operation) pickerOperation.current = null;
+      if (mounted.current && revision.current === ticket) setPending(false);
+    }
+  }, [picker, pending, onError]);
+
+  // The user may restore/maximize a window outside Relay while this list is open.
+  // Refresh metadata on return; never restart an active capture or clear a filter.
+  useEffect(() => {
+    if (!picker || pending || chromePair) return;
+    const refreshOnReturn = () => { if (document.visibilityState === "visible") void refreshSources(); };
+    window.addEventListener("focus", refreshOnReturn);
+    return () => window.removeEventListener("focus", refreshOnReturn);
+  }, [picker, pending, chromePair, refreshSources]);
+
+  const restoreWindow = async (token: string) => {
+    if (!picker || pending || pickerOperation.current) return;
+    const operation = Symbol();
+    pickerOperation.current = operation;
+    const ticket = ++revision.current;
+    setPending(true); setSources([]); setRestorable([]); onError("");
+    try {
+      await request({ action: "restoreWindow", token });
+      if (!mounted.current || revision.current !== ticket) return;
+      const data = await request<SourceList>({ action: "sources" });
+      if (mounted.current && revision.current === ticket) { setSources(data.sources); setRestorable(data.restorableWindows ?? []); }
+    } catch (error) {
+      if (mounted.current && revision.current === ticket) onError(error instanceof Error ? error.message : "Could not restore the window.");
+    } finally {
+      if (pickerOperation.current === operation) pickerOperation.current = null;
+      if (mounted.current && revision.current === ticket) setPending(false);
+    }
+  };
+
+  const pairChromeTab = async (automatic?: ChromeReadRequest) => {
+    if (automatic?.replaceSourceId) {
+      const previous = session.current, beforeStop = revision.current;
+      if (disabled || pending || picker || pickerOperation.current || chromePairing.current ||
+        visibleConversationId !== automatic.conversationId || botId !== automatic.botId || Date.now() >= automatic.expiresAt ||
+        previous?.kind !== "chrome" || previous.sourceId !== automatic.replaceSourceId ||
+        previous.conversationId !== automatic.conversationId || previous.botId !== automatic.botId) {
+        await request({ action: "chromeAutoResult", ...automatic, reason: "busy" }).catch(() => {});
+        return;
+      }
+      // A new page request may replace only this exact tab.
+      // Stop removes the old input grant; the replacement always starts read-only.
+      await stop();
+      if (!mounted.current || revision.current !== beforeStop + 1) {
+        await request({ action: "chromeAutoResult", ...automatic, reason: "cancelled" }).catch(() => {});
+        return;
+      }
+    }
+    if (automatic ? disabled || visibleConversationId !== automatic.conversationId || botId !== automatic.botId || Date.now() >= automatic.expiresAt || !!session.current || !!picker || pending || !!pickerOperation.current || !!chromePairing.current
+      : picker !== "live" || !canShareChrome || pending || !!pickerOperation.current || !!chromePairing.current) {
+      if (automatic) await request({ action: "chromeAutoResult", ...automatic, reason: "busy" }).catch(() => {});
+      return;
+    }
+    const operation = Symbol(), ticket = revision.current;
+    pickerOperation.current = operation;
+    const fresh = () => mounted.current && revision.current === ticket;
+    setPending(true); setCodeCopied(false); onError("");
+    if (automatic) setAutomaticPending(true);
+    let pairing: ChromePairing | null = null;
+    try {
+      const conversationId = automatic?.conversationId ?? await ensureConversation();
+      if (!fresh()) return;
+      pairing = { pairingId: automatic?.requestId ?? crypto.randomUUID(), conversationId, botId, automatic, controller: new AbortController() };
+      const ownedPairing = pairing;
+      chromePairing.current = pairing;
+      const credentials = { pairingId: pairing.pairingId, conversationId, botId };
+      const pairIsCurrent = () => fresh() && chromePairing.current === ownedPairing && !ownedPairing.controller.signal.aborted;
+      const paired = await request<ChromeInvitation>({ action: "chromePair", ...credentials, automatic: Boolean(automatic), browserOnly: !automatic }, pairing.controller.signal);
+      if (!pairIsCurrent()) return;
+      pairing.expiresAt = paired.expiresAt;
+      if (automatic && !paired.remembered) throw new Error("Pair Chrome browser once in Share screen. Afterwards, page requests connect automatically.");
+      if (!automatic) setChromePair(paired);
+      setPending(false);
+      const connect = async (source: Source) => {
+        const active: SharedSession = { kind: "chrome", controller: new AbortController(), conversationId, botId, sourceId: source.id, pairingId: ownedPairing.pairingId, automatic };
+        session.current = active;
+        const started = await request<{ id: string }>({ action: "start", source: source.name, ...credentials }, ownedPairing.controller.signal);
+        if (!pairIsCurrent() || session.current !== active) {
+          active.controller.abort();
+          await request({ action: "stop", id: started.id }).catch(() => {});
+          return;
+        }
+        active.id = started.id;
+        chromePairing.current = null; clearTimeout(ownedPairing.timer);
+        setChromePair(null); setSharing(source.name); setPicker(null); setPending(false); setPaused(false);
+        let refreshing = false, requestedFrame: string | undefined;
+        const sessionIsCurrent = () => fresh() && session.current === active && !active.controller.signal.aborted;
+        const showChromePaused = () => {
+          active.paused = true;
+          controlChange.current = { revision: controlChange.current.revision + 1, pending: false };
+          setPaused(true); setPreview(""); setControl(false); setInputApproval("each_action"); setControlPending(false);
+        };
+        const refresh = async () => {
+          if (!sessionIsCurrent() || refreshing) return;
+          refreshing = true; clearTimeout(active.timer);
+          const requestId = requestedFrame; requestedFrame = undefined;
+          const controlTicket = controlChange.current.revision, controlWasPending = controlChange.current.pending;
+          try {
+            const status = await request<ControlStatus & { data?: string; updated: boolean; paused?: boolean; retrying?: boolean }>({ action: "chromeCapture", id: active.id, conversationId, botId, ...(requestId ? { requestId } : {}) }, active.controller.signal);
+            if (!sessionIsCurrent()) return;
+            if (status.retrying && !status.paused) { requestedFrame = requestedFrame ?? requestId; return; }
+            if (status.paused) {
+              requestedFrame = requestedFrame ?? requestId;
+              showChromePaused();
+            } else {
+              if (!status.updated || !status.data) throw new Error("Chrome did not return a fresh tab image.");
+              active.paused = false; setPaused(false); setPreview(status.data);
+              if (active.automatic) {
+                const completed = await request<{ accepted: boolean }>({ action: "chromeAutoResult", ...active.automatic, id: active.id }, active.controller.signal);
+                if (!sessionIsCurrent()) return;
+                if (!completed.accepted) { await stop(); return; }
+                active.automatic = undefined;
+                setAutomaticPending(false);
+              }
+              if (!controlWasPending && !controlChange.current.pending && controlChange.current.revision === controlTicket) {
+                setControl(status.controlEnabled); setInputApproval(status.controlEnabled && status.inputApproval === "session" ? "session" : "each_action");
+              }
+            }
+          } catch (error) {
+            if (sessionIsCurrent()) {
+              if (error instanceof TypeError || error instanceof DOMException && error.name === "TimeoutError") {
+                // A timed-out read must not turn into an explicit disconnect.
+                // Stop/scope changes still abort the session synchronously.
+                requestedFrame = requestedFrame ?? requestId; showChromePaused();
+                await request({ action: "pause", id: active.id, conversationId, botId, reason: "chrome_read_unavailable" }, active.controller.signal).catch(() => {});
+              } else { await stop(); onError(error instanceof Error ? error.message : "Chrome tab sharing ended. Browser pairing is still saved."); }
+            }
+          } finally {
+            refreshing = false;
+            if (sessionIsCurrent()) active.timer = setTimeout(() => void refresh(), requestedFrame && !active.paused ? 0 : 3000);
+          }
+        };
+        active.requestFrame = requestId => { requestedFrame = requestId; clearTimeout(active.timer); void refresh(); };
+        await refresh();
+      };
+      const poll = async () => {
+        if (!pairIsCurrent()) return;
+        try {
+          if (Date.now() >= Math.min(paired.expiresAt, automatic?.expiresAt ?? Infinity)) throw new Error(automatic ? "Chrome did not answer the page request. Keep Chrome open on a normal website and automatic reading enabled; your browser pairing is saved." : "The pairing code expired. Choose Pair Chrome browser to get a new code.");
+          const status = await request<{ state: "idle" | "pairing" | "paired" | "connected"; source?: Source }>({ action: "chromeStatus", ...credentials }, ownedPairing.controller.signal);
+          if (!pairIsCurrent()) return;
+          if (status.state === "paired" && !automatic) {
+            await stop();
+            if (mounted.current) setChromeBrowserPaired(true);
+            return;
+          }
+          if (status.state === "connected" && status.source) { await connect(status.source); return; }
+          if (status.state === "idle") throw new Error("Chrome pairing ended. Choose Pair Chrome browser to try again.");
+          ownedPairing.timer = setTimeout(() => void poll(), 1000);
+        } catch (error) {
+          if (pairIsCurrent()) { await stop(); onError(error instanceof Error ? error.message : "Could not connect the Chrome tab."); }
+        }
+      };
+      void poll();
+    } catch (error) {
+      if (fresh()) { await stop(); onError(error instanceof Error ? error.message : "Could not prepare Chrome tab sharing."); }
+    } finally {
+      if (pairing && !fresh()) {
+        pairing.controller.abort(); clearTimeout(pairing.timer);
+        await request({ action: "chromeCancel", pairingId: pairing.pairingId, conversationId: pairing.conversationId, botId: pairing.botId }).catch(() => {});
+      }
+      if (pickerOperation.current === operation) pickerOperation.current = null;
+      if (fresh()) setPending(false);
+    }
+  };
+  useEffect(() => { automaticReader.current = automatic => { void pairChromeTab(automatic); }; });
+
+  const copyPairingCode = async () => {
+    if (!chromePair) return;
+    try { await navigator.clipboard.writeText(chromePair.code); setCodeCopied(true); }
+    catch { onError("Could not copy the code. Select it and copy it manually."); }
+  };
+
+  const choose = async (source: Source) => {
+    if (!picker || pending || pickerOperation.current) return;
+    // Focus can arrive before React renders pending and removes its listener.
+    const operation = Symbol();
+    pickerOperation.current = operation;
+    const mode = picker, ticket = revision.current;
+    const fresh = () => mounted.current && revision.current === ticket;
+    let owned: NonNullable<typeof session.current> | null = null;
+    setPending(true);
+    try {
+      await request({ action: "select", sourceId: source.id });
+      if (!fresh()) return;
+      const media = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 4 }, audio: false });
+      if (!fresh()) { media.getTracks().forEach(track => track.stop()); return; }
+      const video = document.createElement("video"); video.muted = true; video.srcObject = media;
+      const active: SharedSession = { kind: "native", stream: media, video, controller: new AbortController(), botId };
+      owned = active;
+      session.current = active;
+      // A source can disappear or be minimized before the first frame arrives.
+      await waitForScreenFrame(video, media, active.controller.signal);
+      if (!fresh()) return;
+      const image = frame(video);
+      if (mode === "snapshot") {
+        // Stop capture before uploading: the attached image remains local until Send.
+        await stop();
+        if (!mounted.current || revision.current !== ticket + 1) return;
+        const bytes = Uint8Array.from(atob(image.split(",")[1]), char => char.charCodeAt(0));
+        await onSnapshot(new File([bytes], `screen-${Date.now()}.jpg`, { type: "image/jpeg" }));
+        return;
+      }
+      const conversationId = await ensureConversation();
+      if (!fresh()) return;
+      const started = await request<{ id: string }>({ action: "start", conversationId, botId, source: source.name });
+      if (!fresh()) { await request({ action: "stop", id: started.id }); return; }
+      active.id = started.id; active.conversationId = conversationId; active.sourceId = source.id;
+      media.getVideoTracks().forEach(track => track.addEventListener("ended", () => {
+        if (session.current !== active) return;
+        void stop();
+        onError("The shared window stopped supplying images. Restore it from the taskbar, then choose Share screen again. Keep the window restored; it can stay behind this app.");
+      }, { once: true }));
+      let refreshing = false, requestedFrame: string | undefined, pausing: Promise<void> | undefined;
+      const showPaused = () => {
+        active.paused = true;
+        controlChange.current = { revision: controlChange.current.revision + 1, pending: false };
+        setSharing(source.name); setPicker(null); setPaused(true); setPreview("");
+        setControl(false); setInputApproval("each_action"); setControlPending(false);
+      };
+      const pauseSource = (reason?: "track_muted" | "capture_timeout" | "capture_unavailable") => {
+        active.pauseRequested = false;
+        showPaused();
+        pausing ??= request({ action: "pause", id: active.id, conversationId, botId, ...(reason ? { reason } : {}) }).then(() => {}).finally(() => { pausing = undefined; });
+        return pausing;
+      };
+      const refresh = async () => {
+        if (!fresh() || session.current !== active || refreshing) return;
+        refreshing = true; clearTimeout(active.timer);
+        const requestId = requestedFrame; requestedFrame = undefined;
+        let periodicFallback = false;
+        try {
+          if (active.paused || active.pauseRequested || media.getVideoTracks().some(track => track.muted)) await pauseSource();
+          const availability = await request<{ available: boolean; frameGeneration: number }>({ action: "availability", id: active.id, conversationId, botId });
+          if (!fresh()) return;
+          if (!availability.available) throw new ScreenFrameUnavailableError();
+          // Request a frame from the selected track, independent of detached
+          // video painting and Chromium's suppression of unchanged captures.
+          const bitmap = await captureScreenFrame(video, media, active.controller.signal);
+          let data: string;
+          try {
+            if (!fresh()) return;
+            if (active.pauseRequested) throw new ScreenFrameUnavailableError();
+            data = frame(video, bitmap);
+          } finally { bitmap?.close(); }
+          const controlTicket = controlChange.current.revision;
+          const controlWasPending = controlChange.current.pending;
+          const status = await request<ControlStatus & { paused?: boolean }>({ action: "frame", id: active.id, conversationId, botId, data, frameGeneration: availability.frameGeneration, ...(requestId ? { requestId } : {}) });
+          if (fresh() && status.paused) { showPaused(); return; }
+          if (fresh() && !active.pauseRequested && !controlWasPending && !controlChange.current.pending && controlChange.current.revision === controlTicket) {
+            setControl(status.controlEnabled);
+            setInputApproval(status.controlEnabled && status.inputApproval === "session" ? "session" : "each_action");
+          }
+          if (fresh() && !active.pauseRequested) { active.paused = false; setPaused(false); setSharing(source.name); setPicker(null); setPreview(data); }
+        } catch (error) {
+          // A missed on-demand frame must not tag cached pixels or tear down a
+          // live share. Regular uploads can still satisfy the server's fallback.
+          if (fresh() && (error instanceof ScreenFrameUnavailableError || error instanceof NextScreenFrameTimeoutError && (!requestId || active.paused))) {
+            try { await pauseSource(error instanceof NextScreenFrameTimeoutError ? "capture_timeout" : "capture_unavailable"); }
+            catch (pauseError) { if (fresh()) { await stop(); onError(pauseError instanceof Error ? pauseError.message : "Screen sharing ended."); } }
+          }
+          else if (requestId && error instanceof NextScreenFrameTimeoutError) periodicFallback = true;
+          else if (fresh()) { await stop(); onError(error instanceof Error ? error.message : "Screen sharing ended."); }
+        }
+        finally {
+          refreshing = false;
+          if (fresh() && session.current === active) active.timer = setTimeout(() => void refresh(), requestedFrame || periodicFallback || active.pauseRequested ? 0 : 3000);
+        }
+      };
+      active.requestFrame = requestId => { requestedFrame = requestId; clearTimeout(active.timer); void refresh(); };
+      media.getVideoTracks().forEach(track => track.addEventListener("mute", () => {
+        if (!fresh() || session.current !== active) return;
+        active.pauseRequested = true; showPaused(); clearTimeout(active.timer); void refresh();
+        // Revoke immediately, even while acquisition/upload is pending. Frame
+        // generations keep those older uploads from undoing this pause.
+        void pauseSource("track_muted").catch(error => { if (fresh()) { void stop(); onError(error instanceof Error ? error.message : "Screen sharing ended."); } });
+      }));
+      await refresh();
+    } catch (error) { if (fresh()) { await stop(); onError(error instanceof Error ? error.message : "Screen sharing was cancelled."); } }
+    finally {
+      if (!fresh() && owned) {
+        // A cancelled selection may finish after a replacement capture starts.
+        // Dispose only its own media/server share, never the newer session.
+        if (session.current === owned) session.current = null;
+        owned.controller.abort(); clearTimeout(owned.timer);
+        owned.stream?.getTracks().forEach(track => track.stop()); if (owned.video) owned.video.srcObject = null;
+        if (owned.id) await request({ action: "stop", id: owned.id }).catch(() => {});
+      }
+      if (pickerOperation.current === operation) pickerOperation.current = null;
+      if (fresh()) setPending(false);
+    }
+  };
+
+  const changeControl = async (enabled: boolean, nextInputApproval: InputApproval = "each_action") => {
+    const active = session.current;
+    if (!active?.id || active.paused || controlChange.current.pending) return;
+    controlChange.current = { revision: controlChange.current.revision + 1, pending: true };
+    const controlTicket = controlChange.current.revision;
+    setControlPending(true); onError("");
+    try {
+      const status = await request<ControlStatus>({ action: "control", id: active.id, conversationId: active.conversationId, botId, enabled, ...(enabled ? { inputApproval: nextInputApproval } : {}) });
+      if (session.current === active && controlChange.current.revision === controlTicket) {
+        setControl(status.controlEnabled);
+        setInputApproval(status.controlEnabled && status.inputApproval === "session" ? "session" : "each_action");
+      }
+    } catch (error) {
+      // A lost response does not establish whether the server changed its grant.
+      // Keep the last acknowledged state until a later frame reports the truth.
+      if (session.current === active && controlChange.current.revision === controlTicket) onError(error instanceof Error ? error.message : "Could not confirm control access.");
+    }
+    finally { if (session.current === active && controlChange.current.revision === controlTicket) { controlChange.current.pending = false; setControlPending(false); } }
+  };
+
+  const query = filter.trim().toLowerCase();
+  const visibleSources = sources.filter(source => source.name.toLowerCase().includes(query));
+  const visibleRestorable = restorable.filter(item => (item.application + " " + item.name).toLowerCase().includes(query));
+  const chromeSharing = session.current?.kind === "chrome";
+  const offersControl = chromeSharing || canControlWindow && session.current?.sourceId?.startsWith("window:");
+  const pairingInstructions = chromePair && <>
+    <ol>
+      <li><a href="/api/chrome-extension" download>Download extension</a> and unzip it.</li>
+      <li>Open <code>chrome://extensions</code>, enable <strong>Developer mode</strong>, choose <strong>Load unpacked</strong>, and select the unzipped extension folder.</li>
+      <li>Open the Relay extension, enter this code, and choose <strong>Pair browser</strong>. You can do this on any Chrome tab, including <code>chrome://extensions</code>.</li>
+      <li>After pairing, open a website and ask about it in Relay. The active tab connects automatically; you do not need to open the extension for each page.</li>
+    </ol>
+    <div className="rs-chrome-pair-code"><code tabIndex={0} aria-label="Chrome pairing code">{chromePair.code}</code><button type="button" aria-label="Copy pairing code" title={codeCopied ? "Copied" : "Copy pairing code"} onClick={() => void copyPairingCode()}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3" /></svg></button></div>
+  </>;
+
+  return <>
+    <div className="rs-screen-actions">
+      {automaticPending && <div className="rs-screen-context" role="status"><span>Connecting to the active tab in your paired Chrome…</span><button type="button" onClick={() => void stop()}>Cancel tab connection</button></div>}
+      {!sharing && <><button type="button" disabled={disabled || snapshotDisabled || pending || modelSupportsImages === false} onClick={() => void open("snapshot")}>Screenshot</button><button type="button" disabled={disabled || pending || modelSupportsImages === false} onClick={() => void open("live")}>Share screen</button></>}
+      {!sharing && chromeBrowserPaired && !automaticPending && <span role="status">Chrome paired. Ask about your current page in chat.</span>}
+      {modelSupportsImages === false && <span>This model cannot read images. {onChooseModel && <button type="button" onClick={onChooseModel}>Choose a vision model</button>}</span>}
+      {sharing && <div className="rs-screen-live" data-paused={paused}>
+        <div className="rs-screen-context" role="status"><span className="rs-screen-dot" /><span>{paused ? "Sharing paused: " : chromeSharing ? "Sharing Chrome tab: " : "Sharing: "}{sharing}<small>{paused ? chromeSharing ? "No fresh tab image. Keep the connected tab open. Viewing resumes when it is available; enable control again if needed." : "No new image. Restore the shared window within 5 minutes to resume viewing. Enable control again if needed." : control ? inputApproval === "session" ? "Scrolling, clicks, typing and keys allowed until control is stopped." : "Scrolling allowed; clicks, typing and keys need approval." : "Read-only · updates every 3 seconds."}</small>{chromeSharing && !paused && <small>Uses your connected Chrome tab without bringing Chrome to the front.</small>}{offersControl && !control && !paused && <small>Allow control for scrolling until stopped. Clicks, typing and keys ask by default.</small>}</span></div>
+        <div className="rs-screen-controls" role="group" aria-label="Shared screen actions">
+          <button type="button" onClick={() => void stop()}>Stop sharing</button>
+          {offersControl && <button type="button" disabled={controlPending || paused} onClick={() => void changeControl(!control)}>{controlPending ? "Preparing…" : control ? "Stop control" : chromeSharing ? "Allow tab control" : "Allow window control"}</button>}
+          {offersControl && control && <div className="rs-screen-permission">
+            <label><input type="checkbox" checked={inputApproval === "session"} disabled={controlPending} onChange={event => void changeControl(true, event.target.checked ? "session" : "each_action")} /><span>Allow clicks, typing and keys without asking</span></label>
+            <small>Only this {chromeSharing ? "tab" : "window"}, until you stop control.</small>
+          </div>}
+        </div>
+        {preview && <img className="rs-screen-preview" src={preview} alt="Current shared screen preview" />}
+      </div>}
+    </div>
+    {picker && <div className="rs-screen-overlay"><section className="rs-screen-picker" role="dialog" aria-modal="true" aria-label={chromePair ? "Pair Chrome browser" : picker === "snapshot" ? "Take a screenshot" : "Share a window or monitor"} onKeyDown={event => {
+      if (event.key === "Escape") void stop();
+      if (event.key === "Tab") {
+        const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), a[href], summary, [tabindex='0']")).filter(node => node.getClientRects().length > 0);
+        const first = controls[0], last = controls.at(-1);
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+      }
+    }}>
+      <header><h2>{chromePair ? "Pair Chrome browser" : picker === "snapshot" ? "Take a screenshot" : "Share a window or monitor"}</h2><button type="button" className="rs-screen-close" aria-label="Cancel screen selection" onClick={() => void stop()}>×</button></header>
+      {chromePair ? <div className="rs-chrome-pairing">
+        <p className="rs-screen-note">Pair this Chrome browser once. Your page and sign-in stay in Chrome. When you ask about a page, Relay connects its active tab and shows the preview here.</p>
+        {chromePair.remembered && <p>A browser is already paired. Use this code only to pair another browser; your existing pairing still works.</p>}
+        {pairingInstructions}
+        <p className="rs-screen-note" role="status">{codeCopied ? "Code copied. " : ""}Waiting for browser pairing. Code expires at {new Date(chromePair.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.</p>
+        <p className="rs-screen-note">Pairing does not read a page. Page requests start read-only; allow control separately in Relay. Images sent to your model provider remain in chat history.</p>
+        <button type="button" onClick={() => void stop()}>Cancel pairing</button>
+      </div> : <>
+      {picker === "live" && canShareChrome && <div className="rs-chrome-option">{chromeBrowserPaired && <strong>Chrome paired</strong>}<button type="button" disabled={pending} onClick={() => void pairChromeTab()}>{chromeBrowserPaired ? "Pair another browser" : "Pair Chrome browser"}</button><p className="rs-screen-note">{chromeBrowserPaired ? "Ask about your current Chrome page in chat. Relay selects the active tab automatically; no Share button in the extension is needed." : "Connect your Chrome browser once. Afterwards, page requests select the active tab automatically."}</p></div>}
+      <p className="rs-screen-note">{picker === "snapshot" ? "Preview the image before sending it." : `The selected bot receives still images when it checks your screen.${canControlWindow ? " Enabling window control allows scrolling for this sharing session. Clicks, typing and keys ask by default; you can allow them for the session." : " Native window and monitor sharing is read-only on this platform."}`} Images sent to your model provider remain in chat history. Use a model that supports images.</p>
+      <p className="rs-screen-note">{monitorExcludesApp ? "When sharing a monitor, this chat window is excluded so the content behind it remains visible." : "A monitor includes everything visible on it. Move this app aside to show the content you need."}</p>
+      <input autoFocus aria-label="Find a window" placeholder="Find a window or monitor…" value={filter} onChange={event => setFilter(event.target.value)} />
+      <button type="button" disabled={pending} onClick={() => void refreshSources()}>Refresh windows</button>
+      {sourceError && <p className="rs-screen-note" role="alert">{sourceError}</p>}
+      <p className="rs-screen-note">Missing a window? Restore it from the taskbar, then refresh. Browsers may appear under the page title. Protected windows may be excluded from sharing.</p>
+      <p className="rs-screen-note">Keep the shared window restored. You can switch back to this app; minimizing the shared window may interrupt its images.</p>
+      <div className="rs-screen-sources">{pending ? <p role="status">Preparing screen sharing…</p> : visibleSources.map(source => <button key={source.id} type="button" onClick={() => void choose(source)}><span>{source.id.startsWith("screen:") ? "Monitor" : "Window"}</span>{source.name}</button>)}{!pending && !visibleSources.length && !visibleRestorable.length && <p>{query ? "No matching windows or monitors." : "No windows are available. Restore the window and try again."}</p>}</div>
+      {!pending && visibleRestorable.length > 0 && <section className="rs-screen-sources" aria-label="Minimized windows"><h3 className="rs-screen-note">Minimized windows</h3><p className="rs-screen-note">These windows were minimized when the list was refreshed. Restore one, or refresh if it is already open. Then select it above to share.</p>{visibleRestorable.map(item => <button key={item.token} type="button" onClick={() => void restoreWindow(item.token)}><span>Restore {item.application}</span>{item.name}</button>)}</section>}
+      </>}
+    </section></div>}
+  </>;
+});

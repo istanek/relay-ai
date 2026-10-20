@@ -11,6 +11,19 @@ function request(path = "/api/conversations", method = "GET", headers = {}) {
 }
 const check = (value, options = {}) => checkHttpRequest(value, { session, development: false, ...options })?.status ?? 200;
 
+test("Chrome extension download is authenticated and read-only in Relay and Fixer", () => {
+  const previous = process.env.SPARK_PORTABLE_FIXER;
+  try {
+    for (const mode of ["0", "1"]) {
+      process.env.SPARK_PORTABLE_FIXER = mode;
+      assert.equal(check(request("/api/chrome-extension")), 200);
+      assert.equal(check(request("/api/chrome-extension", "GET", { [SESSION_HEADER]: "" })), 401);
+      assert.equal(check(request("/api/chrome-extension", "GET", { origin: "https://other.example" })), 403);
+      assert.equal(check(request("/api/chrome-extension", "POST")), 405);
+    }
+  } finally { if (previous === undefined) delete process.env.SPARK_PORTABLE_FIXER; else process.env.SPARK_PORTABLE_FIXER = previous; }
+});
+
 test("session protects every read, mutation, page and static resource", () => {
   for (const [path, method] of [["/", "GET"], ["/_next/static/app.js", "GET"], ["/api/conversations", "GET"], ["/api/chat", "POST"], ["/api/runs/a/stop", "POST"], ["/api/tool-approvals", "POST"], ["/api/tasks", "POST"], ["/api/bots/transfer", "POST"], ["/api/obsidian", "POST"], ["/api/conversations/a", "DELETE"], ["/api/artifacts?file=hello.png", "GET"]]) {
     assert.equal(check(request(path, method)), 200, path);

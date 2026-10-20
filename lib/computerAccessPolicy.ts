@@ -1,7 +1,7 @@
 import type { ComputerAccess } from "./botTypes";
 
 const diagnosticTools = new Set([
-  "computer_info", "computer_files", "list_files", "read_file", "search_files", "view_image", "view_shared_screen",
+  "computer_info", "computer_files", "list_files", "read_file", "search_files", "view_image", "view_shared_screen", "read_chrome_tab",
   "web_search", "fetch_page", "x_search", "obs_recall", "read_skill", "update_plan", "history_recall", "session_search",
 ]);
 const commandTools = new Set(["run_command", "ensure_runtime"]);
@@ -9,7 +9,8 @@ const commandTools = new Set(["run_command", "ensure_runtime"]);
 /** Apply before dispatch as well as catalog discovery. Unknown tools fail closed for protected bots. */
 export function computerToolAllowed(name: string, access?: ComputerAccess): boolean {
   if (!access) return name !== "computer_info" && name !== "computer_files";
-  return diagnosticTools.has(name) || access.commands === "ask" && commandTools.has(name);
+  // Window input has its own live user grant and mandatory per-action approval.
+  return name === "control_shared_window" || diagnosticTools.has(name) || access.commands === "ask" && commandTools.has(name);
 }
 
 /** Shape-only validation also works for exports from another machine; never probes imported paths. */

@@ -26,6 +26,7 @@ import { ExportObsidianButton } from "./ObsidianSettings";
 import TeamActivity from "./TeamActivity";
 import { taskActivity } from "@/lib/teamActivity";
 import ModelPicker from "./ModelPicker";
+import ScreenShare, { type ScreenShareHandle } from "./ScreenShare";
 import ResizableChatLayout from "./ResizableChatLayout";
 import ResizableReviewLayout from "./ResizableReviewLayout";
 import ActivityBar from "./ActivityBar";
@@ -217,6 +218,7 @@ export default function Home() {
   const conversationListRevision = useRef(0);
   const [activeId, setActiveIdState] = useState<string | null>(null);
   const activeIdRef = useRef<string | null>(null);
+  const screenShare = useRef<ScreenShareHandle>(null);
   const setActiveId = useCallback((id: string | null) => {
     activeIdRef.current = id; setActiveIdState(id);
   }, []);
@@ -640,6 +642,7 @@ export default function Home() {
   }, [saveBotModel]);
 
   const detachView = useCallback(() => {
+    void screenShare.current?.stop();
     // Invalidate in-flight snapshots and stream callbacks before clearing the
     // presentation. Detaching the view does not stop a durable background run.
     navigationRef.current += 1;
@@ -901,6 +904,7 @@ export default function Home() {
     const switchingBot = targetBot.id !== activeBotId;
     const sameCodingTeam = conversationCoding?.workerBotId === codingPair?.workerBotId && conversationCoding?.orchestratorBotId === codingPair?.orchestratorBotId;
     const newCodingChat = orchestrated && !sameCodingTeam;
+    if (switchingBot || newCodingChat) await screenShare.current?.stop();
     if ((switchingBot || newCodingChat) && !canLeaveEditor()) { retainFollowUp(); return; }
     navigationRef.current += 1;
     stopSpeaking();
@@ -1129,6 +1133,7 @@ export default function Home() {
   }, [activeId, queued]);
 
   const stop = useCallback(async () => {
+    await screenShare.current?.stop();
     if (!runId || stopping || delegation) return;
     stopSpeaking();
     const navigation = navigationRef.current;
@@ -1428,6 +1433,22 @@ export default function Home() {
                   </p>
                 </div>)}
               {running && activeId && runId && <ToolApproval key={`${activeId}:${runId}`} conversationId={activeId} runId={runId} />}
+              <ScreenShare ref={screenShare} botId={activeBotId} conversationId={activeId ?? undefined} disabled={conversationLoading || routingBusy || uploading || botSaving}
+                snapshotDisabled={running} onError={setUploadError} onSnapshot={file => attachFiles([file])}
+                model={pickedModel}
+                onChooseModel={() => { document.querySelector<HTMLButtonElement>('.sp-model-trigger')?.click(); }}
+                ensureConversation={async () => {
+                  if (activeIdRef.current) return activeIdRef.current;
+                  const ticket = navigationRef.current;
+                  const response = await fetch("/api/conversations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ bot_id: activeBotId }) });
+                  const data: { conversation?: Conversation; error?: string } = await response.json();
+                  if (!response.ok || !data.conversation) throw new Error(data.error || "Could not create a chat for sharing.");
+                  if (ticket !== navigationRef.current) throw new Error("Chat changed. Start sharing again in the selected chat.");
+                  setActiveId(data.conversation.id); dispatch({ type: "conversationCreated", conversation: data.conversation });
+                  conversationListRevision.current++;
+                  setConversations(current => [data.conversation!, ...current]);
+                  return data.conversation.id;
+                }} />
               <div className="sp-composer">
                 {(pending.length > 0 || uploading || uploadError) && <div className="sp-staged">
                   <AttachmentChips items={pending} onRemove={id => setPending(current => current.filter(item => item.id !== id))} />

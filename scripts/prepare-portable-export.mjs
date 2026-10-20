@@ -14,6 +14,11 @@ import { portableExecutableIcon } from "./portable-fixer-icon.mjs";
 const SUPPORT = "resources/portable-export";
 const SHELL_FILES = ["chrome_100_percent.pak", "chrome_200_percent.pak", "d3dcompiler_47.dll", "dxcompiler.dll", "dxil.dll", "ffmpeg.dll", "icudtl.dat", "LICENSE.electron.txt", "LICENSES.chromium.html", "resources.pak", "snapshot_blob.bin", "v8_context_snapshot.bin", "vk_swiftshader.dll", "vk_swiftshader_icd.json", "vulkan-1.dll"];
 const REQUIRED_SHELL = ["chrome_100_percent.pak", "chrome_200_percent.pak", "ffmpeg.dll", "icudtl.dat", "resources.pak", "v8_context_snapshot.bin", "locales/en-US.pak"];
+// Only the shipped tab connector belongs in Fixer's archive. Do not allow the
+// extensions directory wholesale: it may contain unrelated development inputs.
+const CHROME_EXTENSION_FILES = new Set([
+  "manifest.json", "background.js", "client.js", "watcher.js", "popup.html", "popup.css", "popup.js", "README.md",
+].map(name => `extensions/relay-tab/${name}`));
 const json = file => JSON.parse(readFileSync(file, "utf8"));
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const fail = (condition, message) => { if (!condition) throw new Error(message); };
@@ -157,7 +162,7 @@ export async function preparePortableExport({ runtime, arch, secrets = [] }) {
   }
   const audited = auditRelease(app, secrets), archiveInputs = [];
   for (const file of audited) {
-    fail(/^(?:electron\/|build\/|\.next\/standalone\/|package\.json$)/.test(file.path), "Portable export app contains an unexpected top-level file.");
+    fail(/^(?:electron\/|build\/|\.next\/standalone\/|package\.json$)/.test(file.path) || CHROME_EXTENSION_FILES.has(file.path), "Portable export app contains an unexpected top-level file.");
     if (file.path.startsWith(".next/standalone/")) {
       const within = file.path.slice(".next/standalone/".length);
       fail(within === "server.js" || within === "package.json" || ["node_modules/", "public/", `${buildDir}/`].some(prefix => within.startsWith(prefix)), "Portable export standalone contains an unexpected file.");

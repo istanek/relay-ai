@@ -52,6 +52,17 @@ export function beginRun(conversationId: string, workspace: string, endpoint: st
   return entry;
 }
 
+/** A session grant still requires a live attempt in this process and chat. */
+export function activeRunSignal(id: string | undefined, conversationId: string): AbortSignal {
+  const entry = id ? active().get(id) : undefined;
+  const stored = id ? getRun(id) : undefined;
+  if (!entry || !stored || stored.status !== "running" || stored.conversation_id !== conversationId || entry.run.conversation_id !== conversationId) {
+    throw new Error("Window control requires an active agent run in this chat; no action was executed.");
+  }
+  entry.controller.signal.throwIfAborted();
+  return entry.controller.signal;
+}
+
 /** User review time does not consume the agent's execution budget. */
 export function pauseRunForApproval(id: string): { signal: AbortSignal; resume: () => void } {
   const entry = active().get(id);

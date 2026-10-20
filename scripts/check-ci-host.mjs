@@ -49,6 +49,7 @@ export async function checkHost(options = {}) {
     const cpu = readCommand(shell, ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Architecture"]);
     hardwareArch = ({ 12: "arm64", 9: "x64", 0: "ia32" })[cpu] || hardwareArch;
   }
+  if (process.platform === "darwin" && readCommand("/usr/sbin/sysctl", ["-n", "hw.optional.arm64"]) === "1") hardwareArch = "arm64";
   const host = {
     platform: process.platform, osRelease: release(), hardwareArch,
     nodeVersion: process.version, nodeArch: process.arch,

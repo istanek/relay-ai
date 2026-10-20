@@ -49,6 +49,35 @@ test('native screen grant requires fresh explicit selection, the exact top frame
   url = 'http://127.0.0.1:3210/'; await assert.rejects(picker.sources());
 });
 
+test('source availability is scoped to the active selection and ignores late metadata after reset or navigation', async () => {
+  let url = 'http://127.0.0.1:3210/portable', pending, calls = 0;
+  const contents = { mainFrame: {}, isDestroyed: () => false, getURL: () => url };
+  const picker = createScreenPicker({ contents, origin: 'http://127.0.0.1:3210', getSources: async () => [{ id: 'window:101:0', name: 'Page' }],
+    windowCatalog: { reset() {}, describe: async sources => sources, availability(id) { calls++; assert.equal(id, 'window:101:0'); return new Promise(resolve => { pending = resolve; }); } } });
+  const activate = async () => {
+    await picker.sources(); picker.select('window:101:0');
+    picker.handle({ frame: contents.mainFrame, securityOrigin: 'http://127.0.0.1:3210', userGesture: true, videoRequested: true, audioRequested: false }, result => assert.equal(result.video.id, 'window:101:0'));
+  };
+  assert.deepEqual(await picker.availability(), { available: false, reason: 'unavailable' }); assert.equal(calls, 0);
+  await activate();
+  const minimized = picker.availability(); pending({ available: false, reason: 'minimized' });
+  assert.deepEqual(await minimized, { available: false, reason: 'minimized' });
+  const reset = picker.availability(); picker.reset(); pending({ available: true });
+  assert.deepEqual(await reset, { available: false, reason: 'unavailable' });
+  await activate();
+  const navigated = picker.availability(); url = 'https://unrelated.test/'; pending({ available: true });
+  assert.deepEqual(await navigated, { available: false, reason: 'unavailable' });
+});
+
+test('monitor availability does not enumerate windows or start a native window observer', async () => {
+  const contents = { mainFrame: {}, isDestroyed: () => false, getURL: () => 'http://127.0.0.1:3210/portable' };
+  const picker = createScreenPicker({ contents, origin: 'http://127.0.0.1:3210', getSources: async () => [{ id: 'screen:0:0', name: 'Screen' }],
+    windowCatalog: { reset() {}, describe: async sources => sources, availability() { throw new Error('Must not query window availability for a monitor.'); } } });
+  await picker.sources(); picker.select('screen:0:0');
+  picker.handle({ frame: contents.mainFrame, securityOrigin: 'http://127.0.0.1:3210', userGesture: true, videoRequested: true, audioRequested: false }, () => {});
+  assert.deepEqual(await picker.availability(), { available: true }); picker.reset();
+});
+
 test('Electron empty-media display preflight needs a fresh source grant; camera and unknown media stay denied', () => {
   const args = { known: true, origin: 'http://127.0.0.1:1', appOrigin: 'http://127.0.0.1:1', permission: 'media', details: { isMainFrame: true, mediaTypes: [] }, screenCapture: true, screenSelection: true };
   assert.equal(appPermissionAllowed(args), true);

@@ -10,8 +10,12 @@ import { automaticCodingConfig } from "../lib/codingRouting.ts";
 import { pinCodingConfig, prepareCodingConfig } from "../lib/codingOrchestrationState.ts";
 import { beginRun } from "../lib/runs.ts";
 
+import { startSharedScreen, updateSharedScreen, stopSharedScreen } from "../lib/sharedScreen.ts";
+
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
+  stopSharedScreen(); delete globalThis.__sparkScreenPicker;
+  delete globalThis.__sparkChromeTabs; delete globalThis.__sparkChromeRequestTab;
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
   closeDb(); for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key]; Object.assign(process.env, initial);
 });
@@ -87,6 +91,28 @@ test("one descriptor-driven Choice routes short multilingual requests without sa
   }
   assert.equal(server.requests[0].state.bots.find(bot => bot.name === "Coordinator").code_option, undefined);
   assert.equal(server.requests[0].state.bots.find(bot => bot.name === "Mia").code_option, undefined); assert.equal(listConversations().length, 0);
+});
+
+test("paired browser page and form requests stay with their bot before research routing, without opening a tab", async () => {
+  const { judge, server } = await setup();
+  judge.select = body => optionFor(body, "research");
+  const conversation = createConversation("Paired browser routing", "spark");
+  let tabReads = 0;
+  globalThis.__sparkChromeTabs = { hasRemembered: () => true };
+  globalThis.__sparkChromeRequestTab = () => { tabReads++; };
+  for (const message of ["Projdi web banky a popis nabizene pujcky.", "Spocitej ve formulari fiktivni pujcku 600000 Kc."]) {
+    addMessage(conversation.id, "user", message);
+    const result = await automaticTaskRoute({ botId: "spark", conversationId: conversation.id, message });
+    assert.equal(result.suggestion, null); assert.equal(result.coding, null);
+    assert.match(result.notice, /Chrome/);
+  }
+  assert.equal(server.requests.length, 0, "scope preservation does not depend on another judgment");
+  assert.equal(tabReads, 0, "routing only preserves ownership; the scoped read performs access later");
+  const research = await automaticTaskRoute({ botId: "spark", conversationId: conversation.id, message: "Najdi srovnani pujcek od ceskych bank." });
+  assert.equal(research.suggestion.bot.id, "archive", "ordinary research still uses normal specialist routing");
+  globalThis.__sparkChromeTabs.hasRemembered = () => false;
+  const unpaired = await automaticTaskRoute({ botId: "spark", conversationId: conversation.id, message: "Projdi web banky." });
+  assert.equal(unpaired.suggestion.bot.id, "archive", "wording alone never creates browser permission");
 });
 
 test("current specialist can enter reviewed coding; renamed main and disabled legacy auto setting remain supported", async () => {
@@ -393,4 +419,27 @@ test("one bounded attempt and cancellation cannot produce a route", async () => 
   assert.ok(Date.now() - started < 5000); assert.equal(server.requests.length, 1);
   const controller = new AbortController(), pending = automaticTaskRoute(source, controller.signal); setTimeout(() => controller.abort(), 25);
   assert.equal((await pending).coding, null); assert.equal(server.requests.length, 2); await automaticTaskRoute(source, controller.signal); assert.equal(server.requests.length, 2);
+});
+
+function screenFor(chat, botId) {
+  globalThis.__sparkScreenPicker = { active: () => true, reset() {} };
+  const id = startSharedScreen(chat.id, 'Fixture page', botId);
+  updateSharedScreen(id, chat.id, 'data:image/jpeg;base64,AAAA', botId);
+}
+test('active screen keeps its owner and chat without routing inference; stop restores routing', async () => {
+  const {server,judge}=await setup(); const chat=createConversation('Screen',source.botId);
+  judge.select=body=>optionFor(body,'research'); screenFor(chat,source.botId);
+  const result=await automaticTaskRoute({...source,conversationId:chat.id,message:'Muzes projit tuhle stranku?'});
+  assert.equal(result.suggestion,null); assert.equal(result.coding,null); assert.match(result.notice,/Screen sharing/);
+  assert.equal(server.requests.length,0);
+  const other=createConversation('Other',source.botId);
+  assert.equal((await automaticTaskRoute({...source,conversationId:other.id})).suggestion.bot.id,'archive');
+  stopSharedScreen();
+  assert.equal((await automaticTaskRoute({...source,conversationId:chat.id})).suggestion.bot.id,'archive');
+});
+test('screen started during routing rejects the pending specialist decision', async () => {
+  const {judge}=await setup(); const chat=createConversation('Screen',source.botId);
+  judge.select=body=>optionFor(body,'research'); judge.mutate=()=>screenFor(chat,source.botId);
+  const result=await automaticTaskRoute({...source,conversationId:chat.id});
+  assert.equal(result.suggestion,null); assert.equal(result.coding,null); assert.match(result.notice,/Screen sharing/);
 });

@@ -700,6 +700,14 @@ export function listAttachments(messageIds: string[]): AttachmentRow[] {
     .all(...messageIds) as unknown as AttachmentRow[];
 }
 
+/** Review coverage needs image counts, not the potentially large or sensitive pixels. */
+export function imageAttachmentCounts(messageIds: string[]): { message_id: string; count: number }[] {
+  if (!messageIds.length) return [];
+  const holes = messageIds.map(() => "?").join(", ");
+  return db().prepare(`SELECT message_id, count(*) AS count FROM attachments WHERE kind = 'image' AND message_id IN (${holes}) GROUP BY message_id`)
+    .all(...messageIds) as unknown as { message_id: string; count: number }[];
+}
+
 export function updateMessage(id: string, content: string, reasoning = "", toolCalls = "", state = "done", detail?: string) {
   // `detail` is only written when the caller has something to say about the row - today, why a round was withdrawn,
   // so a reopened chat can give the same reason the reader saw live instead of a generic one.

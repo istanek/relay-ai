@@ -42,6 +42,9 @@ import { modelReasoningSnapshot, runReasoning } from "./modelReasoning";
 import { echoAtRunStart } from "./reasoningEcho";
 import { suggestSkills } from "./jevAssistance";
 import { missingRequestBrief } from "./requestBrief";
+import { hasSelectedSharedScreen } from "./sharedScreen";
+import { chromeReadRequested, shouldSelectCurrentChromeTab } from "./chromeAuto";
+import { pinBrowserTarget } from "./browserTarget";
 import type { ModelReasoning } from "./uiPreferenceTypes";
 export { parseArguments } from "./runLoopDispatch";
 export { readConfig, resolveEndpoint, backendQuirks } from "./provider";
@@ -278,6 +281,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
    */
   let planJudged = false;
   let clarifyOnly = false;
+  let clarificationChromeRead = false;
   /**
    * An independent read of the contract, the moment it is written.
    *
@@ -316,8 +320,36 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
 
   try {
     const users = rowsAtStart.filter(row => row.role === "user");
-    if (!options.resume && !options.scheduled && !isWorker() && users.length === 1 && !listAttachments([users[0].id]).length) {
+    // An explicitly shared source is the target of otherwise underspecified
+    // requests such as "summarize the article". Observe it before the first
+    // provider round rather than asking the model to spend a round discovering
+    // the screen tool. Use its ordinary scoped tool path and recording, so the
+    // image is evidence, never a fabricated user request or a permission grant.
+    const sharedTarget = !options.scheduled && !isWorker() && hasSelectedSharedScreen(conversationId, speaker.bot.id);
+    if (sharedTarget) pinBrowserTarget(conversationId, speaker.bot.id);
+    // Once Chrome is selected, each new interactive user turn checks the
+    // browser's active tab. This does not depend on a phrase in the prompt and
+    // never follows tab switches in the middle of the ongoing turn.
+    const selectCurrentChrome = !options.scheduled && !isWorker() && shouldSelectCurrentChromeTab(conversationId, speaker.bot.id);
+    const observeTool = selectCurrentChrome ? "read_chrome_tab" : sharedTarget ? "view_shared_screen" : undefined;
+    if (!options.resume && observeTool && cfg.supportsImages !== false && users.length
+      && !listAttachments([users.at(-1)!.id]).length
+      && availableTools(speaker.bot, conversationId).some(tool => tool.function.name === observeTool)) {
+      const row = addMessage(conversationId, "assistant", "", { runId: options.runId, botSnapshot: JSON.stringify(botIdentity(speaker.bot)) });
+      const call = { id: `screen_context_${row.id}`, type: "function" as const, function: { name: observeTool, arguments: "{}" } };
+      updateMessage(row.id, "", "", JSON.stringify([call]));
+      await dispatchToolCall(call, { ctx, speaker, verdict, ledger, requestIndex: nextRequestIndex(conversationId), looping: false,
+        handoff: async () => { throw new Error("An automatic screen observation cannot transfer the task."); } });
+      options.signal?.throwIfAborted();
+    }
+    if (!options.resume && !options.scheduled && !isWorker() && !sharedTarget && !chromeReadRequested(users.at(-1)?.content ?? "", conversationId, speaker.bot.id) && users.length === 1 && !listAttachments([users[0].id]).length) {
       clarifyOnly = await missingRequestBrief(users[0].content, { conversationId, runId: options.runId, signal: options.signal });
+      // A remembered, opted-in browser can supply a target the user refers to
+      // conversationally. A probabilistic missing-target judgment may ask for
+      // clarification, but must not remove this already scoped read capability.
+      // Everything else remains blocked until that exact read succeeds.
+      clarificationChromeRead = clarifyOnly && cfg.supportsImages !== false
+        && availableTools(speaker.bot, conversationId, cfg.supportsImages).some(tool => tool.function.name === "read_chrome_tab");
     }
     if (options.resume && (existingContract?.checks.length || hasVerifiableArtifacts(conversationId, options.runId)) && !verificationIsCurrent(conversationId, root)) {
       await runResumeVerification({ ctx, speaker, ledger, verdict });
@@ -337,7 +369,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           detail: advice.status === "suggested" ? `Optional suggestion prepared; all permitted tools remain available.${advice.omitted ? ` ${advice.omitted} skills were outside this bounded check.` : ""}` : `No suggestion applied (${advice.status}); the agent keeps its full permitted catalog.` });
       } catch { options.signal?.throwIfAborted(); /* Optional assistance cannot fail the run. */ }
     }
-    const startJudgment = [clarifyOnly ? "The current request has no identified target in this new chat. Ask one short clarification question in the user's language. No tools may run in this turn; do not claim to have inspected, repaired or completed anything." : await checkableOutcomeNote(), assistance].filter(Boolean).join("\n\n");
+    const startJudgment = [clarifyOnly ? clarificationChromeRead
+      ? "This new chat has no identified target yet. If the user means the page or form they are using in their already paired Chrome, you may call read_chrome_tab once to identify it. Otherwise ask one short clarification question in their language. No other tool or action is permitted until this read succeeds. Do not infer a previous project's task, open a substitute browser, or claim to have inspected or completed anything without evidence."
+      : "The current request has no identified target in this new chat. Ask one short clarification question in the user's language. No tools may run in this turn; do not claim to have inspected, repaired or completed anything."
+      : await checkableOutcomeNote(), assistance].filter(Boolean).join("\n\n");
     // After the resume verification, so the recovery packet reports the current check results.
     blockParts = { startJudgment, runStart, taskState: taskRecoveryInstruction(options.runId, { atRunStart: true }), memoryChanges: heads.get(startBot)?.changes ?? "",
       contract: startState.contract, plan: startState.plan, scheduled: options.scheduled ? scheduledRunInstruction(options.scheduled) : "",
@@ -406,8 +441,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       const checkpoint = (force = false) => {
         if (force || Date.now() - lastSaved >= 250) { updateMessage(stored.id, content, reasoning, "", "active"); lastSaved = Date.now(); }
       };
+      const roundTools = final || (clarifyOnly && !clarificationChromeRead) ? undefined
+        : availableTools(speaker.bot, conversationId, cfg.supportsImages).filter(tool => !clarifyOnly || tool.function.name === "read_chrome_tab");
       const callbacks = {
-        signal: step.signal, useTools: !final && !clarifyOnly, tools: final || clarifyOnly ? undefined : availableTools(speaker.bot, conversationId),
+        signal: step.signal, useTools: !final && (!clarifyOnly || clarificationChromeRead), tools: roundTools,
         onToolArguments: codeProgressReporter(options.runId, root, stored.id, emit),
         onDelta: (text: string) => {
           if (firstDelta && prose.hadProse && text) emit({ type: "delta", text: "\n\n" });
@@ -500,10 +537,30 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       };
       // IDs must be unique across rounds, including models which reuse call_0.
       turn.toolCalls.forEach((call, index) => { call.id = `${stored.id}_${index}`; });
-      updateMessage(stored.id, content, reasoning, turn.toolCalls.length && !final && !clarifyOnly ? JSON.stringify(turn.toolCalls) : "");
+      const targetRead = clarifyOnly && clarificationChromeRead && !final && turn.toolCalls.length === 1
+        && turn.toolCalls[0].function.name === "read_chrome_tab"
+        && availableTools(speaker.bot, conversationId, cfg.supportsImages).some(tool => tool.function.name === "read_chrome_tab");
+      updateMessage(stored.id, content, reasoning, turn.toolCalls.length && !final && (!clarifyOnly || targetRead) ? JSON.stringify(turn.toolCalls) : "");
 
       // Enforce the clarification boundary even if a provider emits an unsolicited tool call.
       if (clarifyOnly) {
+        if (targetRead) {
+          const call = turn.toolCalls[0], toolsStarted = performance.now();
+          try {
+            await dispatchToolCall(call, { ctx: { ...ctx, signal: step.signal }, speaker, verdict, ledger, requestIndex, looping: false,
+              handoff: async () => { throw new Error("A read to identify the current Chrome target cannot transfer the task."); } });
+          } finally { addTime(ledger.speed, "toolsMs", toolsStarted); }
+          options.signal?.throwIfAborted();
+          const receipt = listMessages(conversationId).find(row => row.role === "tool" && row.tool_call_id === call.id);
+          const readSucceeded = receipt?.state === "done" && listAttachments([receipt.id]).some(file => file.kind === "image");
+          clarificationChromeRead = false;
+          clarifyOnly = !readSucceeded;
+          blockParts.startJudgment = readSucceeded
+            ? "The paired Chrome tab has now supplied the task's visible context. Continue from this selected source and its recorded image evidence. Input still requires its separate permission."
+            : "The paired Chrome tab could not be read. Explain the returned limitation in the user's language or ask for the missing context. Do not retry, use another browser, or run any other tool in this turn.";
+          setBlock(null);
+          continue;
+        }
         if (!content.trim() || turn.toolCalls.length) {
           verdict.status = "needs_review";
           verdict.finalReason = "The task needs a clearer description before any action can run.";

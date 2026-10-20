@@ -98,12 +98,105 @@ an encrypted JSON for an existing Fixer. See **Test connection** in Fixer's
 the provider key. Restore it by importing **Fixer connection.json** from the
 original export. `portable-manifest.json` describes the app and contains no key.
 
-Fixer accepts image files and images pasted with **Ctrl+V**, with a preview before
-Send. **Screenshot** attaches one frame from a window or display you choose.
-**Share screen** makes a recent frame available during the task, refreshed about
-every three seconds. A model with image input is required. **Stop**, a chat change,
-connection lock or computer suspend ends sharing. This does not allow clicking,
-typing or scrolling and does not start autonomous monitoring while idle.
+Fixer and every bot in Relay AI accept image files and images pasted with
+**Ctrl+V**, with a preview before Send. **Screenshot** attaches one frame from a
+window or display you choose. **Share screen** makes a recent frame available to
+the selected bot in that chat, refreshed about every three seconds. A model with
+image input is required; known text-only models prompt you to choose another.
+**Stop sharing**, changing chats/bots/models, connection lock or computer suspend
+ends access. Sharing does not start autonomous monitoring while idle or silently
+give another bot access.
+When you send a request without an attachment while sharing, the app supplies the
+current frame to the bot before its first answer. You can ask to summarize the
+visible article without repeating "look at my shared screen". Explicitly supplied
+material takes precedence, and the bot must obtain missing portions before claiming
+to have read a whole article.
+The Windows picker labels windows with their application when available and lists
+minimized windows separately. Returning to the open picker refreshes the list;
+already selectable windows do not also appear under Restore. **Restore** opens only
+that chosen window, or refreshes its entry if already open; select it afterwards
+to share. On Windows 10 2004 and newer, monitor capture excludes the
+Relay/Fixer chat window so it does not cover the content underneath. Protected
+windows remain excluded.
+Keep a shared window restored and switch back to Relay/Fixer instead of minimizing
+the source. Minimizing can stop new images. A temporarily unavailable live stream
+shows **Sharing paused**, removes the old image and disables control. Restore the
+same window within five minutes: viewing resumes only after a fresh frame;
+control needs enabling again. If Windows ends the stream, the app explains how to
+restore the window and select **Share screen** again. No window is automatically
+restored by screen reading, and cached pixels are not a new observation.
+
+On Windows, sharing a **window** also offers **Allow window control**. This is
+separate from viewing: enabling it permits repeated scrolling in this window for
+this bot and chat until control stops, without another prompt in Ask or Auto mode.
+Clicks, typing and individual keys require **Approve once** by default, even in
+Auto. Their approval shows the target and exact action. If you prefer, enable
+**Allow clicks, typing and keys without asking** while control is active. That
+permits those inputs, including Enter, in the current shared window for this bot
+and chat until control stops. It starts off and is not remembered after restart.
+Turning it off restores individual approvals and cancels any pending action under
+the previous permission. It does not change shell-command approvals or give
+administrator access. **Stop control** keeps the read-only stream; **Stop sharing**
+revokes both. The agent must inspect a fresh frame before acting and inspect the
+result afterwards. An accepted input is not proof that a page moved: the agent
+must compare the next image. Cancellation messages name the actual action and
+reason, so a canceled click is not reported as a failed scroll.
+After input, the app requests a new frame immediately and includes it in the tool
+result, so the bot can inspect it without another screen-reading round. Input
+still brings the target window forward. Once the new frame arrives, the app tries
+to return to Relay/Fixer if it was previously in front; it leaves focus alone if
+you switched to another application. Windows can prevent this return. A successful
+return requests another fresh frame so the next action does not use an image from
+before the focus change. The screen preview spans the composer width below two
+side-by-side control buttons. Static page contents do not by themselves pause
+sharing; Windows window availability is checked separately from frame delivery.
+Scroll and input explicitly allowed for the session tolerate changing pixels,
+such as a blinking caret, with the same window and control grant. Session clicks,
+typing and keys require an observation no older than 15 seconds. Individual
+click/type/key approvals still require unchanged pixels. Moved/resized windows or revoked permission
+require a new inspection or grant. Two stale attempts pause control; any native
+input error also pauses it because input may have partly executed. Viewing remains
+available and only the user can enable control again. Monitor sharing stays read-only. The agent
+cannot control Relay AI/Fixer approval windows or grant itself administrator
+access. Desktop input uses ordinary Windows privileges; it is not an OS sandbox.
+
+### Use your existing Chrome tab
+
+In Relay AI or a freshly exported Fixer, open **Share screen → Share Chrome tab**.
+Download the extension ZIP, extract it, then open `chrome://extensions`, enable
+**Developer mode**, and choose **Load unpacked** to select that folder. Leave
+`chrome://extensions`, open the website you want to share, then open the extension,
+enter the app's pairing code once and choose **Connect current tab**. The code
+expires after two minutes; request a fresh one if installation takes longer.
+
+Enable **Connect the active tab when I ask Relay to read a page** in extension
+0.3.0. For later shares, ask the current bot to read or summarize the current
+page: the active tab in the last-focused normal Chrome window connects without
+opening the extension or pasting a code. It starts read-only and does not replace
+an existing shared source. Existing 0.2.0 pairings need only the extension update
+and this option enabled once. Manual connection remains available.
+**Forget pairing** in the extension removes the saved pairing. Another Chrome
+profile or Relay/Fixer installation/profile may need a new code; use **Pair
+another browser** in the app and **Use pairing code** in the extension. A rare
+collision on the saved local port can also require pairing again.
+
+The preview uses that existing tab, including its current sign-in, and starts
+read-only. **Allow tab control** enables repeated scrolling. Clicks, typing and
+keys ask individually unless you enable **Allow clicks, typing and keys without
+asking** for this session. These operations stay in the connected tab without
+bringing Chrome to the front. Chrome's debugger notification banner is expected.
+**Stop control** ends input; **Stop sharing** disconnects the tab. Grants belong
+to this chat and bot and do not survive restarting the app.
+
+Same-origin navigation and reload preserve the connection, with a new image bound
+to the resulting page before more input. Cross-origin navigation, closing the tab
+or detaching the debugger disconnects. A later read request connects read-only;
+uncertain input is never replayed or implicitly recovered by reconnecting.
+Chrome internal/protected pages and
+loopback application pages are unavailable. A connection error does not switch to
+native desktop input. This preview still needs physical Chrome extension checks
+in both applications; the automated fixture uses an isolated app-owned tab.
+See the [installation guide](CHROME-TAB-CONTROL.md).
 
 ### How work moves between them
 
@@ -429,6 +522,7 @@ gives `(2)`; nothing is overwritten.
 - **Google is read-only** and will stay that way until it is asked for.
 - **macOS builds** must be produced on a Mac; they are not made by the Windows pipeline.
 - **The agents' browser is the agent's**, not yours — it has no bookmarks, no profile, no sign-ins
-  carried over from Chrome.
+  carried over from Chrome. **Share Chrome tab** explicitly connects one of your
+  existing tabs instead; its sign-in remains in that tab.
 - **Nothing cleans the working folder.** Generated images in particular can be large, and the
   workspace browser shows what is there, not what it costs.

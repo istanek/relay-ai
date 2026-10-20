@@ -246,6 +246,33 @@ test("validates architecture, manifest paths, duplicates, and completeness befor
   }
 });
 
+for (const version of [1, 2]) test(`portable manifest v${version} rejects Chrome pairing credentials in source or destination paths`, async t => {
+  const f = await fixture(t);
+  if (version === 2) {
+    f.manifest.version = 2;
+    f.manifest.files = f.manifest.files.filter(item => !item.destination.startsWith("runtime/resources/app/"));
+    const source = "resources/portable-export/app.asar", bytes = Buffer.from("immutable archive fixture bytes");
+    await writeFile(join(f.root, source), bytes);
+    f.manifest.files.push({ source, destination: "runtime/resources/app.asar", size: bytes.length, sha256: sha(bytes) });
+    await f.writeManifest();
+  }
+  assert.equal((await f.exporter.status()).available, true, "The baseline manifest is otherwise valid");
+  const originalFiles = structuredClone(f.manifest.files);
+  for (const name of ["chrome-tab-trust.json", "chrome-tab-trust.json.1234567890abcdef12345678.tmp", "CHROME-TAB-TRUST.JSON"]) {
+    const source = `resources/app/electron/${name}`, bytes = Buffer.from("fixture private Chrome authentication material");
+    await mkdir(dirname(join(f.root, source)), { recursive: true }); await writeFile(join(f.root, source), bytes);
+    for (const field of ["source", "destination"]) {
+      f.manifest.files = [...originalFiles, field === "source"
+        ? { source, destination: "runtime/resources/ordinary-resource.json", size: bytes.length, sha256: sha(bytes) }
+        : { ...originalFiles[0], destination: `runtime/resources/${name}` }];
+      await f.writeManifest();
+      assert.equal((await f.exporter.status()).available, false, `${field}: ${name}`);
+      await assert.rejects(f.exporter.pickDestination(), /unsafe or duplicate destination/, `${field}: ${name}`);
+      assert.deepEqual(await readdir(f.target), [], "Rejected credentials never reach the selected export folder");
+    }
+  }
+});
+
 test("source and destination junctions are rejected without following them", async t => {
   const f = await fixture(t), external = join(f.temp.path, "external");
   await mkdir(external); await writeFile(join(external, "keep.txt"), "keep");

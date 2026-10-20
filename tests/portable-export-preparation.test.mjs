@@ -95,6 +95,40 @@ test("portable export manifests are deterministic across matching unpacked roots
   } finally { temp.cleanup(); }
 });
 
+test("portable archive preserves all eight shipped Chrome connector files", async () => {
+  const temp = tempWorkspace();
+  try {
+    const input = fixture(temp.path);
+    const filenames = ["manifest.json", "background.js", "client.js", "watcher.js", "popup.html", "popup.css", "popup.js", "README.md"];
+    const originals = new Map(filenames.map(name => [name, readFileSync(new URL(`../extensions/relay-tab/${name}`, import.meta.url))]));
+    for (const [name, bytes] of originals) input.write(join(input.app, "extensions", "relay-tab", name), bytes);
+    const manifest = await preparePortableExport(input);
+    const archive = join(input.runtime, "resources/portable-export/app.asar");
+    const entries = getRawHeader(archive).header.files.extensions.files;
+    assert.deepEqual(Object.keys(entries), ["relay-tab"], "Only the shipped connector may enter the extensions tree");
+    assert.deepEqual(Object.keys(entries["relay-tab"].files).sort(), [...filenames].sort());
+    for (const [name, bytes] of originals) assert.deepEqual(extractFile(archive, join("extensions", "relay-tab", name)), bytes);
+    const archived = manifest.files.find(file => file.destination === "runtime/resources/app.asar");
+    assert.equal(archived.sha256, createHash("sha256").update(readFileSync(archive)).digest("hex"));
+  } finally { temp.cleanup(); }
+});
+
+test("portable preparation refuses unrelated extension files and lookalike paths", async () => {
+  for (const path of [
+    "extensions/relay-tab/unrelated.js", "extensions/other/manifest.json",
+    "extensions/relay-tab-extra/client.js", "extensions/relay-tab/nested/client.js",
+    "extensions/client.js", "extensions/relay-tab/client.js.backup",
+  ]) {
+    const temp = tempWorkspace();
+    try {
+      const input = fixture(temp.path); input.write(join(input.app, path), "unrelated extension fixture");
+      await assert.rejects(() => preparePortableExport(input), /unexpected top-level file/, path);
+      assert.ok(!existsSync(join(input.runtime, "resources/portable-export")), path);
+      assert.ok(!existsSync(join(input.runtime, "resources/.portable-export-preparing")), path);
+    } finally { temp.cleanup(); }
+  }
+});
+
 test("portable export fails closed for missing or escaping portable routes before creating support", async () => {
   const temp = tempWorkspace();
   try {
@@ -129,6 +163,21 @@ test("portable export refuses private application files, cache and build credent
       await assert.rejects(() => preparePortableExport({ ...input, secrets: ["fake-export-secret-123456789"] }), expected);
       assert.ok(!existsSync(join(input.runtime, "resources/portable-export")));
     } finally { temp.cleanup(); }
+  }
+});
+
+test("portable preparation refuses remembered Chrome authentication files and atomic-write leftovers", async () => {
+  for (const name of ["chrome-tab-trust.json", "chrome-tab-trust.json.1234567890abcdef12345678.tmp", "CHROME-TAB-TRUST.JSON"]) {
+    for (const folder of ["electron", ".next/standalone", ".next/standalone/node_modules/fixture"]) {
+      const temp = tempWorkspace();
+      try {
+        const input = fixture(temp.path);
+        input.write(join(input.app, folder, name), '{"version":1,"browsers":[{"fixture":"private authentication material"}]}');
+        await assert.rejects(() => preparePortableExport(input), /Private\/development/, `${folder}/${name}`);
+        assert.ok(!existsSync(join(input.runtime, "resources/portable-export")), "No portable support is published after a private-path failure");
+        assert.ok(!existsSync(join(input.runtime, "resources/.portable-export-preparing")), "No staging copy with authentication material remains");
+      } finally { temp.cleanup(); }
+    }
   }
 });
 

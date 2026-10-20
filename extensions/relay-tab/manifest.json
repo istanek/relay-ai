@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Relay AI - Paired Chrome browser",
+  "version": "0.3.4",
+  "description": "Pair Chrome once. Relay reads your active tab when requested, preserving its page and login.",
+  "minimum_chrome_version": "120",
+  "permissions": ["debugger", "activeTab", "storage", "tabs", "alarms"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_popup": "popup.html", "default_title": "Chrome browser pairing for Relay AI" }
+}
