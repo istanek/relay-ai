@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { buildStampProblems, releaseCommit, sourceIdentity, writeBuildStamp } from "../scripts/release-stamp.mjs";
+import { BUILD_INPUTS, buildStampProblems, releaseCommit, sourceIdentity, writeBuildStamp } from "../scripts/release-stamp.mjs";
 import { prepareStage } from "../scripts/prepare-release-stage.mjs";
 import { deliverRelease } from "../scripts/deliver-release.mjs";
 import { tempWorkspace } from "./helpers.mjs";
@@ -103,6 +103,41 @@ test("a prepared stage names its commit, hard-links node_modules and refuses unc
   const preview = prepareStage({ root, name: "preview", allowDirty: true, log: () => {} });
   assert.equal(preview.record.dirty, true);
   assert.ok(existsSync(join(preview.dest, "lib", "new.ts")), "a preview carries the uncommitted work");
+});
+
+test("the scripts that package the installer are its source too: an uncommitted edit to one is a dirty build", t => {
+  // prepare-portable-export.mjs copies the Fixer's PowerShell into every Windows installer, and an edited copy shipped
+  // in a stage every manifest called a clean HEAD (review of item 27, 21 Oct 2026).
+  const { root, git } = checkout(t);
+  const fixer = join(root, "scripts", "portable-windows-integration.ps1");
+  write(fixer, "Write-Output 'registered'\r\n"); write(join(root, "scripts", "ui-smoke.mjs"), "console.log('a UI check');\n");
+  git("add", "-A"); git("commit", "-q", "-m", "scripts");
+  write(join(root, "scripts", "ui-smoke.mjs"), "console.log('edited');\n");
+  assert.equal(sourceIdentity(root).dirty, false, "a UI check is not in the installer");
+  write(fixer, "Write-Output 'edited'\r\n");
+  assert.equal(sourceIdentity(root).dirty, true);
+  assert.throws(() => prepareStage({ root, name: "stage", log: () => {} }), /Uncommitted runtime changes[\s\S]*scripts\/portable-windows-integration\.ps1/);
+
+  write(fixer, "Write-Output 'registered'\r\n");
+  const { dest } = prepareStage({ root, name: "stage", log: () => {} });
+  assert.equal(sourceIdentity(dest).dirty, false);
+  write(join(dest, "scripts", "portable-windows-integration.ps1"), "Write-Output 'edited in the stage'\r\n");
+  assert.equal(sourceIdentity(dest).dirty, true, "a stage whose packaging script was edited is not its commit any more");
+});
+
+test("every script release.mjs runs, imports or copies into the installer counts as a build input", () => {
+  const scripts = new URL("../scripts/", import.meta.url), seen = new Set(), queue = ["release.mjs"];
+  while (queue.length) {
+    const name = queue.shift();
+    if (seen.has(name)) continue;
+    seen.add(name);
+    if (!name.endsWith(".mjs")) continue;
+    const source = readFileSync(new URL(name, scripts), "utf8");
+    for (const match of source.matchAll(/(?:from |import\(|new URL\()\s*["']\.\/([^"']+)["']|join\(root, ["']scripts\/([^"']+)["']\)/g)) queue.push(match[1] ?? match[2]);
+  }
+  assert.ok(seen.has("portable-windows-integration.ps1") && seen.has("bundle.mjs"), [...seen].join());
+  for (const name of seen) assert.match(`scripts/${name}`, BUILD_INPUTS, `scripts/${name} is packaged or shapes the package; add it to BUILD_INPUTS`);
+  assert.doesNotMatch("scripts/ui-smoke.mjs", BUILD_INPUTS); assert.doesNotMatch("tests/release-stamp.test.mjs", BUILD_INPUTS);
 });
 
 test("delivery copies only the installers of the stage's commit and BUILD_ID, and never over a delivered release", t => {

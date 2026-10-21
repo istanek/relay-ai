@@ -37,9 +37,11 @@ release and no installer named its commit. The versioned flow, for a release:
 
 `--skip-build` repackages an existing `.next-release` only when its stamp matches:
 same version, same BUILD_ID, and the same runtime sources (`app`, `lib`, `electron`,
-`extensions`, `public`, `build` and the root config files, compared by content, so a
-docs-only commit does not force a rebuild). A build without a stamp, such as any
-made before this, is refused.
+`extensions`, `public`, `build`, the root config files and the scripts that build
+and package the installer, such as `release.mjs`, `bundle.mjs` and the Fixer's
+`portable-*.ps1`, compared by content, so a docs-only commit does not force a
+rebuild). The same list decides whether a tree is dirty. A build without a stamp,
+such as any made before this, is refused.
 
 `scripts/release.mjs` creates separate architecture-specific artifacts and verifies
 the native canvas/sharp dependencies against `package-lock.json` integrity values.

@@ -17,8 +17,14 @@ import { join, resolve } from "node:path";
 
 export const SOURCE_RECORD = "release-source.json";
 export const BUILD_STAMP = "relay-build.json";
-/** What the Next build and the packaged app are made of. Docs, tests and scripts change nothing in an installer. */
-export const BUILD_INPUTS = /^(?:(?:app|lib|electron|extensions|public|build)\/|(?:package\.json|package-lock\.json|next\.config\.ts|tsconfig\.json|proxy\.ts|instrumentation\.ts)$)/;
+/**
+ * What the Next build and the installer are made of. Docs and tests change nothing in an installer, and neither do
+ * most scripts; the ones that build and package it do. bundle.mjs shapes the build, release.mjs and what it runs decide
+ * what is packaged, and the Fixer's two PowerShell scripts are copied into every Windows installer. Without them here,
+ * an uncommitted edit to one shipped in a build every manifest called a clean HEAD (review of item 27, 21 Oct 2026).
+ * tests/release-stamp.test.mjs fails when release.mjs starts using a script this does not name.
+ */
+export const BUILD_INPUTS = /^(?:(?:app|lib|electron|extensions|public|build)\/|scripts\/(?:bundle|standalone-cleanup|release|release-audit|release-stamp|nsis-extraction|prepare-portable-export|portable-fixer-icon)\.mjs$|scripts\/portable-(?:local-launcher|windows-integration)\.ps1$|(?:package\.json|package-lock\.json|next\.config\.ts|tsconfig\.json|proxy\.ts|instrumentation\.ts)$)/;
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const samePath = (a, b) => process.platform === "win32" ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b);
