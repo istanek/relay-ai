@@ -184,3 +184,31 @@ Chromium's `--host-resolver-rules` maps the fixture CDN names
 a closed loopback port, so the CDN page passes with `externalRequests`, and the
 404 and unreachable variants fail with the URL in `errors`.
 Proof and app-only screenshot stay under ignored `tests/.tmp/native-http-perimeter-*`.
+
+## fetch_page
+
+`fetch_page` reads a page the model names, so it has its own outbound boundary
+(2026-10-21, `lib/pageFetch.ts`). Before that it checked only the scheme,
+followed redirects anywhere and buffered any body whole, so text injected into a
+page or an email could have the model read a local model server, ComfyUI, a
+router or an intranet page and send it on with a second fetch.
+
+- Every hop, the first and each redirect (at most five, followed by hand), is
+  resolved first, and every address must be public (`publicAddress` in
+  `lib/publicDownload.ts`). The connection is pinned to the checked addresses,
+  so a name that answers differently a moment later (DNS rebinding) does not
+  reach this machine.
+- A loopback or private host is read only when the user's own message in the
+  conversation names it (`userNamedHost`; for a delegated or coding worker,
+  the conversation that started it). Page text, tool results and the model's
+  own words do not count. Otherwise the error points the model to the browser
+  tool.
+- At most 5 MiB of the decompressed body is read (`truncated` says so).
+- The window's browser (`electron/page-renderer.js`), used when plain HTTP
+  gets a 403 or an unrun script page, is tried only after these checks pass and
+  never for a local host the user named. It runs in a sandboxed, throwaway,
+  cache-less session that refuses every permission (`openExternal`
+  included), device, download and pop-up, keeps navigation on http(s), and
+  cancels requests to loopback and private addresses, and pages or frames whose
+  host name resolves to one. Chromium resolves names itself there, so that last
+  check is not pinned.

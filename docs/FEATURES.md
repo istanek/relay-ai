@@ -286,7 +286,9 @@ fresh checks itself before completion, even when the worker reports success.
 - **Web search** through Ollama's hosted search service (needs an Ollama account key; works
   independently of the chat model).
 - **X.com search**, with a per-run cap on passes.
-- **Fetch a page** as text.
+- **Fetch a page** as text. Public web addresses only: a page on this computer or your local
+  network is read only when your own message names its address, and every redirect is checked
+  the same way. At most 5 MB of a page is read.
 - **A real browser** the agent drives — follows links, fills forms, reads what rendered. Requests
   are policed at the network: the app's own server and your model servers are blocked outright,
   and anything else can be set to ask. You see the page it is looking at.
