@@ -94,6 +94,26 @@ Important invariants and lifecycle details:
   survive with null sources; workspace artifacts and independent Obsidian
   exports survive. Key/value Google provenance has no cascade FK and is not
   removed by this deletion path.
+- What a deletion removes is the statement list of `conversationRowDeletes()`,
+  run on the live database and, when the DELETE carries `backups=1` (the "Also
+  remove it from backups" choice, off by default), on a copy of each daily
+  backup that holds the family (`requestBackupRemoval()` in
+  `lib/dbBackup.ts`). The DELETE only saves the request (setting
+  `db.backup.removals`) and answers with a `job` number; the backups are
+  rewritten in the background, because the server shares the Electron main
+  thread. Per backup the main thread reads it read-only (does it hold the
+  family, which tables it has) and a worker thread copies it, runs the
+  statements on the copy in one transaction with its rollback journal in
+  memory and the FTS5 secure delete older backups lack, and writes it out with
+  `VACUUM INTO` under a temporary name; the main thread checks that file and
+  renames it over the backup with its date kept. A backup is never edited in
+  place. With `forget=1` too, the family's notes go from the copy as well.
+  `GET /api/backups` reports `removal` (requested, done, the running pass's
+  count, the last passes' results), which the page and Diagnostics follow; the
+  daily copy and a restore wait while it runs. Shutdown gives it up to 30 s;
+  `startScheduler()` calls `resumeBackupRemoval()`, which deletes the
+  `.removing` leftovers of an interrupted pass and runs what is still saved.
+  The portable Fixer takes no daily backups.
 - Historical bot snapshots and current profile configuration serve different
   purposes. A row's displayed author does not imply that a deleted/edited bot
   still has its old model or service grant.

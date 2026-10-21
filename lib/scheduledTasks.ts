@@ -1,4 +1,4 @@
-import { backupDatabaseIfDue } from "./dbBackup";
+import { backupDatabaseIfDue, resumeBackupRemoval } from "./dbBackup";
 import { addMessage, createConversation, db, getRun, newId, recoverInterruptedRuns } from "./db";
 import { beginRun, stopRun } from "./runs";
 import { executeRun } from "./execution";
@@ -244,6 +244,8 @@ export function schedulerRunning() { return Boolean(shared.sparkTaskTimer) && !s
 export function startScheduler() {
   if (shared.sparkTaskTimer || shared.sparkTaskStopped) return;
   db();
+  // Before the first tick's daily copy: what a removal from the backups left when the app quit in its middle.
+  resumeBackupRemoval();
   shared.sparkTaskTimer = setInterval(() => { try { tickTasks(); } catch (error) { console.error("Task scheduler:", String(error)); log("error", "task.tick_failed", describeError(error)); } }, 5000);
   shared.sparkTaskTimer.unref();
   shared.__sparkStopScheduler = stopScheduler;

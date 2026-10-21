@@ -22,7 +22,7 @@ import ApprovalMode from "./ApprovalMode";
 import CodingWorkerActivity from "./CodingWorkerActivity";
 import Dictation from "./Dictation";
 import { useDialogFocus } from "./useDialogFocus";
-import { deferredDeletes, serverHolds } from "@/lib/undoableDelete";
+import { backupRemovalNotice, chatDeleteQuery, deferredDeletes, followBackupRemoval, serverHolds, UNDO_HOLD_RENEW_MS, type ChatDeleteChoice } from "@/lib/undoableDelete";
 import { ATTACHMENT_ACCEPT } from "@/lib/attachmentTypes";
 import AgentProfile from "./AgentProfile";
 import { ExportObsidianButton } from "./ObsidianSettings";
@@ -161,8 +161,8 @@ function ContinuedMarker({ text }: { text: string }) {
   return <details className="sp-said sp-continued"><summary>Continued · addressing the review</summary><p>{text}</p></details>;
 }
 
-/** A chat on its way out (lib/undoableDelete.ts): wasActive reopens it on Undo. */
-type PendingChatDelete = { id: string; title: string; forget: boolean; wasActive: boolean };
+/** A chat on its way out (lib/undoableDelete.ts): wasActive reopens it on Undo; backups takes it out of the daily copies too. */
+type PendingChatDelete = { id: string; title: string; forget: boolean; backups: boolean; wasActive: boolean };
 
 type ChatTurnProps = {
   turn: Turn; bot: BotProfile; historical: boolean; canContinue: boolean;
@@ -229,6 +229,7 @@ export default function Home() {
   /** A chat whose deletion is waiting to be confirmed, because it taught the active bot something. */
   const [chatToDelete, setChatToDelete] = useState<{ id: string; title: string; memories: number; keys: string[] } | null>(null);
   const [forgetToo, setForgetToo] = useState(false);
+  const [backupsToo, setBackupsToo] = useState(false);
   const [deleteRecovery, setDeleteRecovery] = useState<DeleteRecovery | null>(null);
   const lastBotChats = useRef<Record<string, string>>({});
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -276,6 +277,8 @@ export default function Home() {
   const [uploading, setUploading] = useState(false);
   const uploadsInFlight = useRef(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  /** How far taking a deleted chat out of the backups is, which the server does after the deletion (lib/dbBackup.ts). */
+  const [backupNote, setBackupNote] = useState<string | null>(null);
   /** Messages typed while the agent works (lib/steering.ts): shown above the composer until the agent takes them. */
   const [queued, setQueued] = useState<{ id: string; content: string }[]>([]);
   const [followUp, setFollowUp] = useState<{ conversationId: string; text: string } | null>(null);
@@ -758,8 +761,24 @@ export default function Home() {
     setTaskToEdit(id); setTasksOpen(true); setAgentSettingsOpen(false);
   };
 
+  // "Also remove it from backups": the server rewrites them in the background once the chat is deleted, and says how
+  // far it is in GET /api/backups. A note above the message box follows it; a backup it could not rewrite is said.
+  const followBackups = useCallback(async (title: string, job: number) => {
+    const note = (text: string) => { setBackupNote(text); return text; };
+    let shown = note(`Removing “${title}” from the backups…`);
+    const outcome = await followBackupRemoval(job, async () => {
+      const response = await fetch("/api/backups", { cache: "no-store" });
+      return response.ok ? (await response.json()).removal ?? null : null;
+    }, ({ checked, total }) => { shown = note(`Removing “${title}” from the backups: ${checked} of ${total} checked…`); });
+    const failure = backupRemovalNotice(title, outcome);
+    if (failure) setUploadError(failure);
+    const done = outcome && !failure ? `“${title}” is out of the backups too.` : null;
+    setBackupNote(current => current === shown ? done : current);
+    if (done) setTimeout(() => setBackupNote(current => current === done ? null : current), 6000);
+  }, []);
+
   const removeConversation = useCallback(
-    async (id: string, forget = false, held?: { title: string }): Promise<string | null> => {
+    async (id: string, choice: ChatDeleteChoice = {}, held?: { title: string }): Promise<string | null> => {
       // A deletion held back for Undo (`held`, lib/undoableDelete.ts) is sent when its time is up, whatever is on screen
       // by then. The run and the file edit these checks are about belong to the open chat, no longer the one being
       // deleted; refused for them, the deletion was dropped without a word and the chat came back (review 2026-10-21).
@@ -770,17 +789,19 @@ export default function Home() {
       if (refusal) { if (held) setUploadError(`“${held.title}” was not deleted. ${refusal}`); return refusal; }
       const navigation = navigationRef.current, report = () => Boolean(held) || navigation === navigationRef.current;
       try {
-        const response = await fetch(`/api/conversations/${encodeURIComponent(id)}${forget ? "?forget=1" : ""}`, { method: "DELETE" });
-        const result = await response.json().catch(() => ({})) as { error?: string; code?: string; operations?: DeleteRecovery["operations"]; deletedConversationIds?: string[] };
+        const response = await fetch(`/api/conversations/${encodeURIComponent(id)}${chatDeleteQuery(choice)}`, { method: "DELETE" });
+        const result = await response.json().catch(() => ({})) as { error?: string; code?: string; operations?: DeleteRecovery["operations"]; deletedConversationIds?: string[]; backups?: { job?: number } };
         if (!response.ok) {
           const message = typeof result.error === "string" ? result.error : "Could not delete this chat. Try again.";
           if (response.status === 409 && result.code === "unresolved_operations" && Array.isArray(result.operations) && result.operations.length) {
-            if (report()) { setDeleteRecovery({ id, forget, error: message, operations: result.operations }); setUploadError(null); }
+            if (report()) { setDeleteRecovery({ id, forget: Boolean(choice.forget), backups: Boolean(choice.backups), error: message, operations: result.operations }); setUploadError(null); }
             return null;
           }
           throw new Error(message);
         }
         setDeleteRecovery(current => current?.id === id ? null : current);
+        // Deleted; its copies in the backups go in the background, followed wherever the user has gone.
+        if (choice.backups && typeof result.backups?.job === "number") void followBackups(held?.title ?? "The chat", result.backups.job);
         const removed = new Set([id, ...(Array.isArray(result.deletedConversationIds) ? result.deletedConversationIds.filter(value => typeof value === "string") : [])]);
         conversationListRevision.current += 1;
         setConversations(current => current.filter(item => !removed.has(item.id)));
@@ -802,7 +823,7 @@ export default function Home() {
         return message;
       }
     },
-    [canLeaveEditor, detachView, loadConversations, running, setActiveId],
+    [canLeaveEditor, detachView, followBackups, loadConversations, running, setActiveId],
   );
 
   const commitRename = useCallback(
@@ -1170,13 +1191,15 @@ export default function Home() {
   const removeRef = useRef(removeConversation);
   useLayoutEffect(() => { removeRef.current = removeConversation; });
   const [pendingDelete, setPendingDelete] = useState<PendingChatDelete | null>(null);
-  const deletes = useMemo(() => deferredDeletes<PendingChatDelete>(item => removeRef.current(item.id, item.forget, { title: item.title }), setPendingDelete), []);
+  /** The Undo clock is stopped: the pointer or the keyboard is on the toast (holdToast). */
+  const [toastHeld, setToastHeld] = useState(false);
+  const deletes = useMemo(() => deferredDeletes<PendingChatDelete>(item => removeRef.current(item.id, { forget: item.forget, backups: item.backups }, { title: item.title }), setPendingDelete), []);
   // The server knows what is held, and deletes it if the app quits within the Undo time (lib/heldDeletions.ts).
   const holdOnServer = useMemo(() => serverHolds(), []);
   useEffect(() => {
     // A window closing within the Undo time still deletes what was asked; keepalive lets the request outlive the page.
     // The desktop app refuses it from a window being torn down, and the server's hold deletes the chat instead.
-    const leave = () => { const item = deletes.take(); if (item) void fetch(`/api/conversations/${encodeURIComponent(item.id)}${item.forget ? "?forget=1" : ""}`, { method: "DELETE", keepalive: true }).catch(() => {}); };
+    const leave = () => { const item = deletes.take(); if (item) void fetch(`/api/conversations/${encodeURIComponent(item.id)}${chatDeleteQuery(item)}`, { method: "DELETE", keepalive: true }).catch(() => {}); };
     window.addEventListener("pagehide", leave);
     return () => window.removeEventListener("pagehide", leave);
   }, [deletes]);
@@ -1184,10 +1207,26 @@ export default function Home() {
     const wasActive = activeIdRef.current === item.id;
     // The chat being read leaves the screen with it, as after a deletion; Undo opens it again.
     if (wasActive) { detachView(); setActiveId(null); }
+    // A new deletion's clock runs (deferredDeletes): the toast it replaces may never have heard the pointer leave.
+    setToastHeld(false);
     deletes.schedule({ ...item, wasActive });
-    holdOnServer(item.id, { forget: item.forget });
+    holdOnServer(item.id, { forget: item.forget, backups: item.backups });
   }, [deletes, holdOnServer, detachView, setActiveId]);
   const undoRemove = () => { const item = deletes.undo(); if (item) holdOnServer(item.id, null); if (item?.wasActive) void openConversation(item.id); };
+  // "Also remove it from backups" in the Undo toast, for every deletion: most go without a dialog (audit item 41).
+  const chooseBackups = (backups: boolean) => { const item = deletes.amend(current => ({ ...current, backups })); if (item) holdOnServer(item.id, { forget: item.forget, backups: item.backups }); };
+  // The Undo time stops while the pointer or the keyboard is on the toast, so its choice can be read and made: for
+  // most chats it is the only place to make it (review 2026-10-21).
+  const holdToast = (reason: "pointer" | "focus", on: boolean) => setToastHeld(on ? deletes.pause(reason) : deletes.resume(reason));
+  useEffect(() => {
+    if (!pendingDelete || !toastHeld) return;
+    // The server keeps a hold for the Undo time and a little more (lib/heldDeletions.ts): told again while the clock is
+    // stopped, so that quitting then still deletes the chat.
+    const renew = () => holdOnServer(pendingDelete.id, { forget: pendingDelete.forget, backups: pendingDelete.backups });
+    renew();
+    const timer = setInterval(renew, UNDO_HOLD_RENEW_MS);
+    return () => clearInterval(timer);
+  }, [pendingDelete, toastHeld, holdOnServer]);
   const askToRemove = useCallback(async (id: string, title: string) => {
     if (running || !canLeaveEditor()) return;
     let learned = { memories: 0, keys: [] as string[] };
@@ -1195,8 +1234,8 @@ export default function Home() {
       const response = await fetch(`/api/conversations/${id}?memories=1`, { cache: "no-store" });
       if (response.ok) learned = await response.json();
     } catch { /* Unreadable: delete as before rather than block on a count. */ }
-    if (!learned.memories) { scheduleRemove({ id, title, forget: false }); return; }
-    setForgetToo(false);
+    if (!learned.memories) { scheduleRemove({ id, title, forget: false, backups: false }); return; }
+    setForgetToo(false); setBackupsToo(false);
     setChatToDelete({ id, title, memories: learned.memories, keys: learned.keys || [] });
   }, [running, canLeaveEditor, scheduleRemove]);
 
@@ -1522,7 +1561,7 @@ export default function Home() {
       {tasksOpen && <TasksPanel key={`${activeBotId}:${taskToEdit || "list"}`} bot={activeBot} initialTaskId={taskToEdit} endpoints={endpoints ?? []} choice={choice} workspace={workspace?.root} onClose={() => setTasksOpen(false)} onOpenConversation={id => { if (canLeaveEditor()) { setTasksOpen(false); void openConversation(id); } }} />}
       {agentSettingsOpen && <AgentSettings selectedConnectionId={pickedModel?.endpoint} onBotsImported={setBots} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { void openConversation(id); }} leaveAsked={settingsLeaveAsked} onDirtyChange={onSettingsDirty} localModels={localModelsPanel} localConnection={localConnection} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} section={settingsSection} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { catalogRequest.current?.abort(); setLocalConnection(null); setSettingsRevision(value => value + 1); }} />}
           {deleteRecovery && <DeleteConversationRecovery key={`${deleteRecovery.id}:${deleteRecovery.forget}`} recovery={deleteRecovery} disabled={running}
-            onClose={() => setDeleteRecovery(null)} onOpenConversation={id => { setTasksOpen(false); void openConversation(id); }} onRetry={() => removeConversation(deleteRecovery.id, deleteRecovery.forget)} />}
+            onClose={() => setDeleteRecovery(null)} onOpenConversation={id => { setTasksOpen(false); void openConversation(id); }} onRetry={() => removeConversation(deleteRecovery.id, { forget: deleteRecovery.forget, backups: deleteRecovery.backups })} />}
           <ResizableReviewLayout hidden={agentSettingsOpen || tasksOpen} panel={reviewTarget && <CodeReview target={reviewTarget} onClose={closeReview} onEditLockChange={onEditLockChange} notice={reviewNotice} />}>
           <div className={cx("sp-panel", visibleTurns.length === 0 && !loadingChat && !delegation && !historicalBotView && "sp-chat-empty")}>
             {delegation && <div className="sp-delegated-session" role="region" aria-label="Delegated session">
@@ -1577,9 +1616,9 @@ export default function Home() {
                   return data.conversation.id;
                 }} />
               <div className="sp-composer">
-                {(pending.length > 0 || uploading || uploadError) && <div className="sp-staged">
+                {(pending.length > 0 || uploading || uploadError || backupNote) && <div className="sp-staged">
                   <AttachmentChips items={pending} onRemove={id => setPending(current => current.filter(item => item.id !== id))} />
-                  {uploading && <p className="sp-staged-note">Reading…</p>}{uploadError && <p className="sp-staged-error" role="alert">{uploadError}</p>}
+                  {uploading && <p className="sp-staged-note">Reading…</p>}{backupNote && <p className="sp-staged-note" role="status">{backupNote}</p>}{uploadError && <p className="sp-staged-error" role="alert">{uploadError}</p>}
                 </div>}
                 {editingHere && <div className="sp-editing-note" role="status"><span>Editing your last message. Sending it replaces that message and its answer.</span><button type="button" onClick={() => { if (draft === editing?.text) setDraft(""); setEditing(null); }}>Cancel edit</button></div>}
                 {queued.length > 0 && <div className="sp-queued" role="list" aria-label="Queued messages">
@@ -1643,10 +1682,10 @@ export default function Home() {
           <p><strong>{chatToDelete.title}</strong></p>
           <p className="sp-modal-note">
             The messages and the run records are erased from the chat database. Copies remain in the last 7 daily
-            backups — one is taken on each day the app starts, so they can reach back weeks — and in any database an
-            earlier restore set aside; restoring a backup in Settings › Diagnostics brings them back. Files in the
-            workspace stay where they are, and so does what the bot learned here — a memory outlives the chat it came
-            from, which is what makes it a memory.
+            backups — one is taken on each day the app starts, so they can reach back weeks — unless you also remove
+            it from them below, and in any database an earlier restore set aside; restoring a backup in
+            Settings › Diagnostics brings them back. Files in the workspace stay where they are, and so does what the
+            bot learned here — a memory outlives the chat it came from, which is what makes it a memory.
           </p>
           <label className="sp-agent-field"><span>Also forget what was learned here</span>
             <input type="checkbox" aria-label="Also forget what was learned here" checked={forgetToo} onChange={event => setForgetToo(event.target.checked)} />
@@ -1657,9 +1696,18 @@ export default function Home() {
             They can also be removed one at a time in Settings › Identity &amp; memory — but only from here can they be
             found by the chat they came from, because deleting it clears that link.
           </p>
+          <label className="sp-agent-field"><span>Also remove it from backups</span>
+            <input type="checkbox" aria-label="Also remove it from backups" checked={backupsToo} onChange={event => setBackupsToo(event.target.checked)} />
+          </label>
+          <p className="sp-modal-note">
+            Off unless you tick it, because the backups are how a chat deleted by mistake comes back. Ticked, each backup
+            that holds this chat is rewritten without it{forgetToo ? " and without what it taught" : ""} once the chat is
+            deleted. That runs in the background, with a note above the message box until it is done; if the app is
+            closed first, it is finished the next time the app starts.
+          </p>
           <footer>
             <button type="button" data-autofocus onClick={() => setChatToDelete(null)}>Cancel</button>
-            <button type="button" className="sp-delete-model-confirm" onClick={() => { const target = chatToDelete; setChatToDelete(null); scheduleRemove({ id: target.id, title: target.title, forget: forgetToo }); }}>
+            <button type="button" className="sp-delete-model-confirm" onClick={() => { const target = chatToDelete; setChatToDelete(null); scheduleRemove({ id: target.id, title: target.title, forget: forgetToo, backups: backupsToo }); }}>
               {forgetToo ? "Delete and forget" : "Delete chat"}
             </button>
           </footer>
@@ -1723,7 +1771,8 @@ export default function Home() {
         </div>
       )}
 
-      {pendingDelete && <div className="sp-undo-toast" role="status"><span>Deleted “{pendingDelete.title}”{pendingDelete.forget ? " and what it taught" : ""}.</span><button type="button" onClick={undoRemove}>Undo</button><button type="button" className="sp-undo-now" onClick={deletes.flush}>Delete now</button></div>}
+      {pendingDelete && <div className="sp-undo-toast" role="status" onPointerEnter={() => holdToast("pointer", true)} onPointerLeave={() => holdToast("pointer", false)}
+        onFocus={() => holdToast("focus", true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) holdToast("focus", false); }}><span>Deleted “{pendingDelete.title}”{pendingDelete.forget ? " and what it taught" : ""}.</span><label className="sp-undo-backups"><input type="checkbox" checked={pendingDelete.backups} onChange={event => chooseBackups(event.target.checked)} />Also remove it from backups</label><button type="button" onClick={undoRemove}>Undo</button><button type="button" className="sp-undo-now" onClick={deletes.flush}>Delete now</button></div>}
       {chatSearchOpen && <ChatSearch onSelect={openSearchResult} onClose={() => setChatSearchOpen(false)} />}
     </ResizableChatLayout>
     </CodeReviewContext.Provider>

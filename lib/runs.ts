@@ -87,6 +87,7 @@ export function stopAllRuns() {
 
 (globalThis as typeof globalThis & { __sparkChatStopRuns?: () => void }).__sparkChatStopRuns = stopAllRuns;
 
+const BACKUP_REMOVAL_GRACE_MS = 30_000;
 async function shutdown() {
   const quitting = Date.now();
   log("info", "app.shutdown", { activeRuns: active().size });
@@ -99,6 +100,12 @@ async function shutdown() {
   // A chat deleted within its Undo time, from a window that has just closed (lib/heldDeletions.ts). After the runs:
   // the deletion refuses a chat whose task is still running.
   try { const { deleteHeldChats } = await import("./heldDeletions"); await deleteHeldChats(quitting); } catch { /* The chat stays, as before. */ }
+  // A removal from the backups, asked for by one of those or still at work, runs on a worker thread (lib/dbBackup.ts).
+  // It gets a while to finish; what it has not finished by then, the next start does.
+  try {
+    const { settleBackupRemoval } = await import("./dbBackup");
+    await Promise.race([settleBackupRemoval(), new Promise(resolve => setTimeout(resolve, BACKUP_REMOVAL_GRACE_MS).unref())]);
+  } catch { /* The next start finishes it. */ }
   // A run that did not end in time still loses its background processes before the app goes.
   const { stopAllBackgroundCommands } = await import("./backgroundCommands");
   await stopAllBackgroundCommands();
