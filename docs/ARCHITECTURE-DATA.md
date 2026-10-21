@@ -718,7 +718,14 @@ and stdio servers.
 [`lib/mcpRuntime.ts`](../lib/mcpRuntime.ts) prepares private Node/npx or
 Python/uvx helper environments for recognized launchers. npm install scripts
 are disabled in the helper path; pinned uv bootstrapping is separate from the
-requested server package. These helpers and installed MCP servers still execute
+requested server package. The built-in ComfyUI server pins its package and the
+SDK and adds `--exclude-newer 2026-10-08T05:07:07Z` (`COMFYUI_RESOLVED_AT`,
+`lib/mcpBuiltIn.ts`, 2026-10-21), so uv resolves everything those pull in as
+of the moment the pins were committed and every install gets the same set.
+That resolution has not been run since the cutoff was added (it needs PyPI):
+check it once online on Windows ARM64 with a fresh `agent/mcp/comfyui` folder
+(enable, Connect, tools listed) before a release. A copy of the server saved
+before then keeps its own arguments. These helpers and installed MCP servers still execute
 as the user's OS account. Arbitrary executable configurations are not confined
 to the bot's selected workspace by an OS sandbox.
 

@@ -6,7 +6,8 @@ import { tempWorkspace } from "./helpers.mjs";
 import { closeDb } from "../lib/db.ts";
 import { disconnectMcp, listMcpTools, mcpServers, publicMcpServers, removeMcpServer, saveMcpServer } from "../lib/mcpServers.ts";
 import { availableTools } from "../lib/tools.ts";
-import { BUILT_IN_MCP_SERVERS } from "../lib/mcpBuiltIn.ts";
+import { BUILT_IN_MCP_SERVERS, COMFYUI_RESOLVED_AT } from "../lib/mcpBuiltIn.ts";
+import { uvxLaunch } from "../lib/mcpRuntime.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -30,8 +31,9 @@ test("a profile that has configured nothing already has ComfyUI", () => {
   assert.equal(server.transport, "stdio");
   // uvx is one of the two launchers lib/mcpRuntime.ts bootstraps, so the first Connect installs the package itself.
   assert.equal(server.command, "uvx");
-  // Pinned: the server is unmaintained against a moving SDK, and an unpinned resolve is what broke 1.5.0.
-  assert.deepEqual(server.args, ["--with", "mcp[cli]==1.9.4", "hh-mcp-comfyui==2025.7.1.1"]);
+  // Pinned: the server is unmaintained against a moving SDK, and an unpinned resolve is what broke 1.5.0. The cutoff
+  // pins what those two pull in (below).
+  assert.deepEqual(server.args, ["--exclude-newer", COMFYUI_RESOLVED_AT, "--with", "mcp[cli]==1.9.4", "hh-mcp-comfyui==2025.7.1.1"]);
   assert.ok(!server.args.some(arg => arg.endsWith("@latest")), "nothing floats");
   assert.equal(server.env.COMFYUI_API_BASE, "http://127.0.0.1:8188");
   assert.deepEqual(server.requiredEnv, [], "nothing to fill in");
@@ -40,6 +42,27 @@ test("a profile that has configured nothing already has ComfyUI", () => {
   // inside the throwaway uv archive it would otherwise use.
   assert.equal(server.env.COMFYUI_WORKFLOWS_DIR, join(process.env.SPARK_AGENT_HOME || join(root, "agent"), "mcp", "comfyui", "workflows"));
   assert.equal(server.token, "");
+});
+
+// The two pins fixed the server and the SDK, but uvx resolved everything they pull in afresh on every install
+// (2026-10-21). Only the launch line is checked here: whether that resolution installs needs PyPI, and has to be tried
+// once online on Windows ARM64 (lib/mcpBuiltIn.ts).
+test("ComfyUI's launch line has uv resolve as of a fixed moment, given before the package, inside the server's own folder", async () => {
+  const root = setup();
+  const folder = join(root, "agent", "mcp", "comfyui"), bin = join(folder, ".venv", process.platform === "win32" ? "Scripts" : "bin");
+  const launch = uvxLaunch(comfy(), folder);
+  assert.equal(launch.command, join(bin, process.platform === "win32" ? "uvx.exe" : "uvx"));
+  // uvx reads its own options before the package it runs; after it they would be the server's arguments.
+  assert.deepEqual(launch.args, ["--exclude-newer", "2026-10-08T05:07:07Z", "--with", "mcp[cli]==1.9.4", "hh-mcp-comfyui==2025.7.1.1"]);
+  // An instant in UTC, so it is the same cutoff in every time zone (uv reads a bare date in the local one), and after
+  // both pinned releases, or uv could not pick them.
+  assert.match(COMFYUI_RESOLVED_AT, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+  assert.ok(Date.parse(COMFYUI_RESOLVED_AT) > Date.parse("2025-07-02T00:00:00Z"));
+  assert.deepEqual([launch.env.UV_CACHE_DIR, launch.env.UV_TOOL_DIR, launch.env.UV_PYTHON], [join(folder, "uv-cache"), join(folder, "uv-tools"), join(bin, process.platform === "win32" ? "python.exe" : "python")]);
+  assert.equal(launch.env.COMFYUI_API_BASE, "http://127.0.0.1:8188");
+  // Turning it on in Settings saves a copy, and the copy launches the same way.
+  await saveMcpServer({ ...publicMcpServers().find(server => server.id === "comfyui"), enabled: true });
+  assert.deepEqual(uvxLaunch(comfy(), folder).args, launch.args);
 });
 
 test("off by default: no MCP tool is offered, and nothing is installed or launched until the user enables it", async () => {

@@ -429,8 +429,10 @@ be typed again, as with a bearer token.
 usual `http://127.0.0.1:8188`. Start ComfyUI, choose Edit, turn on **Enabled for agent** and save,
 then choose Connect, and the app fetches what the server needs on its own; nothing is downloaded
 before that. It stays off until you turn it on, because once it is on the agent can start it, and
-the first start installs its Python packages. If yours runs on another machine or port, change
-the address in the same place. You can also disable or remove it, and it stays gone.
+the first start installs its Python packages: the versions it pins, and everything else as PyPI
+had it early on 8 October 2026 (UTC), so every installation gets the same set. If yours runs on
+another machine or port, change the address in the same place. You can also disable or remove it,
+and it stays gone.
 
 That server **runs your workflows and brings none of its own**, so until there is at least one
 workflow in the folder named under *Server settings*, its two tools have nothing to run. Export a
