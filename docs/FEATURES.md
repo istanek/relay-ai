@@ -447,6 +447,12 @@ until you resume it. History for each task shows its last 20 runs.
 actions or automatically rewrite the answer. Uncertainty stays in the review details; deterministic
 file and command checks can still trigger repairs.
 
+**Settings → Jev, X & search** has **Use Jev** (which needs its API key) and, under it, one switch for
+each of its three jobs: **Routing and request checks** before the work starts, **Suggestions and
+content checks** during it (including the order of search results), and **Final answer review**
+after it. Turning off the final review keeps the other two. Settings saved before the split keep
+all three on or off, as the single switch had them.
+
 It can also suggest an enabled skill or permitted tool group, and flag suspicious
 instructions in selected external pages or text documents. These checks are bounded
 and advisory: they do not grant permissions, remove tools, execute skills or certify

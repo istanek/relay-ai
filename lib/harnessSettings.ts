@@ -22,7 +22,24 @@ export function harnessSettings(): HarnessSettings {
     approvalMode: saved.approvalMode === "ask" ? "ask" : "auto",
     // On unless turned off: the agent's tools can only open what is in the workspace.
     saveAttachments: typeof saved.saveAttachments === "boolean" ? saved.saveAttachments : process.env.AGENT_SAVE_ATTACHMENTS !== "false",
+    // Settings saved before these existed had one switch for all three, typeSafeEnabled: each follows it until changed.
+    jevStartChecks: saved.jevStartChecks !== false,
+    jevAssistance: saved.jevAssistance !== false,
+    jevAnswerReview: saved.jevAnswerReview !== false,
   };
+}
+
+export type JevPart = "start" | "assist" | "review";
+
+/**
+ * Whether one of Jev's jobs runs. One switch labelled "Review completed answers" used to turn off routing,
+ * clarification, skill suggestions, content checks and search re-ranking as well, so keeping the useful early checks
+ * meant keeping the noisy final review (docs/JEV-AUDIT-2026-10-11.md, audit 2026-10-21). typeSafeEnabled is Jev
+ * itself, which needs its key; each part can be turned off under it.
+ */
+export function jevEnabled(part: JevPart, settings: HarnessSettings = harnessSettings()): boolean {
+  if (!settings.typeSafeEnabled) return false;
+  return part === "start" ? settings.jevStartChecks : part === "assist" ? settings.jevAssistance : settings.jevAnswerReview;
 }
 
 export function saveHarnessSettings(settings: HarnessSettings) { setSetting("harness.settings", JSON.stringify(settings)); }

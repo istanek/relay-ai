@@ -6,7 +6,7 @@ import { mcpServers } from "./mcpServers";
 import { knownSecretValues } from "./secretValues";
 import { isSecretMarker } from "./secretStore";
 import { getAgentState, getJudgment, listMessages, listAttachments, imageAttachmentCounts, saveJudgment } from "./db";
-import { harnessSettings } from "./harnessSettings";
+import { harnessSettings, jevEnabled, type JevPart } from "./harnessSettings";
 import { combinedSignal, excerpt, wait, boundedNumber } from "./limits";
 import { reviewEvidence, researchEvidence, RESEARCH_TOOLS } from "./reviewEvidence";
 import { prepareResearchChecks } from "./researchChecks";
@@ -246,6 +246,9 @@ export type StartAnswer =
 
 const START_TIMEOUT_MS = 2500, START_STATE_CEILING = 8000;
 
+/** The switch a judgment belongs to: before the work (routing, clarification, checkability, the plan) or help during it. */
+const jevPart = (purpose: string): JevPart => purpose.startsWith("start_") || purpose === "plan_review" ? "start" : "assist";
+
 export async function judgeStart(input: {
   purpose: string;
   request: string;
@@ -259,7 +262,7 @@ export async function judgeStart(input: {
   metered?: boolean;
 }): Promise<Record<string, StartAnswer> | null> {
   const settings = harnessSettings();
-  if (!settings.typeSafeEnabled || !Object.keys(input.questions).length) return null;
+  if (!jevEnabled(jevPart(input.purpose), settings) || !Object.keys(input.questions).length) return null;
   // The same rule the end-of-run review follows: a conversation carrying connected-account content is never shown to
   // the optional reviewer. The front call reads the user's own words, which is exactly where that content arrives.
   if (input.conversationId && hasGoogleSources(input.conversationId)) return null;

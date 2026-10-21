@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { getRun, listMessages } from "./db";
-import { harnessSettings } from "./harnessSettings";
+import { jevEnabled } from "./harnessSettings";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { listSkills, readSkill } from "./skills";
 import { TOOL_GROUPS } from "./toolMetadata";
@@ -23,7 +23,7 @@ function clip(text: string, bytes: number) {
 }
 function skipReason(ctx: AssistanceContext, reserve = 3) {
   if (ctx.signal?.aborted) return "cancelled";
-  if (!harnessSettings().typeSafeEnabled) return "disabled";
+  if (!jevEnabled("assist")) return "disabled";
   if (hasGoogleSources(ctx.conversationId)) return "connected_account_content";
   if (!ctx.runId || getRun(ctx.runId)?.status !== "running") return "no_active_task";
   if ((taskRequestAllowance(ctx.runId)?.usableRequests ?? 0) <= reserve) return "answer_budget_reserved";

@@ -146,7 +146,7 @@ smoke: try {
   await dialog.getByLabel("Serper API key", { exact: true }).fill("ui-serper-placeholder");
   await dialog.getByLabel("Search provider", { exact: true }).selectOption("duckduckgo");
   await dialog.getByLabel("TypeSafe API key", { exact: true }).fill("ui-placeholder-secret");
-  await dialog.getByLabel("Review completed answers", { exact: true }).check();
+  await dialog.getByLabel("Use Jev", { exact: true }).check();
   const output = join(root, "tests/.tmp/ui-artifacts"); mkdirSync(output, { recursive: true });
   // Capture only this test application's own surface, never the desktop.
   const screenshot = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));

@@ -319,7 +319,13 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
         </div>}
         {tab === "services" && <div className="sp-agent-fields">
           <h3>Jev · TypeSafe</h3>
-          <label className="sp-agent-field"><span>Review completed answers</span><input type="checkbox" checked={settings.typeSafeEnabled} onChange={event => setSettings({ ...settings, typeSafeEnabled: event.target.checked })} /></label>
+          {/* One switch here, labelled "Review completed answers", used to turn off all of Jev, routing and suggestions
+              included (audit 2026-10-21). Jev itself, then its three jobs, each on its own. */}
+          <label className="sp-agent-field"><span>Use Jev</span><input type="checkbox" checked={settings.typeSafeEnabled} onChange={event => setSettings({ ...settings, typeSafeEnabled: event.target.checked })} /></label>
+          {([["jevStartChecks", "Routing and request checks", "Before the work starts: which bot handles a task, whether a request needs a question first, whether its result can be checked, and the plan's criteria."],
+            ["jevAssistance", "Suggestions and content checks", "During the work: an enabled skill or tool group to use, suspicious instructions in pages and documents, and the order of search results."],
+            ["jevAnswerReview", "Final answer review", "After the work: the answer is judged against its evidence, and a concern marks the task for your review."]] as const).map(([key, label, note]) =>
+            <label className="sp-check-field" key={key}><input type="checkbox" checked={settings[key]} disabled={!settings.typeSafeEnabled} onChange={event => setSettings({ ...settings, [key]: event.target.checked })} /><span>{label}<small>{note}</small></span></label>)}
           <KeyField label="TypeSafe API key" configured={keyConfigured} value={typeSafeKey} removed={removeTypeSafeKey} onChange={(key, removed) => { setTypeSafeKey(key); setRemoveTypeSafeKey(removed); if (removed) setSettings({ ...settings, typeSafeEnabled: false }); }} />
           <label className="sp-agent-field"><span>Jev model version</span><input value={settings.typeSafeModel} onChange={event => setSettings({ ...settings, typeSafeModel: event.target.value })} /></label>
           <p className="sp-modal-note">Jev provides advisory checks against tool results and task criteria. Its review keeps the original answer and does not trigger an automatic rewrite. When it cannot judge, the task still completes, marked "Jev: not verified"; a concern, an explained blocker or a judgment leaning toward a problem marks it for your review. You can choose to continue the task. The default jev-1.13.0 is the version these checks were written for; jev-latest follows new releases, whose judgments can shift.</p>
