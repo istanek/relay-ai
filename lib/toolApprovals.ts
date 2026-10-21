@@ -20,6 +20,8 @@ import { log } from "./log";
 import { codingParentRun } from "./codingOrchestrationState";
 import { assertComputerToolAccess } from "./computerAccess";
 import { assertProjectCheckInputs, type ProjectCheckPlan } from "./projectChecks";
+import { untrustedContentRisk } from "./untrustedContent";
+import { isCodingWorker, isWorker } from "./workerPolicy";
 
 type Pending = { request: ToolApprovalRequest; decide: (approved: boolean) => void; verify: () => string };
 const shared = globalThis as typeof globalThis & { sparkToolApprovals?: Map<string, Pending> };
@@ -217,11 +219,16 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   // workspace, power, disks or registry, the app's saved keys, or an encoded command; and for a script that reaches
   // for the keys, before it is written.
   const written = writtenText(tool, args);
-  const risk: CommandRisk | null = ask ? null
+  // After Gmail, Drive or Calendar content, or outside content in a scheduled run, some actions pause in Ask and Auto
+  // mode alike, including fetch_page and the browser's open, which otherwise never ask (lib/untrustedContent.ts).
+  const untrusted = untrustedContentRisk(tool, args, context);
+  const risk: CommandRisk | null = (ask ? null
     : actionCommands(tool, args, checks).map(command => destructiveCommand(command, workspace)).find((item): item is CommandRisk => Boolean(item))
-      ?? serverRisk(tool, args, workspace) ?? (written ? keyStoreReach(written, { command: false, workspace }) : null);
+      ?? serverRisk(tool, args, workspace) ?? (written ? keyStoreReach(written, { command: false, workspace }) : null)) ?? untrusted;
   if (!ask && !risk) return;
-  if (!["control_shared_window", "write_file", "edit_file", "run_command", "mcp_call", "ensure_runtime", "install_skill", "install_mcp_server", "create_bot", "update_bot"].includes(tool) && !checks.length) return;
+  if (!["control_shared_window", "write_file", "edit_file", "run_command", "mcp_call", "ensure_runtime", "install_skill", "install_mcp_server", "create_bot", "update_bot"].includes(tool) && !checks.length && !untrusted) return;
+  // A read-only research worker's approvals reach no card in the parent chat: refuse rather than wait unseen.
+  if (risk === untrusted && untrusted && isWorker() && !isCodingWorker()) throw new Error(`${untrusted.reason} A delegated worker cannot ask for that; return the address to the parent instead. No request was sent.`);
   if (!context.runId) throw new Error("Ask for approval requires an active agent run; no action was executed.");
   const { signal, resume } = pauseRunForApproval(context.runId);
   const request: ToolApprovalRequest = { id: randomUUID(), runId: context.runId, conversationId: context.conversationId,

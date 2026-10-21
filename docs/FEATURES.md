@@ -382,8 +382,15 @@ check what it did, and choose **I have reviewed it · release**.
 Two modes, in **Settings → Agent → Coding approvals**:
 
 - **Auto** — tools run without asking, except the ones that always ask: paid actions, destructive
-  commands, handoffs, and anything reaching for your credentials.
+  commands, handoffs, and anything reaching for your credentials. Auto is the default until you
+  choose.
 - **Ask** — every tool call stops and shows you the exact arguments.
+
+**After untrusted content, in either mode.** Mail, documents and web pages can contain instructions
+written by someone else. Once a chat holds Gmail, Drive or Calendar content, it asks before fetching
+or opening a web address you did not name yourself, before any MCP tool call, and before commands and
+installs. A scheduled task that has read the web asks before commands and installs too. The card says
+why it paused.
 
 An approval card offers **Approve once**, **Approve and stop asking** and **Reject and stop**.
 "Approve and stop asking" switches to Auto from the card itself, without opening settings and
