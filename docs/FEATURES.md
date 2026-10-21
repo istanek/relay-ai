@@ -310,6 +310,11 @@ you stop talking; clicking again ends it immediately, and Esc throws it away. Th
 whatever is already in the box, so speaking is one more way to write a message rather than a mode you
 have to leave.
 
+**C** starts and stops dictation when you are not typing in a text field (Esc in an empty message box
+leaves the box, so C works again), and **Ctrl+Shift+M** works everywhere, including inside the box.
+Neither shortcut does anything while Settings, Tasks or a dialog is open, because the composer and its
+recording indicator are not on screen then.
+
 The silence detection measures the room before it listens for you, so a fan or an open window raises the
 bar rather than ending every recording — but a quiet voice in a loud room can still be cut short, and
 **Settings > Voice** turns it off. A pause in the middle of a long dictation is transcribed as a pause
