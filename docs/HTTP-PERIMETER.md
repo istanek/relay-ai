@@ -51,6 +51,12 @@ mutation requires the exact Origin and appropriate body type. This is explicitly
 the development mode, not a production fallback. `SPARK_CHAT_DEV_URL` must also
 be a loopback HTTP address.
 
+Those checks read headers a client chooses, so `npm run dev` listens on
+`127.0.0.1` only (`next dev -H 127.0.0.1`, 2026-10-21). Before that it listened on
+every interface, and on shared Wi-Fi a LAN client sending a loopback Host and the
+matching Origin could read conversations and start runs. Do not start `next dev`
+without `-H 127.0.0.1` or with another host.
+
 A standalone production server launched outside Electron must supply both:
 
 - `SPARK_HTTP_TOKEN`: a freshly generated 64-character hexadecimal secret;

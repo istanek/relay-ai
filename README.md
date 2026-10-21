@@ -206,6 +206,9 @@ npm ci
 npm run dev -- --port 3210
 ```
 
+The dev server listens on `http://127.0.0.1:3210` only: its development perimeter has no secret
+([HTTP-PERIMETER.md](docs/HTTP-PERIMETER.md)), so keep `-H 127.0.0.1` in the `dev` script.
+
 Configuration is optional through the app's Settings, or copy `.env.example` to
 `.env.local` for local development. Never commit credentials or user databases.
 

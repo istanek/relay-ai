@@ -4036,7 +4036,9 @@ sign-in still needs a configured client and the owner's browser consent.
    request. Record native versus emulated test hosts. Merge after review and build
    a new installer when distributing the fix; a source pull alone is insufficient.
 
-Development server (port 3000 is reserved for another application):
+Development server (port 3000 is reserved for another application). The `dev` script
+listens on `127.0.0.1` only (`next dev -H 127.0.0.1`), because the development
+perimeter has no secret; open `http://127.0.0.1:3210`:
 
 ```powershell
 npm ci

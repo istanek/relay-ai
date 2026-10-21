@@ -68,6 +68,13 @@ test("production fails closed; dev remains local with exact Origin on writes", (
   assert.throws(() => localOrigin("https://remote.test"));
 });
 
+test("the development server listens on loopback only, since its perimeter has no secret", () => {
+  // Without -H, next dev listened on every interface (2026-10-21): a LAN client sending a loopback Host and the
+  // matching Origin passed the header checks above and could read chats and start runs. Only the firewall stood between.
+  const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.match(scripts.dev, /^next dev (?:.* )?(?:-H|--hostname) 127\.0\.0\.1(?: |$)/);
+});
+
 test("the bot folder picker requires an authenticated same-origin JSON POST", () => {
   assert.equal(check(request("/api/bots/folders", "POST")), 200);
   assert.equal(check(request("/api/bots/folders", "POST", { [SESSION_HEADER]: "" })), 401);
