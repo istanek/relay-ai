@@ -4,7 +4,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
-import { closeDb, getSetting } from "../lib/db.ts";
+import { closeDb, createConversation, finishRun, getSetting } from "../lib/db.ts";
+import { beginRun } from "../lib/runs.ts";
 import { mcpOAuthFetch } from "../lib/mcpOAuth.ts";
 import { cancelMcpSignIn, disconnectMcp, listMcpTools, mcpRequirements, mcpServers, publicMcpServers, removeMcpServer, saveMcpServer, signOutMcpServer, startMcpSignIn } from "../lib/mcpServers.ts";
 import { registerMcpFromAgent } from "../lib/mcpSetup.ts";
@@ -34,24 +35,29 @@ function setup({ vault = true } = {}) {
     decrypt(id) { if (!secrets.has(id)) throw new Error("vault-private-error"); return secrets.get(id); },
   };
   globalThis.__sparkChatOpenMcpAuthorization = async url => { opened.push(new URL(url)); };
+  return temp.path;
 }
 
 const metadata = base => ({ issuer: base, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`, registration_endpoint: `${base}/register`, revocation_endpoint: `${base}/revoke`,
   response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"], code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"] });
 
 async function mockServer({ metadata: describe = metadata } = {}) {
-  const state = { registrations: [], codes: new Map(), access: new Set(), refresh: new Set(), tokenRequests: [], revocations: [], mcp: [], counter: 0 };
+  // refuse: the MCP endpoint turns every token away while the authorization server keeps issuing them.
+  // tokenDown: the token endpoint answers with a server error, as during an outage.
+  const state = { registrations: [], codes: new Map(), access: new Set(), refresh: new Set(), tokenRequests: [], revocations: [], mcp: [], methods: [], authorizations: [], refuse: false, tokenDown: false, counter: 0 };
   let base = "";
   const server = createServer(async (request, response) => {
     const chunks = []; for await (const chunk of request) chunks.push(chunk);
     const body = Buffer.concat(chunks).toString("utf8"), url = new URL(request.url, base);
     const json = (value, status = 200) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(value)); };
+    if (url.pathname !== "/mcp") state.authorizations.push(request.headers.authorization ?? null);
     if (url.pathname === "/mcp") {
       const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1];
       state.mcp.push(token ?? null);
-      if (!token || !state.access.has(token)) { response.writeHead(401, { "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource/mcp", scope="tools:read"` }); response.end(); return; }
+      if (!token || !state.access.has(token) || state.refuse) { response.writeHead(401, { "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource/mcp", scope="tools:read"` }); response.end(); return; }
       if (request.method !== "POST") { response.writeHead(405); response.end(); return; }
       const message = JSON.parse(body);
+      state.methods.push(message.method);
       if (message.id === undefined) { response.writeHead(202); response.end(); return; }
       return json({ jsonrpc: "2.0", id: message.id, result: message.method === "initialize" ? { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "oauth-fixture", version: "1" } }
         : message.method === "tools/list" ? { tools: [{ name: "echo", inputSchema: { type: "object" } }] } : {} });
@@ -67,6 +73,7 @@ async function mockServer({ metadata: describe = metadata } = {}) {
     }
     if (url.pathname === "/token") {
       const form = new URLSearchParams(body); state.tokenRequests.push(Object.fromEntries(form));
+      if (state.tokenDown) { response.writeHead(503); response.end(); return; }
       if (form.get("grant_type") === "authorization_code") {
         const issued = state.codes.get(form.get("code")); state.codes.delete(form.get("code"));
         const verified = issued && createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") === issued.code_challenge;
@@ -161,6 +168,71 @@ test("A connection refreshes on 401 once, even for concurrent requests, and a re
   await assert.rejects(listMcpTools("remote"), /Remote did not accept the saved sign-in\. Sign in again: Settings → Accounts and MCP → MCP servers → Remote → Sign in/);
   assert.equal(opened.length, 1); assert.equal(mock.state.registrations.length, registrations);
   assert.equal(status().status, "needs_oauth"); assert.equal(status().oauthSignedIn, false); assert.equal(status().authorization, null);
+});
+
+test("A sign-in the server turns away even after a refresh asks for Sign in; a refresh that got no answer keeps it", async () => {
+  setup(); const mock = await mockServer(); await signIn(mock);
+  // The authorization server is down: the saved sign-in may work on the next try, so it stays and the message says so.
+  mock.state.access.clear(); mock.state.tokenDown = true;
+  await assert.rejects(listMcpTools("remote"), /Remote could not renew the saved sign-in: its sign-in server did not answer\. Try again later/);
+  assert.equal(status().status, "error"); assert.equal(status().oauthSignedIn, true);
+  mock.state.tokenDown = false;
+  assert.deepEqual((await listMcpTools("remote")).map(tool => tool.name), ["echo"]);
+
+  // The server turns away even the tokens a refresh just issued, here on a session already open: the message says Sign
+  // in again, and Settings offers Sign in (not only Sign out) because the sign-in no longer counts.
+  mock.state.refuse = true;
+  await assert.rejects(listMcpTools("remote"), /Remote did not accept the saved sign-in\. Sign in again: Settings → Accounts and MCP → MCP servers → Remote → Sign in/);
+  assert.equal(status().status, "needs_oauth"); assert.equal(status().oauthSignedIn, false); assert.equal(status().oauth, true);
+  const requests = mock.state.mcp.length;
+  await assert.rejects(listMcpTools("remote"), /Remote needs you to sign in/); assert.equal(mock.state.mcp.length, requests, "a refused sign-in is not sent again");
+
+  // A new sign-in replaces it; the same refusal on connecting ends the same way.
+  mock.state.refuse = false; await signIn(mock);
+  assert.equal(status().oauthSignedIn, true); assert.deepEqual((await listMcpTools("remote")).map(tool => tool.name), ["echo"]);
+  await disconnectMcp(); mock.state.refuse = true;
+  await assert.rejects(listMcpTools("remote"), /Remote did not accept the saved sign-in\. Sign in again/);
+  assert.equal(status().status, "needs_oauth"); assert.equal(status().oauthSignedIn, false);
+  // Its tokens were kept unsent so that removal can still ask for their revocation.
+  await removeMcpServer("remote");
+  assert.equal(mock.state.revocations.length, 1); assert.equal(getSetting("mcp_oauth.v1.remote"), "");
+});
+
+test("A bearer token saved before switching to OAuth is never sent, to the server or to its authorization server", async () => {
+  setup(); const mock = await mockServer();
+  await saveMcpServer({ ...remote(mock.url), authentication: "bearer", token: "stale-bearer-token" }, true);
+  await saveMcpServer(remote(mock.url));
+  assert.equal(status().tokenConfigured, true, "switching to OAuth keeps the saved token, as any edit does");
+  await signIn(mock);
+  assert.deepEqual((await listMcpTools("remote")).map(tool => tool.name), ["echo"]);
+  assert.equal(mock.state.mcp.at(-1), "access-3");
+  // An expired access token: this time the connection itself refreshes at the authorization server.
+  await disconnectMcp(); mock.state.access.clear();
+  assert.deepEqual((await listMcpTools("remote")).map(tool => tool.name), ["echo"]);
+  assert.equal(mock.state.mcp.at(-1), "access-4"); assert.equal(mock.state.tokenRequests.at(-1).grant_type, "refresh_token");
+  assert.ok(!mock.state.mcp.includes("stale-bearer-token"));
+  assert.ok(!mock.state.authorizations.some(value => value?.includes("stale-bearer-token")), "nothing at the authorization server sees the bearer token");
+});
+
+test("A sign-in that completes while an agent runs keeps the session the agent uses until no agent runs", async () => {
+  const workspace = setup(), mock = await mockServer(); await signIn(mock);
+  await listMcpTools("remote"); assert.equal(status().status, "connected");
+  const initializations = () => mock.state.methods.filter(method => method === "initialize").length;
+  // Settings starts the sign-in with no agent running; the user approves it in the browser after one started.
+  const started = await startMcpSignIn("remote");
+  const run = beginRun(createConversation("Agent at work").id, workspace, "test", "test-model");
+  // Only the timer: the database is this test's own and already closed by then.
+  cleanups.push(() => run.dispose());
+  const callback = await browse(started.authorizationUrl);
+  assert.equal(callback.status, 200); await callback.text();
+  await waitFor("connected");
+  assert.equal(status().status, "connected", "the running agent's session stays open");
+  const before = initializations();
+  await listMcpTools("remote");
+  assert.equal(initializations(), before, "the agent keeps its session"); assert.equal(mock.state.mcp.at(-1), "access-5", "with the new sign-in's tokens");
+  finishRun(run.run.id, "completed");
+  await listMcpTools("remote");
+  assert.equal(initializations(), before + 1, "replaced by the first connection with no agent running");
 });
 
 test("Sign-in refuses servers without PKCE, HTTPS endpoints or dynamic registration before any browser opens", async () => {

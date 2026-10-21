@@ -357,7 +357,10 @@ MCP. It opens the server's own sign-in page in your browser; when you approve, t
 itself with the server and keeps the tokens encrypted on this computer, renewing them as they expire.
 Nothing is typed into the chat. A server whose sign-in does not let apps register themselves, or does
 not use PKCE, says so and stays unconnected; use a bearer token if it offers one. **Sign out** forgets
-the tokens here and asks the server to revoke them. Sign-in needs the desktop app.
+the tokens here and asks the server to revoke them. When the server stops accepting the sign-in, it shows
+**Needs sign-in** with **Sign in** again; when only its sign-in server did not answer, it keeps the sign-in
+and says to try later. A sign-in you finish while an agent is working does not interrupt it. Sign-in needs
+the desktop app.
 
 **ComfyUI is already there.** Settings > Accounts and MCP lists it, pointed at the usual
 `http://127.0.0.1:8188`. Start ComfyUI, choose Connect, and the app fetches what the server needs on

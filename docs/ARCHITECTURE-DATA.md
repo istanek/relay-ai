@@ -672,10 +672,18 @@ tokens and discovered metadata are one record per server in the settings table
 `lib/secretStore.ts` uses and bound to the exact MCP URL; without that store
 sign-in is refused. A connection only refreshes on 401 (serialized per server,
 so a rotating refresh token is spent once); it never registers a client or opens
-a browser, and a refused refresh leaves the server as `needs_oauth`. Editing the
-URL or authentication, Sign out and removal forget the record and attempt RFC
-7009 revocation. Not supported: servers without dynamic client registration
-(pre-registered client IDs), client ID metadata documents, and stdio servers.
+a browser, and a refused refresh leaves the server as `needs_oauth`. So does a
+server that turns the saved tokens away even after a refresh, or with no refresh
+token to try: the record is marked refused (`refusedAt`), no longer counts as
+signed in and is kept, unsent, only so removal can still revoke it. A refresh
+that got no answer or a server error keeps the sign-in and says so. A bearer
+token saved before the server was switched to OAuth is never sent with it. A
+sign-in that completes while an agent runs leaves the open session in place
+(its requests read the new tokens) until the first connection made with no agent
+running. Editing the URL or authentication, Sign out and removal forget the
+record and attempt RFC 7009 revocation. Not supported: servers without dynamic
+client registration (pre-registered client IDs), client ID metadata documents,
+and stdio servers.
 
 [`lib/mcpRuntime.ts`](../lib/mcpRuntime.ts) prepares private Node/npx or
 Python/uvx helper environments for recognized launchers. npm install scripts

@@ -19,10 +19,11 @@ import type { SecureStorage } from "./secretStore";
  * left as plain text. Tokens never leave this process; Settings sees "signed in" and nothing else.
  *
  * A connection (lib/mcpServers.ts) only ever refreshes. It never registers a client and never opens a browser: when a
- * refresh token stops working, the server shows as needing sign-in again and the user chooses Sign in.
+ * refresh token stops working, or the server turns away the tokens it issued, the server shows as needing sign-in again
+ * and the user chooses Sign in.
  */
 
-type Saved = { url: string; redirectUri: string; client?: OAuthClientInformationMixed; tokens?: OAuthTokens; discovery?: OAuthDiscoveryState; signedInAt?: number };
+type Saved = { url: string; redirectUri: string; client?: OAuthClientInformationMixed; tokens?: OAuthTokens; discovery?: OAuthDiscoveryState; signedInAt?: number; refusedAt?: number };
 export type McpAuthorizationStatus = { status: "pending" | "exchanging" | "connected" | "cancelled" | "expired" | "error"; error?: string };
 type Flow = {
   serverId: string; redirectUri: string; state: string; record: Saved;
@@ -146,8 +147,19 @@ function oauthFetch(id: string, url: string, signal?: AbortSignal): typeof fetch
   };
 }
 
-/** Whether the server at this address has a saved sign-in with tokens. */
-export function mcpOAuthSignedIn(id: string, url: string): boolean { return Boolean(read(id, url)?.tokens?.access_token); }
+/** Whether the server at this address has a saved sign-in with tokens it has not refused. */
+export function mcpOAuthSignedIn(id: string, url: string): boolean { const saved = read(id, url); return Boolean(saved?.tokens?.access_token) && !saved?.refusedAt; }
+/**
+ * Whether the saved sign-in still holds a refresh token. After a connection was turned away, that means the refresh
+ * itself did not complete (no answer, a server error): the SDK forgets the tokens of one the server refused.
+ */
+export function mcpOAuthRefreshable(id: string, url: string): boolean { return Boolean(read(id, url)?.tokens?.refresh_token); }
+/**
+ * The server turned the saved sign-in away even after a refresh, or with none to try: only a new sign-in helps, so it no
+ * longer counts as signed in and Settings offers Sign in. Its tokens stay, unsent (a connection needs a sign-in first),
+ * so that removing the server can still ask for their revocation; the next sign-in replaces them.
+ */
+export function refuseMcpSignIn(id: string, url: string): void { update(id, url, value => ({ ...value, refusedAt: Date.now() })); }
 export function mcpOAuthAuthorization(id: string): McpAuthorizationStatus | null {
   const value = runtime().results.get(id);
   return value ? { ...value } : null;
