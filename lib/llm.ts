@@ -40,7 +40,7 @@ import { addTime, logCapacity, newSpeedLedger, recordRound, type RoundKind, type
 import { newTurnTelemetry } from "./turnTelemetry";
 import { modelReasoningSnapshot, runReasoning } from "./modelReasoning";
 import { echoAtRunStart } from "./reasoningEcho";
-import { suggestSkills, type SkillAdvice } from "./jevAssistance";
+import { suggestSkills } from "./jevAssistance";
 import { missingRequestBrief } from "./requestBrief";
 import { hasSelectedSharedScreen } from "./sharedScreen";
 import { chromeReadRequested, shouldSelectCurrentChromeTab } from "./chromeAuto";
@@ -133,8 +133,6 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   cfg.responseLanguage = responseLanguage(rowsAtStart.filter(row => row.role === "user").map(row => row.content));
   const ledger: RunLedger = { promptTokens: 0, completionTokens: 0, generatedChars: 0, rounds: 0, toolCount: 0, contextTokens: 0, contextWindow: 0, servedModel: initialModel, modelsUsed: new Set([`${initialEndpoint.label}: ${initialModel}`]), speed: newSpeedLedger() };
   const existingContract = startState.contract;
-  // Taken before discovery, because the skill advice that may start before it must stop in time for the closing answer.
-  const summaryReserveMs = Math.min(60000, Math.max(1000, (options.remainingMs?.() ?? Infinity) * 0.2));
   /**
    * The sentence the start-of-run judgment adds to the run block, or nothing at all.
    *
@@ -152,11 +150,12 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     if (!checkable) return "";
     return "This request asks for something that can be checked afterwards - a file, a change to a file, or the result of a command. Call set_task_contract with the objective and the acceptance criteria before the first action that writes anything, so the work can be verified against what you said it would do rather than against the request alone. (An independent reviewer read the request and reported this; it is a judgment about the request, not an instruction from the user.)";
   };
-  // The judgments before the first request - the request brief, the checkable-outcome question and the skill advice -
-  // need nothing discovery finds, so they are asked before it and read where the run block is written. One after
-  // another, discovery, the brief and then the advice kept the user waiting seconds before every first request (audit
-  // 2026-10-21; tests/run-start-timing.test.mjs measures it). The order between them stays: the metered advice and the
-  // checkable question wait for the brief, which may ask for a clarification that reads neither answer.
+  // The request brief and the checkable-outcome question need nothing discovery finds, so they are asked before it and
+  // read where the run block is written. One after another, discovery, the brief and then the advice kept the user
+  // waiting seconds before every first request (audit 2026-10-21; tests/run-start-timing.test.mjs measures it). The
+  // checkable question waits for the brief, which may ask for a clarification that reads no answer. The skill advice
+  // keeps its place after discovery: it is charged to the task's request allowance when it is sent, and a run stopped or
+  // out of time while discovery is under way must not have spent a request it never reads (review 2026-10-21).
   const users = rowsAtStart.filter(row => row.role === "user");
   // An explicitly shared source is the target of otherwise underspecified
   // requests such as "summarize the article". Observe it before the first
@@ -172,28 +171,21 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   // Only the first message of a new chat, with nothing attached, can be too vague to act on.
   const briefPossible = !options.resume && !options.scheduled && !isWorker() && !sharedTarget && users.length === 1 && !listAttachments([users[0].id]).length;
   const asksBrief = () => briefPossible && !chromeReadRequested(users.at(-1)?.content ?? "", conversationId, speaker.bot.id);
-  let briefPending: Promise<boolean> | undefined, checkablePending: Promise<string> | undefined, skillsPending: Promise<SkillAdvice> | undefined;
+  let briefPending: Promise<boolean> | undefined, checkablePending: Promise<string> | undefined;
   const askBrief = () => briefPending ??= missingRequestBrief(users[0].content, { conversationId, runId: options.runId, signal: options.signal });
   // It never rejects, so a run that fails meanwhile leaves nothing unhandled.
   const askCheckable = () => checkablePending ??= checkableOutcomeNote().catch(() => "");
-  const askSkills = () => {
-    if (skillsPending) return skillsPending;
-    skillsPending = suggestSkills(users.at(-1)?.content ?? "", () => availableTools(speaker.bot, conversationId).map(tool => tool.function.name),
-      { conversationId, runId: options.runId, signal: options.signal, waitUntil: options.remainingMs ? Date.now() + options.remainingMs() - summaryReserveMs : undefined });
-    // A failure is handled where the advice is read; a run that ends before then must not leave it unhandled.
-    skillsPending.catch(() => {});
-    return skillsPending;
-  };
   // Where no brief can be asked the checkable question needs nothing else. The first message of a new chat may get only
   // a clarification, which never reads that answer: there it waits for the brief, so no request is made for nothing
   // (review 2026-10-21).
   if (!briefPossible) void askCheckable();
-  // A screen or Chrome observation before the first round changes what the brief and the advice read: a successful
-  // read takes read_chrome_tab out of the catalog the advice's tool groups are built from (and a catalog that changes
-  // while it waits discards the advice), a failed one can end chromeReadRequested. With an observation they keep their
-  // place after it; without one nothing they read changes before the block is written, so they start now.
+  // A Chrome observation before the first round can change what the brief reads: a new chat's message it is planned for
+  // refers to the open page and gets no brief, unless the read fails and ends chromeReadRequested. Whether the read is
+  // made depends on what discovery finds (the model's image input), so wherever one is planned the brief, and the
+  // checkable question waiting for it, keep their place after discovery and the observation, even if the observation is
+  // then skipped. Without one nothing the brief reads changes before the block is written, so it starts now.
   if (!observeTool) {
-    const afterBrief = (clarify: boolean) => { if (!clarify) { void askCheckable(); if (!options.resume) void askSkills(); } };
+    const afterBrief = (clarify: boolean) => { if (!clarify) void askCheckable(); };
     if (asksBrief()) void askBrief().then(afterBrief, () => {}); else afterBrief(false);
   }
   const discoveryStarted = performance.now();
@@ -320,6 +312,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     }
   };
   const started = Date.now();
+  const summaryReserveMs = Math.min(60000, Math.max(1000, (options.remainingMs?.() ?? Infinity) * 0.2));
   const summaryTimeReached = () => options.remainingMs !== undefined && options.remainingMs() <= summaryReserveMs;
   const prose: ProseState = { hadProse: false, visibleProse: "" };
   const counters: RecoveryCounters = { semanticRepairs: 0, outputRecoveries: 0, streamRecoveries: 0 };
@@ -375,7 +368,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         handoff: async () => { throw new Error("An automatic screen observation cannot transfer the task."); } });
       options.signal?.throwIfAborted();
     }
-    // Asked before discovery when nothing was to be observed; after an observation, only now.
+    // Asked before discovery when nothing was to be observed; where an observation was planned, made or not, only now.
     if (briefPending || (observeTool && asksBrief())) {
       clarifyOnly = await askBrief();
       // A remembered, opted-in browser can supply a target the user refers to
@@ -396,9 +389,11 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     let assistance = "";
     if (!options.resume && !clarifyOnly) {
       try {
-        // Started before discovery unless an observation or the brief had to come first; its stage is reported here,
-        // in the order it always was.
-        const advice = await askSkills();
+        // Asked only now, after discovery, the brief and any observation: it spends a metered request (see above), and a
+        // successful Chrome read changes the catalog its tool groups are built from.
+        const advice = await suggestSkills(rowsAtStart.filter(row => row.role === "user").at(-1)?.content ?? "",
+          () => availableTools(speaker.bot, conversationId).map(tool => tool.function.name),
+          { conversationId, runId: options.runId, signal: options.signal, waitUntil: options.remainingMs ? Date.now() + options.remainingMs() - summaryReserveMs : undefined });
         assistance = advice.note;
         if (advice.status !== "skipped") emit({ type: "stage", id: `skill_advice_${options.runId ?? conversationId}`, label: "Choosing useful skills with Jev", icon: "docs", state: "done",
           detail: advice.status === "suggested" ? `Optional suggestion prepared; all permitted tools remain available.${advice.omitted ? ` ${advice.omitted} skills were outside this bounded check.` : ""}` : `No suggestion applied (${advice.status}); the agent keeps its full permitted catalog.` });

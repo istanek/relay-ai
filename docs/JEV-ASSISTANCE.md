@@ -54,14 +54,27 @@ changes while waiting invalidate the suggestion. The stable system prompt head
 is unchanged; the note lives in the per-run context. This does not implement
 selective loading or claim prompt-cache savings.
 
-The check runs while the model is still being discovered, alongside the
-checkable-outcome judgment; neither needs what discovery finds. Two things
-still come before it. The request brief of a new chat's first message comes
-first, because a clarification gets no suggestion and the check spends a
-metered request. An automatic shared-screen or Chrome observation also comes
-first, because a successful Chrome read takes `read_chrome_tab` out of the
-catalog the suggestion is built from. `tests/run-start-timing.test.mjs`
-measures the order against slow fakes.
+The check is asked just before the first model request. It waits for model
+discovery, for the request brief of a new chat's first message (a
+clarification gets no suggestion) and for an automatic shared-screen or Chrome
+observation (a successful Chrome read takes `read_chrome_tab` out of the
+catalog the suggestion is built from). Its requests are charged to the task's
+shared request allowance when they are sent, and an abort does not refund
+them, so it never starts while discovery is still running: a run that the user
+stops, or whose time limit fires, during discovery has spent none of them.
+
+The unmetered judgments overlap discovery. The request brief is asked while
+the model is still being discovered. The checkable-outcome judgment starts
+then too where no brief can be asked, as in a follow-up, and otherwise once
+the brief says no clarification is needed. A shared screen gets no brief. A
+new chat's first message that refers to the open page of a paired Chrome gets
+none up front either: the active tab is normally read first, and the brief is
+asked only if that read fails. That message's checkable-outcome judgment
+waits until after discovery and the read, even when the read is skipped (a
+text-only model, an attachment on the message, or a bot without
+`read_chrome_tab`), because whether the model takes images is known only after
+discovery. `tests/run-start-timing.test.mjs` measures the order against slow
+fakes.
 
 ## Uncertainty
 
