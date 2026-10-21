@@ -2,7 +2,7 @@ import { workerToolAllowed } from "./workerPolicy";
 import { computerToolAllowed } from "./computerAccessPolicy";
 import { hasSelectedSharedScreen, hasScreenControl, prepareScreenAction, readSharedScreen, type ScreenAction } from "./sharedScreen";
 import { canStartChromeRead, readChromeTab, blockChromeReadAfterInput } from "./chromeAuto";
-import { assertBrowserTarget, assertNoSubstituteBrowser, browserDriverServer, browserLaunch, hasSelectedBrowserTarget, pinBrowserTarget, SEPARATE_COPY_NOTE } from "./browserTarget";
+import { acceptanceCheckLaunch, assertBrowserTarget, assertNoSubstituteBrowser, browserDriverServer, browserLaunch, hasSelectedBrowserTarget, pinBrowserTarget, SEPARATE_COPY_NOTE } from "./browserTarget";
 import { assertComputerToolAccess } from "./computerAccess";
 import { computerInfo, computerFiles } from "./computerDiagnostics";
 import { assertWritableArgument } from "./historicalArguments";
@@ -14,7 +14,7 @@ import { backgroundLimitError, pollBackgroundCommand, startBackgroundCommand } f
 import { assertTaskContractMutable, recordTaskContract, markTaskAction } from "./taskCoordinator";
 import type { BotProfile, BotHandoff } from "./botTypes";
 import { RECALL_PAGE_BYTES, recall, splitHandle } from "./observations";
-import { listAttachments, listMessages, listObservations, saveContract, savePlan, saveVerification } from "./db";
+import { getAgentState, listAttachments, listMessages, listObservations, saveContract, savePlan, saveVerification } from "./db";
 import { fetchPage, search, searchProvider } from "./search";
 import { editWorkspaceFile, editWorkspaceLines, listWorkspace, readWorkspaceFile, runWorkspaceCommand, searchWorkspace, workspaceRoot, writeWorkspaceFile } from "./workspace";
 import { boundedNumber } from "./limits";
@@ -307,9 +307,12 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   // A stale/hallucinated tool call must not create another browser, including
   // after the selected source disconnected during this same user turn.
   if (name === "browser") assertBrowserTarget(context.conversationId, context.bot?.id, canStartChromeRead(context.conversationId, context.bot?.id));
-  // The same holds for a browser reached another way: a shell launch, or an MCP server that drives one.
+  // The same holds for a browser reached another way: a shell launch, or an MCP server that drives one. A command
+  // acceptance check runs through the same shell when verify_task runs it, and bypassed this (review, 2026-10-21).
   const mcpServer = name === "mcp_call" ? mcpServers().find(server => server.id === args.server) : undefined;
-  const substitute = name === "run_command" ? browserLaunch(String(args.command)) : mcpServer && browserDriverServer(mcpServer) ? `the MCP server ${mcpServer.name}` : null;
+  const checkLaunch = name === "set_task_contract" ? acceptanceCheckLaunch(args.checks) : name === "verify_task" ? acceptanceCheckLaunch(getAgentState(context.conversationId).contract?.checks) : null;
+  const substitute = name === "run_command" ? browserLaunch(String(args.command)) : checkLaunch ? `the acceptance check ${checkLaunch}`
+    : mcpServer && browserDriverServer(mcpServer) ? `the MCP server ${mcpServer.name}` : null;
   if (substitute) assertNoSubstituteBrowser(substitute, context.conversationId, context.bot?.id, canStartChromeRead(context.conversationId, context.bot?.id));
   const computerAccess = assertComputerToolAccess(name, context);
   if (computerAccess && name === "run_command" && args.background === true) throw new Error("Computer repair commands run in the foreground with approval for each action. Background commands are unavailable in this mode.");

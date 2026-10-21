@@ -230,7 +230,9 @@ loopback application pages are unavailable. A connection error does not switch t
 native desktop input. While your Chrome tab or shared window is the page of the
 current request, the agent cannot open another browser in its place: not the
 built-in browser, and not a browser, web address or HTML file through a shell
-command or an MCP browser server, also from a coding worker. A page it fetches
+command, an acceptance check or an MCP browser server, also from a coding worker.
+Commands that only name a browser, such as checking whether chrome.exe runs,
+still run. A page it fetches
 itself is marked as a separate, logged-out copy. This preview still needs physical Chrome extension checks
 in both applications; the automated fixture uses an isolated app-owned tab.
 See the [installation guide](CHROME-TAB-CONTROL.md).

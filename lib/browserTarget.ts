@@ -112,24 +112,48 @@ export function assertBrowserTarget(conversationId?: string, botId?: string, chr
 // workspace page or a URL through run_command - unprompted in Auto mode, where commandSafety lets `start index.html`
 // or `Start-Process https://...` through - or an MCP server that drives a browser (audit, 2026-10-21).
 const LAUNCHER = String.raw`(?:start(?:-process)?|saps|invoke-item|ii|explorer(?:\.exe)?|xdg-open|wslview|open|rundll32(?:\.exe)?\s+url\.dll,\w+)`;
-const OPENED = String.raw`(?:https?:\/\/|file:\/\/|www\.|microsoft-edge:|[^\s"'|;&<>]*\.(?:x?html?|svg)(?![\w.]))`;
+const PAGE = String.raw`\.(?:x?html?|svg|url)`;
+const OPENED = String.raw`(?:https?:\/\/|file:\/\/|www\.|microsoft-edge:|[^\s"'|;&<>]*${PAGE}(?![\w.]))`;
 const BROWSER = String.raw`(?:chrome|msedge|firefox|brave|opera|vivaldi|iexplore|chromium)`;
+// Where a command starts: the line, a statement, a pipeline stage, a block or subexpression (`if (...) { ... }`,
+// `$(...)`), or the body of cmd /c, a shell's -c/-Command or Invoke-Expression. Missing `{`, `=` and those bodies let
+// `& { Start-Process https://... }` or `cmd /c "start ..."` through, and matching a browser's .exe anywhere refused
+// `tasklist /FI "IMAGENAME eq chrome.exe"` while repairing Chrome (review, 2026-10-21).
+const STATEMENT = String.raw`(?:^|[;&|({\n]|\bcmd(?:\.exe)?(?:\s+\/\w+)*?\s+\/[ck]\b|\s-c(?:ommand)?\s|\b(?:invoke-expression|iex)\s)\s*`;
+const END = String.raw`(?=$|[\s;&|)}])`;
+// A browser by name or path, unquoted or quoted: `msedge`, `chrome.exe`, `"C:\Program Files\...\chrome.exe"`.
+const BROWSER_PROGRAM = String.raw`(?:"[^"\n]*[\\\/]|'[^'\n]*[\\\/]|["']|[^\s"'|;&<>(){}]*[\\\/])?${BROWSER}(?:\.exe)?["']?${END}`;
 const BROWSER_LAUNCH = [
-  // A launcher verb in command position whose statement opens a web address or an HTML file.
-  new RegExp(String.raw`(?:^|[;&|(\n]|\bcmd(?:\.exe)?\s+\/[ck])\s*${LAUNCHER}\s[^;&|\n]*${OPENED}`, "i"),
-  // A browser executable: by its .exe name anywhere, or bare in command position or as what Start-Process starts.
-  new RegExp(String.raw`(?:^|[\s"'\\\/])${BROWSER}\.exe\b|(?:^|[;&|(\n])\s*${BROWSER}(?=\s|$)|\b(?:start(?:-process)?|saps)\s+(?:-\w+\s+)*["']?${BROWSER}["']?(?=\s|$)`, "i"),
+  // A launcher verb in command position, or assigned (`$p = Start-Process ...`), whose statement opens a web address or an HTML file.
+  new RegExp(String.raw`(?:${STATEMENT}|=\s*)["']?(${LAUNCHER}\s[^;&|\n]*${OPENED}[^\s"'|;&<>)}]*)`, "i"),
+  // A browser run directly, through `&`, or as what a launcher verb starts. Naming one elsewhere (tasklist, Test-Path,
+  // Get-Item) launches nothing.
+  new RegExp(String.raw`${STATEMENT}(${BROWSER_PROGRAM})|(?:${STATEMENT}|=\s*)["']?(${LAUNCHER}\s+(?:-\w+\s+)*(?:(?:""|'')\s+)?${BROWSER_PROGRAM})`, "i"),
+  // A page itself in command position, which PowerShell and cmd open in the default browser: `.\dist\index.html`,
+  // `& "C:\out\report.html"`. Quoted only after `&` or cmd /c: alone, a quoted string is just a value in PowerShell.
+  new RegExp(String.raw`${STATEMENT}((?<=(?:&|\/[ck])\s*)(?:"[^"\n]*${PAGE}"|'[^'\n]*${PAGE}')|(?:\.\s+)?[^\s"'|;&<>(){}]*${PAGE})${END}`, "i"),
   // .NET's process start with a web address or an HTML file.
   new RegExp(String.raw`\[(?:system\.)?diagnostics\.process\]::start\s*\([^;\n]*${OPENED}`, "i"),
-  // Browser automation and "open this in the browser" command lines.
-  /\bplaywright(?:\.cmd)?\s+(?:open|codegen|cr|ff|wk|screenshot|pdf)\b|\bagent-browser\b|\blighthouse(?:\.cmd)?\s+(?:https?:|www\.)|\bpython[\d.]*(?:\.exe)?\s+-m\s+webbrowser\b/i,
+  // Dev servers told to open a browser: `npx vite --open`, `ng serve -o`, `npx http-server -o`.
+  new RegExp(String.raw`[^;&|\n]*\s--open(?:=\S*)?(?=$|[\s;&|)}"'])|\b(?:http-server|ng(?:\.cmd)?\s+serve)\b[^;&|\n]*\s-o(?=$|[\s;&|)}"'])`, "i"),
+  // Browser automation run as a command, not a file or package that only bears its name.
+  new RegExp(String.raw`${STATEMENT}((?:(?:npx|bunx|pnpm(?:\s+(?:dlx|exec))?|yarn(?:\s+dlx)?)\s+(?:-\S+\s+)*)?agent-browser(?:\.cmd)?)${END}`, "i"),
+  /\bplaywright(?:\.cmd)?\s+(?:open|codegen|cr|ff|wk|screenshot|pdf)\b|\blighthouse(?:\.cmd)?\s+(?:https?:|www\.)|\bpython[\d.]*(?:\.exe)?\s+-m\s+webbrowser\b/i,
 ];
 /** The part of a run_command line that opens a browser, a web address or an HTML file, or null. */
 export function browserLaunch(command: string): string | null {
   const text = command.replace(/\^(?=[^\r\n])/g, "");
   for (const pattern of BROWSER_LAUNCH) {
     const match = pattern.exec(text);
-    if (match) return match[0].trim().replace(/^[;&|(]\s*/, "").slice(0, 120);
+    if (match) return (match.slice(1).find(Boolean) ?? match[0]).trim().replace(/^[;&|({]\s*/, "").slice(0, 120);
+  }
+  return null;
+}
+/** The first command acceptance check that would open a browser: verify_task runs it through the same shell. */
+export function acceptanceCheckLaunch(checks: unknown): string | null {
+  for (const check of Array.isArray(checks) ? checks as { kind?: unknown; target?: unknown }[] : []) {
+    const launch = check?.kind === "command" ? browserLaunch(String(check.target)) : null;
+    if (launch) return launch;
   }
   return null;
 }

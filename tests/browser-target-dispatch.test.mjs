@@ -200,6 +200,42 @@ test('the pin also refuses a browser opened through run_command, before any appr
   assert.equal((await executeTool('run_command', { command: 'echo pinned-turn-still-runs-commands' }, f.context)).result.exitCode, 0, 'other commands still run');
 });
 
+test('browser launches are recognised in blocks, assignments, cmd /c and -Command bodies, and a page run as a command', async () => {
+  // Review 2026-10-21: PowerShell opens `.\dist\index.html` in the default browser - the old workspace page substitution -
+  // and these forms all passed, while naming chrome.exe in a diagnostic command, or agent-browser in a file name, was refused.
+  const { browserLaunch } = await import('../lib/browserTarget.ts');
+  for (const [command, launch] of [['.\\index.html', '.\\index.html'], ['& .\\dist\\index.html', '.\\dist\\index.html'], ['& "C:\\out\\report.html"', '"C:\\out\\report.html"'],
+    ['npm run build && .\\dist\\index.html', '.\\dist\\index.html'], ['cmd /c index.html', 'index.html'], ['cmd /c "start https://fixture.example"', 'start https://fixture.example'],
+    ['cmd.exe /d /c start https://fixture.example', 'start https://fixture.example'], ['& { Start-Process https://fixture.example }', 'Start-Process https://fixture.example'],
+    ['if ($ok) { Start-Process https://fixture.example }', 'Start-Process https://fixture.example'], ['$p = Start-Process https://fixture.example -PassThru', 'Start-Process https://fixture.example'],
+    ['powershell -NoProfile -Command "Start-Process https://fixture.example"', 'Start-Process https://fixture.example'], ['iex "start https://fixture.example"', 'start https://fixture.example'],
+    ['start shortcut.url', 'start shortcut.url'], ['npx vite --open', 'npx vite --open'], ['npm run dev -- --open', 'npm run dev -- --open'], ['npx http-server -o', 'http-server -o'],
+    ['ng serve -o', 'ng serve -o'], ['chrome --app=http://localhost:3000', 'chrome'], ['Start-Process -FilePath "msedge.exe"', 'Start-Process -FilePath "msedge.exe"'],
+    ['start "" "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"', 'start "" "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"'],
+    ['npx -y agent-browser open https://fixture.example', 'npx -y agent-browser']])
+    assert.equal(browserLaunch(command), launch, command);
+  for (const command of ['tasklist /FI "IMAGENAME eq chrome.exe"', 'Get-Item "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" | Select VersionInfo',
+    'Test-Path "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"', 'taskkill /IM chrome.exe', 'Get-Process chrome | Select-Object Id',
+    'Get-Process | Where-Object { $_.Name -eq "chrome" }', '$browser = "msedge"', 'Get-Content docs\\agent-browser.md', 'npm ls agent-browser',
+    'Join-Path $root ("dist\\index.html")', 'git add .\\index.html', 'npx playwright test --project=chrome', 'code --open-url x'])
+    assert.equal(browserLaunch(command), null, command);
+});
+
+test('in a pinned turn an acceptance check that opens a browser is refused when saved and when verify_task would run it', async () => {
+  // Review 2026-10-21: verify_task runs command checks through the same shell, without the run_command refusal.
+  const { saveContract } = await import('../lib/db.ts');
+  const f = setup();
+  const contract = check => ({ objective: 'Check the form', scope: ['form'], constraints: [], acceptance: ['works'], decisions: [], risks: [],
+    checks: [{ kind: 'command', target: 'npm test', description: 'Tests pass' }, { kind: 'command', target: check, description: 'Shows the page' }] });
+  await assert.rejects(executeTool('set_task_contract', contract('& .\\dist\\index.html'), f.context), error => error.code === 'browser_target_selected'
+    && /^Not run: the acceptance check \.\\dist\\index\.html would open another browser, a web address or an HTML file\. The user selected a Chrome tab/.test(error.message));
+  // One saved before this turn was pinned.
+  saveContract(f.chat.id, { ...contract('cmd /c "start https://fixture.example"'), proposedBy: 'agent', runId: '' });
+  await assert.rejects(executeTool('verify_task', {}, f.context), error => error.code === 'browser_target_selected'
+    && /^Not run: the acceptance check start https:\/\/fixture\.example would open/.test(error.message));
+  assert.equal(pendingApprovals(f.chat.id).length, 0, 'refused before anyone was asked');
+});
+
 test('a coding worker inherits its parent turn\'s pin: no private browser, no browser launch through its shell', async () => {
   const { db } = await import('../lib/db.ts');
   const { asCodingWorker } = await import('../lib/workerPolicy.ts');
