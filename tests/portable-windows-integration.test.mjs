@@ -179,6 +179,49 @@ test("a locked runtime file retains registration and uninstaller for a successfu
   success(uninstall(f)); assert.equal(inspect(f).registry, null);
 });
 
+test("every replace and move survives a file held open for a moment, and a file held for longer still fails", windows, t => {
+  // Defender or the indexer opening the file just written made [IO.File]::Replace fail once and abort registration
+  // (full test runs, 19 Oct 2026). The real helper runs here against a real held file, so the exception PowerShell
+  // actually throws is the one caught: the holder lets go only after the first attempt has failed.
+  const source = helper.toString("utf8");
+  for (const line of source.split(/\r?\n/).filter(line => /\[IO\.File\]::(Replace|Move)\(/.test(line))) {
+    assert.match(line, /Retry-Busy \{ \[IO\.File\]::(Replace|Move)\(/, line.trim());
+  }
+  const retry = source.match(/^function Retry-Busy[\s\S]*?^}/m);
+  assert.ok(retry, "the helper defines Retry-Busy");
+  const temp = tempWorkspace(); t.after(() => temp.cleanup());
+  const script = join(temp.path, "retry.ps1");
+  write(script, String.raw`param([string]$Dir,[string]$Mode)
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+${retry[0]}
+$target=Join-Path $Dir 'registration.json'; $pending=Join-Path $Dir 'pending.tmp'
+[IO.File]::WriteAllText($target,'old'); [IO.File]::WriteAllText($pending,'new')
+$holder=[IO.File]::Open($target,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
+$script:attempts=0
+try {
+  Retry-Busy {
+    $script:attempts++
+    if ($Mode -eq 'Moment' -and $script:attempts -eq 2) { $holder.Dispose() }
+    [IO.File]::Replace($pending,$target,[NullString]::Value)
+  }
+  'replaced after ' + $script:attempts + ' attempts: ' + [IO.File]::ReadAllText($target)
+} catch { 'failed after ' + $script:attempts + ' attempts: ' + $_.Exception.GetType().Name } finally { $holder.Dispose() }
+$script:attempts=0
+try { Retry-Busy { $script:attempts++; throw [InvalidOperationException]::new('not busy') } } catch { 'other errors are not retried: ' + $script:attempts }
+`);
+  const runRetry = mode => {
+    const result = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Dir", temp.path, "-Mode", mode],
+      { encoding: "utf8", windowsHide: true, timeout: 30000 });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    return result.stdout.trim().split(/\r?\n/);
+  };
+  assert.deepEqual(runRetry("Moment"), ["replaced after 2 attempts: new", "other errors are not retried: 1"]);
+  const [held, other] = runRetry("Held");
+  assert.match(held, /^failed after 6 attempts: MethodInvocationException$/);
+  assert.equal(other, "other errors are not retried: 1");
+});
+
 test("uninstall refuses junctions and never traverses outside the registered copy", windows, t => {
   const f = fixture(t); success(register(f)); const neighbor = join(f.temp.path, "unrelated"); mkdirSync(neighbor); write(join(neighbor, "keep.txt"), "KEEP");
   const link = join(f.copy.root, "workspace", "external"); symlinkSync(neighbor, link, "junction");
