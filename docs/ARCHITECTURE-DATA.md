@@ -140,7 +140,11 @@ configured ACL.
   `credentialFragments` (`lib/secretValues.ts`) finds them, so they are masked
   like any key in the log, Diagnostics, receipts, exports and MCP error text,
   and `install_mcp_server` refuses them (a `${NAME}` reference with
-  `required_env` is accepted). Settings still saves what the user types there;
+  `required_env` is accepted). What a key is called or where to get one is not
+  a key: a flag ending in `env`, `var`, `name`, `url`, `uri`, `endpoint`,
+  `issuer` or `authority` (`--api-key-env`, `--auth-url`, `--authority`), or a
+  value that is a variable's name (`OPENAI_API_KEY`); an address is still
+  searched for a key inside it. Settings still saves what the user types there;
   moving these values into the store is not implemented.
 - **Where:** `config.secrets.json` beside the profile `config.env`:
   `{format, version, cipher, data}` where `data` is one `safeStorage`

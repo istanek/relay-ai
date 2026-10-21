@@ -44,6 +44,34 @@ test("credentials in an address or in arguments are found; references, packages,
   }
 });
 
+// Review of 2026-10-21: any flag with key, auth or token in its name counted, so a variable's name, a login address or a
+// token's name was refused by install_mcp_server and masked as a secret everywhere once saved.
+test("the name of a variable, an address or a name next to a credential flag is not a credential", () => {
+  for (const args of [["--api-key-env", "OPENAI_API_KEY"], ["--api-key=OPENAI_API_KEY"], ["--token", "GITHUB_PERSONAL_ACCESS_TOKEN"], ["API_KEY_ENV=OPENAI_API_KEY"],
+    ["--auth-url", "https://auth.example.com/oauth2/authorize"], ["--authority", "https://login.microsoftonline.com/common"], ["--authority", "login.microsoftonline.com"],
+    ["--auth-endpoint=https://login.example.com/oauth2/token"], ["--token-issuer", "https://issuer.example.com/"], ["--api-key-header-name", "X-Api-Key-Header"],
+    ["--token-name", "deploy-token-production"], ["AUTH_TOKEN_URL=https://auth.example.com/token"]]) {
+    assert.deepEqual(credentialFragments("", args), [], JSON.stringify(args));
+  }
+  // An address after such a flag is still searched, and a key that is not a variable's name is still one.
+  assert.deepEqual(credentialFragments("", ["--auth-url", "https://user:Sup3rPassw0rd@auth.example.com/"]), ["Sup3rPassw0rd"]);
+  assert.deepEqual(credentialFragments("", ["--auth-url=https://auth.example.com/?api_key=abcd1234efgh"]), ["abcd1234efgh"]);
+  assert.deepEqual(credentialFragments("", ["--aws-access-key-id", "AKIAIOSFODNN7EXAMPLE"]), ["AKIAIOSFODNN7EXAMPLE"]);
+  assert.deepEqual(credentialFragments("", ["--client-secret", "Zq8.Q~abcdefghijklmnopqrstu"]), ["Zq8.Q~abcdefghijklmnopqrstu"]);
+});
+
+test("a server documented with such flags can be registered, and their values are not masked", () => {
+  const root = setup();
+  // `--api-key-env` itself is still refused by the older, stricter argument rule in lib/mcpSetup.ts.
+  const args = ["-y", "graph-mcp", "--authority", "https://login.microsoftonline.com/common", "--auth-url", "https://auth.example.com/oauth2/authorize"];
+  const plan = mcpSetupPlan({ id: "documented", name: "Documented", transport: "stdio", command: "npx", args }, root);
+  assert.deepEqual(plan.server.args, args);
+  const saved = [...args, "--api-key-env", "OPENAI_API_KEY"];
+  process.env.SPARK_MCP_SERVERS = Buffer.from(JSON.stringify([{ id: "documented", name: "Documented", enabled: true, transport: "stdio", url: "", command: "npx", args: saved, cwd: "", env: {}, token: "" }])).toString("base64");
+  const text = "set OPENAI_API_KEY and sign in at https://login.microsoftonline.com/common or https://auth.example.com/oauth2/authorize";
+  assert.equal(maskKnownSecrets(text), text);
+});
+
 test("they are masked wherever text leaves the process, like a token", () => {
   setup();
   process.env.SPARK_MCP_SERVERS = Buffer.from(JSON.stringify([

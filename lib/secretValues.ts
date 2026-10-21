@@ -10,6 +10,11 @@ const SECRET_NAME = /KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL/i;
 const CREDENTIAL_NAME = /key|token|secret|passw(?:or)?d|credential|auth|signature|^-*sig$|cookie/i;
 // `--key-file C:\keys\a.pem`, `--token-path ./t`: where a credential is, which is not one.
 const LOCATION_FLAG = /(?:file|path|dir|directory|store)$/i, LOCATION = /^(?:[A-Za-z]:[\\/]|[\\/~.])|\\/;
+// `--api-key-env OPENAI_API_KEY`, `--token-name`, `--auth-url …`, `--authority …`: what a key is called or where to get
+// one, not a key, and neither is a value that is a variable's name (review of 2026-10-21: each was refused by
+// install_mcp_server and masked everywhere as a secret). An address is still searched for a key inside it.
+const NAMING_FLAG = /(?:env|var|variable|name|url|uri|endpoint|issuer|authority)$/i, ENV_NAME = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
+const ADDRESS = /^[a-z][a-z0-9+.-]*:\/\//i;
 // A reference the server or its launcher expands (`${API_KEY}`, `$API_KEY`, `%API_KEY%`) is the way to do it right.
 const REFERENCE = /\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|%[A-Za-z_][A-Za-z0-9_]*%/;
 /** Long, letters and digits mixed, no word breaks: a generated key or ID rather than a word, a path or a version. */
@@ -25,22 +30,29 @@ const keyLike = (value: string) => value.length >= 20 && /^[A-Za-z0-9_-]+$/.test
 export function credentialFragments(url: unknown, args: unknown): string[] {
   const found: string[] = [];
   const add = (value: string | undefined) => { const trimmed = value?.trim().replace(/^["']|["']$/g, ""); if (trimmed && trimmed.length >= 8 && !REFERENCE.test(trimmed)) found.push(trimmed); };
-  if (typeof url === "string" && url) {
+  const fromUrl = (address: string) => {
     try {
-      const parsed = new URL(url);
+      const parsed = new URL(address);
       add(decodeURIComponent(parsed.username)); add(decodeURIComponent(parsed.password));
       for (const [name, value] of parsed.searchParams) if (CREDENTIAL_NAME.test(name) || keyLike(value)) add(value);
       for (const segment of parsed.pathname.split("/")) { let value = segment; try { value = decodeURIComponent(segment); } catch { /* As written. */ } if (keyLike(value)) add(value); }
     } catch { /* Not a URL: nothing to find in it. */ }
-  }
+  };
+  if (typeof url === "string" && url) fromUrl(url);
+  // The value of a flag or variable whose name says credential.
+  const named = (name: string, value: string) => {
+    if (LOCATION_FLAG.test(name) || LOCATION.test(value)) return;
+    if (ADDRESS.test(value.trim())) fromUrl(value.trim());
+    else if (!NAMING_FLAG.test(name) && !ENV_NAME.test(value.trim())) add(value);
+  };
   const list = Array.isArray(args) ? args.filter((arg): arg is string => typeof arg === "string") : [];
   list.forEach((arg, index) => {
     const flagged = (flag: string, value: string | undefined) => {
-      if (value !== undefined && CREDENTIAL_NAME.test(flag) && !LOCATION_FLAG.test(flag) && !LOCATION.test(value) && !value.startsWith("-")) add(value);
+      if (value !== undefined && CREDENTIAL_NAME.test(flag) && !value.startsWith("-")) named(flag, value);
     };
     const assigned = /^(--?[A-Za-z0-9_.-]+)=([\s\S]+)$/.exec(arg), variable = /^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]+)$/.exec(arg);
     if (assigned) flagged(assigned[1], assigned[2]);
-    else if (variable && SECRET_NAME.test(variable[1]) && !LOCATION_FLAG.test(variable[1]) && !LOCATION.test(variable[2])) add(variable[2]);
+    else if (variable && SECRET_NAME.test(variable[1])) named(variable[1], variable[2]);
     else if (/^--?[A-Za-z0-9_.-]+$/.test(arg)) flagged(arg, list[index + 1]);
     const header = /^\s*([A-Za-z0-9-]+)\s*:\s*(.+)$/.exec(arg);
     if (header && CREDENTIAL_NAME.test(header[1])) { add(header[2]); add(header[2].replace(/^(?:bearer|basic|token)\s+/i, "")); }
