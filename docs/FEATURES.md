@@ -42,6 +42,8 @@ or make your own, up to 20.
 The bot menu in the header switches between them, and each keeps its own list of conversations.
 **×** beside a chat removes it from the list at once and deletes it ten seconds later; until then
 **Undo** at the bottom of the window brings it back, and **Delete now** deletes it straight away.
+Closing the app within those ten seconds deletes it too. A deletion that cannot go ahead when the
+time is up (the chat's own task is still running, say) brings the chat back and says why.
 Fixer's chat list works the same way.
 The settings icon beside the bot opens its profile, instructions, model, collaboration and tools tabs.
 The header activity overview shows working tasks, new results and approvals needing attention;

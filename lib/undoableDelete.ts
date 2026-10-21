@@ -21,8 +21,34 @@ export type DeferredDeletes<T> = {
   take(): T | null;
 };
 
-export function deferredDeletes<T>(commit: (item: T) => void, onChange: (item: T | null) => void = () => {}, delay = UNDO_DELETE_MS): DeferredDeletes<T> {
+/**
+ * Tells the server what is held back (POST /api/conversations/<id>/hold) and what was undone (DELETE), so the app deletes
+ * a chat still held when it quits (lib/heldDeletions.ts): a closing desktop window's keepalive DELETE is refused for want
+ * of its session (review 2026-10-21). One request after another, so an Undo never overtakes the hold it cancels.
+ */
+export function serverHolds(send: (url: string, init: RequestInit) => Promise<unknown> = (url, init) => fetch(url, init)) {
+  let queue: Promise<unknown> = Promise.resolve();
+  return (id: string, hold: { forget: boolean } | null) => {
+    const url = `/api/conversations/${encodeURIComponent(id)}/hold${hold?.forget ? "?forget=1" : ""}`;
+    queue = queue.then(() => send(url, { method: hold ? "POST" : "DELETE" })).catch(() => {});
+  };
+}
+
+const settles = (value: unknown): value is PromiseLike<unknown> => typeof (value as { then?: unknown } | null)?.then === "function";
+
+export function deferredDeletes<T>(commit: (item: T) => void | PromiseLike<unknown>, onChange: (item: T | null) => void = () => {}, delay = UNDO_DELETE_MS): DeferredDeletes<T> {
   let pending: { item: T; timer: ReturnType<typeof setTimeout> } | null = null;
+  // The deletion still on its way, when commit returns a promise: the next one is sent once it has settled. Fixer
+  // refuses a deletion while another is being sent, and one sent meanwhile - Delete now, or the time running out - was
+  // dropped without a word, the chat back in the list (review 2026-10-21).
+  let sending: Promise<void> | null = null;
+  const send = (item: T) => {
+    const start = () => { const result = commit(item); return settles(result) ? Promise.resolve(result).then(() => {}, () => {}) : undefined; };
+    const next = sending ? sending.then(start).catch(() => {}) : start();
+    if (!next) return;
+    sending = next;
+    void next.then(() => { if (sending === next) sending = null; });
+  };
   const release = (): T | null => {
     if (!pending) return null;
     clearTimeout(pending.timer);
@@ -33,7 +59,7 @@ export function deferredDeletes<T>(commit: (item: T) => void, onChange: (item: T
   };
   const flush = () => {
     const item = release();
-    if (item !== null) commit(item);
+    if (item !== null) send(item);
   };
   const schedule = (item: T) => {
     flush();

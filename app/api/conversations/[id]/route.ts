@@ -159,6 +159,8 @@ export async function PATCH(request: Request, context: Context) {
 
 export async function DELETE(request: Request, context: Context) {
   const { id } = await context.params;
+  // The page's own DELETE ends a hold on it (./hold/route.ts), whatever the answer: a refusal is the page's to show.
+  (await import("@/lib/heldDeletions")).releaseDeletion(id);
   if (getConversationDelegation(id)) return Response.json({ error: "Delegated worker chats are read-only. Manage this chat from its parent." }, { status: 409 });
   const { removeJournalFiles, exportAgentMemories, forgetConversationMemories } = await import("@/lib/agentMemory");
   const family = conversationFamily(id);

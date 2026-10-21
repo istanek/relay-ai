@@ -21,7 +21,7 @@ import ApprovalMode from "./ApprovalMode";
 import CodingWorkerActivity from "./CodingWorkerActivity";
 import Dictation from "./Dictation";
 import { useDialogFocus } from "./useDialogFocus";
-import { deferredDeletes } from "@/lib/undoableDelete";
+import { deferredDeletes, serverHolds } from "@/lib/undoableDelete";
 import { ATTACHMENT_ACCEPT } from "@/lib/attachmentTypes";
 import AgentProfile from "./AgentProfile";
 import { ExportObsidianButton } from "./ObsidianSettings";
@@ -749,17 +749,23 @@ export default function Home() {
   };
 
   const removeConversation = useCallback(
-    async (id: string, forget = false): Promise<string | null> => {
-      if (running) return "Stop the running agent before deleting this chat.";
-      if (!canLeaveEditor()) return "Finish or discard the file edit before deleting this chat.";
-      const navigation = navigationRef.current;
+    async (id: string, forget = false, held?: { title: string }): Promise<string | null> => {
+      // A deletion held back for Undo (`held`, lib/undoableDelete.ts) is sent when its time is up, whatever is on screen
+      // by then. The run and the file edit these checks are about belong to the open chat, no longer the one being
+      // deleted; refused for them, the deletion was dropped without a word and the chat came back (review 2026-10-21).
+      // The server still refuses a chat whose own task is running, and a held deletion says why wherever the user is.
+      const guarded = !held || activeIdRef.current === id;
+      const refusal = !guarded ? "" : running ? "Stop the running agent before deleting this chat."
+        : !canLeaveEditor() ? "Finish or discard the file edit before deleting this chat." : "";
+      if (refusal) { if (held) setUploadError(`“${held.title}” was not deleted. ${refusal}`); return refusal; }
+      const navigation = navigationRef.current, report = () => Boolean(held) || navigation === navigationRef.current;
       try {
         const response = await fetch(`/api/conversations/${encodeURIComponent(id)}${forget ? "?forget=1" : ""}`, { method: "DELETE" });
         const result = await response.json().catch(() => ({})) as { error?: string; code?: string; operations?: DeleteRecovery["operations"]; deletedConversationIds?: string[] };
         if (!response.ok) {
           const message = typeof result.error === "string" ? result.error : "Could not delete this chat. Try again.";
           if (response.status === 409 && result.code === "unresolved_operations" && Array.isArray(result.operations) && result.operations.length) {
-            if (navigation === navigationRef.current) { setDeleteRecovery({ id, forget, error: message, operations: result.operations }); setUploadError(null); }
+            if (report()) { setDeleteRecovery({ id, forget, error: message, operations: result.operations }); setUploadError(null); }
             return null;
           }
           throw new Error(message);
@@ -782,7 +788,7 @@ export default function Home() {
         return null;
       } catch (error) {
         const message = (error as Error).message;
-        if (navigation === navigationRef.current) setUploadError(message);
+        if (report()) setUploadError(held ? `“${held.title}” was not deleted. ${message}` : message);
         return message;
       }
     },
@@ -1152,9 +1158,12 @@ export default function Home() {
   const removeRef = useRef(removeConversation);
   useLayoutEffect(() => { removeRef.current = removeConversation; });
   const [pendingDelete, setPendingDelete] = useState<PendingChatDelete | null>(null);
-  const deletes = useMemo(() => deferredDeletes<PendingChatDelete>(item => void removeRef.current(item.id, item.forget), setPendingDelete), []);
+  const deletes = useMemo(() => deferredDeletes<PendingChatDelete>(item => removeRef.current(item.id, item.forget, { title: item.title }), setPendingDelete), []);
+  // The server knows what is held, and deletes it if the app quits within the Undo time (lib/heldDeletions.ts).
+  const holdOnServer = useMemo(() => serverHolds(), []);
   useEffect(() => {
     // A window closing within the Undo time still deletes what was asked; keepalive lets the request outlive the page.
+    // The desktop app refuses it from a window being torn down, and the server's hold deletes the chat instead.
     const leave = () => { const item = deletes.take(); if (item) void fetch(`/api/conversations/${encodeURIComponent(item.id)}${item.forget ? "?forget=1" : ""}`, { method: "DELETE", keepalive: true }).catch(() => {}); };
     window.addEventListener("pagehide", leave);
     return () => window.removeEventListener("pagehide", leave);
@@ -1164,8 +1173,9 @@ export default function Home() {
     // The chat being read leaves the screen with it, as after a deletion; Undo opens it again.
     if (wasActive) { detachView(); setActiveId(null); }
     deletes.schedule({ ...item, wasActive });
-  }, [deletes, detachView, setActiveId]);
-  const undoRemove = () => { const item = deletes.undo(); if (item?.wasActive) void openConversation(item.id); };
+    holdOnServer(item.id, { forget: item.forget });
+  }, [deletes, holdOnServer, detachView, setActiveId]);
+  const undoRemove = () => { const item = deletes.undo(); if (item) holdOnServer(item.id, null); if (item?.wasActive) void openConversation(item.id); };
   const askToRemove = useCallback(async (id: string, title: string) => {
     if (running || !canLeaveEditor()) return;
     let learned = { memories: 0, keys: [] as string[] };

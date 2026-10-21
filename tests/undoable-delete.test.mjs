@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { deferredDeletes, UNDO_DELETE_MS } from "../lib/undoableDelete.ts";
+import { deferredDeletes, serverHolds, UNDO_DELETE_MS } from "../lib/undoableDelete.ts";
 
 /**
  * One click on × deleted a chat for good, with its runs and the snapshots that undo its file edits; the × sits beside
@@ -60,4 +60,63 @@ test("both apps delete through the Undo toast, never straight from ×", () => {
   assert.match(fixer, /const listed = conversations\.filter\(chat => chat\.id !== pendingDelete\?\.chat\.id\);/);
   assert.match(fixer, /className="pf-undo-toast" role="status">.*onClick=\{undoRemove\}>Undo<\/button>/);
   for (const source of [relay, fixer]) assert.match(source, /addEventListener\("pagehide", leave\)/, "a window closing within the Undo time still deletes");
+});
+
+test("a deletion still on its way holds the next one back until it has finished, failed or not", async t => {
+  // Fixer refuses a deletion while another is being sent; one sent meanwhile - Delete now, or the time running out -
+  // was dropped without a word and the chat came back to the list (review 2026-10-21).
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sent = [], answers = [];
+  const settle = async () => { for (let turn = 0; turn < 5; turn++) await Promise.resolve(); };
+  const deletes = deferredDeletes(item => { sent.push(item); return new Promise((resolve, reject) => answers.push({ resolve, reject })); });
+  deletes.schedule("chat-a");
+  deletes.schedule("chat-b");
+  deletes.flush();
+  assert.deepEqual(sent, ["chat-a"], "the second waits while the first is on its way");
+  deletes.schedule("chat-c");
+  t.mock.timers.tick(UNDO_DELETE_MS);
+  await settle();
+  assert.deepEqual(sent, ["chat-a"]);
+  answers[0].reject(new Error("409"));
+  await settle();
+  assert.deepEqual(sent, ["chat-a", "chat-b"], "a failed deletion does not stop the next");
+  answers[1].resolve();
+  await settle();
+  assert.deepEqual(sent, ["chat-a", "chat-b", "chat-c"], "each exactly once, in order");
+  answers[2].resolve();
+});
+
+test("the server hears of a hold and its Undo in that order, however the requests would race", async () => {
+  // A closing desktop window's keepalive DELETE is refused for want of its session; the server deletes what is still
+  // held when the app quits (lib/heldDeletions.ts). An Undo that overtook its hold would leave the hold standing.
+  const requests = [], answers = [];
+  const settle = async () => { for (let turn = 0; turn < 5; turn++) await Promise.resolve(); };
+  const tell = serverHolds((url, init) => { requests.push(`${init.method} ${url}`); return new Promise(resolve => answers.push(resolve)); });
+  tell("chat a", { forget: true });
+  tell("chat a", null);
+  await settle();
+  assert.deepEqual(requests, ["POST /api/conversations/chat%20a/hold?forget=1"], "Undo waits for the hold to arrive");
+  answers[0]();
+  await settle();
+  assert.deepEqual(requests, ["POST /api/conversations/chat%20a/hold?forget=1", "DELETE /api/conversations/chat%20a/hold"]);
+  answers[1]();
+});
+
+test("a held deletion is sent whatever the open chat is doing, and says why when it is refused", () => {
+  // The run and the file edit Relay checked belong to the open chat - the deleted one left the screen - so a deletion
+  // whose time ran out during a run was dropped without a word and the chat came back (review 2026-10-21).
+  const relay = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
+  assert.match(relay, /deferredDeletes<PendingChatDelete>\(item => removeRef\.current\(item\.id, item\.forget, \{ title: item\.title \}\), setPendingDelete\)/);
+  assert.match(relay, /const guarded = !held \|\| activeIdRef\.current === id;\s*const refusal = !guarded \? "" : running \?/, "the open chat's state stops only a deletion of the open chat");
+  assert.match(relay, /if \(refusal\) \{ if \(held\) setUploadError\(`“\$\{held\.title\}” was not deleted\. \$\{refusal\}`\); return refusal; \}/);
+  assert.match(relay, /if \(report\(\)\) setUploadError\(held \? `“\$\{held\.title\}” was not deleted\. \$\{message\}` : message\);/, "the server's refusal is shown wherever the user has gone");
+  assert.doesNotMatch(relay, /item => void removeRef\.current\(item\.id, item\.forget\)/);
+  const fixer = readFileSync(new URL("../app/portable/page.tsx", import.meta.url), "utf8");
+  assert.match(fixer, /deferredDeletes<\{ chat: Conversation; wasActive: boolean \}>\(item => removeRef\.current\(item\.chat\), setPendingDelete\)/, "the commit's promise orders the deletions");
+  assert.match(fixer, /if \(refusal\) \{ if \(mounted\.current\) setError\(`Could not delete "\$\{chat\.title\}": \$\{refusal\}`\); return; \}/);
+  // Both tell the server what they hold, and what was undone.
+  assert.match(relay, /deletes\.schedule\(\{ \.\.\.item, wasActive \}\);\s*holdOnServer\(item\.id, \{ forget: item\.forget \}\);/);
+  assert.match(relay, /const item = deletes\.undo\(\); if \(item\) holdOnServer\(item\.id, null\);/);
+  assert.match(fixer, /deletes\.schedule\(\{ chat, wasActive \}\);\s*holdOnServer\(chat\.id, \{ forget: false \}\);/);
+  assert.match(fixer, /const item = deletes\.undo\(\); if \(item\) holdOnServer\(item\.chat\.id, null\);/);
 });

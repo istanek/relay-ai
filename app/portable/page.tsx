@@ -8,7 +8,7 @@ import { toTurns, type ConversationSnapshot, type Turn } from "@/lib/chatTurns";
 import { sseData } from "@/lib/sse";
 import { detectLanguage } from "@/lib/responseLanguage";
 import { CONTINUE_PROMPT, continuePrompt, runNotice } from "@/lib/reviewPresentation";
-import { deferredDeletes } from "@/lib/undoableDelete";
+import { deferredDeletes, serverHolds } from "@/lib/undoableDelete";
 import type { Attachment, Conversation, StreamEvent } from "@/lib/types";
 import PortableSettings from "./PortableSettings";
 import PortableApproval from "./PortableApproval";
@@ -167,7 +167,10 @@ export default function PortablePage() {
   };
 
   const removeConversation = async (chat: Conversation) => {
-    if (deleteLock.current || (activeIdRef.current === chat.id ? busy || sendLock.current : chat.running)) return;
+    // Sent when its Undo time is up, after any deletion still on its way (lib/undoableDelete.ts). The chat is back in the
+    // list by then, so a refusal says why instead of leaving it there without a word (review 2026-10-21).
+    const refusal = deleteLock.current ? "Another chat is still being deleted." : (activeIdRef.current === chat.id ? busy || sendLock.current : chat.running) ? "Stop its run first." : "";
+    if (refusal) { if (mounted.current) setError(`Could not delete "${chat.title}": ${refusal}`); return; }
     deleteLock.current = chat.id; setDeletingId(chat.id); setError("");
     try {
       const result = await portableJson<{ deletedConversationIds?: string[] }>(`/api/conversations/${encodeURIComponent(chat.id)}`, { method: "DELETE" });
@@ -195,7 +198,9 @@ export default function PortablePage() {
   const removeRef = useRef(removeConversation);
   removeRef.current = removeConversation;
   const [pendingDelete, setPendingDelete] = useState<{ chat: Conversation; wasActive: boolean } | null>(null);
-  const deletes = useMemo(() => deferredDeletes<{ chat: Conversation; wasActive: boolean }>(item => void removeRef.current(item.chat), setPendingDelete), []);
+  const deletes = useMemo(() => deferredDeletes<{ chat: Conversation; wasActive: boolean }>(item => removeRef.current(item.chat), setPendingDelete), []);
+  // The server knows what is held, and deletes it if Fixer closes within the Undo time (lib/heldDeletions.ts).
+  const holdOnServer = useMemo(() => serverHolds(), []);
   useEffect(() => {
     const leave = () => { const item = deletes.take(); if (item) void fetch(`/api/conversations/${encodeURIComponent(item.chat.id)}`, { method: "DELETE", keepalive: true }).catch(() => {}); };
     window.addEventListener("pagehide", leave);
@@ -210,8 +215,9 @@ export default function PortablePage() {
       dispatch({ type: "detach" }); following.current = true;
     }
     deletes.schedule({ chat, wasActive });
+    holdOnServer(chat.id, { forget: false });
   };
-  const undoRemove = () => { const item = deletes.undo(); if (item?.wasActive && config) void loadConversation(item.chat.id, config.bot.id); };
+  const undoRemove = () => { const item = deletes.undo(); if (item) holdOnServer(item.chat.id, null); if (item?.wasActive && config) void loadConversation(item.chat.id, config.bot.id); };
 
   const attachImages = async (files: File[], clipboard = false) => {
     if (!files.length || busy || uploadLock.current || view.conversationLoading || deletingActive || !config?.configured) return;
