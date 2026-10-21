@@ -84,8 +84,15 @@ replace an existing task's worker. Recovery does not automatically replay a work
    retains its lock and blocks automatic repair.
 4. The parent must read every recorded write/edit path and explicit contract file
    target after the worker ends. Path aliases normalize to workspace identities;
-   partial reads count only when their combined line ranges cover the current
-   file and all hashes match. A hash returned with one line is insufficient.
+   partial reads count only when their combined line ranges cover the required
+   lines and all hashes match. A hash returned with one line is insufficient.
+   The required lines are the whole current file, except for a file over 300
+   lines whose differences from a version the parent had already read or written
+   are all explained by the worker's recorded edits: then they are the changed
+   lines with 30 lines on either side, and none for such a file the worker left
+   unchanged. A new file, a change made by a command, or an edit whose snapshot
+   was not kept requires the whole file again (2026-10-21: full re-reads of large
+   single-file demos cost 50k+ tokens per review cycle).
 5. The parent runs its own `verify_task`, or the completion gate runs it. Passing
    fresh command checks and unchanged artifact hashes are required for completion.
    Worker prose and the worker's own verification cannot satisfy this gate. A
