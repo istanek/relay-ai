@@ -19,6 +19,7 @@
  * the days above. Never, whatever their age:
  * - .release/chrome-browser-build (the Chrome tab-control build the handoff points at), the newest versioned release
  *   stage (relay-ai-X.Y.Z-build / release-X.Y.Z-build) and .release/builder-cache (electron-builder's downloads)
+ * - .next-preview, which Start-Local-Fix.cmd runs (LAUNCHED_BUILDS)
  * - any file directly in .release: the handoff ZIPs and bundles, top-level proofs and the release scripts themselves
  * - any proof JSON (`*proof*.json`, `*result*.json`, `*evidence*.json`, `*audit*.json`) anywhere: a stage is emptied
  *   around its proofs rather than removed with them
@@ -32,6 +33,12 @@ import { fileURLToPath } from "node:url";
 
 const DAY = 24 * 60 * 60 * 1000;
 export const ALWAYS_KEEP = ["chrome-browser-build", "builder-cache"];
+/**
+ * Root builds a tracked launcher runs. Running the app writes nothing into its build, so a preview someone opens every
+ * day looked unchanged after three, and --delete took it: the next double-click said "Local fix is not built"
+ * (review of item 23, 21 Oct 2026).
+ */
+export const LAUNCHED_BUILDS = { ".next-preview": "Start-Local-Fix.cmd runs it" };
 const RELEASE_STAGE = /^(?:relay-ai|release)-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)-build$/;
 const PROOF = /(?:proof|result|evidence|audit)[^\\/]*\.json$/i;
 /** Top-level entries that make a .release folder a build stage rather than something someone put there. */
@@ -122,7 +129,9 @@ export function planCleanup({ root, now = Date.now(), keepDays = 3, tmpDays = 14
   }
 
   for (const entry of entries(root)) {
-    if (entry.isDirectory() && /^\.next-./.test(entry.name)) consider(join(root, entry.name), "next build", recentFor(keepDays));
+    if (!entry.isDirectory() || !/^\.next-./.test(entry.name)) continue;
+    if (Object.hasOwn(LAUNCHED_BUILDS, entry.name)) kept(join(root, entry.name), LAUNCHED_BUILDS[entry.name]);
+    else consider(join(root, entry.name), "next build", recentFor(keepDays));
   }
 
   const dist = join(root, "dist");

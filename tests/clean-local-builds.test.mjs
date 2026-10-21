@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyCleanup, compareVersions, planCleanup } from "../scripts/clean-local-builds.mjs";
+import { ALWAYS_KEEP, applyCleanup, compareVersions, LAUNCHED_BUILDS, planCleanup } from "../scripts/clean-local-builds.mjs";
 import { tempWorkspace } from "./helpers.mjs";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -38,6 +38,7 @@ function checkout(t) {
   write(".release/coding-auto-20261011/tests/.tmp/ui-coding-orchestration/screen.png", 30, 900);
   write(".release/nsis-extraction-5wMLZ7/app/a.dll", 30, 400);
   write(".next-fixer-models/server.js", 30, 800);
+  write(".next-preview/standalone/server.js", 30, 800);
   write(".next-screen/server.js", 1, 800);
   write(".next/server.js", 30, 800);
   write("dist/RTX-Spark-AI-1.0.5-windows-x64-setup.exe", 30, 3000);
@@ -83,6 +84,8 @@ test("the listing names old stages, builds, installers and test leftovers and ke
   assert.equal(kept[".release/dday-analysis"], "not recognised as a build stage");
   assert.match(kept[".release/chrome-tab-control-build"], /^changed /);
   assert.match(kept[".next-screen"], /^changed /);
+  // A month old, and still what Start-Local-Fix.cmd opens: launching it writes nothing into the build.
+  assert.equal(kept[".next-preview"], "Start-Local-Fix.cmd runs it");
   assert.equal(kept["dist/2.1.0"], "installers of 2.1.0");
   assert.equal(kept["tests/.tmp/vr-head-ce1a"], "contains a .git");
   assert.match(kept["tests/.tmp/spark-harness-test-recent"], /^changed /);
@@ -91,6 +94,20 @@ test("the listing names old stages, builds, installers and test leftovers and ke
   assert.deepEqual(stage.proofs.map(path => path.slice(root.length + 1).replaceAll("\\", "/")),
     [".release/coding-auto-20261011/tests/.tmp/ui-coding-orchestration/proof.json"]);
   assert.equal(stage.bytes, 300 + 200 + 50 + 900);
+});
+
+test("every build a tracked launcher runs is kept by name", () => {
+  const repo = fileURLToPath(new URL("..", import.meta.url));
+  const fallback = /process\.env\.SPARK_BUILD_DIR \|\| '([^']+)'/.exec(readFileSync(join(repo, "scripts", "start-local-fix.mjs"), "utf8"))[1];
+  assert.ok(Object.hasOwn(LAUNCHED_BUILDS, fallback), `Start-Local-Fix.cmd runs ${fallback}`);
+  const launchers = spawnSync("git", ["ls-files", "-z", "--", "*.cmd", "*.command"], { cwd: repo, encoding: "utf8", windowsHide: true }).stdout.split("\0").filter(Boolean);
+  assert.ok(launchers.includes("Start-Local-Fix.cmd"), launchers.join());
+  for (const launcher of launchers) {
+    for (const [, build] of readFileSync(join(repo, launcher), "utf8").matchAll(/SPARK_BUILD_DIR=([^"\r\n]+)/g)) {
+      const [top, stage] = build.split(/[\\/]/);
+      assert.ok(top === ".release" ? ALWAYS_KEEP.includes(stage) : Object.hasOwn(LAUNCHED_BUILDS, top), `${launcher} runs ${build}`);
+    }
+  }
 });
 
 test("the script lists by default and deletes nothing", t => {

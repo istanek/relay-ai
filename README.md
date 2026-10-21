@@ -280,9 +280,10 @@ Nothing removes local builds by itself: preview stages in `.release`, `.next-*`
 builds, old installers and test folders stay until deleted, at about 1 GB per
 stage. `npm run clean:builds` lists what could go and how much space it would free,
 and deletes nothing; `npm run clean:builds -- --delete` deletes exactly that list.
-It always keeps `.release/chrome-browser-build`, the newest release stage, every
-file directly in `.release` (handoff ZIPs, proofs), every proof JSON, folders with
-a `.git`, and anything changed in the last three days. The header of
+It always keeps `.release/chrome-browser-build`, `.next-preview` (which
+`Start-Local-Fix.cmd` runs, however long ago it was built), the newest release
+stage, every file directly in `.release` (handoff ZIPs, proofs), every proof JSON,
+folders with a `.git`, and anything changed in the last three days. The header of
 `scripts/clean-local-builds.mjs` has the full rules.
 
 Windows test packages are unsigned; Mac previews use ad-hoc signing without Apple
