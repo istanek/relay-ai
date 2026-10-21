@@ -55,9 +55,12 @@ previews too.
 - A search key the provider rejects is shown in Settings and no longer offered to
   the model; search falls back to DuckDuckGo where possible.
 - The built-in ComfyUI server ships switched off: nothing is installed until you
-  enable it. MCP credentials typed into an address or argument are masked.
-- Deleting a chat erases it from the database file; the dialog says how long the
-  daily backups keep it. A deleted chat can be undone for 10 seconds.
+  enable it, and its Python packages resolve as of a fixed date. MCP keys typed into
+  a server address or a credential argument are kept encrypted like tokens, in a file
+  older releases leave alone.
+- Deleting a chat erases it from the database file and can be undone for 10 seconds.
+  You can also remove it from the daily backups; otherwise the dialog says how long
+  they keep it.
 - `npm run dev` listens on 127.0.0.1 only.
 
 ## Settings and accessibility
@@ -83,9 +86,11 @@ previews too.
 - Release and preview builds are stamped with their commit and refuse a stale build.
 - `npm run clean:builds` lists old build folders and only deletes with `--delete`.
 - GitLab verify runs automatically once a Windows ARM64 runner is registered.
-- On Electron's Node 24 a recursive delete follows directory junctions: never delete
-  a folder that holds a junction to shared `node_modules` without removing the link
-  first.
+- On Electron's Node 24 a recursive delete follows directory junctions. The app's own
+  deletes now go through lib/removeTree.ts, which never enters a link; remove a
+  junction to shared `node_modules` before deleting a folder that holds one.
+- UI checks launch the app from their own run folder; the bridge and the extension are
+  type-checked; runs start sooner because model discovery overlaps the start checks.
 
 See docs/DEVELOPMENT-STATUS-2026-10-21.md for what was verified, what is partial and
 what needs the owner.
