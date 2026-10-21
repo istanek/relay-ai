@@ -320,6 +320,11 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
 
   try {
     const users = rowsAtStart.filter(row => row.role === "user");
+    // The checkable-outcome question needs nothing that happens before the first round, so it is asked now and read where
+    // the block is written; the screen observation, the request brief and the skill advice run meanwhile. One after
+    // another they kept the user waiting for seconds before the first request (audit 2026-10-21). It never rejects, so a
+    // run that fails meanwhile leaves nothing unhandled; when the brief asks for a clarification, its answer is not read.
+    const checkablePending = checkableOutcomeNote().catch(() => "");
     // An explicitly shared source is the target of otherwise underspecified
     // requests such as "summarize the article". Observe it before the first
     // provider round rather than asking the model to spend a round discovering
@@ -372,7 +377,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     const startJudgment = [clarifyOnly ? clarificationChromeRead
       ? "This new chat has no identified target yet. If the user means the page or form they are using in their already paired Chrome, you may call read_chrome_tab once to identify it. Otherwise ask one short clarification question in their language. No other tool or action is permitted until this read succeeds. Do not infer a previous project's task, open a substitute browser, or claim to have inspected or completed anything without evidence."
       : "The current request has no identified target in this new chat. Ask one short clarification question in the user's language. No tools may run in this turn; do not claim to have inspected, repaired or completed anything."
-      : await checkableOutcomeNote(), assistance].filter(Boolean).join("\n\n");
+      : await checkablePending, assistance].filter(Boolean).join("\n\n");
     // After the resume verification, so the recovery packet reports the current check results.
     blockParts = { startJudgment, runStart, taskState: taskRecoveryInstruction(options.runId, { atRunStart: true }), memoryChanges: heads.get(startBot)?.changes ?? "",
       contract: startState.contract, plan: startState.plan, scheduled: options.scheduled ? scheduledRunInstruction(options.scheduled) : "",

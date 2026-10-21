@@ -128,6 +128,23 @@ test("a request with a checkable outcome is told to write down what done means; 
   assert.doesNotMatch(firstBlock(provider), /set_task_contract with the objective/, "a no changes nothing");
 });
 
+test("the checkable-outcome question is in flight while the skill advice is asked, not queued behind it", async () => {
+  // Audit 2026-10-21: the judgments before the first request ran one after another, seconds on every message.
+  const { provider } = await setup(ANSWER);
+  let inFlight = 0, most = 0;
+  const asked = [];
+  const slow = await fakeProvider(async (body, response) => {
+    inFlight += 1; most = Math.max(most, inFlight); asked.push(Object.keys(body.questions));
+    await new Promise(resolve => setTimeout(resolve, 400));
+    inFlight -= 1; response.end(JSON.stringify(jevAnswers(body, { checkable_outcome: 0.95 }, "jev-test")));
+  });
+  cleanups.push(() => slow.close()); process.env.TYPESAFE_BASE_URL = slow.url;
+  await run("Compare two storage engines using primary technical documentation and write the comparison to notes.md.");
+  assert.ok(asked.some(keys => keys.includes("checkable_outcome")) && asked.some(keys => keys.includes("tool_group")), JSON.stringify(asked));
+  assert.ok(most >= 2, "both judgments were outstanding at once");
+  assert.match(firstBlock(provider), /set_task_contract with the objective and the acceptance criteria/, "and its answer still reaches the block");
+});
+
 test("an abstention is not a yes", async () => {
   const { provider, judge } = await setup(ANSWER);
   judge.values = { checkable_outcome: 0.6 };

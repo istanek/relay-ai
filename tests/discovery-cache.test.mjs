@@ -31,12 +31,31 @@ test("a cloud model is asked once for 10 minutes, concurrent runs share the answ
   await modelContext(cloud, "glm-5.3-flash", 262144); assert.equal(calls.length, 3, "saving connections clears it");
 });
 
-test("a server on this machine or network is asked every time", async () => {
+test("a server on this machine is asked every time", async () => {
   const calls = serve(url => url.endsWith("/props") ? Response.json({ default_generation_settings: { n_ctx: 8192 } }) : Response.json({ data: [{ id: "local-model" }] }));
-  const lan = { ...cloud, id: "lan", type: "openai", baseUrl: "http://192.168.1.20:8080/v1" };
-  assert.equal((await modelContext(lan, "local-model", 262144)).limit, 8192);
-  assert.equal((await modelContext(lan, "local-model", 262144)).limit, 8192);
-  assert.equal(calls.length, 4, "its loaded window changes when a model is loaded again");
+  for (const baseUrl of ["http://127.0.0.1:8080/v1", "http://localhost:8080/v1", "http://[::1]:8080/v1"]) {
+    const local = { ...cloud, id: "local", type: "openai", baseUrl };
+    assert.equal((await modelContext(local, "local-model", 262144)).limit, 8192);
+    assert.equal((await modelContext(local, "local-model", 262144)).limit, 8192);
+  }
+  assert.equal(calls.length, 12, "the app reloads its own server, and its loaded window changes with it");
+});
+
+test("a server elsewhere on the network (LAN, Tailscale) is asked once per half minute", async () => {
+  // Audit 2026-10-21: the Tailscale server was probed for up to 2 s before every run, worker and handoff.
+  mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const calls = serve(url => url.endsWith("/props") ? Response.json({ default_generation_settings: { n_ctx: 8192 } }) : Response.json({ data: [{ id: "local-model" }] }));
+  for (const baseUrl of ["http://192.168.1.20:8080/v1", "http://100.101.2.3:8080/v1"]) {
+    const network = { ...cloud, id: "network", type: "openai", baseUrl };
+    const before = calls.length;
+    assert.equal((await modelContext(network, "local-model", 262144)).limit, 8192);
+    mock.timers.tick(29_000);
+    assert.equal((await modelContext(network, "local-model", 65536)).limit, 8192);
+    assert.equal(calls.length - before, 2, `${baseUrl}: /props and /models once`);
+    mock.timers.tick(2_000);
+    await modelContext(network, "local-model", 262144);
+    assert.equal(calls.length - before, 4, `${baseUrl}: asked again after 30 s, since someone may have reloaded it`);
+  }
 });
 
 test("facts expire after 10 minutes; a failed probe keeps the last complete facts and is retried after a minute", async () => {
