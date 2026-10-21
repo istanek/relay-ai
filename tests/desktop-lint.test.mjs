@@ -30,12 +30,17 @@ test("typecheck reads the desktop files that pass checkJs, and would catch a typ
   // The Chrome bridge and the extension's client, which the audit named first, are checked too since their options
   // objects got JSDoc (audit 2026-10-21, item 40).
   for (const file of ["electron/chrome-tab-bridge.js", "extensions/relay-tab/client.js"]) assert.ok(checked.include.includes(file), file);
+  const tsc = project => spawnSync(process.execPath, [join(root, "node_modules", "typescript", "bin", "tsc"), "--noEmit", "-p", project], { encoding: "utf8", windowsHide: true, timeout: 120_000 });
+  // And they pass it here, not only in `npm run typecheck`: the GitLab verify job that runs that is started by hand,
+  // so undoing the JSDoc they got (5 errors in the bridge, 2 in the client) has to fail the suite too.
+  const own = tsc(join(root, "tsconfig.checkjs.json"));
+  assert.equal(own.status, 0, own.stdout + own.stderr);
   // The same settings on a file with a mistake in it: the check is real, not a list nobody reads.
   const temp = tempWorkspace(); t.after(() => temp.cleanup());
   const folder = join(temp.path, "checkjs"); mkdirSync(folder);
   writeFileSync(join(folder, "probe.js"), "/** @param {number} count */\nexport const twice = count => count * 2;\ntwice('three');\n");
   writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({ extends: relative(folder, join(root, "tsconfig.checkjs.json")).replaceAll("\\", "/"), include: ["probe.js"] }));
-  const result = spawnSync(process.execPath, [join(root, "node_modules", "typescript", "bin", "tsc"), "--noEmit", "-p", folder], { encoding: "utf8", windowsHide: true, timeout: 120_000 });
+  const result = tsc(folder);
   assert.equal(result.status, 2, result.stdout + result.stderr);
   assert.match(result.stdout, /probe\.js\(3,7\): error TS2345: Argument of type 'string' is not assignable to parameter of type 'number'/);
 });
