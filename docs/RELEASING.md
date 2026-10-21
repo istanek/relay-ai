@@ -30,8 +30,10 @@ release and no installer named its commit. The versioned flow, for a release:
    source digest, BUILD_ID) after building, and puts commit, BUILD_ID and whether
    the tree was dirty into every `manifest-*.json`.
 3. In the checkout: `node scripts/deliver-release.mjs`. It copies the installers to
-   `dist/<version>` only when every manifest names the stage's commit and BUILD_ID,
-   the checksums match and the architecture audit passed, and never overwrites.
+   `dist/<version>` only when every manifest names the stage's commit, BUILD_ID and
+   source digest and says the build was not dirty (a stage edited after it was
+   prepared is refused), the checksums match and the architecture audit passed,
+   and never overwrites.
 4. `node scripts/publish-gitlab-release.mjs` refuses installers whose manifests name
    a commit other than the tag's, or a dirty tree.
 

@@ -5,9 +5,10 @@
  *   node scripts/deliver-release.mjs [--stage=relay-ai-<version>-build] [--arch=arm64,x64] [--allow-dirty]
  *
  * The versioned form of .release/deliver-release-<version>.mjs (audit 2026-10-21, item 27), with what those copies
- * did not check: every manifest must name the stage's commit and BUILD_ID, so dist/<version> can only receive
- * installers of the source scripts/prepare-release-stage.mjs recorded. A stage prepared with --allow-dirty is
- * refused unless --allow-dirty is given here too: a release is a commit, not a working tree.
+ * did not check: every manifest must name the stage's commit, BUILD_ID and source digest and say it was not dirty, so
+ * dist/<version> can only receive installers of the source scripts/prepare-release-stage.mjs recorded. A stage
+ * prepared with --allow-dirty is refused unless --allow-dirty is given here too: a release is a commit, not a working
+ * tree.
  *
  * It never overwrites dist/<version>, requires the architecture audit (scripts/audit-release-architecture.mjs) to
  * have passed in the stage, compares every copied byte, and writes .release/release-<version>-delivery-proof.json.
@@ -39,6 +40,11 @@ export function deliverRelease({ root, stage, arches = ["arm64", "x64"], allowDi
   manifests.forEach((manifest, index) => {
     if (manifest.version !== version || manifest.platform !== "win32" || manifest.arch !== arches[index]) throw new Error(`Unexpected manifest-win32-${arches[index]}.json`);
     if (manifest.buildId !== buildId) throw new Error(`manifest-win32-${arches[index]}.json is BUILD_ID ${manifest.buildId}, the stage is ${buildId}.`);
+    // A stage prepared clean and then edited before `npm run dist` builds installers that name its commit and say
+    // dirty:true, while release-source.json still says clean; only the manifests know (review of item 27, 21 Oct 2026).
+    if (allowDirty) return;
+    if (manifest.dirty !== false) throw new Error(`manifest-win32-${arches[index]}.json was built with uncommitted changes: the stage was edited after it was prepared. Prepare a new stage.`);
+    if (manifest.sourceDigest !== recorded.sourceDigest) throw new Error(`manifest-win32-${arches[index]}.json was built from sources other than the ones the stage recorded.`);
   });
   const commit = releaseCommit(manifests);
   if (!commit || commit !== recorded.commit) throw new Error(`The installers record commit ${commit ?? "none"}, the stage was prepared from ${recorded.commit}.`);

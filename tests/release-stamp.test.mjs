@@ -142,15 +142,15 @@ test("every script release.mjs runs, imports or copies into the installer counts
 
 test("delivery copies only the installers of the stage's commit and BUILD_ID, and never over a delivered release", t => {
   const { root, head } = checkout(t);
-  const stage = join(root, ".release", "relay-ai-9.9.9-build"), dist = join(stage, "dist");
-  write(join(stage, "release-source.json"), JSON.stringify({ version: "9.9.9", commit: head, dirty: false, files: [] }));
+  const stage = join(root, ".release", "relay-ai-9.9.9-build"), dist = join(stage, "dist"), digest = "d".repeat(64);
+  write(join(stage, "release-source.json"), JSON.stringify({ version: "9.9.9", commit: head, dirty: false, sourceDigest: digest, files: [] }));
   write(join(stage, ".next-release", "BUILD_ID"), "build-one\n");
   write(join(stage, "tests", ".tmp", "release-arch-proof.json"), JSON.stringify({ passed: true, architectures: [{ arch: "arm64", passed: true }, { arch: "x64", passed: true }] }));
   const sums = [];
   for (const arch of ["arm64", "x64"]) {
     const name = `Relay-AI-9.9.9-windows-${arch}-setup.exe`, bytes = Buffer.from(`installer ${arch}`);
     write(join(dist, name), bytes); write(join(dist, `${name}.blockmap`), "map"); sums.push(`${sha256(bytes)}  ${name}`);
-    write(join(dist, `manifest-win32-${arch}.json`), JSON.stringify({ version: "9.9.9", platform: "win32", arch, commit: head, dirty: false, buildId: "build-one", files: [] }));
+    write(join(dist, `manifest-win32-${arch}.json`), JSON.stringify({ version: "9.9.9", platform: "win32", arch, commit: head, dirty: false, sourceDigest: digest, buildId: "build-one", files: [] }));
   }
   write(join(dist, "SHA256SUMS.txt"), sums.join("\n") + "\n");
   write(join(dist, "builder-debug.yml"), "not delivered");
@@ -162,6 +162,10 @@ test("delivery copies only the installers of the stage's commit and BUILD_ID, an
   };
   refused(/record different commits/, () => writeFileSync(manifest("x64"), JSON.stringify({ ...JSON.parse(original), commit: "0".repeat(40) })));
   refused(/manifest-win32-x64\.json is BUILD_ID build-zero, the stage is build-one/, () => writeFileSync(manifest("x64"), JSON.stringify({ ...JSON.parse(original), buildId: "build-zero" })));
+  // The stage was edited between preparation and `npm run dist`: same commit and BUILD_ID, a dirty build.
+  refused(/manifest-win32-x64\.json was built with uncommitted changes/, () => writeFileSync(manifest("x64"), JSON.stringify({ ...JSON.parse(original), dirty: true, sourceDigest: "e".repeat(64) })));
+  refused(/manifest-win32-x64\.json was built with uncommitted changes/, () => writeFileSync(manifest("x64"), JSON.stringify({ ...JSON.parse(original), dirty: undefined })));
+  refused(/manifest-win32-x64\.json was built from sources other than the ones the stage recorded/, () => writeFileSync(manifest("x64"), JSON.stringify({ ...JSON.parse(original), sourceDigest: "e".repeat(64) })));
   refused(/Relay-AI-9\.9\.9-windows-x64-setup\.exe does not match SHA256SUMS\.txt/, () => write(join(dist, "Relay-AI-9.9.9-windows-x64-setup.exe"), "swapped"));
   write(join(dist, "Relay-AI-9.9.9-windows-x64-setup.exe"), "installer x64");
 
@@ -175,6 +179,8 @@ test("delivery copies only the installers of the stage's commit and BUILD_ID, an
   rmSync(join(root, "dist", "9.9.9"), { recursive: true });
   write(join(stage, "release-source.json"), JSON.stringify({ version: "9.9.9", commit: head, dirty: true, files: [] }));
   assert.throws(() => deliverRelease({ root }), /prepared with uncommitted changes/);
+  writeFileSync(manifest("x64"), JSON.stringify({ ...JSON.parse(original), dirty: true, sourceDigest: "e".repeat(64) }));
+  assert.equal(deliverRelease({ root, allowDirty: true }).passed, true, "a preview says so on both commands, and is delivered");
 });
 
 test("all manifests of a release must name one commit", () => {
