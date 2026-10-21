@@ -540,6 +540,9 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       return { result: file, detail: `${file.path} - ${file.bytes} bytes` };
     }
     case "view_image": {
+      // Pixels a text-only model cannot take would be sent again on every later turn and break the chat, as Gmail and
+      // Drive pictures did before the same check (review 2026-10-21).
+      if (!(await modelTakesImages(context))) throw new Error("This model does not support images. Choose an image-capable model in the model picker, then view the image again.");
       let evidence;
       try { evidence = await readImageEvidence(String(args.path), root, context.signal); }
       catch (error) {
