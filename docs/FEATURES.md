@@ -458,8 +458,9 @@ checks and incomplete source review remain separate, visible outcomes. Ordinary 
 keep their advisory Jev checks.
 
 Jev reads text only. An answer that rests on the shared screen or a Chrome tab alone, with no
-searched or fetched source and no failed action, is not sent to it and shows **Jev: Not checked**;
-check that result on screen yourself.
+other tool result (a search, a fetched page, a file, a command, an MCP call) and no failed or
+stopped action, is not sent to it and shows **Jev: Not checked**; check that result on screen
+yourself. A run that failed or stopped before its answer was never sent and does not say this.
 
 For cited research, **Source checks** shows selected claims beside the recorded passages Jev saw.
 Each can be supported, contradicted or not shown by that passage. Missing evidence stays neutral;

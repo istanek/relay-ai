@@ -250,7 +250,7 @@ test("an answer resting on the shared screen alone is not sent to the text-only 
   assert.deepEqual(receiptReviewSummary(receipt), { label: "Jev: Not checked", tone: "neutral", detail: receiptReviewSummary(receipt).detail });
   assert.match(receiptReviewSummary(receipt).detail, /shared screen.*text only/);
   process.env.TYPESAFE_ENABLED = "false";
-  assert.equal(buildReceipt(s.ctx.runId).jevReview, undefined, "nothing to say where Jev does not review answers");
+  assert.deepEqual(buildReceipt(s.ctx.runId).jevReview, { applicability: "not_applicable", reason: "screen_evidence" }, "a rebuilt receipt keeps what the run decided, not today's setting");
   process.env.TYPESAFE_ENABLED = "true";
   // A failed action is text Jev can hold a claimed success against, so that run is still reviewed, lean and all.
   addMessage(s.conversation.id, "tool", JSON.stringify({ error: "Focus changed; nothing was executed." }), { runId: s.ctx.runId, name: "control_shared_window", state: "error" });
@@ -263,4 +263,36 @@ test("an answer resting on the shared screen alone is not sent to the text-only 
   addMessage(research.conversation.id, "tool", JSON.stringify({ results: [{ url: "https://example.org/a", snippet: "Figures" }] }), { runId: research.ctx.runId, name: "web_search", state: "done" });
   assert.equal(await evaluateFinalAnswer(research.deps, research.round("The figures are in the article.")), "break");
   assert.equal(jev.requests.length, 2);
+});
+
+const frame = s => addAttachment(addMessage(s.conversation.id, "tool", JSON.stringify({ frame_id: "frame-one" }), { runId: s.ctx.runId, name: "view_shared_screen", state: "done" }).id,
+  { name: "synthetic-screen.jpg", mime: "image/jpeg", kind: "image", text: "", data: "data:image/jpeg;base64,FAKE_PIXELS" });
+// Review 2026-10-21: every turn of a screen-sharing or Chrome chat opens with a frame (lib/llm.ts), so a frame next to
+// text evidence took almost every answer in those chats away from Jev.
+test("a frame beside a file read, a command or an MCP call does not keep the answer from Jev; the run's bookkeeping does not count", async () => {
+  const jev = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, {}, "jev-test")))); cleanups.push(() => jev.close());
+  const results = { read_file: { path: "config.json", content: '{"port":8080}', sha256: "a".repeat(64), startLine: 1, totalLines: 1 },
+    run_command: { exitCode: 0, stdout: "port=8080" }, mcp_call: { content: [{ type: "text", text: "Ticket 42 is closed." }] }, update_plan: { steps: [] } };
+  for (const [tool, result] of Object.entries(results)) {
+    const s = setup();
+    Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: jev.url });
+    frame(s);
+    addMessage(s.conversation.id, "tool", JSON.stringify(result), { runId: s.ctx.runId, name: tool, state: "done" });
+    const before = jev.requests.length;
+    assert.equal(await evaluateFinalAnswer(s.deps, s.round("The port in config.json is now 8080.")), "break");
+    assert.equal(jev.requests.length > before, tool !== "update_plan", `${tool}: reviewed`);
+    assert.equal(buildReceipt(s.ctx.runId).jevReview?.reason, tool === "update_plan" ? "screen_evidence" : undefined, tool);
+  }
+});
+
+// Review 2026-10-21: the receipt judged the run again, so a run Jev was never asked about read "rests on the shared screen".
+test("a screen run that ends before its answer, or that completed with Jev off, has no not-checked reason on its receipt", async () => {
+  const s = setup();
+  Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: "http://127.0.0.1:1" });
+  frame(s);
+  assert.equal(buildReceipt(s.ctx.runId).jevReview, undefined, "failed or stopped before its answer: Jev was never consulted");
+  process.env.TYPESAFE_ENABLED = "false";
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round("The dialog shows the saved settings.")), "break");
+  process.env.TYPESAFE_ENABLED = "true";
+  assert.equal(buildReceipt(s.ctx.runId).jevReview, undefined, "its answer completed while Jev was off");
 });

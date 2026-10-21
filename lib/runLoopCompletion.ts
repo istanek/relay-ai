@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { addMessage, appendRuntimeNote, getAgentState, getRun, listMessages, nextRequestIndex } from "./db";
+import { addMessage, appendRuntimeNote, getAgentState, getRun, listMessages, nextRequestIndex, saveJevSkip } from "./db";
 import { codingReviewState, type CodingReviewState } from "./codingOrchestration";
 import { archiveIfLarge, withHandle } from "./observations";
 import { executeTool } from "./tools";
@@ -191,9 +191,11 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   // Both actual coding participants use the checks above and the orchestrator's
   // source review. Jev may still classify the initial request; it does not review their answers.
   // Nor an answer that rests on the shared screen alone, which a text-only reviewer cannot see (lib/reviewApplicability.ts).
-  const screenOnly = harnessSettings().typeSafeEnabled && ctx.runId && !codingReviewApplicability(ctx.runId) ? screenReviewApplicability(ctx.runId) : undefined;
-  if (screenOnly) log("info", "review.finished", { runId: ctx.runId, status: "not_applicable", skipped: screenOnly.reason, ms: 0 });
-  if (harnessSettings().typeSafeEnabled && ctx.runId && !codingReviewApplicability(ctx.runId) && !screenOnly && !hasGoogleSources(ctx.conversationId)) {
+  // That decision is recorded on the run: its receipt says "not checked" for this reason only where it was made here.
+  const reviewable = harnessSettings().typeSafeEnabled && ctx.runId && !codingReviewApplicability(ctx.runId) && !hasGoogleSources(ctx.conversationId);
+  const screenOnly = reviewable && ctx.runId ? screenReviewApplicability(ctx.runId) : undefined;
+  if (screenOnly && ctx.runId) { saveJevSkip(ctx.runId, screenOnly.reason); log("info", "review.finished", { runId: ctx.runId, status: "not_applicable", skipped: screenOnly.reason, ms: 0 }); }
+  if (reviewable && ctx.runId && !screenOnly) {
     const id = `jev_${storedId}`;
     addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "review_answer", arguments: "{}" } }]) });
     ctx.emit({ type: "stage", id, label: "Reviewing the answer with Jev", icon: "chart", state: "active" });
