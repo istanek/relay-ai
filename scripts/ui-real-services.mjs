@@ -5,7 +5,7 @@ import { join, dirname, resolve, relative, isAbsolute } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { desktopApiFetch } from "./desktop-api.mjs";
-import { appWindow, buildDirectory } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory, launchFolder } from "../tests/helpers.mjs";
 
 // Opt-in, real network validation. No route interception, fake providers,
 // response fabrication, or writes to the installed profile. One actual image
@@ -52,7 +52,7 @@ let app, page, base, conversationId, activeRun;
 const saveProof = () => writeFileSync(join(output, "proof.json"), JSON.stringify(proof, null, 2));
 try {
   writeFileSync(configPath, Object.entries(config).map(([name, value]) => `${name}=${value}`).join("\n") + "\n");
-  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env });
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env });
   page = await appWindow(app); page.setDefaultTimeout(20000); page.on("pageerror", error => errors.push(error.message));
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
   base = new URL(page.url()).origin;

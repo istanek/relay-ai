@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { appWindow, buildDirectory, fakeProvider, reply } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory, fakeProvider, reply, launchFolder } from "../tests/helpers.mjs";
 
 /**
  * The model-facing `browser` tool in the actual app (electron/main.js with the
@@ -302,7 +302,7 @@ const t0 = Date.now(), step = label => console.log(`[ui-agent-browser ${((Date.n
 let app;
 try {
   step("launch");
-  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env, timeout: 60000 });
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
   // Playwright attaches to every webContents, the agent's offscreen pages too; a listener leaves their dialogs alone.
   const ignoreDialogs = target => target.on("dialog", () => {});
   app.context().on("page", ignoreDialogs); app.context().pages().forEach(ignoreDialogs);

@@ -3,7 +3,7 @@ import { createServer, request as httpRequest } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { appWindow, buildDirectory } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory, launchFolder } from "../tests/helpers.mjs";
 
 // Actual main.js + Next, no route stubs, model requests or OS clipboard changes.
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -35,7 +35,7 @@ const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MO
 const proof = { application: "electron/main.js", sourceVersion: JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version, buildDirectory: env.SPARK_BUILD_DIR, mockedResponses: false, installedProfileUsed: false, clipboardTouched: false, providerRequests: false, internetRequests: false, hostRules, checks: {}, passed: false };
 let app, receiver;
 try {
-  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env, timeout: 45000 });
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 45000 });
   const page = await appWindow(app);
   page.setDefaultTimeout(30000);
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();

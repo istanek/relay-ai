@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { tempWorkspace } from "../tests/helpers.mjs";
+import { tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 
 // Opt-in live verification. Only encrypted Google settings are copied from the
 // installed profile; all UI writes and tool provenance stay in a disposable DB.
@@ -58,7 +58,7 @@ try {
     Object.assign(env, { LLM_ENDPOINTS: "live_local", LLM_LIVE_LOCAL_URL: localAgentUrl, LLM_LIVE_LOCAL_TYPE: "openai", LLM_LIVE_LOCAL_LABEL: "Local model validation", LLM_LIVE_LOCAL_CONTEXT_TOKENS: "32768", LLM_MODEL: localAgentModel,
       LLM_MAX_TOKENS: "4096", LLM_MAX_ROUNDS: "4", LLM_ENABLE_THINKING: "false", AGENT_MAX_RUN_SECONDS: "180" });
   }
-  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "electron/main.js")], cwd: root, env, timeout: 60000 });
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "electron/main.js")], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
   const page = await app.firstWindow(); page.setDefaultTimeout(25000);
   await page.getByRole("button", { name: "Settings", exact: true }).waitFor();
   const api = (path, body) => page.evaluate(async ({ path, body }) => {

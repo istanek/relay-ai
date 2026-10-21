@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { fakeProvider, reply, tempWorkspace, buildDirectory } from './helpers.mjs';
+import { fakeProvider, reply, tempWorkspace, buildDirectory, launchFolder } from './helpers.mjs';
 
 // Same standalone route as exported Fixer, with a disposable encrypted connection and mock inference.
 // Only an approved fixed Write-Output command can run. No real provider keys or user profile are read.
@@ -44,7 +44,7 @@ try {
   let ready=false;
   for(let n=0;n<200;n++){if(server.exitCode!==null)throw new Error(serverLog);try{await api('/api/portable');ready=true;break;}catch{}await new Promise(r=>setTimeout(r,100));}
   assert.ok(ready,'Standalone server ready');delete env.ELECTRON_RUN_AS_NODE;
-  app=await _electron.launch({executablePath:join(root,'node_modules/electron/dist/electron.exe'),args:[join(root,'scripts/ui-shell.cjs')],env:{...env,SPARK_UI_URL:base+'/portable',SPARK_UI_PROFILE:join(temp.path,'electron')}});
+  app=await _electron.launch({executablePath:join(root,'node_modules/electron/dist/electron.exe'),args:[join(root,'scripts/ui-shell.cjs')],cwd:launchFolder(join(temp.path,'electron')),env:{...env,SPARK_UI_URL:base+'/portable',SPARK_UI_PROFILE:join(temp.path,'electron')}});
   page=await app.firstWindow();page.setDefaultTimeout(20000);page.on('pageerror',e=>errors.push(e.message));
   const size=async(w,h)=>{await app.evaluate(({BrowserWindow},{w,h})=>BrowserWindow.getAllWindows()[0].setContentSize(w,h),{w,h});await page.waitForTimeout(150);};
   const capture=async name=>{await page.waitForTimeout(200);const png=await app.evaluate(async({BrowserWindow})=>(await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64'));writeFileSync(join(output,name+'.png'),Buffer.from(png,'base64'));};

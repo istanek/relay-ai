@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { classifyAction, decide } from "../lib/browserPolicy.ts";
-import { appWindow, buildDirectory } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory, launchFolder } from "../tests/helpers.mjs";
 
 /**
  * The built-in browser's main-process sessions (electron/browser-sessions.js),
@@ -372,7 +372,7 @@ const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MO
 const proof = { application: "electron/main.js", buildDirectory: env.SPARK_BUILD_DIR, hostRules, internetRequests: false, providerRequests: false, timings: {}, checks: {}, passed: false };
 let app;
 const launch = async profile => {
-  const launched = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env: profileEnv(profile), timeout: 60000 });
+  const launched = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], cwd: launchFolder(join(output, profile)), env: profileEnv(profile), timeout: 60000 });
   // Playwright attaches to every webContents, the agent's offscreen pages too, and would try to dismiss an
   // alert() that disableDialogs already answered ("No dialog is showing"). A listener makes it leave dialogs alone.
   const ignoreDialogs = target => target.on("dialog", () => {});

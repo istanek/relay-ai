@@ -6,7 +6,7 @@ import { createServer } from "node:net";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { buildDirectory, fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
+import { buildDirectory, fakeProvider, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 
 // Real desktop controls, downloads and file selection against disposable data only.
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
@@ -47,7 +47,7 @@ try {
   await api("/api/tasks", { action: "create", name: "Portable research", prompt: "Summarize fixture notes.", bot_id: "coder", endpoint: "test", model: "test-model", next_run: Date.now() + 86400000, interval_minutes: 0, cron: "0 9 * * 1-5", timezone: "Europe/Prague" });
   await api("/api/ui-preferences", { theme: "light" }, "PATCH");
   delete env.ELECTRON_RUN_AS_NODE;
-  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")], env: { ...env, SPARK_UI_URL: base, SPARK_UI_PROFILE: join(temp.path, "profile") } });
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")], cwd: launchFolder(join(temp.path, "profile")), env: { ...env, SPARK_UI_URL: base, SPARK_UI_PROFILE: join(temp.path, "profile") } });
   const page = await app.firstWindow(); page.setDefaultTimeout(20000); page.on("pageerror", error => errors.push(error.message)); await page.emulateMedia({ reducedMotion: "reduce" });
   const capture = async name => {
     await app.evaluate(async ({ BrowserWindow }) => { await BrowserWindow.getAllWindows()[0].webContents.capturePage(); });

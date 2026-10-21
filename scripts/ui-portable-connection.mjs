@@ -318,7 +318,7 @@ try {
     AGENT_WORKSPACE: join(isolated, "workspace"), LLAMA_MODEL_DIRS: join(isolated, "no-models"),
     NODE_ENV: "production", SPARK_DEFAULT_TEAM: "presets" };
   app = await _electron.launch({ executablePath: electron,
-    args: [source], cwd: source, env, timeout: 60000 });
+    args: [source], cwd: mainProfile, env, timeout: 60000 });
   page = await appWindow(app); page.on("pageerror", error => errors.push(String(error)));
   assert.equal(await app.evaluate(({ app }) => app.getPath("userData")), mainProfile);
   assert.equal(await page.title(), "Relay AI");

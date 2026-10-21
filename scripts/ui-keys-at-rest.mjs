@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFile
 import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { appWindow, buildDirectory, fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory, fakeProvider, reply, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 
 /**
  * Keys at rest in the real app (lib/secretStore.ts), with the real safeStorage (DPAPI on Windows) on a temporary
@@ -75,7 +75,7 @@ const launcher = join(temp.path, "launch.cjs");
 // An error in the main process goes to stderr, not to Electron's modal dialog on the desktop of whoever runs the check.
 writeFileSync(launcher, `process.on('uncaughtException', error => { console.error('[ui-keys-at-rest]', error); }); const { app } = require('electron'); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
 const launch = async () => {
-  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env, timeout: 60000 });
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
   page = await appWindow(app); page.setDefaultTimeout(30000); page.on("pageerror", error => errors.push(error.message));
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
 };

@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { buildDirectory, fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
+import { buildDirectory, fakeProvider, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 import { appWindow } from "../tests/helpers.mjs";
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
@@ -57,7 +57,7 @@ async function start() {
   app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"),
     // A microphone that plays a tone, so nothing on this machine is recorded. No fake UI switch: the permission
     // prompt is what the app's own handler answers, and answering it is what this check is for.
-    args: ["--use-fake-device-for-media-stream", join(root, "scripts/ui-shell.cjs")], env: electronEnv });
+    args: ["--use-fake-device-for-media-stream", join(root, "scripts/ui-shell.cjs")], cwd: launchFolder(electronEnv.SPARK_UI_PROFILE), env: electronEnv });
   page = await appWindow(app); page.on("pageerror", error => errors.push(error.message));
   await page.waitForFunction(() => document.querySelector('[aria-label="Model"]')?.textContent?.includes("test-model"));
 }

@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { createCanvas } from "@napi-rs/canvas";
-import { buildDirectory, fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
+import { buildDirectory, fakeProvider, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
@@ -32,7 +32,7 @@ try {
   assert.ok(ready); delete env.ELECTRON_RUN_AS_NODE;
   const api = async (path, body, method = "POST") => { const response = await sessionFetch(env, base + path, body ? { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : undefined); assert.ok(response.ok, `${path}: ${response.status}`); return response.json(); };
   await api("/api/tasks", { action: "create", name: "Portable research", prompt: "Summarize fixture notes.", bot_id: "coder", endpoint: "test", model: "test-model", next_run: Date.now() + 86400000, interval_minutes: 0, cron: "0 9 * * 1-5", timezone: "Europe/Prague" });
-  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")], env: { ...env, SPARK_UI_URL: base, SPARK_UI_PROFILE: join(temp.path, "profile") } });
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")], cwd: launchFolder(join(temp.path, "profile")), env: { ...env, SPARK_UI_URL: base, SPARK_UI_PROFILE: join(temp.path, "profile") } });
   const page = await app.firstWindow(); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000); page.on("pageerror", e => errors.push(e.message)); await page.emulateMedia({ reducedMotion: "reduce" });
   const output = join(root, "tests/.tmp/ui-bot-transfer"); mkdirSync(output, { recursive: true });
   const exportPath = join(temp.path, "exported-bots.json");

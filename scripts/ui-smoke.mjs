@@ -5,7 +5,7 @@ import { createServer } from "node:net";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { buildDirectory, fakeProvider, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { buildDirectory, fakeProvider, reply, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 import { SESSION_HEADER, sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const playwrightPath = process.env.SPARK_PLAYWRIGHT_MODULE;
@@ -56,7 +56,7 @@ smoke: try {
   assert.ok(ready, "UI server did not become ready.");
   const electronEnv = { ...env, SPARK_UI_URL: url, SPARK_UI_PROFILE: join(temp.path, "electron-profile") };
   delete electronEnv.ELECTRON_RUN_AS_NODE;
-  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")], env: electronEnv, timeout: 30000 });
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")], cwd: launchFolder(electronEnv.SPARK_UI_PROFILE), env: electronEnv, timeout: 30000 });
   page = await app.firstWindow(); page.on("pageerror", error => errors.push(error.message));
   page.on("crash", () => errors.push("Renderer crashed"));
   const settingsBounds = await page.getByRole("button", { name: "Settings", exact: true }).boundingBox();

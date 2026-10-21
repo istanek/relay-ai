@@ -5,7 +5,7 @@ import { createServer } from "node:net";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { buildDirectory, fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
+import { buildDirectory, fakeProvider, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 // Native desktop UI with isolated profile/database and local mocks only. Routing judgments and chat
@@ -110,7 +110,7 @@ try {
   await until(async () => { if (server.exitCode !== null) throw new Error(log); try { return (await sessionFetch(env, base)).ok; } catch { return false; } }, "isolated server starts", 20000);
   delete env.ELECTRON_RUN_AS_NODE;
   app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")],
-    env: { ...env, SPARK_UI_URL: base, SPARK_UI_PROFILE: join(temp.path, "profile") } });
+    cwd: launchFolder(join(temp.path, "profile")), env: { ...env, SPARK_UI_URL: base, SPARK_UI_PROFILE: join(temp.path, "profile") } });
   page = await app.firstWindow(); page.setDefaultTimeout(15000); page.on("pageerror", error => errors.push(error.message));
   await page.route("**/api/bots", route => route.fulfill({ json: { bots } }));
   await page.route("**/api/models", route => route.fulfill({ json: { endpoints: bots.map(bot => ({ id: bot.endpoint, label: labels[bot.endpoint], baseUrl: provider.url, type: "openai", models: [bot.model] })) } }));

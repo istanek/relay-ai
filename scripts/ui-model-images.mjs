@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
-import { tempWorkspace } from "../tests/helpers.mjs";
+import { tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 
 // Render the actual interactive components against isolated in-browser API
 // fixtures. No application server, user settings, model download or inference.
@@ -57,7 +57,7 @@ let app;
 try {
   const env = { ...process.env, SPARK_UI_PROFILE: join(temp.path, "profile"), SPARK_UI_URL: pathToFileURL(join(output, "fixture.html")).href };
   delete env.ELECTRON_RUN_AS_NODE; delete env.SPARK_HTTP_TOKEN; delete env.SPARK_HTTP_ORIGIN;
-  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")], env });
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")], cwd: launchFolder(env.SPARK_UI_PROFILE), env });
   const page = await app.firstWindow(), errors = []; page.on("pageerror", error => errors.push(error.message)); page.setDefaultTimeout(10000);
   const card = page.getByRole("group", { name: "Image support for Qwen fixture", exact: true }), prepare = card.getByRole("button", { name: "Prepare image support", exact: true });
   await card.getByText("Image support not checked", { exact: true }).waitFor();

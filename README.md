@@ -240,9 +240,12 @@ Build once, then run them in turn against that build:
 default, which only when named, and which need a packaged EXE or other input.
 Run them, and the real-Chrome `scripts/check-chrome-*.mjs`, outside a coding
 agent's sandbox: sandboxed Chromium cannot reach `%APPDATA%` and leaves folders
-with garbage names in its working folder. The test shell (`scripts/ui-shell.cjs`)
-therefore runs from its own profile folder without spellcheck, and the Chrome
-checks from their own `tests/.tmp` run folder.
+with garbage names in its working folder. Every check therefore starts Electron
+in a folder of its own run, usually the profile (pass `cwd: launchFolder(...)` from
+`tests/helpers.mjs` to `_electron.launch`; `tests/repo-hygiene.test.mjs` fails a
+launch without a cwd or with the repository root as one), the test shell
+(`scripts/ui-shell.cjs`) runs without spellcheck, and the Chrome checks run from
+their own `tests/.tmp` run folder.
 The GitLab pipeline has a `verify` job (lint, suite, type check) for a Windows
 ARM64 runner. No runner is registered yet, so it is manual: start it from the
 pipeline once one is (docs/WINDOWS-ARM64-RUNNER.md).

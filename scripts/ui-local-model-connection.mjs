@@ -5,7 +5,7 @@ import { createServer } from "node:net";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { buildDirectory, fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
+import { buildDirectory, fakeProvider, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 import { ggufHeader, qwen3next } from "../tests/ggufFixture.mjs";
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
@@ -43,7 +43,7 @@ try {
   for (let i=0;i<150;i++) { if(server.exitCode !== null) throw new Error(log); try { if((await sessionFetch(env, base)).ok) { ready=true; break; } } catch {} await new Promise(resolve=>setTimeout(resolve,100)); }
   assert.ok(ready); delete env.ELECTRON_RUN_AS_NODE;
   app = await _electron.launch({executablePath:join(root,"node_modules/electron/dist/electron.exe"),args:[join(root,"scripts/ui-shell.cjs")],
-    env:{...env,SPARK_UI_URL:base,SPARK_UI_PROFILE:join(temp.path,"profile")}});
+    cwd:launchFolder(join(temp.path,"profile")),env:{...env,SPARK_UI_URL:base,SPARK_UI_PROFILE:join(temp.path,"profile")}});
   page = await app.firstWindow(); page.setDefaultTimeout(20000); page.setDefaultNavigationTimeout(30000);
   await page.route("**/api/model-recommendations*", route => route.fulfill({ status: 503, json: { error: "Catalog disabled in this isolated runtime test." } }));
   // The fixture window remains hidden; exercise the same polling as a visible app.

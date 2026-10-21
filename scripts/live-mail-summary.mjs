@@ -90,7 +90,7 @@ try {
     LLM_ENABLE_THINKING: "false", AGENT_MAX_RUN_SECONDS: String(secondsCap), SPARK_TASK_MAX_ROUNDS: "24" });
   const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
   stage = "launch-actual-electron";
-  app = await _electron.launch({ executablePath: join(root, "node_modules", "electron", "dist", "electron.exe"), args: [join(root, "electron", "main.js")], cwd: root, env, timeout: 60000 });
+  app = await _electron.launch({ executablePath: join(root, "node_modules", "electron", "dist", "electron.exe"), args: [join(root, "electron", "main.js")], cwd: profile, env, timeout: 60000 });
   proof.actualElectronMain = true;
   const page = await app.firstWindow(); page.setDefaultTimeout(30000);
   await page.getByRole("button", { name: "Settings", exact: true }).waitFor();

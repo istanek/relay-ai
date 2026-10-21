@@ -802,7 +802,7 @@ try {
     const env={...process.env}; for(const key of Object.keys(env)) if(/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|TYPESAFE_|SEARCH_|AGENT_|OLLAMA_|IMAGE_GENERATOR_|MCP_|NEXT_|__NEXT_)/i.test(key))delete env[key]; delete env.ELECTRON_RUN_AS_NODE;
     Object.assign(env,{SPARK_BUILD_DIR:'.next-release',SPARK_CHAT_PROFILE:profile,SPARK_CHAT_CONFIG_FILE:join(profile,'config.env'),SPARK_CHAT_DB:join(profile,'chat.db'),SPARK_AGENT_HOME:join(profile,'agent'),AGENT_WORKSPACE:join(profile,'workspace'),SPARK_DEFAULT_TEAM:'presets',SPARK_MCP_HIDDEN:'*',TYPESAFE_ENABLED:'false',OLLAMA_LAN_DISCOVERY:'false',AGENT_AUTO_LEARN:'false',LLM_ENDPOINTS:'test',LLM_TEST_URL:provider.url,LLM_TEST_TYPE:'openai',LLM_TEST_LABEL:'Fixture',LLM_MODEL:'screen-fixture'});
     if(portable)Object.assign(env,{SPARK_PORTABLE_FIXER:'1',SPARK_PORTABLE_ROOT:profile});
-    app=await _electron.launch({executablePath:resolve('node_modules/electron/dist/electron.exe'),args:[join(stage,'electron/main.js')],cwd:stage,env,timeout:60000});
+    app=await _electron.launch({executablePath:resolve('node_modules/electron/dist/electron.exe'),args:[join(stage,'electron/main.js')],cwd:profile,env,timeout:60000});
     app.process().stderr.on('data',chunk=>process.stderr.write(chunk));
     console.log('Launched '+(portable?'Fixer':'Relay'));
     try { page=await appWindow(app,45000); } catch(error) { console.log(await Promise.all(app.windows().map(p=>p.locator('body').innerText().catch(()=>p.url())))); throw error; }page.on('pageerror',e=>errors.push(String(e)));page.setDefaultTimeout(20000);
