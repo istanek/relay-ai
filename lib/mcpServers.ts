@@ -8,6 +8,7 @@ import { saveConfigValues } from "./credentials";
 import { combinedSignal } from "./limits";
 import { prepareMcpLaunch } from "./mcpRuntime";
 import { isSecretMarker } from "./secretStore";
+import { credentialFragments } from "./secretValues";
 import { builtInMcpServers, EVERY_BUILT_IN_HIDDEN, hiddenBuiltInMcpServers, isBuiltInMcpServer } from "./mcpBuiltIn";
 import { savePictures, type McpPicture } from "./mcpImages";
 
@@ -58,7 +59,8 @@ function usable(server: McpServerConfig): McpServerConfig {
 }
 /** Never let a configured secret reach a message, wherever the text came from - an exception or the server's own output. */
 function redact(text: string) {
-  for (const server of mcpServers()) for (const value of [server.token, ...Object.values(server.env)]) if (value && value.length >= 4) text = text.replaceAll(value, "[redacted]");
+  // A key typed into the address or the arguments too (lib/secretValues.ts): a server echoes its command line on a failed start.
+  for (const server of mcpServers()) for (const value of [server.token, ...Object.values(server.env), ...credentialFragments(server.url, server.args)]) if (value && value.length >= 4) text = text.replaceAll(value, "[redacted]");
   return text;
 }
 function safeError(error: unknown) {

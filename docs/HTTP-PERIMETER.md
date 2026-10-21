@@ -95,7 +95,9 @@ the user's shell, not a sandbox.
 In the desktop app config.env holds no key, only `saved-encrypted:NAME`
 markers: saved keys are in `config.secrets.json`, encrypted with `safeStorage`
 (DPAPI on Windows), so a command that prints config.env or copies the profile
-finds none. A command still runs as the user, and DPAPI decrypts for any process
+finds none. The exception is a key typed into an MCP server's address or
+arguments instead of its token or env: it stays there in plain text, masked in
+logs and errors only (docs/ARCHITECTURE-DATA.md, "Keys at rest"). A command still runs as the user, and DPAPI decrypts for any process
 of that user, so the store is not a boundary against it. `lib/commandSafety.ts`
 pauses for the owner even in Auto mode when a command, a stdio server
 `install_mcp_server` would start (or a folder it would be given that holds the

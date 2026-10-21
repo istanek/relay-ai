@@ -3,6 +3,7 @@ import { agentHome } from "./agentMemory";
 import { mcpServers, publicMcpServers, saveMcpServer, listMcpTools, mcpRequirements, type McpServerConfig } from "./mcpServers";
 import { mcpRuntimeKind } from "./mcpRuntime";
 import { developmentPlan } from "./developmentRuntime";
+import { credentialFragments } from "./secretValues";
 
 const field = (value: unknown, name: string, max: number) => { if (typeof value !== "string" || !value.trim() || value.length > max || /[\0\r\n]/.test(value)) throw new Error(`Invalid ${name}.`); return value.trim(); };
 function publicUrl(value: unknown, name: string) {
@@ -32,6 +33,9 @@ export function mcpSetupPlan(input: Record<string, unknown>, workspace: string) 
   if (cwd && !isAbsolute(cwd)) throw new Error("Use an absolute working directory.");
   const server: McpServerConfig = { id, name, enabled: true, transport, url: transport === "stdio" ? "" : publicUrl(input.url, "MCP endpoint URL"), command, args,
     cwd, env: {}, token: "", requiredEnv: [...new Set(requiredEnv)], authentication: authentication as McpServerConfig["authentication"], sourceUrl: input.source_url ? publicUrl(input.source_url, "documentation URL") : "" };
+  // A key in the address's path, an Authorization header or a Bearer value in the arguments: none of these reach the
+  // encrypted store, so the agent never writes them; a variable reference such as ${API_KEY} is fine (2026-10-21).
+  if (credentialFragments(server.url, server.args).length) throw new Error("Do not put credentials in the server's address or arguments. Use required_env (referenced as ${NAME} where the server expands it) or bearer authentication, and let the user enter the value in Settings.");
   const runtime = mcpRuntimeKind(command);
   const home = agentHome();
   if (runtime && !home) throw new Error("Agent storage is not configured.");
