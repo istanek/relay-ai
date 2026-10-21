@@ -159,6 +159,8 @@ type ChatTurnProps = {
   turn: Turn; bot: BotProfile; historical: boolean; canContinue: boolean;
   coding?: CodingPair;
   onOpenBot: (botId: string) => void; onReviewFile: (target: ReviewTarget) => void; onOpenConversation: (id: string) => void; onContinue: (brief?: string) => void;
+  /** The latest finished exchange only: take it back and send it again, edited or as it was (lib/turnRewind.ts). */
+  onEdit?: (turn: Turn) => void; onRegenerate?: (turn: Turn) => void;
 };
 
 /**
@@ -186,18 +188,19 @@ function StepHistory({ stages }: { stages: Stage[] }) {
   </details>;
 }
 
-const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, coding: liveCoding, onOpenBot, onReviewFile, onOpenConversation, onContinue, searchMessageId }: ChatTurnProps & { searchMessageId?: string }) {
+const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, coding: liveCoding, onOpenBot, onReviewFile, onOpenConversation, onContinue, onEdit, onRegenerate, searchMessageId }: ChatTurnProps & { searchMessageId?: string }) {
   const parts = useMemo(() => turn.responses?.length ? turn.responses : [{ id: turn.id, bot, content: turn.reply, thinking: turn.thinking }],
     [turn.responses, turn.id, turn.reply, turn.thinking, bot]);
   const coding = turn.run?.coding ?? liveCoding;
   return <article className="sp-turn">
     {turn.question && <div className="sp-prompt" data-message-id={turn.questionMessageId} data-search-match={Boolean(searchMessageId && turn.questionMessageId === searchMessageId) || undefined}
-      tabIndex={searchMessageId && turn.questionMessageId === searchMessageId ? -1 : undefined}><p className="sp-said" lang={replyLanguage(turn.question)}>{turn.question}</p><div className="sp-message-actions"><CopyCodeButton content={turn.question} label="Copy prompt" iconOnly /></div></div>}
+      tabIndex={searchMessageId && turn.questionMessageId === searchMessageId ? -1 : undefined}><p className="sp-said" lang={replyLanguage(turn.question)}>{turn.question}</p><div className="sp-message-actions"><CopyCodeButton content={turn.question} label="Copy prompt" iconOnly />{onEdit && <button type="button" className="sp-copy-icon" aria-label="Edit and resend" onClick={() => onEdit(turn)}><Glyph name="pencil" /></button>}</div></div>}
     <AttachmentChips items={turn.attachments} root={turn.run?.workspace} />
     {coding && turn.run && !historical
       ? <CodingWorkerActivity run={turn.run} parts={parts} running={!turn.done} workerId={coding.workerBotId} onOpenConversation={onOpenConversation} onOpenBot={onOpenBot} searchMessageId={searchMessageId} />
       : <TurnResponses parts={parts} done={turn.done || historical} onOpenBot={onOpenBot} run={turn.run} searchMessageId={searchMessageId} />}
     {(turn.done || historical) && <StepHistory stages={turn.stages} />}
+    {onRegenerate && <div className="sp-message-actions sp-regenerate"><button type="button" onClick={() => onRegenerate(turn)}><span aria-hidden="true">↻ </span>Regenerate</button></div>}
 
     {!historical && <RunReceiptView onReviewFile={onReviewFile} onOpenConversation={onOpenConversation} run={turn.run} stats={turn.stats} error={turn.error} steps={turn.stages.length} stages={turn.stages}
       onContinue={canContinue ? onContinue : undefined} />}
@@ -1086,6 +1089,54 @@ export default function Home() {
   useLayoutEffect(() => { sendRef.current = send; });
   // The receipt supplies a brief when its review is what held the run back; otherwise the usual sentence.
   const continueTask = useCallback((brief?: string) => void sendRef.current(brief || CONTINUE_PROMPT), []);
+
+  /**
+   * Edit and resend, Regenerate. The latest exchange is taken back on the server first (lib/turnRewind.ts), so neither
+   * the typo nor the poor answer stays in the context of every later request, and the text then goes out as an
+   * ordinary new message - routing, budget and approvals as for any other. An exchange that acted outside the chat
+   * is refused there with its reason, before anybody spends time editing it.
+   */
+  const [editing, setEditing] = useState<{ conversationId: string; messageId: string } | null>(null);
+  const rewind = useCallback(async (conversationId: string, messageId: string, check = false): Promise<{ failure: string; content: string }> => {
+    try {
+      const response = await fetch(`/api/conversations/${encodeURIComponent(conversationId)}`, { method: "PATCH", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ rewind: messageId, ...(check ? { check: true } : {}) }) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) return { failure: typeof data.error === "string" ? data.error : "The last message could not be taken back.", content: "" };
+      if (check) return { failure: typeof data.refusal === "string" ? data.refusal : "", content: "" };
+      // The taken-back turn leaves the screen before the new one arrives.
+      const snapshot = await fetch(`/api/conversations/${encodeURIComponent(conversationId)}`, { cache: "no-store" })
+        .then(reply => reply.ok ? reply.json() as Promise<ConversationSnapshot> : null).catch(() => null);
+      if (snapshot && activeIdRef.current === conversationId) dispatch({ type: "recovered", snapshot, turns: toTurns(snapshot.messages, snapshot.runs) });
+      return { failure: "", content: typeof data.rewound?.content === "string" ? data.rewound.content : "" };
+    } catch { return { failure: "The app did not answer. Try again.", content: "" }; }
+  }, []);
+  const editLast = useCallback(async (turn: Turn) => {
+    const conversationId = activeIdRef.current;
+    if (!conversationId || !turn.questionMessageId) return;
+    const { failure } = await rewind(conversationId, turn.questionMessageId, true);
+    if (failure) { setUploadError(failure); return; }
+    setEditing({ conversationId, messageId: turn.questionMessageId });
+    setDraft(turn.question); inputRef.current?.focus();
+  }, [rewind, setDraft]);
+  const regenerateLast = useCallback(async (turn: Turn) => {
+    const conversationId = activeIdRef.current;
+    if (!conversationId || !turn.questionMessageId) return;
+    setEditing(null);
+    const { failure, content } = await rewind(conversationId, turn.questionMessageId);
+    if (failure) { setUploadError(failure); return; }
+    // The same words as a new message; sendRef, because the taken-back turn has just changed the page's state.
+    if (activeIdRef.current === conversationId) void sendRef.current(undefined, content || turn.question);
+  }, [rewind]);
+  // Sending while editing takes the old exchange back first; a failure keeps the edited text in the box.
+  const sendEdited = async () => {
+    const target = editing;
+    if (!target || target.conversationId !== activeId) { setEditing(null); return send(); }
+    const { failure } = await rewind(target.conversationId, target.messageId);
+    if (failure) { setUploadError(failure); return; }
+    setEditing(null);
+    return sendRef.current();
+  };
   const openBotView = useCallback((botId: string) => { const id = activeIdRef.current; if (id) void openConversation(id, botId); }, [openConversation]);
   const openConversationById = useCallback((id: string) => void openConversation(id), [openConversation]);
 
@@ -1285,6 +1336,11 @@ export default function Home() {
   // Opening a chat clears the old one before its messages arrive. That gap showed the empty greeting and its
   // suggestions, which reads as "this chat is empty"; it shows placeholder lines instead (audit 2026-10-21).
   const loadingChat = conversationLoading && Boolean(activeId) && visibleTurns.length === 0;
+  // Edit and Regenerate are offered on the latest finished exchange of an ordinary chat; a message with attachments
+  // is sent anew instead, because its files would have to be attached again. The server decides the rest.
+  const canRewind = (turn: Turn) => turn.id === lastVisibleTurnId && turn.done && !running && !delegation && !historicalBotView
+    && Boolean(turn.questionMessageId && turn.run && !turn.run.coding && !turn.attachments.length);
+  const editingHere = Boolean(editing && editing.conversationId === activeId);
   useEffect(() => {
     if (!searchTarget || searchFocused.current === searchTarget || chatSearchOpen || conversationLoading
       || searchTarget.conversationId !== activeId || searchTarget.navigation !== navigationRef.current) return;
@@ -1453,7 +1509,8 @@ export default function Home() {
               ) : (
                 visibleTurns.map(turn => <ChatTurn key={turn.id} turn={turn} bot={activeBot} historical={historicalBotView} coding={turn.id === lastVisibleTurnId ? displayedCoding ?? undefined : undefined} searchMessageId={searchTarget?.conversationId === activeId ? searchTarget.messageId : undefined}
                   canContinue={!delegation && !running && turn.id === lastVisibleTurnId} onOpenBot={openBotView} onReviewFile={openReview}
-                  onOpenConversation={openConversationById} onContinue={continueTask} />)
+                  onOpenConversation={openConversationById} onContinue={continueTask}
+                  onEdit={canRewind(turn) ? editLast : undefined} onRegenerate={canRewind(turn) ? regenerateLast : undefined} />)
               )}
               </div>
             </div>
@@ -1495,6 +1552,7 @@ export default function Home() {
                   <AttachmentChips items={pending} onRemove={id => setPending(current => current.filter(item => item.id !== id))} />
                   {uploading && <p className="sp-staged-note">Reading…</p>}{uploadError && <p className="sp-staged-error" role="alert">{uploadError}</p>}
                 </div>}
+                {editingHere && <div className="sp-editing-note" role="status"><span>Editing your last message. Sending it replaces that message and its answer.</span><button type="button" onClick={() => { setEditing(null); setDraft(""); }}>Cancel edit</button></div>}
                 {queued.length > 0 && <div className="sp-queued" role="list" aria-label="Queued messages">
                   {queued.map(item => <div key={item.id} className="sp-queued-item" role="listitem"><span className="sp-queued-label">Queued</span><span className="sp-queued-text">{item.content}</span><button type="button" aria-label="Remove queued message" onClick={() => void removeQueued(item.id)}>×</button></div>)}
                   <div className="sp-queued-footer"><small>{shownCodingTeam ? "The coding team" : activeBot.name} reads {queued.length === 1 ? "this" : "these"} at the next step.</small><button type="button" className="sp-queued-now" onClick={() => void sendNow()}>Send now</button></div>
@@ -1509,7 +1567,7 @@ export default function Home() {
                     if (!event.clipboardData.getData("text/plain")) event.preventDefault();
                     void attachFiles(images, "clipboard");
                   }}
-                  onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void (running ? queueDraft(event.ctrlKey || event.metaKey) : send()); } }} />
+                  onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void (running ? queueDraft(event.ctrlKey || event.metaKey) : editingHere ? sendEdited() : send()); } }} />
                 <div className="sp-composer-actions">
                   <input ref={fileRef} type="file" multiple hidden accept={ATTACHMENT_ACCEPT} onChange={event => void attachFiles(event.target.files)} />
                   <button type="button" className="sp-attach" onClick={() => fileRef.current?.click()} disabled={running || uploading || routingBusy} aria-label="Attach files"><span aria-hidden="true">+</span></button>
@@ -1520,7 +1578,7 @@ export default function Home() {
                     onNeedsSetup={() => { setTasksOpen(false); setSettingsSection({ id: "speech" }); setAgentSettingsOpen(true); }} />
                   {running && <button type="button" className="sp-send sp-queue" onClick={() => void queueDraft()} disabled={!draft.trim() || !runId}
                     aria-label="Queue message"><span aria-hidden="true">↑</span></button>}
-                  <button type="button" className="sp-send" onClick={() => running ? void stop() : void send()}
+                  <button type="button" className="sp-send" onClick={() => running ? void stop() : void (editingHere ? sendEdited() : send())}
                     disabled={running ? stopping || !runId : botSaving || conversationLoading || uploading || routingBusy || (!draft.trim() && !pending.length) || (!activeBot.model && !choice && !bots.some(bot => bot.model))}
                     aria-label={running ? "Stop agent" : "Send message"}><span aria-hidden="true">{running ? stopping || !runId ? "…" : "■" : "↑"}</span></button>
                 </div>

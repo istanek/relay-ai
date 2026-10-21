@@ -140,6 +140,14 @@ export async function PATCH(request: Request, context: Context) {
   if (getConversationDelegation(id)) return Response.json({ error: "Delegated worker chats are read-only. Manage this chat from its parent." }, { status: 409 });
 
   const body = await request.json().catch(() => ({}));
+  // Edit and resend, or Regenerate: take back the latest exchange (lib/turnRewind.ts); the page sends the text again.
+  if (body?.rewind !== undefined) {
+    const { rewindLatestTurn, rewindRefusal, RewindRefused } = await import("@/lib/turnRewind");
+    // check: whether it could be taken back, asked before the user spends time editing it.
+    if (body.check === true) return Response.json({ refusal: rewindRefusal(id, String(body.rewind)) }, { headers: { "cache-control": "no-store" } });
+    try { return Response.json({ rewound: rewindLatestTurn(id, String(body.rewind)) }, { headers: { "cache-control": "no-store" } }); }
+    catch (error) { return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: error instanceof RewindRefused ? 409 : 500 }); }
+  }
   const title = String(body?.title ?? "").trim();
   if (!title) {
     return Response.json({ error: "A title is required." }, { status: 400 });

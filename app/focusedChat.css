@@ -226,6 +226,11 @@
 .sp-transcript-loading > i:nth-of-type(3) { width: 60%; }
 @keyframes sp-transcript-loading { to { opacity: .35; } }
 
+/* Edit and resend, Regenerate (lib/turnRewind.ts): the composer says it replaces the last exchange. */
+.sp-editing-note { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px 0; font-size: 12px; color: var(--sp-muted); }
+.sp-editing-note > button, .sp-regenerate > button { border: 1px solid var(--sp-line-strong); border-radius: 7px; background: none; color: var(--sp-ink); padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.sp-regenerate > button:hover, .sp-editing-note > button:hover { background: var(--sp-inset); }
+
 /* A deleted chat's last ten seconds: Undo (lib/undoableDelete.ts). */
 .sp-undo-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 90; display: flex; align-items: center; gap: 14px; max-width: min(560px, calc(100vw - 32px)); padding: 10px 12px 10px 16px; border: 1px solid var(--sp-line-strong); border-radius: 10px; background: var(--sp-surface); color: var(--sp-ink); box-shadow: 0 10px 30px #0003; font-size: 13px; }
 .sp-undo-toast > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
