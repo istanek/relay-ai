@@ -174,9 +174,15 @@ export async function DELETE(request: Request, context: Context) {
   }
   for (const run of runs) releaseWorkspaceWriter(run.id);
   for (const member of family) removeJournalFiles(member);
+  const choice = new URL(request.url).searchParams, forget = choice.get("forget") === "1";
   // Before the delete: source_conversation_id is ON DELETE SET NULL, so afterwards there is nothing left to match on.
-  const forgotten = new URL(request.url).searchParams.get("forget") === "1" ? forgetConversationMemories(family) : 0;
+  const forgotten = forget ? forgetConversationMemories(family) : 0;
   deleteConversation(id);
   exportAgentMemories();
-  return Response.json({ ok: true, forgotten, deletedConversationIds: family });
+  // Only when asked ("Also remove it from backups", off by default): the copies exist to recover from mistakes.
+  // After the delete, so a chat that could not be deleted is never taken out of the copies (lib/dbBackup.ts).
+  if (choice.get("backups") !== "1") return Response.json({ ok: true, forgotten, deletedConversationIds: family });
+  const { removeFromBackups } = await import("@/lib/dbBackup");
+  const backups = removeFromBackups(family, { forgetMemories: forget });
+  return Response.json({ ok: true, forgotten, deletedConversationIds: family, backups: { checked: backups.checked, removed: backups.removed.length, failed: backups.failed.length } });
 }

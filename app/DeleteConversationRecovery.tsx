@@ -6,6 +6,8 @@ import { useDialogFocus } from "./useDialogFocus";
 export type DeleteRecovery = {
   id: string;
   forget: boolean;
+  /** "Also remove it from backups" was ticked: the retry keeps it. */
+  backups?: boolean;
   error: string;
   operations: { id: string; runId: string; conversationId: string; tool: string; state: string; started: number; ended: number | null }[];
 };
@@ -37,7 +39,7 @@ export default function DeleteConversationRecovery({ recovery, disabled, onClose
         <button type="button" className="sp-continue" disabled={busy} onClick={() => { setExpanded(false); onOpenConversation(run.conversationId); }}>Open chat to inspect</button>
         <ReleaseWorkspace runId={run.runId} />
       </section>)}
-      <p className="sp-modal-note">After review, retry deletion. Messages and run records will be removed; workspace files stay.{recovery.forget && " This also forgets the memories selected with Delete and forget."}</p>
+      <p className="sp-modal-note">After review, retry deletion. Messages and run records will be removed; workspace files stay.{recovery.forget && " This also forgets the memories selected with Delete and forget."}{recovery.backups && " It is also removed from the daily backups, as you chose."}</p>
       {error && <p role="alert">{error}</p>}
       <footer><button type="button" disabled={busy} onClick={onClose}>Cancel deletion</button><button type="button" className="sp-delete-model-confirm" disabled={busy || disabled} onClick={async () => {
         setBusy(true); setError("");

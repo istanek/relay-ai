@@ -1,7 +1,9 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync, utimesSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { closeDb, db, dbPath, getSetting, setSetting } from "./db";
+import { DatabaseSync } from "node:sqlite";
+import { closeDb, conversationFamily, db, dbPath, deleteConversationRows, getSetting, setSetting } from "./db";
 import { log } from "./log";
+import { replaceFile } from "./replaceFile";
 
 /**
  * A daily copy of the conversations, because losing them is the one thing in this app that cannot be undone.
@@ -65,6 +67,7 @@ export function backupDatabase(options: { force?: boolean; now?: number } = {}):
 
     const stale = listBackups().slice(KEEP);
     for (const backup of stale) { try { unlinkSync(join(folder, backup.name)); } catch { /* Keep going; the copy is what matters. */ } }
+    clearInterruptedRemovals();
     setSetting(SETTING, String(now));
     log("info", "db.backup", { file, kept: Math.min(listBackups().length, KEEP), removed: stale.length });
     return { status: "saved", file, removed: stale.length };
@@ -105,6 +108,92 @@ export function restoreDatabase(name: string): { status: "restored" | "failed"; 
     return { status: "failed", reason: "The database could not be replaced. Close the app and try again; nothing was deleted." };
   }
 }
+
+export type BackupRemoval = { checked: number; removed: string[]; failed: { name: string; reason: string }[] };
+/** The temporary files of a removal the app was killed in the middle of. They hold the chat that was being removed. */
+const LEFTOVER = /^spark-chat-\d{4}-\d{2}-\d{2}\.db\.removing(\.partial)?(-journal|-wal|-shm)?$/;
+
+/**
+ * Take a deleted chat out of the daily copies too, when the user ticks "Also remove it from backups" in the delete
+ * dialog or the Undo toast (audit item 41, 2026-10-21).
+ *
+ * Never without that: the copies exist to recover from mistakes, and a chat deleted by one is among them. But a chat
+ * deleted because it held a pasted key or personal data stayed in up to KEEP copies, and a restore brought it back.
+ *
+ * A backup is never edited where it lies. One that holds the chat is copied, the chat's rows are deleted from the copy
+ * exactly as from the live database (deleteConversationRows), and the result is written out with VACUUM INTO - which
+ * carries no free page, so none of the deleted text - under a temporary name. Only that complete file is renamed over
+ * the backup, keeping its date. An interruption anywhere leaves the backup as it was; the temporary files go when the
+ * attempt ends, or with the next removal or daily copy if the app was killed first. The copy's rollback journal is kept
+ * in memory, so the chat's pages are not written out again.
+ *
+ * A backup without the chat is only read. One that cannot be read or rewritten is reported, never guessed at. Never
+ * throws: the chat itself is already deleted, and this is what is left to say about its copies.
+ */
+export function removeFromBackups(conversationIds: readonly string[], options: { forgetMemories?: boolean } = {}): BackupRemoval {
+  const result: BackupRemoval = { checked: 0, removed: [], failed: [] };
+  if (dbPath() === ":memory:" || !conversationIds.length) return result;
+  for (const { name } of listBackups()) {
+    result.checked++;
+    const target = join(backupFolder(), name), work = `${target}.removing`, partial = `${work}.partial`;
+    let handle: DatabaseSync | undefined;
+    try {
+      if (!holdsAny(target, conversationIds)) continue;
+      copyFileSync(target, work);
+      const copy = handle = new DatabaseSync(work);
+      copy.exec("PRAGMA journal_mode = MEMORY; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON");
+      // A copy taken before 2026-10-21 has the search index's own secure delete off, and its index would keep the
+      // deleted words in the segments VACUUM INTO carries over.
+      if (hasTable(copy, "session_fts")) copy.exec("INSERT INTO session_fts(session_fts, rank) VALUES ('secure-delete', 1)");
+      // The worker chats are found in the copy itself as well as taken from the live database: either may know one more.
+      const family = [...new Set(conversationIds.flatMap(id => [id, ...conversationFamily(id, copy)]))];
+      copy.exec("BEGIN IMMEDIATE");
+      try {
+        // As the DELETE route does before deleting (lib/agentMemory.ts forgetConversationMemories): with the chat gone,
+        // nothing else would find them.
+        if (options.forgetMemories && hasTable(copy, "agent_memories")) {
+          copy.prepare(`DELETE FROM agent_memories WHERE source_conversation_id IN (${marks(family)})`).run(...family);
+        }
+        deleteConversationRows(copy, family, true);
+        copy.exec("COMMIT");
+      } catch (error) { copy.exec("ROLLBACK"); throw error; }
+      try { unlinkSync(partial); } catch { /* Nothing to clear. */ }
+      copy.exec(`VACUUM INTO ${quote(partial)}`);
+      copy.close(); handle = undefined;
+      if (holdsAny(partial, family)) throw new Error("the rewritten copy still holds the chat");
+      const { atime, mtime } = statSync(target);
+      replaceFile(partial, target);
+      // Settings > Diagnostics shows a backup's date from its file: it is still the day the copy was taken.
+      try { utimesSync(target, atime, mtime); } catch { /* Only the date shown. */ }
+      result.removed.push(name);
+    } catch (error) {
+      const reason = String((error as Error)?.message ?? error).slice(0, 200);
+      result.failed.push({ name, reason });
+      log("warn", "db.backup_chat_remove_failed", { file: name, error: reason });
+    } finally {
+      try { handle?.close(); } catch { /* Closed already. */ }
+      for (const file of [work, partial, `${work}-journal`, `${partial}-journal`]) { try { unlinkSync(file); } catch { /* Not there. */ } }
+    }
+  }
+  log("info", "db.backup_chat_removed", { conversations: conversationIds.length, checked: result.checked, removed: result.removed, failed: result.failed.length });
+  return result;
+}
+
+function clearInterruptedRemovals() {
+  let names: string[];
+  try { names = readdirSync(backupFolder()); } catch { return; }
+  for (const name of names) if (LEFTOVER.test(name)) { try { unlinkSync(join(backupFolder(), name)); } catch { /* The next time. */ } }
+}
+
+/** Read-only: whether the file holds any of these chats. Throws for a file that is not a database. */
+function holdsAny(file: string, conversationIds: readonly string[]): boolean {
+  const handle = new DatabaseSync(file, { readOnly: true });
+  try { return Boolean(handle.prepare(`SELECT 1 FROM conversations WHERE id IN (${marks(conversationIds)}) LIMIT 1`).get(...conversationIds)); }
+  finally { handle.close(); }
+}
+
+const marks = (values: readonly unknown[]) => values.map(() => "?").join(",");
+const hasTable = (handle: DatabaseSync, name: string) => Boolean(handle.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(name));
 
 /** When the last copy was taken, for Settings to show. */
 export function lastBackupAt(): number | null {

@@ -142,7 +142,8 @@ export function db(): DatabaseSync {
   handle.exec("PRAGMA foreign_keys = ON");
   // A chat deleted because it held a pasted key or personal data stayed readable in the file's free pages until
   // SQLite happened to reuse them (2026-10-21). Deleted content is now overwritten with zeros as it is freed. The
-  // last KEEP backups (lib/dbBackup.ts) and a database a restore set aside still hold it, and the delete dialog says so.
+  // last KEEP backups (lib/dbBackup.ts) still hold it unless the user asks for it to go from them too, and a database
+  // a restore set aside holds it either way; the delete dialog says so.
   handle.exec("PRAGMA secure_delete = ON");
   // The one place that says which file holds the history; a wrong path here is otherwise invisible from outside the process.
   log("info", "db.opened", { path, cwd: process.cwd(), pages: (handle.prepare("PRAGMA page_count").get() as { page_count: number }).page_count });
@@ -551,31 +552,45 @@ export function touchConversation(id: string, model: string, endpoint: string) {
     .run(Date.now(), model, endpoint, id);
 }
 
-export function conversationFamily(id: string): string[] {
-  return (db().prepare(`WITH RECURSIVE family(id) AS (
+/** The chat and the worker chats its runs delegated to. `handle` is a backup being cleaned of it (lib/dbBackup.ts). */
+export function conversationFamily(id: string, handle: DatabaseSync = db()): string[] {
+  return (handle.prepare(`WITH RECURSIVE family(id) AS (
     SELECT id FROM conversations WHERE id=?
     UNION SELECT child.conversation_id FROM family f JOIN runs parent ON parent.conversation_id=f.id
       JOIN delegated_runs d ON d.parent_run_id=parent.id JOIN runs child ON child.id=d.run_id
   ) SELECT id FROM family`).all(id) as { id: string }[]).map(row => row.id);
 }
 
+/**
+ * What deleting a chat removes, inside the caller's transaction: on the live database, or on a copy of a backup the
+ * user asked to have the chat taken out of too (lib/dbBackup.ts, 2026-10-21). One function, so the two cannot drift.
+ *
+ * The cascades (messages, attachments, the search index through its trigger, runs and everything keyed to them) need
+ * foreign_keys on, which db() sets and the backup's handle sets for itself. In a backup nothing is refused - the chat
+ * is already gone from the live database, which made that check - and every write lock of its runs goes: a lock whose
+ * run no longer exists would be restored with the backup and never released.
+ */
+export function deleteConversationRows(handle: DatabaseSync, family: readonly string[], inBackup = false) {
+  // Operation evidence intentionally has no cascading FK: uncertain external
+  // effects must survive lost owners. Do not orphan that evidence on deletion.
+  if (handle.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_operations'").get()) {
+    if (!inBackup) for (const member of family) {
+      const unknown = handle.prepare("SELECT 1 FROM tool_operations o JOIN runs r ON r.id=o.run_id WHERE r.conversation_id=? AND o.state IN ('executing','outcome_unknown') LIMIT 1").get(member);
+      if (unknown) throw new Error("Review and resolve the operation with an unknown outcome before deleting this conversation.");
+    }
+    for (const member of family) {
+      handle.prepare(`DELETE FROM workspace_write_owners WHERE run_id IN (SELECT id FROM runs WHERE conversation_id=?${inBackup ? "" : " AND status<>'running'"})`).run(member);
+      handle.prepare("DELETE FROM tool_operations WHERE run_id IN (SELECT id FROM runs WHERE conversation_id=?)").run(member);
+    }
+  }
+  for (const member of [...family].reverse()) handle.prepare("DELETE FROM conversations WHERE id = ?").run(member);
+}
+
 export function deleteConversation(id: string) {
   const family = conversationFamily(id);
   db().exec("BEGIN IMMEDIATE");
   try {
-    // Operation evidence intentionally has no cascading FK: uncertain external
-    // effects must survive lost owners. Do not orphan that evidence on deletion.
-    if (db().prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_operations'").get()) {
-      for (const member of family) {
-        const unknown = db().prepare("SELECT 1 FROM tool_operations o JOIN runs r ON r.id=o.run_id WHERE r.conversation_id=? AND o.state IN ('executing','outcome_unknown') LIMIT 1").get(member);
-        if (unknown) throw new Error("Review and resolve the operation with an unknown outcome before deleting this conversation.");
-      }
-      for (const member of family) {
-        db().prepare("DELETE FROM workspace_write_owners WHERE run_id IN (SELECT id FROM runs WHERE conversation_id=? AND status<>'running')").run(member);
-        db().prepare("DELETE FROM tool_operations WHERE run_id IN (SELECT id FROM runs WHERE conversation_id=?)").run(member);
-      }
-    }
-    for (const member of family.reverse()) db().prepare("DELETE FROM conversations WHERE id = ?").run(member);
+    deleteConversationRows(db(), family);
     db().exec("COMMIT");
   } catch (error) { db().exec("ROLLBACK"); throw error; }
   // secure_delete zeroes the freed pages in new WAL frames, but the frames that wrote the messages stayed in the -wal

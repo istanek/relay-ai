@@ -94,6 +94,16 @@ Important invariants and lifecycle details:
   survive with null sources; workspace artifacts and independent Obsidian
   exports survive. Key/value Google provenance has no cascade FK and is not
   removed by this deletion path.
+- What a deletion removes is `deleteConversationRows()`, run on the live
+  database and, when the DELETE carries `backups=1` (the "Also remove it from
+  backups" choice, off by default), on a copy of each daily backup that holds
+  the family (`removeFromBackups()` in `lib/dbBackup.ts`). The copy keeps its
+  rollback journal in memory, turns on the FTS5 secure delete older backups
+  lack, and is written out with `VACUUM INTO` under a temporary name, then
+  renamed over the backup with its date kept; a backup is never edited in
+  place. With `forget=1` too, the family's notes go from the copy as well. A
+  backup without the chat is only opened read-only. The portable Fixer takes
+  no daily backups.
 - Historical bot snapshots and current profile configuration serve different
   purposes. A row's displayed author does not imply that a deleted/edited bot
   still has its old model or service grant.

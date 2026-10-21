@@ -232,8 +232,11 @@
 .sp-regenerate > button:hover, .sp-editing-note > button:hover { background: var(--sp-inset); }
 
 /* A deleted chat's last ten seconds: Undo (lib/undoableDelete.ts). */
-.sp-undo-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 90; display: flex; align-items: center; gap: 14px; max-width: min(560px, calc(100vw - 32px)); padding: 10px 12px 10px 16px; border: 1px solid var(--sp-line-strong); border-radius: 10px; background: var(--sp-surface); color: var(--sp-ink); box-shadow: 0 10px 30px #0003; font-size: 13px; }
+.sp-undo-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 90; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; max-width: min(680px, calc(100vw - 32px)); padding: 10px 12px 10px 16px; border: 1px solid var(--sp-line-strong); border-radius: 10px; background: var(--sp-surface); color: var(--sp-ink); box-shadow: 0 10px 30px #0003; font-size: 13px; }
 .sp-undo-toast > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sp-undo-toast > button { flex-shrink: 0; border: 1px solid var(--sp-accent); border-radius: 7px; background: none; color: var(--sp-accent); padding: 5px 12px; font: inherit; font-weight: 600; cursor: pointer; }
 .sp-undo-toast > .sp-undo-now { border-color: transparent; color: var(--sp-muted); font-weight: 400; }
+/* "Also remove it from backups" (lib/dbBackup.ts removeFromBackups): a choice, so quieter than Undo. The toast wraps on a narrow window. */
+.sp-undo-toast > .sp-undo-backups { display: flex; flex-shrink: 0; align-items: center; gap: 6px; color: var(--sp-muted); cursor: pointer; white-space: nowrap; }
+.sp-undo-toast > .sp-undo-backups > input { margin: 0; accent-color: var(--sp-accent); }
 @media (prefers-reduced-motion: reduce) { .sp-transcript-loading > i { animation: none; } }
