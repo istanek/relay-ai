@@ -241,7 +241,7 @@ try {
   assert.equal(spoken.length, 0, "An answer stays silent while automatic reading is off.");
   for (const [label, expected] of [["Copy prompt", firstPrompt], ["Copy response", ANSWER]]) {
     const button = page.getByRole("button", { name: label, exact: true }).last();
-    assert.equal(await button.getAttribute("title"), label, "The icon retains a descriptive hover label.");
+    assert.equal(await button.getAttribute("title"), null, "No tooltips: the owner asked for none app-wide; the accessible name is the label.");
     assert.equal(await button.locator('svg[aria-hidden="true"]').count(), 1, "Message Copy uses an icon with an accessible button name.");
     const icon = await button.locator("svg").innerHTML();
     await button.click();

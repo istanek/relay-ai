@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import ReleaseWorkspace from "./ReleaseWorkspace";
+import { useDialogFocus } from "./useDialogFocus";
 
 export type DeleteRecovery = {
   id: string;
@@ -19,12 +20,13 @@ export default function DeleteConversationRecovery({ recovery, disabled, onClose
 }) {
   const [expanded, setExpanded] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const runs = Array.from(new Map(recovery.operations.map(operation => [operation.runId, operation])).values());
+  const dialog = useDialogFocus(expanded, busy ? undefined : onClose);
   if (!expanded) return <div className="sp-run-outcome" data-tone="warning" role="status">
     <span>Chat deletion is waiting for your review of an unconfirmed action.</span>
     <button type="button" onClick={() => setExpanded(true)}>Review and finish deleting</button>
     <button type="button" onClick={onClose}>Cancel deletion</button>
   </div>;
-  return <div className="sp-modal" role="dialog" aria-modal="true" aria-label="Review before deleting chat">
+  return <div ref={dialog} tabIndex={-1} className="sp-modal" role="dialog" aria-modal="true" aria-label="Review before deleting chat">
     <div className="sp-modal-card">
       <header><h2>Review before deleting</h2><button type="button" aria-label="Cancel deletion" disabled={busy} onClick={onClose}>×</button></header>
       <p role="alert">{recovery.error}</p>

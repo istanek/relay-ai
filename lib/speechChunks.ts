@@ -54,11 +54,51 @@ export function speakableText(markdown: string): string {
     .trim();
 }
 
+/**
+ * A "." after one of these never ends a sentence: the words after it belong to the same one. English titles and
+ * Latin abbreviations, and the Czech ones a Czech answer is full of - "např.", "tj.", "s.r.o." - which used to cut a
+ * reply into separate synthesis requests with a pause after each (audit 2026-10-21).
+ */
+const NEVER_ENDS = /(?<![\p{L}\p{N}])(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|e\.g|i\.e|např|tzv|tj|resp|popř|mj|př|č|čj|str|odst|písm|Ing|Mgr|Bc|MUDr|JUDr|PhDr|RNDr|doc|s\.r\.o|a\.s|spol)$/iu;
+/**
+ * A "." after these may end a sentence or not - "21. října", "atd. a další" - so the next word decides. A single
+ * letter is here because a stream can stop inside "s.r.o." or "e.g." with only "s." or "e." written so far.
+ */
+const MAY_END = /(?:\p{N}|(?<![\p{L}\p{N}])(?:\p{L}|atd|apod|aj|obr|tab|kap))$/iu;
+
+/**
+ * Whether the "." that ends `before` closes a sentence, given `after`, the text after the punctuation. A lowercase
+ * word or a number after it continues the sentence: a Czech ordinal date ("21. října"), "např. tohle", "č. 5". Null
+ * means the word that decides has not arrived yet, so a stream waits for it rather than guess.
+ */
+function periodEnds(before: string, after: string, done: boolean): boolean | null {
+  if (NEVER_ENDS.test(before)) return false;
+  // An initial ("J. Novák") or a list number on its own ("1. První krok").
+  if (/(?:^|\s)\p{Lu}$/u.test(before) || /^\s*\d+$/.test(before)) return false;
+  const next = /\S/.exec(after)?.[0];
+  if (next) return !/[\p{Ll}\p{N}]/u.test(next);
+  return done || !MAY_END.test(before) ? true : null;
+}
+
+/** One line cut after each sentence end; a "." ends one only when periodEnds says so. */
+function lineSentences(line: string): string[] {
+  const pieces: string[] = [];
+  let start = 0;
+  for (const match of line.matchAll(/(?<=[.!?…:;])\s+/g)) {
+    const at = match.index;
+    if (line[at - 1] === "." && !periodEnds(line.slice(start, at - 1), line.slice(at), true)) continue;
+    pieces.push(line.slice(start, at));
+    start = at + match[0].length;
+  }
+  pieces.push(line.slice(start));
+  return pieces;
+}
+
 /** Sentence ends, newlines, and - only for a sentence longer than the cap - a comma or a space. */
 function sentences(text: string): string[] {
   const parts: string[] = [];
   for (const line of text.split("\n")) {
-    for (const piece of line.split(/(?<=[.!?…:;])\s+/)) {
+    for (const piece of lineSentences(line)) {
       let rest = piece.trim();
       if (!rest) continue;
       while (rest.length > HARD_CAP) {
@@ -90,6 +130,18 @@ export function speechChunks(markdown: string): string[] {
   }
   if (current) chunks.push(current);
   return chunks;
+}
+
+/**
+ * The next synthesis request from a queue of finished sentences. A stream hands sentences over one at a time, and a
+ * request per sentence meant a pause after each and a synthesis that took longer than the clip it made (audit
+ * 2026-10-21). The first request stays one sentence, because it stands between the user and the first sound; after
+ * it, the sentences that arrived while a piece played go out together, up to the size speechChunks uses.
+ */
+export function nextSpeechRequest(queue: string[], first = false): string | undefined {
+  let text = queue.shift();
+  while (!first && text !== undefined && queue.length && text.length + 1 + queue[0].length <= LATER_CHUNK) text += ` ${queue.shift()}`;
+  return text;
 }
 
 /** The prefix whose Markdown structure can no longer be changed by the next token. */
@@ -172,16 +224,15 @@ export class StreamingSpeechChunks {
       const char = tail[index];
       if (char === "\n") { emit(index + 1); continue; }
       if (!/[.!?…]/.test(char)) continue;
-      if (char === ".") {
-        const before = tail.slice(start, index);
-        // A decimal/list number or a familiar abbreviation is not a completed sentence.
-        if (/\d$/.test(before) && !/\s/.test(tail[index + 1] || "")) continue;
-        if (/\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|e\.g|i\.e)$/i.test(before)) continue;
-        if (/(?:^|\s)[A-Z]$/.test(before) || /^\s*\d+$/.test(before)) continue;
-      }
       let end = index + 1;
       while (end < tail.length && /[.!?…"'”’)]/.test(tail[end])) end += 1;
-      if (end < tail.length && !/\s/.test(tail[end])) continue;
+      // A decimal, an abbreviation, an ordinal date or a list number is not a completed sentence, and a "." whose
+      // deciding word has not arrived yet waits for it. The whole run of punctuation is skipped either way, so its
+      // second "." is not judged again on its own.
+      if ((end < tail.length && !/\s/.test(tail[end])) || (char === "." && !periodEnds(tail.slice(start, index), tail.slice(end), done))) {
+        index = end - 1;
+        continue;
+      }
       emit(end);
       index = end - 1;
     }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_SPOKEN, SpeechSourceChangedError, StreamingSpeechChunks, speakableText, speechChunks } from "../lib/speechChunks.ts";
+import { MAX_SPOKEN, SpeechSourceChangedError, StreamingSpeechChunks, nextSpeechRequest, speakableText, speechChunks } from "../lib/speechChunks.ts";
 
 test("markdown is read as words, not as punctuation", () => {
   const spoken = speakableText([
@@ -104,4 +104,37 @@ test("source replacement invalidates a reading and streaming retains the total c
   let text = "";
   while (text.length < MAX_SPOKEN - 100) { text += sentence; long.update(text); }
   assert.throws(() => long.update(text + "extra words ".repeat(100), { done: true }), /too long/);
+});
+
+test("a Czech ordinal date and Czech abbreviations do not end a sentence, even split across tokens", () => {
+  // Each of these used to be a sentence end: "Schůzka je 21." was read, then a pause, then "října 2026 v Praze, tj."
+  // as a request of its own (audit 2026-10-21).
+  const text = "Schůzka je 21. října 2026 v Praze, tj. v sídle firmy Alfa s.r.o. a dále např. v pobočce č. 5. Další věta je tady.";
+  assert.deepEqual(speechChunks(text), [text], "a short answer is still one request");
+  const stream = new StreamingSpeechChunks(), chunks = [];
+  for (let index = 1; index <= text.length; index += 1) chunks.push(...stream.update(text.slice(0, index)));
+  chunks.push(...stream.update(text, { done: true }));
+  assert.deepEqual(chunks, ["Schůzka je 21. října 2026 v Praze, tj. v sídle firmy Alfa s.r.o. a dále např. v pobočce č. 5.", "Další věta je tady."]);
+});
+
+test("a number or 'atd.' at the end of the stream waits for the next word, and a capital after it ends the sentence", () => {
+  const stream = new StreamingSpeechChunks();
+  assert.deepEqual(stream.update("Výsledek je 42."), [], "'42.' may be an ordinal: the next word decides");
+  assert.deepEqual(stream.update("Výsledek je 42. Pak"), ["Výsledek je 42."]);
+  assert.deepEqual(stream.update("Výsledek je 42. Pak jablka, hrušky atd."), []);
+  assert.deepEqual(stream.update("Výsledek je 42. Pak jablka, hrušky atd. a další"), [], "a lowercase word continues the sentence");
+  assert.deepEqual(stream.update("Výsledek je 42. Pak jablka, hrušky atd. a další.", { done: true }), ["Pak jablka, hrušky atd. a další."]);
+  // An ordinary sentence end is not held back: a round that ends before a tool call is read straight away.
+  assert.deepEqual(new StreamingSpeechChunks().update("Podívám se do souborů."), ["Podívám se do souborů."]);
+});
+
+test("queued sentences go out as one request after the first, never past the later piece size", () => {
+  const queue = ["První.", "Druhá.", "Třetí."];
+  assert.equal(nextSpeechRequest(queue, true), "První.", "the first request stays one sentence");
+  assert.equal(nextSpeechRequest(queue), "Druhá. Třetí.");
+  assert.deepEqual(queue, []);
+  const long = ["x".repeat(300), "y".repeat(100), "z".repeat(100)];
+  assert.equal(nextSpeechRequest(long), `${"x".repeat(300)} ${"y".repeat(100)}`);
+  assert.deepEqual(long, ["z".repeat(100)]);
+  assert.equal(nextSpeechRequest([]), undefined);
 });

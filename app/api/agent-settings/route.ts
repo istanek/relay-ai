@@ -61,12 +61,18 @@ export async function POST(request: Request) {
     if (!/^[A-Za-z0-9_.-]{1,100}$/.test(typeSafeModel)) throw new Error("Invalid TypeSafe model name.");
     const newKey = body.typeSafeApiKey === undefined ? "" : validateApiKey(body.typeSafeApiKey);
     if (newKey && body.removeTypeSafeKey === true) throw new Error("Choose either replacing or removing the TypeSafe key.");
-    if (typeSafeEnabled && (body.removeTypeSafeKey === true || (!newKey && !typeSafeKeyConfigured() && !savedKeyUnopened("TYPESAFE_API_KEY")))) throw new Error("Enter the TypeSafe API key before enabling Jev, or turn its review off.");
+    if (typeSafeEnabled && (body.removeTypeSafeKey === true || (!newKey && !typeSafeKeyConfigured() && !savedKeyUnopened("TYPESAFE_API_KEY")))) throw new Error("Enter the TypeSafe API key before enabling Jev, or turn Jev off.");
     if (body.saveAttachments !== undefined && typeof body.saveAttachments !== "boolean") throw new Error("Choose whether to save chat attachments into the workspace.");
     // An older client that does not send the switch keeps the saved choice.
     const saveAttachments = body.saveAttachments ?? harnessSettings().saveAttachments;
+    // Jev's three parts, the same way: absent keeps what is saved (lib/harnessSettings.ts jevEnabled).
+    const jev = (key: "jevStartChecks" | "jevAssistance" | "jevAnswerReview") => {
+      if (body[key] !== undefined && typeof body[key] !== "boolean") throw new Error("Choose which Jev checks to use.");
+      return body[key] ?? harnessSettings()[key];
+    };
     const settings: HarnessSettings = { maxTaskRequests, maxRounds: body.maxRounds, maxRunSeconds: body.maxRunSeconds, contextTokens: body.contextTokens,
-      maxOutputTokens: body.maxOutputTokens, reducerEndpoint, reducerModel, typeSafeEnabled, typeSafeModel, approvalMode, saveAttachments };
+      maxOutputTokens: body.maxOutputTokens, reducerEndpoint, reducerModel, typeSafeEnabled, typeSafeModel, approvalMode, saveAttachments,
+      jevStartChecks: jev("jevStartChecks"), jevAssistance: jev("jevAssistance"), jevAnswerReview: jev("jevAnswerReview") };
     if (newKey || body.removeTypeSafeKey === true) values.TYPESAFE_API_KEY = newKey;
     if (body.removeTypeSafeKey === true) cleared.add("TYPESAFE_API_KEY");
     const previous = legacyRequested(), mirrored = values.LLAMA_MAX_CTX;

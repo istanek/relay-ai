@@ -2,18 +2,20 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ICONS } from "@/lib/icons";
+import { asksForDictation } from "@/lib/dictationShortcut";
 import { startRecording, transcribeRecording, type Recorder } from "./recordAudio";
 
 /**
- * The composer's dictation button. Click to start, click again to stop - or press F4, so dictating never means
+ * The composer's dictation button. Click to start, click again to stop - or press C, so dictating never means
  * reaching for the mouse.
  *
- * C, asked for twice, and F4 before it - which was worse to reach than it looked on paper.
+ * C, asked for twice, replaced F4 - which was worse to reach than it looked on paper.
  *
  * A printable letter cannot be taken everywhere: while the composer has focus, "c" is the letter c, and an app whose
  * main control is a text box cannot have that both ways. So C works wherever you are not typing - the transcript, the
- * sidebar, a settings page - and Ctrl+Shift+M works everywhere including inside the box. Pressing Escape in an empty
- * composer gives the key back by moving focus out of it.
+ * sidebar - and Ctrl+Shift+M works everywhere including inside the box. Pressing Escape in an empty composer gives
+ * the key back by moving focus out of it. Neither works while the composer is hidden behind Settings or Tasks, or
+ * while a dialog is open (lib/dictationShortcut.ts).
  *
  * A key held down would be push-to-talk, and push-to-talk is for a sentence, not for the paragraph somebody dictates
  * when they would rather not type it. Escape throws a recording away without transcribing it.
@@ -57,12 +59,12 @@ export default function Dictation({ disabled, onText, onNeedsSetup }: { disabled
       if (event.defaultPrevented) return;
       const typing = (target => target instanceof HTMLElement
         && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)))(event.target);
-      const plainC = !event.ctrlKey && !event.metaKey && !event.altKey && (event.key === "c" || event.key === "C") && !typing;
-      const chord = (event.ctrlKey || event.metaKey) && event.shiftKey && (event.key === "M" || event.key === "m");
-      const asked = plainC || chord;
+      // Settings and Tasks hide the composer (and with it this button and its Recording ring); a dialog is modal.
+      const asked = asksForDictation(event, { typing, disabled, composerShown: Boolean(button.current?.getClientRects().length),
+        dialogOpen: Boolean(document.querySelector("dialog[open], [role='dialog']")) });
       if (asked) {
         event.preventDefault();
-        if (disabled || phaseRef.current === "working") return;
+        if (phaseRef.current === "working") return;
         // Take the focus as well as the key. Chromium only paints a focus ring once it decides the keyboard is in
         // use, so the first press of C lit up whatever had been clicked last - usually Settings - as if the key had
         // done something there. The ring belongs on the button that just started listening.

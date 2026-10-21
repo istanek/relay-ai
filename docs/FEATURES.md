@@ -40,6 +40,11 @@ or make your own, up to 20.
 | **Fixer** | Computer diagnostics, Windows ARM64 compatibility, installation troubleshooting and repairs you approve. Starts read-only. |
 
 The bot menu in the header switches between them, and each keeps its own list of conversations.
+**×** beside a chat removes it from the list at once and deletes it ten seconds later; until then
+**Undo** at the bottom of the window brings it back, and **Delete now** deletes it straight away.
+Closing the app within those ten seconds deletes it too. A deletion that cannot go ahead when the
+time is up (the chat's own task is still running, say) brings the chat back and says why.
+Fixer's chat list works the same way.
 The settings icon beside the bot opens its profile, instructions, model, collaboration and tools tabs.
 The header activity overview shows working tasks, new results and approvals needing attention;
 select an entry to open its chat. **Your team** and **Tasks** are also available in the sidebar.
@@ -181,22 +186,22 @@ access. Desktop input uses ordinary Windows privileges; it is not an OS sandbox.
 
 ### Use your existing Chrome tab
 
-In Relay AI or a freshly exported Fixer, open **Share screen → Share Chrome tab**.
+In Relay AI or a freshly exported Fixer, open **Share screen → Pair Chrome browser**.
 Download the extension ZIP, extract it, then open `chrome://extensions`, enable
-**Developer mode**, and choose **Load unpacked** to select that folder. Leave
-`chrome://extensions`, open the website you want to share, then open the extension,
-enter the app's pairing code once and choose **Connect current tab**. The code
-expires after two minutes; request a fresh one if installation takes longer.
+**Developer mode**, and choose **Load unpacked** to select that folder. Open the
+extension on any tab, including `chrome://extensions`, paste the app's pairing code
+and choose **Pair browser**. The app shows when the code expires; request a fresh
+one if installation takes longer.
 
-Enable **Connect the active tab when I ask Relay to read a page** in extension
-0.3.0. For later shares, ask the current bot to read or summarize the current
+With **Connect the active tab when I ask Relay to read a page** enabled in the
+extension (0.3.0 or newer), ask the current bot to read or summarize the current
 page: the active tab in the last-focused normal Chrome window connects without
 opening the extension or pasting a code. It starts read-only and does not replace
 an existing shared source. Existing 0.2.0 pairings need only the extension update
-and this option enabled once. Manual connection remains available.
+and this option enabled once.
 **Forget pairing** in the extension removes the saved pairing. Another Chrome
 profile or Relay/Fixer installation/profile may need a new code; use **Pair
-another browser** in the app and **Use pairing code** in the extension. A rare
+another browser** in the app and **Pair browser** in the extension. A rare
 collision on the saved local port can also require pairing again.
 Relay hears the extension's **Forget pairing** only while it waits for a page
 request, so the extension says when Relay did not confirm it. **Forget paired
@@ -352,6 +357,11 @@ you stop talking; clicking again ends it immediately, and Esc throws it away. Th
 whatever is already in the box, so speaking is one more way to write a message rather than a mode you
 have to leave.
 
+**C** starts and stops dictation when you are not typing in a text field (Esc in an empty message box
+leaves the box, so C works again), and **Ctrl+Shift+M** works everywhere, including inside the box.
+Neither shortcut does anything while Settings, Tasks or a dialog is open, because the composer and its
+recording indicator are not on screen then.
+
 The silence detection measures the room before it listens for you, so a fan or an open window raises the
 bar rather than ending every recording — but a quiet voice in a loud room can still be cut short, and
 **Settings > Voice** turns it off. A pause in the middle of a long dictation is transcribed as a pause
@@ -373,10 +383,13 @@ With automatic reading enabled in **Settings > Voice**, complete sentences start
 the agent is still writing. Reasoning, tool arguments and code blocks are skipped. Stop, leaving
 the chat or sending a new request cancels the automatic queue. A small Stop icon appears only
 while speech is being prepared or played; there is no repeated Read aloud action on idle replies.
-The voice provider still needs time to synthesise each audio piece. Opening an old chat does not
-start reading it. Audio is discarded when playback stops.
+The voice provider still needs time to synthesise each audio piece. The first piece is one sentence,
+so the first sound comes quickly; sentences that finish while a piece plays are sent together. A
+date such as "21. října" and abbreviations such as "např.", "tj." or "s.r.o." do not end a sentence.
+When a task finishes while an earlier update is still being read, that update is read to the end and
+the answer after it; the Stop icon is then on the answer. Opening an old chat does not start reading it. Audio is discarded when playback stops.
 
-Prompts and responses use an overlapping-squares Copy icon with an accessible label and tooltip.
+Prompts and responses use an overlapping-squares Copy icon with an accessible label and no tooltip.
 Successful copying briefly shows a checkmark; a clipboard failure is also indicated.
 
 Windows' own synthesiser is there with no setup, so you can hear it working straight away — it is
@@ -419,7 +432,8 @@ check what it did, and choose **I have reviewed it · release**.
 
 ## Approvals: what it asks before doing
 
-Two modes, in **Settings → Agent → Coding approvals**:
+Two modes, switched with **Approvals: ask / auto** under the message box or in
+**Settings → Agent → Approvals**. They apply to every bot:
 
 - **Auto** — tools run without asking, except the ones that always ask: paid actions, destructive
   commands, handoffs, and anything reaching for your credentials. Auto is the default until you
@@ -437,7 +451,9 @@ held up.
 
 An approval card offers **Approve once**, **Approve and stop asking** and **Reject and stop**.
 "Approve and stop asking" switches to Auto from the card itself, without opening settings and
-without interrupting the waiting run — switching back to Ask is in settings. Approving never
+without interrupting the waiting run — **Approvals: auto** under the message box switches back to
+Ask. Switching to Auto with that button asks you to confirm first, because it applies to every bot,
+and a switch that fails says so. Approving never
 happens by accident: rejecting never changes the mode, and a card you have not answered survives
 switching to another chat and back. It does not survive restarting the app, because the run it
 belongs to does not either.
@@ -451,7 +467,8 @@ When a run needs you, Windows shows a notification and the taskbar icon flashes.
 While the agent works, the transcript shows each round as it is written, with the steps it took
 printed underneath the words that led to them — one line each, nothing to open. Tool images
 appear as they are produced. When the run finishes, the rounds fold back into the answer and the
-full list moves into **Run details**, together with: files changed, which acceptance checks
+full list moves into **Run details**; an earlier round long enough to be an answer itself (about
+400 characters or more) stays on screen above the last one. Run details also has: files changed, which acceptance checks
 passed, tokens and speed, and the full run record as a download.
 
 **Stop** ends a run at any point, and what it already did is kept. A run that hit its output
@@ -464,6 +481,17 @@ A run that failed says what broke and where: which model connection refused its 
 answer, and what to do about it, with the raw error under **Technical detail** in Run details.
 **Continue** sits in that banner, and is left out where it would only meet the same refused key or
 missing setting again.
+
+**Edit and resend** (the pencil under your latest message) and **Regenerate** (under the latest
+answer) take that exchange out of the chat — the message, the answer and its run record — and send
+the text again, edited or as it was, so neither a typo nor a poor answer stays in the context of
+every later request; its entry in the bot's history files goes with it. They are offered on the
+latest finished exchange without attachments. Only an exchange that changed nothing outside the
+chat can be taken back: one that wrote files, ran commands, saved or retired lessons, used other
+agents, continued an earlier task, or whose history was already summarised says so, and a new
+message is the way on. Searching and reading are fine, and so is the automatic lesson check after
+an answer when it saved nothing. An edit ends when another exchange follows (**Continue**, say);
+**Cancel edit** clears the box only if you have not changed the text.
 
 ---
 
@@ -494,6 +522,12 @@ until you resume it. History for each task shows its last 20 runs.
 **Jev** supplies advisory judgments about an answer and its recorded evidence. It cannot approve
 actions or automatically rewrite the answer. Uncertainty stays in the review details; deterministic
 file and command checks can still trigger repairs.
+
+**Settings → Jev, X & search** has **Use Jev** (which needs its API key) and, under it, one switch for
+each of its three jobs: **Routing and request checks** before the work starts, **Suggestions and
+content checks** during it (including the order of search results), and **Final answer review**
+after it. Turning off the final review keeps the other two. Settings saved before the split keep
+all three on or off, as the single switch had them.
 
 It can also suggest an enabled skill or permitted tool group, and flag suspicious
 instructions in selected external pages or text documents. These checks are bounded
@@ -551,8 +585,11 @@ Point the app at whatever you have:
   to read the local client's status and choose a device. Pick Ollama, llama.cpp,
   vLLM, LM Studio or an OpenAI-compatible server, adjust its URL/port, test the
   model list, then **Save settings** to include the filled form. **Add connection**
-  lets you prepare several servers before saving. Drafts survive section switches;
-  saved models appear in the picker without restarting. Manual URLs work even when
+  lets you prepare several servers before saving. Drafts survive section switches,
+  and a section with unsaved edits is marked with a dot. Closing Settings (Escape, ×,
+  Done) or opening a chat, a new chat or Tasks while edits are unsaved asks you to
+  **Save settings**, **Discard changes** or **Keep editing** first; Escape inside a
+  field never closes Settings. Saved models appear in the picker without restarting. Manual URLs work even when
   local device discovery is unavailable. See [setup and troubleshooting](TAILSCALE.md).
 
 The model picker is per bot, and remembers. Differences between backends — whether a server
@@ -581,7 +618,8 @@ ones replace them, which can take weeks, since one is taken only on a day the ap
 a database an earlier restore set aside. Restoring a backup brings it back; the delete dialog
 says so.
 
-**Export** a chat from the chat menu, or set up **Obsidian** export: reports, notes and code
+Set up **Obsidian** export in **Settings → Obsidian**, then use **Export chat** at the top of a
+chat, or the export buttons on a run's details and on a file: reports, notes and code
 reviews land in your vault under the bot that produced them, dated —
 `Agents/Einstein/Reports/2026-10-05 Plague in Siberia.md`. Exporting the same thing twice in a day
 gives `(2)`; nothing is overwritten.
@@ -598,7 +636,7 @@ gives `(2)`; nothing is overwritten.
 - **Google is read-only** and will stay that way until it is asked for.
 - **macOS builds** must be produced on a Mac; they are not made by the Windows pipeline.
 - **The agents' browser is the agent's**, not yours — it has no bookmarks, no profile, no sign-ins
-  carried over from Chrome. **Share Chrome tab** explicitly connects one of your
+  carried over from Chrome. **Pair Chrome browser** explicitly connects one of your
   existing tabs instead; its sign-in remains in that tab.
 - **Nothing cleans the working folder.** Generated images in particular can be large, and the
   workspace browser shows what is there, not what it costs.

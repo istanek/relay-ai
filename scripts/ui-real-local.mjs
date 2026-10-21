@@ -92,6 +92,9 @@ try {
     const prose = page.locator(".sp-code").filter({ has: page.getByRole("button", { name: "Copy text", exact: true }) });
     if (await prose.count()) { assert.equal(await prose.getByRole("button", { name: "Open code review", exact: true }).count(), 0); proof.checks.actualResponseProseCopyOnly = true; }
     await page.locator(`[data-conversation-id="${actual.conversation.id}"]`).getByRole("button", { name: `Delete ${actual.conversation.title}`, exact: true }).click();
+    // Deleted after ten seconds of Undo (lib/undoableDelete.ts); Delete now sends it at once.
+    await page.getByRole("button", { name: "Delete now", exact: true }).click();
+    for (let tries = 0; tries < 50 && (await fetch(`${base}/api/conversations/${actual.conversation.id}`)).status !== 404; tries++) await page.waitForTimeout(100);
     await page.getByRole("heading", { name: "What shall we work on?", exact: true }).waitFor();
     assert.equal(await page.locator(".sp-agent-plan,.sp-context-note,.sp-tool-activity,.sp-code-review,.sp-turn").count(), 0);
     assert.equal((await fetch(`${base}/api/conversations/${actual.conversation.id}`)).status, 404);

@@ -377,19 +377,23 @@ try {
   const failedPath = `**/api/conversations/${beforeDelete[1].id}`;
   await page.route(failedPath, route => route.request().method() === "DELETE"
     ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Fixture delete failed. Try again." }) }) : route.continue());
-  await rows().nth(1).locator(".pf-history-delete").click();
+  // A deleted chat waits ten seconds for Undo (lib/undoableDelete.ts); Delete now in its toast sends it at once.
+  const deleteNow = () => page.getByRole("button", { name: "Delete now", exact: true }).click();
+  await rows().nth(1).locator(".pf-history-delete").click(); await deleteNow();
   await page.getByText(/Fixture delete failed\. Try again\./).waitFor();
   assert.equal(await rows().count(), 5);
   await page.unroute(failedPath);
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Keep my unsent draft");
-  await rows().nth(1).locator(".pf-history-delete").click();
+  await rows().nth(1).locator(".pf-history-delete").click(); await deleteNow();
   await page.waitForFunction(() => document.querySelectorAll(".pf-history-row").length === 4);
   assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).inputValue(), "Keep my unsent draft");
   assert.equal(await rows().first().locator(".pf-history-open").getAttribute("aria-current"), "page");
+  for (let tries = 0; tries < 50 && (await api("/api/conversations")).body.conversations.some(chat => chat.id === beforeDelete[1].id); tries++) await page.waitForTimeout(100);
   assert.ok(!(await api("/api/conversations")).body.conversations.some(chat => chat.id === beforeDelete[1].id));
-  await rows().first().locator(".pf-history-delete").click();
+  await rows().first().locator(".pf-history-delete").click(); await deleteNow();
   await page.getByRole("heading", { name: "What needs fixing?", exact: true }).waitFor();
   assert.equal(await rows().count(), 3);
+  for (let tries = 0; tries < 50 && (await api("/api/conversations")).body.conversations.some(chat => chat.id === beforeDelete[0].id); tries++) await page.waitForTimeout(100);
   await capture("chat-deletion");
   await page.reload();
   await page.waitForFunction(() => document.querySelectorAll(".pf-history-row").length === 3);

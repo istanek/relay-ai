@@ -29,7 +29,7 @@ export function CopyCodeButton({ content, label = "Copy code", iconOnly = false 
   const [status, setStatus] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => { setStatus(""); return () => clearTimeout(timer.current); }, [content]);
-  return <button type="button" aria-label={label} title={status || label} className={iconOnly ? "sp-copy-icon" : undefined}
+  return <button type="button" aria-label={label} className={iconOnly ? "sp-copy-icon" : undefined}
     data-copy-state={status === "Copied" ? "copied" : status === "Copy failed" ? "error" : "idle"} onClick={async () => {
     try { await navigator.clipboard.writeText(content); setStatus("Copied"); }
     catch { setStatus("Copy failed"); }

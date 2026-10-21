@@ -77,3 +77,19 @@ export const TOOL_GROUPS: { id: string; label: string; note: string; tools: stri
 export const ALL_TOOL_NAMES: ReadonlySet<string> = new Set(TOOL_GROUPS.flatMap(group => group.tools));
 /** The tool names of the named groups, in catalog-independent order. */
 export const toolsInGroups = (ids: string[]) => TOOL_GROUPS.filter(group => ids.includes(group.id)).flatMap(group => group.tools);
+
+/**
+ * What approving lets the agent do, in one plain line, for a card read by somebody who cannot judge a tool id:
+ * Fixer's approval card asked to allow `run_command` or `control_shared_window` and said nothing else (audit
+ * 2026-10-21). The tools that pause for approval; anything else falls back to the card's generic line.
+ */
+export const APPROVAL_NOTES: Record<string, string> = {
+  run_command: "Runs the command shown below on this computer, with your Windows permissions.",
+  ensure_runtime: "Downloads and sets up the development runtime shown below.",
+  control_shared_window: "Clicks, types or presses a key in the window you shared.",
+  write_file: "Creates or replaces the file shown below.",
+  edit_file: "Changes part of the file shown below.",
+  verify_task: "Runs the checks shown below to confirm the result.",
+  install_skill: "Downloads and installs the skill shown below.",
+  install_mcp_server: "Sets up the tool server shown below.",
+};

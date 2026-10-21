@@ -58,7 +58,7 @@ try {
   const connected = settings.locator(".sp-integration-card").filter({ hasText: "Connected fixture" }); await connected.getByText(/connected.*1 tools/).waitFor();
   assert.equal(await connected.getByRole("link", { name: "Setup documentation" }).getAttribute("href"), provider.url + "/docs"); await shot("installed-server.png");
   await settings.getByRole("button", { name: "Close settings", exact: true }).click();
-  await page.getByRole("button", { name: "Approvals: ask", exact: true }).click();
+  await page.getByRole("button", { name: "Approvals: ask", exact: true }).click(); await page.getByRole("button", { name: "Turn off approvals", exact: true }).click();
   await page.getByRole("button", { name: "Approvals: auto", exact: true }).waitFor();
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await page.getByRole("textbox", { name: "Message", exact: true }).fill("Install the credentials variant from " + provider.url + "/docs"); await page.getByRole("button", { name: "Send message" }).click();
   await page.getByText("Server saved. Enter SERVICE_API_KEY in Settings > Accounts and MCP → MCP servers.", { exact: true }).waitFor(); await page.getByRole("button", { name: "Send message" }).waitFor();

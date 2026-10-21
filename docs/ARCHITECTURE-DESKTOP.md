@@ -282,12 +282,24 @@ Race defenses are intentionally layered:
    activity, reply or image preview after detaching.
 4. `conversationListRevision` rejects sidebar reads which began before a
    successful create/delete mutation, preventing reappearance of a deleted row.
-5. Stop/delete errors are scoped to the navigation which initiated them.
+5. Stop/delete errors are scoped to the navigation which initiated them, except
+   a deletion held back for Undo: it is sent when its time is up, whatever is on
+   screen by then, and says why it failed wherever the user is.
 
 The server refuses deletion if that conversation or its delegated family still
 has an active run. Worker conversations are read-only through the ordinary
 rename/delete endpoints. Deletion removes conversation history/journal entries;
 it does **not** delete the workspace's generated artifacts.
+
+A deletion the page holds back for Undo (`lib/undoableDelete.ts`) is also
+registered with `POST /api/conversations/[id]/hold` (`DELETE` there is Undo; the
+chat's own DELETE ends it too). A window closed within the Undo time cannot be
+relied on to send the DELETE: its keepalive request comes from a webContents
+being torn down, gets no session header (`electron/http-session.js`) and is
+refused. The server's shutdown (`lib/runs.ts`) therefore deletes what is still
+held, through the chat's own DELETE and its checks, once the runs have stopped.
+Holds live in memory and lapse shortly after their Undo time
+(`lib/heldDeletions.ts`).
 
 Reopened active chats use 1.5-second snapshot polling while visible and no direct
 stream is attached. The sidebar refreshes every two seconds. When a direct SSE

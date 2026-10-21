@@ -1,0 +1,51 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/**
+ * Keyboard, screen reader and tooltip rules for the interface. The app has no component harness here, so these pin
+ * the wiring at the source; each one is a regression the 2026-10-21 audit found after it had been fixed once.
+ */
+const app = fileURLToPath(new URL("../app/", import.meta.url));
+const read = path => readFileSync(join(app, path), "utf8");
+const sources = (dir = app) => readdirSync(dir, { withFileTypes: true }).flatMap(entry => entry.isDirectory()
+  ? sources(join(dir, entry.name)) : entry.name.endsWith(".tsx") ? [join(dir, entry.name)] : []);
+
+test("no tooltips anywhere in the interface", () => {
+  // The owner asked for none, app-wide, and commit 1813322 removed all 61; fifteen had come back. Whatever a tooltip
+  // said that mattered belongs on the page, where it can be read without hovering.
+  const found = sources().flatMap(file => [...readFileSync(file, "utf8").matchAll(/\stitle=[{"]/g)].map(() => file.slice(app.length)));
+  assert.deepEqual(found, []);
+});
+
+test("the page's own dialogs take focus, keep it, close on Escape and give it back", () => {
+  // "Delete chat" left focus on the sidebar behind the overlay, Tab walked out of it and Escape did nothing; C even
+  // started dictation behind it. app/useDialogFocus.ts does the four things; every page dialog has to use it.
+  const hook = read("useDialogFocus.ts");
+  for (const part of [/\[data-autofocus\]/, /event\.key === "Escape"/, /event\.key !== "Tab"/, /previous\.focus\(\)/]) assert.match(hook, part);
+  for (const file of ["page.tsx", "DeleteConversationRecovery.tsx"]) {
+    const dialogs = [...read(file).matchAll(/<div [^>]*className="sp-modal" role="dialog"[^>]*>/g)].map(match => match[0]);
+    assert.ok(dialogs.length > 0, file);
+    for (const dialog of dialogs) assert.match(dialog, /ref=\{\w+\} tabIndex=\{-1\}/, `${file}: ${dialog}`);
+  }
+  assert.equal([...read("page.tsx").matchAll(/useDialogFocus\(/g)].length, 3, "Delete model, Delete chat, Working folder");
+});
+
+test("an approval card announces itself, and replies carry their own language", () => {
+  assert.match(read("ToolApproval.tsx"), /<header role="alert"><strong>\{title\}<\/strong>/);
+  assert.match(read("portable/PortableApproval.tsx"), /className="pf-approval-heading" role="alert"/);
+  // <html lang="en"> is right for the English interface; a Czech reply inside it was read with English pronunciation.
+  const responses = read("TurnResponses.tsx");
+  const replies = [...responses.matchAll(/<div className=\{?[`"]sp-reply[^>]*>/g)].map(match => match[0]);
+  assert.equal(replies.length, 4);
+  for (const reply of replies) assert.match(reply, /lang=\{replyLanguage\(part\.content\)\}/);
+  assert.match(read("page.tsx"), /<p className="sp-said" lang=\{replyLanguage\(turn\.question\)\}>/);
+  assert.match(read("portable/page.tsx"), /className="pf-markdown" lang=\{detectLanguage\(/);
+});
+
+test("screen-sharing focus outlines follow the theme's accent instead of a fixed light violet", () => {
+  // #b6a0ff on the light theme's white is hard to see on exactly the controls under active test.
+  assert.doesNotMatch(read("screenShare.css"), /outline: 2px solid #/);
+});

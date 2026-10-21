@@ -560,7 +560,7 @@ export default forwardRef<ScreenShareHandle, {
       <li>Open the Relay extension, enter this code, and choose <strong>Pair browser</strong>. You can do this on any Chrome tab, including <code>chrome://extensions</code>.</li>
       <li>After pairing, open a website and ask about it in Relay. The active tab connects automatically; you do not need to open the extension for each page.</li>
     </ol>
-    <div className="rs-chrome-pair-code"><code tabIndex={0} aria-label="Chrome pairing code">{chromePair.code}</code><button type="button" aria-label="Copy pairing code" title={codeCopied ? "Copied" : "Copy pairing code"} onClick={() => void copyPairingCode()}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3" /></svg></button></div>
+    <div className="rs-chrome-pair-code"><code tabIndex={0} aria-label="Chrome pairing code">{chromePair.code}</code><button type="button" aria-label="Copy pairing code" onClick={() => void copyPairingCode()}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3" /></svg></button></div>
   </>;
 
   return <>

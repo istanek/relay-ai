@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { onSpeechError, speakingState, speechError, speakText, startStreamingSpeech, stopSpeaking, updateStreamingSpeech } from "../app/speakPlayer.ts";
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -42,9 +43,10 @@ test("first sentence plays before finalization and newly arriving sentences pref
   f.requests[0].succeed(); await tick();
   assert.equal(f.audio[0].paused, false);
   assert.equal(speakingState().phase, "playing");
-  updateStreamingSpeech("incremental", "First sentence. Unfinished becomes second. Third sentence. Final tail");
+  updateStreamingSpeech("incremental", "First sentence. Unfinished becomes second. Third");
   assert.deepEqual(f.requests.map(item => item.text), ["First sentence.", "Unfinished becomes second."]);
   f.requests[1].succeed(); await tick();
+  updateStreamingSpeech("incremental", "First sentence. Unfinished becomes second. Third sentence. Final tail");
   assert.equal(f.requests.length, 2, "do not prepare a third blob ahead of playing audio");
   assert.equal(f.audio.length, 1, "never play concurrent voices");
   f.audio[0].end(); await tick();
@@ -59,6 +61,23 @@ test("first sentence plays before finalization and newly arriving sentences pref
   f.requests[3].succeed(); await tick();
   f.audio[3].end(); assert.equal(await complete, "completed");
   assert.equal(speakingState(), null);
+});
+
+test("sentences that arrive while a piece plays go out as one request, and the first request stays one sentence", async t => {
+  // A request per sentence was a pause after each and a synthesis slower than the clip it made (audit 2026-10-21).
+  const f = fixture(t);
+  const complete = startStreamingSpeech("coalesced");
+  updateStreamingSpeech("coalesced", "První věta. Druhá věta. Třetí věta.");
+  assert.deepEqual(f.requests.map(item => item.text), ["První věta."], "the first sound waits for one sentence only");
+  f.requests[0].succeed(); await tick();
+  assert.deepEqual(f.requests.map(item => item.text), ["První věta.", "Druhá věta. Třetí věta."]);
+  updateStreamingSpeech("coalesced", "První věta. Druhá věta. Třetí věta. Čtvrtá věta, 21. října. Pátá.", { done: true });
+  f.requests[1].succeed(); f.audio[0].end(); await tick();
+  assert.equal(f.requests[2].text, "Čtvrtá věta, 21. října. Pátá.");
+  f.audio[1].end(); await tick();
+  f.requests[2].succeed(); await tick();
+  f.audio[2].end();
+  assert.equal(await complete, "completed");
 });
 
 test("Stop cancels synthesis, audio and idle gaps, and later tokens never restart a reading", async t => {
@@ -125,4 +144,28 @@ test("audio failure aborts pending synthesis and reports an error without leakin
   f.audio[0].onerror(); await rejected;
   assert.equal(f.requests[1].signal.aborted, true);
   assert.equal(speechError("audio-error"), "That audio could not be played.");
+});
+
+test("a preamble folded away when the turn finishes is read to the end, and the answer is read after it", async t => {
+  // The common pattern: a short preamble, a tool call, the answer. A fast model finishes while the preamble is still
+  // being read; the finished turn folds the preamble into Run activity, which unmounted its SpeechPlayback, which
+  // stopped the voice - and useStreamingReadAloud reads a stop it did not ask for as the user's Stop, so the answer
+  // was never read (audit 2026-10-21). app/SpeechPlayback.tsx has no component harness here, so this pins its wiring
+  // at the source: no stop on unmount, and the answer's Stop control covers the folded rounds.
+  const playback = readFileSync(new URL("../app/SpeechPlayback.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(playback.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ""), /useEffect\(\(\) => \(\) =>[^;]*stopSpeaking/, "unmounting never stops the voice");
+  const responses = readFileSync(new URL("../app/TurnResponses.tsx", import.meta.url), "utf8");
+  assert.match(responses, /<SpeechPlayback id=\{part\.id\} covers=\{part\.id === answerId \? folded : undefined\} \/>/);
+
+  // What the hook then does with the player: the preamble completes on its own, and only then the answer starts.
+  const f = fixture(t);
+  const preamble = startStreamingSpeech("preamble");
+  updateStreamingSpeech("preamble", "Podívám se do souborů.", { done: true });
+  f.requests[0].succeed(); await tick();
+  f.audio[0].end();
+  assert.equal(await preamble, "completed", "not cancelled, so the automatic queue stays allowed");
+  const answer = startStreamingSpeech("answer");
+  updateStreamingSpeech("answer", "Hotovo. Soubor je opravený.", { done: true });
+  assert.equal(f.requests[1].text, "Hotovo.");
+  stopSpeaking(); assert.equal(await answer, "cancelled");
 });

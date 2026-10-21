@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useReducer, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "@/lib/chatView";
 import { toTurns, type ConversationSnapshot, type Turn } from "@/lib/chatTurns";
 import { sseData } from "@/lib/sse";
+import { detectLanguage } from "@/lib/responseLanguage";
+import { CONTINUE_PROMPT, continuePrompt, runNotice } from "@/lib/reviewPresentation";
+import { deferredDeletes, serverHolds } from "@/lib/undoableDelete";
 import type { Attachment, Conversation, StreamEvent } from "@/lib/types";
 import PortableSettings from "./PortableSettings";
 import PortableApproval from "./PortableApproval";
@@ -26,22 +29,26 @@ function Copy({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => { if (!copied && !failed) return; const timer = setTimeout(() => { setCopied(false); setFailed(false); }, 2000); return () => clearTimeout(timer); }, [copied, failed]);
-  return <button className="pf-icon-button pf-copy" type="button" title={failed ? "Could not copy" : copied ? "Copied" : "Copy"} aria-label={failed ? "Could not copy" : copied ? "Copied" : "Copy message"}
+  return <button className="pf-icon-button pf-copy" type="button" aria-label={failed ? "Could not copy" : copied ? "Copied" : "Copy message"}
     onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true)).catch(() => setFailed(true))}>
     {copied ? <span aria-hidden="true">✓</span> : <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></svg>}
   </button>;
 }
 
 function Markdown({ text }: { text: string }) {
-  return <div className="pf-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+  return <div className="pf-markdown" lang={detectLanguage(text.slice(0, 2000))?.code}><ReactMarkdown remarkPlugins={[remarkGfm]} components={{
     a: ({ href, children }) => /^https?:\/\//i.test(href ?? "") ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
     img: ({ alt }) => <span>{alt || "Image reference"}</span>,
   }}>{text}</ReactMarkdown></div>;
 }
 
-function ConversationTurn({ turn, name, avatarImage }: { turn: Turn; name: string; avatarImage?: string }) {
+function ConversationTurn({ turn, name, avatarImage, onContinue }: { turn: Turn; name: string; avatarImage?: string; onContinue?: (prompt: string) => void }) {
   const parts = turn.responses?.filter(part => part.content.trim()) ?? [];
   const active = [...turn.stages].reverse().find(stage => stage.state === "active");
+  // The same outcome and the same Continue as Relay AI's run receipt (lib/reviewPresentation.ts). A stopped or limited
+  // Fixer run used to say "Run budget exhausted · …" and offer nothing to do next (audit 2026-10-21).
+  const notice = turn.done ? runNotice(turn.run, turn.error) : null;
+  const unfinished = turn.done && turn.run && turn.run.status !== "completed";
   return <article className="pf-turn">
     <div className="pf-user"><div>{turn.question}</div><div className="pf-images">{turn.attachments.filter(file => file.kind === "image").map(file => <img key={file.id} src={file.data} alt={file.name} />)}</div><Copy text={turn.question} /></div>
     <div className="pf-assistant"><div className="pf-speaker"><span className="pf-small-mark"><FixerAvatar image={avatarImage} /></span><strong>{name}</strong>{!turn.done && <span className="pf-live-label">Working</span>}</div>
@@ -49,7 +56,11 @@ function ConversationTurn({ turn, name, avatarImage }: { turn: Turn; name: strin
       {!turn.done && active && (parts.length > 0 || turn.reply) && <p className="pf-working" role="status">{active.label}</p>}
       {turn.stages.length > 0 && <details className="pf-activity"><summary>Activity · {turn.stages.length} {turn.stages.length === 1 ? "step" : "steps"}</summary><ol>{turn.stages.map(stage => <li key={stage.id} className={`pf-step pf-step-${stage.state}`}><span>{stage.state === "done" ? "✓" : stage.state === "error" ? "!" : stage.state === "active" ? "…" : "·"}</span><div><strong>{stage.label}</strong>{stage.detail && <pre>{stage.detail}</pre>}</div></li>)}</ol></details>}
       {turn.error && <p className="pf-error" role="alert">{turn.error}</p>}
-      {turn.done && turn.run && turn.run.status !== "completed" && <p className="pf-note">Run {turn.run.status.replaceAll("_", " ")}{turn.run.error && !turn.error ? ` · ${turn.run.error}` : ""}</p>}
+      {(notice || unfinished) && <div className="pf-run-notice" data-tone={notice?.tone ?? "neutral"} role="status">
+        <p><strong>{notice?.title ?? `Run ${turn.run!.status.replaceAll("_", " ")}`}</strong>{notice && ` · ${notice.message}`}</p>
+        {turn.run?.error && !turn.error && <p className="pf-note">{turn.run.error}</p>}
+        {onContinue && <button type="button" className="pf-primary" onClick={() => onContinue(continuePrompt(turn.run))}>{continuePrompt(turn.run) === CONTINUE_PROMPT ? "Continue task" : "Continue and address the review"}</button>}
+      </div>}
     </div>
   </article>;
 }
@@ -156,7 +167,10 @@ export default function PortablePage() {
   };
 
   const removeConversation = async (chat: Conversation) => {
-    if (deleteLock.current || (activeIdRef.current === chat.id ? busy || sendLock.current : chat.running)) return;
+    // Sent when its Undo time is up, after any deletion still on its way (lib/undoableDelete.ts). The chat is back in the
+    // list by then, so a refusal says why instead of leaving it there without a word (review 2026-10-21).
+    const refusal = deleteLock.current ? "Another chat is still being deleted." : (activeIdRef.current === chat.id ? busy || sendLock.current : chat.running) ? "Stop its run first." : "";
+    if (refusal) { if (mounted.current) setError(`Could not delete "${chat.title}": ${refusal}`); return; }
     deleteLock.current = chat.id; setDeletingId(chat.id); setError("");
     try {
       const result = await portableJson<{ deletedConversationIds?: string[] }>(`/api/conversations/${encodeURIComponent(chat.id)}`, { method: "DELETE" });
@@ -178,6 +192,32 @@ export default function PortablePage() {
       if (mounted.current) setDeletingId(null);
     }
   };
+
+  // One click on × deleted at once. The chat now leaves the list and is deleted UNDO_DELETE_MS later, with Undo until
+  // then (lib/undoableDelete.ts, audit 2026-10-21); the chat on screen leaves it as after a deletion.
+  const removeRef = useRef(removeConversation);
+  removeRef.current = removeConversation;
+  const [pendingDelete, setPendingDelete] = useState<{ chat: Conversation; wasActive: boolean } | null>(null);
+  const deletes = useMemo(() => deferredDeletes<{ chat: Conversation; wasActive: boolean }>(item => removeRef.current(item.chat), setPendingDelete), []);
+  // The server knows what is held, and deletes it if Fixer closes within the Undo time (lib/heldDeletions.ts).
+  const holdOnServer = useMemo(() => serverHolds(), []);
+  useEffect(() => {
+    const leave = () => { const item = deletes.take(); if (item) void fetch(`/api/conversations/${encodeURIComponent(item.chat.id)}`, { method: "DELETE", keepalive: true }).catch(() => {}); };
+    window.addEventListener("pagehide", leave);
+    return () => window.removeEventListener("pagehide", leave);
+  }, [deletes]);
+  const scheduleRemove = (chat: Conversation) => {
+    if (deleteLock.current || (activeIdRef.current === chat.id ? busy || sendLock.current : chat.running)) return;
+    const wasActive = activeIdRef.current === chat.id;
+    if (wasActive) {
+      void screenShare.current?.stop({ reason: "chat_changed" });
+      navigation.current++; activeIdRef.current = null; setActiveId(null); setDraft(""); setImages([]);
+      dispatch({ type: "detach" }); following.current = true;
+    }
+    deletes.schedule({ chat, wasActive });
+    holdOnServer(chat.id, { forget: false });
+  };
+  const undoRemove = () => { const item = deletes.undo(); if (item) holdOnServer(item.chat.id, null); if (item?.wasActive && config) void loadConversation(item.chat.id, config.bot.id); };
 
   const attachImages = async (files: File[], clipboard = false) => {
     if (!files.length || busy || uploadLock.current || view.conversationLoading || deletingActive || !config?.configured) return;
@@ -202,11 +242,13 @@ export default function PortablePage() {
     }
   };
 
-  const send = async (event: FormEvent) => {
-    event.preventDefault();
-    const question = draft.trim();
+  // `resume`: Continue on a stopped or limited run, which goes on with the same task as in Relay AI and leaves the
+  // draft and the attached images alone.
+  const send = async (event?: FormEvent, resume?: string) => {
+    event?.preventDefault();
+    const question = resume ?? draft.trim();
     if (!config?.configured || (!question && !images.length) || busy || uploadLock.current || sendLock.current || view.conversationLoading || (activeIdRef.current !== null && deleteLock.current === activeIdRef.current)) return;
-    const attachments = images;
+    const attachments = resume ? [] : images;
     navigation.current++;
     sendLock.current = true; setSending(true); setError(""); following.current = true;
     const controller = new AbortController(); stream.current = controller;
@@ -225,11 +267,11 @@ export default function PortablePage() {
         setConversations(current => [data.conversation, ...current.filter(chat => chat.id !== id)]);
         dispatch({ type: "conversationCreated", conversation: data.conversation });
       }
-      dispatch({ type: "runStarted", resume: false });
+      dispatch({ type: "runStarted", resume: Boolean(resume) });
       dispatch({ type: "turnAdded", id: turnId, question, attachments }); addedTurn = true;
-      setDraft(""); setImages([]);
+      if (!resume) { setDraft(""); setImages([]); }
       const response = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal,
-        body: JSON.stringify({ conversationId: id, message: { content: question, attachments }, keepCurrentBot: true }) });
+        body: JSON.stringify({ conversationId: id, message: { content: question, attachments }, keepCurrentBot: true, ...(resume ? { resume: true } : {}) }) });
       if (!response.ok || !response.body) {
         const data = await response.json().catch(() => ({}));
         throw new Error(data.error || `Could not start the run (${response.status}).`);
@@ -247,7 +289,7 @@ export default function PortablePage() {
       const message = caught instanceof Error ? caught.message : "Could not complete the request.";
       setError(message);
       if (addedTurn) dispatch({ type: "turnFailed", turnId, message });
-      if (!accepted) { setDraft(question); setImages(attachments); }
+      if (!accepted && !resume) { setDraft(question); setImages(attachments); }
     } finally {
       if (mounted.current && stream.current === controller) {
         stream.current = null; sendLock.current = false; setSending(false);
@@ -274,16 +316,17 @@ export default function PortablePage() {
   if (startupError) return <main className="pf-shell pf-unavailable"><div className="pf-empty-mark"><Shield /></div><h1>Fixer is unavailable</h1><p role="alert">{startupError}</p><p>Open the app with its portable launcher, then try again.</p><button onClick={() => location.reload()}>Retry</button></main>;
   if (!config) return <main className="pf-shell pf-unavailable"><div className="pf-empty-mark"><Shield /></div><p role="status">Opening Fixer…</p></main>;
   const title = view.openedConversation?.title || "New chat";
+  const listed = conversations.filter(chat => chat.id !== pendingDelete?.chat.id);
   return <main className="pf-shell">
     <aside className="pf-sidebar"><div className="pf-brand"><span className="pf-brand-mark"><FixerAvatar image={config.bot.avatarImage} /></span><div><strong>{config.bot.name}</strong><span>PORTABLE</span></div></div>
       <button type="button" className="pf-new-chat" disabled={busy} onClick={newChat}><span aria-hidden="true">＋</span> New chat</button>
       <span className="pf-eyebrow pf-history-label">CONVERSATIONS</span>
-      <nav className="pf-history" aria-label="Conversations">{conversations.length ? conversations.map(chat => {
+      <nav className="pf-history" aria-label="Conversations">{listed.length ? listed.map(chat => {
         const running = activeId === chat.id ? busy : chat.running;
         const deleting = deletingId === chat.id;
         return <div key={chat.id} className="pf-history-row" aria-busy={deleting || undefined}>
           <button type="button" className="pf-history-open" disabled={busy || deleting} aria-current={activeId === chat.id ? "page" : undefined} onClick={() => { setDraft(""); void loadConversation(chat.id, config.bot.id); }}><span>{chat.title}</span>{running && <i aria-label="Running" />}</button>
-          <button type="button" className="pf-icon-button pf-history-delete" aria-label={`Delete chat: ${chat.title}`} title={running ? "Stop this run before deleting the chat" : deleting ? "Deleting chat" : "Delete chat"} disabled={Boolean(running) || deletingId !== null} onClick={() => void removeConversation(chat)}>
+          <button type="button" className="pf-icon-button pf-history-delete" aria-label={`Delete chat: ${chat.title}`} disabled={Boolean(running) || deletingId !== null} onClick={() => scheduleRemove(chat)}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
           </button>
         </div>;
@@ -291,9 +334,10 @@ export default function PortablePage() {
       <div className="pf-sidebar-bottom"><span className="pf-access-dot" />{config.bot.computerAccess.commands === "ask" ? "Repairs require approval" : "Read-only diagnostics"}</div>
     </aside>
     <section className="pf-main" aria-label="Portable chat">
-      <header className="pf-header"><div><h1>{title}</h1><span>{config.connection.model || "Connect a model to begin"}</span></div><button type="button" className="pf-icon-button" aria-label="Settings" title="Connection & access" disabled={busy} onClick={() => { void screenShare.current?.stop(); setSettings(true); }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6M15 14v6" /></svg></button></header>
+      <header className="pf-header"><div><h1>{title}</h1><span>{config.connection.model || "Connect a model to begin"}</span></div><button type="button" className="pf-icon-button" aria-label="Settings" disabled={busy} onClick={() => { void screenShare.current?.stop(); setSettings(true); }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6M15 14v6" /></svg></button></header>
       <div ref={transcript} className="pf-transcript" role="region" aria-label="Conversation" onScroll={event => { const node = event.currentTarget; following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 100; }}>
-        {view.conversationLoading ? <p className="pf-note" role="status">Loading chat…</p> : !view.turns.length ? <div className="pf-empty"><span className="pf-empty-mark"><FixerAvatar image={config.bot.avatarImage} /></span><span className="pf-eyebrow">YOUR COMPUTER, UNDERSTOOD</span><h2>What needs fixing?</h2><p>Diagnose a problem, check your setup, or plan a repair.<br />You decide before any command runs.</p>{!config.configured && <button className="pf-primary" type="button" onClick={() => setSettings(true)}>Set up a connection</button>}</div> : view.turns.map(turn => <ConversationTurn key={turn.id} turn={turn} name={config.bot.name} avatarImage={config.bot.avatarImage} />)}
+        {view.conversationLoading ? <p className="pf-note" role="status">Loading chat…</p> : !view.turns.length ? <div className="pf-empty"><span className="pf-empty-mark"><FixerAvatar image={config.bot.avatarImage} /></span><span className="pf-eyebrow">YOUR COMPUTER, UNDERSTOOD</span><h2>What needs fixing?</h2><p>Diagnose a problem, check your setup, or plan a repair.<br />You decide before any command runs.</p>{!config.configured && <button className="pf-primary" type="button" onClick={() => setSettings(true)}>Set up a connection</button>}</div> : view.turns.map(turn => <ConversationTurn key={turn.id} turn={turn} name={config.bot.name} avatarImage={config.bot.avatarImage}
+          onContinue={turn.id === view.turns.at(-1)?.id && !busy && config.configured && !deletingActive ? prompt => void send(undefined, prompt) : undefined} />)}
       </div>
       <div className="pf-composer-area">
         {activeId && view.runId && view.running && <PortableApproval key={view.runId} conversationId={activeId} runId={view.runId} />}
@@ -318,12 +362,13 @@ export default function PortablePage() {
             void attachImages(pasted, true);
           }}
           disabled={!config.configured || view.conversationLoading || deletingActive} maxLength={200000} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!busy) event.currentTarget.form?.requestSubmit(); } }} />
-          <button type="button" className="pf-icon-button" aria-label="Attach image" title="Attach image or paste with Ctrl+V" disabled={!config.configured || busy || uploading || view.conversationLoading || deletingActive} onClick={() => fileInput.current?.click()}>+</button>
+          <button type="button" className="pf-icon-button" aria-label="Attach image" disabled={!config.configured || busy || uploading || view.conversationLoading || deletingActive} onClick={() => fileInput.current?.click()}>+</button>
           {busy ? <button type="button" className="pf-send pf-stop" aria-label="Stop run" disabled={!view.runId || view.stopping} onClick={() => void stop()}>{view.stopping ? "…" : "■"}</button> : <button type="submit" className="pf-send" aria-label="Send message" disabled={!config.configured || (!draft.trim() && !images.length) || uploading || view.conversationLoading || deletingActive}>↑</button>}
         </form>
-        <div className="pf-composer-note"><span>Enter to send · Shift+Enter for a new line</span><span>{config.bot.computerAccess.commands === "ask" ? "Every command asks" : "Read-only"}</span></div>
+        <div className="pf-composer-note"><span>Enter to send · Shift+Enter for a new line · Ctrl+V pastes an image</span><span>{config.bot.computerAccess.commands === "ask" ? "Every command asks" : "Read-only"}</span></div>
       </div>
     </section>
+    {pendingDelete && <div className="pf-undo-toast" role="status"><span>Deleted “{pendingDelete.chat.title}”.</span><button type="button" onClick={undoRemove}>Undo</button><button type="button" className="pf-undo-now" onClick={deletes.flush}>Delete now</button></div>}
     {settings && <PortableSettings config={config} onClose={() => setSettings(false)} onSaved={next => { setConfig(next); setSettings(false); setError(""); }} />}
   </main>;
 }

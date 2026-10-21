@@ -172,6 +172,9 @@ try {
   await confirm.getByRole("button", { name: "Delete and forget", exact: true }).click();
   await confirm.waitFor({ state: "detached" });
   await page.locator(`[data-conversation-id="${reasoningOnly.id}"]`).waitFor({ state: "detached" });
+  // The chat leaves the list at once and is deleted after ten seconds of Undo (lib/undoableDelete.ts); Delete now sends it.
+  await page.getByRole("button", { name: "Delete now", exact: true }).click();
+  for (let tries = 0; tries < 50 && (await api(`/api/conversations/${reasoningOnly.id}`).catch(() => null))?.conversation; tries++) await page.waitForTimeout(100);
   assert.equal((await api(`/api/agent-memory?workspace=${encodeURIComponent(workspace)}`)).memories?.some(note => note.key === "deploy-host") ?? false, false,
     "what that chat taught went with it");
   proof.checks.deletingAChatOffersToForgetWhatItTaught = true;

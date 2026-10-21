@@ -40,6 +40,29 @@ test("links that would go nowhere in the app become plain text, and web links su
   assert.doesNotMatch(FEATURE_GUIDE, /\]\((?!https?:\/\/)[^)]+\)/, "no bundled link points at a repository file");
 });
 
+test("the controls the guide sends you to exist", () => {
+  // The guide is Settings → About and what a bot reads when asked "how do I…". It sent people to "Settings → Agent →
+  // Coding approvals", "Share Chrome tab", "Connect current tab", "Use pairing code" and a chat menu, none of which
+  // existed - most confusing in the Chrome flow, which was still changing (audit 2026-10-21).
+  for (const stale of ["Coding approvals", "Share Chrome tab", "Connect current tab", "Use pairing code", "chat menu", "switching back to Ask is in settings", "Manual connection remains available"]) {
+    assert.ok(!FEATURE_GUIDE.includes(stale), stale);
+  }
+  const source = path => readFileSync(new URL(`../${path}`, import.meta.url), "utf8"), guide = FEATURE_GUIDE.replace(/\s+/g, " ");
+  assert.ok(guide.includes("**Settings → Agent → Approvals**"));
+  assert.match(source("app/AgentSettings.tsx"), /<span>Approvals<\/span><select aria-label="Approvals"/);
+  assert.match(source("app/ApprovalMode.tsx"), />Approvals: \{mode === "auto" \? "auto" : "ask"\}</);
+  for (const label of ["Pair Chrome browser", "Pair another browser"]) {
+    assert.ok(guide.includes(`**${label}**`) || guide.includes(`→ ${label}**`), label);
+    assert.ok(source("app/ScreenShare.tsx").includes(`"${label}"`), label);
+  }
+  for (const label of ["Pair browser", "Forget pairing", "Connect the active tab when I ask Relay to read a page"]) {
+    assert.ok(guide.includes(`**${label}**`), label);
+    assert.ok(source("extensions/relay-tab/popup.html").includes(label), label);
+  }
+  assert.ok(guide.includes("**Export chat**") && source("app/page.tsx").includes('label="Export chat"'));
+  assert.ok(source("app/ToolApproval.tsx").includes("The Approvals switch under the message box, or Settings &rarr; Agent &rarr; Approvals, changes it back."));
+});
+
 test("the bundled guide carries the parts a user is looking for", () => {
   for (const heading of ["## The team", "## Approvals: what it asks before doing", "## Known limits"]) {
     assert.ok(FEATURE_GUIDE.includes(heading), heading);

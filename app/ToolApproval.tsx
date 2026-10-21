@@ -46,7 +46,8 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
   const title = handoff ? "Transfer this task?" : schedule ? (schedule.timing === "Once" ? "Schedule this task?" : "Schedule this recurring task?") : browser ? "Allow this browser request?" : request.risk ? "Approval required even in Auto mode" : "Approval required";
   const subtitle = handoff ? `${handoff.from.name} → ${handoff.to.name}` : schedule ? (schedule.requestedBy.id === schedule.bot.id ? `${schedule.bot.name}'s Tasks` : `${schedule.requestedBy.name} → ${schedule.bot.name}'s Tasks`) : browser ? `${STAGE_LABELS.browser} · external site` : STAGE_LABELS[request.tool] || request.tool;
   return <section className="sp-tool-approval" aria-label="Approval required">
-    <header><strong>{title}</strong><span>{subtitle}</span></header>
+    {/* Announced when it appears: a run waiting for you is not something to find by tabbing (audit 2026-10-21). */}
+    <header role="alert"><strong>{title}</strong><span>{subtitle}</span></header>
     {request.parentRunId && <p className="sp-modal-note">The coding worker is requesting this action. Your decision applies to its exact command and files.</p>}
     {handoff ? <><div className="sp-routing-bot"><BotAvatar bot={handoff.to} /><div><strong>{handoff.to.name}</strong><p>{handoff.reason}</p></div></div><p>Confirm to open this task with {handoff.to.name}, including its original request and history. Keeping {handoff.from.name} lets the current agent continue.</p></>
     : schedule ? <><div className="sp-routing-bot"><BotAvatar bot={schedule.bot} /><div><strong>{schedule.name}</strong><p>{schedule.timing} · first run {new Date(schedule.firstRun).toLocaleString()} · {schedule.model}</p></div></div>
@@ -63,7 +64,7 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
       {Object.entries(request.args).map(([key, value]) => <div key={key}><strong>{key.replaceAll("_", " ")}</strong><pre>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</pre></div>)}
     </div></details></>}
     {error && <p role="alert">{error}</p>}
-    {canStopAsking && <p className="sp-modal-note">Auto approval runs file writes, edits and commands directly. A command that reaches beyond the workspace still pauses. Settings &rarr; Agent changes it back.</p>}
+    {canStopAsking && <p className="sp-modal-note">Auto approval runs file writes, edits and commands directly. A command that reaches beyond the workspace still pauses. The Approvals switch under the message box, or Settings &rarr; Agent &rarr; Approvals, changes it back.</p>}
     <footer><button type="button" disabled={busy} onClick={() => void decide(false)}>{handoff ? `Keep ${handoff.from.name}` : schedule ? "Don't schedule" : browser ? "Don't allow" : "Reject and stop"}</button>
       {canStopAsking && <button type="button" disabled={busy} onClick={() => void decide(true, true)}>Approve and stop asking</button>}
       <button type="button" className="sp-approve-once" disabled={busy} onClick={() => void decide(true)}>{busy ? "Saving…" : handoff ? `Transfer to ${handoff.to.name}` : schedule ? "Create task" : browser ? "Allow once" : "Approve once"}</button></footer>

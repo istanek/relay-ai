@@ -134,7 +134,12 @@ export type RunStatus = "running" | "completed" | "stopped" | "failed" | "interr
 export type PlanStep = { step: string; status: "pending" | "in_progress" | "completed" };
 export type HarnessSettings = { maxTaskRequests: number; maxRounds: number; maxRunSeconds: number; contextTokens: number; maxOutputTokens: number; reducerEndpoint: string; reducerModel: string; typeSafeEnabled: boolean; typeSafeModel: string; approvalMode: "auto" | "ask";
   /** Copy chat attachments into the workspace's attachments/ folder when a message is sent (lib/attachmentFiles.ts). */
-  saveAttachments: boolean };
+  saveAttachments: boolean;
+  /**
+   * Jev's three jobs, each switched on its own under typeSafeEnabled (lib/harnessSettings.ts jevEnabled): routing and
+   * request checks before work starts, suggestions and content checks during it, and the final answer review.
+   */
+  jevStartChecks: boolean; jevAssistance: boolean; jevAnswerReview: boolean };
 /** Why Auto mode paused for a command anyway; see lib/commandSafety.ts. */
 export type CommandRisk = { kind: "process-termination" | "deletion-outside-workspace" | "system-power" | "disk-or-registry" | "history-destroying-git" | "key-store-access" | "obfuscated-command" | "untrusted-content"; match: string; reason: string };
 /** What the user confirms before a bot's schedule_task creates the task: the owner, the timing and the complete prompt. */

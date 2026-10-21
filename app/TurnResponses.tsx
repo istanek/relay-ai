@@ -3,6 +3,7 @@
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { markdownCache, renderMarkdown } from "@/lib/markdownRender";
 import { presentResponses, type ResponsePart } from "@/lib/responsePresentation";
+import { detectLanguage } from "@/lib/responseLanguage";
 import BotAvatar from "./BotAvatar";
 import CodeBlock from "./CodeBlock";
 import { CopyCodeButton } from "./CodeReview";
@@ -13,6 +14,12 @@ import ChatMarkdownLink, { ChatArtifactContext } from "./ChatMarkdownLink";
 import type { AgentRun } from "@/lib/types";
 
 const COMPONENTS = { pre: CodeBlock, a: ChatMarkdownLink };
+
+/**
+ * A reply's own language on its container. The interface is English and so is <html lang>, which made a screen reader
+ * read Czech replies with English pronunciation (audit 2026-10-21). Undefined when the text does not say.
+ */
+export const replyLanguage = (text: string) => detectLanguage(text.slice(0, 2000))?.code;
 /**
  * About 1.5 million characters of finished replies: a few long chats, about 30 MB of trees in production. Development
  * elements carry debug stacks (about six times the memory), so the dev server keeps far fewer.
@@ -61,6 +68,9 @@ function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, a
   // A coding timeline keeps its dispatch rounds as durable insertion points for the worker and subsequent review.
   const keepTimeline = Boolean(afterPart);
   const { visible, history, activeMessageId } = useMemo(() => presentResponses(parts, !done || preserveUpdates || keepTimeline), [parts, done, preserveUpdates, keepTimeline]);
+  // A round folded into Run activity at the end of the turn can still be being read aloud; its Stop is on the answer.
+  const answerId = [...visible].reverse().find(part => part.content.trim() && !part.withdrawn)?.id;
+  const folded = useMemo(() => history.filter(part => part.content.trim()).map(part => part.id), [history]);
   useEffect(() => { if (searchMessageId && history.some(part => part.id === searchMessageId && part.content.trim())) setHistoryOpen(true); }, [searchMessageId, history]);
   return <ChatArtifactContext.Provider value={artifactContext}>
     {visible.map(part => <Fragment key={part.id}><section className={part.content.trim() && !part.withdrawn ? "sp-bot-response" : undefined} data-bot-id={part.bot.id} data-response-id={part.id}
@@ -70,16 +80,16 @@ function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, a
         ? preserveUpdates ? <div className={styles.unconfirmed} data-response-status="not-final">
             <div className="sp-author"><BotAvatar bot={part.bot} /><strong>{part.bot.name}</strong></div>
             <p className={styles.corrected} role="note"><strong>Not accepted as final</strong> · {part.withdrawn}</p>
-            <div className="sp-reply"><ResponseText content={part.content} /></div>
+            <div className="sp-reply" lang={replyLanguage(part.content)}><ResponseText content={part.content} /></div>
             <div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy incomplete response" iconOnly /></div>
           </div> : <details className={styles.withdrawn}>
             <summary>Earlier answer withdrawn <span>· {part.withdrawn}</span></summary>
-            <div className="sp-reply"><ResponseText content={part.content} /></div>
+            <div className="sp-reply" lang={replyLanguage(part.content)}><ResponseText content={part.content} /></div>
           </details>
         : part.content.trim() && <>
         <div className="sp-author"><BotAvatar bot={part.bot} /><strong>{part.bot.name}</strong>{!done && part.id === activeMessageId && <small>Working</small>}</div>
-        <div className={`sp-reply${!done && part.id === activeMessageId ? " streaming" : ""}`}><ResponseText content={part.content} live={!done && part.id === activeMessageId} /></div>
-        <div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" iconOnly /><SpeechPlayback id={part.id} /></div>
+        <div className={`sp-reply${!done && part.id === activeMessageId ? " streaming" : ""}`} lang={replyLanguage(part.content)}><ResponseText content={part.content} live={!done && part.id === activeMessageId} /></div>
+        <div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" iconOnly /><SpeechPlayback id={part.id} covers={part.id === answerId ? folded : undefined} /></div>
         {/* Flagged by the reviewer and kept: the correction is the next round, directly below this note. */}
         {part.corrected && <p className={styles.corrected} role="note">{part.corrected}</p>}
       </>}
@@ -95,7 +105,7 @@ function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, a
         {history.map(part => <li key={part.id} data-bot-id={part.bot.id} data-message-id={part.content.trim() ? part.id : undefined}
           data-search-match={part.id === searchMessageId || undefined} tabIndex={part.id === searchMessageId ? -1 : undefined}>
           <header><strong>{part.bot.name}</strong><span>{part.content.trim() ? "Update" : "Thinking"}</span></header>
-          {part.content.trim() && <><div className="sp-reply"><ResponseText content={part.content} /></div><div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy update" iconOnly /></div></>}
+          {part.content.trim() && <><div className="sp-reply" lang={replyLanguage(part.content)}><ResponseText content={part.content} /></div><div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy update" iconOnly /></div></>}
           {part.thinking.trim() && <pre className={styles.thinking} aria-label={`${part.bot.name} thinking`}>{part.thinking}</pre>}
         </li>)}
       </ol>}

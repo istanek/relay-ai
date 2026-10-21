@@ -1,6 +1,8 @@
 import type { AgentRun, CoverageGap, ReviewAnswer, ReviewThresholds, ReviewWeek, SemanticReview, RunReceipt } from "./types";
 import { blockingGaps } from "./reviewCoverage";
-import { REVIEW_CONTINUE_LEAD } from "./continuePrompt";
+import { CONTINUE_PROMPT, REVIEW_CONTINUE_LEAD } from "./continuePrompt";
+/** Fixer imports it from here; the one definition is lib/continuePrompt.ts. */
+export { CONTINUE_PROMPT };
 
 /**
  * Routing thresholds shared by the verdict and the UI, stored in every receipt
@@ -414,6 +416,13 @@ export function continuationBrief(review?: SemanticReview | null): string | null
     "For each point either do the work it is missing, or show the evidence that it is already done - a file, a command's output, a source. Do not restate the previous answer as proof of itself. Say plainly what you could not settle.",
   ];
   return parts.filter(Boolean).join(" ");
+}
+
+/** What Continue sends for a run: the reviewer's points when its review held the run back, otherwise CONTINUE_PROMPT. */
+export function continuePrompt(run?: AgentRun): string {
+  let receipt: RunReceipt | null = null;
+  try { receipt = JSON.parse(run?.receipt || "null"); } catch { /* An older record without a receipt continues as usual. */ }
+  return continuationBrief(receipt?.semanticReview) ?? CONTINUE_PROMPT;
 }
 
 /**

@@ -10,7 +10,7 @@ import { acceptanceCommandSyntax } from "./acceptanceCommandSyntax";
 import { invalidCheckerReason } from "./verificationFailure";
 import type { Verification } from "./types";
 import { isPendingHandoffReply } from "./handoffContinuation";
-import { harnessSettings } from "./harnessSettings";
+import { jevEnabled } from "./harnessSettings";
 import { reviewAnswer } from "./typesafe";
 import { reviewAnswers, reviewReason, reviewRoute } from "./reviewPresentation";
 import { codingReviewApplicability, screenReviewApplicability } from "./reviewApplicability";
@@ -192,7 +192,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   // source review. Jev may still classify the initial request; it does not review their answers.
   // Nor an answer that rests on the shared screen alone, which a text-only reviewer cannot see (lib/reviewApplicability.ts).
   // That decision is recorded on the run: its receipt says "not checked" for this reason only where it was made here.
-  const reviewable = harnessSettings().typeSafeEnabled && ctx.runId && !codingReviewApplicability(ctx.runId) && !hasGoogleSources(ctx.conversationId);
+  const reviewable = jevEnabled("review") && ctx.runId && !codingReviewApplicability(ctx.runId) && !hasGoogleSources(ctx.conversationId);
   const screenOnly = reviewable && ctx.runId ? screenReviewApplicability(ctx.runId) : undefined;
   if (screenOnly && ctx.runId) { saveJevSkip(ctx.runId, screenOnly.reason); log("info", "review.finished", { runId: ctx.runId, status: "not_applicable", skipped: screenOnly.reason, ms: 0 }); }
   if (reviewable && ctx.runId && !screenOnly) {

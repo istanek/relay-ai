@@ -88,6 +88,7 @@ export function stopAllRuns() {
 (globalThis as typeof globalThis & { __sparkChatStopRuns?: () => void }).__sparkChatStopRuns = stopAllRuns;
 
 async function shutdown() {
+  const quitting = Date.now();
   log("info", "app.shutdown", { activeRuns: active().size });
   (globalThis as typeof globalThis & { __sparkStopScheduler?: () => void }).__sparkStopScheduler?.();
   stopAllRuns();
@@ -95,6 +96,9 @@ async function shutdown() {
   await stopModelDownloads();
   const deadline = Date.now() + 10000;
   while (active().size && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+  // A chat deleted within its Undo time, from a window that has just closed (lib/heldDeletions.ts). After the runs:
+  // the deletion refuses a chat whose task is still running.
+  try { const { deleteHeldChats } = await import("./heldDeletions"); await deleteHeldChats(quitting); } catch { /* The chat stays, as before. */ }
   // A run that did not end in time still loses its background processes before the app goes.
   const { stopAllBackgroundCommands } = await import("./backgroundCommands");
   await stopAllBackgroundCommands();

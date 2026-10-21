@@ -230,10 +230,12 @@ export function listAgentJournal(botId = "spark", workspace?: string) {
     .all(memoryBotId(botId), ...(workspace ? [resolve(workspace)] : []));
 }
 export function removeJournalFiles(conversationId: string) {
-  const home = agentHome(); if (!home) return;
-  for (const run of listRuns(conversationId)) if (/^[a-zA-Z0-9_-]+$/.test(run.id)) {
-    for (const path of [join(home, "history", `${run.id}.md`), ...runMemoryBots(run.id).map(botId => join(home, "bots", botId, "history", `${run.id}.md`))]) {
-      try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-    }
+  for (const run of listRuns(conversationId)) removeRunJournalFiles(run.id);
+}
+/** One run's history files, its own and each bot's. Before its rows go: runMemoryBots reads them to find the bots. */
+export function removeRunJournalFiles(runId: string) {
+  const home = agentHome(); if (!home || !/^[a-zA-Z0-9_-]+$/.test(runId)) return;
+  for (const path of [join(home, "history", `${runId}.md`), ...runMemoryBots(runId).map(botId => join(home, "bots", botId, "history", `${runId}.md`))]) {
+    try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
 }
