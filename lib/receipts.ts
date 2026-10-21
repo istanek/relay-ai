@@ -1,4 +1,4 @@
-import { getAgentState, getJudgment, getRun, listMessages } from "./db";
+import { getAgentState, getJudgment, getRun, jevSkip, listMessages } from "./db";
 import { splitHandle } from "./observations";
 import { classifyFailure } from "./failures";
 import type { RunReceipt } from "./types";
@@ -21,7 +21,10 @@ export function buildReceipt(runId: string): RunReceipt {
   // Preserve real judgments on older runs when their receipt is rebuilt.
   // N/A describes the workflow even if a coding run stopped or its checks failed.
   if (!receipt.semanticReview) {
-    const applicability = codingReviewApplicability(runId);
+    // Not checked for its screen evidence only where the run's completion decided not to send the answer: never for a run
+    // that failed or stopped before it or one Jev skipped for another reason, nor by the Jev setting of a later rebuild.
+    const applicability = codingReviewApplicability(runId)
+      ?? (jevSkip(runId) === "screen_evidence" ? { applicability: "not_applicable" as const, reason: "screen_evidence" as const } : undefined);
     if (applicability) receipt.jevReview = applicability;
   }
   // Keep worker authorship separate from this run's changes. Only direct children belong to this receipt;
@@ -46,6 +49,8 @@ export function buildReceipt(runId: string): RunReceipt {
   }
   for (const message of messages) {
     if (message.role !== "tool") continue;
+    // A failure a later call of the same tool got past did not block the run (lib/reviewPresentation.ts userSideBlocker).
+    if (message.state === "done") for (const failure of receipt.failures) if (failure.tool === message.name) failure.recovered = true;
     let result;
     try { result = JSON.parse(splitHandle(message.content).content); } catch { continue; }
     if (message.state === "error" || message.state === "stopped") receipt.failures.push({ tool: message.name, class: classifyFailure(message.detail).class, detail: message.detail });

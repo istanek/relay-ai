@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { streamTurn, resolveEndpoint, backendQuirks } from "../lib/provider.ts";
 import { sseData } from "../lib/sse.ts";
 import { fakeProvider, reply, useProvider } from "./helpers.mjs";
-import { modelContext } from "../lib/modelContext.ts";
+import { modelContext, reportedContextLimit } from "../lib/modelContext.ts";
+import { isContextRejection } from "../lib/runLoopTurn.ts";
 import { availableTools, executeTool } from "../lib/tools.ts";
 import { llamaToolSchema } from "../lib/llamaToolSchema.ts";
 const cleanups = [];
@@ -98,8 +99,40 @@ test("optional-field fallbacks stay scoped to their endpoint", async () => {
   const result = await streamTurn([{ role: "user", content: "hello" }], cfg(), callbacks());
   assert.equal(result.content, "ok");
   assert.equal(fake.requests.length, 3);
-  assert.deepEqual(backendQuirks(fake.url), { chatTemplateKwargs: false, thinkField: false, thinkingBudget: true });
-  assert.deepEqual(backendQuirks(fake.url + "/other"), { chatTemplateKwargs: true, thinkField: true, thinkingBudget: true });
+  assert.deepEqual(backendQuirks(fake.url, "test-model"), { chatTemplateKwargs: false, thinkField: false, thinkingBudget: true });
+  assert.deepEqual(backendQuirks(fake.url + "/other", "test-model"), { chatTemplateKwargs: true, thinkField: true, thinkingBudget: true });
+});
+
+// The NVIDIA gateway (litellm) on 2026-10-07: Claude Opus 5.5 rejected the template fields, then think, then the
+// temperature, and the run failed; the first two were remembered for the whole URL, so every other model there lost them.
+const litellmRejection = message => JSON.stringify({ error: { message: `litellm.BadRequestError: AnthropicException - ${JSON.stringify({ type: "error", error: { type: "invalid_request_error", message } })}. Received Model Group=azure/anthropic/claude-opus-5-5\nAvailable Model Group Fallbacks=None`, type: null, param: null, code: "400" } });
+test("a gateway model that rejects temperature and the thinking fields learns that alone, and its neighbours keep all three", async () => {
+  const claude = "azure/anthropic/claude-opus-5-5";
+  const fake = await setup((body, response) => {
+    if (body.model === claude) {
+      if (body.chat_template_kwargs) { response.writeHead(400); return response.end(litellmRejection("chat_template_kwargs: Extra inputs are not permitted")); }
+      if (body.think !== undefined) { response.writeHead(400); return response.end(litellmRejection("think: Extra inputs are not permitted")); }
+      if (body.temperature !== undefined) { response.writeHead(400); return response.end(litellmRejection("`temperature` is deprecated for this model.")); }
+    }
+    reply(response, { content: body.model });
+  });
+  const picked = model => ({ ...cfg(), model });
+  assert.equal((await streamTurn([{ role: "user", content: "hello" }], picked(claude), callbacks())).content, claude);
+  assert.equal(fake.requests.length, 4, "one retry per rejected field, then the answer");
+  assert.equal(fake.requests[3].temperature, undefined); assert.equal(fake.requests[3].max_tokens, 512);
+  await streamTurn([{ role: "user", content: "hello" }], picked("glm-5.1"), callbacks());
+  const neighbour = fake.requests.at(-1);
+  assert.equal(neighbour.temperature, 0.3, "another model behind the same gateway keeps the temperature");
+  assert.deepEqual(neighbour.chat_template_kwargs, { enable_thinking: true }, "and the template fields");
+  assert.equal(neighbour.think, true);
+  assert.deepEqual(backendQuirks(fake.url, "glm-5.1"), { chatTemplateKwargs: true, thinkField: true, thinkingBudget: true });
+  assert.deepEqual(backendQuirks(fake.url, claude), { chatTemplateKwargs: false, thinkField: false, thinkingBudget: true });
+  await streamTurn([{ role: "user", content: "again" }], picked(claude), callbacks());
+  assert.equal(fake.requests.length, 6, "remembered for Claude: its next request is accepted at once");
+  // A request echoed back in an unrelated error names temperature too; that is not a rejection of it.
+  const other = await setup((body, response) => { response.writeHead(400); response.end(JSON.stringify({ error: { message: "Unknown model", request: body } })); });
+  await assert.rejects(streamTurn([{ role: "user", content: "hello" }], picked("missing-model"), callbacks()), /Unknown model/);
+  assert.ok(other.requests.every(body => body.temperature === 0.3), "no retry dropped the temperature");
 });
 
 test("a rejected reasoning_effort is dropped for that model only, once, and never after a stream starts", async () => {
@@ -117,7 +150,7 @@ test("a rejected reasoning_effort is dropped for that model only, once, and neve
   assert.equal(fake.requests.at(-1).reasoning_effort, "high", "another model behind the same URL still gets its level");
   await streamTurn([{ role: "user", content: "hello" }], picked("model-a"), callbacks());
   assert.equal(fake.requests.length, 4); assert.equal(fake.requests.at(-1).reasoning_effort, undefined, "remembered for model-a");
-  assert.deepEqual(backendQuirks(fake.url), { chatTemplateKwargs: true, thinkField: true, thinkingBudget: true });
+  assert.deepEqual(backendQuirks(fake.url, "model-a"), { chatTemplateKwargs: true, thinkField: true, thinkingBudget: true });
   midStream = true;
   await assert.rejects(streamTurn([{ role: "user", content: "hello" }], picked("model-b"), callbacks()), /reasoning_effort/);
   assert.equal(fake.requests.length, 5, "an error inside a started stream is never retried");
@@ -147,6 +180,42 @@ test("an interrupted stream keeps its delivered text but does not retry the requ
   await assert.rejects(streamTurn([{ role: "user", content: "hi" }], cfg(), { ...callbacks(), onDelta: delta => text += delta }), /ended before/);
   assert.equal(text, "partial");
   assert.equal(fake.requests.length, 1);
+});
+
+test("a connection dropped mid-stream is an interrupted stream, not the transport's bare message, and an error event still passes through", async () => {
+  const fake = await setup((_body, response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.write('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n');
+    setTimeout(() => response.socket.destroy(), 50);
+  });
+  let text = "";
+  await assert.rejects(streamTurn([{ role: "user", content: "hi" }], cfg(), { ...callbacks(), onDelta: delta => text += delta }), { name: "InterruptedModelStreamError" });
+  assert.equal(text, "partial"); assert.equal(fake.requests.length, 1, "the run loop decides about recovery; the request is not replayed here");
+  await setup((_body, response) => { response.writeHead(200, { "content-type": "text/event-stream" }); response.end(`data: ${JSON.stringify({ error: { message: "Upstream overloaded" } })}\n\n`); });
+  await assert.rejects(streamTurn([{ role: "user", content: "hi" }], cfg(), callbacks()), error => error.name === "Error" && /Upstream overloaded/.test(error.message));
+});
+
+test("a refused request and an unreachable server name the connection they came from", async () => {
+  await setup((_body, response) => { response.writeHead(401); response.end('{"error":{"message":"Invalid proxy server token passed"}}'); });
+  await assert.rejects(streamTurn([{ role: "user", content: "hi" }], cfg(), callbacks()), /^Error: Model endpoint "Test" returned 401\. \{"error"/);
+  const closed = await setup(() => {}); await closed.close();
+  await assert.rejects(streamTurn([{ role: "user", content: "hi" }], cfg(), callbacks()), error => /^Could not reach the model connection "Test" \(ECONNREFUSED\)\.$/.test(error.message) && error.cause instanceof Error);
+});
+
+// Review 2026-10-21: the name is the user's text. "GLM (context window 32768)" made a 401 or 429 look like a context
+// rejection, so the round was prepared again and retried, and a real one read its limit from the name.
+test("a context rejection and the limit it reports come from the server's words, never the connection's name", async () => {
+  const named = () => ({ ...cfg(), endpoint: { ...resolveEndpoint("test"), label: "GLM (context window 32768)" } });
+  const failure = () => streamTurn([{ role: "user", content: "hi" }], named(), callbacks()).then(() => null, error => error);
+  await setup((_body, response) => { response.writeHead(401); response.end('{"error":{"message":"Invalid proxy server token passed"}}'); });
+  const refused = await failure();
+  assert.match(refused.message, /^Model endpoint "GLM \(context window 32768\)" returned 401\./);
+  assert.equal(isContextRejection(refused), false);
+  await setup((_body, response) => { response.writeHead(400); response.end('{"error":{"message":"This model\'s maximum context length is 8192 tokens."}}'); });
+  const overflow = await failure();
+  assert.equal(isContextRejection(overflow), true); assert.equal(reportedContextLimit(overflow), 8192);
+  const closed = await setup(() => {}); await closed.close();
+  assert.equal(isContextRejection(await failure()), false);
 });
 
 test("llama.cpp metadata keeps system instructions first without changing tool pairs or images", async () => {

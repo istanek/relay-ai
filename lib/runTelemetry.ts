@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { log } from "./log";
-import { contextLimit, sendsSystemFirst, type Message, type TurnConfig, type TurnResult } from "./provider";
+import { contextLimit, sendsSystemFirst, type Message, type ToolCall, type TurnConfig, type TurnResult } from "./provider";
 import { harnessSettings } from "./harnessSettings";
 import { systemMessagesFirst } from "./messageOrder";
 import { isWorker } from "./workerPolicy";
@@ -30,6 +31,8 @@ export type SpeedLedger = {
   build?: string;
   /** The run's own Reasoning level at its first capacity line, before any floor (lib/reasoning.ts). */
   reasoningLevel?: string;
+  /** The previous request's tool catalog, hashed: a catalog that changes mid-run moves the prompt head. */
+  catalog?: string;
 };
 
 export const newSpeedLedger = (): SpeedLedger => ({ sources: [], contextSource: "setting", outputCeiling: 0, maxTokensMin: null, samples: [],
@@ -110,7 +113,28 @@ export type RoundFacts = {
   runId?: string; round: number; kind?: RoundKind; outcome?: RoundOutcome; cfg: TurnConfig;
   prepared: { messages: Message[]; estimatedTokens: number; shape?: PrepareShape }; prepareMs: number; tools: number;
   telemetry: TurnTelemetry; content: string; reasoning: string; turn?: TurnResult; cutOff?: { argumentChars: number }[];
+  /** The names of the tools offered with this request, in order. */
+  catalog?: string[];
 };
+
+/**
+ * A round's calls by name, repeats folded ("read_file*3,edit_file"). The owner debugs from this log, and a run whose
+ * rounds 7-11 were near-identical (2026-10-20) could not say which tool repeated. Names only, never arguments.
+ */
+function callNames(calls: ToolCall[]): string | null {
+  const parts: string[] = [];
+  let last = "", count = 0;
+  const flush = () => { if (count) parts.push(count > 1 ? `${last}*${count}` : last); };
+  for (const call of calls) {
+    const name = call.function.name.replace(/[^\w.-]/g, "?").slice(0, 40);
+    if (name === last) { count += 1; continue; }
+    flush(); last = name; count = 1;
+  }
+  flush();
+  return parts.length ? parts.join(",").slice(0, 160) : null;
+}
+/** Eight hex characters: enough to tell catalogs apart in a log, which is all it is for. */
+const catalogHash = (names: string[]) => createHash("sha256").update(names.join("\n")).digest("hex").slice(0, 8);
 /** Adds one request to the ledger and writes its `run.round` line (about 450-600 bytes). */
 export function recordRound(speed: SpeedLedger | undefined, facts: RoundFacts): void {
   if (!speed || recorded.has(facts.telemetry)) return;
@@ -141,19 +165,26 @@ export function recordRound(speed: SpeedLedger | undefined, facts: RoundFacts): 
     if (t.build) { speed.build = t.build; rememberBuild(cfg.endpoint.baseUrl, t.build); }
     const { src, ...timing } = turnLogFields(t);
     const argChars = (facts.turn?.toolCalls ?? []).reduce((sum, call) => sum + call.function.arguments.length, 0) + (facts.cutOff ?? []).reduce((sum, call) => sum + call.argumentChars, 0);
+    // Which catalog went with the request, and whether it differs from the previous request's: in 16 of 44 multi-round
+    // runs the tool count moved mid-run (lib/tools.ts availableTools), and each move rewrites the prompt head.
+    const catalog = facts.catalog ? catalogHash(facts.catalog) : undefined;
+    const catalogChanged = catalog !== undefined && speed.catalog !== undefined && catalog !== speed.catalog ? 1 : null;
+    if (catalog !== undefined) speed.catalog = catalog;
     log("info", "run.round", fitLine(compact({ runId: facts.runId, round: facts.round, kind: facts.kind, outcome: facts.outcome, model: cfg.model.slice(0, 64), src,
       ctx: cfg.contextTokens, maxTokens: cfg.maxTokens, estTokens: prepared.estimatedTokens, tools: facts.tools, prepareMs: whole(facts.prepareMs),
       omitted: shape?.omittedUnits || null, packed: shape?.packed || null, forced: shape?.forced || null, compacted: shape?.compacted || null, memory: shape && shape.memory !== "none" ? shape.memory : null,
       wireChars: wire?.wireChars, sysChars: wire?.sysChars, prefixChars: wire?.prefixChars, ...timing,
       thinkChars: facts.reasoning.length || null, textChars: facts.content.length || null, argChars: argChars || null,
-      finish: facts.turn?.finishReason || null, calls: facts.turn?.toolCalls.length || null, build })));
+      finish: facts.turn?.finishReason || null, calls: facts.turn?.toolCalls.length || null, build, catalog, catalogChanged, names: callNames(facts.turn?.toolCalls ?? []) })));
   } catch { /* Telemetry never affects the run. */ }
 }
 
 // ts, level, event and pid take about 80 of a line's 650 bytes. A typical line fits
 // whole; with rare extras (retries, drafts, compaction) the least useful fields give way.
 const ROUND_FIELD_BYTES = 560;
-const SHED = ["headersMs", "calls", "tools", "build", "draftTokens", "draftAccepted", "estTokens", "forced", "memory", "omitted", "packed", "compacted", "loadMs", "cacheWriteTokens"];
+// The catalog hash goes first (catalogChanged keeps its signal); the call names last, because they are what a loop
+// is debugged from.
+const SHED = ["catalog", "headersMs", "calls", "tools", "build", "draftTokens", "draftAccepted", "estTokens", "forced", "memory", "omitted", "packed", "compacted", "loadMs", "cacheWriteTokens", "catalogChanged", "names"];
 function fitLine(fields: Record<string, unknown>) {
   for (const key of SHED) {
     if (Buffer.byteLength(JSON.stringify(fields)) <= ROUND_FIELD_BYTES) break;

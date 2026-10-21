@@ -167,6 +167,8 @@ export type ConnectionSettings = {
   ollamaDiscovery?: boolean;
   searchProvider: "duckduckgo" | "brave" | "searxng" | "google" | "google-cse" | "ollama";
   ollamaSearchKeyConfigured?: boolean;
+  /** The selected provider refused its saved key (lib/search.ts); web_search uses DuckDuckGo until it is replaced. Read-only. */
+  searchKeyRejected?: { provider: string; since: number; message: string };
   ollamaSearchApiKey?: string;
   removeOllamaSearchKey?: boolean;
   googleKeyConfigured?: boolean;
@@ -251,7 +253,7 @@ export type Verification = { passed: boolean; results: CheckResult[]; checkedAt:
 export type RunReceipt = {
   jevUsage?: import("./jevUsageTypes").JevUsageSummary;
   /** An explicit workflow exemption, not a successful semantic judgment or a test result. */
-  jevReview?: { applicability: "not_applicable"; reason: "coding_orchestration" };
+  jevReview?: { applicability: "not_applicable"; reason: "coding_orchestration" | "screen_evidence" };
   /** Direct coding children of this attempt only; counts come from their saved receipts, never parent authorship. */
   codingWorkers?: { runId: string; conversationId: string; status: RunStatus; recordedChanges: number | null }[];
   task?: { taskId: string; attempt: number; ownerBotId: string; roundsUsed: number; roundLimit: number; roundsRemaining: number; contractVersion: number; state: string } | null;
@@ -265,7 +267,8 @@ export type RunReceipt = {
   /** background: left running by run_command (its run stops it), so the tool result has no exit code. */
   commands: { command: string; exitCode: number | null; timedOut: boolean; cancelled: boolean; background?: boolean }[];
   sources: { url: string; title: string }[];
-  failures: { tool: string; class: string; detail: string }[];
+  /** recovered: a later call of the same tool in this run succeeded. */
+  failures: { tool: string; class: string; detail: string; recovered?: true }[];
   contract: TaskContract | null; verification: Verification | null; semanticReview: SemanticReview | null; stats: RunStats | null;
 };
 export type AgentRun = {

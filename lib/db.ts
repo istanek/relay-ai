@@ -283,6 +283,8 @@ export function db(): DatabaseSync {
   addColumn(handle, "observations", "summary", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "runs", "owner_pid", "INTEGER NOT NULL DEFAULT 0");
   addColumn(handle, "runs", "receipt", "TEXT NOT NULL DEFAULT ''");
+  // Why the run's answer was not sent to Jev, set where its completion decided so (lib/runLoopCompletion.ts).
+  addColumn(handle, "runs", "jev_skip", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "scheduled_tasks", "run_requested", "INTEGER NOT NULL DEFAULT 0");
   addColumn(handle, "scheduled_tasks", "cron", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "scheduled_tasks", "timezone", "TEXT NOT NULL DEFAULT 'UTC'");
@@ -884,6 +886,15 @@ export function saveVerification(conversationId: string, verification: Verificat
 
 export function saveReceipt(runId: string, receipt: RunReceipt) {
   db().prepare("UPDATE runs SET receipt = ? WHERE id = ?").run(JSON.stringify(receipt), runId);
+}
+
+/** Why the run's answer was not sent to Jev. Its receipt reads this rather than judging the run again, so it says
+ * "not checked" only where the run's completion decided so (review 2026-10-21: failed and stopped runs said it too). */
+export function saveJevSkip(runId: string, reason: NonNullable<RunReceipt["jevReview"]>["reason"]) {
+  db().prepare("UPDATE runs SET jev_skip = ? WHERE id = ?").run(reason, runId);
+}
+export function jevSkip(runId: string): string {
+  return (db().prepare("SELECT jev_skip FROM runs WHERE id = ?").get(runId) as { jev_skip?: string } | undefined)?.jev_skip ?? "";
 }
 
 export function getJudgment(runId: string, inputHash?: string): { request: string; response: string } | null {

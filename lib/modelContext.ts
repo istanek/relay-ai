@@ -4,6 +4,7 @@ import { fallbackThinking, knownBudget, knownTemplate, knownThinking, parseThink
 import { templateReasoning, type TemplateReasoning } from "./templateReasoning";
 import type { ModelThinking } from "./reasoningMenu";
 import { isLocalServerUrl } from "./localModelConnection";
+import { providerWords } from "./modelEndpointError";
 
 /** A llama.cpp chat template that renders a past turn's reasoning: "run" at least in the current tool loop, "all" also
  * across user messages (lib/reasoningEcho.ts). */
@@ -127,6 +128,16 @@ function fromFacts(endpoint: Endpoint, model: string, facts: Facts, requested: n
 // Cloud facts per connection type, URL and model: a run, each delegated worker and a handoff would otherwise wait
 // seconds for the same answers. On globalThis, so saving connections clears the cache every route bundle reads.
 const CACHE_MS = 10 * 60_000, RETRY_MS = 60_000;
+// A server elsewhere on the network (LAN, Tailscale's 100.64/10) was asked before every run like one on this machine,
+// for up to 2 s each time and again for each worker and handoff (audit 2026-10-21: 0.7-14 s before the first request).
+// Its window changes only when someone reloads it there, so its facts are kept half a minute; a smaller window than
+// they say still comes back as a context rejection, which the run handles. This machine's own server is still asked
+// every time: the app reloads it itself.
+const NETWORK_CACHE_MS = 30_000;
+const isLoopback = (hostname: string) => {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  return host === "::1" || host === "localhost" || host.endsWith(".localhost") || /^127\.\d+\.\d+\.\d+$/.test(host) || host === "0.0.0.0";
+};
 /** `complete`: the value came from a complete probe. A failed probe is retried after a minute, not on every run. */
 type Entry = { value: Facts; until: number; complete: boolean };
 type FactCache = { generation: number; facts: Map<string, Entry>; pending: Map<string, Promise<Facts>> };
@@ -149,22 +160,24 @@ function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> 
 
 /**
  * The window a model can use, capped by `requested`, and what the server says about thinking,
- * images and message order. A server on this machine or network is asked each time within 2 s:
- * its loaded window changes with a reload. A cloud one gets 5 s, and its answers are kept for
- * 10 minutes; when it does not answer in time, the last complete answers are used.
+ * images and message order. A server on this machine is asked each time within 2 s: its loaded
+ * window changes with a reload. One elsewhere on the network gets 2 s and its answers are kept for
+ * 30 seconds; a cloud one gets 5 s and 10 minutes. When it does not answer in time, the last
+ * complete answers are used.
  */
 export async function modelContext(endpoint: Endpoint, model: string, requested: number, signal?: AbortSignal): Promise<ModelContext> {
   signal?.throwIfAborted();
-  if (isLocalHost(new URL(endpoint.baseUrl).hostname)) return fromFacts(endpoint, model, (await probe(endpoint, model, 2000, signal)).facts, requested);
+  const host = new URL(endpoint.baseUrl).hostname, network = isLocalHost(host);
+  if (network && isLoopback(host)) return fromFacts(endpoint, model, (await probe(endpoint, model, 2000, signal)).facts, requested);
   const cache = factCache(), key = `${endpoint.type}|${endpoint.baseUrl}|${model}`, known = cache.facts.get(key);
   if (known && Date.now() < known.until) return fromFacts(endpoint, model, known.value, requested);
   let pending = cache.pending.get(key);
   if (!pending) {
     const generation = cache.generation;
     // Not tied to one caller's signal: a worker that stops must not fail the probe the others wait for.
-    const started: Promise<Facts> = probe(endpoint, model, 5000).then(result => {
-      const entry: Entry = result.complete ? { value: result.facts, until: Date.now() + CACHE_MS, complete: true }
-        : { value: known?.complete ? known.value : result.facts, until: Date.now() + RETRY_MS, complete: Boolean(known?.complete) };
+    const started: Promise<Facts> = probe(endpoint, model, network ? 2000 : 5000).then(result => {
+      const entry: Entry = result.complete ? { value: result.facts, until: Date.now() + (network ? NETWORK_CACHE_MS : CACHE_MS), complete: true }
+        : { value: known?.complete ? known.value : result.facts, until: Date.now() + (network ? NETWORK_CACHE_MS : RETRY_MS), complete: Boolean(known?.complete) };
       if (generation === cache.generation) cache.facts.set(key, entry);
       return entry.value;
     }).finally(() => { if (cache.pending.get(key) === started) cache.pending.delete(key); });
@@ -205,9 +218,9 @@ export async function menuThinking(endpoint: Endpoint, models: string[]): Promis
   return Object.keys(facts).length ? facts : undefined;
 }
 
-/** Recover only explicitly reported context capacities, never an arbitrary token count in an error. */
+/** Recover only explicitly reported context capacities, never an arbitrary token count in an error or the connection's name. */
 export function reportedContextLimit(error: unknown): number | undefined {
-  const text = String(error);
+  const text = providerWords(error);
   const raw = /(?:maximum context length(?: is| of)?|context (?:window|limit)(?: is| of)?)[^\d]{0,20}([\d,]+)/i.exec(text)?.[1]
     ?? /["']?n_ctx["']?\s*[:=]\s*(\d+)/i.exec(text)?.[1];
   return raw ? positive(Number(raw.replaceAll(",", ""))) : undefined;

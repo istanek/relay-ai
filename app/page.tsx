@@ -9,6 +9,7 @@ import { chatViewReducer, EMPTY_CHAT_VIEW } from "@/lib/chatView";
 import { needsRoutingConfirmation, routingDecisionGate, type RoutingDecision } from "@/lib/routingConfirmation";
 import RoutingConfirmation, { type RoutingProposal } from "./RoutingConfirmation";
 import { stepSummary } from "@/lib/responsePresentation";
+import { CONTINUE_PROMPT, isContinuePrompt } from "@/lib/continuePrompt";
 import { stopSpeaking } from "./speakPlayer";
 import { useStreamingReadAloud } from "./useStreamingReadAloud";
 import TasksPanel from "./TasksPanel";
@@ -149,7 +150,14 @@ function AttachmentChips({ items, onRemove }: { items: Attachment[]; onRemove?: 
   );
 }
 
-const CONTINUE_PROMPT = "Continue the previous task. First inspect the last action's effects, then finish the remaining work and verify the result.";
+/**
+ * Continue's message is the app's English sentence, not something the user said: a small marker stands in for it, and a
+ * reviewer's brief stays one click away. The model still receives the full text.
+ */
+function ContinuedMarker({ text }: { text: string }) {
+  if (text === CONTINUE_PROMPT) return <p className="sp-said sp-continued">Continued</p>;
+  return <details className="sp-said sp-continued"><summary>Continued · addressing the review</summary><p>{text}</p></details>;
+}
 
 type ChatTurnProps = {
   turn: Turn; bot: BotProfile; historical: boolean; canContinue: boolean;
@@ -188,7 +196,8 @@ const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, co
   const coding = turn.run?.coding ?? liveCoding;
   return <article className="sp-turn">
     {turn.question && <div className="sp-prompt" data-message-id={turn.questionMessageId} data-search-match={Boolean(searchMessageId && turn.questionMessageId === searchMessageId) || undefined}
-      tabIndex={searchMessageId && turn.questionMessageId === searchMessageId ? -1 : undefined}><p className="sp-said">{turn.question}</p><div className="sp-message-actions"><CopyCodeButton content={turn.question} label="Copy prompt" iconOnly /></div></div>}
+      tabIndex={searchMessageId && turn.questionMessageId === searchMessageId ? -1 : undefined}>{isContinuePrompt(turn.question) ? <ContinuedMarker text={turn.question} />
+        : <><p className="sp-said">{turn.question}</p><div className="sp-message-actions"><CopyCodeButton content={turn.question} label="Copy prompt" iconOnly /></div></>}</div>}
     <AttachmentChips items={turn.attachments} root={turn.run?.workspace} />
     {coding && turn.run && !historical
       ? <CodingWorkerActivity run={turn.run} parts={parts} running={!turn.done} workerId={coding.workerBotId} onOpenConversation={onOpenConversation} onOpenBot={onOpenBot} searchMessageId={searchMessageId} />

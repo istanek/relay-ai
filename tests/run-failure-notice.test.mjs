@@ -1,0 +1,52 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { failureNotice, runNotice } from "../lib/reviewPresentation.ts";
+
+/**
+ * A failed run used to read "The agent could not finish this task" whatever broke: on 2026-10-17 the Tailscale server
+ * timed out ("fetch failed"), on 2026-10-19 the gateway refused the key (a 401 with escaped JSON). The banner now names
+ * the connection, the cause and what to do, and hides Continue where it would meet the same refusal.
+ */
+const failed = error => ({ id: "r", conversation_id: "c", status: "failed", workspace: "", endpoint: "nvidia", model: "m", started: 1, ended: 2, error, stats: "" });
+
+test("a refused key names the connection and hides Continue; a missing model too", () => {
+  const notice = runNotice(failed('Model endpoint "NVIDIA Inference" returned 401. {"error":{"message":"Authentication Error, Invalid proxy server token passed"}}'));
+  assert.deepEqual(notice, { tone: "error", title: "Model connection refused", canContinue: false,
+    message: "The model connection “NVIDIA Inference” rejected its API key. Replace the key in Settings → Connections, then start the task again." });
+  assert.equal(runNotice(failed("Model endpoint returned 403. Forbidden")).canContinue, false, "messages written before the connection was named still read");
+  assert.match(runNotice(failed("Model endpoint returned 403. Forbidden")).message, /^The model connection rejected its API key/);
+  assert.deepEqual([failureNotice('Model endpoint "Cloud" returned 404. model not found').title, failureNotice('Model endpoint "Cloud" returned 404.').canContinue], ["Model not found", false]);
+});
+
+test("an unreachable server, a busy one and a dropped stream say so and keep Continue", () => {
+  const unreachable = runNotice(failed('Could not reach the model connection "Tailscale" (UND_ERR_CONNECT_TIMEOUT).'));
+  assert.equal(unreachable.title, "Model server unreachable"); assert.equal(unreachable.canContinue, true);
+  assert.match(unreachable.message, /“Tailscale” did not answer\. Check that its server is running/);
+  assert.equal(runNotice(failed("fetch failed")).title, "Model server unreachable", "older runs that kept only fetch's message");
+  assert.deepEqual([failureNotice('Model endpoint "Local" returned 503. busy').title, failureNotice('Model endpoint "Local" returned 503. busy').canContinue], ["Model server error", true]);
+  assert.equal(failureNotice("The model stream ended before a completion marker. Partial text was kept; retry to continue.").title, "Model stream interrupted");
+});
+
+test("a rejected request names the parameter it rejected, and anything else stays a plain failure with Continue", () => {
+  const rejected = failureNotice('Model endpoint "NVIDIA Inference" returned 400. {"error":{"message":"litellm.BadRequestError: `temperature` is deprecated for this model."}}');
+  assert.equal(rejected.title, "Request rejected"); assert.match(rejected.message, /it does not accept temperature \(400\)/);
+  assert.deepEqual(failureNotice("Something unexpected"), { title: "Task failed", message: "The agent could not finish this task. The technical detail is in Run details.", canContinue: true });
+  assert.equal(runNotice(undefined, 'Model endpoint "X" returned 401.').canContinue, false, "the live error event reads the same way");
+});
+
+test("an explained blocker leads with the setting or boundary that blocked it", () => {
+  const blocker = { status: "uncertain", detail: "Jev read the answer as explaining a blocker rather than delivering the requested outcome. Check the reason before continuing.", model: "jev", probabilities: {}, coverage: "complete", inputHash: "x", ms: 1, usage: null,
+    answers: { addresses_request: { kind: "choice", value: "explains_blocker", probabilities: { explains_blocker: 0.9, provides_outcome: 0.05, other: 0.05 }, confidence: 0.9, decision: "explains_blocker" },
+      unsupported_completion: { kind: "noul", value: 0.02, confidence: null, decision: "no" } } };
+  const run = failures => ({ ...failed(blocker.detail), status: "needs_review", receipt: JSON.stringify({ semanticReview: blocker, failures }) });
+  const key = "Ollama web search rejected the API key. Check your Ollama account key in Settings. The DuckDuckGo fallback failed as well: DuckDuckGo returned 503.";
+  assert.deepEqual(runNotice(run([{ tool: "read_file", class: "policy", detail: "Path is outside the workspace." }, { tool: "web_search", class: "configuration", detail: key }])),
+    { tone: "warning", title: "Blocked by a setting", message: key, canContinue: false });
+  assert.deepEqual(runNotice(run([{ tool: "read_file", class: "policy", detail: "Path is outside the workspace." }, { tool: "fetch_page", class: "transient", detail: "example.com returned 503." }])),
+    { tone: "warning", title: "Blocked by a boundary", message: "Path is outside the workspace.", canContinue: true });
+  assert.equal(runNotice(run([])), null, "a blocker the answer explains itself keeps no banner, as before");
+  // Review 2026-10-21: a path refused early in a run that ended on a login page named the wrong cause.
+  const passed = { tool: "read_file", class: "policy", detail: "Path is outside the workspace.", recovered: true };
+  assert.equal(runNotice(run([passed])), null, "a refusal a later call of the same tool got past does not lead the banner");
+  assert.equal(runNotice(run([{ tool: "web_search", class: "configuration", detail: key }, passed])).title, "Blocked by a setting", "the one still standing does");
+});

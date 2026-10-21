@@ -16,6 +16,7 @@ import { isTaskBudgetError } from "./taskCoordinator";
 import { assertImageInputSupported, hasImageInput, ImageInputUnsupportedError, isImageInputRejection } from "./imageInput";
 import { llamaToolSchema } from "./llamaToolSchema";
 import { InterruptedModelStreamError } from "./interruptedStream";
+import { ModelEndpointError } from "./modelEndpointError";
 import { markBudget, markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readBuild, readLlamaTimings, readOpenAiUsage, type TurnTelemetry } from "./turnTelemetry";
 import type { PastReasoning } from "./modelContext";
 import type { TemplateReasoning } from "./templateReasoning";
@@ -119,18 +120,28 @@ const optional = [
 // One gateway serves models that accept an effort level and models that reject it, so this fallback is per model.
 const effortRejected = new Set<string>();
 const EFFORT_REJECTED = /reasoning[_ .-]?effort/;
-const effortKey = (cfg: TurnConfig) => `${cfg.endpoint.baseUrl}|${cfg.model}`;
-function quirksFor(url: string): Quirks {
-  let value = quirks.get(url);
-  if (!value) { value = { chatTemplateKwargs: process.env.LLM_CHAT_TEMPLATE_KWARGS !== "0", thinkField: process.env.LLM_THINK_FIELD !== "0", thinkingBudget: true }; quirks.set(url, value); }
+const modelKey = (url: string, model: string) => `${url}|${model}`;
+const effortKey = (cfg: TurnConfig) => modelKey(cfg.endpoint.baseUrl, cfg.model);
+// Newer Anthropic models behind the NVIDIA litellm gateway answer 400 "`temperature` is deprecated for this model"
+// (2026-10-07 and 10-08: both Claude Opus 5.5 runs failed before their first token). Per model, like the effort
+// level: the other models on that gateway still get the run's temperature.
+const temperatureRejected = new Set<string>();
+const TEMPERATURE_REJECTED = /\btemperature\b[^\n]{0,80}\b(?:deprecated|not supported|unsupported|does not support|only the default)|\b(?:deprecated|not supported|unsupported|does not support)\b[^\n]{0,80}\btemperature\b/;
+// Per model as well. Keyed by URL, the same Claude run that learned "no chat_template_kwargs, no think" took both
+// away from every other model on that gateway for the rest of the process, so Reasoning off quietly stopped reaching
+// the models that switch thinking off through the template field.
+function quirksFor(url: string, model: string): Quirks {
+  const key = modelKey(url, model);
+  let value = quirks.get(key);
+  if (!value) { value = { chatTemplateKwargs: process.env.LLM_CHAT_TEMPLATE_KWARGS !== "0", thinkField: process.env.LLM_THINK_FIELD !== "0", thinkingBudget: true }; quirks.set(key, value); }
   return value;
 }
-export const backendQuirks = (url: string) => ({ ...quirksFor(url) });
+export const backendQuirks = (url: string, model: string) => ({ ...quirksFor(url, model) });
 
 /** Retry only before a response stream starts, so completed actions are never replayed.
  * The caller supplies the tool catalog; this module never reaches into it. */
 async function request(cfg: TurnConfig, messages: Message[], stream: boolean, signal?: AbortSignal, tools?: ToolDefinition[], telemetry?: TurnTelemetry): Promise<Response> {
-  const known = quirksFor(cfg.endpoint.baseUrl);
+  const known = quirksFor(cfg.endpoint.baseUrl, cfg.model);
   const hosted = hostedProtocol(cfg.endpoint);
   const ollama = isOllamaEndpoint(cfg.endpoint);
   const toolDefinitions = tools?.length ? tools : undefined;
@@ -149,7 +160,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     const reasoning = known.thinkingBudget || effortless.kind !== "template" ? effortless : { ...effortless, budget: undefined };
     const body: Record<string, unknown> = {
       model: cfg.model, messages: cfg.systemMessagesFirst || leadingSystemEndpoints.has(cfg.endpoint.baseUrl) ? systemMessagesFirst(messages) : messages, stream,
-      ...(hosted === "openai" ? { max_completion_tokens: cfg.maxTokens } : { max_tokens: cfg.maxTokens, temperature: cfg.temperature }),
+      ...(hosted === "openai" ? { max_completion_tokens: cfg.maxTokens } : { max_tokens: cfg.maxTokens, ...(temperatureRejected.has(effortKey(cfg)) ? {} : { temperature: cfg.temperature }) }),
       ...(stream ? { stream_options: { include_usage: true } } : {}),
       ...(toolDefinitions ? { tools: projected ? compatibleTools!.tools : toolDefinitions } : {}),
       ...reasoningFields(reasoning, known),
@@ -167,7 +178,12 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
       signal?.throwIfAborted();
       log("warn", "provider.fetch_failed", { endpoint: cfg.endpoint.id, attempt: retries + 1, ...describeError(error) });
       if (retries++ < 2) { await wait(300 * retries, signal); continue; }
-      throw error;
+      // A bare "fetch failed" named neither the connection nor the reason (2026-10-17: three connect timeouts on the
+      // Tailscale server). The run's banner reads both from here (lib/reviewPresentation.ts failureNotice). Only fetch's
+      // own TypeError is the network; the task ledger's refusals keep their words.
+      if (!(error instanceof TypeError)) throw error;
+      const code = describeError(error).code ?? "connection failed";
+      throw new ModelEndpointError(`Could not reach the model connection "${cfg.endpoint.label}" (${code}).`, code, { cause: error });
     }
     if (response.ok && response.body) { if (telemetry) markHeaders(telemetry); return response; }
     const text = await response.text().catch(() => "");
@@ -177,10 +193,12 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     const systemFirstRejected = /system message must be at the beginning/i.test(text);
     // An error naming reasoning_effort is about that field, even when it also echoes the template fields.
     const effortOffender = body.reasoning_effort !== undefined && EFFORT_REJECTED.test(text.toLowerCase());
-    const offender = effortOffender ? undefined : optional.find(field => known[field.key] && (!field.sent || body[field.sent] !== undefined) && field.rejected.test(text.toLowerCase()));
+    // Before the optional fields for the same reason: a gateway that echoes the request names them as well.
+    const temperatureOffender = !effortOffender && body.temperature !== undefined && TEMPERATURE_REJECTED.test(text.toLowerCase());
+    const offender = effortOffender || temperatureOffender ? undefined : optional.find(field => known[field.key] && (!field.sent || body[field.sent] !== undefined) && field.rejected.test(text.toLowerCase()));
     // The body can echo request fields, so the log keeps a classification, never the text.
     log("warn", "provider.rejected", { endpoint: cfg.endpoint.id, model: cfg.model, status: response.status, bytes: text.length,
-      kind: grammarRejected ? "llama-grammar" : systemFirstRejected ? "system-first" : effortOffender ? "reasoningEffort" : offender?.key ?? (hasImageInput(messages) && isImageInputRejection(text) ? "image-input" : "other") });
+      kind: grammarRejected ? "llama-grammar" : systemFirstRejected ? "system-first" : effortOffender ? "reasoningEffort" : temperatureOffender ? "temperature" : offender?.key ?? (hasImageInput(messages) && isImageInputRejection(text) ? "image-input" : "other") });
     if (hasImageInput(messages) && isImageInputRejection(text)) throw new ImageInputUnsupportedError(cfg);
     // An explicit sampler-init rejection has generated no text/tool call. Retry
     // once with representable schema bounds; never disable tools or validation.
@@ -202,6 +220,11 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
       log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "reasoningEffort" });
       continue;
     }
+    if ((response.status === 400 || response.status === 422) && temperatureOffender) {
+      temperatureRejected.add(effortKey(cfg));
+      log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "temperature" });
+      continue;
+    }
     if ((response.status === 400 || response.status === 422) && offender) {
       known[offender.key] = false;
       log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: offender.key });
@@ -216,7 +239,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     const hint = grammarRejected && projected
       ? " The tool schema was already reduced for llama.cpp, so this server build or model template rejects the tool grammar itself. From a source checkout, `node scripts/llama-grammar-check.mjs <base-url>` finds the offending tool against the loaded model."
       : "";
-    throw new Error(`Model endpoint returned ${response.status}. ${detail.slice(0, 500)}${hint}`);
+    throw new ModelEndpointError(`Model endpoint "${cfg.endpoint.label}" returned ${response.status}. ${detail.slice(0, 500)}${hint}`, detail.slice(0, 500));
   }
   throw new Error("Model endpoint accepted no supported request shape.");
 }
@@ -242,11 +265,24 @@ export async function streamTurn(messages: Message[], cfg: TurnConfig, options: 
   try { return await streamCompatible(messages, cfg, options, telemetry); } finally { markEnd(telemetry); }
 }
 
+/**
+ * A connection that drops while the answer streams (a socket reset, undici's "terminated") ends the stream the way a
+ * missing completion marker does: nothing executable arrived, and the run loop may continue once from the last completed
+ * action (InterruptedModelStreamError) instead of failing with the transport's bare message. Only the reads are caught
+ * here; an error the loop body throws, such as an error event from the provider, passes through unchanged.
+ */
+async function* untilDropped(payloads: AsyncGenerator<string>, cfg: TurnConfig, signal?: AbortSignal): AsyncGenerator<string> {
+  try { yield* payloads; } catch (error) {
+    signal?.throwIfAborted();
+    log("warn", "provider.stream_dropped", { endpoint: cfg.endpoint.id, model: cfg.model, ...describeError(error) });
+  }
+}
+
 async function streamCompatible(messages: Message[], cfg: TurnConfig, options: StreamCallbacks, telemetry: TurnTelemetry): Promise<TurnResult> {
   const response = await request(cfg, messages, true, options.signal, offeredTools(options), telemetry);
   const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "", telemetry };
   const partials = new Map<number, ToolCall>();
-  for await (const payload of sseData(response.body!, options.signal)) {
+  for await (const payload of untilDropped(sseData(response.body!, options.signal), cfg, options.signal)) {
     options.signal?.throwIfAborted();
     if (payload.trim() === "[DONE]") break;
     let parsed;

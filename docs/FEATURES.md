@@ -111,6 +111,9 @@ current frame to the bot before its first answer. You can ask to summarize the
 visible article without repeating "look at my shared screen". Explicitly supplied
 material takes precedence, and the bot must obtain missing portions before claiming
 to have read a whole article.
+In a long screen-sharing chat, once the context fills, earlier frames are named
+instead of sent again, before any earlier message is shortened or dropped. The
+newest frames keep their pixels.
 The Windows picker labels windows with their application when available and lists
 minimized windows separately. Returning to the open picker refreshes the list;
 already selectable windows do not also appear under Restore. **Restore** opens only
@@ -284,7 +287,9 @@ fresh checks itself before completion, even when the worker reports success.
 ### The web
 
 - **Web search** through Ollama's hosted search service (needs an Ollama account key; works
-  independently of the chat model).
+  independently of the chat model). When the provider refuses its saved key, that search and the
+  following ones come from DuckDuckGo and say so, and Settings → Jev, X & search shows the refusal
+  until the key is replaced or the settings are saved again.
 - **X.com search**, with a per-run cap on passes.
 - **Fetch a page** as text. Public web addresses only: a page on this computer or your local
   network is read only when your own message names its address, and every redirect is checked
@@ -417,7 +422,13 @@ passed, tokens and speed, and the full run record as a download.
 **Stop** ends a run at any point, and what it already did is kept. A run that hit its output
 limit or was held back by the reviewer offers **Continue**, which picks up from the partial answer
 — and when the reviewer held it, continues with what the reviewer actually said rather than the
-same generic sentence every run gets.
+same generic sentence every run gets. The chat shows a small **Continued** marker for it, and
+the reply stays in the language you were writing in.
+
+A run that failed says what broke and where: which model connection refused its key or did not
+answer, and what to do about it, with the raw error under **Technical detail** in Run details.
+**Continue** sits in that banner, and is left out where it would only meet the same refused key or
+missing setting again.
 
 ---
 
@@ -459,6 +470,11 @@ or final code answer. The coding runs show **Jev: Not applicable** in neutral te
 belongs to the main orchestrator and the actual tests. This does not mean the tests passed; failed
 checks and incomplete source review remain separate, visible outcomes. Ordinary chats and research
 keep their advisory Jev checks.
+
+Jev reads text only. An answer that rests on the shared screen or a Chrome tab alone, with no
+other tool result (a search, a fetched page, a file, a command, an MCP call) and no failed or
+stopped action, is not sent to it and shows **Jev: Not checked**; check that result on screen
+yourself. A run that failed or stopped before its answer was never sent and does not say this.
 
 For cited research, **Source checks** shows selected claims beside the recorded passages Jev saw.
 Each can be supported, contradicted or not shown by that passage. Missing evidence stays neutral;

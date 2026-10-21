@@ -2,16 +2,19 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { search, searchReady } from "../lib/search.ts";
+import { clearSearchKeyRejections, search, searchKeyRejection, searchReady } from "../lib/search.ts";
 import { connectionSettings } from "../lib/connections.ts";
-import { closeDb } from "../lib/db.ts";
+import { closeDb, createConversation } from "../lib/db.ts";
+import { classifyFailure } from "../lib/failures.ts";
+import { executeTool } from "../lib/tools.ts";
 import { GET as getSettings, POST as saveSettings } from "../app/api/agent-settings/route.ts";
 import { POST as testSearch } from "../app/api/agent-settings/test-search/route.ts";
+import { GET as capabilities } from "../app/api/capabilities/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 const originalEnv = { ...process.env }, originalFetch = globalThis.fetch, cleanups = [];
 afterEach(() => {
-  closeDb(); globalThis.fetch = originalFetch;
+  closeDb(); globalThis.fetch = originalFetch; clearSearchKeyRejections();
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
   for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
   Object.assign(process.env, originalEnv);
@@ -135,4 +138,77 @@ test("Ollama search test rejects cross-origin, invalid drafts and provider error
   globalThis.fetch = async () => new Response("test-ollama-search-key", { status: 401 });
   const response = await testSearch(request({ searchProvider: "ollama", ollamaSearchApiKey: "test-ollama-search-key" }));
   assert.equal(response.status, 400); assert.ok(!(await response.text()).includes("test-ollama-search-key"));
+});
+
+// From 2026-10-19 the owner's Ollama key was refused on every research run: each web_search cost a round, the run ended
+// as an explained blocker, and Settings still called search ready.
+const duckDuckGoPage = '<table><tr><td><a rel="nofollow" href="https://example.com/fallback" class="result-link">Fallback source</a></td></tr><tr><td class="result-snippet">Fallback evidence.</td></tr></table>';
+const searchLine = async () => (await (await capabilities(new Request("http://localhost/api/capabilities"))).json()).capabilities.find(item => item.id === "search");
+test("a refused search key answers from DuckDuckGo with a note, is shown in capabilities and Settings, and clears on save", async () => {
+  setup(); process.env.SEARCH_OLLAMA_KEY = "test-ollama-search-key";
+  const calls = [], conversationId = createConversation("Search fixture").id;
+  globalThis.fetch = async url => {
+    calls.push(String(url));
+    return String(url) === "https://ollama.com/api/web_search" ? new Response("test-ollama-search-key", { status: 401 }) : new Response(duckDuckGoPage, { headers: { "content-type": "text/html" } });
+  };
+  assert.deepEqual(await searchLine(), { id: "search", icon: "search", label: "Web search", note: "Ollama", ready: true });
+  const first = await executeTool("web_search", { query: "Current research" }, { conversationId });
+  assert.deepEqual(calls, ["https://ollama.com/api/web_search", "https://lite.duckduckgo.com/lite/"], "the refusal costs no round: the same call falls back");
+  assert.equal(first.result.provider, "duckduckgo");
+  assert.deepEqual(first.result.results.map(result => result.url), ["https://example.com/fallback"]);
+  assert.match(first.result.note, /rejected the API key[\s\S]*DuckDuckGo instead[\s\S]*Settings > Jev, X & search; do not retry ollama/);
+  assert.match(first.detail, /DuckDuckGo fallback: search key rejected/);
+  await executeTool("web_search", { query: "More research" }, { conversationId });
+  assert.equal(calls.filter(url => url.includes("ollama.com")).length, 1, "remembered: Ollama is not asked again with the same key");
+
+  const line = await searchLine();
+  assert.equal(line.ready, false); assert.match(line.note, /Ollama key rejected/);
+  const shown = await (await getSettings()).json();
+  assert.equal(shown.connections.searchKeyRejected.provider, "ollama"); assert.match(shown.connections.searchKeyRejected.message, /rejected the API key/);
+  assert.ok(!JSON.stringify(shown).includes("test-ollama-search-key"));
+  assert.equal(classifyFailure(shown.connections.searchKeyRejected.message).class, "configuration");
+
+  process.env.SEARCH_OLLAMA_KEY = "test-replaced-key"; assert.equal(searchKeyRejection(), null, "a replaced key is not the refused one");
+  process.env.SEARCH_OLLAMA_KEY = "test-ollama-search-key"; assert.ok(searchKeyRejection());
+  assert.equal((await saveSettings(request({ ...shown.settings, connections: shown.connections }))).status, 200);
+  assert.equal(searchKeyRejection(), null, "saving search settings gives the key another chance");
+  globalThis.fetch = async url => { calls.push(String(url)); return Response.json({ results: [validResult] }); };
+  const healed = await executeTool("web_search", { query: "Current research" }, { conversationId });
+  assert.equal(healed.result.provider, "ollama"); assert.equal(healed.result.note, undefined);
+});
+
+test("a refused key whose DuckDuckGo fallback fails too is a configuration failure, and other failures do not fall back", async () => {
+  setup(); process.env.SEARCH_OLLAMA_KEY = "test-ollama-search-key";
+  const conversationId = createConversation("Search fixture").id;
+  globalThis.fetch = async url => String(url) === "https://ollama.com/api/web_search" ? new Response("", { status: 403 }) : new Response("", { status: 503 });
+  await assert.rejects(executeTool("web_search", { query: "Current research" }, { conversationId }), error => {
+    assert.match(error.message, /rejected the API key[\s\S]*DuckDuckGo fallback failed as well: DuckDuckGo returned 503/);
+    assert.equal(classifyFailure(error.message).class, "configuration");
+    assert.match(classifyFailure(error.message).recovery, /do not retry/);
+    return true;
+  });
+  clearSearchKeyRejections();
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return new Response("", { status: 429 }); };
+  await assert.rejects(executeTool("web_search", { query: "Current research" }, { conversationId }), /quota or rate limit/);
+  assert.equal(calls, 1, "a quota is not a refused key: no fallback, nothing remembered"); assert.equal(searchKeyRejection(), null);
+  assert.equal(classifyFailure("Google search via Serper rejected the API key. Check it in Settings.").class, "configuration");
+});
+
+// Review 2026-10-21: Google answers an unknown key with 400, which was a plain error: nothing remembered, no fallback.
+test("Google Custom Search's 400 for an invalid key is a refused key; another 400 is not", async () => {
+  setup(); Object.assign(process.env, { SEARCH_PROVIDER: "google-cse", SEARCH_GOOGLE_KEY: "test-google-key", SEARCH_GOOGLE_CX: "test-engine" });
+  const conversationId = createConversation("Search fixture").id, invalid = { error: { code: 400, message: "API key not valid. Please pass a valid API key.",
+    errors: [{ message: "API key not valid. Please pass a valid API key.", domain: "global", reason: "badRequest" }], status: "INVALID_ARGUMENT",
+    details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "API_KEY_INVALID", domain: "googleapis.com" }] } };
+  let body = invalid;
+  globalThis.fetch = async url => String(url).startsWith("https://customsearch.googleapis.com/") ? Response.json(body, { status: 400 }) : new Response(duckDuckGoPage, { headers: { "content-type": "text/html" } });
+  const first = await executeTool("web_search", { query: "Current research" }, { conversationId });
+  assert.equal(first.result.provider, "duckduckgo"); assert.match(first.result.note, /Google Custom Search rejected the API key/);
+  assert.equal(searchKeyRejection("google-cse").provider, "google-cse");
+  assert.equal(classifyFailure(searchKeyRejection("google-cse").message).class, "configuration");
+  clearSearchKeyRejections();
+  body = { error: { code: 400, message: "Request contains an invalid argument.", errors: [{ reason: "invalid" }], status: "INVALID_ARGUMENT" } };
+  await assert.rejects(executeTool("web_search", { query: "Current research" }, { conversationId }), /rejected this request\. Check the API key, engine ID/);
+  assert.equal(searchKeyRejection("google-cse"), null, "a wrong engine ID is not a refused key");
 });

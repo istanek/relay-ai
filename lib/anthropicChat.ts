@@ -4,6 +4,7 @@ import type { ToolDefinition } from "./toolTypes";
 import { boundedNumber, wait } from "./limits";
 import { sseData } from "./sse";
 import { OutputLimitError } from "./outputBudget";
+import { ModelEndpointError } from "./modelEndpointError";
 import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
 import { isTaskBudgetError } from "./taskCoordinator";
 import { markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readAnthropicUsage, type TurnTelemetry } from "./turnTelemetry";
@@ -67,7 +68,9 @@ async function request(messages: Message[], cfg: TurnConfig, stream: boolean, si
     if ([429, 500, 502, 503, 504, 529].includes(response.status) && attempt < 2) {
       await wait(boundedNumber(Number(response.headers.get("retry-after")) * 1000, 500, 100, 10000), signal); continue;
     }
-    throw new Error(`Anthropic returned ${response.status}. ${detail}`);
+    // In the OpenAI-compatible path's words, so the run's banner names the connection and hides Continue for a refused
+    // key (lib/reviewPresentation.ts failureNotice; review 2026-10-21).
+    throw new ModelEndpointError(`Model endpoint "${cfg.endpoint.label}" returned ${response.status}. ${detail}`, detail);
   }
   throw new Error("Anthropic returned no response.");
 }

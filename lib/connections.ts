@@ -5,10 +5,11 @@ import type { ConnectionSettings } from "./types";
 import { imageGenerationPath } from "./imageGeneration";
 import { isReasoningChoice, type ReasoningChoice } from "./reasoning";
 import { legacyRequested, legacyWindow, localServerConnection } from "./localModelConnection";
+import { searchKeyRejection } from "./search";
 
 const hasKey = (key?: string) => Boolean(key && key !== "not-needed");
 export function connectionSettings(): ConnectionSettings {
-  const endpoints = readConfig().endpoints, local = localServerConnection(endpoints)?.id, legacy = legacyWindow(), requested = legacyRequested();
+  const endpoints = readConfig().endpoints, local = localServerConnection(endpoints)?.id, legacy = legacyWindow(), requested = legacyRequested(), rejected = searchKeyRejection();
   return {
     endpoints: endpoints.map(({ apiKey, ...endpoint }) => {
       const contextTokens = Number(process.env[envKey(endpoint.id, "CONTEXT_TOKENS")]) || null;
@@ -23,6 +24,7 @@ export function connectionSettings(): ConnectionSettings {
     ollamaDiscovery: process.env.OLLAMA_LAN_DISCOVERY !== "false",
     searchProvider: (["duckduckgo", "brave", "searxng", "google", "google-cse", "ollama"].includes(process.env.SEARCH_PROVIDER || "") ? process.env.SEARCH_PROVIDER : "duckduckgo") as ConnectionSettings["searchProvider"],
     ollamaSearchKeyConfigured: hasKey(process.env.SEARCH_OLLAMA_KEY?.trim()),
+    ...(rejected ? { searchKeyRejected: rejected } : {}),
     googleKeyConfigured: hasKey(process.env.SEARCH_GOOGLE_KEY), googleSearchEngineId: process.env.SEARCH_GOOGLE_CX || "",
     serperKeyConfigured: hasKey(process.env.SEARCH_SERPER_KEY),
     searxngUrl: process.env.SEARCH_SEARXNG_URL || "", braveKeyConfigured: hasKey(process.env.SEARCH_BRAVE_KEY),

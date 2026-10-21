@@ -2,6 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import sharp from "sharp";
 import { addAttachment, addMessage, closeDb, createConversation, listMessages, listRuns } from "../lib/db.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
 import { estimateTokens } from "../lib/context.ts";
@@ -35,7 +36,8 @@ const blockText = body => body.messages.filter(message => message.role === "user
 const inputTokens = body => estimateTokens(body.messages) + Math.ceil(Buffer.byteLength(JSON.stringify(body.tools ?? [])) / 3);
 const request = body => new Request("http://localhost/api/chat", { method: "POST", body: JSON.stringify(body) });
 async function drain(response) { for await (const _ of sseData(response.body)) { /* Wait for the durable run. */ } }
-const imageData = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=";
+// Large enough to count the flat 4,096 tokens: an image now counts what its size costs (lib/context.ts imageTokens).
+const imageData = `data:image/png;base64,${(await sharp({ create: { width: 2048, height: 2048, channels: 3, background: { r: 51, g: 102, b: 153 } } }).png().toBuffer()).toString("base64")}`;
 function attachImages(messageId, count) {
   for (let index = 0; index < count; index++) addAttachment(messageId, { id: `image-${index}`, kind: "image", name: `image-${index}.png`, mime: "image/png", text: "", data: imageData, note: "" });
 }

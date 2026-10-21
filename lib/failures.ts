@@ -1,4 +1,4 @@
-export type FailureClass = "cancelled" | "budget" | "invalid_arguments" | "environment_changed" | "policy" | "transient" | "verification" | "tool_error" | "workspace_busy";
+export type FailureClass = "cancelled" | "budget" | "invalid_arguments" | "environment_changed" | "policy" | "transient" | "verification" | "tool_error" | "workspace_busy" | "configuration";
 
 /**
  * An action that failed before it started anything: a background command over its run's limit, Stop before the process
@@ -23,6 +23,10 @@ export function classifyFailure(message: string): { class: FailureClass; recover
   // Another run holds the workspace (lib/toolOperations.ts) and was already waited for. Repeating the action at once
   // meets the same reservation: on 2026-09-25 a model did that until the identical-calls guard ended its run.
   if (/\bWorkspace busy: /.test(message)) return { class: "workspace_busy", recovery: "Do not repeat this action right away. Continue with work that changes no files, or tell the user why the workspace is busy." };
+  // A service refused the saved credentials (lib/search.ts). From 2026-10-19 the owner's refused Ollama search key came
+  // back as a generic tool error whose recovery invited another try; every retry meets the same refusal.
+  if (/rejected the API key|rejected this request\. Check the API key/i.test(message)) return { class: "configuration",
+    recovery: "Only the user can fix this, in Settings. Tell them once what to change; do not retry this action in this run." };
   // AbortSignal.timeout says "aborted due to timeout". The limit, not a user
   // cancellation, is the cause; receipts and recovery guidance must agree.
   if (/time.?limit|timed? ?out/i.test(message)) return { class: "budget", recovery: "Narrow the action or adjust the relevant limit before retrying." };
