@@ -7,6 +7,7 @@ import { chatViewReducer, EMPTY_CHAT_VIEW } from "@/lib/chatView";
 import { toTurns, type ConversationSnapshot, type Turn } from "@/lib/chatTurns";
 import { sseData } from "@/lib/sse";
 import { detectLanguage } from "@/lib/responseLanguage";
+import { CONTINUE_PROMPT, continuePrompt, runNotice } from "@/lib/reviewPresentation";
 import type { Attachment, Conversation, StreamEvent } from "@/lib/types";
 import PortableSettings from "./PortableSettings";
 import PortableApproval from "./PortableApproval";
@@ -40,9 +41,13 @@ function Markdown({ text }: { text: string }) {
   }}>{text}</ReactMarkdown></div>;
 }
 
-function ConversationTurn({ turn, name, avatarImage }: { turn: Turn; name: string; avatarImage?: string }) {
+function ConversationTurn({ turn, name, avatarImage, onContinue }: { turn: Turn; name: string; avatarImage?: string; onContinue?: (prompt: string) => void }) {
   const parts = turn.responses?.filter(part => part.content.trim()) ?? [];
   const active = [...turn.stages].reverse().find(stage => stage.state === "active");
+  // The same outcome and the same Continue as Relay AI's run receipt (lib/reviewPresentation.ts). A stopped or limited
+  // Fixer run used to say "Run budget exhausted · …" and offer nothing to do next (audit 2026-10-21).
+  const notice = turn.done ? runNotice(turn.run, turn.error) : null;
+  const unfinished = turn.done && turn.run && turn.run.status !== "completed";
   return <article className="pf-turn">
     <div className="pf-user"><div>{turn.question}</div><div className="pf-images">{turn.attachments.filter(file => file.kind === "image").map(file => <img key={file.id} src={file.data} alt={file.name} />)}</div><Copy text={turn.question} /></div>
     <div className="pf-assistant"><div className="pf-speaker"><span className="pf-small-mark"><FixerAvatar image={avatarImage} /></span><strong>{name}</strong>{!turn.done && <span className="pf-live-label">Working</span>}</div>
@@ -50,7 +55,11 @@ function ConversationTurn({ turn, name, avatarImage }: { turn: Turn; name: strin
       {!turn.done && active && (parts.length > 0 || turn.reply) && <p className="pf-working" role="status">{active.label}</p>}
       {turn.stages.length > 0 && <details className="pf-activity"><summary>Activity · {turn.stages.length} {turn.stages.length === 1 ? "step" : "steps"}</summary><ol>{turn.stages.map(stage => <li key={stage.id} className={`pf-step pf-step-${stage.state}`}><span>{stage.state === "done" ? "✓" : stage.state === "error" ? "!" : stage.state === "active" ? "…" : "·"}</span><div><strong>{stage.label}</strong>{stage.detail && <pre>{stage.detail}</pre>}</div></li>)}</ol></details>}
       {turn.error && <p className="pf-error" role="alert">{turn.error}</p>}
-      {turn.done && turn.run && turn.run.status !== "completed" && <p className="pf-note">Run {turn.run.status.replaceAll("_", " ")}{turn.run.error && !turn.error ? ` · ${turn.run.error}` : ""}</p>}
+      {(notice || unfinished) && <div className="pf-run-notice" data-tone={notice?.tone ?? "neutral"} role="status">
+        <p><strong>{notice?.title ?? `Run ${turn.run!.status.replaceAll("_", " ")}`}</strong>{notice && ` · ${notice.message}`}</p>
+        {turn.run?.error && !turn.error && <p className="pf-note">{turn.run.error}</p>}
+        {onContinue && <button type="button" className="pf-primary" onClick={() => onContinue(continuePrompt(turn.run))}>{continuePrompt(turn.run) === CONTINUE_PROMPT ? "Continue task" : "Continue and address the review"}</button>}
+      </div>}
     </div>
   </article>;
 }
@@ -203,11 +212,13 @@ export default function PortablePage() {
     }
   };
 
-  const send = async (event: FormEvent) => {
-    event.preventDefault();
-    const question = draft.trim();
+  // `resume`: Continue on a stopped or limited run, which goes on with the same task as in Relay AI and leaves the
+  // draft and the attached images alone.
+  const send = async (event?: FormEvent, resume?: string) => {
+    event?.preventDefault();
+    const question = resume ?? draft.trim();
     if (!config?.configured || (!question && !images.length) || busy || uploadLock.current || sendLock.current || view.conversationLoading || (activeIdRef.current !== null && deleteLock.current === activeIdRef.current)) return;
-    const attachments = images;
+    const attachments = resume ? [] : images;
     navigation.current++;
     sendLock.current = true; setSending(true); setError(""); following.current = true;
     const controller = new AbortController(); stream.current = controller;
@@ -226,11 +237,11 @@ export default function PortablePage() {
         setConversations(current => [data.conversation, ...current.filter(chat => chat.id !== id)]);
         dispatch({ type: "conversationCreated", conversation: data.conversation });
       }
-      dispatch({ type: "runStarted", resume: false });
+      dispatch({ type: "runStarted", resume: Boolean(resume) });
       dispatch({ type: "turnAdded", id: turnId, question, attachments }); addedTurn = true;
-      setDraft(""); setImages([]);
+      if (!resume) { setDraft(""); setImages([]); }
       const response = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal,
-        body: JSON.stringify({ conversationId: id, message: { content: question, attachments }, keepCurrentBot: true }) });
+        body: JSON.stringify({ conversationId: id, message: { content: question, attachments }, keepCurrentBot: true, ...(resume ? { resume: true } : {}) }) });
       if (!response.ok || !response.body) {
         const data = await response.json().catch(() => ({}));
         throw new Error(data.error || `Could not start the run (${response.status}).`);
@@ -248,7 +259,7 @@ export default function PortablePage() {
       const message = caught instanceof Error ? caught.message : "Could not complete the request.";
       setError(message);
       if (addedTurn) dispatch({ type: "turnFailed", turnId, message });
-      if (!accepted) { setDraft(question); setImages(attachments); }
+      if (!accepted && !resume) { setDraft(question); setImages(attachments); }
     } finally {
       if (mounted.current && stream.current === controller) {
         stream.current = null; sendLock.current = false; setSending(false);
@@ -294,7 +305,8 @@ export default function PortablePage() {
     <section className="pf-main" aria-label="Portable chat">
       <header className="pf-header"><div><h1>{title}</h1><span>{config.connection.model || "Connect a model to begin"}</span></div><button type="button" className="pf-icon-button" aria-label="Settings" disabled={busy} onClick={() => { void screenShare.current?.stop(); setSettings(true); }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6M15 14v6" /></svg></button></header>
       <div ref={transcript} className="pf-transcript" role="region" aria-label="Conversation" onScroll={event => { const node = event.currentTarget; following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 100; }}>
-        {view.conversationLoading ? <p className="pf-note" role="status">Loading chat…</p> : !view.turns.length ? <div className="pf-empty"><span className="pf-empty-mark"><FixerAvatar image={config.bot.avatarImage} /></span><span className="pf-eyebrow">YOUR COMPUTER, UNDERSTOOD</span><h2>What needs fixing?</h2><p>Diagnose a problem, check your setup, or plan a repair.<br />You decide before any command runs.</p>{!config.configured && <button className="pf-primary" type="button" onClick={() => setSettings(true)}>Set up a connection</button>}</div> : view.turns.map(turn => <ConversationTurn key={turn.id} turn={turn} name={config.bot.name} avatarImage={config.bot.avatarImage} />)}
+        {view.conversationLoading ? <p className="pf-note" role="status">Loading chat…</p> : !view.turns.length ? <div className="pf-empty"><span className="pf-empty-mark"><FixerAvatar image={config.bot.avatarImage} /></span><span className="pf-eyebrow">YOUR COMPUTER, UNDERSTOOD</span><h2>What needs fixing?</h2><p>Diagnose a problem, check your setup, or plan a repair.<br />You decide before any command runs.</p>{!config.configured && <button className="pf-primary" type="button" onClick={() => setSettings(true)}>Set up a connection</button>}</div> : view.turns.map(turn => <ConversationTurn key={turn.id} turn={turn} name={config.bot.name} avatarImage={config.bot.avatarImage}
+          onContinue={turn.id === view.turns.at(-1)?.id && !busy && config.configured && !deletingActive ? prompt => void send(undefined, prompt) : undefined} />)}
       </div>
       <div className="pf-composer-area">
         {activeId && view.runId && view.running && <PortableApproval key={view.runId} conversationId={activeId} runId={view.runId} />}

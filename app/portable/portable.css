@@ -118,6 +118,11 @@
 .pf-shell .pf-stop { font-size: 15px; }
 .pf-composer-note { display: flex; justify-content: space-between; gap: 10px; margin: 7px 3px 0; color: var(--pf-muted); font-size: 10px; }
 .pf-error { color: #f3aaa7; background: #351e23; border: 1px solid #6c363f; padding: 9px 12px; border-radius: 8px; font-size: 12px; overflow-wrap: anywhere; }
+/* A stopped, limited or held-back run: what happened, and Continue (app/portable/page.tsx), as in Relay AI's run receipt. */
+.pf-run-notice { display: grid; gap: 6px; justify-items: start; margin-top: 10px; padding: 10px 12px; border: 1px solid var(--pf-border); border-radius: 8px; font-size: 12px; }
+.pf-run-notice[data-tone="error"] { border-color: #6c363f; }
+.pf-run-notice[data-tone="warning"] { border-color: #6b5a2c; }
+.pf-run-notice p { margin: 0; }
 .pf-approval { border: 1px solid #6b598f; background: #292333; border-radius: 12px; padding: 15px 18px; margin-bottom: 12px; overflow-y: auto; min-height: 0; }
 .pf-approval-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 7px; }
 .pf-approval-heading .pf-eyebrow { color: var(--pf-accent); font-size: 9px; }

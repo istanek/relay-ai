@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { ToolApprovalRequest } from "@/lib/types";
+import { APPROVAL_NOTES, STAGE_LABELS } from "@/lib/toolMetadata";
 import { portableJson } from "./portableTypes";
 
 export default function PortableApproval({ conversationId, runId }: { conversationId: string; runId: string }) {
@@ -34,11 +35,14 @@ export default function PortableApproval({ conversationId, runId }: { conversati
     finally { setPending(false); }
   };
   if (!approval) return pollError ? <p className="pf-error" role="alert">{pollError}</p> : null;
+  // What the action is, in words, as the main app's card says it; the tool's id stays in the details for anyone who
+  // wants it, rather than being the thing a non-technical user is asked to judge.
   return <section className="pf-approval" aria-label="Action approval">
     <div className="pf-approval-heading" role="alert"><span className="pf-eyebrow">WAITING FOR YOU</span><strong>Allow this action?</strong></div>
-    <p><code>{approval.tool}</code><span className="pf-note"> · one action only</span></p>
+    <p><strong>{STAGE_LABELS[approval.tool] || "An action by the assistant"}</strong><span className="pf-note"> · one action only</span></p>
+    <p className="pf-note">{APPROVAL_NOTES[approval.tool] ?? "Check the details below before allowing it."}</p>
     {approval.risk && <p className="pf-note">{approval.risk.reason}</p>}
-    <dl><dt>Working folder</dt><dd>{approval.workspace}</dd></dl>
+    <dl><dt>Working folder</dt><dd>{approval.workspace}</dd><dt>Action</dt><dd><code>{approval.tool}</code></dd></dl>
     <div className="pf-approval-args">{Object.entries(approval.args).map(([name, value]) => <div key={name}><strong>{name.replaceAll("_", " ")}</strong><pre>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</pre></div>)}</div>
     <p className="pf-note">Commands run with your Windows permissions. Denying a command stops this run.</p>
     {(error || pollError) && <p className="pf-error" role="alert">{error || pollError}</p>}

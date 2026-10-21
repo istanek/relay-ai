@@ -97,7 +97,9 @@ Each launch starts with repair commands disabled and no additional folder grants
 
 An entire local drive can be selected too: choose its root, such as `C:\`, and save settings. Bare `C:` is a drive-relative Windows path and is rejected with guidance. File reads do not try to create an existing drive root. Windows account permissions still apply.
 
-Enabling repair commands makes command and runtime-installation tools available. Every such action still requires an individual confirmation, including when the ordinary harness approval mode is Auto. Rejecting an action stops that run. Connection and access settings cannot change during a running task.
+Enabling repair commands makes command and runtime-installation tools available. Every such action still requires an individual confirmation, including when the ordinary harness approval mode is Auto. The confirmation names the action in words (for example "Running a command") with one line on what allowing it does; the tool's internal name is listed under the details. Rejecting an action stops that run. Connection and access settings cannot change during a running task.
+
+A stopped, interrupted, limited or held-back run says what happened in the same words as Relay AI and offers **Continue task** (or **Continue and address the review**) on the latest turn. Continue goes on with the same task and its remaining allowance; it does not reset it.
 
 An approved command runs with your normal Windows account privileges. The read-only folder grants do not sandbox a shell, and the app does not automatically grant administrator access. Fixer cannot hand tasks to another bot, invoke coding orchestration, or use MCP/skill installation as a hidden execution path.
 

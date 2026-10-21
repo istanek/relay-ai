@@ -33,6 +33,7 @@ import ResizableReviewLayout from "./ResizableReviewLayout";
 import ActivityBar from "./ActivityBar";
 import WorkspaceBrowser from "./WorkspaceBrowser";
 import RunReceiptView from "./RunReceiptView";
+import { CONTINUE_PROMPT } from "@/lib/reviewPresentation";
 import DeleteConversationRecovery, { type DeleteRecovery } from "./DeleteConversationRecovery";
 import LocalModelsPage, { type LocalView } from "./LocalModelsPage";
 import ToolApproval from "./ToolApproval";
@@ -149,8 +150,6 @@ function AttachmentChips({ items, onRemove }: { items: Attachment[]; onRemove?: 
     </ul>
   );
 }
-
-const CONTINUE_PROMPT = "Continue the previous task. First inspect the last action's effects, then finish the remaining work and verify the result.";
 
 type ChatTurnProps = {
   turn: Turn; bot: BotProfile; historical: boolean; canContinue: boolean;

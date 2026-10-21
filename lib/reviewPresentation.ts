@@ -412,6 +412,16 @@ export function continuationBrief(review?: SemanticReview | null): string | null
   return parts.filter(Boolean).join(" ");
 }
 
+/** What Continue sends when nothing more specific applies. Shared by Relay AI and Fixer, which must not drift. */
+export const CONTINUE_PROMPT = "Continue the previous task. First inspect the last action's effects, then finish the remaining work and verify the result.";
+
+/** What Continue sends for a run: the reviewer's points when its review held the run back, otherwise CONTINUE_PROMPT. */
+export function continuePrompt(run?: AgentRun): string {
+  let receipt: RunReceipt | null = null;
+  try { receipt = JSON.parse(run?.receipt || "null"); } catch { /* An older record without a receipt continues as usual. */ }
+  return continuationBrief(receipt?.semanticReview) ?? CONTINUE_PROMPT;
+}
+
 /** Presentation only: keep inconclusive review distinct from an execution failure. */
 export function runNotice(run?: AgentRun, error?: string | null): { tone: "error" | "warning" | "neutral"; title: string; message: string } | null {
   if (run?.status === "failed") return { tone: "error", title: "Task failed", message: "The agent could not finish this task." };
