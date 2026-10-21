@@ -209,8 +209,13 @@ router or an intranet page and send it on with a second fetch.
 - A loopback or private host is read only when the user's own message in the
   conversation names it (`userNamedHost`; for a delegated or coding worker,
   the conversation that started it). Page text, tool results and the model's
-  own words do not count. Otherwise the error points the model to the browser
-  tool.
+  own words do not count, and a longer name does not name its prefix
+  (`example.com.au` is not `example.com`, `localhost.log` not `localhost`).
+  Otherwise the error tells the model to ask the user for the address and not
+  to reach it another way. Until a review on 2026-10-21 it pointed to the
+  browser tool, which outside a chat with Google content opens loopback and LAN
+  pages without this check (that is how the agent looks at a local dev server);
+  that tool remains a route to such pages for a model that tries it unprompted.
 - At most 5 MiB of the decompressed body is read (`truncated` says so).
 - The window's browser (`electron/page-renderer.js`), used when plain HTTP
   gets a 403 or an unrun script page, is tried only after these checks pass and

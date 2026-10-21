@@ -17,7 +17,8 @@ import { publicAddress } from "./publicDownload";
  * public (lib/publicDownload.ts publicAddress), or the host is one the user's own message names. The connection is
  * pinned to those addresses, so a name that answers differently a moment later (DNS rebinding) changes nothing.
  * Redirects are followed by hand, at most five, and the body is read up to MAX_PAGE_BYTES, decompressed.
- * The browser tool is the way to pages on this machine or the local network that the user did not name.
+ * The refusal does not send the model to the browser tool, as it first did: outside a chat with Google content that
+ * tool opens loopback and LAN pages without asking whether the user named them, so the hint was a way around this.
  */
 
 export const MAX_PAGE_BYTES = 5 * 1024 * 1024;
@@ -52,7 +53,7 @@ export async function pageAddresses(url: URL, allowPrivate?: (host: string) => b
     : await dns.lookup(host, { all: true });
   if (!addresses.length) throw new Error(`${url.hostname} has no address.`);
   if (addresses.every(item => publicAddress(item.address)) || allowPrivate?.(url.hostname)) return addresses;
-  throw new PageAddressError(`${url.hostname} is on this computer or a private network, and fetch_page reads only public web addresses unless the user's own message names that host. Use the browser tool for a local or network page the user asked for; do not try another address for it.`);
+  throw new PageAddressError(`${url.hostname} is on this computer or a private network, and fetch_page reads only public web addresses unless the user's own message names that host. Do not reach it another way, by another address, the browser or a command; if the user wants this page, ask them to name its address in a message.`);
 }
 
 /** One GET to addresses already checked: the connection cannot go anywhere else, whatever DNS says by then. */
@@ -133,7 +134,9 @@ export function userNamedHost(conversationId: string, host: string): boolean {
     root = parent.parentConversationId;
   }
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const named = new RegExp(`(?<![a-z0-9.-])${escaped}(?![a-z0-9-])`, "i");
+  // A sentence may end after the host, but `example.com.au` or `localhost.log` does not name `example.com` or
+  // `localhost` (review of 2026-10-21: a dot followed by more of a name was accepted).
+  const named = new RegExp(`(?<![a-z0-9.-])${escaped}(?![a-z0-9-]|\\.[a-z0-9])`, "i");
   const rows = db().prepare("SELECT content FROM messages WHERE conversation_id=? AND role='user'").all(root) as { content: string }[];
   return rows.some(row => named.test(row.content));
 }
