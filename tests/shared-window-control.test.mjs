@@ -696,6 +696,30 @@ test('in a terminal window, session input still asks for typing and Enter, and s
   assert.equal(notepad.requiresApproval,false); assert.equal(notepad.warning,undefined); notepad.release();
 });
 
+test('in a terminal, typing and Enter approved over 15 s after the screen read still run: they ask, so they have the per-action bound', async () => {
+  // Review 2026-10-21: they kept session input's 15 s bound, so the user's own decision time expired them - approved after
+  // 20 s, canceled as [expired] "before execution", and three such approvals ended control.
+  const {bot,chat,id,temp,calls,data}=await setup();
+  globalThis.__sparkWindowInput.inspect=async()=>({hwnd:'123',pid:123,executable:'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'});
+  await setScreenControl(id,chat.id,bot.id,true,'session');
+  const entry=beginRun(chat.id,temp.path,'test','test-model');
+  cleanup.push(()=>{stopRun(entry.run.id);finishRun(entry.run.id,'stopped');entry.dispose();});
+  const context={bot,conversationId:chat.id,runId:entry.run.id,workspace:temp.path,signal:entry.controller.signal};
+  const read=async()=>{ for (let n=0;n<2;n++) updateSharedScreen(id,chat.id,data,bot.id); return (await readSharedScreen(chat.id,undefined,bot.id)).result.frame_id; };
+  const approveAfter=async(action,ms)=>{
+    const sending=executeTool('control_shared_window',{...action,frame_id:await read()},context);
+    const approval=await pending(chat.id);
+    globalThis.__sparkScreenShare.observed.capturedAt-=ms;
+    decideApproval(approval.id,entry.run.id,true);
+    return sending;
+  };
+  for (const action of [{action:'type',text:'git status'},{action:'key',key:'Enter'}])
+    assert.equal((await approveAfter(action,20_000)).result.sent,true,JSON.stringify(action));
+  assert.deepEqual(calls.map(call=>call.action.action),['type','key']);
+  await assert.rejects(approveAfter({action:'type',text:'dir'},60_001),/^Error: type canceled after approval: the observed frame expired \[expired\]\. No type was sent/);
+  assert.equal(calls.length,2);
+});
+
 test('terminal hosts are recognised by their executable, not by a window title', async () => {
   const { shellHostWindow } = await import('../lib/sharedScreen.ts');
   for (const path of ['C:\\Windows\\System32\\conhost.exe','C:\\Windows\\System32\\cmd.exe','C:\\Program Files\\PowerShell\\7\\pwsh.exe','C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe','C:\\Windows\\System32\\wsl.exe','C:\\Program Files\\Git\\usr\\bin\\mintty.exe','C:\\Windows\\System32\\OpenSSH\\ssh.exe','C:/x/WindowsTerminal.exe','C:\\x\\OpenConsole.exe'])

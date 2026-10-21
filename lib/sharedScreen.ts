@@ -12,7 +12,7 @@ type Thumbnail = { width: number; height: number; pixels: Buffer };
 type ThumbnailSlot = { promise: Promise<Thumbnail | null>; value?: Thumbnail | null };
 type Share = { id: string; conversationId: string; botId?: string; source: string; chrome?: boolean; updated: number; data?: string; frameThumbnail?: ThumbnailSlot; frameTarget?: Record<string, unknown>; frameRevision: number; frameGeneration: number; pausedAt?: number;
   inputVerification?: { minimumRevision: number | null; requestId?: string }; frameWaiters?: Set<() => void>;
-  observed?: { id: string; data: string; capturedAt: number; target?: Record<string, unknown>; thumbnail?: ThumbnailSlot }; control?: { sourceId: string; target: Record<string, unknown>; abort: AbortController; staleFailures: number; expiredFailures?: number; readPauses?: number; lastReadPauseAt?: number; inputApproval: ScreenInputApproval; shellHost?: boolean }; controlRevision?: number; busy?: boolean };
+  observed?: { id: string; data: string; capturedAt: number; target?: Record<string, unknown>; thumbnail?: ThumbnailSlot }; control?: { sourceId: string; target: Record<string, unknown>; abort: AbortController; staleFailures: number; expiredFailures?: number; readPauses?: number; lastReadPauseAt?: number; inputApproval: ScreenInputApproval; shellHost?: boolean }; controlRevision?: number; busy?: boolean; inputInFlight?: boolean };
 // A live stream does not make an old observation actionable indefinitely.
 const ACTION_OBSERVATION_MAX_AGE = 60_000;
 const SESSION_INPUT_OBSERVATION_MAX_AGE = 15_000;
@@ -22,8 +22,10 @@ const PAUSED_SOURCE_MAX_AGE = 5 * 60_000;
 // times in 50 s; each pause revoked control and the owner enabled it again 7 times, while the model kept failing with
 // "the user must enable window control" (audit, 2026-10-21). The pause still drops the image and the observation, so no
 // input can follow before Relay has read the page again, and the extension re-checks its document binding before any
-// input. Control still ends for an action in flight, a pause longer than 30 s, or a fourth read pause - each within two
-// minutes of the last - with no successful action between them. A native window's pause always ends it.
+// input. Control still ends for input in flight, a pause longer than 30 s, or a fourth read pause - each within two
+// minutes of the last - with no successful action between them. A native window's pause always ends it. "In flight" is
+// only the bridge's execute call (inputInFlight): share.busy also spans the approval wait and the result frame read, and
+// a read hiccup there ended the grant just the same (review, 2026-10-21).
 const CHROME_READ_PAUSES = new Set(["chrome_read_unavailable", "chrome_capture_gap", "chrome_image_too_large"]);
 const CHROME_CONTROL_PAUSE_MAX_MS = 30_000;
 const CHROME_CONTROL_READ_PAUSES = 3;
@@ -136,7 +138,7 @@ export function pauseSharedScreen(id: string, conversationId: string, botId?: st
 function pauseShare(share: Share, reason: string) {
   const control = share.control, first = share.pausedAt === undefined, now = Date.now();
   const recent = control?.lastReadPauseAt !== undefined && now - control.lastReadPauseAt <= CHROME_READ_PAUSE_WINDOW_MS;
-  const keep = Boolean(control && share.chrome && CHROME_READ_PAUSES.has(reason) && !share.busy && (first
+  const keep = Boolean(control && share.chrome && CHROME_READ_PAUSES.has(reason) && !share.inputInFlight && (first
     ? (recent ? control.readPauses ?? 0 : 0) < CHROME_CONTROL_READ_PAUSES : now - share.pausedAt! <= CHROME_CONTROL_PAUSE_MAX_MS));
   if (first) {
     const known = ["renderer_pause", "track_muted", "capture_timeout", "capture_unavailable", "minimized", "unavailable", "chrome_capture_gap", "chrome_read_unavailable", "chrome_image_too_large"];
@@ -298,14 +300,15 @@ const nativeFailureReasons: Record<string, string> = {
   pointer_denied: "Windows did not accept the pointer movement",
   scroll_incomplete: "Windows accepted only part of the scroll input",
 };
-function staleAction(share: Share, control: NonNullable<Share["control"]>, action: ScreenAction["action"], phase: "before_approval" | "after_approval", reason: StaleReason, observed: Share["observed"]): never {
+function staleAction(share: Share, control: NonNullable<Share["control"]>, action: ScreenAction["action"], phase: "before_approval" | "after_approval", reason: StaleReason, observed: Share["observed"], approved: boolean): never {
   // An expired observation means the model was slow, not that the page moved: it does not count toward the two-strike
   // pause for a changing window. On 20 October a page that never changed lost its control grant to two slow rounds.
   // It has its own, looser bound, so a model that never answers within the limit stops with a true explanation
   // instead of looping read -> [expired] until a run limit ends it.
   const expired = reason === "expired";
   const paused = expired ? (control.expiredFailures = (control.expiredFailures ?? 0) + 1) >= 3 : ++control.staleFailures >= 2;
-  const sessionConsent = action === "scroll" || control.inputApproval === "session";
+  // `approved`: this action asks the user (requiresApproval), which a terminal's typing and Enter do under session input too.
+  const sessionConsent = !approved;
   const diagnosticPhase = sessionConsent ? phase === "before_approval" ? "before_prepare" : "before_execution" : phase;
   const timing = sessionConsent ? phase === "before_approval" ? "before preparation" : "before execution" : phase === "before_approval" ? "before approval" : "after approval";
   // Structured diagnostics only: never pixels, window titles, IDs or typed text.
@@ -357,7 +360,9 @@ export function prepareScreenAction(conversationId: string, botId: string | unde
   // A native window and extension 0.3.4 keep 15 s.
   const chromeTarget = observed?.target as { relayTransport?: unknown; binding?: { scrollBound?: unknown } } | undefined;
   const chromeBound = control.sourceId.startsWith("chrome:") && chromeTarget?.relayTransport === "chrome" && chromeTarget.binding?.scrollBound === true;
-  const sessionInput = approvedAction.action !== "scroll" && control.inputApproval === "session";
+  // Terminal typing and Enter ask each time, so they get the per-action bound: the user's decision time counts against
+  // it, and 15 s left a typed command approved after 20 s canceled as [expired] (review, 2026-10-21).
+  const sessionInput = approvedAction.action !== "scroll" && control.inputApproval === "session" && !terminalInput;
   const aimed = approvedAction.action === "click" || approvedAction.action === "fill";
   const point = aimed && Number.isFinite(approvedAction.x) && Number.isFinite(approvedAction.y) ? { x: approvedAction.x!, y: approvedAction.y! } : undefined;
   const samePixels = () => Boolean(observed && (observed.data === share.data || framesAlike(observed.thumbnail?.value, share.frameThumbnail?.value, point)));
@@ -375,11 +380,12 @@ export function prepareScreenAction(conversationId: string, botId: string | unde
     for (let n = 0, pending = unsettled(); n < 3 && pending.length; n++, pending = unsettled()) await Promise.all(pending);
   };
   const before = !observed ? "missing_frame" : observed.id !== approvedAction.frame_id ? "frame_id_mismatch" : stalePixelsOrAge();
-  if (before) staleAction(share, control, approvedAction.action, "before_approval", before, observed);
+  if (before) staleAction(share, control, approvedAction.action, "before_approval", before, observed, requiresApproval);
   const actionTarget = control.sourceId.startsWith("chrome:") ? observed?.target : control.target;
   if (!actionTarget) throw new Error("Read a fresh Chrome tab frame before proposing input. No action was sent.");
   if (screenPicker()?.target?.()?.id !== control.sourceId) throw new Error(`${approvedAction.action} canceled before ${requiresApproval ? "approval" : "preparation"}: the shared window changed. No ${approvedAction.action} was sent. Enable control again.`);
   share.busy = true;
+  const generation = share.frameGeneration;
   const abort = signal ? AbortSignal.any([signal, control.abort.signal]) : control.abort.signal;
   return { source: share.source, signal: abort, requiresApproval, ...(warning ? { warning } : {}), immediateFrame: Boolean(host.__sparkScreenRequestFrame),
     async restoreFocus() {
@@ -402,14 +408,18 @@ export function prepareScreenAction(conversationId: string, botId: string | unde
       if ((requiresApproval || sessionInput && chromeBound && aimed) && unsettled().length) { await settleThumbnails(); abort.throwIfAborted(); }
       if (current(conversationId, botId) !== share || share.control !== control ||
         screenPicker()?.target?.()?.id !== control.sourceId) throw new Error(`${approvedAction.action} canceled ${requiresApproval ? "after approval" : "before execution"}: the screen or control permission changed. No ${approvedAction.action} was sent. Read it again.`);
-      if (share.pausedAt !== undefined) throw new Error(`${approvedAction.action} canceled ${requiresApproval ? "after approval" : "before execution"}: sharing paused meanwhile. No ${approvedAction.action} was sent. ${pausedScreenMessage(share)}`);
+      // A Chrome read pause during the approval wait keeps the grant but drops the observation. One that has already
+      // ended would otherwise surface as read_replaced and count toward revoking control.
+      if (share.pausedAt !== undefined || share.frameGeneration !== generation) throw new Error(`${approvedAction.action} canceled ${requiresApproval ? "after approval" : "before execution"}: sharing paused meanwhile. No ${approvedAction.action} was sent. ${share.pausedAt !== undefined ? pausedScreenMessage(share) : "Read the shared screen again before proposing another action."}`);
       const after = observed !== share.observed ? "read_replaced" : stalePixelsOrAge();
-      if (after) staleAction(share, control, approvedAction.action, "after_approval", after, observed);
+      if (after) staleAction(share, control, approvedAction.action, "after_approval", after, observed, requiresApproval);
       share.observed = undefined;
       const verification: NonNullable<Share["inputVerification"]> = { minimumRevision: null };
       share.inputVerification = verification;
       try {
-        const result = await bridge.execute(actionTarget, approvedAction, abort);
+        let result;
+        try { share.inputInFlight = true; result = await bridge.execute(actionTarget, approvedAction, abort); }
+        finally { share.inputInFlight = false; }
         finishFrameBarrier(share, verification);
         control.staleFailures = 0; control.expiredFailures = 0; control.readPauses = 0;
         return result;

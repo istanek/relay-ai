@@ -155,7 +155,9 @@ side-by-side control buttons. Static page contents do not by themselves pause
 sharing; Windows window availability is checked separately from frame delivery.
 Scroll and input explicitly allowed for the session tolerate changing pixels,
 such as a blinking caret, with the same window and control grant. Session clicks,
-typing and keys require an observation no older than 15 seconds. In a Chrome tab
+typing and keys require an observation no older than 15 seconds; typing and Enter
+in a terminal window, which ask each time, have the 60 seconds of an individual
+approval. In a Chrome tab
 with extension 0.3.5 or newer, which re-checks the page's scroll position before input,
 typing and keys accept an observation up to 60 seconds old, and clicks and fills
 too while the page still looks the same around the point. Individual
@@ -210,9 +212,11 @@ bringing Chrome to the front. Chrome's debugger notification banner is expected.
 to this chat and bot and do not survive restarting the app.
 When Chrome briefly supplies no image, the tab shows **Sharing paused** but keeps
 tab control: the old image is dropped and nothing is sent until the page has been
-read again. Control ends if that pause lasts over 30 seconds, an action was under
-way, or a fourth such pause comes without a successful action in between (within
-two minutes of the previous one). **Stop control** stays available while paused.
+read again. Control ends if that pause lasts over 30 seconds, comes while input
+is being sent, or is the fourth such pause without a successful action in between
+(within two minutes of the previous one). A pause while an approval is open keeps
+control, but cancels the approved action: the agent reads the page again and asks
+anew. **Stop control** stays available while paused.
 
 Same-origin navigation and reload preserve the connection, with a new image bound
 to the resulting page before more input. Cross-origin navigation, closing the tab

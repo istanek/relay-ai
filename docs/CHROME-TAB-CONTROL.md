@@ -103,8 +103,10 @@ nedáš **Reload**.
 Krátký výpadek snímku z Chromu už nebere povolení ovládat tab (20. 10. se sdílení za 50 s
 sedmkrát pozastavilo a uživatel musel ovládání sedmkrát znovu zapnout). Pauza dál zahodí starý
 obrázek, takže nic se nepošle, dokud Relay stránku znovu nepřečte. Povolení skončí, když pauza
-trvá déle než 30 s, když zrovna probíhala akce, nebo při čtvrté takové pauze za sebou bez úspěšné
-akce mezi nimi. **Stop control** jde během pauzy použít.
+trvá déle než 30 s, když se zrovna odesílal vstup, nebo při čtvrté takové pauze za sebou bez úspěšné
+akce mezi nimi. Pauza během čekání na schválení nebo při čtení snímku po akci povolení nebere;
+schválenou akci ale zruší (nepočítá se jako zastaralý pokus) a agent musí stránku přečíst znovu.
+**Stop control** jde během pauzy použít.
 
 Spárování: **Forget pairing** v rozšíření se k Relay dostane jen tehdy, když Relay zrovna čeká na
 čtení stránky; jinak popup napíše, že to Relay nepotvrdil. V Relay je nové **Share screen > Forget
@@ -138,8 +140,10 @@ beze změny; v Chromu s rozšířením 0.3.5+ psaní a klávesy hlídá rozší�
 - Read pauses keep the control grant (`lib/sharedScreen.ts`): `chrome_read_unavailable`,
   `chrome_capture_gap` and `chrome_image_too_large` drop the image, the observation and any
   post-input barrier, but not `share.control`. While paused, `control_shared_window` answers with
-  the paused message without counting a stale attempt. The grant still ends with an action in
-  flight (`busy`), a pause over 30 s (`screen.control.revoked` `pause_too_long`, checked on the next
+  the paused message without counting a stale attempt. The grant still ends with input in flight
+  (`inputInFlight`, only around the bridge's `execute`; `busy` also spans the approval wait and the
+  result frame read, and a pause there keeps the grant - the approved action is canceled by the
+  `frameGeneration` check, not counted as `read_replaced`), a pause over 30 s (`screen.control.revoked` `pause_too_long`, checked on the next
   access), the fourth read pause each within two minutes of the last without a successful action,
   or any other pause reason. Native windows always lose control on a pause.
 - Pairing truth: the bridge records, per automatic invitation, whether the extension asked for a
