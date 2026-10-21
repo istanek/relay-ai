@@ -1,7 +1,15 @@
-* text=auto
+# One line ending in every checkout. With only `text=auto`, core.autocrlf=true (Git for Windows' default) gave
+# Windows clones CRLF and other clones LF, and anything that compares file text - the bundled feature guide
+# above all - passed on one machine and failed on the other (audit 2026-10-21, item 2).
+# Batch files keep CRLF: cmd.exe misreads labels and `goto` in LF files.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
 *.sh text eol=lf
 *.command text eol=lf
 *.mjs text eol=lf
 *.yml text eol=lf
 *.png binary
 *.ico binary
+*.webp binary
+*.lnk binary

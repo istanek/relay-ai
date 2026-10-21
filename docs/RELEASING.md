@@ -8,6 +8,11 @@ Do not remove the private-data/credential audit to make a build pass.
 After changing the version or its release notes, run
 `node scripts/bundle-feature-guide.mjs` before testing/building. This updates the
 notes embedded in Settings > About; the feature-guide tests enforce that they match.
+Re-run it after the *last* edit to the notes: the tagged 2.1.0 notes gained a
+"Final checks" line after bundling, so About shipped different text from the tag.
+Results that should not ship belong in a file the bundler does not read. Line
+endings do not count as a change: the bundler and the test read both documents as
+LF, and `.gitattributes` checks text out as LF (batch files as CRLF).
 
 `scripts/release.mjs` creates separate architecture-specific artifacts and verifies
 the native canvas/sharp dependencies against `package-lock.json` integrity values.
