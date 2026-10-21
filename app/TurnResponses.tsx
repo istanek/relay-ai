@@ -61,6 +61,9 @@ function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, a
   // A coding timeline keeps its dispatch rounds as durable insertion points for the worker and subsequent review.
   const keepTimeline = Boolean(afterPart);
   const { visible, history, activeMessageId } = useMemo(() => presentResponses(parts, !done || preserveUpdates || keepTimeline), [parts, done, preserveUpdates, keepTimeline]);
+  // A round folded into Run activity at the end of the turn can still be being read aloud; its Stop is on the answer.
+  const answerId = [...visible].reverse().find(part => part.content.trim() && !part.withdrawn)?.id;
+  const folded = useMemo(() => history.filter(part => part.content.trim()).map(part => part.id), [history]);
   useEffect(() => { if (searchMessageId && history.some(part => part.id === searchMessageId && part.content.trim())) setHistoryOpen(true); }, [searchMessageId, history]);
   return <ChatArtifactContext.Provider value={artifactContext}>
     {visible.map(part => <Fragment key={part.id}><section className={part.content.trim() && !part.withdrawn ? "sp-bot-response" : undefined} data-bot-id={part.bot.id} data-response-id={part.id}
@@ -79,7 +82,7 @@ function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, a
         : part.content.trim() && <>
         <div className="sp-author"><BotAvatar bot={part.bot} /><strong>{part.bot.name}</strong>{!done && part.id === activeMessageId && <small>Working</small>}</div>
         <div className={`sp-reply${!done && part.id === activeMessageId ? " streaming" : ""}`}><ResponseText content={part.content} live={!done && part.id === activeMessageId} /></div>
-        <div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" iconOnly /><SpeechPlayback id={part.id} /></div>
+        <div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" iconOnly /><SpeechPlayback id={part.id} covers={part.id === answerId ? folded : undefined} /></div>
         {/* Flagged by the reviewer and kept: the correction is the next round, directly below this note. */}
         {part.corrected && <p className={styles.corrected} role="note">{part.corrected}</p>}
       </>}
