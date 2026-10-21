@@ -1,9 +1,8 @@
 {
   // `npm run typecheck` also type-checks these desktop files, which pass with checkJs as they are. Not strict: under
   // strict, the shell and the extension report several hundred implicit-any errors, which is a rewrite rather than
-  // a check. Add a file here once `tsc -p tsconfig.checkjs.json` passes with it; chrome-tab-bridge.js (4 errors, an
-  // untyped options object and server.address()) and relay-tab/client.js (2) are the next ones (audit 2026-10-21,
-  // item 40).
+  // a check. Add a file here once `tsc -p tsconfig.checkjs.json` passes with it. chrome-tab-bridge.js and
+  // relay-tab/client.js joined once JSDoc typed their options objects (audit 2026-10-21, item 40).
   "extends": "./tsconfig.desktop.json",
   "compilerOptions": {
     "checkJs": true,
@@ -12,12 +11,14 @@
   "include": [
     "electron/app-navigation.js",
     "electron/app-permissions.js",
+    "electron/chrome-tab-bridge.js",
     "electron/chrome-extension-package.js",
     "electron/desktop-platform.js",
     "electron/monitor-capture.js",
     "electron/portable-mode.js",
     "electron/screen-sharing.js",
     "electron/screen-transports.js",
-    "electron/window-catalog.js"
+    "electron/window-catalog.js",
+    "extensions/relay-tab/client.js"
   ]
 }

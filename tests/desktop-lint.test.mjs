@@ -27,6 +27,9 @@ test("typecheck reads the desktop files that pass checkJs, and would catch a typ
   const checked = json("tsconfig.checkjs.json");
   assert.equal(checked.compilerOptions.checkJs, true);
   for (const file of checked.include) assert.ok(existsSync(join(root, file)) && /^(?:electron|extensions)\/.+\.js$/.test(file), file);
+  // The Chrome bridge and the extension's client, which the audit named first, are checked too since their options
+  // objects got JSDoc (audit 2026-10-21, item 40).
+  for (const file of ["electron/chrome-tab-bridge.js", "extensions/relay-tab/client.js"]) assert.ok(checked.include.includes(file), file);
   // The same settings on a file with a mistake in it: the check is real, not a list nobody reads.
   const temp = tempWorkspace(); t.after(() => temp.cleanup());
   const folder = join(temp.path, "checkjs"); mkdirSync(folder);

@@ -177,7 +177,11 @@ const fillFrameCheck = `function(x, y, focused) {
 }`;
 
 /** Extension-only controller. Tests inject Chrome and HTTP; no arbitrary page JavaScript,
- * native input, active-tab switching, cookie access or arbitrary CDP transport. */
+ * native input, active-tab switching, cookie access or arbitrary CDP transport.
+ * chromeApi is the extension's `chrome` (storage, debugger, tabs, runtime) and is needed, though the signature's `= {}`
+ * makes it optional to TypeScript. It is untyped: the repository has no @types/chrome, and the tests hand in a fake.
+ * @param {{ chromeApi?: any, fetchImpl?: typeof fetch, cryptoApi?: Crypto, now?: () => number, commandTimeoutMs?: number,
+ *   pairingTimeoutMs?: number, scaleImage?: typeof scaleJpeg }=} options */
 export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi = globalThis.crypto, now = Date.now, commandTimeoutMs = 6000, pairingTimeoutMs = 20_000, scaleImage = scaleJpeg } = {}) {
   let current, revision = 0, lastError = '', disposed = false, lifecycle = Promise.resolve(), nativeOwner, remembered = null;
   let storageLifecycle = Promise.resolve(), automaticProbe, pendingMutation = 0, automaticGeneration = 0, automaticBlocked = false, connecting, browserPairing;
@@ -844,6 +848,8 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
         // Revocation is immediate; a stalled native attach must not block local
         // forgetting. Its late cleanup stays ahead of every replacement attach.
         void stop('', false).catch(() => {});
+        // Typed because the callback below assigns it: inferred, TypeScript sees only `undefined` and calls it never.
+        /** @type {ReturnType<typeof storedPairing>} */
         let trusted;
         await waitForStorage(storeExclusive(async () => {
           trusted = remembered;
