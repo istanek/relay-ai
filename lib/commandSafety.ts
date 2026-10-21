@@ -222,7 +222,7 @@ function appDataRoot(text: string): { match: RegExpMatchArray; wildcard: boolean
 // A wildcard that names the key files (*.env, config.*, *secrets*); a bare * or *.* is a whole-folder sweep, listed as passing.
 // Tried only where a word starts: from every character of a long word (a base64 blob) it took seconds.
 const GLOB = /(?<![^\s"'`,;|=\\/])[^\s"'`,;|=\\/]*[*?][^\s"'`,;|=\\/]*/g;
-const KEY_FILE_NAMES = ["config.env", "config.secrets.json"];
+const KEY_FILE_NAMES = ["config.env", "config.secrets.json", "config.secrets.mcp.json"];
 /**
  * Whether a wildcard (`*`, `?`) matches a whole name, case-insensitively. Not a regular expression: `.*` per star
  * backtracks exponentially, and twenty stars before an `x` took minutes; this walk is at most pattern × name.

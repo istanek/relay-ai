@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -11,14 +11,14 @@ import { prepareMcpLaunch } from "./mcpRuntime";
 import { cancelMcpAuthorization, mcpOAuthAuthorization, mcpOAuthFetch, mcpOAuthProvider, mcpOAuthRefreshable, mcpOAuthSecrets, mcpOAuthSignedIn, refuseMcpSignIn, signOutMcp, startMcpAuthorization } from "./mcpOAuth";
 import { hasRunningRun } from "./db";
 import { isSecretMarker } from "./secretStore";
-import { credentialFragments } from "./secretValues";
+import { credentialFragments, openSealed, sealCredentials, sealedIds } from "./secretValues";
 import { builtInMcpServers, EVERY_BUILT_IN_HIDDEN, hiddenBuiltInMcpServers, isBuiltInMcpServer } from "./mcpBuiltIn";
 import { savePictures, type McpPicture } from "./mcpImages";
 
 export type McpServerConfig = { id: string; name: string; enabled: boolean; transport: "stdio" | "http" | "sse"; url: string; command: string; args: string[]; cwd: string; env: Record<string, string>; token: string; sourceUrl?: string; requiredEnv?: string[]; publicEnv?: string[]; authentication?: "none" | "bearer" | "oauth" };
 /** stale: made with a sign-in that has since been replaced, kept only while an agent runs (startMcpSignIn). */
 type Session = { client: Client; fingerprint: string; toolCount: number; stale?: boolean };
-const shared = globalThis as typeof globalThis & { sparkMcpSessions?: Map<string, Session>; sparkMcpConnecting?: Map<string, Promise<Session>>; sparkMcpOpening?: Map<string, Client>; sparkMcpErrors?: Map<string, string>; sparkMcpGenerations?: Map<string, number>; sparkMcpControllers?: Map<string, AbortController> };
+const shared = globalThis as typeof globalThis & { sparkMcpSessions?: Map<string, Session>; sparkMcpConnecting?: Map<string, Promise<Session>>; sparkMcpOpening?: Map<string, Client>; sparkMcpErrors?: Map<string, string>; sparkMcpGenerations?: Map<string, number>; sparkMcpControllers?: Map<string, AbortController>; sparkMcpShownKey?: Buffer };
 const sessions = () => shared.sparkMcpSessions ??= new Map();
 const connecting = () => shared.sparkMcpConnecting ??= new Map();
 const errors = () => shared.sparkMcpErrors ??= new Map();
@@ -56,7 +56,8 @@ export function mcpServers(): McpServerConfig[] {
 /**
  * A server as it can be used now: a token or env value still marked as saved in the encrypted store (a start that could
  * not open it, lib/secretStore.ts) is no credential, so it is neither sent nor counted. The raw configuration keeps the
- * marker, so a save carries it back.
+ * marker, so a save carries it back. A placeholder for a key in the address or arguments that did not open stays where
+ * it is and counts as missing (mcpRequirements).
  */
 function usable(server: McpServerConfig): McpServerConfig {
   return { ...server, token: isSecretMarker(server.token) ? "" : server.token, env: Object.fromEntries(Object.entries(server.env || {}).filter(([, value]) => !isSecretMarker(value))) };
@@ -65,10 +66,21 @@ function usable(server: McpServerConfig): McpServerConfig {
 function redact(text: string) {
   // A key typed into the address or the arguments too (lib/secretValues.ts): a server echoes its command line on a failed start.
   const servers = mcpServers();
-  for (const server of servers) for (const value of [server.token, ...Object.values(server.env), ...credentialFragments(server.url, server.args)]) if (value && value.length >= 4) text = text.replaceAll(value, "[redacted]");
+  // Both as found and as written there (percent-encoded in an address, say), longest first.
+  const values = servers.flatMap(server => [server.token, ...Object.values(server.env), ...credentialFragments(server.url, server.args), ...Object.values(shown(server).values)]);
+  for (const value of values.sort((a, b) => (b?.length ?? 0) - (a?.length ?? 0))) if (value && value.length >= 4) text = text.replaceAll(value, "[redacted]");
   for (const value of mcpOAuthSecrets(servers.filter(server => server.authentication === "oauth"))) text = text.replaceAll(value, "[redacted]");
   return text;
 }
+/**
+ * Settings is shown a key written into the address or arguments as a placeholder (lib/secretValues.ts), never the key,
+ * and a placeholder it sends back stands for the key it replaced (saveMcpServer). The ids come from the value under a
+ * key this process picked, so they need no storage, and a form left open while the key changed no longer matches: it
+ * is refused rather than putting one key where another was.
+ */
+const shownId = (id: string) => (value: string) => createHmac("sha256", shared.sparkMcpShownKey ??= randomBytes(32)).update(`${id}\0${value}`).digest("hex").slice(0, 8);
+const shown = (server: Pick<McpServerConfig, "id" | "url" | "args">) => sealCredentials(server.url || "", server.args || [], shownId(server.id));
+const originOf = (url: string) => { try { return new URL(url).origin; } catch { return ""; } };
 /** OAuth applies to remote servers; a sign-in is bound to the URL it was made for (lib/mcpOAuth.ts). */
 const usesOAuth = (server: McpServerConfig) => server.authentication === "oauth" && server.transport !== "stdio";
 function safeError(error: unknown) {
@@ -92,13 +104,16 @@ function signInFailure(server: McpServerConfig | undefined, error: unknown): str
 export function mcpRequirements(configured: McpServerConfig) {
   const server = usable(configured), missing = (server.requiredEnv || []).filter(name => !server.env[name]?.trim());
   if (server.authentication === "bearer" && !server.token) missing.push("Bearer token");
+  // A key cut out of the address or arguments that the encrypted store did not open at this start: launched with the
+  // placeholder in its place, the server would only fail.
+  if ((server.transport === "stdio" ? server.args || [] : [server.url || ""]).some(value => sealedIds(value).length)) missing.push(server.transport === "stdio" ? "the key in its arguments" : "the key in its URL");
   // oauth: still needs an OAuth sign-in, which only the user starts (Settings → Sign in).
   return { missing, oauth: server.authentication === "oauth" && !(usesOAuth(server) && mcpOAuthSignedIn(server.id, server.url)) };
 }
 export function publicMcpServers() {
   return mcpServers().map(usable).map(({ token, env, ...server }) => {
-    const requirements = mcpRequirements({ ...server, token, env }), authorization = mcpOAuthAuthorization(server.id);
-    return { ...server, tokenConfigured: Boolean(token), envNames: Object.keys(env),
+    const requirements = mcpRequirements({ ...server, token, env }), authorization = mcpOAuthAuthorization(server.id), { url, args } = shown(server);
+    return { ...server, url, args, tokenConfigured: Boolean(token), envNames: Object.keys(env),
     // Addresses and other plain settings, so Settings can show and edit them. saveMcpServer keeps credential-shaped
     // names out of this list, and every other environment value stays where it is.
     publicEnvValues: Object.fromEntries((server.publicEnv || []).map(name => [name, env[name] ?? ""])),
@@ -134,6 +149,20 @@ export async function saveMcpServer(value: Record<string, unknown>, createOnly =
   if (server.sourceUrl) { const source = new URL(server.sourceUrl); if (!["http:", "https:"].includes(source.protocol) || source.username || source.password) throw new Error("Use a public HTTP(S) documentation URL."); }
   if (!Array.isArray(value.args) || value.args.length > 64) throw new Error("Arguments must be a JSON array of up to 64 strings.");
   server.args = value.args.map(arg => { if (typeof arg !== "string" || arg.length > 4096 || arg.includes("\0")) throw new Error("Invalid process argument."); return arg; });
+  // A placeholder Settings showed for a key in the address or arguments (publicMcpServers) stands for that key. One that
+  // stands for nothing this server has is refused: saved as text it could never work, and with it an agent's create
+  // (createOnly, no previous server) cannot reach a stored key. One the saved configuration itself still holds (a key
+  // the encrypted store did not open at this start) is kept as it is.
+  const known = previous ? shown(previous).values : {}, kept = new Set(previous ? [previous.url || "", ...(previous.args || [])].flatMap(sealedIds) : []);
+  const restore = (written: string) => {
+    const opened = openSealed(written, known);
+    if (opened.unresolved.some(id => !kept.has(id))) throw new Error("A saved key in this server's URL or arguments was not recognised. Type the key again where it goes.");
+    return opened.text;
+  };
+  // A key in the URL counts whether it opened or not: one that did not may open at a later start, and must not then go
+  // to an address it was never typed for (the token's rule, whose marker counts the same way).
+  const keyInUrl = sealedIds(server.url).some(id => Object.hasOwn(known, id) || kept.has(id));
+  server.url = restore(server.url); server.args = server.args.map(restore);
   if (value.env !== undefined) {
     if (!value.env || typeof value.env !== "object" || Array.isArray(value.env) || Object.keys(value.env).length > 64) throw new Error("Environment must be a JSON object.");
     server.env = {};
@@ -157,6 +186,8 @@ export async function saveMcpServer(value: Record<string, unknown>, createOnly =
     let url: URL; try { url = new URL(server.url); } catch { throw new Error("Enter a full MCP endpoint URL."); }
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.hash) throw new Error("Use an HTTP(S) MCP URL without embedded credentials or fragments.");
     if (previous?.token && previous.url && new URL(previous.url).origin !== url.origin && !value.token && value.removeToken !== true) throw new Error("Server address changed. Re-enter or remove the token.");
+    // The same rule for a key kept in the address: it is never sent to another server unless typed again for it.
+    if (keyInUrl && originOf(previous!.url) !== url.origin) throw new Error("Server address changed. Type the key in its URL again.");
   } else if (!server.command) throw new Error("Enter the MCP server executable.");
   // A built-in that is edited becomes a stored server of its own; the merge then leaves it alone.
   const stored = storedMcpServers();

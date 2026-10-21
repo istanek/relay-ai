@@ -422,12 +422,22 @@ the tokens here and asks the server to revoke them. When the server stops accept
 and says to try later. A sign-in you finish while an agent is working does not interrupt it. Sign-in needs
 the desktop app.
 
+**A key written into a server's address or arguments** — a hosted URL with the key in it,
+`--api-key=…`, an `Authorization: Bearer …` header — is kept with your other keys, not in the
+configuration file. Settings shows `saved-secret-…` where it stands: leave that in place to keep the
+key, or type the key over it to replace it. Change the server's address and a key kept in it has to
+be typed again, as with a bearer token. A key inside a plain web address among a local process's
+arguments (`mcp-remote https://…`) is not recognised and stays in the file as typed: add such a
+server by its URL instead.
+
 **ComfyUI is already there, switched off.** Settings > Accounts and MCP lists it, pointed at the
 usual `http://127.0.0.1:8188`. Start ComfyUI, choose Edit, turn on **Enabled for agent** and save,
 then choose Connect, and the app fetches what the server needs on its own; nothing is downloaded
 before that. It stays off until you turn it on, because once it is on the agent can start it, and
-the first start installs its Python packages. If yours runs on another machine or port, change
-the address in the same place. You can also disable or remove it, and it stays gone.
+the first start installs its Python packages: the versions it pins, and everything else as PyPI
+had it early on 8 October 2026 (UTC), so every installation gets the same set. If yours runs on
+another machine or port, change the address in the same place. You can also disable or remove it,
+and it stays gone.
 
 That server **runs your workflows and brings none of its own**, so until there is at least one
 workflow in the folder named under *Server settings*, its two tools have nothing to run. Export a
