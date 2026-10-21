@@ -33,7 +33,8 @@ chat history, personal memory, models or external skills are distributed.
 
 Keys you save (connections, Jev, search, Hugging Face, MCP servers) are encrypted
 with the operating system's key store (DPAPI on Windows, Keychain on macOS) in
-`config.secrets.json` in your profile; `config.env` keeps only a
+`config.secrets.json` in your profile (a key in an MCP server's address or
+arguments in `config.secrets.mcp.json`); `config.env` keeps only a
 `saved-encrypted:NAME` marker for each. This protects a copied profile or backup
 and the file read as text, not against another program running as you, which can
 ask the OS to decrypt them; a model's command that reaches for these files or that

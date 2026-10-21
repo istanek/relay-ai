@@ -1,5 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
 import { closeDb } from "../lib/db.ts";
@@ -164,6 +165,34 @@ test("Settings is shown placeholders, and what it sends back keeps, replaces or 
   await assert.rejects(saveMcpServer({ id: "planted", name: "Planted", enabled: true, transport: "stdio", command: "npx", args: ["-y", "some-server", shown().hosted.url] }, true), /not recognised/);
   assert.deepEqual(mcpServers().map(server => server.id), ["hosted", "remote"]);
   assert.equal(mcpServers()[0].url, url);
+});
+
+// Review of 2026-10-21: the address rule counted only a key that opened. One the encrypted store did not open at this
+// start (a store kept aside) could be moved to another address, and when the store opened again at a later start the
+// key went there without ever being typed for it. An unopened token's marker always counted.
+test("a key in the URL that did not open is not moved to another address either", async () => {
+  setup();
+  const url = "https://mcp.zapier.example/api/mcp/s/saved-secret-0123abcd/mcp";
+  process.env.SPARK_MCP_SERVERS = Buffer.from(JSON.stringify([{ id: "hosted", name: "Hosted", enabled: true, transport: "http", url, command: "", args: [], cwd: "", env: {}, token: "" }])).toString("base64");
+  const shown = publicMcpServers()[0];
+  assert.equal(shown.url, url, "the placeholder as config.env has it: there is no key behind it to show");
+  await assert.rejects(saveMcpServer({ ...shown, url: url.replace("mcp.zapier.example", "elsewhere.example") }), /Server address changed\. Type the key in its URL again/);
+  assert.equal(mcpServers()[0].url, url);
+  // The same address, or another path on it, keeps the placeholder for the key to open there.
+  await saveMcpServer({ ...shown, name: "Renamed", url: `${url}?mode=fast` });
+  assert.deepEqual(mcpServers().map(server => [server.name, server.url]), [["Renamed", `${url}?mode=fast`]]);
+});
+
+// Review of 2026-10-21: the Settings note said every key in a stdio server's arguments is kept encrypted.
+test("the Settings note says which keys in the arguments are kept, and that one in a plain URL argument is not", () => {
+  const args = ["-y", "mcp-remote", `https://mcp.zapier.example/api/mcp/s/${pathKey}/mcp`];
+  assert.deepEqual(credentialFragments("", args), [], "a key in a URL argument no credential flag names is not found");
+  assert.deepEqual(sealCredentials("", args, numbered()).args, args, "so it is not cut out and stays plain text");
+  const source = readFileSync(new URL("../app/IntegrationsSettings.tsx", import.meta.url), "utf8");
+  const note = /Put keys in Environment[^<]*/.exec(source)?.[0] ?? "";
+  assert.match(note, /One inside a plain URL argument is not recognised and stays plain text/);
+  assert.match(note, /--api-key or --token, in NAME_KEY=… or in an Authorization header is kept the same way/);
+  assert.doesNotMatch(note, /A key in the arguments is kept/);
 });
 
 test("a key written percent-encoded in an address is masked as written, in the log and in a server's own error output", async () => {

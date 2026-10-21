@@ -159,7 +159,9 @@ export async function saveMcpServer(value: Record<string, unknown>, createOnly =
     if (opened.unresolved.some(id => !kept.has(id))) throw new Error("A saved key in this server's URL or arguments was not recognised. Type the key again where it goes.");
     return opened.text;
   };
-  const keyInUrl = sealedIds(server.url).some(id => Object.hasOwn(known, id));
+  // A key in the URL counts whether it opened or not: one that did not may open at a later start, and must not then go
+  // to an address it was never typed for (the token's rule, whose marker counts the same way).
+  const keyInUrl = sealedIds(server.url).some(id => Object.hasOwn(known, id) || kept.has(id));
   server.url = restore(server.url); server.args = server.args.map(restore);
   if (value.env !== undefined) {
     if (!value.env || typeof value.env !== "object" || Array.isArray(value.env) || Object.keys(value.env).length > 64) throw new Error("Environment must be a JSON object.");

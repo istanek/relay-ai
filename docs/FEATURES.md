@@ -423,7 +423,9 @@ the desktop app.
 `--api-key=…`, an `Authorization: Bearer …` header — is kept with your other keys, not in the
 configuration file. Settings shows `saved-secret-…` where it stands: leave that in place to keep the
 key, or type the key over it to replace it. Change the server's address and a key kept in it has to
-be typed again, as with a bearer token.
+be typed again, as with a bearer token. A key inside a plain web address among a local process's
+arguments (`mcp-remote https://…`) is not recognised and stays in the file as typed: add such a
+server by its URL instead.
 
 **ComfyUI is already there, switched off.** Settings > Accounts and MCP lists it, pointed at the
 usual `http://127.0.0.1:8188`. Start ComfyUI, choose Edit, turn on **Enabled for agent** and save,

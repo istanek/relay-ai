@@ -97,8 +97,9 @@ In the desktop app config.env holds no key, only `saved-encrypted:NAME`
 markers: saved keys are in `config.secrets.json`, encrypted with `safeStorage`
 (DPAPI on Windows), so a command that prints config.env or copies the profile
 finds none. A key typed into an MCP server's address or arguments instead of
-its token or env is kept there too since 2026-10-21, with a `saved-secret-<id>`
-placeholder left in `config.env` (docs/ARCHITECTURE-DATA.md, "Keys at rest");
+its token or env is kept encrypted too since 2026-10-21, in
+`config.secrets.mcp.json`, with a `saved-secret-<id>` placeholder left in
+`config.env` (docs/ARCHITECTURE-DATA.md, "Keys at rest");
 one in a bare URL argument that no credential flag names is not recognised and
 stays plain text. A command still runs as the user, and DPAPI decrypts for any process
 of that user, so the store is not a boundary against it. `lib/commandSafety.ts`

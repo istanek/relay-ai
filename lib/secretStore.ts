@@ -8,7 +8,8 @@ import { credentialFragments, openSealed, sealCredentials, sealedIds, sealedMark
  * Keys at rest. The keys the app saves (connection keys LLM_<ID>_KEY, Jev, search, Hugging Face, and each MCP server's
  * token, env values and any key written into its address or arguments) are encrypted with the operating system's key
  * store: Electron's safeStorage, which is DPAPI on Windows and the Keychain on macOS, through the bridge
- * electron/main.js installs for the Google vault too. config.secrets.json beside config.env holds only ciphertext.
+ * electron/main.js installs for the Google vault too. config.secrets.json beside config.env holds only ciphertext, and
+ * so does config.secrets.mcp.json, which holds the keys cut out of MCP addresses and arguments (MCP_KEYS_FILE below).
  * config.env keeps a marker in place of each key (`NAME=saved-encrypted:NAME`) and the MCP servers' configuration with
  * markers in place of their token and env values and a `saved-secret-<id>` placeholder where a key stood in an address
  * or an argument (lib/secretValues.ts, 2026-10-21).
@@ -37,8 +38,17 @@ import { credentialFragments, openSealed, sealCredentials, sealedIds, sealedMark
  * than the profile's own config.env stay plain inputs: never migrated, never rewritten here.
  */
 export const SECRET_STORE_FILE = "config.secrets.json";
+/**
+ * The keys cut out of MCP addresses and arguments (each server's `fragments`) live in a store file of their own, in the
+ * same format (review of 2026-10-21). Releases 1.1.0 to 2.1.0 open config.secrets.json at every start and save and
+ * write each server's SPARK_MCP_SECRETS entry back with only its token and env, so a key kept there was gone after a
+ * rollback, and the placeholder config.env still names opened nothing ever again. They never open this file, and its
+ * kept-aside copies (config.secrets.mcp.unreadable-….json) are not the ones they recover and delete. readStore and
+ * writeStore join and split the two, so everything else sees one store.
+ */
+export const MCP_KEYS_FILE = "config.secrets.mcp.json";
 const FORMAT = "spark-chat-secrets";
-const UNREADABLE = /^config\.secrets\.unreadable-[\w-]+\.json$/;
+const UNREADABLE = /^config\.secrets(?:\.mcp)?\.unreadable-[\w-]+\.json$/;
 const MCP = "SPARK_MCP_SERVERS", MCP_SECRETS = "SPARK_MCP_SECRETS";
 const MARK = "saved-encrypted:";
 /** Hugging Face downloads send any token they find; see the header. */
@@ -99,14 +109,14 @@ export function replaceFile(path: string, content: string | Buffer) {
   finally { try { unlinkSync(temp); } catch { /* Already renamed. */ } }
 }
 
-type Target = { storage: SecureStorage; config: string; file: string };
+type Target = { storage: SecureStorage; config: string; file: string; keys: string };
 const samePath = (a: string, b: string) => { const x = resolve(a), y = resolve(b); return process.platform === "win32" ? x.toLowerCase() === y.toLowerCase() : x === y; };
 function target(): Target | PlaintextReason {
   const storage = host.__sparkChatSecureStorage, profile = host.__sparkChatProfileConfigFile, config = configPath();
   if (!storage || !profile) return "no-desktop";
   if (!samePath(config, profile)) return "custom-config";
   try { if (storage.isAvailable() !== true) return "unavailable"; } catch { return "unavailable"; }
-  return { storage, config, file: join(dirname(config), SECRET_STORE_FILE) };
+  return { storage, config, file: join(dirname(config), SECRET_STORE_FILE), keys: join(dirname(config), MCP_KEYS_FILE) };
 }
 
 /** The store exists but does not decrypt or parse: another user or computer, a deleted Local State, or a damaged file. */
@@ -125,14 +135,44 @@ function readStoreFile(storage: SecureStorage, path: string): Record<string, str
   } catch { throw new LockedStore("The key store cannot be decrypted by this user on this computer."); }
 }
 
-function writeStore(t: Target, values: Record<string, string>) {
+function writeStoreFile(storage: SecureStorage, path: string, values: Record<string, string>) {
   const plain = JSON.stringify(Object.fromEntries(Object.entries(values).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)));
   let data: string;
   // Read back before any plain copy goes: a key is never left only in a file nobody can decrypt. Fixed messages: an
   // error from the OS store never carries a value into a log or a response.
-  try { data = t.storage.encrypt(plain); if (typeof data !== "string" || !data || t.storage.decrypt(data) !== plain) throw new Error("round trip"); }
+  try { data = storage.encrypt(plain); if (typeof data !== "string" || !data || storage.decrypt(data) !== plain) throw new Error("round trip"); }
   catch { throw new Error("The operating system's key store did not save the keys."); }
-  replaceFile(t.file, `${JSON.stringify({ format: FORMAT, version: 1, cipher: "electron-safeStorage", data })}\n`);
+  replaceFile(path, `${JSON.stringify({ format: FORMAT, version: 1, cipher: "electron-safeStorage", data })}\n`);
+}
+
+/** The MCP keys file's servers put back into the store's SPARK_MCP_SECRETS, each beside its token and env. */
+function withFragments(values: Record<string, string>, keys: Record<string, string> | null): Record<string, string> {
+  const fragments = parseSecrets(keys?.[MCP_SECRETS]);
+  if (!Object.keys(fragments).length) return values;
+  const joined = { ...values }, secrets = parseSecrets(values[MCP_SECRETS]);
+  for (const [id, secret] of Object.entries(fragments)) if (secret.fragments) { const into = secrets[id] ??= {}; into.fragments = { ...secret.fragments, ...into.fragments }; }
+  putMcp(joined, secrets);
+  return joined;
+}
+/** Both files as one map (MCP_KEYS_FILE); either one that does not open throws, as readStoreFile does. */
+function readStore(t: Target): Record<string, string> | null {
+  const values = readStoreFile(t.storage, t.file), keys = readStoreFile(t.storage, t.keys);
+  return values || keys ? withFragments(values ?? {}, keys) : null;
+}
+/**
+ * The keys of MCP addresses and arguments into MCP_KEYS_FILE, everything else into config.secrets.json. The keys file
+ * goes first and is written once it has held a key, so whichever write fails, a placeholder config.env still names
+ * opens: loadSecrets keeps every one config.env names and secretWrites every one the store held (keepFragments).
+ */
+function writeStore(t: Target, values: Record<string, string>) {
+  const rest = { ...values }, secrets = parseSecrets(values[MCP_SECRETS]), keys: McpSecrets = {};
+  for (const [id, { fragments, ...secret }] of Object.entries(secrets)) {
+    if (fragments && Object.keys(fragments).length) keys[id] = { fragments };
+    if (secret.token !== undefined || secret.env) secrets[id] = secret; else delete secrets[id];
+  }
+  putMcp(rest, secrets);
+  if (Object.keys(keys).length || existsSync(/* turbopackIgnore: true */ t.keys)) writeStoreFile(t.storage, t.keys, Object.keys(keys).length ? { [MCP_SECRETS]: JSON.stringify(keys) } : {});
+  writeStoreFile(t.storage, t.file, rest);
 }
 
 /** Whether the OS store encrypts and decrypts at all right now: a store that does not open while this works was made elsewhere. */
@@ -140,11 +180,14 @@ function roundTrips(storage: SecureStorage) {
   try { const probe = randomUUID(); return storage.decrypt(storage.encrypt(probe)) === probe; } catch { return false; }
 }
 
-/** Renamed, never overwritten or deleted while it does not open: its keys may open again (a restored Local State). */
-function setAside(t: Target) {
+/**
+ * Renamed, never overwritten or deleted while it does not open: its keys may open again (a restored Local State).
+ * config.secrets.json becomes config.secrets.unreadable-….json, MCP_KEYS_FILE config.secrets.mcp.unreadable-….json.
+ */
+function setAside(file: string) {
   const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
-  const kept = join(dirname(t.file), `config.secrets.unreadable-${stamp}-${randomUUID().slice(0, 8)}.json`);
-  renameSync(t.file, kept);
+  const kept = join(dirname(file), `${basename(file, ".json")}.unreadable-${stamp}-${randomUUID().slice(0, 8)}.json`);
+  renameSync(file, kept);
   log("warn", "secrets.store_set_aside", { kept: basename(kept) });
 }
 const keptAside = (t: Target) => { try { return readdirSync(dirname(t.file)).filter(name => UNREADABLE.test(name)).sort().reverse().slice(0, 8); } catch { return []; } };
@@ -234,6 +277,20 @@ function mergeMcp(raw: string, stored: McpSecrets) {
 function putMcp(next: Record<string, string>, secrets: McpSecrets) {
   if (Object.keys(secrets).length) next[MCP_SECRETS] = JSON.stringify(secrets); else delete next[MCP_SECRETS];
 }
+/**
+ * A save keeps every key the store held for an address or arguments beside the ones it writes. config.env is renamed
+ * after the store is written: when that fails (another program holds it) or the app stops in between, its placeholders
+ * still name the keys the save replaced. Unlike a token's or an env value's marker, which names its place, a placeholder
+ * names its value. The next start keeps only what config.env names (loadSecrets' mergeMcp).
+ */
+function keepFragments(secrets: McpSecrets, before: McpSecrets): McpSecrets {
+  for (const [id, secret] of Object.entries(before)) {
+    if (!secret.fragments || !Object.keys(secret.fragments).length) continue;
+    const into = secrets[id] ??= {};
+    into.fragments = { ...secret.fragments, ...into.fragments };
+  }
+  return secrets;
+}
 
 // ---- config.env as electron/main.js reads it: no comment, the whole left side is the name, the value trimmed, the first line of a name wins.
 type Line = { bytes: Buffer; name: string | null; value: string; first: boolean; prefix: string; eol: string };
@@ -316,15 +373,22 @@ export function loadSecrets(): SecretProtection {
   };
   if (typeof t === "string") return unopened(t, "secrets.plaintext", { reason: t });
 
-  let stored: Record<string, string>;
-  try { stored = readStoreFile(t.storage, t.file) ?? {}; }
-  catch (error) {
-    if (!(error instanceof LockedStore)) return unopened("read-failed", "secrets.store_read_failed", { store: basename(t.file) });
-    // The OS store itself fails: not this file's fault, so it stays where it is.
-    if (!roundTrips(t.storage)) return unopened("unavailable", "secrets.plaintext", { reason: "unavailable", store: basename(t.file) });
-    log("warn", "secrets.store_unreadable", { store: basename(t.file) });
-    try { setAside(t); } catch { return unopened("read-failed", "secrets.store_read_failed", { store: basename(t.file) }); }
-    stored = {};
+  // The store, then the MCP keys file: each one that does not decrypt is kept aside on its own. This change's first
+  // version kept the MCP keys in the store itself (`inStore`), where a store-era release prunes them: written out below.
+  let stored: Record<string, string> = {}, inStore = false;
+  for (const file of [t.file, t.keys]) {
+    let values: Record<string, string> | null;
+    try { values = readStoreFile(t.storage, file); }
+    catch (error) {
+      if (!(error instanceof LockedStore)) return unopened("read-failed", "secrets.store_read_failed", { store: basename(file) });
+      // The OS store itself fails: not this file's fault, so it stays where it is.
+      if (!roundTrips(t.storage)) return unopened("unavailable", "secrets.plaintext", { reason: "unavailable", store: basename(file) });
+      log("warn", "secrets.store_unreadable", { store: basename(file) });
+      try { setAside(file); } catch { return unopened("read-failed", "secrets.store_read_failed", { store: basename(file) }); }
+      values = null;
+    }
+    if (file === t.file) inStore = Object.values(parseSecrets(values?.[MCP_SECRETS])).some(secret => secret?.fragments);
+    stored = file === t.file ? values ?? {} : withFragments(stored, values);
   }
 
   // What the file holds, for a start whose write fails: Diagnostics then counts only keys that really are encrypted.
@@ -405,7 +469,7 @@ export function loadSecrets(): SecretProtection {
   const appends = Object.keys(next).filter(name => SECRET_NAME.test(name) && !UNMARKED.has(name) && !lined.has(name)).sort().map(name => `${name}=${secretMarker(name)}`);
   if (mcpAppend !== null) appends.push(`${MCP}=${mcpAppend}`);
 
-  const changed = JSON.stringify(Object.entries(next).sort()) !== JSON.stringify(Object.entries(original).sort()) || legacy !== undefined || recoveredFiles.length > 0;
+  const changed = JSON.stringify(Object.entries(next).sort()) !== JSON.stringify(Object.entries(original).sort()) || legacy !== undefined || recoveredFiles.length > 0 || inStore;
   let saved = !changed;
   try {
     if (changed) { writeStore(t, next); saved = true; }
@@ -562,7 +626,7 @@ export function secretWrites(values: Record<string, string>, cleared: Iterable<s
   }
   if (typeof t !== "string" && (recorded.state === "opened" || recorded.state === "failed")) {
     let current: Record<string, string>;
-    try { current = readStoreFile(t.storage, t.file) ?? {}; }
+    try { current = readStore(t) ?? {}; }
     catch (error) {
       log("warn", "secrets.store_read_failed", { store: basename(t.file), at: "save" });
       throw new Error(error instanceof LockedStore
@@ -578,7 +642,7 @@ export function secretWrites(values: Record<string, string>, cleared: Iterable<s
         const merged = value ? mergeMcp(value, parseSecrets(current[MCP_SECRETS])) : null;
         if (!value) { if (next[MCP_SECRETS]) removed.push(MCP); delete next[MCP_SECRETS]; file.set(name, ""); env[name] = ""; }
         else if (!merged) { file.set(name, value); env[name] = value; }
-        else { putMcp(next, merged.secrets); file.set(name, merged.config); env[name] = merged.joined; mcpUnopened = merged.unopened > 0; }
+        else { putMcp(next, keepFragments(merged.secrets, parseSecrets(current[MCP_SECRETS]))); file.set(name, merged.config); env[name] = merged.joined; mcpUnopened = merged.unopened > 0; }
         continue;
       }
       const source = markerTarget(value);
