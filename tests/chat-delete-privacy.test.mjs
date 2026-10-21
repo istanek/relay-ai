@@ -40,10 +40,33 @@ test("a deleted chat's words are gone from the database file, and only the dated
   assert.ok(readFileSync(join(backupFolder(), backup.file)).includes(marker), "the backup taken before still holds it, as the dialog says");
 });
 
-test("the delete dialog says the daily backups keep a deleted chat, for how long", () => {
+// Review of 2026-10-21: the test above closed the database before reading, which the app does only on quit.
+test("while the app keeps the database open, neither the file nor its -wal still holds a deleted chat", () => {
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
+  process.env.SPARK_CHAT_DB = join(temp.path, "spark-chat.db");
+  closeDb();
+  const marker = "Wvplivewalfixture4402";
+  createConversation("Kept chat");
+  const doomed = createConversation(`Chat with ${marker}`);
+  for (let index = 0; index < 20; index++) addMessage(doomed.id, "user", `Here is my key ${marker} number ${index} ${"padding ".repeat(40)}`);
+  deleteConversation(doomed.id);
+  for (const file of [dbPath(), `${dbPath()}-wal`]) {
+    if (!existsSync(file)) continue;
+    const bytes = readFileSync(file);
+    for (const form of [marker, marker.toLowerCase()]) assert.equal(bytes.includes(form), false, `no trace of ${form} in ${file}`);
+  }
+});
+
+// Review of 2026-10-21: the dialog said "up to 7 days", but KEEP counts copies, taken only on days the app starts, and a
+// restore sets the replaced database aside for good.
+test("the delete dialog says which backups keep a deleted chat", () => {
   const page = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
   const dialog = page.slice(page.indexOf("<h2>Delete this chat?</h2>"), page.indexOf("</footer>", page.indexOf("<h2>Delete this chat?</h2>")));
   assert.ok(dialog.length > 0);
-  assert.match(dialog.replace(/\s+/g, " "), new RegExp(`backups[^.]*${KEEP} days`), "the retention in the dialog is the one lib/dbBackup.ts keeps");
-  assert.doesNotMatch(dialog.replace(/\s+/g, " "), /The messages and the run records go\./, "not the old claim that they are simply gone");
+  const text = dialog.replace(/\s+/g, " ");
+  assert.match(text, new RegExp(`last ${KEEP} daily backups`), "the count lib/dbBackup.ts keeps");
+  assert.match(text, /each day the app starts/, "and when they are taken, so their age is not promised");
+  assert.match(text, /earlier restore set aside/, "and the database a restore moved aside");
+  assert.doesNotMatch(text, /up to \d+ days/, "not a time bound nothing enforces");
+  assert.doesNotMatch(text, /The messages and the run records go\./, "not the old claim that they are simply gone");
 });

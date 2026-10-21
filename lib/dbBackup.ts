@@ -14,7 +14,11 @@ import { log } from "./log";
  * the live file and no half-written page. Not a file copy, which would catch the WAL mid-flight.
  */
 export const BACKUP_FOLDER = "backups";
-/** A week back. Enough to notice that something is wrong and still have a copy from before it was. */
+/**
+ * A week back for an app started daily. Enough to notice that something is wrong and still have a copy from before it
+ * was. A count, not an age: copies are taken at start, at most one a day, so with fewer starts they reach back further,
+ * which the delete dialog says (app/page.tsx).
+ */
 export const KEEP = 7;
 const DAY = 86_400_000;
 const SETTING = "db.backup";

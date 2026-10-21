@@ -142,7 +142,7 @@ export function db(): DatabaseSync {
   handle.exec("PRAGMA foreign_keys = ON");
   // A chat deleted because it held a pasted key or personal data stayed readable in the file's free pages until
   // SQLite happened to reuse them (2026-10-21). Deleted content is now overwritten with zeros as it is freed. The
-  // daily backups (lib/dbBackup.ts) still hold it until they age out, and the delete dialog says so.
+  // last KEEP backups (lib/dbBackup.ts) and a database a restore set aside still hold it, and the delete dialog says so.
   handle.exec("PRAGMA secure_delete = ON");
   // The one place that says which file holds the history; a wrong path here is otherwise invisible from outside the process.
   log("info", "db.opened", { path, cwd: process.cwd(), pages: (handle.prepare("PRAGMA page_count").get() as { page_count: number }).page_count });
@@ -576,6 +576,10 @@ export function deleteConversation(id: string) {
     for (const member of family.reverse()) db().prepare("DELETE FROM conversations WHERE id = ?").run(member);
     db().exec("COMMIT");
   } catch (error) { db().exec("ROLLBACK"); throw error; }
+  // secure_delete zeroes the freed pages in new WAL frames, but the frames that wrote the messages stayed in the -wal
+  // file, and the old pages in the database file, until a checkpoint, which an app left open for days rarely reached
+  // (review of 2026-10-21). Best effort: a reader holding an older snapshot only delays it to the next one or to quit.
+  try { db().exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* The delete itself is committed. */ }
 }
 
 // --- messages ---------------------------------------------------------------

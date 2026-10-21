@@ -524,9 +524,11 @@ key store (DPAPI on Windows, Keychain on macOS); `config.env` keeps only a marke
 renamed only when it is complete, so an interrupted backup never replaces a good one.
 
 **Deleting a chat** erases its messages from the database file itself (SQLite `secure_delete`
-and the search index's own secure delete), not just from the list. The daily backups taken
-before still hold it until they age out, up to seven days, and restoring one brings it back;
-the delete dialog says so.
+and the search index's own secure delete, written through at once rather than when the app
+quits), not just from the list. The last seven backups taken before still hold it until newer
+ones replace them, which can take weeks, since one is taken only on a day the app starts; so does
+a database an earlier restore set aside. Restoring a backup brings it back; the delete dialog
+says so.
 
 **Export** a chat from the chat menu, or set up **Obsidian** export: reports, notes and code
 reviews land in your vault under the bot that produced them, dated —

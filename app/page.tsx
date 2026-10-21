@@ -1514,8 +1514,9 @@ export default function Home() {
           <header><h2>Delete this chat?</h2><button type="button" aria-label="Close delete confirmation" onClick={() => setChatToDelete(null)}>×</button></header>
           <p><strong>{chatToDelete.title}</strong></p>
           <p className="sp-modal-note">
-            The messages and the run records are erased from the chat database. The daily database backups still
-            hold them for up to 7 days, and restoring one in Settings › Diagnostics brings them back. Files in the
+            The messages and the run records are erased from the chat database. Copies remain in the last 7 daily
+            backups — one is taken on each day the app starts, so they can reach back weeks — and in any database an
+            earlier restore set aside; restoring a backup in Settings › Diagnostics brings them back. Files in the
             workspace stay where they are, and so does what the bot learned here — a memory outlives the chat it came
             from, which is what makes it a memory.
           </p>
