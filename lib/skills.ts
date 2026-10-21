@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { parseDocument } from "yaml";
 import { agentHome } from "./agentMemory";
@@ -7,6 +7,7 @@ import { BROWSER_SKILL_NOTE, browserAvailable, isBrowserSkill } from "./browserG
 import { getSetting, setSetting } from "./db";
 import { resolveInside } from "./workspace";
 import { inspectSkill } from "./skillCompatibility";
+import { removeTreeSync } from "./removeTree";
 
 type Skill = { id: string; path: string; enabled: boolean };
 const key = "agent.skills";
@@ -50,7 +51,7 @@ export function removeSkill(id: string, deleteFiles = false) {
   const skill = skillRegistry().find(item => item.id === id); if (!skill) throw new Error("No such skill.");
   if (deleteFiles) {
     if (!canDeleteSkillFiles(skill)) throw new Error("Only this app's managed skill copies can be deleted. Remove an external skill from the list to preserve its original files.");
-    rmSync(resolve(skill.path), { recursive: true, force: false, maxRetries: 3, retryDelay: 100 });
+    removeTreeSync(resolve(skill.path), { force: false, maxRetries: 3, retryDelay: 100 });
   }
   updateSkill(id);
 }

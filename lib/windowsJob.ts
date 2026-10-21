@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { StringDecoder } from "node:string_decoder";
+import { removeTreeSync } from "./removeTree";
 
 // The helper is compiled once per application process, with Windows' built-in
 // PowerShell/.NET compiler. IntPtr/UIntPtr layouts work on both x64 and ARM64.
@@ -132,7 +133,7 @@ let hostPromise: Promise<string> | undefined;
 function commandHost(env: NodeJS.ProcessEnv): Promise<string> {
   return hostPromise ??= new Promise((done, fail) => {
     const directory = mkdtempSync(join(tmpdir(), "spark-command-job-"));
-    process.once("exit", () => { try { rmSync(directory, { recursive: true, force: true }); } catch { /* A closing launcher may still hold its DLL. */ } });
+    process.once("exit", () => { try { removeTreeSync(directory, { force: true }); } catch { /* A closing launcher may still hold its DLL. */ } });
     const source = join(directory, "Host.cs"), assembly = join(directory, "Host.dll");
     writeFileSync(source, HOST_SOURCE, { encoding: "utf8", mode: 0o600 });
     const compiler = spawn(powershell(), encoded("$ErrorActionPreference='Stop'; Add-Type -Path $env:SPARK_JOB_SOURCE -OutputAssembly $env:SPARK_JOB_ASSEMBLY"), {

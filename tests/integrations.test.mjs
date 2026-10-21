@@ -97,3 +97,11 @@ test("Deleting a managed skill removes its copy; external imports can only be un
   removeSkill(managed, true); assert.equal(existsSync(managedSkill.path), false); assert.ok(existsSync(join(root, "agent", "skills")));
   removeSkill(external); assert.ok(existsSync(join(folder, "SKILL.md"))); assert.equal(listSkills().length, 0);
 });
+
+test("Deleting a managed skill removes a junction inside its copy, not the folder the junction points to", () => {
+  // Electron's Node 24.21 rmSync({ recursive }) deleted the target's files; a managed copy is still the user's to edit.
+  const root = setup(), outside = join(root, "notes"); mkdirSync(outside); writeFileSync(join(outside, "keep.md"), "mine");
+  const managed = addSkill({ content: "---\nname: notes\ndescription: Useful notes.\n---\nBe concise." }), copy = listSkills().find(item => item.id === managed).path;
+  symlinkSync(outside, join(copy, "references"), process.platform === "win32" ? "junction" : "dir");
+  removeSkill(managed, true); assert.equal(existsSync(copy), false); assert.ok(existsSync(join(outside, "keep.md")));
+});

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statfsSync, writeFileSync } from "node:fs";
 import { open, unlink } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import { commandEnvironment } from "./commandEnvironment";
 import { getSetting, setSetting } from "./db";
 import { log } from "./log";
 import { assertNativePE, binaryInUse, cudaVersion, extractRuntimeZip, nativeArchitecture, officialFetch, saveVerifiedRuntime } from "./nativeRuntime";
+import { removeTreeSync } from "./removeTree";
 import { chooseWhisperAssets, isWhisperModel, WHISPER_MODELS, WHISPER_VAD, whisperSupport, type WhisperModelName } from "./speechRuntime";
 
 /**
@@ -143,7 +144,7 @@ export function sweepSupersededBuilds(keep: string) {
     let cli = "";
     try { cli = findCli(path); } catch { continue; } // Not the shape this installer leaves behind: not ours to delete.
     if (binaryInUse(cli)) { log("info", "speech.build_in_use", { build: entry.name }); continue; }
-    try { rmSync(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); log("info", "speech.removed_build", { build: entry.name }); }
+    try { removeTreeSync(path, { force: true, maxRetries: 3, retryDelay: 100 }); log("info", "speech.removed_build", { build: entry.name }); }
     catch { /* Still locked; the next install tries again. */ }
   }
 }
@@ -213,7 +214,7 @@ async function install(model: WhisperModelName, useCuda: boolean, signal: AbortS
     // Only our own staging folder, checked to be beneath the managed root and not a link someone else put there.
     if (stage && existsSync(stage) && resolve(stage).startsWith(resolve(speechHome()) + sep)
       && /^\.install-[a-f0-9-]+$/.test(stage.slice(stage.lastIndexOf(sep) + 1)) && !lstatSync(stage).isSymbolicLink()) {
-      try { rmSync(stage, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch { /* An antivirus lock leaves it for manual cleanup. */ }
+      try { removeTreeSync(stage, { force: true, maxRetries: 3, retryDelay: 100 }); } catch { /* An antivirus lock leaves it for manual cleanup. */ }
     }
   }
 }

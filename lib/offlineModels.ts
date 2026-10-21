@@ -1,11 +1,12 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { rename, rm } from "node:fs/promises";
+import { rename } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join, relative, isAbsolute, resolve, sep } from "node:path";
 import { listLocalModels, localServerState, type LocalModel } from "./localModels";
 import { modelHome, listDownloads } from "./modelLibrary";
 import { resolveInside } from "./workspace";
 import { setExternalModelsHidden } from "./localModelVisibility";
+import { removeTree } from "./removeTree";
 
 export type OfflineModel = LocalModel & {
   format: "gguf" | "safetensors";
@@ -110,7 +111,7 @@ export async function deleteOfflineModel(file: string) {
   await rename(target,trash);
   const trashRel = relative(root,realpathSync(trash));
   if (!trashRel || trashRel.startsWith("..") || isAbsolute(trashRel) || lstatSync(trash).isSymbolicLink()) throw new Error("Invalid model deletion target.");
-  try { await rm(trash,{recursive:true,force:false,maxRetries:3,retryDelay:100}); }
+  try { await removeTree(trash,{force:false,maxRetries:3,retryDelay:100}); }
   catch { throw new Error(`Some files could not be removed. The remaining files are at ${trash}.`); }
   setExternalModelsHidden(originals, modelHome(), true);
   return { deleted: true, file, bytes: model.bytes };

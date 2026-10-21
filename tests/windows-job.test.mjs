@@ -90,7 +90,8 @@ test("parent process loss closes its pipe and kills the real job descendants", {
     const fixture = join(dir.path, "owner.mjs");
     const moduleUrl = new URL("../lib/windowsJob.ts", import.meta.url).href;
     writeFileSync(fixture, `import {runWindowsCommand} from ${JSON.stringify(moduleUrl)}; await runWindowsCommand(${JSON.stringify(command(parent))},15000,${JSON.stringify(dir.path)},process.env);`);
-    owner = spawn(process.execPath, ["--experimental-strip-types", fixture], { windowsHide: true, stdio: "ignore" });
+    // windowsJob.ts imports ./removeTree without an extension, which only the suite's resolver finds.
+    owner = spawn(process.execPath, ["--experimental-strip-types", "--import", new URL("./register.mjs", import.meta.url).href, fixture], { windowsHide: true, stdio: "ignore" });
     ownerClosed = new Promise(done => owner.once("close", done));
     await until(() => existsSync(join(dir.path, "worker.pid")), "owned runner created a detached worker");
     const pids = ["parent.pid", "worker.pid"].map(name => Number(readFileSync(join(dir.path, name), "utf8")));
@@ -117,7 +118,7 @@ test("unavailable native helper fails closed without an uncertain command owner"
     const moduleUrl = new URL("../lib/windowsJob.ts", import.meta.url).href;
     writeFileSync(fixture, `import {runWindowsCommand} from ${JSON.stringify(moduleUrl)}; process.env.SystemRoot=${JSON.stringify(join(dir.path, "nonexistent-windows"))}; console.log(JSON.stringify(await runWindowsCommand("Set-Content 'should-not-exist.txt' 'bad'",5000,${JSON.stringify(dir.path)},process.env)));`);
     const outcome = await new Promise((done, fail) => {
-      const child = spawn(process.execPath, ["--experimental-strip-types", fixture], {
+      const child = spawn(process.execPath, ["--experimental-strip-types", "--import", new URL("./register.mjs", import.meta.url).href, fixture], {
         windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
       });
       let stdout = "", stderr = "";

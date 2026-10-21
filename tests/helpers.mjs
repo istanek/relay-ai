@@ -1,7 +1,10 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join, resolve, relative, isAbsolute } from "node:path";
 import { createServer } from "node:http";
+// Tests put junctions in their workspaces, some into another test's workspace. On Electron's Node, rmSync({ recursive })
+// would empty that other workspace while its test is still running (lib/removeTree.ts).
+import { removeTreeSync } from "../lib/removeTree.ts";
 
 const PREFIX = "spark-harness-test-";
 const DAY = 24 * 60 * 60 * 1000;
@@ -21,7 +24,7 @@ function sweepStale(base) {
     for (const entry of readdirSync(base)) {
       if (!entry.startsWith(PREFIX)) continue;
       const path = join(base, entry);
-      try { if (statSync(path).mtimeMs < stale) rmSync(path, { recursive: true, force: true }); } catch { /* In use or locked: the next run tries again. */ }
+      try { if (statSync(path).mtimeMs < stale) removeTreeSync(path, { force: true }); } catch { /* In use or locked: the next run tries again. */ }
     }
   } catch { /* No .tmp yet. */ }
 }
@@ -40,7 +43,7 @@ export function tempWorkspace() {
     // replaced the result of everything the check had just proved - ui-desktop-feedback went red on a run
     // whose own PASS line is in the log above the stack. Left for sweepStale, which takes it a day later and
     // already ignores the same refusal.
-    try { rmSync(path, { recursive: true, force: true, maxRetries: 30, retryDelay: 150 }); }
+    try { removeTreeSync(path, { force: true, maxRetries: 30, retryDelay: 150 }); }
     catch (error) { console.warn(`Left ${rel} behind: ${error.code || error.message}`); }
   } };
 }
