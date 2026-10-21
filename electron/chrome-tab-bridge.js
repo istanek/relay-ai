@@ -63,6 +63,10 @@ export function createChromeTabBridge({ onStop, onStart, trustStore, now = Date.
   // can still say so after the tab disconnected.
   const expected = fixedVersion(expectedExtensionVersion);
   let extension = null;
+  // What the extension did during the latest invitation, kept after it ends: 'none' (it never asked for a proof),
+  // 'rejected' (its saved credential is not one this Relay knows) or 'accepted'. A page request that timed out used to
+  // say "browser pairing is remembered" in every case, also after Forget or when the extension was paired with Fixer.
+  let invitation = null;
   let closingListeners = Promise.resolve();
   let pendingListen;
   const sockets = new Set(), bindings = new Map(), proofs = new Map();
@@ -175,6 +179,7 @@ export function createChromeTabBridge({ onStop, onStart, trustStore, now = Date.
         || (purpose !== 'forget' && (session || pairing?.browserOnly)) || (purpose === 'automatic_connect' && (!pairing?.automatic || pairing.automaticClaimed))) return reply(res, 403, { error: 'Denied.' });
       const nonce = randomBytes(32).toString('base64url');
       const proof = trustStore?.prove(origin, data?.credentialId, data?.challenge, port, nonce, purpose);
+      if (purpose === 'automatic_connect' && invitation && invitation.proof !== 'accepted') invitation.proof = proof ? 'accepted' : 'rejected';
       if (!proof) return reply(res, 403, { error: 'Denied.' });
       if (purpose === 'automatic_connect') pairing.automaticClaimed = true;
       proofs.set(nonce, { origin, id: data.credentialId, challenge: data.challenge, purpose, revision, expiresAt: now() + 30_000 });
@@ -343,6 +348,7 @@ export function createChromeTabBridge({ onStop, onStart, trustStore, now = Date.
       if (disposed) throw new Error('Chrome bridge is closed.');
       if (automatic && browserOnly) throw new Error('Choose either browser pairing or a current-tab request.');
       end(); const version = revision;
+      invitation = automatic ? { proof: 'none' } : null;
       // Reuse the saved loopback port only after the previous listener and its
       // pending long poll have closed. Never probe ports or contact another app.
       await closingListeners;
@@ -380,6 +386,10 @@ export function createChromeTabBridge({ onStop, onStart, trustStore, now = Date.
     hasRemembered() { try { return Boolean(trustStore?.hasTrusted()); } catch { return false; } },
     /** The bundled and the running extension version as of the latest session, or null before one connected. */
     extension: () => extension,
+    /** The latest automatic invitation's proof outcome ('none' | 'rejected' | 'accepted'), or null. */
+    invitation: () => invitation && { proof: invitation.proof },
+    /** Relay's own Forget. Ends any share or invitation first, then removes every remembered browser. */
+    forgetBrowsers() { end(); return trustStore?.forgetAll?.() ?? 0; },
     target: () => session ? { id: session.id, name: session.name } : null,
     availability: async () => ({ available: Boolean(session), ...(session ? {} : { reason: 'unavailable' }) }),
     async currentTab(signal) {

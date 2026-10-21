@@ -158,5 +158,12 @@ export function createChromeTabTrustStore({ filePath } = {}) {
       return true;
     },
     hasTrusted: () => state.browsers.length > 0,
+    // Relay's own Forget: the extension's /forget reaches Relay only while it listens for a page request, so a browser
+    // forgotten in Chrome (or paired with Fixer instead) otherwise stayed "paired" here for good. The port is kept.
+    forgetAll() {
+      const count = state.browsers.length;
+      if (count) commit({ ...state, browsers: [] });
+      return count;
+    },
   });
 }

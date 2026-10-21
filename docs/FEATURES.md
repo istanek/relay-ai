@@ -183,6 +183,12 @@ and this option enabled once. Manual connection remains available.
 profile or Relay/Fixer installation/profile may need a new code; use **Pair
 another browser** in the app and **Use pairing code** in the extension. A rare
 collision on the saved local port can also require pairing again.
+Relay hears the extension's **Forget pairing** only while it waits for a page
+request, so the extension says when Relay did not confirm it. **Forget paired
+browsers** in Relay's Share screen removes every paired browser on Relay's side.
+A page request that no tab answered says whether the extension never contacted
+Relay, or answered with a pairing Relay does not know (removed, or the browser is
+paired with another Relay or Fixer); then pair again.
 After you replace the extension's files, Chrome keeps running the old version
 until you choose **Reload** in `chrome://extensions`. When a tab connects through
 an older extension than the app bundles, Relay logs it and shows **Reload Relay

@@ -42,6 +42,7 @@ export function connectionErrorMessage(cause) {
     case 'disconnected': return 'The connection request was canceled. Try again from Relay when you are ready.';
     case 'operation_timeout': return 'Chrome did not respond in time. Wait for the page to finish loading, then try again.';
     case 'pairing_timeout': return 'Chrome did not finish connecting in time. Try again; if it keeps waiting, reload the Relay extension in chrome://extensions.';
+    case 'forget_unconfirmed': return 'Pairing removed from this browser. Relay did not confirm it, so it may still list this browser: in Relay, choose Share screen > Forget paired browsers.';
     default: return 'Could not connect to Relay. Keep the updated Relay app running. For first pairing, use its Pair Chrome browser code; no website needs to be open.';
   }
 }
@@ -851,8 +852,10 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
           remembered = null;
         }));
         if (!trusted) return;
-        // Local forgetting succeeds even if Relay is closed. No automatic retry.
+        // Local forgetting succeeds even if Relay is closed. No automatic retry. Relay listens only while it waits for
+        // a page request, so it usually cannot hear this: say so, and where Relay forgets on its own side.
         const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 2000);
+        let confirmed = false;
         try {
           const authentication = await proveServer(trusted, 'forget', async (path, payload) => {
             const response = await fetchImpl(trusted.endpoint + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
@@ -862,10 +865,14 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
             return JSON.parse(text);
           });
           if (abort.signal.aborted) return;
-          await fetchImpl(trusted.endpoint + '/forget', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(authentication),
+          const response = await fetchImpl(trusted.endpoint + '/forget', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(authentication),
             signal: abort.signal, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer' });
+          confirmed = response.ok;
         } catch { /* The credential is already gone from this browser. */ }
-        finally { clearTimeout(timer); }
+        finally {
+          clearTimeout(timer);
+          if (!confirmed && !remembered) lastError = connectionErrorMessage(error('forget_unconfirmed'));
+        }
       } finally { pendingMutation--; }
     },
     async dispose() {

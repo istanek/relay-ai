@@ -56,6 +56,7 @@ export default forwardRef<ScreenShareHandle, {
   const [chromePair, setChromePair] = useState<ChromeInvitation | null>(null);
   const [automaticPending, setAutomaticPending] = useState(false);
   const [codeCopied, setCodeCopied] = useState(false);
+  const [forgetConfirm, setForgetConfirm] = useState(false);
   const [monitorExcludesApp, setMonitorExcludesApp] = useState(false);
   const [control, setControl] = useState(false);
   const [inputApproval, setInputApproval] = useState<InputApproval>("each_action");
@@ -80,7 +81,7 @@ export default forwardRef<ScreenShareHandle, {
     if (automatic) void request({ action: "chromeAutoResult", ...automatic, reason: end.reason, ...(end.code ? { code: end.code } : {}) }).catch(() => {});
     if (pairing) { pairing.controller.abort(); clearTimeout(pairing.timer); }
     if (previous) { previous.controller.abort(); clearTimeout(previous.timer); previous.stream?.getTracks().forEach(track => track.stop()); if (previous.video) previous.video.srcObject = null; }
-    if (mounted.current) { setSharing(""); setPaused(false); setPreview(""); setPicker(null); setPending(false); setChromePair(null); setAutomaticPending(false); setCodeCopied(false); setControl(false); setInputApproval("each_action"); setControlPending(false); }
+    if (mounted.current) { setSharing(""); setPaused(false); setPreview(""); setPicker(null); setPending(false); setChromePair(null); setAutomaticPending(false); setCodeCopied(false); setForgetConfirm(false); setControl(false); setInputApproval("each_action"); setControlPending(false); }
     const canceled = pairing ?? (previous?.pairingId && previous.conversationId && previous.botId ? { pairingId: previous.pairingId, conversationId: previous.conversationId, botId: previous.botId } : null);
     // A pairing has no share to stop yet. Its scoped cancel and a late start's
     // exact-id cleanup must never stop a replacement that connected meanwhile.
@@ -356,7 +357,7 @@ export default forwardRef<ScreenShareHandle, {
       const poll = async () => {
         if (!pairIsCurrent()) return;
         try {
-          if (Date.now() >= Math.min(paired.expiresAt, automatic?.expiresAt ?? Infinity)) throw new Error(automatic ? "Chrome did not answer the page request. Keep Chrome open on a normal website and automatic reading enabled; your browser pairing is saved." : "The pairing code expired. Choose Pair Chrome browser to get a new code.");
+          if (Date.now() >= Math.min(paired.expiresAt, automatic?.expiresAt ?? Infinity)) throw new Error(automatic ? "Chrome did not answer the page request. Keep Chrome open on a normal website with automatic reading enabled in Relay Tab. If it still does not connect, the extension may be paired with another Relay or Fixer, or its pairing was removed: pair the browser again in Share screen." :"The pairing code expired. Choose Pair Chrome browser to get a new code.");
           const status = await request<{ state: "idle" | "pairing" | "paired" | "connected"; source?: Source }>({ action: "chromeStatus", ...credentials }, ownedPairing.controller.signal);
           if (!pairIsCurrent()) return;
           if (status.state === "paired" && !automatic) {
@@ -384,6 +385,15 @@ export default forwardRef<ScreenShareHandle, {
     }
   };
   useEffect(() => { automaticReader.current = automatic => { void pairChromeTab(automatic); }; });
+
+  // The extension's own Forget reaches Relay only while Relay waits for a page request; this forgets on Relay's side.
+  const forgetBrowsers = async () => {
+    setForgetConfirm(false); onError("");
+    try {
+      const result = await request<{ chromeBrowserPaired?: boolean }>({ action: "chromeForget" });
+      if (mounted.current) setChromeBrowserPaired(result.chromeBrowserPaired === true);
+    } catch (error) { onError(error instanceof Error ? error.message : "Could not forget paired browsers."); }
+  };
 
   const copyPairingCode = async () => {
     if (!chromePair) return;
@@ -585,7 +595,10 @@ export default forwardRef<ScreenShareHandle, {
         <p className="rs-screen-note">Pairing does not read a page. Page requests start read-only; allow control separately in Relay. Images sent to your model provider remain in chat history.</p>
         <button type="button" onClick={() => void stop()}>Cancel pairing</button>
       </div> : <>
-      {picker === "live" && canShareChrome && <div className="rs-chrome-option">{chromeBrowserPaired && <strong>Chrome paired</strong>}<button type="button" disabled={pending} onClick={() => void pairChromeTab()}>{chromeBrowserPaired ? "Pair another browser" : "Pair Chrome browser"}</button><p className="rs-screen-note">{chromeBrowserPaired ? "Ask about your current Chrome page in chat. Relay selects the active tab automatically; no Share button in the extension is needed." : "Connect your Chrome browser once. Afterwards, page requests select the active tab automatically."}</p></div>}
+      {picker === "live" && canShareChrome && <div className="rs-chrome-option">{chromeBrowserPaired && <strong>Chrome paired</strong>}<button type="button" disabled={pending} onClick={() => void pairChromeTab()}>{chromeBrowserPaired ? "Pair another browser" : "Pair Chrome browser"}</button><p className="rs-screen-note">{chromeBrowserPaired ? "Ask about your current Chrome page in chat. Relay selects the active tab automatically; no Share button in the extension is needed." : "Connect your Chrome browser once. Afterwards, page requests select the active tab automatically."}</p>
+        {chromeBrowserPaired && (forgetConfirm
+          ? <p className="rs-screen-note" role="group" aria-label="Forget paired browsers">Forget every Chrome browser paired with Relay? Each must be paired again with a new code. <button type="button" disabled={pending} onClick={() => void forgetBrowsers()}>Forget</button> <button type="button" onClick={() => setForgetConfirm(false)}>Keep</button></p>
+          : <button type="button" disabled={pending} onClick={() => setForgetConfirm(true)}>Forget paired browsers</button>)}</div>}
       <p className="rs-screen-note">{picker === "snapshot" ? "Preview the image before sending it." : `The selected bot receives still images when it checks your screen.${canControlWindow ? " Enabling window control allows scrolling for this sharing session. Clicks, typing and keys ask by default; you can allow them for the session." : " Native window and monitor sharing is read-only on this platform."}`} Images sent to your model provider remain in chat history. Use a model that supports images.</p>
       <p className="rs-screen-note">{monitorExcludesApp ? "When sharing a monitor, this chat window is excluded so the content behind it remains visible." : "A monitor includes everything visible on it. Move this app aside to show the content you need."}</p>
       <input autoFocus aria-label="Find a window" placeholder="Find a window or monitor…" value={filter} onChange={event => setFilter(event.target.value)} />

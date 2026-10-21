@@ -299,6 +299,25 @@ test('a kept Chrome grant ends after 30 s of pause, or at the fourth read pause 
   } finally { t.mock.timers.reset(); }
 });
 
+test('Forget paired browsers in Relay stops a Chrome share and forgets every browser; the page offers it with a confirmation',async()=>{
+  const {chat,bot,source,scope,bridge}=await setup();
+  let remembered=true, forgotten=0;
+  bridge.forgetBrowsers=()=>{forgotten++; bridge.reset(); remembered=false; return 2;}; bridge.hasRemembered=()=>remembered;
+  const id=startSharedScreen(chat.id,source.name,bot.id);
+  await request({...scope,id,action:'chromeCapture'});
+  const response=await request({action:'chromeForget'});
+  assert.equal(response.status,200); assert.deepEqual(await response.json(),{forgotten:2,chromeBrowserPaired:false});
+  assert.equal(forgotten,1); assert.equal(hasSelectedSharedScreen(chat.id,bot.id),false,'the Chrome share ended with its trust');
+  assert.equal((await request({action:'chromeForget'},'https://evil.example')).status,403,'only the app itself can ask');
+  delete bridge.forgetBrowsers;
+  assert.equal((await request({action:'chromeForget'})).status,400);
+  const page=readFileSync(new URL('../app/ScreenShare.tsx',import.meta.url),'utf8');
+  assert.match(page,/request<\{ chromeBrowserPaired\?: boolean \}>\(\{ action: "chromeForget" \}\)/);
+  assert.match(page,/onClick=\{\(\) => setForgetConfirm\(true\)\}>Forget paired browsers<\/button>/,'one click only asks');
+  assert.match(page,/Each must be paired again with a new code\. <button type="button" disabled=\{pending\} onClick=\{\(\) => void forgetBrowsers\(\)\}>Forget<\/button>/);
+  assert.doesNotMatch(page,/your browser pairing is saved/,'a page request nobody answered no longer claims the pairing is saved');
+});
+
 test('the page shows a grant the server kept through a read pause, and Stop control works while paused',()=>{
   // app/ScreenShare.tsx has no component harness here; these pin its wiring at the source.
   const page=readFileSync(new URL('../app/ScreenShare.tsx',import.meta.url),'utf8');

@@ -598,6 +598,24 @@ test('forget removes local pairing even when Relay is offline and never requests
   assert.equal(fixture.attachments.length, 0);
 });
 
+test('a forget Relay did not confirm says so and points to Forget in Relay; a confirmed one does not', async t => {
+  // Relay listens only while it waits for a page request, so /forget usually fails and Relay kept the browser as
+  // "paired" with no word about it in the popup (audit, 2026-10-21).
+  for (const [mode, unconfirmed] of [['refused', true], ['rejected', true], ['confirmed', false]]) {
+    const storage = pairingStorage({ relayPairing: { version: 1, endpoint: 'http://127.0.0.1:9000', trustToken: rememberedToken, automatic: true } });
+    const fixture = chromeFixture(), transport = rememberedTransport();
+    fixture.api.storage = { local: storage.api };
+    const fetchImpl = mode === 'refused' ? async () => { throw new TypeError('Failed to fetch'); }
+      : async (url, init) => mode === 'rejected' && new URL(url).pathname === '/forget' ? Response.json({ error: 'Denied.' }, { status: 403 }) : transport.fetch(url, init);
+    const client = createRelayTabClient({ chromeApi: fixture.api, fetchImpl }); t.after(() => client.dispose());
+    await client.ready(); await client.forget();
+    const status = client.status();
+    assert.equal(status.remembered, false, mode);
+    assert.equal(status.error, unconfirmed ? connectionErrorMessage({ code: 'forget_unconfirmed' }) : '', mode);
+  }
+  assert.match(connectionErrorMessage({ code: 'forget_unconfirmed' }), /Relay did not confirm it.*Share screen > Forget paired browsers/);
+});
+
 test('forget during delayed pairing storage cannot revive remembered credentials', async t => {
   const storage = pairingStorage(), fixture = chromeFixture(), transport = rememberedTransport();
   let release;

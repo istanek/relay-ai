@@ -5,7 +5,11 @@ export type ChromeTabBridge = {
   hasRemembered?(): boolean;
   /** The bundled and the running Relay Tab version as of the latest session (electron/chrome-tab-bridge.js). */
   extension?(): { expected: string; running: string; outdated: boolean } | null;
-  status(): { state: "idle" | "pairing" | "paired" | "connected"; source?: { id: string; name: string } };
+  /** What the extension did during the latest automatic invitation, kept after it ends. */
+  invitation?(): { proof: "none" | "rejected" | "accepted" } | null;
+  /** Relay's own Forget: ends any share or invitation and removes every remembered browser. */
+  forgetBrowsers?(): number;
+  status():{ state: "idle" | "pairing" | "paired" | "connected"; source?: { id: string; name: string } };
   currentTab?(signal?: AbortSignal): Promise<boolean>;
   active(): boolean; target(): { id: string; name: string } | null;
   reset(): void; capture(signal?: AbortSignal): Promise<{ data: string; target: { sourceId: string; binding: string } }>;
@@ -13,7 +17,7 @@ export type ChromeTabBridge = {
   execute(target: Record<string, unknown>, action: ScreenAction, signal: AbortSignal): Promise<unknown>;
 };
 type Scope = { pairingId: string; conversationId: string; botId: string };
-type State = { scope?: Scope; queue: Promise<unknown>; canceled: Set<string> };
+type State = { scope?: Scope; queue: Promise<unknown>; canceled: Set<string>; begun?: string };
 const host = globalThis as typeof globalThis & { __sparkChromeTabs?: ChromeTabBridge; __sparkChromePairState?: State; __sparkChromeExtensionArchive?: () => Uint8Array };
 const state = () => host.__sparkChromePairState ??= { queue: Promise.resolve(), canceled: new Set() };
 export const chromeTabBridge = () => host.__sparkChromeTabs;
@@ -31,6 +35,7 @@ export async function beginChromePair(scope: Scope, beforeBegin: () => void, aut
     if (current.canceled.has(key(scope))) throw new Error("Chrome pairing was canceled.");
     beforeBegin(); current.scope = scope;
     const result = await bridge.begin({ automatic, ...(browserOnly ? { browserOnly: true } : {}) });
+    current.begun = key(scope);
     if (!matches(current.scope, scope) || current.canceled.has(key(scope))) {
       bridge.reset(); throw new Error("Chrome pairing was canceled.");
     }
@@ -50,4 +55,9 @@ export function chromePairStatus(scope: Scope) {
 }
 export function assertChromePair(scope: Scope) {
   if (chromePairStatus(scope).state !== "connected") throw new Error("Connect the selected Chrome tab again before sharing.");
+}
+/** The bridge's proof outcome for this scope's invitation, only while it is the latest one begun (lib/chromeAuto.ts). */
+export function chromeInvitationProof(scope: Scope) {
+  if (state().begun !== key(scope)) return undefined;
+  try { return chromeTabBridge()?.invitation?.()?.proof; } catch { return undefined; }
 }

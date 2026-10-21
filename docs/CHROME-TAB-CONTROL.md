@@ -106,6 +106,13 @@ obrázek, takže nic se nepošle, dokud Relay stránku znovu nepřečte. Povolen
 trvá déle než 30 s, když zrovna probíhala akce, nebo při čtvrté takové pauze za sebou bez úspěšné
 akce mezi nimi. **Stop control** jde během pauzy použít.
 
+Spárování: **Forget pairing** v rozšíření se k Relay dostane jen tehdy, když Relay zrovna čeká na
+čtení stránky; jinak popup napíše, že to Relay nepotvrdil. V Relay je nové **Share screen > Forget
+paired browsers**, které zapomene všechny spárované prohlížeče na straně Relay. Když na požadavek
+o stránku žádný tab neodpoví, Relay už netvrdí „spárování je uložené": řekne, jestli se rozšíření
+vůbec neozvalo, nebo se ozvalo se spárováním, které Relay nezná (bylo odebráno nebo je Chrome
+spárovaný s jiným Relay či Fixerem), a že je potřeba spárovat znovu.
+
 **English.**
 
 - Capture: a frame whose longest side exceeds 1600 px is scaled whole (OffscreenCanvas in the
@@ -131,6 +138,13 @@ akce mezi nimi. **Stop control** jde během pauzy použít.
   flight (`busy`), a pause over 30 s (`screen.control.revoked` `pause_too_long`, checked on the next
   access), the fourth read pause each within two minutes of the last without a successful action,
   or any other pause reason. Native windows always lose control on a pause.
+- Pairing truth: the bridge records, per automatic invitation, whether the extension asked for a
+  proof (`invitation()`: `none`, `rejected` for a credential this Relay does not know, `accepted`),
+  kept after the invitation ends. `lib/chromeAuto.ts` words a read that no tab answered from it
+  (`no_contact`, `pairing_unknown` in `lib/chromeReadEnd.ts`), only for the invitation that request
+  began (`chromeInvitationProof`). `/api/screen` `chromeForget` stops a Chrome share and calls
+  `forgetBrowsers()` (trust store `forgetAll`, port kept). The extension's `forget()` reports
+  `forget_unconfirmed` when `/forget` did not answer OK.
 
 ## Changes in 0.3.6 (Relay in front of Chrome)
 

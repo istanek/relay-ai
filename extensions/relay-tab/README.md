@@ -59,7 +59,12 @@ pixels, the size Relay uses for window sharing. A high-DPI screen no longer
 produces frames too large to send; a frame still too large after scaling is
 reported as `image_too_large` and pauses viewing without disconnecting the tab.
 While Relay is closed or not waiting for a page request, the extension checks at
-growing intervals up to every 8 seconds instead of every 2 seconds.
+growing intervals up to every 8 seconds instead of every 2 seconds. Relay hears
+**Forget pairing** only while it waits for a page request; when it did not
+confirm the forget, the popup says so. Use **Forget paired browsers** in Relay's
+Share screen to remove the browser there too. Relay compares the version this
+extension reports with the one it bundles and asks you to choose **Reload** in
+`chrome://extensions` when an older one is still running.
 
 The preview supports the page viewport: scroll, left click, text and a small set
 of keys. It cannot operate Chrome's address bar, OS/file dialogs or other tabs.

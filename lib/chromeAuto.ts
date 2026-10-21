@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { db, getConversation, getConversationDelegation, listMessages } from "./db";
-import { chromeTabBridge, cancelChromePair, chromeScope } from "./chromeTab";
+import { chromeTabBridge, cancelChromePair, chromeInvitationProof, chromeScope } from "./chromeTab";
 import { activeRunSignal } from "./runs";
 import { hasSelectedSharedScreen, readSharedScreen, screenPicker, sharedScreenFrameGeneration, stopSharedScreen } from "./sharedScreen";
 import { isWorker } from "./workerPolicy";
@@ -18,7 +18,15 @@ const host = globalThis as typeof globalThis & {
   __sparkChromeReadSelections?: Map<string, string>;
   __sparkChromeSharingEnded?: (ended: { sourceId?: string; reason?: string }) => void;
 };
-const unavailable = `Could not read the active Chrome tab. Check that Chrome is running and automatic tab reading is enabled in the paired Relay Tab extension. Browser pairing is remembered; no per-tab Connect or Share action is needed.${CHROME_READ_NEXT}`;
+// Relay remembering a browser does not mean the extension still holds that pairing (Forget in the extension, or Chrome
+// paired with Fixer instead), so this no longer says "browser pairing is remembered" (audit, 2026-10-21).
+const unavailable = `Could not read the active Chrome tab. Check that Chrome is running and automatic tab reading is enabled in the paired Relay Tab extension; no per-tab Connect or Share action is needed. If the extension was paired with another Relay or Fixer, or its pairing was removed, pair the browser again in Share screen > Pair Chrome browser.${CHROME_READ_NEXT}`;
+/** Why no tab connected for this request, from what the bridge saw of the extension during its invitation. Only an
+ * extension that proved its pairing ("accepted"), or no record at all, keeps the caller's own wording. */
+function noTabFailure(request: ChromeReadRequest, otherwise = unavailable) {
+  const proof = chromeInvitationProof(chromeScope(request.requestId, request.conversationId, request.botId));
+  return (proof === "rejected" ? chromeReadFailure("pairing_unknown") : proof === "none" ? chromeReadFailure("no_contact") : undefined) ?? otherwise;
+}
 /**
  * The bridge ended the Chrome session on its own. A pending read can only complete through a live session, so it is
  * settled here with the bridge's own end code - before the page's later report, which used to win and called every
@@ -92,6 +100,8 @@ export function completeChromeRead(requestId: unknown, conversationId: string, b
   const pending = host.__sparkChromeReadPending;
   if (!pending || pending.requestId !== requestId || pending.conversationId !== conversationId || pending.botId !== botId || Date.now() >= pending.expiresAt) return false;
   if (typeof id === "string") pending.complete(id);
+  // The page's own 40 s limit reports pairing_ended. With no tab connected, what the bridge saw is the truer cause.
+  else if (reason === "pairing_ended" && !chromeTabBridge()?.active?.()) pending.fail(noTabFailure(pending, chromeReadFailure("pairing_ended")!));
   // The cause the page reports, worded from one table; an unknown reason reads as the generic "could not read".
   else pending.fail(chromeReadFailure(reason, code) ?? unavailable);
   return true;
@@ -169,7 +179,7 @@ export async function readChromeTab(context: { conversationId: string; botId: st
     };
     const aborted = () => finish(signal.reason instanceof Error ? signal.reason : new Error("Chrome tab reading was canceled."));
     // A tab that connected but never sent a frame is not a missing Chrome, and saying so sends the user the wrong way.
-    const timer = setTimeout(() => finish(new Error(chromeTabBridge()?.active?.() ? chromeReadFailure("no_frame")! : unavailable)),
+    const timer = setTimeout(() => finish(new Error(chromeTabBridge()?.active?.() ? chromeReadFailure("no_frame")! : noTabFailure(request))),
       Math.max(1, request.expiresAt - Date.now()));
     host.__sparkChromeReadPending = pending;
     signal.addEventListener("abort", aborted, { once: true });

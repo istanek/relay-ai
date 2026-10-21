@@ -447,6 +447,35 @@ test('Relay takes the expected extension version from the manifest it bundles, l
   assert.match(readFileSync(new URL('../lib/screenRoute.ts', import.meta.url), 'utf8'), /chromeExtension: chromeTabBridge\(\)\?\.extension\?\.\(\) \?\? null/);
 });
 
+test('the bridge keeps what the extension did during the latest automatic invitation, and Relay can forget every browser', async t => {
+  // A timed-out page request used to say "browser pairing is remembered" also after Forget in the extension, or with
+  // that Chrome paired to Fixer instead (audit, 2026-10-21).
+  const temp = tempWorkspace(); t.after(() => temp.cleanup());
+  const store = createChromeTabTrustStore({ filePath: join(temp.path, 'trust.json') });
+  const bridge = createChromeTabBridge({ trustStore: store }); t.after(() => bridge.dispose());
+  const first = await bridge.begin(), firstPort = Number(first.code.split('.')[0]);
+  const token = (await call(firstPort, '/pair', { code: first.code, name: 'Page' })).value.trustToken;
+  assert.equal(bridge.invitation(), null, 'a manual invitation has no automatic proof to report');
+  const portOf = invitation => Number(invitation.code.split('.')[0]);
+  let port = portOf(await bridge.begin({ automatic: true }));
+  assert.deepEqual(bridge.invitation(), { proof: 'none' });
+  const stranger = credential(randomBytes(32).toString('base64url'));
+  assert.equal((await call(port, '/proof', { credentialId: stranger.credentialId, challenge: randomBytes(32).toString('base64url'), purpose: 'automatic_connect' })).status, 403);
+  assert.deepEqual(bridge.invitation(), { proof: 'rejected' });
+  bridge.reset();
+  assert.deepEqual(bridge.invitation(), { proof: 'rejected' }, 'kept after its invitation ended, for the failure message');
+  port = portOf(await bridge.begin({ automatic: true }));
+  await authenticate(port, token, 'automatic_connect');
+  assert.deepEqual(bridge.invitation(), { proof: 'accepted' });
+  port = portOf(await bridge.begin({ automatic: true }));
+  assert.equal(bridge.forgetBrowsers(), 1);
+  assert.equal(store.hasTrusted(), false); assert.equal(bridge.hasRemembered(), false);
+  assert.deepEqual(bridge.status(), { state: 'idle' }, 'the open invitation ended with it');
+  port = portOf(await bridge.begin({ automatic: true }));
+  assert.equal((await call(port, '/proof', { credentialId: credential(token).credentialId, challenge: randomBytes(32).toString('base64url'), purpose: 'automatic_connect' })).status, 403);
+  assert.deepEqual(bridge.invitation(), { proof: 'rejected' }, 'the forgotten browser is now a stranger');
+});
+
 test('canceling an image read preserves the paired tab and discards its late result', async t => {
   const stops = [];
   const f = await connected(t, { onStop: detail => stops.push(detail) });

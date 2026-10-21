@@ -37,6 +37,18 @@ test('browser trust persists without a raw browser secret and is bound to the ex
   assert.deepEqual(readdirSync(join(f.directory, 'profile')), ['chrome-tab-trust.json']);
 });
 
+test("Relay's own Forget removes every remembered browser for good and keeps the loopback port", t => {
+  // The extension's /forget reaches Relay only while it waits for a page request; Relay needs its own (audit, 2026-10-21).
+  const f = fixture(t), store = f.open(), first = secret(), second = secret();
+  store.setPort(41234); store.remember(origin, first); store.remember(otherOrigin, second);
+  assert.equal(store.forgetAll(), 2);
+  assert.equal(store.hasTrusted(), false); assert.equal(store.verify(origin, first), false); assert.equal(store.verify(otherOrigin, second), false);
+  const reopened = f.open();
+  assert.equal(reopened.hasTrusted(), false, 'it survives a restart');
+  assert.equal(reopened.getPort(), 41234, 'the port is kept, so a new pairing code is the only step');
+  assert.equal(reopened.forgetAll(), 0);
+});
+
 test('preferred loopback port survives restart and invalid port changes leave the saved state untouched', t => {
   const f = fixture(t), store = f.open();
   assert.equal(store.getPort(), undefined);

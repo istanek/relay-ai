@@ -398,6 +398,7 @@ function createWindow(url) {
       revoke: (origin, token) => trust().revoke(origin, token),
       prove: (...args) => trust().prove(...args), verifyProof: (...args) => trust().verifyProof(...args),
       revokeCredential: (origin, id) => trust().revokeCredential(origin, id),
+      forgetAll: () => trust().forgetAll(),
     }, expectedExtensionVersion: bundledExtensionVersion(join(projectRoot, 'extensions', 'relay-tab')),
     onStart: ({ automatic, extensionVersion, expectedExtensionVersion, extensionOutdated }) => {
       desktopLog("info", "chrome.sharing.started", { automatic, extensionVersion });

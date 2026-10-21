@@ -39,6 +39,13 @@ export async function screenRequest(request: Request) {
       return Response.json({ restored: true }, { headers });
     }
     if (body?.action === "select" && typeof body.sourceId === "string") { await picker.select(body.sourceId); return Response.json({ selected: true }, { headers }); }
+    if (body?.action === "chromeForget") {
+      // The extension's own Forget reaches Relay only while Relay waits for a page request, so Relay forgets on its own.
+      const bridge = chromeTabBridge();
+      if (!bridge?.forgetBrowsers) throw new Error("Forgetting paired browsers requires the updated desktop application.");
+      if (picker.target?.()?.id.startsWith("chrome:")) stopSharedScreen();
+      return Response.json({ forgotten: bridge.forgetBrowsers(), chromeBrowserPaired: bridge.hasRemembered?.() === true }, { headers });
+    }
     const conversation = typeof body?.conversationId === "string" && getConversation(body.conversationId);
     const botId = typeof body.botId === "string" ? body.botId : config?.bot.id;
     if (!conversation || !botId || conversation.bot_id !== botId || (config && botId !== config.bot.id)) throw new Error("Choose a chat belonging to the selected bot before sharing.");
