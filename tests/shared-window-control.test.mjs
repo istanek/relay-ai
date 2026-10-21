@@ -468,7 +468,9 @@ test('per-action input retains its sixty-second observation limit for an approva
   t.mock.timers.enable({apis:['Date'],now:Date.now()});
   await setScreenControl(id,chat.id,bot.id,true);
   let frame=await readSharedScreen(chat.id,undefined,bot.id);
-  globalThis.__sparkScreenShare.observed.capturedAt-=60_000;
+  // Exactly 60 s by the mocked clock: this frame arrived in setup, before the mock, so subtracting from its own time
+  // made it older than 60 s whenever a millisecond passed in between.
+  globalThis.__sparkScreenShare.observed.capturedAt=Date.now()-60_000;
   const op=prepareScreenAction(chat.id,bot.id,{action:'type',text:'125.50',frame_id:frame.result.frame_id});
   assert.equal(op.requiresApproval,true);
   assert.equal((await op.execute()).sent,true); op.release();
@@ -601,6 +603,65 @@ test('a successful action clears the stale streak; native failure pauses control
   updateSharedScreen(id,chat.id,data,bot.id); updateSharedScreen(id,chat.id,data,bot.id);
   frame=await readSharedScreen(chat.id,undefined,bot.id);
   assert.throws(()=>prepareScreenAction(chat.id,bot.id,{action:'scroll',frame_id:frame.result.frame_id,x:500,y:500,steps:-2}),/user must enable/);
+});
+
+/** A 1600 x 900 window: a button at (500, 500) of 1000, and optional extras drawn over it. */
+async function windowFrame(...extras) {
+  const box = (width, height, background, left, top) => ({ input: { create: { width, height, channels: 3, background } }, left, top });
+  const image = sharp({ create: { width: 1600, height: 900, channels: 3, background: '#ffffff' } })
+    .composite([box(160, 60, '#2050a0', 720, 420), ...extras.map(extra => box(...extra))]).jpeg({ quality: 65 });
+  return 'data:image/jpeg;base64,' + (await image.toBuffer()).toString('base64');
+}
+const caret = [2, 24, '#000000', 200, 200];
+const settled = () => globalThis.__sparkScreenShare.frameThumbnail.promise;
+
+test('per-action approval tolerates a caret or spinner away from the point, but not a change at it', async () => {
+  // Approvals used to need a byte-identical JPEG while frames refresh every 3 s: a blinking caret anywhere cancelled
+  // the approved click, pushing users to session input (audit, 2026-10-21).
+  const {bot,chat,id,calls}=await setup(); await setScreenControl(id,chat.id,bot.id,true);
+  const [steady,blinked,spinner,changedButton,dialog]=await Promise.all([windowFrame(caret),windowFrame(),windowFrame(caret,[24,24,'#808080',1300,150]),
+    windowFrame(caret,[160,60,'#d03030',720,420]),windowFrame(caret,[700,400,'#404040',450,250])]);
+  // Twice: an action asks for a fresh frame after it before the next observation (the post-input barrier).
+  const observe=async()=>{ for (let n=0;n<2;n++) updateSharedScreen(id,chat.id,steady,bot.id); await settled(); return (await readSharedScreen(chat.id,undefined,bot.id)).result.frame_id; };
+  const show=async data=>{ updateSharedScreen(id,chat.id,data,bot.id); await settled(); };
+  const attempt=async (action,data)=>{
+    const frame_id=await observe(); await show(data);
+    const operation=prepareScreenAction(chat.id,bot.id,{...action,frame_id});
+    try { assert.equal(operation.requiresApproval,true); await operation.execute(); } finally { operation.release(); }
+  };
+  await attempt({action:'click',x:500,y:500},blinked);
+  await attempt({action:'click',x:500,y:500},spinner);
+  await attempt({action:'type',text:'42'},blinked);
+  assert.deepEqual(calls.map(call=>call.action.action),['click','click','type'],'none of these changed what the action aims at');
+  await assert.rejects(attempt({action:'click',x:500,y:500},changedButton),/click canceled before approval: the observed pixels changed \[pixels_changed\]/);
+  await assert.rejects(attempt({action:'type',text:'42'},dialog),/\[pixels_changed\]/,'a native type needs nearly the whole frame unchanged');
+  assert.equal(calls.length,3);
+  // A change that lands after approval is caught too, with copies made only after the decision.
+  await setScreenControl(id,chat.id,bot.id,true);
+  const frame_id=await observe();
+  const operation=prepareScreenAction(chat.id,bot.id,{action:'click',x:500,y:500,frame_id});
+  updateSharedScreen(id,chat.id,changedButton,bot.id);
+  await assert.rejects(operation.execute(),/click canceled after approval: the observed pixels changed \[pixels_changed\]/); operation.release();
+  // A frame that cannot be decoded is never "alike".
+  const unreadable=await observe(); updateSharedScreen(id,chat.id,'data:image/jpeg;base64,YQ==',bot.id); await settled();
+  assert.throws(()=>prepareScreenAction(chat.id,bot.id,{action:'click',x:500,y:500,frame_id:unreadable}),/\[pixels_changed\]/);
+});
+
+test('a Chrome type or key under per-action approval relies on the scroll-bound binding, not on pixels', async () => {
+  const {bot,chat,id,calls}=await setup();
+  globalThis.__sparkScreenPicker.target=()=>({id:'chrome:fixture',name:'Fixture tab'});
+  const [steady,dialog]=await Promise.all([windowFrame(caret),windowFrame(caret,[700,400,'#404040',450,250])]);
+  for (const [scrollBound,allowed] of [[true,true],[false,false]]) {
+    const target={relayTransport:'chrome',binding:{sourceId:'chrome:fixture',binding:`document-${scrollBound}`,...(scrollBound?{scrollBound}:{})}};
+    for (let n=0;n<2;n++) updateSharedScreen(id,chat.id,steady,bot.id,undefined,target);
+    await setScreenControl(id,chat.id,bot.id,true);
+    const frame_id=(await readSharedScreen(chat.id,undefined,bot.id)).result.frame_id;
+    updateSharedScreen(id,chat.id,dialog,bot.id,undefined,target); await settled();
+    const prepare=()=>prepareScreenAction(chat.id,bot.id,{action:'key',key:'Tab',frame_id});
+    if (allowed) { const operation=prepare(); await operation.execute(); operation.release(); }
+    else assert.throws(prepare,/\[pixels_changed\]/,'extension 0.3.4 binds no scroll position: pixels decide');
+  }
+  assert.deepEqual(calls.map(call=>call.action.action),['key']);
 });
 
 test('a failing in-flight native action never revokes a replacement user grant or restores stopped control', async () => {

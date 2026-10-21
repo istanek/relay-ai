@@ -155,8 +155,12 @@ such as a blinking caret, with the same window and control grant. Session clicks
 typing and keys require an observation no older than 15 seconds. In a Chrome tab
 with extension 0.3.5 or newer, which re-checks the page's scroll position before input,
 typing and keys accept an observation up to 60 seconds old, and clicks and fills
-too while the page still shows exactly the observed pixels. Individual
-click/type/key approvals still require unchanged pixels. Moved/resized windows or revoked permission
+too while the page still looks the same around the point. Individual
+click/type/key approvals still require the observed view: unchanged around the
+point of a click or fill, nearly unchanged across a native window for typing and
+keys. A blinking caret or a small spinner elsewhere no longer cancels them; in such
+a Chrome tab, typing and keys rely on the extension's page and scroll check
+instead. Moved/resized windows or revoked permission
 require a new inspection or grant. Two stale attempts pause control, as do three
 expired observations without a successful action between them; any native
 input error also pauses it because input may have partly executed. Viewing remains

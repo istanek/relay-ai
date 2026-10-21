@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import sharp from "sharp";
 import { attachmentImageEvidence } from "./imageEvidence";
 import { log } from "./log";
 
@@ -6,9 +7,11 @@ export type ScreenPicker = { availability?(): Promise<{ available: boolean; reas
 export type ScreenAction = { action: "scroll" | "click" | "type" | "fill" | "key"; frame_id: string; x?: number; y?: number; steps?: number; text?: string; key?: string };
 export type ScreenInputApproval = "each_action" | "session";
 type InputBridge = { nativeAvailable?: boolean; inspect(sourceId: string, signal?: AbortSignal): Promise<Record<string, unknown>>; execute(target: Record<string, unknown>, action: ScreenAction, signal: AbortSignal): Promise<unknown>; restoreFocus?(target: Record<string, unknown>, signal: AbortSignal): Promise<boolean | void> };
-type Share = { id: string; conversationId: string; botId?: string; source: string; chrome?: boolean; updated: number; data?: string; frameTarget?: Record<string, unknown>; frameRevision: number; frameGeneration: number; pausedAt?: number;
+type Thumbnail = { width: number; height: number; pixels: Buffer };
+type ThumbnailSlot = { promise: Promise<Thumbnail | null>; value?: Thumbnail | null };
+type Share = { id: string; conversationId: string; botId?: string; source: string; chrome?: boolean; updated: number; data?: string; frameThumbnail?: ThumbnailSlot; frameTarget?: Record<string, unknown>; frameRevision: number; frameGeneration: number; pausedAt?: number;
   inputVerification?: { minimumRevision: number | null; requestId?: string }; frameWaiters?: Set<() => void>;
-  observed?: { id: string; data: string; capturedAt: number; target?: Record<string, unknown> }; control?: { sourceId: string; target: Record<string, unknown>; abort: AbortController; staleFailures: number; expiredFailures?: number; readPauses?: number; lastReadPauseAt?: number; inputApproval: ScreenInputApproval }; controlRevision?: number; busy?: boolean };
+  observed?: { id: string; data: string; capturedAt: number; target?: Record<string, unknown>; thumbnail?: ThumbnailSlot }; control?: { sourceId: string; target: Record<string, unknown>; abort: AbortController; staleFailures: number; expiredFailures?: number; readPauses?: number; lastReadPauseAt?: number; inputApproval: ScreenInputApproval }; controlRevision?: number; busy?: boolean };
 // A live stream does not make an old observation actionable indefinitely.
 const ACTION_OBSERVATION_MAX_AGE = 60_000;
 const SESSION_INPUT_OBSERVATION_MAX_AGE = 15_000;
@@ -24,6 +27,40 @@ const CHROME_READ_PAUSES = new Set(["chrome_read_unavailable", "chrome_capture_g
 const CHROME_CONTROL_PAUSE_MAX_MS = 30_000;
 const CHROME_CONTROL_READ_PAUSES = 3;
 const CHROME_READ_PAUSE_WINDOW_MS = 2 * 60_000;
+// Approved input used to need a byte-identical JPEG, while frames refresh every 3 s: a blinking caret or a spinner
+// anywhere in the window cancelled the approved action, which pushed users from per-action approval, the safest mode,
+// to session input (audit, 2026-10-21). Frames are now compared as small greyscale copies made when they arrive: a
+// click or fill needs the area around its point unchanged, a native type or key nearly the whole frame. A comparison
+// that is not ready, or a frame that cannot be decoded, counts as changed.
+const THUMBNAIL_SIDE = 400;
+const PIXEL_DELTA = 24;
+const POINT_RADIUS = 20; // thumbnail pixels: 5% of the frame each way, a button and its neighbourhood
+const POINT_CHANGED_SHARE = 0.02;
+const FRAME_CHANGED_SHARE = 0.001;
+function thumbnail(data: string): ThumbnailSlot {
+  const slot: ThumbnailSlot = { promise: Promise.resolve(null) };
+  slot.promise = (async () => {
+    try {
+      const input = sharp(Buffer.from(data.slice(data.indexOf(",") + 1), "base64"), { limitInputPixels: 40_000_000 });
+      const { width, height } = await input.metadata();
+      if (!width || !height) return null;
+      const pixels = await input.greyscale().resize(THUMBNAIL_SIDE, THUMBNAIL_SIDE, { fit: "fill" }).raw().toBuffer();
+      return pixels.length === THUMBNAIL_SIDE * THUMBNAIL_SIDE ? { width, height, pixels } : null;
+    } catch { return null; }
+  })().then(value => (slot.value = value));
+  return slot;
+}
+/** Whether two frames show the same thing: around `point` (0..1000 of the image) or across the whole frame. */
+function framesAlike(a: Thumbnail | null | undefined, b: Thumbnail | null | undefined, point?: { x: number; y: number }) {
+  if (!a || !b || a.width !== b.width || a.height !== b.height) return false;
+  const last = THUMBNAIL_SIDE - 1, cx = point ? Math.round(point.x / 1000 * last) : 0, cy = point ? Math.round(point.y / 1000 * last) : 0;
+  const [x0, x1, y0, y1] = point ? [Math.max(0, cx - POINT_RADIUS), Math.min(last, cx + POINT_RADIUS), Math.max(0, cy - POINT_RADIUS), Math.min(last, cy + POINT_RADIUS)] : [0, last, 0, last];
+  let changed = 0;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    if (Math.abs(a.pixels[y * THUMBNAIL_SIDE + x] - b.pixels[y * THUMBNAIL_SIDE + x]) > PIXEL_DELTA) changed++;
+  }
+  return changed <= (x1 - x0 + 1) * (y1 - y0 + 1) * (point ? POINT_CHANGED_SHARE : FRAME_CHANGED_SHARE);
+}
 const pausedScreenMessage = (share: Share) => share.chrome
   ? "Chrome screen sharing is paused while waiting for a fresh page image. The browser is still connected and capture retries automatically; wait before reading or controlling it. Do not ask the user to pair again or open another browser."
   : "Screen sharing is paused because the selected window is not supplying new images. Restore that window and wait for a fresh frame before reading or controlling it.";
@@ -111,7 +148,7 @@ function pauseShare(share: Share, reason: string) {
     share.controlRevision = (share.controlRevision ?? 0) + 1;
   }
   share.observed = undefined;
-  share.data = undefined; share.frameTarget = undefined; share.inputVerification = undefined;
+  share.data = undefined; share.frameThumbnail = undefined; share.frameTarget = undefined; share.inputVerification = undefined;
   expire(share);
   notifyFrameWaiters(share);
 }
@@ -134,7 +171,7 @@ export function updateSharedScreen(id: string, conversationId: string, data: str
   if (share.pausedAt !== undefined) { share.pausedAt = undefined; share.frameGeneration++; log("info", "screen.sharing.resumed", { frameGeneration: share.frameGeneration, controlEnabled: Boolean(share.control) }); }
   // Only server-side Chrome capture supplies this binding. It travels with the
   // exact pixels, never with a later periodic frame or the control grant.
-  share.data = data; share.frameTarget = frameTarget; share.updated = Date.now(); share.frameRevision++;
+  share.data = data; share.frameThumbnail = thumbnail(data); share.frameTarget = frameTarget; share.updated = Date.now(); share.frameRevision++;
   // Only a renderer capture begun in response to this post-input request can
   // satisfy the barrier in one upload. Untagged/older uploads retain the fallback.
   const verification = share.inputVerification;
@@ -189,14 +226,14 @@ export async function readSharedScreen(conversationId: string, signal?: AbortSig
     await waitForPostInputFrame(share, conversationId, botId, signal, deadline);
     if (share.frameGeneration !== generation || share.pausedAt !== undefined) throw new Error(pausedScreenMessage(share));
     const verification = share.inputVerification;
-    const capturedAt = share.updated, data = share.data, target = share.frameTarget;
+    const capturedAt = share.updated, data = share.data, target = share.frameTarget, frameThumbnail = share.frameThumbnail;
     const evidence = await attachmentImageEvidence({ name: `shared-screen-${capturedAt}.jpg`, mime: "image/jpeg", kind: "image", data }, signal);
     signal?.throwIfAborted();
     if (current(conversationId, botId) !== share) throw new Error("Screen sharing stopped before the frame could be read.");
     if (share.frameGeneration !== generation || share.pausedAt !== undefined) throw new Error(pausedScreenMessage(share));
     // Native input may begin while image evidence is being prepared.
     if (verification !== share.inputVerification || needsPostInputFrame(share)) continue;
-    const frameId = randomUUID(); share.observed = { id: frameId, data, capturedAt, target };
+    const frameId = randomUUID(); share.observed = { id: frameId, data, capturedAt, target, thumbnail: frameThumbnail };
     const sourceId = screenPicker()?.target?.()?.id ?? "";
     const sourceKind = sourceId.startsWith("chrome:") ? "chrome_tab" : sourceId.startsWith("window:") ? "window" : "monitor";
     const supportedActions = sourceKind === "chrome_tab" ? ["scroll", "click", "fill", "type", "key"] : sourceKind === "window" ? ["scroll", "click", "type", "key"] : [];
@@ -291,8 +328,11 @@ export function prepareScreenAction(conversationId: string, botId: string | unde
   const observed = share.observed;
   // An explicit session grant permits working in a changing window. Full JPEG
   // equality would cancel typing for a caret blink or a changed focus highlight.
-  // Require a recent observation instead; exact per-action approvals still bind
-  // to unchanged pixels. Native identity/bounds/focus checks apply to both modes.
+  // Require a recent observation instead; per-action approvals still bind to the
+  // observed pixels, compared with a tolerance (framesAlike): around the point of a
+  // click or fill, nearly the whole frame for a native type or key. A Chrome type or
+  // key relies on the extension's document, viewport and scroll binding instead.
+  // Native identity/bounds/focus checks apply to both modes.
   const approvedAction = Object.freeze({ ...action });
   const requiresApproval = approvedAction.action !== "scroll" && control.inputApproval !== "session";
   // Session input needs an observation at most 15 s old - 15 s that a model answering in 13-18 s could not meet. A
@@ -300,18 +340,27 @@ export function prepareScreenAction(conversationId: string, botId: string | unde
   // document and viewport before the first input event (the bridge marks it scrollBound, electron/chrome-tab-bridge.js;
   // lib/screenRoute.ts stores it as { relayTransport: "chrome", binding }). Such an observation may be 60 s old:
   // - for type and key, which aim at no point;
-  // - for click and fill only while the newest frame still has exactly the observed pixels. The binding cannot see a
-  //   panel scrolled inside the page (webmail, chat apps) and pixels can; per-action approval relies on the same test.
+  // - for click and fill only while the newest frame still shows the observed pixels around the point. The binding cannot
+  //   see a panel scrolled inside the page (webmail, chat apps) and pixels can; per-action approval uses the same test.
   // A native window and extension 0.3.4 keep 15 s.
   const chromeTarget = observed?.target as { relayTransport?: unknown; binding?: { scrollBound?: unknown } } | undefined;
   const chromeBound = control.sourceId.startsWith("chrome:") && chromeTarget?.relayTransport === "chrome" && chromeTarget.binding?.scrollBound === true;
   const sessionInput = approvedAction.action !== "scroll" && control.inputApproval === "session";
   const aimed = approvedAction.action === "click" || approvedAction.action === "fill";
-  const observationMaxAge = () => !sessionInput || chromeBound && (!aimed || observed?.data === share.data)
+  const point = aimed && Number.isFinite(approvedAction.x) && Number.isFinite(approvedAction.y) ? { x: approvedAction.x!, y: approvedAction.y! } : undefined;
+  const samePixels = () => Boolean(observed && (observed.data === share.data || framesAlike(observed.thumbnail?.value, share.frameThumbnail?.value, point)));
+  const observationMaxAge = () => !sessionInput || chromeBound && (!aimed || samePixels())
     ? ACTION_OBSERVATION_MAX_AGE : SESSION_INPUT_OBSERVATION_MAX_AGE;
   const stalePixelsOrAge = (): StaleReason | undefined => {
     if (observed && Date.now() - observed.capturedAt > observationMaxAge()) return "expired";
-    if (observed && requiresApproval && observed.data !== share.data) return "pixels_changed";
+    if (observed && requiresApproval && !(chromeBound && !aimed) && !samePixels()) return "pixels_changed";
+  };
+  // Comparisons read the frames' greyscale copies, made within milliseconds of each frame; settle them before deciding.
+  // Only an unfinished copy is awaited, so an action with nothing to compare runs on without yielding.
+  const unsettled = () => observed && observed.data !== share.data
+    ? [observed.thumbnail, share.frameThumbnail].filter(slot => slot && slot.value === undefined).map(slot => slot!.promise) : [];
+  const settleThumbnails = async () => {
+    for (let n = 0, pending = unsettled(); n < 3 && pending.length; n++, pending = unsettled()) await Promise.all(pending);
   };
   const before = !observed ? "missing_frame" : observed.id !== approvedAction.frame_id ? "frame_id_mismatch" : stalePixelsOrAge();
   if (before) staleAction(share, control, approvedAction.action, "before_approval", before, observed);
@@ -338,6 +387,7 @@ export function prepareScreenAction(conversationId: string, botId: string | unde
     },
     async execute() {
       abort.throwIfAborted();
+      if ((requiresApproval || sessionInput && chromeBound && aimed) && unsettled().length) { await settleThumbnails(); abort.throwIfAborted(); }
       if (current(conversationId, botId) !== share || share.control !== control ||
         screenPicker()?.target?.()?.id !== control.sourceId) throw new Error(`${approvedAction.action} canceled ${requiresApproval ? "after approval" : "before execution"}: the screen or control permission changed. No ${approvedAction.action} was sent. Read it again.`);
       if (share.pausedAt !== undefined) throw new Error(`${approvedAction.action} canceled ${requiresApproval ? "after approval" : "before execution"}: sharing paused meanwhile. No ${approvedAction.action} was sent. ${pausedScreenMessage(share)}`);

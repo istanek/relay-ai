@@ -113,6 +113,10 @@ o stránku žádný tab neodpoví, Relay už netvrdí „spárování je uložen
 vůbec neozvalo, nebo se ozvalo se spárováním, které Relay nezná (bylo odebráno nebo je Chrome
 spárovaný s jiným Relay či Fixerem), a že je potřeba spárovat znovu.
 
+Schvalování jednotlivých akcí už nezruší blikající kurzor ani malý spinner jinde v okně: kliknutí a
+vyplnění pole vyžadují nezměněné okolí bodu, psaní a klávesy v nativním okně téměř celý snímek
+beze změny; v Chromu s rozšířením 0.3.5+ psaní a klávesy hlídá rozšíření (dokument, viewport, posun).
+
 **English.**
 
 - Capture: a frame whose longest side exceeds 1600 px is scaled whole (OffscreenCanvas in the
@@ -145,6 +149,13 @@ spárovaný s jiným Relay či Fixerem), a že je potřeba spárovat znovu.
   began (`chromeInvitationProof`). `/api/screen` `chromeForget` stops a Chrome share and calls
   `forgetBrowsers()` (trust store `forgetAll`, port kept). The extension's `forget()` reports
   `forget_unconfirmed` when `/forget` did not answer OK.
+- Approval tolerance (`lib/sharedScreen.ts`): each frame gets a 400 x 400 greyscale copy when it
+  arrives (sharp, about 10-20 ms). Where an approved action used to need a byte-identical JPEG, a
+  click or fill now needs at most 2% of the pixels changed (by more than 24 grey levels) within 5%
+  of the frame around its point, and a native type or key at most 0.1% across the frame. A copy
+  that is not ready or a frame that cannot be decoded counts as changed; after approval the copies
+  are awaited first. A Chrome type or key with a scroll-bound binding is not compared at all: the
+  extension re-checks document, viewport and scroll before input, as in session mode.
 
 ## Changes in 0.3.6 (Relay in front of Chrome)
 
