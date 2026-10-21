@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { crc32 } from "node:zlib";
+import sharp from "sharp";
 import { createGoogleToolRunner, googleToolDefinitions, googleToolService } from "../lib/googleWorkspaceTools.ts";
 
 const account = { email: "reader@example.test", calendarIds: ["primary", "team@example.test"] };
@@ -15,7 +16,7 @@ function setup(handler, connected = account) {
     const value = await handler(url, calls.length, init);
     return value instanceof Response ? value : Response.json(value);
   } });
-  return { calls, run: (name, args = {}, signal) => run(name, { account_id: "account-1", ...args }, signal) };
+  return { calls, run: (name, args = {}, signal, caller) => run(name, { account_id: "account-1", ...args }, signal, caller) };
 }
 /** A one-page PDF with a text layer (the same shape tests/attachment-files.test.mjs uploads). */
 function textPdf(value) {
@@ -90,6 +91,19 @@ test("Gmail thread reads inline plain MIME, bounds content and never downloads a
   assert.equal(result.messages[0].text, "Plain body čau"); assert.deepEqual(result.messages[0].attachments, [{ partId: "1", filename: "private.pdf", mimeType: "application/pdf", size: 2048 }]);
   assert.equal(result.messages[1].text.length, 12_000); assert.equal(result.truncated, true);
   assert.match(result.attachmentNote, /not fetched/);
+});
+
+test("Gmail names the attachment reader only to a bot whose toolset has it", async () => {
+  const message = { id: "m1", threadId: "t1", payload: { mimeType: "multipart/mixed", parts: [plain("See attached"),
+    { partId: "1", filename: "report.pdf", mimeType: "application/pdf", body: { attachmentId: "attachment-one", size: 2048 } }] } };
+  for (const [name, args] of [["gmail_read_messages", { message_ids: ["m1"] }], ["gmail_read_thread", { thread_id: "t1" }]]) {
+    const { run } = setup(() => name === "gmail_read_thread" ? { messages: [message] } : message);
+    assert.match((await run(name, args)).result.attachmentNote, /read one with gmail_read_attachment/);
+    assert.match((await run(name, args, undefined, { offers: tool => tool === "gmail_read_attachment" })).result.attachmentNote, /read one with gmail_read_attachment/);
+    const { result } = await run(name, args, undefined, { offers: tool => tool !== "gmail_read_attachment" });
+    assert.doesNotMatch(result.attachmentNote, /gmail_read_attachment/); assert.match(result.attachmentNote, /cannot read them: if one matters, say it was not read/);
+    assert.equal(result.messages[0].attachments[0].filename, "report.pdf", "the listing itself stays");
+  }
 });
 
 test("Gmail completeness uses the cursor and exact query, never an approximate count", async () => {
@@ -249,20 +263,52 @@ test("Gmail reads a listed attachment by partId through attachments.get, and ref
   assert.equal(calls.length, 7);
 });
 
-test("Gmail image attachments come back as pictures for viewing; a malformed attachment ID is never requested", async () => {
-  const png = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000", "hex");
+test("Gmail image attachments come back as checked, resized pictures; a malformed attachment ID is never requested", async () => {
+  // Wider than the model view: what reaches the model is decoded and scaled down, never the bytes as they came.
+  const png = await sharp({ create: { width: 3000, height: 600, channels: 3, background: "#2a6" } }).png().toBuffer();
+  const truncated = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000", "hex");
   const message = { id: "m1", threadId: "t1", payload: { partId: "", mimeType: "multipart/mixed", parts: [
     { partId: "1", filename: "photo.png", mimeType: "image/png", body: { attachmentId: "img-1", size: png.length } },
     { partId: "2", filename: "drawing.svg", mimeType: "image/svg+xml", body: { attachmentId: "svg-1", size: 10 } },
     { partId: "3", filename: "odd.pdf", mimeType: "application/pdf", body: { attachmentId: "bad/../id", size: 10 } },
+    { partId: "4", filename: "broken.png", mimeType: "image/png", body: { attachmentId: "img-2", size: truncated.length } },
   ] } };
-  const { run, calls } = setup(url => url.pathname.includes("/attachments/") ? { data: png.toString("base64url") } : message);
+  const { run, calls } = setup(url => url.pathname.endsWith("/img-2") ? { data: truncated.toString("base64url") } : url.pathname.includes("/attachments/") ? { data: png.toString("base64url") } : message);
   const { result, images } = await run("gmail_read_attachment", { message_id: "m1", part_id: "1" });
-  assert.equal(images.length, 1); assert.equal(images[0].kind, "image"); assert.equal(images[0].mime, "image/png");
+  assert.equal(images.length, 1); assert.equal(images[0].kind, "image"); assert.equal(images[0].mime, "image/webp");
+  const viewed = await sharp(Buffer.from(images[0].data.split(",")[1], "base64")).metadata();
+  assert.equal(viewed.format, "webp"); assert.equal(viewed.width, 1536); assert.equal(viewed.height, 307);
+  assert.match(images[0].note, /3000 × 600; model view 1536 × 307/);
   assert.deepEqual(result.pictures, ["photo.png"]); assert.equal(result.text, "");
   await assert.rejects(run("gmail_read_attachment", { message_id: "m1", part_id: "2" }), /not a format this reads/);
   await assert.rejects(run("gmail_read_attachment", { message_id: "m1", part_id: "3" }), /invalid response/);
-  assert.equal(calls.filter(call => call.url.pathname.includes("/attachments/")).length, 1);
+  // Bytes that only claim to be a picture are refused, not handed on.
+  await assert.rejects(run("gmail_read_attachment", { message_id: "m1", part_id: "4" }), /Gmail: broken\.png: Image could not be decoded safely/);
+  assert.equal(calls.filter(call => call.url.pathname.includes("/attachments/")).length, 2);
+});
+
+test("Pictures reach only a model that takes images: an image is refused before download, a scan says why it cannot be read", async () => {
+  const png = await sharp({ create: { width: 40, height: 30, channels: 3, background: "#000" } }).png().toBuffer(), scan = textPdf("");
+  const message = { id: "m1", threadId: "t1", payload: { partId: "", mimeType: "multipart/mixed", parts: [
+    { partId: "1", filename: "photo.png", mimeType: "image/png", body: { attachmentId: "img-1", size: png.length } },
+    { partId: "2", filename: "scan.pdf", mimeType: "application/pdf", body: { attachmentId: "pdf-1", size: scan.length } },
+    { partId: "3", filename: "notes.txt", mimeType: "text/plain", body: { data: encode("Plain notes"), size: 11 } },
+  ] } };
+  let asked = 0;
+  const textOnly = { acceptsImages: async () => { asked++; return false; } }, vision = { acceptsImages: async () => true };
+  const { run, calls } = setup(url => url.pathname.endsWith("/img-1") ? { data: png.toString("base64url") } : url.pathname.endsWith("/pdf-1") ? { data: scan.toString("base64url") } : message);
+  await assert.rejects(run("gmail_read_attachment", { message_id: "m1", part_id: "1" }, undefined, textOnly), /Gmail: photo\.png is an image, and this model does not take images\. Choose an image-capable model/);
+  assert.equal(calls.filter(call => call.url.pathname.includes("/attachments/")).length, 0, "nothing was downloaded");
+  await assert.rejects(run("gmail_read_attachment", { message_id: "m1", part_id: "2" }, undefined, textOnly), /Gmail: scan\.pdf has no text layer, so it can only be read as pictures of its pages, and this model does not take images/);
+  // Text needs no image input, and nobody asks.
+  asked = 0;
+  assert.equal((await run("gmail_read_attachment", { message_id: "m1", part_id: "3" }, undefined, textOnly)).result.text, "Plain notes"); assert.equal(asked, 0);
+  const scanned = await run("gmail_read_attachment", { message_id: "m1", part_id: "2" }, undefined, vision);
+  assert.deepEqual(scanned.result.pictures, ["scan.pdf (page 1)"]); assert.equal(scanned.images[0].mime, "image/webp"); assert.match(scanned.images[0].note, /^scanned, 1 page; /);
+
+  const drive = setup(url => url.searchParams.get("alt") === "media" ? new Response(scan, { headers: { "content-type": "application/pdf" } }) : { id: "doc-1", name: "Scan", mimeType: "application/pdf", size: String(scan.length) });
+  await assert.rejects(drive.run("drive_read_document", { file_id: "doc-1" }, undefined, textOnly), /Google Drive: Scan has no text layer.*does not take images/);
+  assert.equal((await drive.run("drive_read_document", { file_id: "doc-1" }, undefined, vision)).images[0].mime, "image/webp");
 });
 
 test("Drive text streaming stops at the byte budget and clearly marks truncation", async () => {

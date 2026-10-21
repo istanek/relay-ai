@@ -295,7 +295,9 @@ fresh checks itself before completion, even when the worker reports success.
 
 Gmail, Drive and Docs, Calendar — **read and search only**. Nothing sends mail, edits a document
 or creates an event. It reads Google Docs, Slides and Sheets (the first sheet), PDF and Word files
-in Drive, and the PDF, Word, text and picture attachments of an email, up to 10 MB each. Access is per-account and per-bot, and a bot may not forward one account's
+in Drive, and the PDF, Word, text and picture attachments of an email, up to 10 MB each. Pictures (an image
+attachment, the pages of a scanned PDF) need a model that takes images; another model says it cannot read them,
+and the chat goes on working. Access is per-account and per-bot, and a bot may not forward one account's
 contents to another bot unless the task needs it.
 
 ### Images

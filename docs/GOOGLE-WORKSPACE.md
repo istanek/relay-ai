@@ -57,13 +57,17 @@ Document text is limited to 60,000 characters and thread reads to 20 messages
 within a shared text budget. Long or unsupported documents are not silently
 presented as complete. PDF and DOCX files and mail attachments are read whole, up
 to 10 MB, by the same reader as composer uploads; a scanned PDF with no text layer
-comes back as its first five pages rendered as pictures. A spreadsheet is exported
+comes back as its first five pages rendered as pictures. Pictures, including image
+attachments, are decoded and scaled to at most 1536 pixels a side like every other
+picture an agent is shown; a model that does not take images is told it cannot read
+them (an image attachment is then not downloaded at all). A spreadsheet is exported
 as CSV, which Google limits to its first sheet; the result says so. Other formats
 (spreadsheets and archives attached to mail, Drawings, shortcuts) are refused
 before any bytes are downloaded. `gmail_read_attachment` is a new tool in the
 Google accounts group: a bot with every tool has it, while a bot whose toolset
 was saved as an explicit list keeps that list until the tool is added in its
-Bot settings. A new read permission is not granted silently.
+Bot settings. A new read permission is not granted silently, and such a bot's Gmail
+results say its attachments cannot be read instead of naming a tool it does not have.
 Calendar requests require an explicit time zone and a range of at most 366 days.
 
 Example requests:
