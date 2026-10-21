@@ -125,6 +125,16 @@ test("the scripts that package the installer are its source too: an uncommitted 
   assert.equal(sourceIdentity(dest).dirty, true, "a stage whose packaging script was edited is not its commit any more");
 });
 
+test("a stage carries every tsconfig, so lint, typecheck and npm test run inside it", t => {
+  // eslint.config.mjs reads tsconfig.desktop.json and `npm run typecheck` runs tsconfig.checkjs.json.
+  const { root, git } = checkout(t);
+  const configs = ["tsconfig.json", "tsconfig.desktop.json", "tsconfig.checkjs.json"];
+  for (const name of configs) write(join(root, name), "{}\n");
+  git("add", "-A"); git("commit", "-q", "-m", "tsconfigs");
+  const { dest, record } = prepareStage({ root, name: "stage", log: () => {} });
+  for (const name of configs) assert.ok(existsSync(join(dest, name)) && record.files.some(file => file.path === name), name);
+});
+
 test("every script release.mjs runs, imports or copies into the installer counts as a build input", () => {
   const scripts = new URL("../scripts/", import.meta.url), seen = new Set(), queue = ["release.mjs"];
   while (queue.length) {
