@@ -21,7 +21,7 @@
  *
  * Output goes to tests/.tmp/ui-checks/<name>.log, with summary.json beside it. Exit code 1 if any check failed.
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -72,20 +72,49 @@ export function select(patterns) {
   return named;
 }
 
+/**
+ * A check and everything it started. child.kill() ended the node wrapper; on Windows libuv's job object takes the
+ * processes Node started directly with it, but not what those start through a shell or launcher (ui-local-launcher's
+ * .cmd, the portable checks' PowerShell), which kept ports, profiles and build folders through the rest of the run
+ * and after it (review of item 24, 21 Oct 2026). On other systems the check leads its own process group.
+ */
+function killTree(child) {
+  if (!child.pid) return;
+  if (process.platform === "win32") {
+    const taskkill = spawnSync(join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+    if (taskkill.status !== 0) child.kill();
+  } else {
+    try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
+  }
+}
+
 /** Runs each check in turn; one failing does not stop the rest. Resolves to the per-check results. */
-export async function runChecks({ checks, root: base = root, env, timeoutMs = 15 * 60 * 1000, out = join(base, "tests", ".tmp", "ui-checks"), log = console.log }) {
+export async function runChecks({ checks, root: base = root, env, timeoutMs = 15 * 60 * 1000, closeGraceMs = 10_000, out = join(base, "tests", ".tmp", "ui-checks"), log = console.log }) {
   mkdirSync(out, { recursive: true });
   const results = [];
   for (const name of checks) {
     const started = Date.now(), file = join(out, `${name}.log`);
     let output = "";
-    const child = spawn(process.execPath, [join(base, "scripts", `ui-${name}.mjs`)], { cwd: base, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    const detached = process.platform !== "win32";
+    const child = spawn(process.execPath, [join(base, "scripts", `ui-${name}.mjs`)], { cwd: base, env, windowsHide: true, detached, stdio: ["ignore", "pipe", "pipe"] });
     child.stdout.on("data", chunk => { output += chunk; }); child.stderr.on("data", chunk => { output += chunk; });
+    // In its own process group the check no longer hears the terminal's Ctrl+C, so it is passed on.
+    const interrupted = () => { killTree(child); process.exit(130); };
+    if (detached) process.once("SIGINT", interrupted);
+    // Listened for from the start: when the pipes are already drained, 'close' comes in the same tick as 'exit'.
+    const closed = new Promise(done => child.on("close", () => done(true)));
     // A check that hangs on a window that never opened would otherwise hold the whole run.
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; child.kill(); }, timeoutMs);
+    const timer = setTimeout(() => { timedOut = true; killTree(child); }, timeoutMs);
     const code = await new Promise(done => { child.on("error", () => done(-1)); child.on("exit", status => done(status ?? -1)); });
     clearTimeout(timer);
+    // The pipes can still hold output at 'exit', and the last of it is a failing check's assertion and stack. A
+    // process the check left running holds them open, so the wait is bounded and the log says so.
+    let grace;
+    const drained = await Promise.race([closed, new Promise(done => { grace = setTimeout(() => done(false), closeGraceMs); })]);
+    clearTimeout(grace);
+    if (detached) process.off("SIGINT", interrupted);
+    if (!drained) output += `\n[ui-checks] output was still open ${closeGraceMs / 1000} s after ui-${name} exited: something it started is still running.\n`;
     writeFileSync(file, output);
     const result = { name, passed: code === 0 && !timedOut, code, ms: Date.now() - started, timedOut };
     results.push(result);

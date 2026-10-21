@@ -63,3 +63,43 @@ test("one failing check does not stop the rest, and each leaves its log", async 
   assert.ok(existsSync(join(out, "hung.log")));
   assert.match(lines[0], /^FAIL {2}ui-red/); assert.match(lines[1], /^pass {2}ui-green/); assert.match(lines[2], /\(timed out\)/);
 });
+
+test("a check's log has everything it wrote, also what arrived after it exited", async t => {
+  // The log was written at 'exit', when the pipes can still hold the last of a failing check's output.
+  const temp = tempWorkspace(); t.after(() => temp.cleanup());
+  mkdirSync(join(temp.path, "scripts"));
+  // Something it started through a shell, still writing to the same pipes once the check has gone. On Windows a
+  // process Node starts directly dies with its parent (libuv's job object); one a shell starts does not.
+  writeFileSync(join(temp.path, "late.cjs"), "require('node:fs').writeFileSync('late.started', '');\nsetTimeout(() => console.log('AssertionError: the last line'), 500);\n");
+  writeFileSync(join(temp.path, "scripts", "ui-late.mjs"), [
+    "import { spawn } from 'node:child_process'; import { existsSync } from 'node:fs';",
+    `spawn(${JSON.stringify(`"${process.execPath}" late.cjs`)}, { shell: true, stdio: 'inherit', windowsHide: true }).unref();`,
+    "console.log('started');",
+    "const wait = setInterval(() => { if (existsSync('late.started')) { clearInterval(wait); process.exitCode = 1; } }, 20);",
+  ].join("\n"));
+  const out = join(temp.path, "out");
+  const [result] = await runChecks({ checks: ["late"], root: temp.path, out, timeoutMs: 20_000, env: process.env, log: () => {} });
+  assert.equal(result.code, 1);
+  assert.match(readFileSync(join(out, "late.log"), "utf8"), /started[\s\S]*AssertionError: the last line/);
+});
+
+test("a check that times out is stopped with everything it started", async t => {
+  // child.kill() ended the node wrapper and left what it had started through a shell or launcher running.
+  const temp = tempWorkspace();
+  let app = 0;
+  // Only ever the fixture's own process, by its PID, if the runner left it behind.
+  t.after(() => { try { if (app) process.kill(app); } catch { /* gone, as it should be */ } temp.cleanup(); });
+  mkdirSync(join(temp.path, "scripts"));
+  writeFileSync(join(temp.path, "app.cjs"), "require('node:fs').writeFileSync('app.pid', String(process.pid)); setInterval(() => {}, 1000);\n");
+  writeFileSync(join(temp.path, "scripts", "ui-hung-app.mjs"), [
+    "import { spawn } from 'node:child_process';",
+    `spawn(${JSON.stringify(`"${process.execPath}" app.cjs`)}, { shell: true, stdio: 'ignore', windowsHide: true });`,
+    "setInterval(() => {}, 1000);",
+  ].join("\n"));
+  const [result] = await runChecks({ checks: ["hung-app"], root: temp.path, out: join(temp.path, "out"), timeoutMs: 3000, env: process.env, log: () => {} });
+  assert.equal(result.timedOut, true);
+  app = Number(readFileSync(join(temp.path, "app.pid"), "utf8"));
+  const alive = () => { try { process.kill(app, 0); return true; } catch { return false; } };
+  for (let waited = 0; alive() && waited < 5000; waited += 100) await new Promise(done => setTimeout(done, 100));
+  assert.equal(alive(), false, "what the check started is gone too");
+});
