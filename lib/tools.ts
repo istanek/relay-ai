@@ -2,7 +2,7 @@ import { workerToolAllowed } from "./workerPolicy";
 import { computerToolAllowed } from "./computerAccessPolicy";
 import { hasSelectedSharedScreen, hasScreenControl, prepareScreenAction, readSharedScreen, type ScreenAction } from "./sharedScreen";
 import { canStartChromeRead, readChromeTab, blockChromeReadAfterInput } from "./chromeAuto";
-import { assertBrowserTarget, hasSelectedBrowserTarget, pinBrowserTarget } from "./browserTarget";
+import { assertBrowserTarget, assertNoSubstituteBrowser, browserDriverServer, browserLaunch, hasSelectedBrowserTarget, pinBrowserTarget, SEPARATE_COPY_NOTE } from "./browserTarget";
 import { assertComputerToolAccess } from "./computerAccess";
 import { computerInfo, computerFiles } from "./computerDiagnostics";
 import { assertWritableArgument } from "./historicalArguments";
@@ -307,6 +307,10 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   // A stale/hallucinated tool call must not create another browser, including
   // after the selected source disconnected during this same user turn.
   if (name === "browser") assertBrowserTarget(context.conversationId, context.bot?.id, canStartChromeRead(context.conversationId, context.bot?.id));
+  // The same holds for a browser reached another way: a shell launch, or an MCP server that drives one.
+  const mcpServer = name === "mcp_call" ? mcpServers().find(server => server.id === args.server) : undefined;
+  const substitute = name === "run_command" ? browserLaunch(String(args.command)) : mcpServer && browserDriverServer(mcpServer) ? `the MCP server ${mcpServer.name}` : null;
+  if (substitute) assertNoSubstituteBrowser(substitute, context.conversationId, context.bot?.id, canStartChromeRead(context.conversationId, context.bot?.id));
   const computerAccess = assertComputerToolAccess(name, context);
   if (computerAccess && name === "run_command" && args.background === true) throw new Error("Computer repair commands run in the foreground with approval for each action. Background commands are unavailable in this mode.");
   if (!workerToolAllowed(name)) throw new Error("Delegated workers may only read and search. Return findings to the parent; no action was executed.");
@@ -500,7 +504,9 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     }
     case "fetch_page": {
       const page = await fetchPage(args.url as string, context.signal);
-      return { result: page, detail: `${page.title.slice(0, 60)} - ${Buffer.byteLength(page.text)} bytes` };
+      // While the user's own tab or window is this turn's page, a fetched copy must not pass for it.
+      const separate = hasSelectedBrowserTarget(context.conversationId, context.bot?.id);
+      return { result: separate ? { note: SEPARATE_COPY_NOTE, ...page } : page, detail: `${page.title.slice(0, 60)} - ${Buffer.byteLength(page.text)} bytes` };
     }
     case "browser": { const { runBrowser } = await import("./browserTool"); return runBrowser(args, context, root); }
     case "list_files": {

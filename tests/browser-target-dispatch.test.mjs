@@ -175,3 +175,70 @@ test('the pin tells the model the truth about retrying: no retry after a real re
   assert.doesNotMatch(final, /may be tried once more/);
   assert.equal(f.browser.calls.length, 0);
 });
+
+test('the pin also refuses a browser opened through run_command, before any approval or execution', async () => {
+  // Audit 2026-10-21: commandSafety lets `start index.html` or `Start-Process https://...` run unprompted in Auto mode,
+  // so a model ignoring the note could still open another browser or an old workspace page through the shell.
+  const { browserLaunch } = await import('../lib/browserTarget.ts');
+  const launches = ['Start-Process "https://fixture.example/calculator"', 'start chrome https://fixture.example', 'start index.html',
+    'npx playwright open https://fixture.example', '& "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --app=http://localhost:3000',
+    'explorer.exe C:\\work\\out\\report.html', 'Invoke-Item .\\dist\\index.html', 'cmd /c start "" "https://fixture.example"',
+    'npm run build && start dist\\index.html', 'saps msedge', 'rundll32 url.dll,FileProtocolHandler https://fixture.example',
+    '[System.Diagnostics.Process]::Start("https://fixture.example")', 'python -m webbrowser https://fixture.example', 'xdg-open page.htm'];
+  for (const command of launches) assert.ok(browserLaunch(command), command);
+  for (const command of ['npm test', 'npx playwright test', 'git log --grep chrome', 'curl https://fixture.example', 'Get-Content index.html',
+    'echo "<html>" > out.html', 'git commit -m "start fixing index.html"', 'npm run open-report', 'node scripts/check-chrome.mjs'])
+    assert.equal(browserLaunch(command), null, command);
+  const f = setup();
+  for (const command of launches.slice(0, 4)) {
+    await assert.rejects(executeTool('run_command', { command }, f.context), error => error.code === 'browser_target_selected'
+      && /^Not run: .+ would open another browser, a web address or an HTML file\. The user selected a Chrome tab for this turn\./.test(error.message), command);
+  }
+  stopSharedScreen();
+  await assert.rejects(executeTool('run_command', { command: 'start index.html', background: true }, f.context), { code: 'browser_target_selected' }, 'a disconnect does not release it');
+  assert.equal(pendingApprovals(f.chat.id).length, 0, 'refused before anyone was asked');
+  assert.equal((await executeTool('run_command', { command: 'echo pinned-turn-still-runs-commands' }, f.context)).result.exitCode, 0, 'other commands still run');
+});
+
+test('a coding worker inherits its parent turn\'s pin: no private browser, no browser launch through its shell', async () => {
+  const { db } = await import('../lib/db.ts');
+  const { asCodingWorker } = await import('../lib/workerPolicy.ts');
+  const f = setup();
+  const worker = createConversation('Coding worker: fixture', f.bot.id);
+  const child = beginRun(worker.id, f.temp.path, 'test', 'test-model', 300, { parentRunId: f.entry.run.id, botId: f.bot.id });
+  cleanup.push(() => { finishRun(child.run.id, 'stopped'); child.dispose(); });
+  db().prepare('INSERT INTO delegated_runs VALUES (?,?,?)').run(child.run.id, f.entry.run.id, 'fixture');
+  addMessage(worker.id, 'user', 'Implement the form and check it in a browser.', { runId: child.run.id });
+  const context = { ...f.context, conversationId: worker.id, runId: child.run.id, signal: child.controller.signal };
+  await asCodingWorker(async () => {
+    assert.equal(availableTools(f.bot, worker.id, true).some(tool => tool.function.name === 'browser'), false, 'the catalog withholds it');
+    await assert.rejects(executeTool('browser', { action: 'open', url: 'https://fixture.example/calculator' }, context),
+      error => error.code === 'browser_target_selected' && /As a worker you cannot see or control it/.test(error.message));
+    await assert.rejects(executeTool('run_command', { command: 'start index.html' }, context), { code: 'browser_target_selected' });
+  });
+  assert.equal(f.browser.calls.length, 0);
+  // A new user turn in the parent with nothing selected releases the worker too.
+  stopSharedScreen(); addMessage(f.chat.id, 'user', 'Now open the calculator in the private browser.');
+  await asCodingWorker(async () => assert.equal(availableTools(f.bot, worker.id, true).some(tool => tool.function.name === 'browser'), true));
+});
+
+test('in a pinned turn fetch_page is labelled as a separate logged-out copy, and a browser-driving MCP server is refused', async t => {
+  const f = setup();
+  // A public address literal: the label is under test here, not name resolution.
+  t.mock.method(globalThis, 'fetch', async () => new Response('Plain fixture text', { headers: { 'content-type': 'text/plain' } }));
+  const pinned = await executeTool('fetch_page', { url: 'https://93.184.215.14/page.txt' }, f.context);
+  assert.match(pinned.result.note, /separate, logged-out copy, not the user's selected Chrome tab or window/);
+  const other = createConversation('Research elsewhere', f.bot.id); addMessage(other.id, 'user', 'Read this page.');
+  const plain = await executeTool('fetch_page', { url: 'https://93.184.215.14/page.txt' }, { ...f.context, conversationId: other.id, runId: undefined, signal: undefined });
+  assert.equal(plain.result.note, undefined, 'only a pinned turn gets the label');
+  const { browserDriverServer } = await import('../lib/browserTarget.ts');
+  assert.equal(browserDriverServer({ id: 'playwright', name: 'Playwright', command: 'npx', args: ['@playwright/mcp@0.0.41'] }), true);
+  assert.equal(browserDriverServer({ id: 'chrome-devtools', name: 'Chrome DevTools', command: 'npx', args: ['chrome-devtools-mcp'] }), true);
+  assert.equal(browserDriverServer({ id: 'comfyui', name: 'ComfyUI', command: 'uvx', args: ['hh-mcp-comfyui==2025.7.1.1'] }), false);
+  process.env.SPARK_CHAT_CONFIG_FILE = join(f.temp.path, 'config.env');
+  const { saveMcpServer } = await import('../lib/mcpServers.ts');
+  await saveMcpServer({ id: 'playwright', name: 'Playwright', transport: 'stdio', command: 'npx', args: ['@playwright/mcp@0.0.41'], enabled: true });
+  await assert.rejects(executeTool('mcp_call', { server: 'playwright', tool: 'browser_navigate', arguments: '{"url":"https://fixture.example"}' }, f.context),
+    error => error.code === 'browser_target_selected' && /^Not run: the MCP server Playwright would open another browser/.test(error.message));
+  assert.equal(pendingApprovals(f.chat.id).length, 0, 'refused before the server was started or anyone was asked');
+});
