@@ -121,6 +121,27 @@ test("the body is read up to the cap and decompressed", async () => {
   await assert.rejects(fetchPage(`${site.url}/odd`, undefined, allow), /unsupported encoding/);
 });
 
+// Review of 2026-10-21: a page that answered the plain fetch with a 403 had the window's whole DOM read, uncapped.
+test("a rendered page is capped like a fetched one, and says so", async t => {
+  t.mock.method(dns, "lookup", async () => [{ address: "93.184.215.14", family: 4 }]);
+  t.mock.method(http, "request", (_url, _options, callback) => {
+    const request = new EventEmitter();
+    request.end = () => callback(Object.assign(Readable.from(["<html><body>Forbidden</body></html>"]), { statusCode: 403, headers: { "content-type": "text/html" } }));
+    return request;
+  });
+  let answer;
+  globalThis.__sparkChatRenderPage = async url => ({ url, ...answer });
+  answer = { html: `<html><head><title>Huge</title></head><body><p>${"word ".repeat(MAX_PAGE_BYTES / 4)}</p></body></html>` };
+  const huge = await fetchPage("http://huge.example/");
+  assert.equal(huge.rendered, true); assert.equal(huge.truncated, true);
+  assert.ok(huge.text.length <= MAX_PAGE_BYTES, String(huge.text.length));
+  answer = { html: "<html><head><title>Cut</title></head><body><p>The window already cut this page short, after plenty of text.</p></body></html>", truncated: true };
+  const cut = await fetchPage("http://cut.example/");
+  assert.equal(cut.rendered, true); assert.equal(cut.truncated, true, "the window's own cut is passed on");
+  answer = { html: "<html><head><title>Whole</title></head><body><p>A whole page that the window rendered completely.</p></body></html>" };
+  assert.equal((await fetchPage("http://whole.example/")).truncated, undefined);
+});
+
 test("redirects are counted, and cancelling stops a page that never ends", async () => {
   const site = await serve((request, response) => {
     if (request.url.startsWith("/loop")) { response.writeHead(302, { location: `/loop${Number(request.url.slice(5) || 0) + 1}` }); response.end(); return; }

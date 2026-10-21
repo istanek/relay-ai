@@ -224,4 +224,13 @@ router or an intranet page and send it on with a second fetch.
   included), device, download and pop-up, keeps navigation on http(s), and
   cancels requests to loopback and private addresses, and pages or frames whose
   host name resolves to one. Chromium resolves names itself there, so that last
-  check is not pinned.
+  check is not pinned, and a script's request on a host name is not looked up
+  at all. Since a review on 2026-10-21 every response is also judged by the
+  address Chromium says it came from: on a direct connection, one from a
+  loopback or private address (a name that answered differently, DNS
+  rebinding) is cancelled before its body reaches the page, and the whole
+  render is discarded. Through a proxy that address is the proxy's and is not
+  judged. What remains open: the request has already reached the local service
+  by then, and a script could have sent something on before its response was
+  cancelled. At most 5 MiB of markup comes back from the window, cut in the
+  page's process in a world of its own (`truncated` says so).

@@ -7,7 +7,7 @@
  */
 
 import { combinedSignal } from "./limits";
-import { fetchPublicPage, PageAddressError, type PageResponse } from "./pageFetch";
+import { fetchPublicPage, MAX_PAGE_BYTES, PageAddressError, type PageResponse } from "./pageFetch";
 import { sourcePageIssue, type SourcePageIssue } from "./sourcePageQuality";
 
 export type SearchResult = {
@@ -276,7 +276,7 @@ const titleOf = (body: string, fallback: string) =>
  * logic is on the server and the shell stays replaceable - while still using
  * the browser that is already sitting in the application.
  */
-type RenderHook = (url: string, timeoutMs: number, signal?: AbortSignal) => Promise<{ html: string; url: string }>;
+type RenderHook = (url: string, timeoutMs: number, signal?: AbortSignal) => Promise<{ html: string; url: string; truncated?: boolean }>;
 
 const renderHook = () =>
   (globalThis as { __sparkChatRenderPage?: RenderHook }).__sparkChatRenderPage;
@@ -344,7 +344,9 @@ export async function fetchPage(target: string, signal?: AbortSignal, options: {
   if ((blocked || thin) && renderHook() && !privateHost) {
     try {
       const rendered = await renderHook()!(url.toString(), 20000, signal);
-      const renderedPage = { title: titleOf(rendered.html, url.hostname), text: htmlToText(rendered.html), url: rendered.url, rendered: true };
+      // The window cuts its markup at the same size (electron/page-renderer.js); this holds for any other hook too.
+      const cut = rendered.truncated || rendered.html.length > MAX_PAGE_BYTES, html = rendered.html.slice(0, MAX_PAGE_BYTES);
+      const renderedPage = { title: titleOf(html, url.hostname), text: htmlToText(html), url: rendered.url, rendered: true, ...(cut ? { truncated: true } : {}) };
       renderedIssue = sourcePageIssue(renderedPage);
       // A larger outage/login/challenge page is still not source content. A successful
       // recovery may be shorter than the original interstitial and remains usable.

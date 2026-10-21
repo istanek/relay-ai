@@ -1,21 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createPageRenderer, renderRequestAllowed } from "../electron/page-renderer.js";
+import { MAX_RENDERED_CHARS, createPageRenderer, renderRequestAllowed } from "../electron/page-renderer.js";
 
 /**
  * fetch_page's hidden Chromium window (electron/page-renderer.js), played with stand-ins for Electron's session and
  * BrowserWindow. Until 2026-10-21 it had none of these handlers, and Electron's default allows.
  */
-function fakeElectron({ load = async () => {}, html = "<html><body>Rendered</body></html>" } = {}) {
+function fakeElectron({ load = async () => {}, html = "<html><body>Rendered</body></html>", proxy = "DIRECT" } = {}) {
   const sessions = [], windows = [];
   const session = {
     fromPartition(name, options) {
-      const ses = { name, options, handlers: {}, events: {}, cleared: 0, closed: 0, requestListener: undefined,
+      const ses = { name, options, handlers: {}, events: {}, cleared: 0, closed: 0, requestListener: undefined, headersListener: undefined,
         setPermissionCheckHandler(fn) { this.handlers.check = fn; },
         setPermissionRequestHandler(fn) { this.handlers.request = fn; },
         setDevicePermissionHandler(fn) { this.handlers.device = fn; },
         on(event, fn) { this.events[event] = fn; },
-        webRequest: { onBeforeRequest: fn => { ses.requestListener = fn; } },
+        webRequest: { onBeforeRequest: fn => { ses.requestListener = fn; }, onHeadersReceived: fn => { ses.headersListener = fn; } },
+        async resolveProxy() { return proxy; },
         async closeAllConnections() { this.closed++; },
         async clearStorageData() { this.cleared++; } };
       sessions.push(ses); return ses;
@@ -23,10 +24,12 @@ function fakeElectron({ load = async () => {}, html = "<html><body>Rendered</bod
   };
   class BrowserWindow {
     constructor(options) {
-      this.options = options; this.destroyed = false; this.events = {}; windows.push(this);
+      this.options = options; this.destroyed = false; this.events = {}; this.worlds = []; windows.push(this);
       const view = this;
+      // The isolated world runs the renderer's script against the document; the main world would hand back the page whole.
       this.webContents = { muted: false, setAudioMuted(value) { this.muted = value; }, setWindowOpenHandler(fn) { view.openHandler = fn; },
-        on(event, fn) { view.events[event] = fn; }, getURL: () => view.loaded, executeJavaScript: async () => html };
+        on(event, fn) { view.events[event] = fn; }, getURL: () => view.loaded, executeJavaScript: async () => html,
+        executeJavaScriptInIsolatedWorld: async (world, [script]) => { view.worlds.push(world); return new Function("document", `return ${script.code}`)({ documentElement: { outerHTML: html } }); } };
     }
     async loadURL(url) { this.loaded = url; await load(url, this); }
     isDestroyed() { return this.destroyed; }
@@ -50,6 +53,7 @@ test("each render gets its own sandboxed, cache-less session, cleared afterwards
     assert.deepEqual(ses.options, { cache: false });
     assert.equal(ses.cleared, 1); assert.equal(ses.closed, 1);
     assert.equal(ses.requestListener, null, "the request listener is removed");
+    assert.equal(ses.headersListener, null, "and the response listener");
   }
   const preferences = windows[0].options.webPreferences;
   assert.equal(preferences.session, sessions[0]);
@@ -109,6 +113,43 @@ test("no request reaches this machine or the local network, by address or by a n
   } });
   await render("https://public.example/", 2000);
   assert.equal(sessions.length, 1);
+});
+
+// Review of 2026-10-21: Chromium resolves the name again itself, so the lookup above could be answered with a public
+// address and the connection made to this machine (DNS rebinding), and a script's request on a name is not looked up.
+test("a response that came from this machine or the local network is cancelled and the render refused, unless a proxy sent it", async () => {
+  const resolve = async () => [{ address: "93.184.215.14", family: 4 }];
+  const served = async (view, ip, url = "https://rebind.example/", resourceType = "mainFrame") =>
+    (await ask(view.options.webPreferences.session.headersListener, { url, ip, resourceType, method: "GET", statusCode: 200 })).cancel;
+  let verdicts = [];
+  const direct = fakeElectron({ load: async (_url, view) => {
+    verdicts.push(await served(view, "93.184.215.14"), await served(view, "127.0.0.1"), await served(view, "::1", "https://rebind.example:8188/history", "xhr"),
+      await served(view, "192.168.1.1", "https://rebind.example/", "subFrame"), await served(view, undefined, "data:text/plain,x", "xhr"));
+  } });
+  await assert.rejects(createPageRenderer(direct.electron, { resolve })("https://rebind.example/", 2000), /rebind\.example was served from 127\.0\.0\.1.*not returned/);
+  assert.deepEqual(verdicts, [false, true, true, true, false]);
+  assert.equal(direct.sessions[0].headersListener, null); assert.equal(direct.sessions[0].cleared, 1); assert.equal(direct.windows[0].destroyed, true);
+
+  verdicts = [];
+  const blocked = fakeElectron({ load: async (_url, view) => { verdicts.push(await served(view, "127.0.0.1")); throw new Error("ERR_BLOCKED_BY_CLIENT"); } });
+  await assert.rejects(createPageRenderer(blocked.electron, { resolve })("https://rebind.example/", 2000), /served from 127\.0\.0\.1/, "the cancelled page load says why");
+
+  verdicts = [];
+  const proxied = fakeElectron({ proxy: "PROXY 10.0.0.2:8080", load: async (_url, view) => { verdicts.push(await served(view, "10.0.0.2")); } });
+  const page = await createPageRenderer(proxied.electron, { resolve })("https://example.org/", 2000);
+  assert.deepEqual(verdicts, [false], "through a proxy the address is the proxy's");
+  assert.match(page.html, /Rendered/);
+});
+
+// Review of 2026-10-21: the plain fetch is capped at 5 MiB, but a page could hand the window's whole DOM to the main process.
+test("at most MAX_RENDERED_CHARS of markup comes back, cut in a world of the window's own", async () => {
+  const resolve = async () => [{ address: "93.184.215.14", family: 4 }];
+  const huge = fakeElectron({ html: `<html><body>${"x".repeat(MAX_RENDERED_CHARS + 1000)}</body></html>` });
+  const page = await createPageRenderer(huge.electron, { resolve })("https://example.org/", 2000);
+  assert.equal(page.html.length, MAX_RENDERED_CHARS); assert.equal(page.truncated, true);
+  assert.ok(huge.windows[0].worlds.length === 1 && huge.windows[0].worlds.every(world => world > 0 && world !== 999), "neither the page's world nor Electron's");
+  const small = await createPageRenderer(fakeElectron().electron, { resolve })("https://example.org/", 2000);
+  assert.equal(small.html, "<html><body>Rendered</body></html>"); assert.equal(small.truncated, undefined);
 });
 
 test("a failed or cancelled render still clears its session and closes its window", async () => {
