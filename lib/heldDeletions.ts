@@ -13,7 +13,7 @@ import { UNDO_DELETE_MS } from "./undoableDelete";
  * went away without deleting it (a crashed window, whose reload lists the chat again), and the chat is kept.
  */
 type Hold = { until: number; remove: () => Promise<unknown> };
-const HOLD_GRACE_MS = 5_000;
+export const HOLD_GRACE_MS = 5_000;
 const shared = globalThis as typeof globalThis & { sparkChatHeldDeletions?: Map<string, Hold> };
 const held = () => shared.sparkChatHeldDeletions ??= new Map();
 

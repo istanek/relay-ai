@@ -43,7 +43,8 @@ The bot menu in the header switches between them, and each keeps its own list of
 **×** beside a chat removes it from the list at once and deletes it ten seconds later; until then
 **Undo** at the bottom of the window brings it back, and **Delete now** deletes it straight away.
 Tick **Also remove it from backups** beside them to take it out of the daily backups as well
-(see **Your data** below); it is off unless you tick it.
+(see **Your data** below); it is off unless you tick it. The ten seconds stop while the pointer or
+the keyboard is on that bar, and go on when it leaves.
 Closing the app within those ten seconds deletes it too. A deletion that cannot go ahead when the
 time is up (the chat's own task is still running, say) brings the chat back and says why.
 The portable Fixer's chat list works the same way, without the backups choice: it takes no daily backups.
@@ -639,9 +640,13 @@ from the copy as from the database itself (its worker chats, attachments, runs a
 with it, and what it taught if you chose to forget that too); and the copy is compacted, so no free
 page keeps its text, then renamed over the backup, which keeps its date. A backup is never edited
 in place, so an interruption leaves it as it was. It is off unless you tick it, because the backups
-are how a chat deleted by mistake comes back, and with a long history it can take a few seconds.
-A backup that cannot be rewritten is reported, and **Settings → Diagnostics** shows which and why.
-A database an earlier restore set aside is not changed.
+are how a chat deleted by mistake comes back. It runs in the background, so the app stays usable
+however long the history: a note above the message box says how far it is and when it is done,
+and **Settings → Diagnostics** shows it too, with **Back up now** and **Restore** waiting until it
+has finished. If the app is closed before then, it is finished the next time the app starts, and
+the copy it was editing is deleted first. A backup that cannot be rewritten is reported, and
+**Settings → Diagnostics** shows which and why. A database an earlier restore set aside is not
+changed.
 
 Set up **Obsidian** export in **Settings → Obsidian**, then use **Export chat** at the top of a
 chat, or the export buttons on a run's details and on a file: reports, notes and code

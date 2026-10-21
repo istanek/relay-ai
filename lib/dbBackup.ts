@@ -1,7 +1,8 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync, utimesSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { closeDb, conversationFamily, db, dbPath, deleteConversationRows, getSetting, setSetting } from "./db";
+import { Worker } from "node:worker_threads";
+import { closeDb, conversationFamily, conversationRowDeletes, db, dbPath, getSetting, setSetting, type SqlStatement } from "./db";
 import { log } from "./log";
 import { replaceFile } from "./replaceFile";
 
@@ -23,6 +24,8 @@ export const BACKUP_FOLDER = "backups";
  */
 export const KEEP = 7;
 const DAY = 86_400_000;
+/** What the daily copy and a restore answer while a removal from the backups is at work (requestBackupRemoval). */
+export const BACKUP_REMOVAL_BUSY = "A deleted chat is being removed from the backups. Try again when that is done.";
 const SETTING = "db.backup";
 
 const stamp = (when: Date) => `${when.getFullYear()}-${String(when.getMonth() + 1).padStart(2, "0")}-${String(when.getDate()).padStart(2, "0")}`;
@@ -51,6 +54,9 @@ export function listBackups(): { name: string; bytes: number; created: number }[
 export function backupDatabase(options: { force?: boolean; now?: number } = {}): { status: "saved" | "skipped" | "failed"; file?: string; removed?: number; reason?: string } {
   const now = options.now ?? Date.now();
   if (dbPath() === ":memory:") return { status: "skipped", reason: "in-memory database" };
+  // A removal from the backups is rewriting them on its worker (requestBackupRemoval): the scheduler's next tick
+  // takes the copy instead, and the button in Settings says to wait.
+  if (removing()) return { status: "skipped", reason: BACKUP_REMOVAL_BUSY };
   try {
     const folder = backupFolder(), file = backupName(new Date(now));
     const existing = listBackups();
@@ -93,6 +99,8 @@ export function restoreDatabase(name: string): { status: "restored" | "failed"; 
   if (!/^spark-chat-\d{4}-\d{2}-\d{2}\.db$/.test(name)) return { status: "failed", reason: "Choose one of the listed backups." };
   const source = join(backupFolder(), name);
   if (!existsSync(source)) return { status: "failed", reason: `${name} is no longer there. Refresh the list.` };
+  // The backup may be the one being rewritten, or still hold the chat being taken out of them.
+  if (removing()) return { status: "failed", reason: BACKUP_REMOVAL_BUSY };
   try {
     const live = dbPath(), aside = `${live}.replaced-${stamp(new Date())}-${Date.now()}`;
     closeDb();
@@ -110,8 +118,25 @@ export function restoreDatabase(name: string): { status: "restored" | "failed"; 
 }
 
 export type BackupRemoval = { checked: number; removed: string[]; failed: { name: string; reason: string }[] };
+/** One pass over the backups, finished: `upTo` is the last request it covered. */
+export type BackupRemovalPass = BackupRemoval & { upTo: number; finished: number };
+/** What GET /api/backups says of the removals, for the page that asked for one and for Settings > Diagnostics. */
+export type BackupRemovalStatus = {
+  /** The last request taken since the app started, and the last one finished: a page follows its own until `done` reaches it. */
+  requested: number; done: number;
+  /** The pass at work: backups checked of those there are. */
+  running: { checked: number; total: number } | null;
+  /** The latest finished passes, oldest first. */
+  passes: BackupRemovalPass[];
+};
 /** The temporary files of a removal the app was killed in the middle of. They hold the chat that was being removed. */
 const LEFTOVER = /^spark-chat-\d{4}-\d{2}-\d{2}\.db\.removing(\.partial)?(-journal|-wal|-shm)?$/;
+/** Removals asked for and not finished, saved so that one the app quits or is killed in the middle of is done at the next start. */
+const PENDING = "db.backup.removals";
+type RemovalRequest = { ids: string[]; forget: boolean };
+const PASSES_KEPT = 10;
+const shared = globalThis as typeof globalThis & { sparkBackupRemoval?: { status: BackupRemovalStatus; work: Promise<void> | null } };
+const removal = () => shared.sparkBackupRemoval ??= { status: { requested: 0, done: 0, running: null, passes: [] }, work: null };
 
 /**
  * Take a deleted chat out of the daily copies too, when the user ticks "Also remove it from backups" in the delete
@@ -121,46 +146,91 @@ const LEFTOVER = /^spark-chat-\d{4}-\d{2}-\d{2}\.db\.removing(\.partial)?(-journ
  * deleted because it held a pasted key or personal data stayed in up to KEEP copies, and a restore brought it back.
  *
  * A backup is never edited where it lies. One that holds the chat is copied, the chat's rows are deleted from the copy
- * exactly as from the live database (deleteConversationRows), and the result is written out with VACUUM INTO - which
+ * exactly as from the live database (conversationRowDeletes), and the result is written out with VACUUM INTO - which
  * carries no free page, so none of the deleted text - under a temporary name. Only that complete file is renamed over
- * the backup, keeping its date. An interruption anywhere leaves the backup as it was; the temporary files go when the
- * attempt ends, or with the next removal or daily copy if the app was killed first. The copy's rollback journal is kept
- * in memory, so the chat's pages are not written out again.
+ * the backup, keeping its date. An interruption anywhere leaves the backup as it was. The copy's rollback journal is
+ * kept in memory, so the chat's pages are not written out again.
  *
- * A backup without the chat is only read. One that cannot be read or rewritten is reported, never guessed at. Never
- * throws: the chat itself is already deleted, and this is what is left to say about its copies.
+ * Not in the request that asks for it: that is up to KEEP copies and rewrites of the whole file, and the server runs
+ * inside the desktop app's main process, so a long history froze every window and every other request for as long
+ * (review 2026-10-21). The request is saved, the work is done in the background on a worker thread
+ * (rewriteOffThread), and backupRemovalStatus() says how far it is; what a quit or a crash interrupts, the next start
+ * finishes (resumeBackupRemoval). A backup without the chat is only read. One that cannot be read or rewritten is
+ * reported, never guessed at.
+ *
+ * Returns the request's number for backupRemovalStatus(), or null when there is nothing to take it out of.
  */
-export function removeFromBackups(conversationIds: readonly string[], options: { forgetMemories?: boolean } = {}): BackupRemoval {
-  const result: BackupRemoval = { checked: 0, removed: [], failed: [] };
-  if (dbPath() === ":memory:" || !conversationIds.length) return result;
-  for (const { name } of listBackups()) {
-    result.checked++;
+export function requestBackupRemoval(conversationIds: readonly string[], options: { forgetMemories?: boolean } = {}): number | null {
+  if (dbPath() === ":memory:" || !conversationIds.length) return null;
+  // Never throws: the chat itself is already deleted, and this is what is left to say about its copies.
+  try { setSetting(PENDING, JSON.stringify([...pendingRemovals(), { ids: [...conversationIds], forget: Boolean(options.forgetMemories) }])); }
+  catch (error) { log("warn", "db.backup_chat_remove_failed", { error: String((error as Error)?.message ?? error).slice(0, 200) }); return null; }
+  const job = ++removal().status.requested;
+  startRemovals();
+  return job;
+}
+
+export function backupRemovalStatus(): BackupRemovalStatus {
+  const { status } = removal();
+  return { ...status, passes: [...status.passes] };
+}
+
+/** Resolves once no removal is at work: the app's shutdown gives it a while (lib/runs.ts), and the tests wait for it. */
+export async function settleBackupRemoval(): Promise<void> {
+  for (let work = removal().work; work; work = removal().work) await work;
+}
+
+/**
+ * At start, before anything else touches the backups. A removal the app quit or was killed in the middle of left the
+ * copy it was editing - the deleted chat, readable - beside the backups, and its request saved. The files go now,
+ * whether or not a daily copy is due, and the removal is done again from the start.
+ */
+export function resumeBackupRemoval() {
+  if (dbPath() === ":memory:" || removing()) return;
+  clearInterruptedRemovals();
+  const left = pendingRemovals();
+  if (!left.length) return;
+  log("info", "db.backup_chat_removal_resumed", { requests: left.length });
+  startRemovals();
+}
+
+function startRemovals() {
+  const state = removal();
+  if (state.work) return;
+  state.work = runRemovals().finally(() => {
+    state.work = null;
+    // Asked for in the moment between the last pass and this.
+    if (state.status.requested > state.status.done) startRemovals();
+  });
+}
+
+async function runRemovals() {
+  const state = removal();
+  try {
+    for (let requests = pendingRemovals(); requests.length; requests = pendingRemovals()) {
+      const upTo = state.status.requested, result = await removalPass(requests, state.status);
+      // Those just done; one asked for during the pass is left for the next.
+      setSetting(PENDING, JSON.stringify(pendingRemovals().slice(requests.length)));
+      state.status = { ...state.status, done: upTo, passes: [...state.status.passes, { ...result, upTo, finished: Date.now() }].slice(-PASSES_KEPT) };
+      log("info", "db.backup_chat_removed", { conversations: requests.reduce((sum, request) => sum + request.ids.length, 0), checked: result.checked, removed: result.removed, failed: result.failed.length });
+    }
+  } catch (error) {
+    log("warn", "db.backup_chat_remove_failed", { error: String((error as Error)?.message ?? error).slice(0, 200) });
+  } finally { state.status = { ...state.status, running: null }; }
+}
+
+async function removalPass(requests: readonly RemovalRequest[], status: BackupRemovalStatus): Promise<BackupRemoval> {
+  const result: BackupRemoval = { checked: 0, removed: [], failed: [] }, backups = listBackups();
+  clearInterruptedRemovals();
+  status.running = { checked: 0, total: backups.length };
+  for (const { name } of backups) {
     const target = join(backupFolder(), name), work = `${target}.removing`, partial = `${work}.partial`;
-    let handle: DatabaseSync | undefined;
     try {
-      if (!holdsAny(target, conversationIds)) continue;
-      copyFileSync(target, work);
-      const copy = handle = new DatabaseSync(work);
-      copy.exec("PRAGMA journal_mode = MEMORY; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON");
-      // A copy taken before 2026-10-21 has the search index's own secure delete off, and its index would keep the
-      // deleted words in the segments VACUUM INTO carries over.
-      if (hasTable(copy, "session_fts")) copy.exec("INSERT INTO session_fts(session_fts, rank) VALUES ('secure-delete', 1)");
-      // The worker chats are found in the copy itself as well as taken from the live database: either may know one more.
-      const family = [...new Set(conversationIds.flatMap(id => [id, ...conversationFamily(id, copy)]))];
-      copy.exec("BEGIN IMMEDIATE");
-      try {
-        // As the DELETE route does before deleting (lib/agentMemory.ts forgetConversationMemories): with the chat gone,
-        // nothing else would find them.
-        if (options.forgetMemories && hasTable(copy, "agent_memories")) {
-          copy.prepare(`DELETE FROM agent_memories WHERE source_conversation_id IN (${marks(family)})`).run(...family);
-        }
-        deleteConversationRows(copy, family, true);
-        copy.exec("COMMIT");
-      } catch (error) { copy.exec("ROLLBACK"); throw error; }
+      const plan = removalPlan(target, requests);
+      if (!plan) continue;
       try { unlinkSync(partial); } catch { /* Nothing to clear. */ }
-      copy.exec(`VACUUM INTO ${quote(partial)}`);
-      copy.close(); handle = undefined;
-      if (holdsAny(partial, family)) throw new Error("the rewritten copy still holds the chat");
+      await rewriteOffThread(REWRITE, { target, work, setup: plan.setup, statements: plan.statements, vacuum: `VACUUM INTO ${quote(partial)}` });
+      if (holdsAny(partial, plan.family)) throw new Error("the rewritten copy still holds the chat");
       const { atime, mtime } = statSync(target);
       replaceFile(partial, target);
       // Settings > Diagnostics shows a backup's date from its file: it is still the day the copy was taken.
@@ -171,12 +241,84 @@ export function removeFromBackups(conversationIds: readonly string[], options: {
       result.failed.push({ name, reason });
       log("warn", "db.backup_chat_remove_failed", { file: name, error: reason });
     } finally {
-      try { handle?.close(); } catch { /* Closed already. */ }
       for (const file of [work, partial, `${work}-journal`, `${partial}-journal`]) { try { unlinkSync(file); } catch { /* Not there. */ } }
+      status.running = { checked: ++result.checked, total: backups.length };
     }
   }
-  log("info", "db.backup_chat_removed", { conversations: conversationIds.length, checked: result.checked, removed: result.removed, failed: result.failed.length });
   return result;
+}
+
+/**
+ * What a backup needs done, read from it without changing it, or null when it holds none of the chats. Quick, and on
+ * the main thread: the copy, the deletion and VACUUM INTO, which take as long as the file is big, are the worker's.
+ */
+function removalPlan(file: string, requests: readonly RemovalRequest[]) {
+  const handle = new DatabaseSync(file, { readOnly: true });
+  try {
+    const ids = requests.flatMap(request => request.ids);
+    if (!holds(handle, ids)) return null;
+    // The worker chats are found in the backup itself as well as taken from the live database: either may know one more.
+    const familyOf = (roots: readonly string[]) => [...new Set(roots.flatMap(id => [id, ...conversationFamily(id, handle)]))];
+    const family = familyOf(ids), forgotten = familyOf(requests.filter(request => request.forget).flatMap(request => request.ids));
+    const setup = ["PRAGMA journal_mode = MEMORY", "PRAGMA foreign_keys = ON", "PRAGMA secure_delete = ON"];
+    // A copy taken before 2026-10-21 has the search index's own secure delete off, and its index would keep the
+    // deleted words in the segments VACUUM INTO carries over.
+    if (hasTable(handle, "session_fts")) setup.push("INSERT INTO session_fts(session_fts, rank) VALUES ('secure-delete', 1)");
+    const statements: SqlStatement[] = [];
+    // As the DELETE route does before deleting (lib/agentMemory.ts forgetConversationMemories): with the chat gone,
+    // nothing else would find them.
+    if (forgotten.length && hasTable(handle, "agent_memories")) {
+      statements.push({ sql: `DELETE FROM agent_memories WHERE source_conversation_id IN (${marks(forgotten)})`, params: forgotten });
+    }
+    statements.push(...conversationRowDeletes(handle, family, true));
+    return { family, setup, statements };
+  } finally { handle.close(); }
+}
+
+type RewriteJob = { target: string; work: string; setup: string[]; statements: SqlStatement[]; vacuum: string };
+/**
+ * The worker's code: copy the backup, run the plan on the copy in one transaction, write it out with VACUUM INTO.
+ * Plain JavaScript with no import of the app's, because a file beside this one would not survive the bundler; what it
+ * runs comes from removalPlan.
+ */
+const REWRITE = `
+const { parentPort, workerData: job } = require("node:worker_threads");
+const { copyFileSync } = require("node:fs");
+const { DatabaseSync } = require("node:sqlite");
+let copy;
+try {
+  copyFileSync(job.target, job.work);
+  copy = new DatabaseSync(job.work);
+  for (const sql of job.setup) copy.exec(sql);
+  copy.exec("BEGIN IMMEDIATE");
+  try {
+    for (const statement of job.statements) copy.prepare(statement.sql).run(...statement.params);
+    copy.exec("COMMIT");
+  } catch (error) { copy.exec("ROLLBACK"); throw error; }
+  copy.exec(job.vacuum);
+  parentPort.postMessage({});
+} catch (error) {
+  parentPort.postMessage({ error: String((error && error.message) || error) });
+} finally {
+  try { if (copy) copy.close(); } catch {}
+}`;
+
+/** The source is passed in, never named at the constructor, so no bundler takes it for a file to resolve. */
+function rewriteOffThread(source: string, job: RewriteJob): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(source, { eval: true, workerData: job });
+    let answered = false;
+    worker.once("message", (answer: { error?: string }) => { answered = true; if (answer?.error) reject(new Error(answer.error)); else resolve(); });
+    worker.once("error", reject);
+    worker.once("exit", code => { if (!answered) reject(new Error(`the rewrite stopped (exit code ${code})`)); });
+  });
+}
+
+function pendingRemovals(): RemovalRequest[] {
+  try {
+    const saved: unknown = JSON.parse(getSetting(PENDING) || "[]");
+    return Array.isArray(saved) ? saved.filter((request): request is RemovalRequest => Array.isArray(request?.ids) && request.ids.every((id: unknown) => typeof id === "string")) : [];
+  } catch { return []; }
 }
 
 function clearInterruptedRemovals() {
@@ -185,10 +327,16 @@ function clearInterruptedRemovals() {
   for (const name of names) if (LEFTOVER.test(name)) { try { unlinkSync(join(backupFolder(), name)); } catch { /* The next time. */ } }
 }
 
+/** Whether a removal is at work: the daily copy and a restore wait for it (backupDatabase, restoreDatabase). */
+const removing = () => Boolean(removal().work);
+
+const holds = (handle: DatabaseSync, conversationIds: readonly string[]) =>
+  Boolean(handle.prepare(`SELECT 1 FROM conversations WHERE id IN (${marks(conversationIds)}) LIMIT 1`).get(...conversationIds));
+
 /** Read-only: whether the file holds any of these chats. Throws for a file that is not a database. */
 function holdsAny(file: string, conversationIds: readonly string[]): boolean {
   const handle = new DatabaseSync(file, { readOnly: true });
-  try { return Boolean(handle.prepare(`SELECT 1 FROM conversations WHERE id IN (${marks(conversationIds)}) LIMIT 1`).get(...conversationIds)); }
+  try { return holds(handle, conversationIds); }
   finally { handle.close(); }
 }
 

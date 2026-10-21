@@ -180,9 +180,10 @@ export async function DELETE(request: Request, context: Context) {
   deleteConversation(id);
   exportAgentMemories();
   // Only when asked ("Also remove it from backups", off by default): the copies exist to recover from mistakes.
-  // After the delete, so a chat that could not be deleted is never taken out of the copies (lib/dbBackup.ts).
+  // After the delete, so a chat that could not be deleted is never taken out of the copies. Asked for, not waited
+  // for: the rewrite runs in the background, and `job` is what the page follows in GET /api/backups (lib/dbBackup.ts).
   if (choice.get("backups") !== "1") return Response.json({ ok: true, forgotten, deletedConversationIds: family });
-  const { removeFromBackups } = await import("@/lib/dbBackup");
-  const backups = removeFromBackups(family, { forgetMemories: forget });
-  return Response.json({ ok: true, forgotten, deletedConversationIds: family, backups: { checked: backups.checked, removed: backups.removed.length, failed: backups.failed.length } });
+  const { requestBackupRemoval } = await import("@/lib/dbBackup");
+  const job = requestBackupRemoval(family, { forgetMemories: forget });
+  return Response.json({ ok: true, forgotten, deletedConversationIds: family, ...(job ? { backups: { job } } : {}) });
 }

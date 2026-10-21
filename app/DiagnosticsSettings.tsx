@@ -1,6 +1,7 @@
 "use client";
 import { Fragment, useCallback, useEffect, useState } from "react";
 import type { DiagnosticsReport } from "@/lib/diagnostics";
+import type { BackupRemovalStatus } from "@/lib/dbBackup";
 import { reviewWeekLine } from "@/lib/reviewPresentation";
 import { LocalWindowLimits } from "./LocalWindowLimits";
 import JevUsageView from "./JevUsageView";
@@ -63,9 +64,14 @@ type Backup = { name: string; bytes: number; created: number };
  * database the app refused to open, with nothing in the interface mentioning them. Restoring replaces
  * the live database, so it asks first, it refuses while a run is working, and the file it replaces is
  * kept beside the new one rather than deleted.
+ *
+ * A deleted chat being taken out of the backups ("Also remove it from backups", lib/dbBackup.ts) is shown here as it
+ * goes, including one the app finishes at start after it was closed in its middle, and so is a backup it could not
+ * rewrite. Copying and restoring wait for it.
  */
 function BackupSection() {
   const [backups, setBackups] = useState<Backup[] | null>(null);
+  const [removal, setRemoval] = useState<BackupRemovalStatus | null>(null);
   const [busy, setBusy] = useState(""), [note, setNote] = useState(""), [failed, setFailed] = useState("");
   const [confirming, setConfirming] = useState("");
   const load = useCallback(async () => {
@@ -73,10 +79,17 @@ function BackupSection() {
       const response = await fetch("/api/backups");
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not list the backups.");
-      setBackups(data.backups);
+      setBackups(data.backups); setRemoval(data.removal ?? null);
     } catch (error) { setFailed((error as Error).message); }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  // Followed while it runs; the list is read again when it is done, with the rewritten backups' new sizes.
+  useEffect(() => {
+    if (!removal?.running) return;
+    const timer = setTimeout(() => void load(), 1500);
+    return () => clearTimeout(timer);
+  }, [removal, load]);
+  const working = removal?.running ?? null, lastPass = removal?.passes.at(-1);
   const act = async (body: Record<string, unknown>, label: string) => {
     setBusy(label); setFailed(""); setNote("");
     try {
@@ -92,8 +105,10 @@ function BackupSection() {
     <h3>Backups</h3>
     <p className="sp-modal-note">A copy of the conversations is taken once a day and the last seven are kept. Restoring replaces the database in use; the one it replaces is kept beside it, so a restore of the wrong day is itself undoable.</p>
     <div className="sp-diagnostics-actions">
-      <button type="button" onClick={() => void act({ action: "backup" }, "backup")} disabled={Boolean(busy)}>{busy === "backup" ? "Copying…" : "Back up now"}</button>
+      <button type="button" onClick={() => void act({ action: "backup" }, "backup")} disabled={Boolean(busy) || Boolean(working)}>{busy === "backup" ? "Copying…" : "Back up now"}</button>
     </div>
+    {working && <p role="status">A deleted chat is being removed from the backups: {working.checked} of {working.total} checked.</p>}
+    {lastPass?.failed.length ? <p role="alert">The last removal from the backups could not rewrite {lastPass.failed.map(backup => `${backup.name} (${backup.reason})`).join(", ")}; it may still hold the deleted chat.</p> : null}
     {note && <p role="status">{note}</p>}
     {failed && <p role="alert">{failed}</p>}
     {backups?.length ? <dl>{backups.map(backup => <Fragment key={backup.name}>
@@ -101,7 +116,7 @@ function BackupSection() {
       <dd>{megabytes(backup.bytes)}<small> · {new Date(backup.created).toLocaleString()}</small>
         {confirming === backup.name
           ? <> <button type="button" onClick={() => void act({ action: "restore", name: backup.name }, backup.name)} disabled={Boolean(busy)}>{busy === backup.name ? "Restoring…" : "Replace the database"}</button> <button type="button" onClick={() => setConfirming("")}>Cancel</button></>
-          : <> <button type="button" onClick={() => { setConfirming(backup.name); setNote(""); setFailed(""); }} disabled={Boolean(busy)}>Restore</button></>}
+          : <> <button type="button" onClick={() => { setConfirming(backup.name); setNote(""); setFailed(""); }} disabled={Boolean(busy) || Boolean(working)}>Restore</button></>}
       </dd>
     </Fragment>)}</dl> : <p className="sp-modal-note">{backups ? "No copy yet. One is taken the first time the app runs on a new day." : "Reading…"}</p>}
   </>;

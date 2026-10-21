@@ -561,29 +561,39 @@ export function conversationFamily(id: string, handle: DatabaseSync = db()): str
   ) SELECT id FROM family`).all(id) as { id: string }[]).map(row => row.id);
 }
 
+export type SqlStatement = { sql: string; params: string[] };
+
 /**
- * What deleting a chat removes, inside the caller's transaction: on the live database, or on a copy of a backup the
- * user asked to have the chat taken out of too (lib/dbBackup.ts, 2026-10-21). One function, so the two cannot drift.
+ * What deleting a chat removes, in order, as plain statements for the caller's transaction: on the live database
+ * (deleteConversationRows), or on a copy of a backup the user asked to have the chat taken out of too, which a worker
+ * thread rewrites (lib/dbBackup.ts, 2026-10-21). One list, so the two cannot drift. `handle` only says which tables
+ * the file has; the backup's own, opened read-only, for a backup.
  *
  * The cascades (messages, attachments, the search index through its trigger, runs and everything keyed to them) need
- * foreign_keys on, which db() sets and the backup's handle sets for itself. In a backup nothing is refused - the chat
+ * foreign_keys on, which db() sets and the backup's worker sets for itself. In a backup nothing is refused - the chat
  * is already gone from the live database, which made that check - and every write lock of its runs goes: a lock whose
  * run no longer exists would be restored with the backup and never released.
  */
-export function deleteConversationRows(handle: DatabaseSync, family: readonly string[], inBackup = false) {
+export function conversationRowDeletes(handle: DatabaseSync, family: readonly string[], inBackup = false): SqlStatement[] {
+  const statements: SqlStatement[] = [];
   // Operation evidence intentionally has no cascading FK: uncertain external
   // effects must survive lost owners. Do not orphan that evidence on deletion.
-  if (handle.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_operations'").get()) {
-    if (!inBackup) for (const member of family) {
-      const unknown = handle.prepare("SELECT 1 FROM tool_operations o JOIN runs r ON r.id=o.run_id WHERE r.conversation_id=? AND o.state IN ('executing','outcome_unknown') LIMIT 1").get(member);
-      if (unknown) throw new Error("Review and resolve the operation with an unknown outcome before deleting this conversation.");
-    }
-    for (const member of family) {
-      handle.prepare(`DELETE FROM workspace_write_owners WHERE run_id IN (SELECT id FROM runs WHERE conversation_id=?${inBackup ? "" : " AND status<>'running'"})`).run(member);
-      handle.prepare("DELETE FROM tool_operations WHERE run_id IN (SELECT id FROM runs WHERE conversation_id=?)").run(member);
-    }
+  if (hasToolOperations(handle)) for (const member of family) statements.push(
+    { sql: `DELETE FROM workspace_write_owners WHERE run_id IN (SELECT id FROM runs WHERE conversation_id=?${inBackup ? "" : " AND status<>'running'"})`, params: [member] },
+    { sql: "DELETE FROM tool_operations WHERE run_id IN (SELECT id FROM runs WHERE conversation_id=?)", params: [member] });
+  for (const member of [...family].reverse()) statements.push({ sql: "DELETE FROM conversations WHERE id = ?", params: [member] });
+  return statements;
+}
+
+const hasToolOperations = (handle: DatabaseSync) => Boolean(handle.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_operations'").get());
+
+/** Deletes a chat family from the live database, inside the caller's transaction, refusing evidence still unresolved. */
+function deleteConversationRows(handle: DatabaseSync, family: readonly string[]) {
+  if (hasToolOperations(handle)) for (const member of family) {
+    const unknown = handle.prepare("SELECT 1 FROM tool_operations o JOIN runs r ON r.id=o.run_id WHERE r.conversation_id=? AND o.state IN ('executing','outcome_unknown') LIMIT 1").get(member);
+    if (unknown) throw new Error("Review and resolve the operation with an unknown outcome before deleting this conversation.");
   }
-  for (const member of [...family].reverse()) handle.prepare("DELETE FROM conversations WHERE id = ?").run(member);
+  for (const { sql, params } of conversationRowDeletes(handle, family)) handle.prepare(sql).run(...params);
 }
 
 export function deleteConversation(id: string) {

@@ -1,17 +1,21 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { addAttachment, addMessage, closeDb, createConversation, db, finishRun } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { putAgentMemory } from "../lib/agentMemory.ts";
 import { acquireWorkspaceWriter, settleOperation } from "../lib/toolOperations.ts";
-import { backupDatabase, backupFolder, listBackups } from "../lib/dbBackup.ts";
+import { backupDatabase, backupDatabaseIfDue, backupFolder, backupRemovalStatus, listBackups, restoreDatabase, resumeBackupRemoval, settleBackupRemoval } from "../lib/dbBackup.ts";
+import { startScheduler, stopScheduler } from "../lib/scheduledTasks.ts";
 import { deleteHeldChats } from "../lib/heldDeletions.ts";
 import { checkHttpRequest, SESSION_HEADER } from "../lib/httpPerimeter.ts";
 import { DELETE } from "../app/api/conversations/[id]/route.ts";
 import { POST as HOLD } from "../app/api/conversations/[id]/hold/route.ts";
+import { GET as BACKUPS, POST as BACKUPS_ACTION } from "../app/api/backups/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 /**
@@ -23,6 +27,7 @@ const original = { ...process.env }, entries = [];
 let workspace;
 afterEach(async () => {
   await deleteHeldChats(0); // Nothing is due at time zero; this only empties the registry between tests.
+  await settleBackupRemoval(); // Its worker writes into this test's folder.
   for (const entry of entries.splice(0)) entry.dispose();
   closeDb(); workspace?.cleanup(); workspace = null;
   for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
@@ -71,6 +76,13 @@ function backups(before = () => {}) {
 }
 
 const remove = (id, query = "") => DELETE(new Request(`http://localhost/api/conversations/${id}${query}`, { method: "DELETE" }), { params: Promise.resolve({ id }) });
+/** The DELETE, then the removal from the backups it asked for, which runs after the answer: what the pass covering it found. */
+async function removeAndWait(id, query) {
+  const response = await remove(id, query), body = await response.json();
+  await settleBackupRemoval();
+  const pass = body.backups && backupRemovalStatus().passes.find(pass => pass.upTo >= body.backups.job);
+  return { response, body, backups: pass && { checked: pass.checked, removed: pass.removed.length, failed: pass.failed.length } };
+}
 const holds = (file, text) => { const bytes = readFileSync(file); return bytes.includes(text) || bytes.includes(text.toLowerCase()); };
 function read(file, query, ...values) {
   const handle = new DatabaseSync(file, { readOnly: true });
@@ -89,10 +101,9 @@ test("ticked, every backup that holds the chat is rewritten without it, and the 
   const untouched = readFileSync(earliest);
   for (const file of holding) assert.ok(holds(file, MARKER), "the fixture's backups hold the chat");
 
-  const response = await remove(doomed.id, "?backups=1");
+  const { response, body, backups: found } = await removeAndWait(doomed.id, "?backups=1");
   assert.equal(response.status, 200);
-  const body = await response.json();
-  assert.deepEqual(body.backups, { checked: 3, removed: 2, failed: 0 });
+  assert.deepEqual(found, { checked: 3, removed: 2, failed: 0 });
   assert.deepEqual(body.deletedConversationIds.sort(), [doomed.id, worker.id].sort());
 
   for (const file of holding) {
@@ -127,8 +138,7 @@ test("a backup taken mid-run loses that run's write lock and unconfirmed action 
   const copy = join(backupFolder(), listBackups()[0].name);
   assert.equal(count(copy, "SELECT count(*) FROM workspace_write_owners"), 1);
 
-  const response = await remove(chat.id, "?backups=1");
-  assert.deepEqual((await response.json()).backups, { checked: 1, removed: 1, failed: 0 });
+  assert.deepEqual((await removeAndWait(chat.id, "?backups=1")).backups, { checked: 1, removed: 1, failed: 0 });
   for (const table of ["conversations", "runs", "workspace_write_owners", "tool_operations"]) assert.equal(count(copy, `SELECT count(*) FROM ${table}`), 0, table);
 });
 
@@ -158,11 +168,11 @@ test("with Delete and forget, what the chat taught goes from the backups too; wi
   const latest = join(backupFolder(), listBackups()[0].name);
   assert.ok(!holding.includes(latest));
 
-  assert.equal((await remove(first.id, "?forget=1&backups=1")).status, 200);
+  assert.equal((await removeAndWait(first.id, "?forget=1&backups=1")).response.status, 200);
   assert.deepEqual(read(latest, "SELECT key FROM agent_memories ORDER BY key").map(row => row.key), ["learned:kept"]);
   assert.equal(holds(latest, "A lesson from the forgotten chat."), false);
 
-  assert.equal((await remove(second.id, "?backups=1")).status, 200);
+  assert.equal((await removeAndWait(second.id, "?backups=1")).response.status, 200);
   assert.deepEqual(read(latest, "SELECT key, source_conversation_id AS source FROM agent_memories").map(row => ({ ...row })), [{ key: "learned:kept", source: null }],
     "a memory outlives its chat in a backup as in the app, unless forgetting was chosen");
 });
@@ -177,9 +187,9 @@ test("a backup that cannot be rewritten is reported and left exactly as it was, 
   const junk = join(backupFolder(), "spark-chat-2026-09-01.db");
   writeFileSync(junk, "older");
 
-  const response = await remove(doomed.id, "?backups=1");
+  const { response, backups: found } = await removeAndWait(doomed.id, "?backups=1");
   assert.equal(response.status, 200, "the chat itself is deleted either way");
-  assert.deepEqual((await response.json()).backups, { checked: 4, removed: 1, failed: 2 });
+  assert.deepEqual(found, { checked: 4, removed: 1, failed: 2 });
   assert.deepEqual(readFileSync(blocked), intact, "an interrupted rewrite never touches the backup");
   assert.equal(existsSync(`${blocked}.removing`), false, "the edited copy, which held the chat's pages, is gone");
   assert.equal(readFileSync(junk, "utf8"), "older");
@@ -197,7 +207,7 @@ test("a removal the app was killed in the middle of leaves files that the next o
   for (const file of leftovers) assert.equal(existsSync(file), false, `${file} is cleared with the daily copy`);
   assert.ok(existsSync(join(backupFolder(), "notes.txt")), "anything else in the folder is left alone");
   plant();
-  assert.equal((await remove(doomed.id, "?backups=1")).status, 200);
+  assert.equal((await removeAndWait(doomed.id, "?backups=1")).response.status, 200);
   for (const file of leftovers) assert.equal(existsSync(file), false, `${file} is cleared by the next removal`);
 });
 
@@ -212,9 +222,104 @@ test("a chat held for Undo keeps the choice when the app quits first, and the la
   assert.equal((await hold(other.id, "?backups=1")).status, 200);
   assert.equal((await hold(other.id, "")).status, 200);
   await deleteHeldChats();
+  // The app's shutdown then waits for the removal those asked for (lib/runs.ts), as here.
+  await settleBackupRemoval();
   assert.equal(count(holding[0], "SELECT count(*) FROM conversations WHERE id = ?", doomed.id), 0);
   assert.equal(count(holding[1], "SELECT count(*) FROM conversations WHERE id = ?", doomed.id), 0);
   assert.equal(count(holding[1], "SELECT count(*) FROM conversations WHERE id = ?", other.id), 1, "unticked, its copy stays");
+});
+
+test("the DELETE answers at once, and the backups are rewritten on a worker thread, never on the server's own", async () => {
+  // The server runs inside the desktop app's main process (electron/main.js). Up to seven copies, VACUUM INTO and
+  // a rewrite of the whole file each, inside the request froze every window and every other request (review 2026-10-21).
+  setup();
+  const { doomed, holding } = backups();
+  const onServerThread = [], exec = DatabaseSync.prototype.exec;
+  DatabaseSync.prototype.exec = function (sql) {
+    if (/VACUUM INTO .*\.removing\.partial/.test(sql)) onServerThread.push(sql);
+    return exec.call(this, sql);
+  };
+  try {
+    const response = await remove(doomed.id, "?backups=1");
+    assert.equal(response.status, 200);
+    const working = backupRemovalStatus();
+    assert.ok(working.running, "still at work when the answer goes");
+    for (const file of holding) assert.ok(holds(file, MARKER), "nothing was rewritten inside the request");
+    const { backups: { job } } = await response.json();
+    assert.ok(job > working.done);
+    await settleBackupRemoval();
+    for (const file of holding) assert.equal(holds(file, MARKER), false, "and all of it is done after");
+  } finally { DatabaseSync.prototype.exec = exec; }
+  assert.deepEqual(onServerThread, [], "the copy was edited and written out by the worker");
+});
+
+test("how far it is, and what it found, is there for the page and Diagnostics; copying and restoring wait for it", async () => {
+  setup();
+  const { doomed } = backups();
+  const read = async () => (await (await BACKUPS()).json()).removal;
+  const action = body => BACKUPS_ACTION(new Request("http://localhost/api/backups", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+  const { backups: { job } } = await (await remove(doomed.id, "?backups=1")).json();
+  let removal = await read();
+  assert.ok(removal.requested >= job && removal.done < job, "not done yet");
+  assert.equal(removal.running.total, 3);
+  // A forced copy would be renamed over by the rewrite of today's backup, and a restore could bring the chat back.
+  assert.equal(backupDatabase({ force: true }).status, "skipped");
+  assert.equal(restoreDatabase(listBackups()[0].name).status, "failed");
+  assert.equal((await action({ action: "backup" })).status, 409);
+  assert.equal((await action({ action: "restore", name: listBackups()[0].name })).status, 409);
+
+  await settleBackupRemoval();
+  removal = await read();
+  assert.equal(removal.running, null);
+  assert.ok(removal.done >= job);
+  const pass = removal.passes.find(pass => pass.upTo >= job);
+  assert.deepEqual({ checked: pass.checked, removed: pass.removed.length, failed: pass.failed }, { checked: 3, removed: 2, failed: [] });
+  assert.equal((await action({ action: "backup" })).status, 200, "and go ahead once it is done");
+});
+
+test("a removal the app quit in the middle of is finished at the next start, and the copy it was editing goes first", async () => {
+  // The likeliest time: a held deletion at quit (lib/runs.ts). Its .removing files - the chat, readable - stayed until
+  // the next daily copy, and some backups still held the chat without a word (review 2026-10-21).
+  setup();
+  const { doomed, holding } = backups();
+  closeDb();
+  const child = spawn(process.execPath, ["--experimental-strip-types", "--import", "./tests/register.mjs", resolve("tests/fixtures/backup-removal-quit.mjs"), doomed.id],
+    { cwd: resolve("."), env: { ...process.env }, windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+  let stderr = ""; child.stderr.on("data", chunk => { stderr += chunk; });
+  const [code] = await once(child, "exit");
+  assert.equal(code, 0, stderr);
+  for (const file of holding) assert.ok(holds(file, MARKER), "the app went before any backup was rewritten");
+  // What a worker stopped in its middle leaves beside the backups.
+  const leftovers = [`${holding[0]}.removing`, `${holding[1]}.removing.partial`];
+  for (const file of leftovers) writeFileSync(file, `pages of ${MARKER}`);
+  assert.equal(backupDatabaseIfDue(FIRST + 2 * DAY + 60_000).status, "skipped", "no daily copy is due to clear them");
+
+  startScheduler();
+  try {
+    for (const file of leftovers) assert.equal(existsSync(file), false, `${file} goes at start`);
+    assert.ok(backupRemovalStatus().running, "and the removal is done again");
+    await settleBackupRemoval();
+  } finally { stopScheduler(); }
+  for (const file of holding) assert.equal(holds(file, MARKER), false);
+  assert.deepEqual(readdirSync(backupFolder()).sort(), listBackups().map(backup => backup.name).sort());
+  resumeBackupRemoval();
+  assert.equal(backupRemovalStatus().running, null, "finished: nothing is left to resume");
+});
+
+test("leftovers go at start even with nothing to resume and no daily copy due", () => {
+  setup();
+  const { holding } = backups();
+  const leftover = `${holding[0]}.removing`;
+  writeFileSync(leftover, `pages of ${MARKER}`);
+  assert.equal(backupDatabaseIfDue(FIRST + 2 * DAY + 60_000).status, "skipped");
+  resumeBackupRemoval();
+  assert.equal(existsSync(leftover), false);
+  assert.equal(backupRemovalStatus().running, null);
+});
+
+test("the app's shutdown gives a removal from the backups time to finish, after the held deletions that ask for one", () => {
+  const runs = readFileSync(new URL("../lib/runs.ts", import.meta.url), "utf8");
+  assert.match(runs, /await deleteHeldChats\(quitting\);[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*try \{\s*const \{ settleBackupRemoval \} = await import\("\.\/dbBackup"\);\s*await Promise\.race\(\[settleBackupRemoval\(\), /);
 });
 
 test("the portable Fixer takes no daily backups, which is why its Undo toast offers no such choice", () => {
