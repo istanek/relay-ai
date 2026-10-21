@@ -136,7 +136,7 @@ export type HarnessSettings = { maxTaskRequests: number; maxRounds: number; maxR
   /** Copy chat attachments into the workspace's attachments/ folder when a message is sent (lib/attachmentFiles.ts). */
   saveAttachments: boolean };
 /** Why Auto mode paused for a command anyway; see lib/commandSafety.ts. */
-export type CommandRisk = { kind: "process-termination" | "deletion-outside-workspace" | "system-power" | "disk-or-registry" | "history-destroying-git" | "key-store-access" | "obfuscated-command"; match: string; reason: string };
+export type CommandRisk = { kind: "process-termination" | "deletion-outside-workspace" | "system-power" | "disk-or-registry" | "history-destroying-git" | "key-store-access" | "obfuscated-command" | "untrusted-content"; match: string; reason: string };
 /** What the user confirms before a bot's schedule_task creates the task: the owner, the timing and the complete prompt. */
 export type ScheduledTaskPreview = { bot: BotIdentity; requestedBy: BotIdentity; name: string; prompt: string; timing: string; firstRun: number; model: string; endpoint: string };
 export type ToolApprovalRequest = { id: string; conversationId: string; runId: string; tool: string; workspace: string; args: Record<string, unknown>; created: number; handoff?: { from: BotIdentity; to: BotIdentity; reason: string }; schedule?: ScheduledTaskPreview; risk?: CommandRisk;

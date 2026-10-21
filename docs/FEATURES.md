@@ -286,7 +286,9 @@ fresh checks itself before completion, even when the worker reports success.
 - **Web search** through Ollama's hosted search service (needs an Ollama account key; works
   independently of the chat model).
 - **X.com search**, with a per-run cap on passes.
-- **Fetch a page** as text.
+- **Fetch a page** as text. Public web addresses only: a page on this computer or your local
+  network is read only when your own message names its address, and every redirect is checked
+  the same way. At most 5 MB of a page is read.
 - **A real browser** the agent drives — follows links, fills forms, reads what rendered. Requests
   are policed at the network: the app's own server and your model servers are blocked outright,
   and anything else can be set to ask. You see the page it is looking at.
@@ -351,10 +353,12 @@ Install a skill (a packaged set of instructions) or connect an MCP server, and i
 available to the bots you give them to. The agent can install these itself, with your approval,
 from documentation it has actually read.
 
-**ComfyUI is already there.** Settings > Accounts and MCP lists it, pointed at the usual
-`http://127.0.0.1:8188`. Start ComfyUI, choose Connect, and the app fetches what the server needs on
-its own; nothing is downloaded before that. If yours runs on another machine or port, change the
-address in the same place. You can also disable or remove it, and it stays gone.
+**ComfyUI is already there, switched off.** Settings > Accounts and MCP lists it, pointed at the
+usual `http://127.0.0.1:8188`. Start ComfyUI, choose Edit, turn on **Enabled for agent** and save,
+then choose Connect, and the app fetches what the server needs on its own; nothing is downloaded
+before that. It stays off until you turn it on, because once it is on the agent can start it, and
+the first start installs its Python packages. If yours runs on another machine or port, change
+the address in the same place. You can also disable or remove it, and it stays gone.
 
 That server **runs your workflows and brings none of its own**, so until there is at least one
 workflow in the folder named under *Server settings*, its two tools have nothing to run. Export a
@@ -378,8 +382,18 @@ check what it did, and choose **I have reviewed it · release**.
 Two modes, in **Settings → Agent → Coding approvals**:
 
 - **Auto** — tools run without asking, except the ones that always ask: paid actions, destructive
-  commands, handoffs, and anything reaching for your credentials.
+  commands, handoffs, and anything reaching for your credentials. Auto is the default until you
+  choose.
 - **Ask** — every tool call stops and shows you the exact arguments.
+
+**After untrusted content, in either mode.** Mail, documents and web pages can contain instructions
+written by someone else. Once a chat holds Gmail, Drive or Calendar content, it asks before fetching
+or opening a web address you did not name yourself, before any MCP tool call, and before commands and
+installs, including a check command run after a file change and the task's acceptance checks. A
+scheduled task that has read the web, itself or through a teammate it delegated to, asks before
+commands and installs too. The card says why it paused. A scheduled task waits 15 minutes for an
+answer to such a card; unanswered, it stops without the action, so your other scheduled tasks are not
+held up.
 
 An approval card offers **Approve once**, **Approve and stop asking** and **Reject and stop**.
 "Approve and stop asking" switches to Auto from the card itself, without opening settings and
@@ -508,6 +522,13 @@ key store (DPAPI on Windows, Keychain on macOS); `config.env` keeps only a marke
 **The conversations back themselves up.** Once a day the database copies itself into
 `<profile>\backups\`, keeping the last seven. The copy is written under a temporary name and
 renamed only when it is complete, so an interrupted backup never replaces a good one.
+
+**Deleting a chat** erases its messages from the database file itself (SQLite `secure_delete`
+and the search index's own secure delete, written through at once rather than when the app
+quits), not just from the list. The last seven backups taken before still hold it until newer
+ones replace them, which can take weeks, since one is taken only on a day the app starts; so does
+a database an earlier restore set aside. Restoring a backup brings it back; the delete dialog
+says so.
 
 **Export** a chat from the chat menu, or set up **Obsidian** export: reports, notes and code
 reviews land in your vault under the bot that produced them, dated —

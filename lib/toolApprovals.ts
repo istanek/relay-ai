@@ -20,6 +20,8 @@ import { log } from "./log";
 import { codingParentRun } from "./codingOrchestrationState";
 import { assertComputerToolAccess } from "./computerAccess";
 import { assertProjectCheckInputs, type ProjectCheckPlan } from "./projectChecks";
+import { unattendedRun, untrustedContentRisk } from "./untrustedContent";
+import { isCodingWorker, isWorker } from "./workerPolicy";
 
 type Pending = { request: ToolApprovalRequest; decide: (approved: boolean) => void; verify: () => string };
 const shared = globalThis as typeof globalThis & { sparkToolApprovals?: Map<string, Pending> };
@@ -216,18 +218,27 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   // Auto mode still pauses for a command that reaches beyond the task: ending other processes, deleting outside the
   // workspace, power, disks or registry, the app's saved keys, or an encoded command; and for a script that reaches
   // for the keys, before it is written.
-  const written = writtenText(tool, args);
-  const risk: CommandRisk | null = ask ? null
-    : actionCommands(tool, args, checks).map(command => destructiveCommand(command, workspace)).find((item): item is CommandRisk => Boolean(item))
-      ?? serverRisk(tool, args, workspace) ?? (written ? keyStoreReach(written, { command: false, workspace }) : null);
+  const written = writtenText(tool, args), commands = actionCommands(tool, args, checks);
+  // After Gmail, Drive or Calendar content, or outside content in a scheduled run, some actions pause in Ask and Auto
+  // mode alike, including fetch_page and the browser's open, which otherwise never ask (lib/untrustedContent.ts).
+  const untrusted = untrustedContentRisk(tool, args, context, commands);
+  const risk: CommandRisk | null = (ask ? null
+    : commands.map(command => destructiveCommand(command, workspace)).find((item): item is CommandRisk => Boolean(item))
+      ?? serverRisk(tool, args, workspace) ?? (written ? keyStoreReach(written, { command: false, workspace }) : null)) ?? untrusted;
   if (!ask && !risk) return;
-  if (!["control_shared_window", "write_file", "edit_file", "run_command", "mcp_call", "ensure_runtime", "install_skill", "install_mcp_server", "create_bot", "update_bot"].includes(tool) && !checks.length) return;
+  const asked = ["control_shared_window", "write_file", "edit_file", "run_command", "mcp_call", "ensure_runtime", "install_skill", "install_mcp_server", "create_bot", "update_bot"].includes(tool) || checks.length > 0;
+  if (!asked && !untrusted) return;
+  // A read-only research worker's approvals reach no card in the parent chat: refuse rather than wait unseen.
+  if (risk === untrusted && untrusted && isWorker() && !isCodingWorker()) throw new Error(`${untrusted.reason} A delegated worker cannot ask for that; return the address to the parent instead. No request was sent.`);
   if (!context.runId) throw new Error("Ask for approval requires an active agent run; no action was executed.");
+  // A scheduled run held only by outside content waits a bounded time: unanswered, it would hold every other schedule.
+  const bounded = risk === untrusted && Boolean(untrusted) && !(ask && asked) && unattendedRun(context.runId);
   const { signal, resume } = pauseRunForApproval(context.runId);
   const request: ToolApprovalRequest = { id: randomUUID(), runId: context.runId, conversationId: context.conversationId,
     tool, workspace, args: structuredClone(checks.length ? { ...args, checks } : args), created: Date.now(), ...(risk ? { risk } : {}) };
   log("info", "approval.requested", { runId: context.runId, tool, mode: ask ? "ask" : "auto", risk: risk?.kind ?? null });
   const abortSignal = context.signal ? AbortSignal.any([context.signal, signal]) : signal;
+  let unanswered: ReturnType<typeof setTimeout> | undefined;
   try {
     abortSignal.throwIfAborted();
     const verify = persistApproval(request, context);
@@ -241,8 +252,25 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
       pending().set(request.id, { request, decide, verify });
       announceApproval(request);
       abortSignal.addEventListener("abort", abort, { once: true });
+      if (bounded) unanswered = setTimeout(() => stopUnanswered(request), UNATTENDED_APPROVAL_MS);
     });
     abortSignal.throwIfAborted();
     assertComputerToolAccess(tool, context);
-  } finally { pending().delete(request.id); expireApproval(request.id, "The waiting run ended; approval cannot authorize a later attempt."); resume(); }
+  } finally { clearTimeout(unanswered); pending().delete(request.id); expireApproval(request.id, "The waiting run ended; approval cannot authorize a later attempt."); resume(); }
+}
+
+/**
+ * How long a scheduled run waits on a card only outside content raised (lib/untrustedContent.ts). The scheduler runs
+ * one scheduled task at a time (lib/scheduledTasks.ts claimTask) and a waiting run's time limit stops, so an unanswered
+ * card held every other schedule until someone came back to it, a weekend if need be (2026-10-21). After this the card
+ * expires and the run stops as if rejected; the task records the stop like any other failed run.
+ */
+export const UNATTENDED_APPROVAL_MS = 15 * 60_000;
+function stopUnanswered(request: ToolApprovalRequest) {
+  const reason = `Nobody answered the approval within ${UNATTENDED_APPROVAL_MS / 60_000} minutes, so this scheduled run stopped without that action and other scheduled tasks can run.`;
+  expireApproval(request.id, reason);
+  log("warn", "approval.unanswered", { runId: request.runId, tool: request.tool });
+  for (const id of [request.runId, codingParentRun(request.runId)]) {
+    try { if (id) stopRun(id, reason); } catch { /* A run another process owns ends with that process. */ }
+  }
 }

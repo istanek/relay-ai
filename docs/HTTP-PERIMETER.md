@@ -51,6 +51,12 @@ mutation requires the exact Origin and appropriate body type. This is explicitly
 the development mode, not a production fallback. `SPARK_CHAT_DEV_URL` must also
 be a loopback HTTP address.
 
+Those checks read headers a client chooses, so `npm run dev` listens on
+`127.0.0.1` only (`next dev -H 127.0.0.1`, 2026-10-21). Before that it listened on
+every interface, and on shared Wi-Fi a LAN client sending a loopback Host and the
+matching Origin could read conversations and start runs. Do not start `next dev`
+without `-H 127.0.0.1` or with another host.
+
 A standalone production server launched outside Electron must supply both:
 
 - `SPARK_HTTP_TOKEN`: a freshly generated 64-character hexadecimal secret;
@@ -89,7 +95,9 @@ the user's shell, not a sandbox.
 In the desktop app config.env holds no key, only `saved-encrypted:NAME`
 markers: saved keys are in `config.secrets.json`, encrypted with `safeStorage`
 (DPAPI on Windows), so a command that prints config.env or copies the profile
-finds none. A command still runs as the user, and DPAPI decrypts for any process
+finds none. The exception is a key typed into an MCP server's address or
+arguments instead of its token or env: it stays there in plain text, masked in
+logs and errors only (docs/ARCHITECTURE-DATA.md, "Keys at rest"). A command still runs as the user, and DPAPI decrypts for any process
 of that user, so the store is not a boundary against it. `lib/commandSafety.ts`
 pauses for the owner even in Auto mode when a command, a stdio server
 `install_mcp_server` would start (or a folder it would be given that holds the
@@ -184,3 +192,45 @@ Chromium's `--host-resolver-rules` maps the fixture CDN names
 a closed loopback port, so the CDN page passes with `externalRequests`, and the
 404 and unreachable variants fail with the URL in `errors`.
 Proof and app-only screenshot stay under ignored `tests/.tmp/native-http-perimeter-*`.
+
+## fetch_page
+
+`fetch_page` reads a page the model names, so it has its own outbound boundary
+(2026-10-21, `lib/pageFetch.ts`). Before that it checked only the scheme,
+followed redirects anywhere and buffered any body whole, so text injected into a
+page or an email could have the model read a local model server, ComfyUI, a
+router or an intranet page and send it on with a second fetch.
+
+- Every hop, the first and each redirect (at most five, followed by hand), is
+  resolved first, and every address must be public (`publicAddress` in
+  `lib/publicDownload.ts`). The connection is pinned to the checked addresses,
+  so a name that answers differently a moment later (DNS rebinding) does not
+  reach this machine.
+- A loopback or private host is read only when the user's own message in the
+  conversation names it (`userNamedHost`; for a delegated or coding worker,
+  the conversation that started it). Page text, tool results and the model's
+  own words do not count, and a longer name does not name its prefix
+  (`example.com.au` is not `example.com`, `localhost.log` not `localhost`).
+  Otherwise the error tells the model to ask the user for the address and not
+  to reach it another way. Until a review on 2026-10-21 it pointed to the
+  browser tool, which outside a chat with Google content opens loopback and LAN
+  pages without this check (that is how the agent looks at a local dev server);
+  that tool remains a route to such pages for a model that tries it unprompted.
+- At most 5 MiB of the decompressed body is read (`truncated` says so).
+- The window's browser (`electron/page-renderer.js`), used when plain HTTP
+  gets a 403 or an unrun script page, is tried only after these checks pass and
+  never for a local host the user named. It runs in a sandboxed, throwaway,
+  cache-less session that refuses every permission (`openExternal`
+  included), device, download and pop-up, keeps navigation on http(s), and
+  cancels requests to loopback and private addresses, and pages or frames whose
+  host name resolves to one. Chromium resolves names itself there, so that last
+  check is not pinned, and a script's request on a host name is not looked up
+  at all. Since a review on 2026-10-21 every response is also judged by the
+  address Chromium says it came from: on a direct connection, one from a
+  loopback or private address (a name that answered differently, DNS
+  rebinding) is cancelled before its body reaches the page, and the whole
+  render is discarded. Through a proxy that address is the proxy's and is not
+  judged. What remains open: the request has already reached the local service
+  by then, and a script could have sent something on before its response was
+  cancelled. At most 5 MiB of markup comes back from the window, cut in the
+  page's process in a world of its own (`truncated` says so).

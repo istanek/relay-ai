@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, Notification, dialog, shell, safeStorage, powerMonitor, desktopCapturer, systemPreferences } from "electron";
+import { app, BrowserWindow, Menu, Notification, dialog, session, shell, safeStorage, powerMonitor, desktopCapturer, systemPreferences } from "electron";
 import { desktopMenu, screenSources } from "./desktop-platform.js";
 import { createWindowCatalog } from "./window-catalog.js";
 import { createMonitorCaptureGuard } from "./monitor-capture.js";
@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
 import { createDesktopHttpSession, trustedAppSession, protectAppNavigation, SESSION_HEADER } from "./http-session.js";
 import { installHtmlVerifier } from "./html-verifier.js";
+import { createPageRenderer } from "./page-renderer.js";
 import { installAgentBrowser } from "./browser-sessions.js";
 import { lockPortableSession, preparePortableMode } from "./portable-mode.js";
 import { createPortableAppExport } from "./portable-export.js";
@@ -190,57 +191,12 @@ async function waitForServer(url, timeoutMs = 30000) {
 }
 
 /**
- * Chromium is already in here, so a page that plain HTTP cannot read - one that
- * only exists after its JavaScript runs, or one behind a bot wall - can be
- * loaded properly and handed back as markup.
- *
- * Offscreen, no node integration, its own empty session so nothing it sets can
- * touch the user's real browser or persist between calls. The server picks this
- * up off globalThis and does without it when it is not there.
+ * fetch_page's browser for pages plain HTTP cannot read, hardened like the HTML
+ * verifier and the agent browser (electron/page-renderer.js). The server picks
+ * this up off globalThis and does without it when it is not there.
  */
 function installPageRenderer() {
-  globalThis.__sparkChatRenderPage = async (url, timeoutMs = 20000, signal) => {
-    signal?.throwIfAborted();
-    const view = new BrowserWindow({
-      show: false,
-      width: 1280,
-      height: 900,
-      webPreferences: {
-        nodeIntegration: false,
-        contextIsolation: true,
-        // A throwaway partition: no cookies or storage carried in or out.
-        partition: `spark-chat-render-${Date.now()}`,
-        images: false,
-      },
-    });
-
-    const abort = () => { if (!view.isDestroyed()) view.destroy(); };
-    signal?.addEventListener("abort", abort, { once: true });
-    let timer;
-    try {
-      const loaded = view.loadURL(url);
-      const timeout = new Promise((_, reject) =>
-        timer = setTimeout(() => reject(new Error(`Rendering ${url} timed out.`)), timeoutMs),
-      );
-      await Promise.race([loaded, timeout]);
-
-      // Give client-side rendering a moment to put something on the page.
-      await Promise.race([
-        new Promise((resolve) => setTimeout(resolve, 1200)),
-        timeout.catch(() => undefined),
-      ]);
-
-      const html = await view.webContents.executeJavaScript(
-        "document.documentElement.outerHTML",
-        true,
-      );
-      return { html, url: view.webContents.getURL() || url };
-    } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", abort);
-      if (!view.isDestroyed()) view.destroy();
-    }
-  };
+  globalThis.__sparkChatRenderPage = createPageRenderer({ BrowserWindow, session });
 }
 
 /**

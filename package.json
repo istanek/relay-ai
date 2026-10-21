@@ -8,7 +8,7 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -H 127.0.0.1",
     "build": "next build && node scripts/bundle.mjs",
     "start": "next start",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.checkjs.json",

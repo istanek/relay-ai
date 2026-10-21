@@ -7,6 +7,7 @@
  */
 
 import { combinedSignal } from "./limits";
+import { fetchPublicPage, MAX_PAGE_BYTES, PageAddressError, type PageResponse } from "./pageFetch";
 import { sourcePageIssue, type SourcePageIssue } from "./sourcePageQuality";
 
 export type SearchResult = {
@@ -275,7 +276,7 @@ const titleOf = (body: string, fallback: string) =>
  * logic is on the server and the shell stays replaceable - while still using
  * the browser that is already sitting in the application.
  */
-type RenderHook = (url: string, timeoutMs: number, signal?: AbortSignal) => Promise<{ html: string; url: string }>;
+type RenderHook = (url: string, timeoutMs: number, signal?: AbortSignal) => Promise<{ html: string; url: string; truncated?: boolean }>;
 
 const renderHook = () =>
   (globalThis as { __sparkChatRenderPage?: RenderHook }).__sparkChatRenderPage;
@@ -290,39 +291,47 @@ const THIN_TEXT_CHARS = 600;
  * the browser only comes out when the answer looks like a bot wall or like
  * markup that has not been run.
  */
-export async function fetchPage(target: string, signal?: AbortSignal): Promise<{
+export async function fetchPage(target: string, signal?: AbortSignal, options: { allowPrivate?: (host: string) => boolean } = {}): Promise<{
   title: string;
   text: string;
   url: string;
   rendered: boolean;
+  truncated?: boolean;
 }> {
   const url = new URL(target);
   if (!/^https?:$/.test(url.protocol)) throw new Error("Only http and https URLs can be fetched.");
 
-  let response: Response | null = null;
+  let response: PageResponse | null = null;
   let body = "";
   let failure = "";
+  // A page on a host the user named on this machine or the local network is read over plain HTTP only: the window's
+  // browser refuses such addresses (electron/page-renderer.js).
+  let privateHost = false;
 
   try {
-    response = await fetch(url, {
+    // Public addresses only, each hop checked and pinned, the body capped (lib/pageFetch.ts).
+    response = await fetchPublicPage(url, {
       headers: { "user-agent": UA, accept: "text/html,application/xhtml+xml,text/plain" },
-      redirect: "follow",
+      allowPrivate: host => (privateHost = Boolean(options.allowPrivate?.(host))),
       signal: combinedSignal(signal, TIMEOUT_MS),
     });
-    body = await response.text();
+    body = response.body;
   } catch (error) {
     signal?.throwIfAborted();
+    // A refused address is the answer: the browser fallback must not go there instead.
+    if (error instanceof PageAddressError) throw error;
     failure = error instanceof Error ? error.message : String(error);
   }
 
-  const type = response?.headers.get("content-type") ?? "";
+  const type = response?.contentType ?? "";
+  const truncated = response?.truncated ? { truncated: true } : {};
 
   if (response?.ok && !/html/i.test(type)) {
-    return { title: url.hostname, text: body, url: response.url, rendered: false };
+    return { title: url.hostname, text: body, url: response.url, rendered: false, ...truncated };
   }
 
   const text = response?.ok ? htmlToText(body) : "";
-  const page = { title: titleOf(body, url.hostname), text, url: response?.url || url.toString(), rendered: false };
+  const page = { title: titleOf(body, url.hostname), text, url: response?.url || url.toString(), rendered: false, ...truncated };
   const plainIssue = response?.ok ? sourcePageIssue(page) : null;
   let renderedIssue: SourcePageIssue | null = null;
 
@@ -332,10 +341,12 @@ export async function fetchPage(target: string, signal?: AbortSignal): Promise<{
   const thin = text.length < THIN_TEXT_CHARS && /<script/i.test(body);
   const blocked = !response?.ok || !!plainIssue;
 
-  if ((blocked || thin) && renderHook()) {
+  if ((blocked || thin) && renderHook() && !privateHost) {
     try {
       const rendered = await renderHook()!(url.toString(), 20000, signal);
-      const renderedPage = { title: titleOf(rendered.html, url.hostname), text: htmlToText(rendered.html), url: rendered.url, rendered: true };
+      // The window cuts its markup at the same size (electron/page-renderer.js); this holds for any other hook too.
+      const cut = rendered.truncated || rendered.html.length > MAX_PAGE_BYTES, html = rendered.html.slice(0, MAX_PAGE_BYTES);
+      const renderedPage = { title: titleOf(html, url.hostname), text: htmlToText(html), url: rendered.url, rendered: true, ...(cut ? { truncated: true } : {}) };
       renderedIssue = sourcePageIssue(renderedPage);
       // A larger outage/login/challenge page is still not source content. A successful
       // recovery may be shorter than the original interstitial and remains usable.

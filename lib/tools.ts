@@ -16,6 +16,7 @@ import type { BotProfile, BotHandoff } from "./botTypes";
 import { RECALL_PAGE_BYTES, recall, splitHandle } from "./observations";
 import { listAttachments, listMessages, listObservations, saveContract, savePlan, saveVerification } from "./db";
 import { fetchPage, search, searchProvider } from "./search";
+import { userNamedHost } from "./pageFetch";
 import { editWorkspaceFile, editWorkspaceLines, listWorkspace, readWorkspaceFile, runWorkspaceCommand, searchWorkspace, workspaceRoot, writeWorkspaceFile } from "./workspace";
 import { boundedNumber } from "./limits";
 import type { Attachment, Emit, PlanStep, TaskContract } from "./types";
@@ -499,7 +500,8 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       return { result: { ...result, passesRemaining: remainingXPasses() }, detail: `${args.query} - ${result.sources.length} sources from X Search · ${Math.round(result.elapsedMs / 1000)}s${result.searchCalls ? ` · ${result.searchCalls} provider searches` : ""}` };
     }
     case "fetch_page": {
-      const page = await fetchPage(args.url as string, context.signal);
+      // Loopback and private hosts only when the user's own message names them (lib/pageFetch.ts).
+      const page = await fetchPage(args.url as string, context.signal, { allowPrivate: host => userNamedHost(context.conversationId, host) });
       return { result: page, detail: `${page.title.slice(0, 60)} - ${Buffer.byteLength(page.text)} bytes` };
     }
     case "browser": { const { runBrowser } = await import("./browserTool"); return runBrowser(args, context, root); }

@@ -1,10 +1,32 @@
-import test, { afterEach } from "node:test";
+import test, { afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
+import dns from "node:dns/promises";
+import { EventEmitter } from "node:events";
+import http from "node:http";
+import https from "node:https";
+import { Readable } from "node:stream";
 import { sourcePageIssue } from "../lib/sourcePageQuality.ts";
 import { fetchPage } from "../lib/search.ts";
 
 const originalFetch = globalThis.fetch, originalRender = globalThis.__sparkChatRenderPage;
 afterEach(() => { globalThis.fetch = originalFetch; globalThis.__sparkChatRenderPage = originalRender; });
+
+// fetchPage makes its own pinned requests now (lib/pageFetch.ts). These play them through the fetch mocks below:
+// every name has a public address, and a mocked response that says it came from another URL arrives as a redirect.
+mock.method(dns, "lookup", async () => [{ address: "140.82.121.4", family: 4 }]);
+const viaFetch = (url, _options, callback) => {
+  const request = new EventEmitter();
+  request.end = async () => {
+    try {
+      const response = await globalThis.fetch(String(url)), moved = response.url && response.url !== String(url);
+      const body = Readable.from(moved ? [] : [Buffer.from(await response.arrayBuffer())]);
+      callback(Object.assign(body, { statusCode: moved ? 302 : response.status, headers: moved ? { location: response.url } : Object.fromEntries(response.headers) }));
+    } catch (error) { request.emit("error", error); }
+  };
+  return request;
+};
+mock.method(https, "request", viaFetch);
+mock.method(http, "request", viaFetch);
 
 const sourceUrl = "https://github.com/example/project/blob/main/docs/build.md";
 const outageText = "We're having a really bad day.\n\nThe Unicorns have taken over. We're doing our best to get them under control and get GitHub back up and running.\n\nContact Support —\nGitHub Status —\n@githubstatus";

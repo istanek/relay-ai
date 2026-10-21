@@ -4,7 +4,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
 import { closeDb } from "../lib/db.ts";
-import { disconnectMcp, mcpServers, publicMcpServers, removeMcpServer, saveMcpServer } from "../lib/mcpServers.ts";
+import { disconnectMcp, listMcpTools, mcpServers, publicMcpServers, removeMcpServer, saveMcpServer } from "../lib/mcpServers.ts";
+import { availableTools } from "../lib/tools.ts";
 import { BUILT_IN_MCP_SERVERS } from "../lib/mcpBuiltIn.ts";
 
 const initial = { ...process.env }, cleanups = [];
@@ -25,7 +26,7 @@ test("a profile that has configured nothing already has ComfyUI", () => {
   const root = setup();
   const server = comfy();
   assert.ok(server, "ComfyUI is in the list");
-  assert.equal(server.enabled, true);
+  assert.equal(server.enabled, false, "listed, but off until the user turns it on");
   assert.equal(server.transport, "stdio");
   // uvx is one of the two launchers lib/mcpRuntime.ts bootstraps, so the first Connect installs the package itself.
   assert.equal(server.command, "uvx");
@@ -39,6 +40,21 @@ test("a profile that has configured nothing already has ComfyUI", () => {
   // inside the throwaway uv archive it would otherwise use.
   assert.equal(server.env.COMFYUI_WORKFLOWS_DIR, join(process.env.SPARK_AGENT_HOME || join(root, "agent"), "mcp", "comfyui", "workflows"));
   assert.equal(server.token, "");
+});
+
+test("off by default: no MCP tool is offered, and nothing is installed or launched until the user enables it", async () => {
+  // Enabled, it put mcp_list_tools in every catalog, with no approval in Ask mode either, and listing tools created a
+  // Python runtime and resolved packages from PyPI on machines that never had ComfyUI (2026-10-21).
+  const root = setup();
+  const names = () => availableTools().map(tool => tool.function.name);
+  assert.ok(!names().includes("mcp_list_tools") && !names().includes("mcp_call"));
+  await assert.rejects(listMcpTools("comfyui"), /disabled/);
+  const home = process.env.SPARK_AGENT_HOME || join(root, "agent");
+  assert.equal(existsSync(join(home, "mcp", "comfyui")), false, "no runtime folder was created");
+  assert.equal(existsSync(config), false);
+  await saveMcpServer({ ...comfy(), enabled: true });
+  assert.equal(comfy().enabled, true, "Settings turns it on, and that is kept");
+  assert.ok(names().includes("mcp_list_tools") && names().includes("mcp_call"));
 });
 
 test("it costs no write: config.env is untouched until the user changes something", async () => {

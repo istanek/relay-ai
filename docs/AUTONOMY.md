@@ -291,6 +291,56 @@ workspace is not classified as recursive. The change followed a real Auto-mode
 run on 2026-09-22 that stopped the user's Chrome processes while debugging a
 browser check.
 
+### After untrusted content
+
+Text someone else wrote - an email, a document, a web page, an MCP result - can
+carry instructions, and a model may follow them. Since 2026-10-21 some actions
+pause for a one-time approval after such content, in Ask and Auto mode alike, with
+the reason on the card (`lib/untrustedContent.ts`, risk kind `untrusted-content`;
+the card has no "Approve and stop asking", because switching to Auto would not
+stop the pause):
+
+- **Carrying out.** In a chat that holds Gmail, Drive or Calendar content (the
+  provenance `lib/googleWorkspacePolicy.ts` records): `fetch_page`, or the
+  browser's `open`, to a web address whose host the user's own message in the
+  chat does not name, and every `mcp_call`. Before this a crafted email could
+  have the model fetch an address of its sender's with mailbox text in the
+  query, without a click, even in Ask mode, where `fetch_page` never asks.
+- **Running.** `run_command`, `install_mcp_server`, `install_skill`,
+  `ensure_runtime` and `mcp_call`, and any other call that runs a command
+  (`write_file` or `edit_file` with a `verify_command`, `verify_task` with
+  command checks, including the one the run starts on its own before it ends),
+  when the chat holds Google content, and in a scheduled (unattended) run, or a
+  worker of one, once that run's task has read a web page, search results, the
+  browser, a Chrome tab or an MCP result. The task is the scheduled run and
+  every delegated or coding worker below it: what a worker read reaches the
+  parent in its answer, and the parent's brief carries what it read down to a
+  worker. A call that ended in an error counts too, since an MCP server's or a
+  page's error text is theirs. Nobody is watching a scheduled run, and in Auto
+  mode such a run used to run whatever a page asked for unless the
+  destructive-command checks above matched it.
+
+A delegated research worker cannot show a card in the parent chat, so it is
+refused instead and told to hand the address back. Rejecting stops the run, as
+for any other action.
+
+A scheduled run waits at most 15 minutes on a card that only this rule raised
+(`UNATTENDED_APPROVAL_MS` in `lib/toolApprovals.ts`). The scheduler runs one
+scheduled task at a time and a waiting run's time limit stops, so an unanswered
+card used to hold every other schedule until someone came back. Unanswered, the
+card expires and the run stops as if rejected, with the reason in the task's
+last error; it counts as a failed run, so a recurring task pauses itself after
+three in a row. A card Ask mode would show anyway keeps waiting, as before.
+
+Deliberately not covered, so ordinary work does not turn into a stream of
+questions: `web_search` and `x_search` queries (they reach only the configured
+search provider, not an address the content chose); links the browser follows by
+a click; and commands in an interactive Auto run after reading the web, where
+only the destructive-command checks apply. The approval modes and their default
+are unchanged: a profile that never chose one is in Auto mode
+(`lib/harnessSettings.ts`). This is a policy over tool calls, not a sandbox, and
+it is not a measurement of how often a model follows injected text.
+
 One run at a time changes files in a workspace (`lib/toolOperations.ts`). A
 second chat's action waits for that run, polling every second for up to a
 minute; its tool row shows which chat it waits for (by its title, or while that

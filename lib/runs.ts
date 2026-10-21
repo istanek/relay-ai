@@ -74,10 +74,10 @@ export function pauseRunForApproval(id: string): { signal: AbortSignal; resume: 
   return { signal: entry.controller.signal, resume: () => { resume(); resumeParent?.(); } };
 }
 
-export function stopRun(id: string): AgentRun | null {
+export function stopRun(id: string, reason = "Stopped by the user."): AgentRun | null {
   const stored = getRun(id);
   if (stored?.status === "running" && !active().has(id)) throw new Error("This run belongs to another app process. Stop it in that window.");
-  active().get(id)?.controller.abort(new DOMException("Stopped by the user.", "AbortError"));
+  active().get(id)?.controller.abort(new DOMException(reason, "AbortError"));
   return getRun(id);
 }
 

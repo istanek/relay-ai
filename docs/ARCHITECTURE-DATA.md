@@ -133,6 +133,19 @@ configured ACL.
   `SPARK_*` names, plus the token and every non-empty env value inside
   `SPARK_MCP_SERVERS` (a path or a log level too: which env values are secret
   is not knowable). `LLM_<ID>_CONTEXT_TOKENS` does not count.
+- **Not moved: a key inside an MCP server's address or arguments.** A hosted
+  server's URL with a key in its path or query, or `--header "Authorization:
+  Bearer …"`, `--api-key=…` or `NAME_KEY=…` among a stdio server's arguments,
+  stays in `SPARK_MCP_SERVERS` in `config.env` as plain text. Since 2026-10-21
+  `credentialFragments` (`lib/secretValues.ts`) finds them, so they are masked
+  like any key in the log, Diagnostics, receipts, exports and MCP error text,
+  and `install_mcp_server` refuses them (a `${NAME}` reference with
+  `required_env` is accepted). What a key is called or where to get one is not
+  a key: a flag ending in `env`, `var`, `name`, `url`, `uri`, `endpoint`,
+  `issuer` or `authority` (`--api-key-env`, `--auth-url`, `--authority`), or a
+  value that is a variable's name (`OPENAI_API_KEY`); an address is still
+  searched for a key inside it. Settings still saves what the user types there;
+  moving these values into the store is not implemented.
 - **Where:** `config.secrets.json` beside the profile `config.env`:
   `{format, version, cipher, data}` where `data` is one `safeStorage`
   ciphertext of the name/value map (MCP secrets under `SPARK_MCP_SECRETS`, by
