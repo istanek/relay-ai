@@ -140,6 +140,10 @@ export function db(): DatabaseSync {
 
   const handle = openOrExplain(path);
   handle.exec("PRAGMA foreign_keys = ON");
+  // A chat deleted because it held a pasted key or personal data stayed readable in the file's free pages until
+  // SQLite happened to reuse them (2026-10-21). Deleted content is now overwritten with zeros as it is freed. The
+  // daily backups (lib/dbBackup.ts) still hold it until they age out, and the delete dialog says so.
+  handle.exec("PRAGMA secure_delete = ON");
   // The one place that says which file holds the history; a wrong path here is otherwise invisible from outside the process.
   log("info", "db.opened", { path, cwd: process.cwd(), pages: (handle.prepare("PRAGMA page_count").get() as { page_count: number }).page_count });
 
@@ -360,6 +364,8 @@ export function db(): DatabaseSync {
     END;
   `);
   if (!indexed) handle.exec("INSERT INTO session_fts(session_fts) VALUES ('rebuild')");
+  // The search index kept a deleted message's words until a segment merge; this removes them with the message.
+  handle.exec("INSERT INTO session_fts(session_fts, rank) VALUES ('secure-delete', 1)");
 
   migrateTaskSchema(handle);
   recoverInterruptedRuns(handle);

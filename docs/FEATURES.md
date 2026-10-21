@@ -511,6 +511,11 @@ key store (DPAPI on Windows, Keychain on macOS); `config.env` keeps only a marke
 `<profile>\backups\`, keeping the last seven. The copy is written under a temporary name and
 renamed only when it is complete, so an interrupted backup never replaces a good one.
 
+**Deleting a chat** erases its messages from the database file itself (SQLite `secure_delete`
+and the search index's own secure delete), not just from the list. The daily backups taken
+before still hold it until they age out, up to seven days, and restoring one brings it back;
+the delete dialog says so.
+
 **Export** a chat from the chat menu, or set up **Obsidian** export: reports, notes and code
 reviews land in your vault under the bot that produced them, dated —
 `Agents/Einstein/Reports/2026-10-05 Plague in Siberia.md`. Exporting the same thing twice in a day
