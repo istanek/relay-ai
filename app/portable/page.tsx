@@ -8,6 +8,7 @@ import { toTurns, type ConversationSnapshot, type Turn } from "@/lib/chatTurns";
 import { sseData } from "@/lib/sse";
 import { detectLanguage } from "@/lib/responseLanguage";
 import { CONTINUE_PROMPT, continuePrompt, runNotice } from "@/lib/reviewPresentation";
+import { isContinuePrompt } from "@/lib/continuePrompt";
 import { deferredDeletes, serverHolds } from "@/lib/undoableDelete";
 import type { Attachment, Conversation, StreamEvent } from "@/lib/types";
 import PortableSettings from "./PortableSettings";
@@ -47,10 +48,14 @@ function ConversationTurn({ turn, name, avatarImage, onContinue }: { turn: Turn;
   const active = [...turn.stages].reverse().find(stage => stage.state === "active");
   // The same outcome and the same Continue as Relay AI's run receipt (lib/reviewPresentation.ts). A stopped or limited
   // Fixer run used to say "Run budget exhausted · …" and offer nothing to do next (audit 2026-10-21).
-  const notice = turn.done ? runNotice(turn.run, turn.error) : null;
+  // Fixer keeps its connections in its own dialog, not in Relay's Settings.
+  const notice = turn.done ? runNotice(turn.run, turn.error, "Connection & access") : null;
   const unfinished = turn.done && turn.run && turn.run.status !== "completed";
   return <article className="pf-turn">
-    <div className="pf-user"><div>{turn.question}</div><div className="pf-images">{turn.attachments.filter(file => file.kind === "image").map(file => <img key={file.id} src={file.data} alt={file.name} />)}</div><Copy text={turn.question} /></div>
+    {/* Continue's sentence is the app's, not the user's: a marker stands in for it, as in Relay AI (app/page.tsx). */}
+    {isContinuePrompt(turn.question)
+      ? <div className="pf-user pf-continued">{turn.question === CONTINUE_PROMPT ? <div>Continued</div> : <details><summary>Continued · addressing the review</summary><div>{turn.question}</div></details>}</div>
+      : <div className="pf-user"><div>{turn.question}</div><div className="pf-images">{turn.attachments.filter(file => file.kind === "image").map(file => <img key={file.id} src={file.data} alt={file.name} />)}</div><Copy text={turn.question} /></div>}
     <div className="pf-assistant"><div className="pf-speaker"><span className="pf-small-mark"><FixerAvatar image={avatarImage} /></span><strong>{name}</strong>{!turn.done && <span className="pf-live-label">Working</span>}</div>
       {parts.length ? parts.map(part => part.withdrawn ? <details key={part.id} className="pf-withdrawn"><summary>Earlier response · {part.withdrawn}</summary><Markdown text={part.content} /></details> : <div key={part.id} className="pf-response"><Markdown text={part.content} />{part.corrected && <p className="pf-note">Correction: {part.corrected}</p>}<Copy text={part.content} /></div>) : turn.reply ? <><Markdown text={turn.reply} /><Copy text={turn.reply} /></> : !turn.done ? <p className="pf-working" role="status">{active?.label || "Thinking…"}</p> : null}
       {!turn.done && active && (parts.length > 0 || turn.reply) && <p className="pf-working" role="status">{active.label}</p>}
@@ -59,7 +64,8 @@ function ConversationTurn({ turn, name, avatarImage, onContinue }: { turn: Turn;
       {(notice || unfinished) && <div className="pf-run-notice" data-tone={notice?.tone ?? "neutral"} role="status">
         <p><strong>{notice?.title ?? `Run ${turn.run!.status.replaceAll("_", " ")}`}</strong>{notice && ` · ${notice.message}`}</p>
         {turn.run?.error && !turn.error && <p className="pf-note">{turn.run.error}</p>}
-        {onContinue && <button type="button" className="pf-primary" onClick={() => onContinue(continuePrompt(turn.run))}>{continuePrompt(turn.run) === CONTINUE_PROMPT ? "Continue task" : "Continue and address the review"}</button>}
+        {/* Not where Continue would meet the same failure - a refused key, a missing model (lib/reviewPresentation.ts). */}
+        {onContinue && notice?.canContinue !== false && <button type="button" className="pf-primary" onClick={() => onContinue(continuePrompt(turn.run))}>{continuePrompt(turn.run) === CONTINUE_PROMPT ? "Continue task" : "Continue and address the review"}</button>}
       </div>}
     </div>
   </article>;

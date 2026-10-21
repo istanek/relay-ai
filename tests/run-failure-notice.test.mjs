@@ -50,3 +50,17 @@ test("an explained blocker leads with the setting or boundary that blocked it", 
   assert.equal(runNotice(run([passed])), null, "a refusal a later call of the same tool got past does not lead the banner");
   assert.equal(runNotice(run([{ tool: "web_search", class: "configuration", detail: key }, passed])).title, "Blocked by a setting", "the one still standing does");
 });
+
+test("Fixer names its own connection dialog, and the browser pin's refusal reads as the user's choice", () => {
+  // Integration review 2026-10-21: Fixer showed Relay's "Settings → Connections", and a model-directed browser-pin
+  // refusal was shown verbatim under "Blocked by a boundary".
+  assert.match(runNotice(failed('Model endpoint "Portable" returned 401.'), undefined, "Connection & access").message, /Replace the key in Connection & access, then start/);
+  assert.match(failureNotice('Model endpoint "Cloud" returned 404.').message, /check the model ID in Settings → Connections\./, "Relay keeps its own wording");
+  const review = { status: "uncertain", detail: "", model: "jev", probabilities: {}, coverage: "complete", inputHash: "x", ms: 1, usage: null,
+    answers: { addresses_request: { kind: "choice", value: "explains_blocker", probabilities: { explains_blocker: 0.9 }, confidence: 0.9, decision: "explains_blocker" } } };
+  const pinned = { tool: "run_command", class: "policy", detail: "Not run: this command would open another browser. This user turn asked for the user's paired Chrome tab with read_chrome_tab, and no Chrome tab is shared now." };
+  const notice = runNotice({ ...failed(""), status: "needs_review", receipt: JSON.stringify({ semanticReview: review, failures: [pinned] }) });
+  assert.equal(notice.title, "Kept to your browser tab");
+  assert.match(notice.message, /^Another browser was not opened, because this task works with your Chrome tab or shared window\./);
+  assert.doesNotMatch(notice.message, /read_chrome_tab|user turn/, "no model-facing wording reaches the owner");
+});

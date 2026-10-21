@@ -28,8 +28,13 @@ test("Continue sends what Relay AI sends: the reviewer's points when it held the
 test("a finished Fixer run says what happened and offers Continue on the latest turn, as the same task", () => {
   // app/portable/page.tsx has no component harness here, so this pins its wiring at the source.
   const page = read("app/portable/page.tsx");
-  assert.match(page, /const notice = turn\.done \? runNotice\(turn\.run, turn\.error\) : null;/);
+  assert.match(page, /const notice = turn\.done \? runNotice\(turn\.run, turn\.error, "Connection & access"\) : null;/);
   assert.match(page, /onClick=\{\(\) => onContinue\(continuePrompt\(turn\.run\)\)\}/);
+  // Integration review 2026-10-21: not where Continue would meet the same failure, the app's own connection dialog, and
+  // Continue's sentence shown as a marker rather than as the user's message.
+  assert.match(page, /\{onContinue && notice\?\.canContinue !== false && <button/);
+  assert.match(page, /runNotice\(turn\.run, turn\.error, "Connection & access"\)/);
+  assert.match(page, /isContinuePrompt\(turn\.question\)\s*\? <div className="pf-user pf-continued">/);
   assert.match(page, /onContinue=\{turn\.id === view\.turns\.at\(-1\)\?\.id && !busy && config\.configured && !deletingActive \? prompt => void send\(undefined, prompt\) : undefined\}/);
   assert.match(page, /keepCurrentBot: true, \.\.\.\(resume \? \{ resume: true \} : \{\}\)/, "Continue resumes the task rather than starting another");
   assert.match(page, /if \(!resume\) \{ setDraft\(""\); setImages\(\[\]\); \}/, "and leaves the draft alone");

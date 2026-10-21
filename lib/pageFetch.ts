@@ -6,6 +6,7 @@ import type { Readable } from "node:stream";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { db, getConversationDelegation } from "./db";
 import { publicAddress } from "./publicDownload";
+import { isContinuePrompt } from "./continuePrompt";
 
 /**
  * fetch_page's network boundary (2026-10-21). Until then the plain fetch checked only the scheme, followed redirects
@@ -138,5 +139,7 @@ export function userNamedHost(conversationId: string, host: string): boolean {
   // `localhost` (review of 2026-10-21: a dot followed by more of a name was accepted).
   const named = new RegExp(`(?<![a-z0-9.-])${escaped}(?![a-z0-9-]|\\.[a-z0-9])`, "i");
   const rows = db().prepare("SELECT content FROM messages WHERE conversation_id=? AND role='user'").all(root) as { content: string }[];
-  return rows.some(row => named.test(row.content));
+  // Continue and the reviewer's brief are the app's words (lib/continuePrompt.ts): a brief can quote an address that
+  // came from a page, and quoting it must not open the private network (review, 2026-10-21).
+  return rows.some(row => !isContinuePrompt(row.content) && named.test(row.content));
 }

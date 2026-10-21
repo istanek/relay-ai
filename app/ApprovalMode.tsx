@@ -51,7 +51,7 @@ export default function ApprovalMode() {
   return <span className="sp-approval-mode-wrap">
     {confirming
       ? <span role="group" aria-label="Turn off approvals">
-        <span>File changes and commands will run without asking, for every bot.</span>
+        <span>File changes and commands will run without asking, for every bot, except risky ones and those after mail or web content.</span>
         <button type="button" className="sp-approval-mode" disabled={busy} onClick={() => void change("auto")}>Turn off approvals</button>
         <button type="button" className="sp-approval-mode" disabled={busy} onClick={() => { setConfirming(false); setError(""); }}>Keep asking</button>
       </span>
