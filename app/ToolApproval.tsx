@@ -64,7 +64,7 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
       {Object.entries(request.args).map(([key, value]) => <div key={key}><strong>{key.replaceAll("_", " ")}</strong><pre>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</pre></div>)}
     </div></details></>}
     {error && <p role="alert">{error}</p>}
-    {canStopAsking && <p className="sp-modal-note">Auto approval runs file writes, edits and commands directly. A command that reaches beyond the workspace still pauses. Settings &rarr; Agent changes it back.</p>}
+    {canStopAsking && <p className="sp-modal-note">Auto approval runs file writes, edits and commands directly. A command that reaches beyond the workspace still pauses. The Approvals switch under the message box, or Settings &rarr; Agent &rarr; Approvals, changes it back.</p>}
     <footer><button type="button" disabled={busy} onClick={() => void decide(false)}>{handoff ? `Keep ${handoff.from.name}` : schedule ? "Don't schedule" : browser ? "Don't allow" : "Reject and stop"}</button>
       {canStopAsking && <button type="button" disabled={busy} onClick={() => void decide(true, true)}>Approve and stop asking</button>}
       <button type="button" className="sp-approve-once" disabled={busy} onClick={() => void decide(true)}>{busy ? "Saving…" : handoff ? `Transfer to ${handoff.to.name}` : schedule ? "Create task" : browser ? "Allow once" : "Approve once"}</button></footer>

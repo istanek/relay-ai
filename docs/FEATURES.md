@@ -166,22 +166,22 @@ access. Desktop input uses ordinary Windows privileges; it is not an OS sandbox.
 
 ### Use your existing Chrome tab
 
-In Relay AI or a freshly exported Fixer, open **Share screen → Share Chrome tab**.
+In Relay AI or a freshly exported Fixer, open **Share screen → Pair Chrome browser**.
 Download the extension ZIP, extract it, then open `chrome://extensions`, enable
-**Developer mode**, and choose **Load unpacked** to select that folder. Leave
-`chrome://extensions`, open the website you want to share, then open the extension,
-enter the app's pairing code once and choose **Connect current tab**. The code
-expires after two minutes; request a fresh one if installation takes longer.
+**Developer mode**, and choose **Load unpacked** to select that folder. Open the
+extension on any tab, including `chrome://extensions`, paste the app's pairing code
+and choose **Pair browser**. The app shows when the code expires; request a fresh
+one if installation takes longer.
 
-Enable **Connect the active tab when I ask Relay to read a page** in extension
-0.3.0. For later shares, ask the current bot to read or summarize the current
+With **Connect the active tab when I ask Relay to read a page** enabled in the
+extension (0.3.0 or newer), ask the current bot to read or summarize the current
 page: the active tab in the last-focused normal Chrome window connects without
 opening the extension or pasting a code. It starts read-only and does not replace
 an existing shared source. Existing 0.2.0 pairings need only the extension update
-and this option enabled once. Manual connection remains available.
+and this option enabled once.
 **Forget pairing** in the extension removes the saved pairing. Another Chrome
 profile or Relay/Fixer installation/profile may need a new code; use **Pair
-another browser** in the app and **Use pairing code** in the extension. A rare
+another browser** in the app and **Pair browser** in the extension. A rare
 collision on the saved local port can also require pairing again.
 
 The preview uses that existing tab, including its current sign-in, and starts
@@ -383,7 +383,8 @@ check what it did, and choose **I have reviewed it · release**.
 
 ## Approvals: what it asks before doing
 
-Two modes, in **Settings → Agent → Coding approvals**:
+Two modes, switched with **Approvals: ask / auto** under the message box or in
+**Settings → Agent → Approvals**. They apply to every bot:
 
 - **Auto** — tools run without asking, except the ones that always ask: paid actions, destructive
   commands, handoffs, and anything reaching for your credentials.
@@ -391,7 +392,9 @@ Two modes, in **Settings → Agent → Coding approvals**:
 
 An approval card offers **Approve once**, **Approve and stop asking** and **Reject and stop**.
 "Approve and stop asking" switches to Auto from the card itself, without opening settings and
-without interrupting the waiting run — switching back to Ask is in settings. Approving never
+without interrupting the waiting run — **Approvals: auto** under the message box switches back to
+Ask. Switching to Auto with that button asks you to confirm first, because it applies to every bot,
+and a switch that fails says so. Approving never
 happens by accident: rejecting never changes the mode, and a card you have not answered survives
 switching to another chat and back. It does not survive restarting the app, because the run it
 belongs to does not either.
@@ -518,7 +521,8 @@ key store (DPAPI on Windows, Keychain on macOS); `config.env` keeps only a marke
 `<profile>\backups\`, keeping the last seven. The copy is written under a temporary name and
 renamed only when it is complete, so an interrupted backup never replaces a good one.
 
-**Export** a chat from the chat menu, or set up **Obsidian** export: reports, notes and code
+Set up **Obsidian** export in **Settings → Obsidian**, then use **Export chat** at the top of a
+chat, or the export buttons on a run's details and on a file: reports, notes and code
 reviews land in your vault under the bot that produced them, dated —
 `Agents/Einstein/Reports/2026-10-05 Plague in Siberia.md`. Exporting the same thing twice in a day
 gives `(2)`; nothing is overwritten.
@@ -535,7 +539,7 @@ gives `(2)`; nothing is overwritten.
 - **Google is read-only** and will stay that way until it is asked for.
 - **macOS builds** must be produced on a Mac; they are not made by the Windows pipeline.
 - **The agents' browser is the agent's**, not yours — it has no bookmarks, no profile, no sign-ins
-  carried over from Chrome. **Share Chrome tab** explicitly connects one of your
+  carried over from Chrome. **Pair Chrome browser** explicitly connects one of your
   existing tabs instead; its sign-in remains in that tab.
 - **Nothing cleans the working folder.** Generated images in particular can be large, and the
   workspace browser shows what is there, not what it costs.

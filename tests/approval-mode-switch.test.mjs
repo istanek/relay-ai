@@ -1,5 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { closeDb } from "../lib/db.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
 import { POST } from "../app/api/tool-approvals/route.ts";
@@ -40,4 +41,29 @@ test("a waiting run tells the desktop shell, and a shell that throws does not ho
   delete globalThis.__sparkChatApprovalWaiting;
   // Either the run never reached the announcement (no active run) or it did and the thrown shell was swallowed.
   assert.ok(seen.length === 0 || seen[0] === "write_file");
+});
+
+test("the footer switch asks before turning approvals off, never before turning them on, and says when it fails", () => {
+  // One stray click on a small footer button turned the pauses off for every bot, and a failed PATCH was a `catch {}`
+  // that looked like a click that had not registered (audit 2026-10-21). app/ApprovalMode.tsx has no component
+  // harness here, so this pins its wiring at the source.
+  const source = readFileSync(new URL("../app/ApprovalMode.tsx", import.meta.url), "utf8");
+  assert.match(source, /if \(mode === "ask"\) setConfirming\(true\); else void change\("ask"\);/);
+  assert.match(source, /onClick=\{\(\) => void change\("auto"\)\}>Turn off approvals<\/button>/);
+  assert.match(source, /role="alert">\{error\}/);
+  assert.doesNotMatch(source, /catch \{ \/\* Unchanged/, "a failed switch is no longer silent");
+});
+
+test("Settings saves the approval mode only when it was changed there", async () => {
+  // The footer switch and an approval card change the mode while Settings can be open; saving an unrelated setting
+  // must not put back the mode the editor loaded with. The route keeps the saved mode when the field is absent.
+  const { POST: saveSettings } = await import("../app/api/agent-settings/route.ts");
+  const save = body => saveSettings(new Request("http://localhost/api/agent-settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto" });
+  const { approvalMode: _loaded, ...unchanged } = { ...harnessSettings(), maxOutputTokens: 512 };
+  assert.equal((await save(unchanged)).status, 200);
+  assert.equal(harnessSettings().approvalMode, "auto");
+  const editor = readFileSync(new URL("../app/AgentSettings.tsx", import.meta.url), "utf8");
+  assert.match(editor, /const approvalMode = settings && savedDraft && settings\.approvalMode === savedDraft\.settings\.approvalMode \? undefined : settings\?\.approvalMode;/);
+  assert.match(editor, /body: JSON\.stringify\(\{ \.\.\.settings, approvalMode, connections: draft,/);
 });

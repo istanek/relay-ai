@@ -138,8 +138,11 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
         const saved = (current?.connections as ConnectionSettings | undefined)?.endpoints.find(endpoint => endpoint.id === local.id);
         if (saved) draft = { ...draft, endpoints: draft.endpoints.map(endpoint => endpoint.id === local.id ? { ...endpoint, contextTokens: saved.contextTokens } : endpoint) };
       }
+      // The approval mode is sent only when changed here: the footer switch and an approval card change it too, and
+      // saving an unrelated setting must not put back the mode this editor loaded with.
+      const approvalMode = settings && savedDraft && settings.approvalMode === savedDraft.settings.approvalMode ? undefined : settings?.approvalMode;
       const response = await fetch("/api/agent-settings", { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...settings, connections: draft, removeTypeSafeKey, ...(typeSafeKey ? { typeSafeApiKey: typeSafeKey } : {}) }) });
+        body: JSON.stringify({ ...settings, approvalMode, connections: draft, removeTypeSafeKey, ...(typeSafeKey ? { typeSafeApiKey: typeSafeKey } : {}) }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
       setRemoteForm(emptyRemoteConnectionForm()); setRemoteFormOpen(false);
@@ -350,6 +353,10 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
         </div>}
         {tab === "agent" && <div className="sp-agent-fields">
           <p className="sp-modal-note">Ready to use with the defaults. Choose a model in the top-right corner and describe your task. The agent chooses its tools and works in the selected workspace.</p>
+          {/* The guide and the approval card sent people here for this, and it was not here (audit 2026-10-21). */}
+          <label className="sp-agent-field"><span>Approvals</span><select aria-label="Approvals" value={settings.approvalMode} onChange={event => setSettings({ ...settings, approvalMode: event.target.value === "auto" ? "auto" : "ask" })}>
+            <option value="ask">Ask before file changes and commands</option><option value="auto">Auto · run them without asking</option></select></label>
+          <p className="sp-modal-note">Applies to every bot from its next action. In Auto, file writes, edits and commands run directly; destructive commands, paid actions, handoffs and commands reaching beyond the workspace still ask. The Approvals switch under the message box changes the same setting.</p>
           <label className="sp-check-field"><input type="checkbox" checked={settings.saveAttachments !== false} onChange={event => setSettings({ ...settings, saveAttachments: event.target.checked })} /><span>Save chat attachments into the workspace (attachments/)<small>A file you attach is copied unchanged into the chat&apos;s workspace when you send the message, so the agent can open it with its file tools and commands. An existing file is never overwritten. When off, attachments are only read into the conversation.</small></span></label>
           <DevelopmentSettings />
           <ContextSelect value={settings.contextTokens} onChange={contextTokens => setSettings({ ...settings, contextTokens: contextTokens || 32768 })} />

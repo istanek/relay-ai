@@ -750,6 +750,8 @@ dl.sp-window-limits { display: grid; grid-template-columns: minmax(0, 1fr); gap:
 .sp-approval-mode:hover:not(:disabled) { background: var(--sp-inset); color: var(--sp-ink); }
 .sp-approval-mode[aria-pressed=true] { border-color: var(--sp-accent); color: var(--sp-accent); }
 .sp-approval-mode:disabled { opacity: .6; cursor: wait; }
+.sp-approval-mode-wrap, .sp-approval-mode-wrap > [role=group] { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sp-approval-mode-error { color: var(--sp-danger); }
 /* The engine note is a sentence of its own, not a continuation of the build line it follows. */
 .sp-engine-note { display: block; margin-top: 4px; }
 .sp-chat-actions { display: flex; align-items: stretch; gap: 7px; }
