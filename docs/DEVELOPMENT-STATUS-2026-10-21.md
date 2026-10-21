@@ -46,7 +46,8 @@ rekurzivním mazání smaže i cíl junction.
   Load-sensitive tests occasionally fail under parallel load and pass alone:
   portable-export-preparation, portable-local-launcher, portable-windows-integration,
   coding-orchestration, command-environment, chrome-tab-extension "forget followed by
-  re-pairing". None of them is touched by today's changes.
+  re-pairing", image-delegation "explicit image IDs or paths override..." ("Image changed
+  while being read"). None of them is touched by today's changes.
 - Electron's Node 24 subset (remove-tree, runtime-update, speech-runtime, offline-models,
   integrations, keys-at-rest): green.
 - `npm run typecheck` (TypeScript and checkJs for desktop files) and `eslint .`: clean.
