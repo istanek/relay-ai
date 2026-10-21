@@ -379,7 +379,7 @@ test('upgrading to session input cancels an existing per-action approval instead
   assert.equal(calls.length,0); assert.equal(pendingApprovals(chat.id).length,0);
   assert.throws(()=>decideApproval(approval.id,entry.run.id,true),/expired/);
   assert.equal(screenControlStatus(chat.id,bot.id).inputApproval,'session');
-  assert.throws(()=>prepareScreenAction(chat.id,bot.id,action),/no screen frame has been read/);
+  assert.throws(()=>prepareScreenAction(chat.id,bot.id,action),/\[missing_frame\]/);
 });
 
 test('downgrading session input aborts in-flight native work and requires new per-action approval', async () => {
@@ -571,9 +571,9 @@ test('successful scrolls followed by canceled clicks are diagnosed as clicks, wi
   assert.equal(events.length,2);
   for(const [index,event] of events.entries()) {
     assert.equal(event.action,'click'); assert.equal(event.phase,'after_approval'); assert.equal(event.reason,'pixels_changed');
-    assert.equal(event.staleFailures,index+1); assert.equal(event.controlPaused,index===1);
+    assert.equal(event.staleFailures,index+1); assert.equal(event.expiredFailures,0); assert.equal(event.controlPaused,index===1);
     assert.equal(typeof event.observationAgeMs,'number'); assert.equal(typeof event.liveFrameAgeMs,'number');
-    assert.deepEqual(Object.keys(event).sort(),['ts','level','event','pid','action','phase','reason','staleFailures','controlPaused','observationAgeMs','liveFrameAgeMs'].sort());
+    assert.deepEqual(Object.keys(event).sort(),['ts','level','event','pid','action','phase','reason','staleFailures','expiredFailures','controlPaused','observationAgeMs','liveFrameAgeMs'].sort());
   }
 });
 
@@ -1182,4 +1182,36 @@ test('screen context reminder follows only its current owner and disappears afte
   assert.match(own,/Explicitly supplied material takes precedence/);
   assert.doesNotMatch(await render(getBot('researcher')),/The user is sharing a screen/);
   stopSharedScreen();assert.doesNotMatch(await render(bot),/The user is sharing a screen/);
+});
+
+test('a slow model keeps control through slow rounds, but one that is always too slow stops after three in a row', async t => {
+  // 2026-10-20: two slow model rounds ([expired]) revoked control of a page that never changed. Expired observations no
+  // longer count toward the two-strike pause for a changing window; they have their own bound of three in a row, so
+  // a model that can never answer within the limit stops with a true explanation instead of looping. The 60 s limit
+  // for scroll-bound Chrome observations is tested through the real capture route in chrome-screen-routing.
+  const { bot, chat, id, data, calls } = await setup();
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  await setScreenControl(id, chat.id, bot.id, true, 'session');
+  const slowClick = async () => {
+    const frame = await readSharedScreen(chat.id, undefined, bot.id);
+    globalThis.__sparkScreenShare.observed.capturedAt -= 15_001;
+    updateSharedScreen(id, chat.id, data, bot.id);
+    let message = '';
+    assert.throws(() => prepareScreenAction(chat.id, bot.id, { action: 'click', x: 500, y: 500, frame_id: frame.result.frame_id }),
+      error => { message = error.message; return /\[expired\]/.test(message); });
+    return message;
+  };
+  for (let round = 0; round < 2; round++) assert.doesNotMatch(await slowClick(), /paused/);
+  // A timely action in between resets the count: only consecutive slow rounds stop control.
+  const frame = await readSharedScreen(chat.id, undefined, bot.id);
+  const action = prepareScreenAction(chat.id, bot.id, { action: 'click', x: 500, y: 500, frame_id: frame.result.frame_id });
+  await action.execute(); action.release(); assert.equal(calls.length, 1);
+  updateSharedScreen(id, chat.id, data, bot.id); updateSharedScreen(id, chat.id, data, bot.id);
+  for (let round = 0; round < 2; round++) assert.doesNotMatch(await slowClick(), /paused/);
+  assert.equal(hasScreenControl(chat.id, bot.id), true, 'slow rounds alone never revoke control as a changing window would');
+  const third = await slowClick();
+  assert.match(third, /paused after three expired observations/);
+  assert.doesNotMatch(third, /stabilize the window/, 'a slow model is not told the window was unstable');
+  assert.equal(hasScreenControl(chat.id, bot.id), false);
+  assert.equal(calls.length, 1, 'no expired observation ever sent input');
 });

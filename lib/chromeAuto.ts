@@ -5,6 +5,7 @@ import { activeRunSignal } from "./runs";
 import { hasSelectedSharedScreen, readSharedScreen, screenPicker, sharedScreenFrameGeneration, stopSharedScreen } from "./sharedScreen";
 import { isWorker } from "./workerPolicy";
 import { pinBrowserTarget } from "./browserTarget";
+import { CHROME_READ_NEXT, chromeReadFailure } from "./chromeReadEnd";
 
 export type ChromeReadRequest = { requestId: string; conversationId: string; botId: string; expiresAt: number; replaceSourceId?: string };
 type Pending = ChromeReadRequest & { complete(id?: string): void; fail(reason: string): void };
@@ -15,8 +16,18 @@ const host = globalThis as typeof globalThis & {
   __sparkChromeReadChecking?: object;
   __sparkChromeReadBlocked?: Map<string, string>;
   __sparkChromeReadSelections?: Map<string, string>;
+  __sparkChromeSharingEnded?: (ended: { sourceId?: string; reason?: string }) => void;
 };
-const unavailable = "Could not read the active Chrome tab. Check that Chrome is running and automatic tab reading is enabled in the paired Relay Tab extension. Browser pairing is remembered; no per-tab Connect or Share action is needed. Do not retry automatically or switch to another browser.";
+const unavailable = `Could not read the active Chrome tab. Check that Chrome is running and automatic tab reading is enabled in the paired Relay Tab extension. Browser pairing is remembered; no per-tab Connect or Share action is needed.${CHROME_READ_NEXT}`;
+/**
+ * The bridge ended the Chrome session on its own. A pending read can only complete through a live session, so it is
+ * settled here with the bridge's own end code - before the page's later report, which used to win and called every
+ * end "the selected chat, bot or model changed". electron/main.js calls this the moment the session ends.
+ */
+export function chromeSharingEnded(ended: { reason?: unknown }) {
+  host.__sparkChromeReadPending?.fail(chromeReadFailure("sharing_ended", ended?.reason) ?? unavailable);
+}
+host.__sparkChromeSharingEnded = chromeSharingEnded;
 export function rememberedChromeAvailable() {
   try { return Boolean(host.__sparkChromeRequestTab && chromeTabBridge()?.hasRemembered?.()); } catch { return false; }
 }
@@ -77,11 +88,12 @@ export function canStartChromeRead(conversationId?: string, botId?: string) {
   const userId = currentUser(conversationId);
   return Boolean(userId && !screenPicker()?.active() && host.__sparkChromeReadSelections?.get(selectionKey(conversationId, botId)) !== userId);
 }
-export function completeChromeRead(requestId: unknown, conversationId: string, botId: string, id?: unknown, reason?: unknown) {
+export function completeChromeRead(requestId: unknown, conversationId: string, botId: string, id?: unknown, reason?: unknown, code?: unknown) {
   const pending = host.__sparkChromeReadPending;
   if (!pending || pending.requestId !== requestId || pending.conversationId !== conversationId || pending.botId !== botId || Date.now() >= pending.expiresAt) return false;
   if (typeof id === "string") pending.complete(id);
-  else pending.fail(reason === "busy" ? "Another screen or Chrome connection is already selected. Keep that source; no other tab was opened." : reason === "cancelled" ? "Chrome tab reading was canceled because the selected chat, bot or model changed." : unavailable);
+  // The cause the page reports, worded from one table; an unknown reason reads as the generic "could not read".
+  else pending.fail(chromeReadFailure(reason, code) ?? unavailable);
   return true;
 }
 export async function readChromeTab(context: { conversationId: string; botId: string; runId?: string; signal?: AbortSignal }) {
@@ -156,7 +168,9 @@ export async function readChromeTab(context: { conversationId: string; botId: st
       fail(reason) { finish(new Error(reason)); },
     };
     const aborted = () => finish(signal.reason instanceof Error ? signal.reason : new Error("Chrome tab reading was canceled."));
-    const timer = setTimeout(() => finish(new Error(unavailable)), Math.max(1, request.expiresAt - Date.now()));
+    // A tab that connected but never sent a frame is not a missing Chrome, and saying so sends the user the wrong way.
+    const timer = setTimeout(() => finish(new Error(chromeTabBridge()?.active?.() ? chromeReadFailure("no_frame")! : unavailable)),
+      Math.max(1, request.expiresAt - Date.now()));
     host.__sparkChromeReadPending = pending;
     signal.addEventListener("abort", aborted, { once: true });
     try { signal.throwIfAborted(); host.__sparkChromeRequestTab!(request); }

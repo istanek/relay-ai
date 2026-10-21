@@ -94,6 +94,12 @@ test('paired bridge serializes inspect, exact issued binding input, fresh captur
   const captured = (await finish(f, capture, 'capture', { data: image, snapshot })).value;
   assert.equal(captured.data, image); assert.equal(captured.target.sourceId, source.id);
   assert.equal(typeof captured.target.binding, 'string');
+  // Extension 0.3.4 does not bind the scroll position, so its observations keep Relay's 15 s session limit.
+  assert.equal(captured.target.scrollBound, undefined, 'a snapshot without a scroll position is not scroll-bound');
+  // 0.3.5 does. Only a fixed flag leaves the bridge; the snapshot, scroll position included, stays private.
+  const scrolled = (await finish(f, f.bridge.capture(), 'capture', { data: image, snapshot: { ...snapshot, viewport: { ...snapshot.viewport, pageX: 0, pageY: 640 } } })).value;
+  assert.deepEqual(Object.keys(scrolled.target).sort(), ['binding', 'scrollBound', 'sourceId']);
+  assert.equal(scrolled.target.scrollBound, true);
   assert.deepEqual((await f.rpc('/poll')).value, {}, 'empty poll is bounded');
   await assert.rejects(f.bridge.execute({ ...observed.value, sourceId: 'chrome:other' }, { action: 'key', key: 'Enter' }), /connection ended/);
   await assert.rejects(f.bridge.execute(observed.value, { action: 'key', key: 'Ctrl+L' }), /Unsupported/);
@@ -381,8 +387,16 @@ test('input-interrupted receipts are not accepted for reads and disconnect diagn
   for (const reason of ['debugger_detached', 'tab_closed', 'protected_target', 'browser_dialog', 'transport_error', 'operation_failed', 'client_stopped', 'https://private.invalid/?secret=raw-error']) {
     const records = [], fixture = await connected(t, { onStop: detail => records.push(detail) });
     await fixture.rpc('/disconnect', { reason });
-    assert.deepEqual(records, [{ sourceId: fixture.joined.value.source.id, reason: reason.startsWith('https:') ? 'extension_disconnected' : reason }]);
+    assert.deepEqual(records.map(({ sourceId, reason }) => ({ sourceId, reason })), [{ sourceId: fixture.joined.value.source.id, reason: reason.startsWith('https:') ? 'extension_disconnected' : reason }]);
+    // Every end now says how long the session lived and which extension opened it - fixed values, never page data.
+    assert.equal(records[0].extensionVersion, 'unreported', 'this fixture client does not report a version');
+    assert.ok(Number.isFinite(records[0].ageMs) && records[0].ageMs >= 0);
   }
+  // Extensions 0.3.0-0.3.2 disconnect with an empty body. That is named, so a stale extension still enabled in Chrome
+  // shows up as itself - on 20 October an old one was the leading suspect and the log could not say so.
+  const legacy = [], old = await connected(t, { onStop: detail => legacy.push(detail) });
+  await old.rpc('/disconnect', {});
+  assert.equal(legacy[0].reason, 'legacy_extension_disconnected');
 });
 
 test('canceling an image read preserves the paired tab and discards its late result', async t => {
@@ -445,7 +459,8 @@ test('only read operations accept transient read_unavailable; the same error on 
   const rejected = assert.rejects(executing, /could not complete/), action = (await f.rpc('/poll')).value.command;
   await f.rpc('/result', { id: action.id, ok: false, error: 'read_unavailable' }); await rejected;
   assert.equal(f.bridge.active(), false);
-  assert.deepEqual(stops, [{ sourceId: binding.sourceId, reason: 'operation_failed' }]);
+  assert.deepEqual(stops.map(({ sourceId, reason, op }) => ({ sourceId, reason, op })), [{ sourceId: binding.sourceId, reason: 'operation_failed', op: 'execute' }],
+    'the stop record names the operation that failed');
 });
 
 test('queued input cancellation revokes all queued input without interrupting the active read', async t => {

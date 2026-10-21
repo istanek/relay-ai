@@ -13,6 +13,13 @@ export function notStarted(error: unknown): ActionNotStarted {
   return wrapped;
 }
 export function classifyFailure(message: string): { class: FailureClass; recovery: string } {
+  // A Chrome tab read that did not complete (lib/chromeReadEnd.ts). Only the user's own cancellation is "cancelled";
+  // a session the extension ended is the environment changing. Either way the recovery is the same and it is not
+  // "inspect the last action": nothing was done, and the one wrong move is reaching for another browser. Checked
+  // first, because these sentences would otherwise be taken by the generic cancel/stopped rule below.
+  if (/do not open the private browser tool/.test(message)) return {
+    class: /^Chrome tab reading was cancelled because the user/.test(message) ? "cancelled" : "environment_changed",
+    recovery: "Tell the user what happened to their Chrome tab. Do not substitute the private browser, a browser CLI or native input, and do not retry automatically." };
   // Another run holds the workspace (lib/toolOperations.ts) and was already waited for. Repeating the action at once
   // meets the same reservation: on 2026-09-25 a model did that until the identical-calls guard ended its run.
   if (/\bWorkspace busy: /.test(message)) return { class: "workspace_busy", recovery: "Do not repeat this action right away. Continue with work that changes no files, or tell the user why the workspace is busy." };

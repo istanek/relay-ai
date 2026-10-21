@@ -16,7 +16,7 @@ function fixture({ pairingTimeoutMs = 40 } = {}) {
     storage: { local: { async setAccessLevel() {}, async get(key) { await gates.storage?.(); return { [key]: values[key] }; }, async set(value) { await gates.set?.(); Object.assign(values, value); }, async remove(key) { await gates.remove?.(); delete values[key]; } } },
     tabs: { onRemoved: event(), onUpdated: event(), async query() { await gates.query?.(); return [tab]; }, async get() { return tab; } },
     debugger: { onDetach: event(), onEvent: event(), async attach() { attachments.push(tab.id); await gates.attach?.(); }, async detach() { detachments.push(tab.id); api.debugger.onDetach.emit({ tabId: tab.id }); }, async sendCommand(_target, method) {
-      if (method === 'Page.enable') return {};
+      if (method === 'Page.enable' || method === 'Emulation.setFocusEmulationEnabled') return {};
       if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame', loaderId: 'document', url: tab.url } } };
       if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { clientWidth: 1000, clientHeight: 800, scale: 1, zoom: 1, offsetX: 0, offsetY: 0 } };
       assert.fail(`Unexpected CDP method: ${method}`);

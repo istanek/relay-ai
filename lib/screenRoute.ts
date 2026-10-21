@@ -42,7 +42,7 @@ export async function screenRequest(request: Request) {
     const conversation = typeof body?.conversationId === "string" && getConversation(body.conversationId);
     const botId = typeof body.botId === "string" ? body.botId : config?.bot.id;
     if (!conversation || !botId || conversation.bot_id !== botId || (config && botId !== config.bot.id)) throw new Error("Choose a chat belonging to the selected bot before sharing.");
-    if (body.action === "chromeAutoResult") return Response.json({ accepted: completeChromeRead(body.requestId, conversation.id, botId, body.id, body.reason) }, { headers });
+    if (body.action === "chromeAutoResult") return Response.json({ accepted: completeChromeRead(body.requestId, conversation.id, botId, body.id, body.reason, body.code) }, { headers });
     if (["chromePair", "chromeStatus", "chromeCancel"].includes(body.action)) {
       const scope = chromeScope(body.pairingId, conversation.id, botId);
       if (body.action === "chromePair") {

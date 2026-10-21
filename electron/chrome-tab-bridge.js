@@ -6,6 +6,11 @@ const MAX_FRAME = 2_000_000;
 const KEYS = new Set(['Enter', 'Tab', 'Escape', 'Backspace', 'Delete', 'Up', 'Down', 'Left', 'Right', 'PageUp', 'PageDown', 'Home', 'End']);
 const READ_OPERATIONS = new Set(['capture', 'inspect', 'current_tab']);
 const DISCONNECT_REASONS = new Set(['debugger_detached', 'tab_closed', 'protected_target', 'browser_dialog', 'transport_error', 'operation_failed', 'client_stopped']);
+// A failed command's code, passed through rather than collapsed: the log could not tell these apart (2026-10-20).
+const RESULT_END_REASONS = new Set(['target_changed', 'protected_target', 'transport_error']);
+/** Only fixed labels reach the log: `op:step`, lower-case words. Anything else is dropped. */
+const fixedDetail = value => typeof value === 'string' && /^[a-z_]{1,24}:[a-z_]{1,40}$/.test(value) ? value : undefined;
+const fixedVersion = value => typeof value === 'string' && /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(value) ? value : 'unreported';
 const equalSecret = (a, b) => typeof a === 'string' && typeof b === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const failure = () => new Error('Chrome tab connection ended. Ask Relay to read the current page again using the paired browser, then inspect it before further input. No action is retried automatically.');
 const readFailure = reason => Object.assign(new Error('The selected Chrome tab is temporarily not supplying an image. Sharing is still connected; wait for a fresh frame.'), { code: 'chrome_read_unavailable', reason });
@@ -42,7 +47,7 @@ function validSnapshot(value) {
 /** Each share requires a scoped invitation from a user-requested page read.
  * Remembered browser credentials never restore an old share or input grant.
  * Input is a fixed operation, never an arbitrary CDP command. */
-export function createChromeTabBridge({ onStop, trustStore, now = Date.now, pairTtlMs = 120_000, commandTimeoutMs = 10_000, pollTimeoutMs = 18_000 } = {}) {
+export function createChromeTabBridge({ onStop, onStart, trustStore, now = Date.now, pairTtlMs = 120_000, commandTimeoutMs = 10_000, pollTimeoutMs = 18_000 } = {}) {
   let server, port, pairing, session, revision = 0, disposed = false, serial = Promise.resolve();
   let closingListeners = Promise.resolve();
   let pendingListen;
@@ -50,7 +55,7 @@ export function createChromeTabBridge({ onStop, trustStore, now = Date.now, pair
   function reply(res, status, data) {
     if (!res.writableEnded && !res.destroyed) { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); }
   }
-  function end(unexpected = false, reason = 'reset') {
+  function end(unexpected = false, reason = 'reset', extra = {}) {
     revision++;
     if (pairing?.browserCredential && !pairing.complete) {
       try { trustStore?.revokeCredential(pairing.browserCredential.origin, pairing.browserCredential.id); } catch { /* Never revive a failed invitation. */ }
@@ -74,7 +79,12 @@ export function createChromeTabBridge({ onStop, trustStore, now = Date.now, pair
       // Let a pending long poll receive Stop before closing its socket.
       const oldSockets = [...sockets]; setTimeout(() => { for (const socket of oldSockets) socket.destroy(); }, 50).unref();
     }
-    if (unexpected && previous) { try { onStop?.({ sourceId: previous.id, reason }); } catch { /* Cleanup must not recurse or fail. */ } }
+    if (unexpected && previous) {
+      // Fixed fields only: which operation, which step, how long the session lived, and which extension spoke.
+      const facts = { ...Object.fromEntries(Object.entries(extra).filter(([, value]) => value !== undefined)),
+        ageMs: Math.max(0, now() - (previous.startedAt ?? now())), extensionVersion: previous.extensionVersion ?? 'unreported' };
+      try { onStop?.({ sourceId: previous.id, reason, ...facts }); } catch { /* Cleanup must not recurse or fail. */ }
+    }
   }
   function touch(s) {
     clearTimeout(s.expiry);
@@ -102,7 +112,10 @@ export function createChromeTabBridge({ onStop, trustStore, now = Date.now, pair
     // Periodic images must not immediately evict an observation waiting for a
     // decision. Entries remain bounded and never survive their connection.
     if (bindings.size > 64) bindings.delete(bindings.keys().next().value);
-    return { sourceId: s.id, binding };
+    // The snapshot itself never leaves the bridge. Only this fixed flag does: whether the extension bound the scroll
+    // position (0.3.5+), so Relay may accept an older observation of it (lib/sharedScreen.ts). 0.3.4 never sets it.
+    const scrollBound = Number.isFinite(snapshot?.viewport?.pageX) && Number.isFinite(snapshot?.viewport?.pageY);
+    return { sourceId: s.id, binding, ...(scrollBound ? { scrollBound: true } : {}) };
   }
   async function route(req, res) {
     const origin = req.headers.origin;
@@ -183,15 +196,19 @@ export function createChromeTabBridge({ onStop, trustStore, now = Date.now, pair
       }
       clearTimeout(pairing.timer); pairing = undefined;
       proofs.clear();
-      session = { token: randomBytes(32).toString('base64url'), credentialId, origin, retiredReads: new Set(), retiredInputs: new Set(), inputRevision: 0, id: `chrome:${randomUUID()}`, name: `Chrome — ${data.name.replace(/[\x00-\x1f\x7f]/g, '').slice(0, 200) || 'Selected tab'}` };
+      session = { startedAt: now(), extensionVersion: fixedVersion(data?.version), token: randomBytes(32).toString('base64url'), credentialId, origin, retiredReads: new Set(), retiredInputs: new Set(), inputRevision: 0, id: `chrome:${randomUUID()}`, name: `Chrome — ${data.name.replace(/[\x00-\x1f\x7f]/g, '').slice(0, 200) || 'Selected tab'}` };
       touch(session);
+      try { onStart?.({ sourceId: session.id, automatic: data?.automatic === true, extensionVersion: session.extensionVersion }); } catch { /* Logging must never refuse a connection. */ }
       return reply(res, 200, { token: session.token, ...(trustToken ? { trustToken } : {}), source: { id: session.id, name: session.name } });
     }
     if (session !== s) return reply(res, 410, { error: 'Connection ended.' });
     touch(s);
     if (req.url === '/disconnect') {
       reply(res, 200, {});
-      end(true, DISCONNECT_REASONS.has(data?.reason) ? data.reason : 'extension_disconnected'); return;
+      // A body with no reason at all is how extensions 0.3.0-0.3.2 disconnect; name it, so a stale extension that is
+      // still enabled shows up as itself instead of as a generic disconnect.
+      end(true, DISCONNECT_REASONS.has(data?.reason) ? data.reason : data && typeof data === 'object' && !('reason' in data) ? 'legacy_extension_disconnected' : 'extension_disconnected',
+        { detail: fixedDetail(data?.detail) }); return;
     }
     if (req.url === '/authorize') {
       const command = s.pending;
@@ -242,7 +259,8 @@ export function createChromeTabBridge({ onStop, trustStore, now = Date.now, pair
       }
       // A failed action has an uncertain result. Never expose arbitrary browser errors or retry it.
       const error = new Error(data.error === 'target_changed' ? 'The Chrome tab document or viewport changed. Reconnect and inspect it before another action.' : 'Chrome could not complete the tab operation. Inspect its state before reconnecting; the operation was not retried.');
-      pending.finish(error); end(true, data.error === 'target_changed' ? 'target_changed' : 'operation_failed'); return;
+      pending.finish(error);
+      end(true, RESULT_END_REASONS.has(data.error) ? data.error : 'operation_failed', { op: pending.command.op, detail: fixedDetail(data.detail) }); return;
     }
     pending.finish(undefined, data.value);
   }

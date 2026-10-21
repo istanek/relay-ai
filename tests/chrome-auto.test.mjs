@@ -1,5 +1,6 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { addMessage, closeDb, createConversation, db, finishRun } from '../lib/db.ts';
@@ -333,4 +334,79 @@ test('an old failed renderer handshake does not block a newer user request', asy
   assert.equal(completeChromeRead(request.requestId, f.chat.id, f.bot.id, undefined, 'unavailable'), true);
   await assert.rejects(pending, /Could not read the active Chrome tab/);
   assert.equal(shouldSelectCurrentChromeTab(f.chat.id, f.bot.id), true);
+});
+
+test('a read that did not complete reports its real cause, and never blames a chat, bot or model change it did not see', async () => {
+  // 2026-10-20: sharing ended with operation_failed and the model was told "the selected chat, bot or model changed".
+  // Each case is a fresh read: a failed read blocks a second read for the same user turn.
+  const { chromeReadFailure } = await import('../lib/chromeReadEnd.ts');
+  for (const [reason, code, expected] of [
+    ['sharing_ended', 'operation_failed', /because a browser operation in the shared Chrome tab failed.*\[operation_failed\]/],
+    ['sharing_ended', 'extension_disconnected', /because the Relay Tab extension disconnected from Relay \[extension_disconnected\]/],
+    ['sharing_ended', 'credential_forgotten', /pairing was removed.*Pair the browser again/],
+    ['sharing_ended', 'not-a-real-code', /^Chrome tab sharing ended before the page could be read\. Browser pairing is still saved/],
+    ['chat_changed', undefined, /user switched Relay to another chat or bot/],
+    ['model_changed', undefined, /user changed the model in Relay/],
+    ['capture_failed', undefined, /did not return its first page image/],
+    // app/ScreenShare.tsx sends this when the saved pairing cannot be used (none, or a changed port). It used to fall
+    // back to the generic text, which tells the model pairing is remembered while the banner asks to pair again.
+    ['not_paired', undefined, /saved Chrome pairing could not be used.*Pair Chrome browser again/],
+  ]) {
+    cleanups.splice(0).reverse().forEach(cleanup => cleanup()); closeDb();
+    const f = await setup();
+    const pending = readChromeTab(f.context), request = f.calls[0];
+    assert.equal(completeChromeRead(request.requestId, f.chat.id, f.bot.id, undefined, reason, code), true);
+    const error = await pending.then(() => assert.fail('the read must not succeed'), failure => failure);
+    assert.match(error.message, expected, `${reason}/${code}`);
+    assert.doesNotMatch(error.message, /selected chat, bot or model changed/, 'the old untrue sentence is gone');
+    assert.match(error.message, /do not open the private browser tool/, 'every cause ends with the same refusal to substitute');
+    assert.equal(error.message, chromeReadFailure(reason, code), 'the page and the server word one cause one way');
+  }
+});
+
+test('when the bridge ends the session itself, the pending read gets the bridge code before the page reports anything', async () => {
+  const f = await setup();
+  const pending = readChromeTab(f.context), request = f.calls[0];
+  // electron/main.js calls this the moment chrome.sharing.ended is logged.
+  globalThis.__sparkChromeSharingEnded({ sourceId: 'chrome:fixture-tab', reason: 'operation_failed' });
+  await assert.rejects(pending, /a browser operation in the shared Chrome tab failed.*\[operation_failed\]/);
+  // The page's own generic report arrives afterwards and finds nothing left to settle.
+  assert.equal(completeChromeRead(request.requestId, f.chat.id, f.bot.id, undefined, 'user_stopped'), false);
+  // Settling the read queues 'relay-chrome-request-cancel' to the page. The disconnect event must be queued before it,
+  // or the cancel stops the page's session silently and the user never sees the cause banner (review, 2026-10-20).
+  const main = readFileSync(new URL('../electron/main.js', import.meta.url), 'utf8');
+  const onStop = main.slice(main.indexOf('onStop: ({ sourceId, reason, op, detail, ageMs, extensionVersion }) => {'));
+  assert.ok(onStop.length < main.length, 'the bridge stop handler is where this test expects it');
+  const disconnected = onStop.indexOf("'relay-chrome-disconnected'"), settled = onStop.indexOf('__sparkChromeSharingEnded');
+  assert.ok(disconnected > 0 && settled > 0 && disconnected < settled, 'the page hears about the disconnect before the read is settled');
+});
+
+test('the page reports the causes it alone can see: an unusable pairing, and a session that ended while still connecting', () => {
+  // app/ScreenShare.tsx has no component harness here, so these pin its wiring at the source; the server side of each
+  // cause is tested above. Review, 2026-10-20: the not_paired cause existed but nothing sent it, and a session that
+  // ended before the page's status poll saw it stopped with no banner.
+  const page = readFileSync(new URL('../app/ScreenShare.tsx', import.meta.url), 'utf8');
+  assert.match(page, /if \(automatic && !paired\.remembered\) \{\s*failure = "not_paired";\s*throw new Error/, 'an unusable pairing names itself');
+  assert.match(page, /await stop\(\{ reason: failure \}\)/, 'and the catch reports that cause, not a fixed "unavailable"');
+  const disconnected = page.slice(page.indexOf('const disconnected = (event: Event) => {'), page.indexOf('window.addEventListener("relay-chrome-disconnected", disconnected);'));
+  assert.match(disconnected, /const connecting = !session\.current && Boolean\(chromePairing\.current\?\.automatic\);/);
+  assert.match(disconnected, /if \(!connecting && \(/, 'a pending automatic request is handled even before its session exists');
+  assert.match(disconnected, /onError\(.*chromeEndBanner\(reason\)\)/s, 'and the user sees the cause');
+});
+
+test('the route forwards a whitelisted end code, and an unknown one never reaches the model as text', async () => {
+  const { chromeReadFailure } = await import('../lib/chromeReadEnd.ts');
+  for (const [code, expected] of [['tab_closed', /the shared tab was closed \[tab_closed\]/], ['https://private.invalid/?q=secret', undefined]]) {
+    // A failed read blocks a second read for the same user turn, so each case gets a fresh chat.
+    cleanups.splice(0).reverse().forEach(cleanup => cleanup()); closeDb();
+    const f = await setup();
+    const pending = readChromeTab(f.context), request = f.calls[0];
+    const reply = await api({ action: 'chromeAutoResult', ...request, reason: 'sharing_ended', code });
+    assert.equal((await reply.json()).accepted, true);
+    const error = await pending.then(() => assert.fail('the read must not succeed'), failure => failure);
+    if (expected) { assert.match(error.message, expected); continue; }
+    // The page is not trusted to name a code: an unknown one is dropped, not echoed.
+    assert.equal(error.message, chromeReadFailure('sharing_ended'));
+    assert.doesNotMatch(error.message, /private\.invalid|secret|\[/);
+  }
 });

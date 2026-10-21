@@ -36,7 +36,7 @@ function setup() {
   updateSharedScreen(id, chat.id, 'data:image/jpeg;base64,/9j/2Q==', bot.id);
   const context = { conversationId: chat.id, bot, runId: entry.run.id, signal: entry.controller.signal, workspace: temp.path, endpoint: 'test', model: 'test-model' };
   const offered = conversationId => availableTools(bot, conversationId ?? chat.id, true).map(tool => tool.function.name);
-  return { temp, browser, bot, chat, context, offered };
+  return { temp, browser, bot, chat, context, offered, entry };
 }
 
 test('production catalog and dispatcher reject the private browser before bridge dispatch or approval for a selected Chrome turn', async () => {
@@ -94,4 +94,84 @@ test('production context retains fixed selected-source recovery guidance after d
   assert.doesNotMatch(await render(f.chat, { ...f.bot, id: 'other-bot' }), /selected for this user turn|user selected a Chrome tab/);
   addMessage(f.chat.id, 'user', 'A new unrelated request.');
   assert.doesNotMatch(await render(), /selected for this user turn|user selected a Chrome tab/);
+});
+
+test('incident 2026-10-20: a Chrome read that failed before any tab was selected still withholds the private browser and handoff for that turn', async () => {
+  // The preflight read_chrome_tab failed 3 s after the tab connected (operation_failed), so no tab was ever selected
+  // and nothing pinned the turn. The run then spent ten rounds driving the private browser on an old workspace page.
+  // stopSharedScreen first: the setup's selected source must not create a live pin, or this would test the old path.
+  const f = setup();
+  stopSharedScreen();
+  assert.equal(f.offered().includes('browser'), true, 'with no Chrome read in the turn, the private browser is available as before');
+
+  addMessage(f.chat.id, 'tool', JSON.stringify({ error: 'Chrome tab sharing ended before the page could be read.' }),
+    { name: 'read_chrome_tab', state: 'error', toolCallId: 'screen_context_fixture', runId: f.context.runId });
+
+  const offered = f.offered();
+  assert.equal(offered.includes('browser'), false, 'a failed Chrome read withholds the private browser');
+  assert.equal(offered.includes('handoff_to_bot'), false, 'and handing the task to another bot, which would escape the pin');
+  for (const args of [{ action: 'open', url: 'https://fixture.example/calculator' }, { action: 'screenshot' }]) {
+    await assert.rejects(executeTool('browser', args, f.context), error => error.code === 'browser_target_selected'
+      && /does not authorize a replacement/.test(error.message) && /no other tab or browser was opened/.test(error.message));
+  }
+  assert.equal(f.browser.calls.length, 0, 'a stale browser call is refused before it reaches the bridge');
+  assert.equal(pendingApprovals(f.chat.id).length, 0, 'and before it asks the user for anything');
+
+  // A new user message is a new request: the choice is released, exactly as "Stop sharing, then ask again" documents.
+  addMessage(f.chat.id, 'user', 'Open index.html in the built-in browser.');
+  assert.equal(f.offered().includes('browser'), true, 'the next user turn may use the private browser again');
+});
+
+test('Continue task keeps the failed Chrome read pinned; a message typed during the resumed run is a new turn', async () => {
+  // Review, 2026-10-20: Continue is stored as a user message, and the pin followed the newest user message, so one
+  // click on Continue offered the private browser again - the incident's substitution through a button.
+  const f = setup();
+  stopSharedScreen();
+  addMessage(f.chat.id, 'tool', JSON.stringify({ error: 'Chrome tab sharing ended before the page could be read.' }),
+    { name: 'read_chrome_tab', state: 'error', toolCallId: 'screen_context_fixture', runId: f.context.runId });
+  assert.equal(f.offered().includes('browser'), false);
+  // What app/api/chat/route.ts does for Continue: a run started with resume, then its user message.
+  finishRun(f.context.runId, 'stopped'); f.entry.dispose();
+  const resumed = beginRun(f.chat.id, f.temp.path, 'test', 'test-model', undefined, { resume: true, botId: f.bot.id });
+  cleanup.push(() => { finishRun(resumed.run.id, 'stopped'); resumed.dispose(); });
+  addMessage(f.chat.id, 'user', 'Continue the previous task from its current state and finish the remaining work.', { runId: resumed.run.id });
+  const context = { ...f.context, runId: resumed.run.id, signal: resumed.controller.signal };
+  assert.equal(f.offered().includes('browser'), false, 'Continue resumes the turn; it does not release the pin');
+  await assert.rejects(executeTool('browser', { action: 'open', url: 'https://fixture.example/calculator' }, context), { code: 'browser_target_selected' });
+  assert.equal(f.browser.calls.length, 0);
+  // A message the user types while that run works is their own new request, as before.
+  addMessage(f.chat.id, 'user', 'Never mind Chrome, open the calculator in the built-in browser.', { runId: resumed.run.id });
+  assert.equal(f.offered().includes('browser'), true, 'a typed message still opens a new turn');
+});
+
+test('the pin tells the model the truth about retrying: no retry after a real read, one plain retry when none started', async () => {
+  // Review, 2026-10-20: a read_chrome_tab call rejected for its arguments never reached Chrome, yet the note said
+  // "the read failed, do not retry" while the tool was still offered. The private browser stays withheld either way.
+  const f = setup();
+  stopSharedScreen();
+  const cfg = { endpoint: resolveEndpoint('test'), model: 'test-model', maxTokens: 1024, contextTokens: 32768, temperature: 0, enableThinking: false, supportsImages: true };
+  const render = async () => (await prepareMessages(f.chat.id, 1, cfg, f.temp.path, undefined, undefined, 1, f.bot)).messages
+    .filter(message => message.role === 'system').map(message => message.content).join('\n');
+  addMessage(f.chat.id, 'tool', JSON.stringify({ error: 'read_chrome_tab.url is unknown. Allowed: .' }),
+    { name: 'read_chrome_tab', state: 'error', toolCallId: 'bad_arguments_fixture', runId: f.context.runId });
+  // A paired browser whose read can still start for this turn (lib/chromeAuto.ts canStartChromeRead).
+  globalThis.__sparkChromeTabs = { hasRemembered: () => true, active: () => false, target: () => null };
+  globalThis.__sparkChromeRequestTab = () => {};
+  globalThis.__sparkScreenPicker = { active: () => false, reset() {}, target: () => null };
+  cleanup.push(() => { delete globalThis.__sparkChromeTabs; delete globalThis.__sparkChromeRequestTab; delete globalThis.__sparkChromeReadBlocked; });
+  assert.equal(f.offered().includes('read_chrome_tab'), true);
+  assert.equal(f.offered().includes('browser'), false, 'the private browser stays withheld');
+  const retry = await render();
+  assert.match(retry, /read_chrome_tab may be tried once more: if it is among the tools offered to you now and the task still needs the page, call it with no arguments/);
+  assert.doesNotMatch(retry, /do not retry the Chrome read/);
+  await assert.rejects(executeTool('browser', { action: 'open', url: 'https://fixture.example/calculator' }, f.context),
+    error => error.code === 'browser_target_selected' && /may be tried once more/.test(error.message));
+  // Once a read has really been attempted in this turn, it may not be repeated.
+  const { blockChromeReadAfterInput } = await import('../lib/chromeAuto.ts');
+  blockChromeReadAfterInput(f.chat.id);
+  assert.equal(f.offered().includes('read_chrome_tab'), false);
+  const final = await render();
+  assert.match(final, /do not retry the Chrome read in this turn/);
+  assert.doesNotMatch(final, /may be tried once more/);
+  assert.equal(f.browser.calls.length, 0);
 });

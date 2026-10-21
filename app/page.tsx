@@ -642,7 +642,7 @@ export default function Home() {
   }, [saveBotModel]);
 
   const detachView = useCallback(() => {
-    void screenShare.current?.stop();
+    void screenShare.current?.stop({ reason: "chat_changed" });
     // Invalidate in-flight snapshots and stream callbacks before clearing the
     // presentation. Detaching the view does not stop a durable background run.
     navigationRef.current += 1;
@@ -904,7 +904,7 @@ export default function Home() {
     const switchingBot = targetBot.id !== activeBotId;
     const sameCodingTeam = conversationCoding?.workerBotId === codingPair?.workerBotId && conversationCoding?.orchestratorBotId === codingPair?.orchestratorBotId;
     const newCodingChat = orchestrated && !sameCodingTeam;
-    if (switchingBot || newCodingChat) await screenShare.current?.stop();
+    if (switchingBot || newCodingChat) await screenShare.current?.stop({ reason: "chat_changed" });
     if ((switchingBot || newCodingChat) && !canLeaveEditor()) { retainFollowUp(); return; }
     navigationRef.current += 1;
     stopSpeaking();

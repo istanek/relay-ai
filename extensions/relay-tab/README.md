@@ -47,6 +47,13 @@ gap clears stale pixels and input permission and waits up to five minutes for a
 new image; viewing resumes automatically. Pairing is not removed by Stop,
 navigation or restarting Chrome/Relay. No input is replayed during recovery.
 
+Version 0.3.6 lets Relay stay in front of Chrome. While a tab is shared and is the
+active tab of its window, the extension asks Chrome to keep rendering it even when
+its window is covered or minimized (focus emulation through the debugger), so the
+page sees itself as visible and focused until sharing ends. Without rendering, a
+scroll moves the content directly instead of sending a wheel, and a screenshot that
+stalls is requested once more.
+
 The preview supports the page viewport: scroll, left click, text and a small set
 of keys. It cannot operate Chrome's address bar, OS/file dialogs or other tabs.
 Pinch zoom is unsupported; normal browser zoom and scrolling are supported.

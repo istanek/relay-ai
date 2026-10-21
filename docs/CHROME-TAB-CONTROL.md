@@ -1,6 +1,8 @@
 # Chrome browser pairing and tab control
 
-Extension 0.3.4 requires the matching Relay AI preview or a fresh Fixer export.
+Extension 0.3.6 requires the matching Relay AI preview or a fresh Fixer export. After updating
+the files, choose **Reload** in `chrome://extensions` — an extension that was not reloaded keeps
+running the old version (see *Changes in 0.3.5* and *Changes in 0.3.6* below).
 Pair the browser once. There is no per-page Share or Connect button.
 
 ## Česky
@@ -83,3 +85,95 @@ The captured document binding includes child-frame navigation; iframe owners,
 positions and focus are checked before every input event. It never edits page values
 through JavaScript. Tab/blur and form submission remain separate actions; inspect
 a fresh frame after recalculation before claiming the result.
+
+## Changes in 0.3.6 (Relay in front of Chrome)
+
+**Česky.** Relay může zůstat v popředí a Chrome může být zakrytý nebo minimalizovaný. Windows
+dřív hlásil zakryté okno Chrome jako skryté, Chrome přestal stránku vykreslovat, scroll čekal na
+vykreslení, které nepřišlo (`execute:operation_timeout`), a snímky se zasekávaly. Rozšíření teď
+po dobu sdílení drží sdílený tab „viditelný" (emulace fokusu přes debugger, stejně jako to dělá
+Playwright). Stránka si proto po dobu sdílení myslí, že je vidět a má fokus: videa a animace na ní
+běží dál. Platí jen pro sdílený tab, jen dokud je v Chrome aktivní, a končí s koncem sdílení.
+Když uživatel v Chrome přepne na jiný tab, scroll se provede bez vykreslování (posune to, co by
+posunulo kolečko), a snímek, který se zasekne, se po 0,7 s vyžádá znovu.
+
+**English.**
+- On attach, and again after each top-level navigation, the extension sends
+  `Emulation.setFocusEmulationEnabled {enabled:true}` to the shared tab. Chromium then holds a
+  visible capturer on the tab (`content/browser/devtools/protocol/emulation_handler.cc`), so the
+  page stays visible and rendering while its window is covered or minimized. Detaching releases it.
+- Only while the shared tab is the active tab of its window: Chrome can hang a screenshot of a
+  focus-emulated background tab (crbug.com/377715191). On any tab switch (`tabs.onActivated`), a
+  tab moved between windows (`tabs.onAttached`) and when connecting, the extension asks Chrome
+  whether the shared tab is active now. Calls are serialized and only the latest wish is sent; a
+  navigation re-assert never overrides a newer "off"; after a failed call Chrome's state counts as
+  unknown and the next wish is always sent.
+- Whether a scroll is a wheel or an isolated-world scroll is decided only after authorization and
+  the binding check, immediately before the input: a wheel is sent only while rendering is both
+  wanted and confirmed.
+- Without rendering (background tab, or focus emulation refused) a `scroll` is performed from an
+  isolated world: the innermost element under the point that can move that way, else the page,
+  `scrollBy({behavior:'instant'})`. It goes through the same authorization and binding checks as
+  any input; no wheel is sent, because Chrome would wait for a frame before sending it.
+- A screenshot not back within 700 ms is requested a second time; the first image to arrive is
+  used (a minimized window can hold a screenshot until the next request).
+- Measured on Chrome 155 (ARM64) with a hidden window: without these, wheel never completed and
+  screenshots alternated between timeouts; with them, wheel 15-45 ms and screenshots 60-90 ms.
+- Side effect: while shared, the page sees itself as visible and focused, so its videos and
+  animations keep running even when Chrome is covered.
+
+## Changes in 0.3.5 (2026-10-20 incident)
+
+**Česky.** Po aktualizaci souborů rozšíření klikni v `chrome://extensions` na **Reload**.
+Starší rozšíření, které zůstane zapnuté, se teď v logu ukáže jako `legacy_extension_disconnected`
+místo obecného odpojení, a Relay vypíše, že je potřeba ho znovu načíst.
+
+- **Žádný náhradní prohlížeč, ani když čtení selže.** Když tah sáhl na Chrome (`read_chrome_tab`,
+  i neúspěšně), soukromý prohlížeč a předání jinému botovi jsou až do další zprávy uživatele
+  nedostupné — v nabídce nástrojů i při volání. Dřív to platilo jen jako věta v promptu.
+  **Continue task** tah nepřeruší (je to pokračování, ne nová zpráva). Pokud čtení v tahu ještě
+  doopravdy neproběhlo (např. model poslal špatné argumenty) nebo uživatel dal Continue, model smí
+  `read_chrome_tab` zkusit jednou znovu; po skutečném neúspěšném čtení ne.
+- **Pravdivý důvod.** Model i banner dostanou skutečnou příčinu konce sdílení (např. „rozšíření
+  se odpojilo", „tab byl zavřen", „uložené spárování nejde použít") místo jedné věty „změnil se
+  chat, bot nebo model". Banner se ukáže i tehdy, když na čtení zrovna čekal model.
+- **Pomalý model a kliknutí.** Rozšíření teď před prvním vstupem ověřuje i pozici posunu stránky.
+  Psaní a klávesy proto smí v Chromu vycházet z obrázku starého až 60 s; kliknutí a vyplnění pole
+  také, ale jen dokud nejnovější snímek vypadá úplně stejně (rozšíření nevidí posun uvnitř panelů,
+  např. ve webmailu, obrázek ano). Jinak platí 15 s. Prošlý obrázek se odmítne a nepočítá do dvou
+  pokusů pro „měnící se okno"; po třech prošlých pokusech bez úspěšné akce mezi nimi se ovládání
+  pozastaví s pravdivým vysvětlením. Akce, která stránku posune sama (PageDown, Tab na pole níž),
+  se dokončí — posun se hlídá jen před prvním vstupem. Snímek pořízený během scrollování se zopakuje
+  a sdílení ani ovládání nepozastaví (stránka, která se posouvá bez přestávky déle než 15 s, se
+  pozastaví jako při každém výpadku snímků). Neúspěšné vyplnění pole (nic nebylo odesláno) obrázek
+  nespotřebuje.
+
+**English.** Reload the extension in `chrome://extensions` after replacing its files.
+
+- A turn that called `read_chrome_tab`, even unsuccessfully, withholds the private browser and
+  `handoff_to_bot` until the next user message, in the catalog and at execution
+  (`lib/browserTarget.ts`). It was previously prompt text only. Continue task does not open a new
+  turn: the first user message of a run started with resume is skipped. While `read_chrome_tab` can
+  still start (no read was really attempted, or after Continue) the note allows one plain retry;
+  after a real attempt it says not to retry.
+- A read that does not complete reports its real cause (`lib/chromeReadEnd.ts`); the bridge
+  settles a pending read with its own end code before the page reports anything. `electron/main.js`
+  queues the page's disconnect event before settling the read, so the cause banner is shown even
+  when a read was pending — also when the tab ended before the page's status poll had seen it
+  connect. An unusable saved pairing is reported as `not_paired`.
+- The extension binds `pageX`/`pageY` into the snapshot, up to the first input event of an action
+  only (its own keyDown or focus may scroll the page). The bridge marks such bindings
+  `scrollBound: true` — a fixed flag, the snapshot stays private. In session mode a scroll-bound
+  observation may be up to 60 s old for `type` and `key`, and for `click` and `fill` only while the
+  newest frame has exactly the observed pixels: the binding covers the root scroll position, not a
+  panel scrolled inside the page. Otherwise, and for native windows and 0.3.4, 15 s. `expired` no
+  longer counts toward the two-strike pause for a changing window; three `expired` refusals without
+  a successful action between them pause control with their own message. A capture that sees only
+  a scroll between its before and after snapshots is reported as `frame_changed`, which Relay
+  retries without pausing the share (a page that never stops scrolling for 15 s still pauses as any
+  capture gap does). A fill refused before input (`field_not_editable`) keeps its
+  observation.
+- The extension reports its version on `/pair` and `/reconnect`, posts `protected_target` and
+  `transport_error` instead of collapsing them into `operation_failed`, and adds a fixed `op:step`
+  detail. `chrome.sharing.started` and `chrome.sharing.ended` log `extensionVersion`, `ageMs`, `op`
+  and `detail` — fixed codes only, never a URL, title or pixels.

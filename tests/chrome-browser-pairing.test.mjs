@@ -31,7 +31,7 @@ async function fixture(t, options = {}) {
       async attach() { state.attachments++; }, async detach() {},
       async sendCommand(_target, method) {
         state.methods.push(method);
-        if (method === 'Page.enable') return {};
+        if (method === 'Page.enable' || method === 'Emulation.setFocusEmulationEnabled') return {};
         if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main', loaderId: 'doc', url: 'https://fixture.example' } } };
         if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { clientWidth: 900, clientHeight: 700, scale: 1 } };
         if (method === 'Page.captureScreenshot') return { data: Buffer.from('own-synthetic-pixels').toString('base64') };

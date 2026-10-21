@@ -2,6 +2,7 @@
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { waitForScreenFrame, captureScreenFrame, NextScreenFrameTimeoutError, ScreenFrameUnavailableError } from "./screenFrames";
+import { chromeEndBanner, type ChromeReadEnd } from "@/lib/chromeReadEnd";
 
 type Source = { id: string; name: string };
 type RestorableWindow = { token: string; name: string; application: string };
@@ -12,7 +13,7 @@ type ChromeReadRequest = { requestId: string; conversationId: string; botId: str
 type SharedSession = { kind: "native" | "chrome"; stream?: MediaStream; video?: HTMLVideoElement; controller: AbortController; id?: string; conversationId?: string; botId?: string; sourceId?: string; pairingId?: string; automatic?: ChromeReadRequest; paused?: boolean; pauseRequested?: boolean; timer?: ReturnType<typeof setTimeout>; requestFrame?(requestId: string): void };
 type ChromePairing = { pairingId: string; conversationId: string; botId: string; automatic?: ChromeReadRequest; controller: AbortController; timer?: ReturnType<typeof setTimeout>; expiresAt?: number };
 type ChromeInvitation = { code: string; expiresAt: number; remembered?: boolean };
-export type ScreenShareHandle = { stop(): Promise<void> };
+export type ScreenShareHandle = { stop(end?: ChromeReadEnd): Promise<void> };
 async function request<T>(body: object, signal?: AbortSignal): Promise<T> {
   const action = (body as { action?: string }).action;
   const timeout = AbortSignal.timeout(action === "chromeCapture" ? 12000 : action === "frame" || action === "pause" || action === "availability" || action === "chromeStatus" ? 5000 : 30000);
@@ -64,14 +65,16 @@ export default forwardRef<ScreenShareHandle, {
   const pickerOperation = useRef<symbol | null>(null);
   const controlChange = useRef({ revision: 0, pending: false });
   const mounted = useRef(true);
-  const stop = useCallback(async () => {
+  const stop = useCallback(async (end: ChromeReadEnd = { reason: "user_stopped" }) => {
     const stoppedRevision = ++revision.current;
     pickerOperation.current = null;
     controlChange.current = { revision: controlChange.current.revision + 1, pending: false };
     const previous = session.current; session.current = null;
     const pairing = chromePairing.current; chromePairing.current = null;
     const automatic = pairing?.automatic ?? previous?.automatic;
-    if (automatic) void request({ action: "chromeAutoResult", ...automatic, reason: "cancelled" }).catch(() => {});
+    // The real cause goes with it. Every stop used to report "cancelled", which reached the model as "the selected
+    // chat, bot or model changed" even when the extension had ended the session itself (lib/chromeReadEnd.ts).
+    if (automatic) void request({ action: "chromeAutoResult", ...automatic, reason: end.reason, ...(end.code ? { code: end.code } : {}) }).catch(() => {});
     if (pairing) { pairing.controller.abort(); clearTimeout(pairing.timer); }
     if (previous) { previous.controller.abort(); clearTimeout(previous.timer); previous.stream?.getTracks().forEach(track => track.stop()); if (previous.video) previous.video.srcObject = null; }
     if (mounted.current) { setSharing(""); setPaused(false); setPreview(""); setPicker(null); setPending(false); setChromePair(null); setAutomaticPending(false); setCodeCopied(false); setControl(false); setInputApproval("each_action"); setControlPending(false); }
@@ -83,15 +86,16 @@ export default forwardRef<ScreenShareHandle, {
     else if (!canceled && revision.current === stoppedRevision) await request({ action: "stop" }).catch(() => {});
   }, []);
   useImperativeHandle(ref, () => ({ stop }), [stop]);
-  useEffect(() => { void stop(); }, [scope, botId, stop]);
+  useEffect(() => { void stop({ reason: "chat_changed" }); }, [scope, botId, stop]);
   useEffect(() => {
     const automatic = chromePairing.current?.automatic ?? session.current?.automatic;
-    if (automatic && (automatic.conversationId !== visibleConversationId || automatic.botId !== botId)) void stop();
+    if (automatic && (automatic.conversationId !== visibleConversationId || automatic.botId !== botId)) void stop({ reason: "chat_changed" });
   }, [visibleConversationId, botId, stop]);
-  useEffect(() => { setModelSupportsImages(undefined); void stop(); }, [model?.endpoint, model?.model, stop]);
+  useEffect(() => { setModelSupportsImages(undefined); void stop({ reason: "model_changed" }); }, [model?.endpoint, model?.model, stop]);
   useEffect(() => {
     mounted.current = true;
-    const ended = () => { void stop(); };
+    // Render-process loss, suspend, lock and a closing page: Relay itself went away, not the user's choice.
+    const ended = () => { void stop({ reason: "app_interrupted" }); };
     const refresh = (event: Event) => {
       const detail = (event as CustomEvent<{ id?: string; requestId?: string }>).detail;
       if (detail?.id === session.current?.id && typeof detail?.requestId === "string") session.current?.requestFrame?.(detail.requestId);
@@ -103,7 +107,7 @@ export default forwardRef<ScreenShareHandle, {
     const cancelChromeRequest = (event: Event) => {
       const detail = (event as CustomEvent<ChromeReadRequest>).detail;
       const automatic = chromePairing.current?.automatic ?? session.current?.automatic;
-      if (automatic && detail?.requestId === automatic.requestId && detail.conversationId === automatic.conversationId && detail.botId === automatic.botId) void stop();
+      if (automatic && detail?.requestId === automatic.requestId && detail.conversationId === automatic.conversationId && detail.botId === automatic.botId) void stop({ reason: "cancelled" });
     };
     window.addEventListener("fixer-screen-stop", ended);
     window.addEventListener("relay-screen-frame-request", refresh);
@@ -115,11 +119,13 @@ export default forwardRef<ScreenShareHandle, {
   useEffect(() => {
     const disconnected = (event: Event) => {
       const { sourceId, reason } = (event as CustomEvent<{ sourceId?: string; reason?: string }>).detail ?? {};
-      if (session.current?.kind !== "chrome" || !sourceId || sourceId !== session.current.sourceId) return;
-      void stop();
-      onError(reason === "session_expired" ? "Chrome stopped responding. Browser pairing is saved; your next page request can reconnect automatically."
-        : reason === "input_interrupted" || reason === "action_timeout" || reason === "action_aborted" ? "Chrome input was interrupted. Its result is uncertain; no action was retried. Browser pairing is still saved."
-        : "Chrome tab sharing ended. Browser pairing is still saved; your next page request can reconnect automatically.");
+      // An automatic read's tab can connect and end again before this page's next status poll has seen it: there is
+      // no session yet, only the pending request. The bridge holds one session at a time, so the end is that one's.
+      const connecting = !session.current && Boolean(chromePairing.current?.automatic);
+      if (!connecting && (session.current?.kind !== "chrome" || !sourceId || sourceId !== session.current.sourceId)) return;
+      void stop({ reason: "sharing_ended", ...(reason ? { code: reason } : {}) });
+      onError(reason === "action_timeout" ? "Chrome input was interrupted. Its result is uncertain; no action was retried. Browser pairing is still saved."
+        : chromeEndBanner(reason));
     };
     window.addEventListener("relay-chrome-disconnected", disconnected);
     return () => window.removeEventListener("relay-chrome-disconnected", disconnected);
@@ -214,20 +220,26 @@ export default forwardRef<ScreenShareHandle, {
         visibleConversationId !== automatic.conversationId || botId !== automatic.botId || Date.now() >= automatic.expiresAt ||
         previous?.kind !== "chrome" || previous.sourceId !== automatic.replaceSourceId ||
         previous.conversationId !== automatic.conversationId || previous.botId !== automatic.botId) {
-        await request({ action: "chromeAutoResult", ...automatic, reason: "busy" }).catch(() => {});
+        const reason = visibleConversationId !== automatic.conversationId || botId !== automatic.botId ? "not_visible" : Date.now() >= automatic.expiresAt ? "expired" : "busy";
+        await request({ action: "chromeAutoResult", ...automatic, reason }).catch(() => {});
         return;
       }
       // A new page request may replace only this exact tab.
       // Stop removes the old input grant; the replacement always starts read-only.
-      await stop();
+      await stop({ reason: "busy" });
       if (!mounted.current || revision.current !== beforeStop + 1) {
+        // Something else stopped the page meanwhile (a chat, bot or model switch, a lock). "busy" would claim another
+        // source is still selected; the neutral cause is the true one here (review, 2026-10-20).
         await request({ action: "chromeAutoResult", ...automatic, reason: "cancelled" }).catch(() => {});
         return;
       }
     }
     if (automatic ? disabled || visibleConversationId !== automatic.conversationId || botId !== automatic.botId || Date.now() >= automatic.expiresAt || !!session.current || !!picker || pending || !!pickerOperation.current || !!chromePairing.current
       : picker !== "live" || !canShareChrome || pending || !!pickerOperation.current || !!chromePairing.current) {
-      if (automatic) await request({ action: "chromeAutoResult", ...automatic, reason: "busy" }).catch(() => {});
+      if (automatic) {
+        const reason = visibleConversationId !== automatic.conversationId || botId !== automatic.botId ? "not_visible" : Date.now() >= automatic.expiresAt ? "expired" : "busy";
+        await request({ action: "chromeAutoResult", ...automatic, reason }).catch(() => {});
+      }
       return;
     }
     const operation = Symbol(), ticket = revision.current;
@@ -236,6 +248,9 @@ export default forwardRef<ScreenShareHandle, {
     setPending(true); setCodeCopied(false); onError("");
     if (automatic) setAutomaticPending(true);
     let pairing: ChromePairing | null = null;
+    // What the model is told if this fails before a tab connects. "unavailable" says pairing is saved, which is
+    // untrue when the pairing could not be used, so that case names itself.
+    let failure: ChromeReadEnd["reason"] = "unavailable";
     try {
       const conversationId = automatic?.conversationId ?? await ensureConversation();
       if (!fresh()) return;
@@ -247,7 +262,10 @@ export default forwardRef<ScreenShareHandle, {
       const paired = await request<ChromeInvitation>({ action: "chromePair", ...credentials, automatic: Boolean(automatic), browserOnly: !automatic }, pairing.controller.signal);
       if (!pairIsCurrent()) return;
       pairing.expiresAt = paired.expiresAt;
-      if (automatic && !paired.remembered) throw new Error("Pair Chrome browser once in Share screen. Afterwards, page requests connect automatically.");
+      if (automatic && !paired.remembered) {
+        failure = "not_paired";
+        throw new Error("Pair Chrome browser once in Share screen. Afterwards, page requests connect automatically.");
+      }
       if (!automatic) setChromePair(paired);
       setPending(false);
       const connect = async (source: Source) => {
@@ -287,7 +305,7 @@ export default forwardRef<ScreenShareHandle, {
               if (active.automatic) {
                 const completed = await request<{ accepted: boolean }>({ action: "chromeAutoResult", ...active.automatic, id: active.id }, active.controller.signal);
                 if (!sessionIsCurrent()) return;
-                if (!completed.accepted) { await stop(); return; }
+                if (!completed.accepted) { await stop({ reason: "capture_failed" }); return; }
                 active.automatic = undefined;
                 setAutomaticPending(false);
               }
@@ -302,7 +320,7 @@ export default forwardRef<ScreenShareHandle, {
                 // Stop/scope changes still abort the session synchronously.
                 requestedFrame = requestedFrame ?? requestId; showChromePaused();
                 await request({ action: "pause", id: active.id, conversationId, botId, reason: "chrome_read_unavailable" }, active.controller.signal).catch(() => {});
-              } else { await stop(); onError(error instanceof Error ? error.message : "Chrome tab sharing ended. Browser pairing is still saved."); }
+              } else { await stop({ reason: "capture_failed" }); onError(error instanceof Error ? error.message : "Chrome tab sharing ended. Browser pairing is still saved."); }
             }
           } finally {
             refreshing = false;
@@ -327,12 +345,12 @@ export default forwardRef<ScreenShareHandle, {
           if (status.state === "idle") throw new Error("Chrome pairing ended. Choose Pair Chrome browser to try again.");
           ownedPairing.timer = setTimeout(() => void poll(), 1000);
         } catch (error) {
-          if (pairIsCurrent()) { await stop(); onError(error instanceof Error ? error.message : "Could not connect the Chrome tab."); }
+          if (pairIsCurrent()) { await stop({ reason: "pairing_ended" }); onError(error instanceof Error ? error.message : "Could not connect the Chrome tab."); }
         }
       };
       void poll();
     } catch (error) {
-      if (fresh()) { await stop(); onError(error instanceof Error ? error.message : "Could not prepare Chrome tab sharing."); }
+      if (fresh()) { await stop({ reason: failure }); onError(error instanceof Error ? error.message : "Could not prepare Chrome tab sharing."); }
     } finally {
       if (pairing && !fresh()) {
         pairing.controller.abort(); clearTimeout(pairing.timer);

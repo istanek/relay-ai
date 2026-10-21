@@ -152,9 +152,13 @@ side-by-side control buttons. Static page contents do not by themselves pause
 sharing; Windows window availability is checked separately from frame delivery.
 Scroll and input explicitly allowed for the session tolerate changing pixels,
 such as a blinking caret, with the same window and control grant. Session clicks,
-typing and keys require an observation no older than 15 seconds. Individual
+typing and keys require an observation no older than 15 seconds. In a Chrome tab
+with extension 0.3.5 or newer, which re-checks the page's scroll position before input,
+typing and keys accept an observation up to 60 seconds old, and clicks and fills
+too while the page still shows exactly the observed pixels. Individual
 click/type/key approvals still require unchanged pixels. Moved/resized windows or revoked permission
-require a new inspection or grant. Two stale attempts pause control; any native
+require a new inspection or grant. Two stale attempts pause control, as do three
+expired observations without a successful action between them; any native
 input error also pauses it because input may have partly executed. Viewing remains
 available and only the user can enable control again. Monitor sharing stays read-only. The agent
 cannot control Relay AI/Fixer approval windows or grant itself administrator

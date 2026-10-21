@@ -93,7 +93,7 @@ export default function PortablePage() {
 
   const loadConversation = useCallback(async (id: string, botId: string, signal?: AbortSignal) => {
     if (deleteLock.current === id) return;
-    void screenShare.current?.stop();
+    void screenShare.current?.stop({ reason: "chat_changed" });
     const ticket = ++navigation.current;
     setImages([]);
     activeIdRef.current = id; setActiveId(id); setError(""); following.current = true;
@@ -150,7 +150,7 @@ export default function PortablePage() {
 
   const newChat = () => {
     if (busy || sendLock.current) return;
-    void screenShare.current?.stop();
+    void screenShare.current?.stop({ reason: "chat_changed" });
     navigation.current++; activeIdRef.current = null; setActiveId(null); setDraft(""); setImages([]); setError("");
     dispatch({ type: "detach" }); following.current = true; input.current?.focus();
   };
@@ -167,7 +167,7 @@ export default function PortablePage() {
       setConversations(current => current.filter(item => !removed.has(item.id)));
       // Navigation may have changed while the server was deleting a background chat.
       if (activeIdRef.current && removed.has(activeIdRef.current)) {
-        void screenShare.current?.stop();
+        void screenShare.current?.stop({ reason: "chat_changed" });
         navigation.current++; activeIdRef.current = null; setActiveId(null); setDraft(""); setImages([]);
         dispatch({ type: "detach" }); following.current = true; requestAnimationFrame(() => input.current?.focus());
       }

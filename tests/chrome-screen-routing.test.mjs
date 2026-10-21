@@ -142,6 +142,43 @@ test('Chrome input binds to the observed document, not the initial grant or a ne
   assert.deepEqual(targets[1],{sourceId:source.id,binding:'two'});
 });
 
+test('a scroll-bound Chrome observation from the real capture route may be as old as an approved action; an unbound one keeps 15 s',async t=>{
+  // 2026-10-20: session-mode clicks into a loan calculator were refused as [expired] because the model took 13-18 s
+  // to answer. Extension 0.3.5 re-checks the scroll position before the first input event, and the bridge marks its
+  // bindings scrollBound. The first version of this fix read a target shape the route never stores; this drives the
+  // route itself, so the stored shape and the check cannot drift apart again.
+  const {chat,bot,source,scope,bridge,data}=await setup();
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  const id=startSharedScreen(chat.id,source.name,bot.id);
+  for(const [scrollBound,actionable] of [[true,true],[undefined,false]]) {
+    bridge.capture=async()=>({data,target:{sourceId:source.id,binding:`document-${scrollBound}`,...(scrollBound?{scrollBound}:{})}});
+    assert.equal((await request({...scope,id,action:'chromeCapture'})).status,200);
+    await setScreenControl(id,chat.id,bot.id,true,'session');
+    const frame=await readSharedScreen(chat.id,undefined,bot.id);
+    globalThis.__sparkScreenShare.observed.capturedAt-=20_000;
+    const click=()=>prepareScreenAction(chat.id,bot.id,{action:'click',x:500,y:500,frame_id:frame.result.frame_id});
+    if(actionable) { const action=click(); assert.equal(action.requiresApproval,false,'a 20 s old scroll-bound observation is still actionable'); action.release(); }
+    else assert.throws(click,/\[expired\]/,'an extension that does not bind the scroll position keeps the 15 s limit');
+  }
+  // The binding sees the page's own scroll position, not a panel scrolled inside it (webmail, chat apps). So an older
+  // click or fill also needs the newest frame to show exactly the observed pixels; type and key aim at nothing.
+  const moved='data:image/jpeg;base64,'+(await sharp({create:{width:10,height:10,channels:3,background:'#876543'}}).jpeg().toBuffer()).toString('base64');
+  bridge.capture=async()=>({data,target:{sourceId:source.id,binding:'document-bound',scrollBound:true}});
+  await request({...scope,id,action:'chromeCapture'});
+  await setScreenControl(id,chat.id,bot.id,true,'session');
+  const frame=await readSharedScreen(chat.id,undefined,bot.id);
+  globalThis.__sparkScreenShare.observed.capturedAt-=20_000;
+  bridge.capture=async()=>({data:moved,target:{sourceId:source.id,binding:'document-moved',scrollBound:true}});
+  await request({...scope,id,action:'chromeCapture'});
+  for(const action of [{action:'click',x:500,y:500},{action:'fill',x:500,y:500,text:'600000'}]) {
+    assert.throws(()=>prepareScreenAction(chat.id,bot.id,{...action,frame_id:frame.result.frame_id}),/\[expired\]/,`${action.action}: an older aimed action needs unchanged pixels`);
+  }
+  for(const action of [{action:'type',text:'600000'},{action:'key',key:'Tab'}]) {
+    const prepared=prepareScreenAction(chat.id,bot.id,{...action,frame_id:frame.result.frame_id});
+    assert.equal(prepared.requiresApproval,false,`${action.action}: aims at no point, so the scroll-bound 60 s applies`); prepared.release();
+  }
+});
+
 test('Chrome transition retries keep the share and consent; renderer cannot inject a Chrome frame binding',async()=>{
   const {chat,bot,source,scope,bridge,data}=await setup();
   const id=startSharedScreen(chat.id,source.name,bot.id);

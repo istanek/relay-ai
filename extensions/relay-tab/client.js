@@ -68,12 +68,35 @@ function cleanAction(value) {
   if (value.action === 'key' && !Object.hasOwn(keyCodes, value.key)) throw error('invalid_action');
   return value;
 }
-const sameSnapshot = (a, b) => a?.document === b?.document && ['width', 'height', 'contentWidth', 'contentHeight', 'scale', 'zoom', 'offsetX', 'offsetY'].every(k => a?.viewport?.[k] === b?.viewport?.[k]);
+// pageX/pageY: a scrolled page moves what is under a coordinate without changing the viewport. Binding the root scroll
+// position lets Relay accept an older Chrome observation (a slow model). It cannot see a panel scrolled inside the
+// page (webmail, chat apps), so Relay still requires unchanged pixels for an older click or fill (lib/sharedScreen.ts).
+// `scroll = false` is for the later events of an action already under way: its own keyDown or focus may scroll the
+// page (PageDown, Tab to a field below the fold), and that is the action working, not a stale observation.
+const sameSnapshot = (a, b, scroll = true) => a?.document === b?.document && ['width', 'height', 'contentWidth', 'contentHeight', 'scale', 'zoom', 'offsetX', 'offsetY', ...(scroll ? ['pageX', 'pageY'] : [])].every(k => a?.viewport?.[k] === b?.viewport?.[k]);
 
 // Fixed, read-only probes run in an isolated world. No page-provided functions,
 // field values or model-supplied JavaScript are evaluated or returned. A fill
 // pins the exact field through visible iframe owners. Overlays, inaccessible
 // frame contexts, transformed iframe chains and shadow hosts fail closed.
+// What a wheel at (x, y) would scroll: the innermost element there that can still move that way, else the page. Runs
+// in an isolated world, so no page-provided function is called; only whether something moved comes back.
+const scrollAt = `function(x, y, deltaY) {
+  const root = document.scrollingElement || document.documentElement;
+  const movable = element => {
+    if (element === root) return true;
+    if (!/^(auto|scroll|overlay)$/.test(getComputedStyle(element).overflowY)) return false;
+    const room = element.scrollHeight - element.clientHeight;
+    return room > 0 && (deltaY > 0 ? element.scrollTop < room - 1 : element.scrollTop > 0);
+  };
+  let element = document.elementFromPoint(x, y);
+  while (element && !movable(element)) element = element.parentElement;
+  const target = element || root, before = target.scrollTop;
+  target.scrollBy({ top: deltaY, left: 0, behavior: 'instant' });
+  return target.scrollTop !== before;
+}`;
+const SCREENSHOT = { format: 'jpeg', quality: 65, fromSurface: true, captureBeyondViewport: false };
+
 const fillFieldCheck = `function(x, y, focused, selected) {
   if (!(this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement)
     || !this.isConnected || this.ownerDocument !== document || this.getRootNode() !== document
@@ -200,6 +223,56 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
     } finally { clearTimeout(timer); }
   }
   const cdp = (s, method, params = {}) => chromeOperation(s, () => chromeApi.debugger.sendCommand({ tabId: s.tabId }, method, params));
+  // A covered or minimized Chrome window counts as hidden (Windows native occlusion): Chrome stops rendering the page,
+  // a wheel then waits for a frame that never comes (the 2026-10-20 operation_timeout) and screenshots stall. Focus
+  // emulation holds a visible capturer on the tab (content/browser/devtools/protocol/emulation_handler.cc), so the
+  // shared page keeps rendering while Relay stays in front of Chrome. Only while the shared tab is the active tab of
+  // its window: Chrome can hang a screenshot of a focus-emulated background tab (crbug.com/377715191). Detaching the
+  // debugger releases it. A failure only leaves `rendering` unknown; scroll then works without frames (below).
+  // Calls run one at a time and only the latest wish is sent. `renderingWanted` is the wish; `rendering` is what Chrome
+  // last confirmed - true, false, or undefined after a failed call, when Chrome's state is unknown and the next wish is
+  // always sent. A re-assert (`again`, after a navigation) never changes the wish: a tab switch while it is pending
+  // must win (review, 2026-10-20).
+  async function keepRendering(s, on, again = false) {
+    if (!again) s.renderingWanted = on;
+    else if (s.renderingWanted !== on) return;
+    s.renderingQueue = (s.renderingQueue ?? Promise.resolve()).then(async () => {
+      if (!s.attached || current !== s || s.renderingWanted !== on || s.rendering === on && !again) return;
+      try { await cdp(s, 'Emulation.setFocusEmulationEnabled', { enabled: on }); s.rendering = on; }
+      catch { s.rendering = undefined; }
+    });
+    await s.renderingQueue;
+    check(s);
+  }
+  // Whether the shared tab is the active tab of its window decides it. Asked from Chrome every time, so a tab moved to
+  // another window, or switched while connecting, is judged by where it is now.
+  async function syncRendering(s) {
+    const tab = await chromeOperation(s, () => chromeApi.tabs.get(s.tabId));
+    await keepRendering(s, tab?.active !== false);
+  }
+  const renders = s => s.rendering === true && s.renderingWanted === true;
+  // A hidden page paints only when asked, and Chrome can hold such a screenshot until the next one is requested. Ask a
+  // second time after 700 ms and take whichever image arrives first: both show the page between the two snapshots
+  // read() compares. (Chrome 155, minimized window: alternate timeouts without it, none with it.)
+  async function screenshot(s) {
+    const shot = () => { const pending = cdp(s, 'Page.captureScreenshot', SCREENSHOT); pending.catch(() => {}); return pending; };
+    const first = shot();
+    let timer;
+    const late = await Promise.race([first.then(() => false, () => false), new Promise(resolve => { timer = setTimeout(resolve, 700, true); })]);
+    clearTimeout(timer);
+    if (!late) return first;
+    return Promise.any([first, shot()]).catch(failure => { throw failure?.errors?.[0] ?? failure; });
+  }
+  // Without rendering (the shared tab is in the background, or focus emulation is unavailable) Chrome does not even send
+  // a wheel: it first waits for a frame. A scroll then moves what the wheel would have moved, from an isolated world
+  // created before any input.
+  async function isolatedWorld(s) {
+    let world;
+    try { world = await cdp(s, 'Page.createIsolatedWorld', { frameId: s.frameId, worldName: 'Relay scroll' }); }
+    catch (cause) { if (cause?.code) throw cause; throw error('stale_target'); }
+    if (!Number.isInteger(world?.executionContextId)) throw error('stale_target');
+    return world.executionContextId;
+  }
   async function stop(reason = '', notify = true, diagnosticReason = 'client_stopped') {
     browserPairing?.abort.abort();
     automaticProbe?.abort(); automaticProbe = undefined;
@@ -250,7 +323,8 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
     const fingerprint = base64url(new Uint8Array(await cryptoApi.subtle.digest('SHA-256', encoder.encode(JSON.stringify([...frames.values()].sort((a,b) => a.id.localeCompare(b.id)))))));
     check(s); s.frames = frames;
     const value = { document: JSON.stringify([frame.id, frame.loaderId, frame.url, fingerprint]), viewport: { width, height,
-      contentWidth: viewport.clientWidth, contentHeight: viewport.clientHeight, scale: viewport.scale, zoom, offsetX, offsetY } };
+      contentWidth: viewport.clientWidth, contentHeight: viewport.clientHeight, scale: viewport.scale, zoom, offsetX, offsetY,
+      pageX: Number.isFinite(viewport.pageX) ? viewport.pageX : 0, pageY: Number.isFinite(viewport.pageY) ? viewport.pageY : 0 } };
     s.frameId = frame.id;
     return value;
   }
@@ -268,11 +342,14 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
     // An authorization round trip can race navigation. Never send an old
     // image's coordinates, text or remaining key event to a new document.
     const observed = await snapshot(s);
-    if (!sameSnapshot(command.expected, observed)) {
+    // The scroll position binds the observation up to the first input event only; see sameSnapshot.
+    if (!sameSnapshot(command.expected, observed, !command.inputStarted)) {
       throw error(!command.inputStarted ? 'stale_target'
         : command.expected.document !== observed.document ? 'input_interrupted' : 'target_changed');
     }
     if (guard) await guard();
+    // A method chosen only now, after the awaits above (scroll: wheel or isolated world, see execute()).
+    if (typeof method === 'function') [method, params] = await method();
     command.inputStarted = true;
     return cdp(s, method, params);
   }
@@ -338,7 +415,13 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
     if (!sameSnapshot(command.expected, observed)) throw error('stale_target');
     const x = a.x / 1000 * (observed.viewport.width - 1), y = a.y / 1000 * (observed.viewport.height - 1);
     if (a.action === 'scroll') {
-      await input(s, command, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: -a.steps * 120 });
+      // Chosen at the last moment, after authorization and the binding check: a tab switch while those were awaited
+      // must not send a wheel to a page that no longer renders - it would never complete.
+      const deltaY = -a.steps * 120;
+      const moved = await input(s, command, async () => renders(s)
+        ? ['Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY }]
+        : ['Runtime.evaluate', { contextId: await isolatedWorld(s), returnByValue: true, silent: true, expression: `(${scrollAt})(${x}, ${y}, ${deltaY})` }]);
+      if (moved?.exceptionDetails) throw error('operation_failed');
     } else if (a.action === 'click') {
       await input(s, command, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
       await input(s, command, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
@@ -379,9 +462,10 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
       try {
         const before = await snapshot(s);
         if (command.op === 'inspect') return before;
-        const image = await cdp(s, 'Page.captureScreenshot', { format: 'jpeg', quality: 65, fromSurface: true, captureBeyondViewport: false });
+        const image = await screenshot(s);
         const after = await snapshot(s);
-        if (!sameSnapshot(before, after)) throw error('frame_changed');
+        // A page that only scrolled during the capture is named apart: it is still moving, not gone (see poll).
+        if (!sameSnapshot(before, after)) throw error(sameSnapshot(before, after, false) ? 'page_scrolled' : 'frame_changed');
         const data = `data:image/jpeg;base64,${image?.data ?? ''}`;
         if (data.length > MAX_FRAME || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(data)) throw error('image_unavailable');
         return { data, snapshot: after };
@@ -394,7 +478,7 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
       await new Promise(resolve => setTimeout(resolve, 75));
       check(s);
     }
-    throw error(cause?.code === 'frame_changed' ? 'frame_changed' : 'read_unavailable');
+    throw error(['frame_changed', 'page_scrolled'].includes(cause?.code) ? cause.code : 'read_unavailable');
   }
   async function poll(s) {
     try {
@@ -405,21 +489,31 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
         const command = result.command;
         try {
           const value = await perform(s, command);
-          await post(s, '/result', { id: command.id, ok: true, value });
+          try { await post(s, '/result', { id: command.id, ok: true, value }); }
+          catch { throw Object.assign(error('transport_error'), { stage: 'result_upload' }); }
         } catch (cause) {
-          const readUnavailable = ['capture', 'inspect', 'current_tab'].includes(command.op) && ['read_unavailable', 'frame_changed', 'action_revoked'].includes(cause?.code);
-          const recoverable = readUnavailable
+          // A capture taken while the page was scrolling (the user's wheel, or the smooth scroll of the model's own
+          // action) goes to Relay's frame_changed retry, which keeps the share and its control grant. Reported as
+          // read_unavailable it paused the share and revoked control - which binding the scroll position in 0.3.5 made
+          // happen on every scroll that outlasted the three attempts (review, 2026-10-20). Every Relay version retries it.
+          const scrolling = command.op === 'capture' && cause?.code === 'page_scrolled';
+          const readUnavailable = !scrolling && ['capture', 'inspect', 'current_tab'].includes(command.op) && ['read_unavailable', 'frame_changed', 'page_scrolled', 'action_revoked'].includes(cause?.code);
+          const recoverable = scrolling || readUnavailable
             || command.op === 'execute' && ['input_interrupted', 'action_revoked'].includes(cause?.code)
             || command.op === 'execute' && !command.inputStarted && ['stale_target', 'field_not_editable'].includes(cause?.code);
           if (current === s) {
-            await post(s, '/result', { id: command.id, ok: false, error: readUnavailable ? 'read_unavailable' : recoverable ? cause.code : cause?.code === 'target_changed' ? 'target_changed' : 'operation_failed' });
+            const reported = scrolling ? 'frame_changed' : readUnavailable ? 'read_unavailable' : recoverable ? cause.code
+              : ['target_changed', 'protected_target', 'transport_error'].includes(cause?.code) ? cause.code : 'operation_failed';
+            // A fixed step label, never an error message: messages can carry page URLs.
+            const detail = `${command.op}:${cause?.stage ?? (/^[a-z_]{1,40}$/.test(cause?.code ?? '') ? cause.code : 'other')}`;
+            await post(s, '/result', { id: command.id, ok: false, error: reported, detail });
           }
           if (recoverable) continue;
           throw cause;
         }
       }
     } catch (cause) { if (current === s) await stop('Connection ended. Browser pairing is saved; ask Relay to read the current page again. The last operation was not retried.', true,
-      cause?.code === 'protected_target' ? 'protected_target' : cause?.code === 'connection_failed' ? 'transport_error' : 'operation_failed'); }
+      cause?.code === 'protected_target' ? 'protected_target' : ['connection_failed', 'transport_error'].includes(cause?.code) ? 'transport_error' : 'operation_failed'); }
   }
   const detach = source => {
     const s = current;
@@ -439,10 +533,19 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
       void stop('The shared tab opened a protected or local page.', true, 'protected_target');
     } else if (method === 'Page.javascriptDialogOpening' || method === 'Page.fileChooserOpened') {
       void stop('The page opened a browser dialog. Reconnect after handling it.', true, 'browser_dialog');
+    } else if (topNavigation && s.renderingWanted) {
+      // A new document can land in a new renderer; assert rendering for it too (idempotent).
+      void keepRendering(s, true, true).catch(() => {});
     }
   };
+  // The shared tab keeps rendering only while it is the active tab of its window (see keepRendering). Any switch, in
+  // any window, or the tab moving to another window, asks Chrome where the shared tab is now (syncRendering).
+  const reconsider = () => { const s = current; if (s?.attached) void syncRendering(s).catch(() => {}); };
+  const activated = () => reconsider();
+  const moved = tabId => { if (tabId === current?.tabId) reconsider(); };
   chromeApi.debugger.onDetach.addListener(detach); chromeApi.debugger.onEvent.addListener(event);
   chromeApi.tabs.onRemoved.addListener(removed); chromeApi.tabs.onUpdated.addListener(updated);
+  chromeApi.tabs.onActivated?.addListener(activated); chromeApi.tabs.onAttached?.addListener(moved);
   const controller = {
     ready: () => waitForStorage(ready),
     status: () => {
@@ -581,13 +684,18 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
             if (current !== s) { await detachOwned(s); throw error('disconnected'); }
           });
           await cdp(s, 'Page.enable', { enableFileChooserOpenedEvent: true });
+          // Relay usually covers Chrome while it works with the tab: keep the page rendering (see keepRendering). Asked
+          // after attaching, so a switch made while connecting is seen; later switches arrive as events.
+          await syncRendering(s);
           const initial = await snapshot(s); s.document = initial.document;
           let authentication = options.authentication;
           if (!s.code && !authentication) {
             try { authentication = await proveServer(s, 'connect', (path, payload) => post(s, path, payload)); check(s); }
             catch (cause) { check(s); throw cause?.code === 'disconnected' ? cause : error('reconnect_failed'); }
           }
-          const joined = s.code ? await post(s, '/pair', { code: s.code, name: s.name }) : await post(s, '/reconnect', { ...authentication, name: s.name, ...(s.automaticRequest ? { automatic: true } : {}) });
+          const version = chromeApi.runtime?.getManifest?.()?.version;
+          const joined = s.code ? await post(s, '/pair', { code: s.code, name: s.name, ...(version ? { version } : {}) })
+            : await post(s, '/reconnect', { ...authentication, name: s.name, ...(version ? { version } : {}), ...(s.automaticRequest ? { automatic: true } : {}) });
           if (typeof joined.token !== 'string' || !tokenPattern.test(joined.token)) throw error('connection_failed');
           s.token = joined.token; delete s.code;
           if (joined.trustToken !== undefined) {
@@ -699,6 +807,7 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
       disposed = true; await stop();
       chromeApi.debugger.onDetach.removeListener(detach); chromeApi.debugger.onEvent.removeListener(event);
       chromeApi.tabs.onRemoved.removeListener(removed); chromeApi.tabs.onUpdated.removeListener(updated);
+      chromeApi.tabs.onActivated?.removeListener(activated); chromeApi.tabs.onAttached?.removeListener(moved);
     },
   };
   return controller;

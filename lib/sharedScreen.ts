@@ -8,7 +8,7 @@ export type ScreenInputApproval = "each_action" | "session";
 type InputBridge = { nativeAvailable?: boolean; inspect(sourceId: string, signal?: AbortSignal): Promise<Record<string, unknown>>; execute(target: Record<string, unknown>, action: ScreenAction, signal: AbortSignal): Promise<unknown>; restoreFocus?(target: Record<string, unknown>, signal: AbortSignal): Promise<boolean | void> };
 type Share = { id: string; conversationId: string; botId?: string; source: string; chrome?: boolean; updated: number; data?: string; frameTarget?: Record<string, unknown>; frameRevision: number; frameGeneration: number; pausedAt?: number;
   inputVerification?: { minimumRevision: number | null; requestId?: string }; frameWaiters?: Set<() => void>;
-  observed?: { id: string; data: string; capturedAt: number; target?: Record<string, unknown> }; control?: { sourceId: string; target: Record<string, unknown>; abort: AbortController; staleFailures: number; inputApproval: ScreenInputApproval }; controlRevision?: number; busy?: boolean };
+  observed?: { id: string; data: string; capturedAt: number; target?: Record<string, unknown> }; control?: { sourceId: string; target: Record<string, unknown>; abort: AbortController; staleFailures: number; expiredFailures?: number; inputApproval: ScreenInputApproval }; controlRevision?: number; busy?: boolean };
 // A live stream does not make an old observation actionable indefinitely.
 const ACTION_OBSERVATION_MAX_AGE = 60_000;
 const SESSION_INPUT_OBSERVATION_MAX_AGE = 15_000;
@@ -202,7 +202,7 @@ export async function setScreenControl(id: string, conversationId: string, botId
 
 type StaleReason = "missing_frame" | "frame_id_mismatch" | "expired" | "pixels_changed" | "read_replaced";
 const staleReasonText: Record<StaleReason, string> = {
-  missing_frame: "no screen frame has been read for this control permission",
+  missing_frame: "there is no current observation: no screen was read for this permission, or the previous action or a control change used it up; read the screen again",
   frame_id_mismatch: "frame_id does not match the last screen read",
   expired: "the observed frame expired",
   pixels_changed: "the observed pixels changed",
@@ -231,18 +231,25 @@ const nativeFailureReasons: Record<string, string> = {
   scroll_incomplete: "Windows accepted only part of the scroll input",
 };
 function staleAction(share: Share, control: NonNullable<Share["control"]>, action: ScreenAction["action"], phase: "before_approval" | "after_approval", reason: StaleReason, observed: Share["observed"]): never {
-  const paused = ++control.staleFailures >= 2;
+  // An expired observation means the model was slow, not that the page moved: it does not count toward the two-strike
+  // pause for a changing window. On 20 October a page that never changed lost its control grant to two slow rounds.
+  // It has its own, looser bound, so a model that never answers within the limit stops with a true explanation
+  // instead of looping read -> [expired] until a run limit ends it.
+  const expired = reason === "expired";
+  const paused = expired ? (control.expiredFailures = (control.expiredFailures ?? 0) + 1) >= 3 : ++control.staleFailures >= 2;
   const sessionConsent = action === "scroll" || control.inputApproval === "session";
   const diagnosticPhase = sessionConsent ? phase === "before_approval" ? "before_prepare" : "before_execution" : phase;
   const timing = sessionConsent ? phase === "before_approval" ? "before preparation" : "before execution" : phase === "before_approval" ? "before approval" : "after approval";
   // Structured diagnostics only: never pixels, window titles, IDs or typed text.
-  log("warn", "screen.control.stale", { action, phase: diagnosticPhase, reason, staleFailures: control.staleFailures, controlPaused: paused,
+  log("warn", "screen.control.stale", { action, phase: diagnosticPhase, reason, staleFailures: control.staleFailures, expiredFailures: control.expiredFailures ?? 0, controlPaused: paused,
     observationAgeMs: observed ? Math.max(0, Date.now() - observed.capturedAt) : null, liveFrameAgeMs: Math.max(0, Date.now() - share.updated) });
   const message = `${action} canceled ${timing}: ${staleReasonText[reason]} [${reason}]. No ${action} was sent. Read the shared screen again before proposing another action.`;
   if (paused) {
     control.abort.abort();
     if (share.control === control) { share.control = undefined; share.observed = undefined; }
-    throw new Error(`${message} Window control was paused after two stale attempts. Stop retrying: ask the user to stabilize the window and enable control again. Screen viewing remains available.`);
+    throw new Error(expired
+      ? `${message} Window control was paused after three expired observations: each action came too long after its screen read. Stop retrying: tell the user, who can enable control again. Screen viewing remains available.`
+      : `${message} Window control was paused after two stale attempts. Stop retrying: ask the user to stabilize the window and enable control again. Screen viewing remains available.`);
   }
   throw new Error(message);
 }
@@ -260,10 +267,22 @@ export function prepareScreenAction(conversationId: string, botId: string | unde
   // to unchanged pixels. Native identity/bounds/focus checks apply to both modes.
   const approvedAction = Object.freeze({ ...action });
   const requiresApproval = approvedAction.action !== "scroll" && control.inputApproval !== "session";
-  const observationMaxAge = approvedAction.action !== "scroll" && control.inputApproval === "session"
-    ? SESSION_INPUT_OBSERVATION_MAX_AGE : ACTION_OBSERVATION_MAX_AGE;
+  // Session input needs an observation at most 15 s old - 15 s that a model answering in 13-18 s could not meet. A
+  // Chrome binding from extension 0.3.5 also carries the root scroll position, which the extension re-checks with the
+  // document and viewport before the first input event (the bridge marks it scrollBound, electron/chrome-tab-bridge.js;
+  // lib/screenRoute.ts stores it as { relayTransport: "chrome", binding }). Such an observation may be 60 s old:
+  // - for type and key, which aim at no point;
+  // - for click and fill only while the newest frame still has exactly the observed pixels. The binding cannot see a
+  //   panel scrolled inside the page (webmail, chat apps) and pixels can; per-action approval relies on the same test.
+  // A native window and extension 0.3.4 keep 15 s.
+  const chromeTarget = observed?.target as { relayTransport?: unknown; binding?: { scrollBound?: unknown } } | undefined;
+  const chromeBound = control.sourceId.startsWith("chrome:") && chromeTarget?.relayTransport === "chrome" && chromeTarget.binding?.scrollBound === true;
+  const sessionInput = approvedAction.action !== "scroll" && control.inputApproval === "session";
+  const aimed = approvedAction.action === "click" || approvedAction.action === "fill";
+  const observationMaxAge = () => !sessionInput || chromeBound && (!aimed || observed?.data === share.data)
+    ? ACTION_OBSERVATION_MAX_AGE : SESSION_INPUT_OBSERVATION_MAX_AGE;
   const stalePixelsOrAge = (): StaleReason | undefined => {
-    if (observed && Date.now() - observed.capturedAt > observationMaxAge) return "expired";
+    if (observed && Date.now() - observed.capturedAt > observationMaxAge()) return "expired";
     if (observed && requiresApproval && observed.data !== share.data) return "pixels_changed";
   };
   const before = !observed ? "missing_frame" : observed.id !== approvedAction.frame_id ? "frame_id_mismatch" : stalePixelsOrAge();
@@ -301,12 +320,15 @@ export function prepareScreenAction(conversationId: string, botId: string | unde
       try {
         const result = await bridge.execute(actionTarget, approvedAction, abort);
         finishFrameBarrier(share, verification);
-        control.staleFailures = 0;
+        control.staleFailures = 0; control.expiredFailures = 0;
         return result;
       } catch (error) {
         const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
         if (control.sourceId.startsWith("chrome:") && code === "chrome_field_not_editable" && !abort.aborted) {
           finishFrameBarrier(share, verification);
+          // The bridge guarantees no input was sent for this code, so the image the agent aimed from is still the page.
+          // Give it back; otherwise the very next action fails as missing_frame and counts toward revoking control.
+          if (share.observed === undefined && current(conversationId, botId) === share && share.control === control) share.observed = observed;
           throw Object.assign(new Error("Fill was not sent: the point is not an editable text field, or the field is covered, read-only or unsupported. Read the shared screen and choose the visible field; handle any overlay first. No input was sent and control remains enabled."), { code });
         }
         if (control.sourceId.startsWith("chrome:") && code === "chrome_target_changed" && !abort.aborted) {

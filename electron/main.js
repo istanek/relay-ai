@@ -398,10 +398,21 @@ function createWindow(url) {
       revoke: (origin, token) => trust().revoke(origin, token),
       prove: (...args) => trust().prove(...args), verifyProof: (...args) => trust().verifyProof(...args),
       revokeCredential: (origin, id) => trust().revokeCredential(origin, id),
-    }, onStop: ({ sourceId, reason }) => {
-      desktopLog("info", "chrome.sharing.ended", { reason });
-      globalThis.__sparkScreenStop?.();
+    }, onStart: ({ automatic, extensionVersion }) => {
+      desktopLog("info", "chrome.sharing.started", { automatic, extensionVersion });
+    }, onStop: ({ sourceId, reason, op, detail, ageMs, extensionVersion }) => {
+      // Fixed codes only (no URL, title or pixels). op/detail/ageMs/extensionVersion are what the 20 October
+      // operation_failed lacked: which step failed, how soon, and which extension was talking.
+      desktopLog("info", "chrome.sharing.ended", { reason, ...(op ? { op } : {}), ...(detail ? { detail } : {}), ageMs, extensionVersion });
+      // Queue the page's event first. Failing the pending read below also queues 'relay-chrome-request-cancel', and the
+      // page must see the disconnect before that cancel: otherwise the cancel stops the session silently and the cause
+      // banner never appears (review, 2026-10-20). Both are queued to the page in this order.
       if (!window.isDestroyed()) void window.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent('relay-chrome-disconnected', { detail: ${JSON.stringify({ sourceId, reason })} }))`).catch(() => {});
+      // The server words a pending read's failure from this code before the page reports anything (this all runs
+      // before any page reply can arrive); the page's later report then finds nothing pending. Without it the model
+      // was told "the selected chat, bot or model changed".
+      try { globalThis.__sparkChromeSharingEnded?.({ sourceId, reason }); } catch { /* The page's own report still follows. */ }
+      globalThis.__sparkScreenStop?.();
     } });
     globalThis.__sparkChromeTabs = chrome;
     globalThis.__sparkChromeExtensionArchive = () => chromeExtensionArchive(join(projectRoot, 'extensions', 'relay-tab'));

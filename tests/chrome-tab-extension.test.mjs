@@ -17,15 +17,17 @@ async function until(predicate) { for (let n = 0; n < 100; n++) { if (predicate(
 function event() { const handlers = new Set(); return { addListener: fn => handlers.add(fn), removeListener: fn => handlers.delete(fn), emit: (...args) => { for (const fn of handlers) fn(...args); } }; }
 function chromeFixture() {
   const commands = [], attachments = [], detachments = [], queries = [];
-  const state = { tab: { id: 7, url: 'https://fixture.example/form', title: 'Already signed in', width: 1000, height: 800 }, loader: 'loaded-document', width: 985, height: 800, scale: 1, zoom: 1, offsetX: 0, offsetY: 0, pageY: 0, hook: null };
+  const state = { tab: { id: 7, windowId: 1, active: true, url: 'https://fixture.example/form', title: 'Already signed in', width: 1000, height: 800 }, loader: 'loaded-document', width: 985, height: 800, scale: 1, zoom: 1, offsetX: 0, offsetY: 0, pageY: 0, hook: null };
   const api = {
     runtime: { id: 'a'.repeat(32) },
-    tabs: { onRemoved: event(), onUpdated: event(), async query(options) { queries.push(options); return [state.tab]; }, async get(id) { assert.equal(id, 7); return { ...state.tab }; } },
+    tabs: { onRemoved: event(), onUpdated: event(), onActivated: event(), onAttached: event(), async query(options) { queries.push(options); return [state.tab]; }, async get(id) { assert.equal(id, 7); return { ...state.tab }; } },
     debugger: { onDetach: event(), onEvent: event(), async attach(target, version) { attachments.push({ target, version }); }, async detach(target) { detachments.push(target); },
       async sendCommand(target, method, params) {
         assert.deepEqual(target, { tabId: 7 }); commands.push({ method, params });
-        if (state.hook) await state.hook(method, params);
+        const override = state.hook ? await state.hook(method, params) : undefined;
+        if (override !== undefined) return override;
         if (method === 'Page.enable') return {};
+        if (method === 'Emulation.setFocusEmulationEnabled') { state.rendering = params.enabled; return {}; }
         if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main-frame', loaderId: state.loader, url: state.tab.url } } };
         if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { clientWidth: state.width, clientHeight: state.height, scale: state.scale, zoom: state.zoom, offsetX: state.offsetX, offsetY: state.offsetY, pageY: state.pageY } };
         if (method === 'Page.captureScreenshot') return { data: '/9j/2Q==' };
@@ -68,13 +70,15 @@ function serverProof(challenge, port, proofOrigin = origin, nonce = rememberedNo
 }
 async function setup(t, options = {}) {
   const fixture = chromeFixture(), requests = [];
+  if (options.hook) fixture.state.hook = options.hook;
+  options.beforeConnect?.(fixture);
   const bridge = createChromeTabBridge({ commandTimeoutMs: 2000, pollTimeoutMs: 40 });
   const transport = async (url, init) => {
     requests.push({ path: new URL(url).pathname, body: JSON.parse(init.body) });
     if (options.beforeFetch) await options.beforeFetch(url, init, fixture, bridge);
     return fetch(url, { ...init, headers: { ...init.headers, Origin: origin } });
   };
-  const client = createRelayTabClient({ chromeApi: fixture.api, fetchImpl: transport, commandTimeoutMs: 200 });
+  const client = createRelayTabClient({ chromeApi: fixture.api, fetchImpl: transport, commandTimeoutMs: options.commandTimeoutMs ?? 200 });
   t.after(async () => { await client.dispose(); bridge.dispose(); });
   const pairing = await bridge.begin(); await client.connect(pairing.code);
   return { ...fixture, client, bridge, requests };
@@ -89,9 +93,13 @@ test('existing chosen tab stays selected, authenticated state is untouched, and 
   const initialActions = f.commands.filter(x => x.method.startsWith('Input.')); assert.equal(initialActions.length, 0, 'connecting and inspecting never sends input');
   await f.bridge.execute(target, { action: 'scroll', x: 500, y: 500, steps: -2 });
   assert.equal(f.state.pageY, 240);
-  await f.bridge.execute(target, { action: 'click', x: 500, y: 250 });
-  await f.bridge.execute(target, { action: 'type', text: '123,45 $(literal)' });
-  await f.bridge.execute(target, { action: 'key', key: 'Enter' });
+  // The scroll moved the page under every coordinate taken before it. The scroll position is now part of the
+  // binding, so a click aimed from the pre-scroll image is refused before any input instead of landing elsewhere.
+  await assert.rejects(f.bridge.execute(target, { action: 'click', x: 500, y: 250 }), /changed since the observed image\. No input was sent/);
+  const scrolled = await f.bridge.inspect(f.bridge.target().id);
+  await f.bridge.execute(scrolled, { action: 'click', x: 500, y: 250 });
+  await f.bridge.execute(scrolled, { action: 'type', text: '123,45 $(literal)' });
+  await f.bridge.execute(scrolled, { action: 'key', key: 'Enter' });
   const inputs = f.commands.filter(x => x.method.startsWith('Input.'));
   assert.equal(inputs.length, 6);
   assert.deepEqual(inputs[1], { method: 'Input.dispatchMouseEvent', params: { type: 'mousePressed', x: 499.5, y: 199.75, button: 'left', clickCount: 1 } });
@@ -176,6 +184,210 @@ test('navigation between input subevents stops uncertain input while preserving 
   await assert.rejects(f.bridge.execute(target, { action: 'click', x: 500, y: 500 }), { code: 'chrome_input_interrupted' });
   assert.equal(f.bridge.active(), true);
   assert.deepEqual(f.commands.filter(command => command.method.startsWith('Input.')).map(command => command.params.type), ['mousePressed']);
+});
+
+test('an action that scrolls the page itself completes; only the next action needs a new observation', async t => {
+  // PageDown, or Tab to a field below the fold, scrolls the page during its own keyDown. 0.3.5 first bound the scroll
+  // position on every subevent, so the keyUp found a "changed" page and the whole session ended (review, 2026-10-20).
+  for (const key of ['PageDown', 'Tab']) {
+    const f = await setup(t), target = await f.bridge.inspect(f.bridge.target().id);
+    f.state.hook = async (method, params) => { if (method === 'Input.dispatchKeyEvent' && params.type === 'keyDown') f.state.pageY += 600; };
+    assert.deepEqual(await f.bridge.execute(target, { action: 'key', key }), { executed: true });
+    assert.deepEqual(f.commands.filter(x => x.method === 'Input.dispatchKeyEvent').map(x => x.params.type), ['keyDown', 'keyUp'], `${key}: the release is sent`);
+    assert.equal(f.bridge.active(), true, `${key}: the session stays connected`);
+    // The page under the old image has moved, so that image may no longer aim anything.
+    f.state.hook = null;
+    await assert.rejects(f.bridge.execute(target, { action: 'click', x: 500, y: 250 }), { code: 'chrome_target_changed' });
+    assert.equal(f.commands.filter(x => x.method === 'Input.dispatchMouseEvent').length, 0, 'no input from the pre-scroll image');
+    await f.bridge.execute(await f.bridge.inspect(f.bridge.target().id), { action: 'click', x: 500, y: 250 });
+  }
+  // A focus that scrolls between press and release is the same: the click finishes.
+  const f = await setup(t), target = await f.bridge.inspect(f.bridge.target().id);
+  f.state.hook = async (method, params) => { if (method === 'Input.dispatchMouseEvent' && params.type === 'mousePressed') f.state.pageY += 300; };
+  assert.deepEqual(await f.bridge.execute(target, { action: 'click', x: 500, y: 900 }), { executed: true });
+  assert.deepEqual(f.commands.filter(x => x.method === 'Input.dispatchMouseEvent').map(x => x.params.type), ['mousePressed', 'mouseReleased']);
+  assert.equal(f.bridge.active(), true);
+});
+
+test('the shared tab keeps rendering while Relay covers Chrome, only while it is the active tab of its window', async t => {
+  // 2026-10-20: with Relay in front, Chrome treated the covered window as hidden and stopped rendering; a wheel then
+  // never left Chrome (operation_timeout) and screenshots stalled. Focus emulation keeps the shared page rendering.
+  const f = await setup(t);
+  const emulation = () => f.commands.filter(x => x.method === 'Emulation.setFocusEmulationEnabled').map(x => x.params.enabled);
+  const switchTo = async (active, event = { tabId: active ? 7 : 8, windowId: 1 }) => { f.state.tab.active = active; f.api.tabs.onActivated.emit(event); await pause(20); };
+  assert.deepEqual(emulation(), [true]);
+  assert.ok(f.commands.findIndex(x => x.method === 'Emulation.setFocusEmulationEnabled') < f.commands.findIndex(x => x.method === 'Page.getFrameTree'), 'before the first read');
+  // A new document can land in a new renderer: asserted again.
+  f.state.tab.url = 'https://fixture.example/next'; f.state.loader = 'next-document';
+  f.api.debugger.onEvent.emit({ tabId: 7 }, 'Page.frameNavigated', { frame: { id: 'main-frame', loaderId: f.state.loader, url: f.state.tab.url } });
+  await until(() => emulation().length === 2);
+  // A switch in another window leaves the shared tab active in its own: nothing changes.
+  await switchTo(true, { tabId: 30, windowId: 2 });
+  assert.deepEqual(emulation(), [true, true]);
+  // Another tab in its window: released (Chrome can hang a screenshot of a focus-emulated background tab); back: on.
+  await switchTo(false);
+  assert.deepEqual(emulation(), [true, true, false]);
+  await switchTo(true);
+  assert.deepEqual(emulation(), [true, true, false, true]);
+  // Dragged into another window where it is not the active tab: judged by where it is now.
+  f.state.tab.active = false; f.api.tabs.onAttached.emit(7, { newWindowId: 3, newPosition: 1 }); await pause(20);
+  assert.deepEqual(emulation(), [true, true, false, true, false]);
+  await switchTo(true, { tabId: 7, windowId: 3 });
+  assert.equal(f.state.rendering, true);
+  // Away and straight back while a navigation re-asserts it: Chrome ends where the user is, and Relay knows it.
+  f.state.loader = 'third-document';
+  f.api.debugger.onEvent.emit({ tabId: 7 }, 'Page.frameNavigated', { frame: { id: 'main-frame', loaderId: f.state.loader, url: f.state.tab.url } });
+  f.state.tab.active = false; f.api.tabs.onActivated.emit({ tabId: 8, windowId: 3 });
+  f.state.tab.active = true; f.api.tabs.onActivated.emit({ tabId: 7, windowId: 3 });
+  await pause(30);
+  assert.equal(f.state.rendering, true);
+  await f.bridge.execute(await f.bridge.inspect(f.bridge.target().id), { action: 'scroll', x: 500, y: 500, steps: -1 });
+  assert.equal(f.commands.filter(x => x.method === 'Input.dispatchMouseEvent').length, 1, 'still rendering, so a real wheel');
+  assert.equal(f.bridge.active(), true);
+  assert.equal(f.commands.some(x => /bringToFront|activate/i.test(x.method)), false, 'Chrome is never raised above Relay');
+});
+
+test('a navigation while the user switches away cannot leave a background tab focus-emulated', async t => {
+  // Review, 2026-10-20: the navigation re-assert used to overwrite the user's newer wish ("off"), leaving emulation on a
+  // background tab - the crbug.com/377715191 screenshot-hang state - with Relay believing it rendered.
+  const f = await setup(t);
+  f.state.hook = async method => { if (method === 'Emulation.setFocusEmulationEnabled') await pause(30); };
+  f.state.tab.active = false; f.api.tabs.onActivated.emit({ tabId: 8, windowId: 1 });
+  await pause(10);
+  f.state.loader = 'redirected-document';
+  f.api.debugger.onEvent.emit({ tabId: 7 }, 'Page.frameNavigated', { frame: { id: 'main-frame', loaderId: f.state.loader, url: f.state.tab.url } });
+  await pause(120);
+  assert.equal(f.state.rendering, false, 'Chrome ends with emulation off');
+  assert.deepEqual(f.commands.filter(x => x.method === 'Emulation.setFocusEmulationEnabled').map(x => x.params.enabled), [true, false]);
+});
+
+test("a switch during a scroll's authorization still avoids the wheel; an unknown emulation state is never trusted", async t => {
+  let switchDuringAuthorization = false;
+  const f = await setup(t, { beforeFetch: async (url, _init, fixture) => {
+    if (!switchDuringAuthorization || new URL(url).pathname !== '/authorize') return;
+    switchDuringAuthorization = false;
+    fixture.state.tab.active = false; fixture.api.tabs.onActivated.emit({ tabId: 8, windowId: 1 });
+    await pause(20);
+  } });
+  f.state.hook = async method => {
+    if (method === 'Page.createIsolatedWorld') return { executionContextId: 31 };
+    if (method === 'Runtime.evaluate') return { result: { value: true } };
+    if (method === 'Emulation.setFocusEmulationEnabled' && f.state.refuse) throw new Error('Not now');
+  };
+  switchDuringAuthorization = true;
+  await f.bridge.execute(await f.bridge.inspect(f.bridge.target().id), { action: 'scroll', x: 500, y: 500, steps: -2 });
+  assert.equal(f.commands.some(x => x.method === 'Input.dispatchMouseEvent'), false, 'decided after the switch: no wheel');
+  assert.equal(f.commands.filter(x => x.method === 'Runtime.evaluate').length, 1);
+  // Chrome refuses to switch it back on: its state is unknown, so the next scroll still avoids the wheel...
+  f.state.refuse = true; f.state.tab.active = true; f.api.tabs.onActivated.emit({ tabId: 7, windowId: 1 }); await pause(20);
+  await f.bridge.execute(await f.bridge.inspect(f.bridge.target().id), { action: 'scroll', x: 500, y: 500, steps: -2 });
+  assert.equal(f.commands.some(x => x.method === 'Input.dispatchMouseEvent'), false);
+  // ...and the next wish is sent again rather than assumed.
+  f.state.refuse = false; f.api.tabs.onActivated.emit({ tabId: 7, windowId: 1 }); await pause(20);
+  assert.equal(f.state.rendering, true);
+  await f.bridge.execute(await f.bridge.inspect(f.bridge.target().id), { action: 'scroll', x: 500, y: 500, steps: -2 });
+  assert.equal(f.commands.filter(x => x.method === 'Input.dispatchMouseEvent').length, 1);
+  // A failed "off" leaves Chrome's state unknown too: the next "off" is sent, not skipped as already done.
+  f.state.refuse = true; f.state.tab.active = false; f.api.tabs.onActivated.emit({ tabId: 8, windowId: 1 }); await pause(20);
+  f.state.refuse = false; f.api.tabs.onActivated.emit({ tabId: 9, windowId: 1 }); await pause(20);
+  assert.equal(f.state.rendering, false, 'emulation really ends on the background tab');
+});
+
+test('a tab that is no longer active when connecting finishes is not focus-emulated', async t => {
+  const f = await setup(t, { beforeConnect: fixture => { fixture.state.tab.active = false; } });
+  assert.deepEqual(f.commands.filter(x => x.method === 'Emulation.setFocusEmulationEnabled').map(x => x.params.enabled), [false]);
+  assert.notEqual(f.state.rendering, true);
+});
+
+test('the isolated-world scroll moves what a wheel at that point would move', () => {
+  // Runs the exact function the extension sends, against a small DOM model: innermost element that can still move that
+  // way, chaining outward at its end, the page last; instant, so nothing waits for a frame.
+  const source = readFileSync(new URL('../extensions/relay-tab/client.js', import.meta.url), 'utf8');
+  const scrollAt = source.match(/const scrollAt = `([\s\S]*?)`;/)[1];
+  const element = (name, overflowY, scrollHeight, clientHeight, parentElement) => ({ name, overflowY, scrollHeight, clientHeight, scrollTop: 0, parentElement, calls: [],
+    scrollBy(options) { this.calls.push(options); this.scrollTop = Math.max(0, Math.min(this.scrollHeight - this.clientHeight, this.scrollTop + options.top)); } });
+  const run = (hit, root, deltaY) => runInNewContext(`(${scrollAt})(10, 20, ${deltaY})`, {
+    document: { scrollingElement: root, documentElement: root, elementFromPoint: (x, y) => { assert.deepEqual([x, y], [10, 20]); return hit; } },
+    getComputedStyle: e => ({ overflowY: e.overflowY }) });
+  const root = element('root', 'visible', 5000, 800, null);
+  const panel = element('panel', 'auto', 1200, 300, root);
+  const text = element('text', 'visible', 20, 20, panel);
+  assert.equal(run(text, root, 240), true); assert.equal(panel.scrollTop, 240); assert.equal(root.scrollTop, 0, 'the panel under the point, not the page');
+  assert.deepEqual({ ...panel.calls[0] }, { top: 240, left: 0, behavior: 'instant' });
+  panel.scrollTop = 900;
+  assert.equal(run(text, root, 240), true); assert.equal(root.scrollTop, 240, 'a panel at its end passes the scroll on');
+  assert.equal(run(text, root, -240), true); assert.equal(panel.scrollTop, 660, 'upwards the panel can move again');
+  const clipped = element('clipped', 'hidden', 900, 300, root);
+  assert.equal(run(clipped, root, 240), true); assert.equal(clipped.scrollTop, 0, 'overflow hidden is not scrolled'); assert.equal(root.scrollTop, 480);
+  assert.equal(run(null, root, -1000), true); assert.equal(root.scrollTop, 0, 'nothing under the point: the page');
+  assert.equal(run(null, root, -240), false, 'already at the top: reports that nothing moved');
+});
+
+test('without rendering, a scroll moves what the wheel would have moved, from an isolated world, with no wheel sent', async t => {
+  // A background tab, or a Chrome that refuses focus emulation: a wheel would wait for a frame that never comes.
+  for (const variant of ['background tab', 'emulation refused']) {
+    const refuse = async method => { if (method === 'Emulation.setFocusEmulationEnabled') throw new Error('Not supported'); };
+    const f = await setup(t, variant === 'emulation refused' ? { hook: refuse } : {});
+    const emulations = () => f.commands.filter(x => x.method === 'Emulation.setFocusEmulationEnabled').length;
+    assert.equal(f.client.status().state, 'connected', `${variant}: connecting does not depend on it`);
+    if (variant === 'background tab') { f.state.tab.active = false; f.api.tabs.onActivated.emit({ tabId: 8, windowId: 1 }); }
+    await until(() => emulations() === (variant === 'background tab' ? 2 : 1));
+    await pause(5);
+    const target = await f.bridge.inspect(f.bridge.target().id);
+    const evaluated = [];
+    f.state.hook = async (method, params) => {
+      if (method === 'Page.createIsolatedWorld') { assert.equal(params.frameId, 'main-frame'); return { executionContextId: 31 }; }
+      if (method === 'Runtime.evaluate') { evaluated.push(params); f.state.pageY += 240; return { result: { value: true } }; }
+    };
+    assert.deepEqual(await f.bridge.execute(target, { action: 'scroll', x: 500, y: 500, steps: -2 }), { executed: true });
+    assert.equal(f.commands.some(x => x.method === 'Input.dispatchMouseEvent'), false, `${variant}: no wheel was sent`);
+    assert.equal(evaluated.length, 1);
+    assert.equal(evaluated[0].contextId, 31, 'in the isolated world, never the page world');
+    assert.match(evaluated[0].expression, /scrollBy\(\{ top: deltaY, left: 0, behavior: 'instant' \}\)/);
+    assert.match(evaluated[0].expression, /\)\(499\.5, 399\.5, 240\)$/, 'at the observed point, wheel direction and distance');
+    assert.equal(f.state.pageY, 240);
+    assert.equal(f.requests.filter(r => r.path === '/authorize').length, 1, 'authorized like any input');
+    assert.equal(f.bridge.active(), true);
+  }
+});
+
+test('a screenshot that stalls is requested a second time instead of failing the read', async t => {
+  // Chrome 155 with a minimized window: one screenshot stalls until the next one is requested.
+  const f = await setup(t, { commandTimeoutMs: 1500 });
+  let shots = 0, releaseFirst;
+  f.state.hook = async method => {
+    if (method !== 'Page.captureScreenshot' || ++shots > 1) return;
+    await new Promise(resolve => { releaseFirst = resolve; });
+  };
+  const started = Date.now(), frame = await f.bridge.capture();
+  assert.equal(frame.data, 'data:image/jpeg;base64,/9j/2Q==');
+  assert.equal(shots, 2, 'a second request after the first stalled');
+  assert.ok(Date.now() - started < 1400, 'well inside the command limit');
+  releaseFirst();
+  assert.equal(f.bridge.active(), true);
+  // A screenshot that answers in time is never doubled.
+  f.state.hook = null;
+  await f.bridge.capture();
+  assert.equal(f.commands.filter(x => x.method === 'Page.captureScreenshot').length, 3);
+});
+
+test('a capture taken while the page is scrolling is retried by Relay without pausing the share or ending the session', async t => {
+  // The image and its binding must agree, so a scroll during the capture still fails the capture. It must fail as a
+  // moving page (chrome_frame_changed, retried with the share and its control grant kept by lib/screenRoute.ts), not as
+  // an unreadable tab (chrome_read_unavailable, which pauses the share and revokes control) - review, 2026-10-20.
+  const f = await setup(t);
+  f.state.hook = async method => { if (method === 'Page.captureScreenshot') f.state.pageY += 40; };
+  await assert.rejects(f.bridge.capture(), { code: 'chrome_frame_changed' });
+  assert.equal(f.commands.filter(x => x.method === 'Page.captureScreenshot').length, 3, 'the extension still tried three times');
+  assert.equal(f.bridge.active(), true); assert.equal(f.client.status().state, 'connected');
+  // A page that changed document during the capture keeps the old, pausing report.
+  f.state.hook = async method => { if (method === 'Page.captureScreenshot') f.state.loader = `document-${f.commands.length}`; };
+  await assert.rejects(f.bridge.capture(), { code: 'chrome_read_unavailable' });
+  // Once the page settles, the next capture binds it.
+  f.state.hook = null;
+  const frame = await f.bridge.capture();
+  assert.equal(frame.target.scrollBound, true);
+  await f.bridge.execute(frame.target, { action: 'click', x: 500, y: 500 });
 });
 
 test('page/zoom/viewport changes reject old observations without disconnecting or sending input', async t => {
@@ -280,7 +492,7 @@ test('unsupported commands, internal pages and malformed pair codes never become
   const manifest = JSON.parse(readFileSync(new URL('../extensions/relay-tab/manifest.json', import.meta.url)));
   assert.equal(manifest.minimum_chrome_version, '120');
   assert.deepEqual(manifest.permissions, ['debugger', 'activeTab', 'storage', 'tabs', 'alarms']);
-  assert.equal(manifest.version, '0.3.4');
+  assert.equal(manifest.version, '0.3.6');
   assert.equal(manifest.externally_connectable, undefined); assert.equal(manifest.content_scripts, undefined);
 });
 

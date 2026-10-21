@@ -540,3 +540,15 @@ test("run_command describes background in one sentence, with a plain boolean the
   // Every byte is in each request of a 16k window (tests/prefix-stability.test.mjs): 615 before background existed.
   assert.ok(Buffer.byteLength(JSON.stringify(command)) <= 615, `${Buffer.byteLength(JSON.stringify(command))} bytes`);
 });
+
+test("a Chrome read that did not complete is classified by what happened, and its recovery forbids a substitute browser", async () => {
+  const { classifyFailure } = await import("../lib/failures.ts");
+  const { chromeReadFailure } = await import("../lib/chromeReadEnd.ts");
+  const ended = classifyFailure(chromeReadFailure("sharing_ended", "operation_failed"));
+  assert.equal(ended.class, "environment_changed", "the extension ending the session is not the user cancelling");
+  assert.match(ended.recovery, /Do not substitute the private browser/);
+  assert.doesNotMatch(ended.recovery, /Inspect the last action/, "nothing was done, so there is no last action to inspect");
+  assert.equal(classifyFailure(chromeReadFailure("chat_changed")).class, "cancelled", "the user's own switch is a cancellation");
+  assert.equal(classifyFailure(chromeReadFailure("sharing_ended", "action_timeout")).class, "environment_changed",
+    "the wording mentions a timeout, but the Chrome rule is checked before the generic timeout rule");
+});

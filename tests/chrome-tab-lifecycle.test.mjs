@@ -20,6 +20,7 @@ async function fixture(t, options = {}) {
         const override = await state.hook?.(method, params);
         if (override !== undefined) return override;
         if (method === 'Page.enable') return {};
+        if (method === 'Emulation.setFocusEmulationEnabled') return {};
         if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main', loaderId: state.loader, url: tab.url } } };
         if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { clientWidth: 985, clientHeight: 800, scale: 1 } };
         if (method === 'Page.captureScreenshot') return { data: Buffer.from(`fixture-image-${++state.images}`).toString('base64') };

@@ -13,7 +13,7 @@ async function fixture(t, options = {}) {
       async sendCommand(_target, method, params) {
         calls.push({ method, params }); await options.hook?.(method, params, state);
         switch (method) {
-          case 'Page.enable': return {};
+          case 'Page.enable': case 'Emulation.setFocusEmulationEnabled': return {};
           case 'Page.getFrameTree': return { frameTree: { frame: { id: 'main', loaderId: state.loader, url: tab.url }, ...(options.iframe ? { childFrames: [{ frame: { id: 'child', loaderId: state.childLoader, url: state.childUrl } }] } : {}) } };
           case 'Page.getLayoutMetrics': return { cssVisualViewport: { clientWidth: 985, clientHeight: 800, scale: 1 } };
           case 'Page.captureScreenshot': return { data: '/9j/2Q==' };
