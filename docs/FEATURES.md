@@ -139,7 +139,10 @@ the previous permission. It does not change shell-command approvals or give
 administrator access. In a terminal window (Windows Terminal, PowerShell, cmd,
 WSL, SSH and similar), typing and Enter still ask each time, because they can
 run commands; the approval says when the typed text is a command that would also
-pause a shell command in Auto mode. **Stop control** keeps the read-only stream; **Stop sharing**
+pause a shell command in Auto mode. In an editor with a terminal panel (VS Code,
+Cursor, Visual Studio, JetBrains IDEs and similar), Enter still asks each time:
+Relay cannot tell whether the terminal panel has focus, nor check the line typed
+there, so look at the window before approving. **Stop control** keeps the read-only stream; **Stop sharing**
 revokes both. The agent must inspect a fresh frame before acting and inspect the
 result afterwards. An accepted input is not proof that a page moved: the agent
 must compare the next image. Cancellation messages name the actual action and

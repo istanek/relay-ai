@@ -8,7 +8,8 @@ type Source = { id: string; name: string };
 type RestorableWindow = { token: string; name: string; application: string };
 type SourceList = { sources: Source[]; restorableWindows?: RestorableWindow[] };
 type InputApproval = "each_action" | "session";
-type ControlStatus = { controlEnabled: boolean; inputApproval?: InputApproval; terminal?: boolean };
+type ControlStatus = { controlEnabled: boolean; inputApproval?: InputApproval; terminal?: boolean; integratedTerminal?: boolean };
+const terminalKind = (status: ControlStatus) => !status.controlEnabled ? null : status.terminal === true ? "shell" : status.integratedTerminal === true ? "editor" : null;
 type ChromeReadRequest = { requestId: string; conversationId: string; botId: string; expiresAt: number; replaceSourceId?: string };
 type SharedSession = { kind: "native" | "chrome"; stream?: MediaStream; video?: HTMLVideoElement; controller: AbortController; id?: string; conversationId?: string; botId?: string; sourceId?: string; pairingId?: string; automatic?: ChromeReadRequest; paused?: boolean; pauseRequested?: boolean; timer?: ReturnType<typeof setTimeout>; requestFrame?(requestId: string): void };
 type ChromePairing = { pairingId: string; conversationId: string; botId: string; automatic?: ChromeReadRequest; controller: AbortController; timer?: ReturnType<typeof setTimeout>; expiresAt?: number };
@@ -60,8 +61,9 @@ export default forwardRef<ScreenShareHandle, {
   const [monitorExcludesApp, setMonitorExcludesApp] = useState(false);
   const [control, setControl] = useState(false);
   const [inputApproval, setInputApproval] = useState<InputApproval>("each_action");
-  // The server keeps typing and Enter in a terminal window on per-action approval (lib/sharedScreen.ts); say so here.
-  const [terminal, setTerminal] = useState(false);
+  // The server keeps typing and Enter in a terminal window, and Enter in an editor with a terminal panel, on per-action
+  // approval (lib/sharedScreen.ts); say so here.
+  const [terminal, setTerminal] = useState<"shell" | "editor" | null>(null);
   const [controlPending, setControlPending] = useState(false);
   const [modelSupportsImages, setModelSupportsImages] = useState<boolean>();
   const session = useRef<SharedSession | null>(null);
@@ -83,7 +85,7 @@ export default forwardRef<ScreenShareHandle, {
     if (automatic) void request({ action: "chromeAutoResult", ...automatic, reason: end.reason, ...(end.code ? { code: end.code } : {}) }).catch(() => {});
     if (pairing) { pairing.controller.abort(); clearTimeout(pairing.timer); }
     if (previous) { previous.controller.abort(); clearTimeout(previous.timer); previous.stream?.getTracks().forEach(track => track.stop()); if (previous.video) previous.video.srcObject = null; }
-    if (mounted.current) { setSharing(""); setPaused(false); setPreview(""); setPicker(null); setPending(false); setChromePair(null); setAutomaticPending(false); setCodeCopied(false); setForgetConfirm(false); setControl(false); setInputApproval("each_action"); setTerminal(false); setControlPending(false); }
+    if (mounted.current) { setSharing(""); setPaused(false); setPreview(""); setPicker(null); setPending(false); setChromePair(null); setAutomaticPending(false); setCodeCopied(false); setForgetConfirm(false); setControl(false); setInputApproval("each_action"); setTerminal(null); setControlPending(false); }
     const canceled = pairing ?? (previous?.pairingId && previous.conversationId && previous.botId ? { pairingId: previous.pairingId, conversationId: previous.conversationId, botId: previous.botId } : null);
     // A pairing has no share to stop yet. Its scoped cancel and a late start's
     // exact-id cleanup must never stop a replacement that connected meanwhile.
@@ -482,7 +484,7 @@ export default forwardRef<ScreenShareHandle, {
           if (fresh() && !active.pauseRequested && !controlWasPending && !controlChange.current.pending && controlChange.current.revision === controlTicket) {
             setControl(status.controlEnabled);
             setInputApproval(status.controlEnabled && status.inputApproval === "session" ? "session" : "each_action");
-            setTerminal(status.controlEnabled && status.terminal === true);
+            setTerminal(terminalKind(status));
           }
           if (fresh() && !active.pauseRequested) { active.paused = false; setPaused(false); setSharing(source.name); setPicker(null); setPreview(data); }
         } catch (error) {
@@ -536,7 +538,7 @@ export default forwardRef<ScreenShareHandle, {
       if (session.current === active && controlChange.current.revision === controlTicket) {
         setControl(status.controlEnabled);
         setInputApproval(status.controlEnabled && status.inputApproval === "session" ? "session" : "each_action");
-        setTerminal(status.controlEnabled && status.terminal === true);
+        setTerminal(terminalKind(status));
       }
     } catch (error) {
       // A lost response does not establish whether the server changed its grant.
@@ -576,7 +578,7 @@ export default forwardRef<ScreenShareHandle, {
           {offersControl && control && <div className="rs-screen-permission">
             <label><input type="checkbox" checked={inputApproval === "session"} disabled={controlPending || paused} onChange={event => void changeControl(true, event.target.checked ? "session" : "each_action")} /><span>Allow clicks, typing and keys without asking</span></label>
             <small>Only this {chromeSharing ? "tab" : "window"}, until you stop control.</small>
-            {terminal && <small role="note">This window is a terminal: typing and Enter can run commands, so they still ask each time.</small>}
+            {terminal && <small role="note">{terminal === "shell" ? "This window is a terminal: typing and Enter can run commands, so they still ask each time." : "This window can show a terminal panel: Enter can run a command there, so it still asks each time."}</small>}
           </div>}
         </div>
         {preview && <img className="rs-screen-preview" src={preview} alt="Current shared screen preview" />}

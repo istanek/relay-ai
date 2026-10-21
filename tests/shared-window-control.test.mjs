@@ -745,8 +745,33 @@ test('terminal hosts are recognised by their executable, not by a window title',
   for (const path of ['C:\\Windows\\System32\\notepad.exe','C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe','C:\\x\\cmd.exe.bak','C:\\x\\mycmd.exe',undefined,42])
     assert.equal(shellHostWindow(path),false,String(path));
   const page=readFileSync(new URL('../app/ScreenShare.tsx',import.meta.url),'utf8');
-  assert.match(page,/\{terminal && <small role="note">This window is a terminal: typing and Enter can run commands, so they still ask each time\.<\/small>\}/);
-  assert.match(page,/setTerminal\(status\.controlEnabled && status\.terminal === true\);/);
+  assert.match(page,/\{terminal && <small role="note">\{terminal === "shell" \? "This window is a terminal: typing and Enter can run commands, so they still ask each time\." : "This window can show a terminal panel: Enter can run a command there, so it still asks each time\."\}<\/small>\}/);
+  assert.match(page,/const terminalKind = \(status: ControlStatus\) => !status\.controlEnabled \? null : status\.terminal === true \? "shell" : status\.integratedTerminal === true \? "editor" : null;/);
+  assert.equal(page.match(/setTerminal\(terminalKind\(status\)\);/g)?.length,2,'both the frame and the control answers decide');
+});
+
+test('in an editor that can show a terminal panel, session input still asks for Enter, and only for Enter', async () => {
+  // Review 2026-10-21: only stand-alone terminals were recognised, so VS Code shared with session input let the agent,
+  // or text injected into what it read, type a command into its terminal panel and press Enter unasked.
+  const {bot,chat,id,calls,data}=await setup();
+  const { terminalIdeWindow } = await import('../lib/sharedScreen.ts');
+  for (const path of ['C:\\Users\\fixture\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe','C:\\x\\Code - Insiders.exe','C:\\x\\Cursor.exe',
+    'C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\Common7\\IDE\\devenv.exe','C:\\x\\idea64.exe','C:\\x\\pycharm64.exe','C:\\x\\rider64.exe'])
+    assert.equal(terminalIdeWindow(path),true,path);
+  for (const path of ['C:\\Windows\\System32\\notepad.exe','C:\\x\\codex.exe','C:\\x\\Code.exe.bak','C:\\x\\WindowsTerminal.exe',undefined])
+    assert.equal(terminalIdeWindow(path),false,String(path));
+  globalThis.__sparkWindowInput.inspect=async()=>({hwnd:'123',pid:123,executable:'C:\\Users\\fixture\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe'});
+  await setScreenControl(id,chat.id,bot.id,true,'session');
+  assert.deepEqual(screenControlStatus(chat.id,bot.id),{controlEnabled:true,inputApproval:'session',integratedTerminal:true});
+  const read=async()=>{ for (let n=0;n<2;n++) updateSharedScreen(id,chat.id,data,bot.id); return (await readSharedScreen(chat.id,undefined,bot.id)).result.frame_id; };
+  for (const [action,asks] of [[{action:'key',key:'Enter'},true],[{action:'type',text:'git status'},false],[{action:'key',key:'Tab'},false],[{action:'click',x:500,y:500},false]]) {
+    const operation=prepareScreenAction(chat.id,bot.id,{...action,frame_id:await read()});
+    assert.equal(operation.requiresApproval,asks,JSON.stringify(action));
+    if (asks) assert.match(operation.warning,/^This window can show a terminal panel, where Enter runs the line typed there, so Enter is approved one action at a time/);
+    else assert.equal(operation.warning,undefined,JSON.stringify(action));
+    operation.release();
+  }
+  assert.equal(calls.length,0);
 });
 
 test('a failing in-flight native action never revokes a replacement user grant or restores stopped control', async () => {

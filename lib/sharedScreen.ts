@@ -12,7 +12,7 @@ type Thumbnail = { width: number; height: number; pixels: Buffer };
 type ThumbnailSlot = { promise: Promise<Thumbnail | null>; value?: Thumbnail | null };
 type Share = { id: string; conversationId: string; botId?: string; source: string; chrome?: boolean; updated: number; data?: string; frameThumbnail?: ThumbnailSlot; frameTarget?: Record<string, unknown>; frameRevision: number; frameGeneration: number; pausedAt?: number;
   inputVerification?: { minimumRevision: number | null; requestId?: string }; frameWaiters?: Set<() => void>;
-  observed?: { id: string; data: string; capturedAt: number; target?: Record<string, unknown>; thumbnail?: ThumbnailSlot }; control?: { sourceId: string; target: Record<string, unknown>; abort: AbortController; staleFailures: number; expiredFailures?: number; readPauses?: number; lastReadPauseAt?: number; inputApproval: ScreenInputApproval; shellHost?: boolean }; controlRevision?: number; busy?: boolean; inputInFlight?: boolean };
+  observed?: { id: string; data: string; capturedAt: number; target?: Record<string, unknown>; thumbnail?: ThumbnailSlot }; control?: { sourceId: string; target: Record<string, unknown>; abort: AbortController; staleFailures: number; expiredFailures?: number; readPauses?: number; lastReadPauseAt?: number; inputApproval: ScreenInputApproval; shellHost?: boolean; ideHost?: boolean }; controlRevision?: number; busy?: boolean; inputInFlight?: boolean };
 // A live stream does not make an old observation actionable indefinitely.
 const ACTION_OBSERVATION_MAX_AGE = 60_000;
 const SESSION_INPUT_OBSERVATION_MAX_AGE = 15_000;
@@ -252,13 +252,19 @@ export async function readSharedScreen(conversationId: string, signal?: AbortSig
 }
 
 export function hasScreenControl(conversationId?: string, botId?: string) { return Boolean(conversationId && current(conversationId, botId)?.control); }
-export function screenControlStatus(conversationId: string, botId?: string): { controlEnabled: boolean; inputApproval: ScreenInputApproval; terminal?: true } {
+export function screenControlStatus(conversationId: string, botId?: string): { controlEnabled: boolean; inputApproval: ScreenInputApproval; terminal?: true; integratedTerminal?: true } {
   const control = current(conversationId, botId)?.control;
-  return { controlEnabled: Boolean(control), inputApproval: control?.inputApproval ?? "each_action", ...(control?.shellHost ? { terminal: true as const } : {}) };
+  return { controlEnabled: Boolean(control), inputApproval: control?.inputApproval ?? "each_action", ...(control?.shellHost ? { terminal: true as const } : {}),
+    ...(control?.ideHost ? { integratedTerminal: true as const } : {}) };
 }
 // Windows whose typed text and Enter run commands: terminal hosts, consoles and shells, by their process executable.
 const SHELL_HOSTS = /^(?:windowsterminal|wt|openconsole|conhost|cmd|powershell|powershell_ise|pwsh|wsl|wslhost|bash|sh|zsh|ssh|mintty|putty|kitty|alacritty|wezterm|wezterm-gui|tabby|hyper|conemu|conemu64|cmder)\.exe$/i;
 export const shellHostWindow = (executable: unknown) => typeof executable === "string" && SHELL_HOSTS.test(executable.split(/[\\/]/).pop() ?? "");
+// Editors with an integrated terminal panel, where Enter runs the line typed there. Relay sees only the window's
+// executable, not which panel has focus, so session input there allowed an unasked Enter into a terminal (review,
+// 2026-10-21). Enter asks in the whole window; typing alone runs nothing, because type rejects control characters.
+const TERMINAL_IDE_HOSTS = /^(?:code|code - insiders|codium|vscodium|cursor|windsurf|devenv|zed|fleet|studio64|(?:idea|pycharm|webstorm|rider|clion|goland|phpstorm|rubymine|datagrip|dataspell|rustrover)(?:64)?)\.exe$/i;
+export const terminalIdeWindow = (executable: unknown) => typeof executable === "string" && TERMINAL_IDE_HOSTS.test(executable.split(/[\\/]/).pop() ?? "");
 export async function setScreenControl(id: string, conversationId: string, botId: string, enabled: boolean, inputApproval: ScreenInputApproval = "each_action") {
   if (inputApproval !== "each_action" && inputApproval !== "session") throw new Error("Choose per-action or session approval for window input.");
   const share = current(conversationId, botId);
@@ -273,7 +279,8 @@ export async function setScreenControl(id: string, conversationId: string, botId
   const target = await host.__sparkWindowInput.inspect(source.id);
   if (current(conversationId, botId) !== share || share.controlRevision !== revision || screenPicker()?.target?.()?.id !== source.id) throw new Error("The shared window changed. Enable control again.");
   share.control = { sourceId: source.id, target, abort: new AbortController(), staleFailures: 0, inputApproval,
-    ...(source.id.startsWith("window:") && shellHostWindow(target?.executable) ? { shellHost: true } : {}) };
+    ...(source.id.startsWith("window:") && shellHostWindow(target?.executable) ? { shellHost: true } : {}),
+    ...(source.id.startsWith("window:") && terminalIdeWindow(target?.executable) ? { ideHost: true } : {}) };
 }
 
 type StaleReason = "missing_frame" | "frame_id_mismatch" | "expired" | "pixels_changed" | "read_replaced";
@@ -351,11 +358,14 @@ export function prepareScreenAction(conversationId: string, botId: string | unde
   // A session grant on a terminal let the agent, or text injected into what it read, type and Enter any command with
   // none of the checks run_command applies even in Auto mode (audit, 2026-10-21; NEXT-ROUND.md: "Terminal typing must
   // preserve command approval requirements"). There, typing and Enter always ask, and typed text that run_command
-  // would pause on says why in the approval.
-  const terminalInput = control.shellHost === true && (approvedAction.action === "type" || approvedAction.action === "key" && approvedAction.key === "Enter");
+  // would pause on says why in the approval. In an editor with a terminal panel, Enter asks.
+  const enter = approvedAction.action === "key" && approvedAction.key === "Enter";
+  const terminalInput = (control.shellHost === true && (approvedAction.action === "type" || enter)) || (control.ideHost === true && enter);
   const requiresApproval = approvedAction.action !== "scroll" && (control.inputApproval !== "session" || terminalInput);
   const commandRisk = terminalInput && approvedAction.action === "type" && approvedAction.text ? destructiveCommand(approvedAction.text) : null;
-  const warning = terminalInput ? `This window is a terminal: ${approvedAction.action === "type" ? "typed text" : "Enter"} can run a command, so it is approved one action at a time even when clicks, typing and keys are allowed for the session.${commandRisk ? ` ${commandRisk.reason} Matched: ${commandRisk.match}` : ""}` : undefined;
+  const warning = !terminalInput ? undefined : control.shellHost !== true
+    ? "This window can show a terminal panel, where Enter runs the line typed there, so Enter is approved one action at a time even when clicks, typing and keys are allowed for the session. Relay cannot tell which panel has focus or check that line: look at the window before approving."
+    : `This window is a terminal: ${approvedAction.action === "type" ? "typed text" : "Enter"} can run a command, so it is approved one action at a time even when clicks, typing and keys are allowed for the session.${commandRisk ? ` ${commandRisk.reason} Matched: ${commandRisk.match}` : ""}`;
   // Session input needs an observation at most 15 s old - 15 s that a model answering in 13-18 s could not meet. A
   // Chrome binding from extension 0.3.5 also carries the root scroll position, which the extension re-checks with the
   // document and viewport before the first input event (the bridge marks it scrollBound, electron/chrome-tab-bridge.js;
