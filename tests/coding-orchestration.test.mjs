@@ -316,6 +316,32 @@ test("a large artifact the main bot has seen is reviewed where the worker change
   assert.match(codingReviewState(p.entry.run.id).reason, /with read_file: sort\.cjs\. Read all missing lines/);
 });
 
+test("a repair worker's one-line edit does not stand in for an earlier worker's rewrite the main bot only glanced at", async () => {
+  // Review 2026-10-21: forty lines read to diagnose made the first worker's version "seen", so only the repair was reviewed.
+  const lines = Array.from({ length: 1000 }, (_, index) => `// line ${index + 1}`);
+  lines[0] = "module.exports = values => [...values].sort((a,b) => a-b);";
+  const rewritten = lines.map((line, index) => index >= 100 && index < 900 ? `// rewritten ${index + 1}` : line);
+  let w = 0;
+  const s = await setup((_body, response) => reply(response, [
+    { calls: [{ name: "write_file", args: { path: "sort.cjs", content: `${rewritten.join("\n")}\n` } }] }, { content: "Rewrote the middle." },
+    { calls: [{ name: "edit_file", args: { path: "sort.cjs", old_text: "// line 950\n", new_text: "// line 950, repaired\n" } }] }, { content: "Repaired one line." },
+  ][w++]));
+  writeFileSync(join(s.root, "sort.cjs"), `${lines.join("\n")}\n`);
+  const p = parent(s);
+  const read = (start, count) => addMessage(p.conv.id, "tool", JSON.stringify(readWorkspaceFile("sort.cjs", s.root, start, count)), { name: "read_file", runId: p.entry.run.id, state: "done" });
+  read(1, 2000);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  await dispatchCodingWorker(task, p.context);
+  read(1, 40);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  await dispatchCodingWorker({ title: "Repair line 950", prompt: "Fix the comment on line 950 of sort.cjs." }, p.context);
+  assert.equal(codingChildren(p.entry.run.id).length, 2);
+  const gap = codingReviewState(p.entry.run.id);
+  assert.equal(gap.phase, "read"); assert.match(gap.reason, /sort\.cjs \(missing lines 70-980\)/, "both workers' changes since the version the main bot read whole");
+  read(60, 930);
+  assert.equal(codingReviewState(p.entry.run.id), null);
+});
+
 test("phase reminders are keyed by worker and capped at three per parent context", async () => {
   const s = await setup(goodWorker()), p = parent(s);
   const verdict = { finalReason: "", closingStatus: "budget_exhausted", status: "completed", stagnating: false };

@@ -87,12 +87,16 @@ replace an existing task's worker. Recovery does not automatically replay a work
    partial reads count only when their combined line ranges cover the required
    lines and all hashes match. A hash returned with one line is insufficient.
    The required lines are the whole current file, except for a file over 300
-   lines whose differences from a version the parent had already read or written
-   are all explained by the worker's recorded edits: then they are the changed
-   lines with 30 lines on either side, and none for such a file the worker left
-   unchanged. A new file, a change made by a command, or an edit whose snapshot
-   was not kept requires the whole file again (2026-10-21: full re-reads of large
-   single-file demos cost 50k+ tokens per review cycle).
+   lines whose differences from a version the parent had already seen whole are
+   all explained by recorded edits: then they are the changed lines with 30
+   lines on either side, and none for such a file that is still that version.
+   Seen whole means every line read at that hash before the worker started,
+   written whole by the parent, or the parent's edit of such a version; a partial
+   read does not count. The edits are those of every worker of this attempt and
+   of the parent, so a repair worker's change does not hide an earlier worker's
+   unreviewed one. A new file, a change made by a command, or an edit whose
+   snapshot was not kept requires the whole file again (2026-10-21: full re-reads
+   of large single-file demos cost 50k+ tokens per review cycle).
 5. The parent runs its own `verify_task`, or the completion gate runs it. Passing
    fresh command checks and unchanged artifact hashes are required for completion.
    Worker prose and the worker's own verification cannot satisfy this gate. A
