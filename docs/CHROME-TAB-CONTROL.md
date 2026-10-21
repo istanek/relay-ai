@@ -86,6 +86,26 @@ positions and focus are checked before every input event. It never edits page va
 through JavaScript. Tab/blur and form submission remain separate actions; inspect
 a fresh frame after recalculation before claiming the result.
 
+## Changes in 0.3.7 (2026-10-21 audit)
+
+**Česky.** Rozšíření zmenší snímek stránky tak, aby delší strana měla nejvýš 1600 px (celý obraz,
+nic se neořízne, souřadnice 0..1000 platí dál). Na displeji s vysokým DPI byl snímek přes 2 MB,
+Relay ho odmítl jako nečitelný a sdílení pozastavil. Snímek, který je příliš velký i po zmenšení,
+se hlásí jako `image_too_large`: sdílení se pozastaví, tab zůstane připojený. Když Relay neběží nebo
+nečeká na čtení stránky, rozšíření se ptá po 4 a pak po 8 s místo stále po 2 s.
+
+**English.**
+
+- Capture: a frame whose longest side exceeds 1600 px is scaled whole (OffscreenCanvas in the
+  worker; never clipped, so normalized coordinates keep their meaning). A frame still over 2 MB is
+  not captured again within the same read; it is posted as `read_unavailable` with detail
+  `capture:image_too_large`, so an older Relay pauses as before and this one logs
+  `screen.sharing.paused` with reason `chrome_image_too_large`.
+- Watcher: a probe that Relay did not answer at all (`tryAutomaticConnect` returns
+  `unreachable: true`) doubles the next wait, 4 s then 8 s at most; any answer, including a
+  refused proof or a live session, restores 2 s. About 10,800 instead of 43,000 refused loopback
+  connections a day; a page request is still picked up within 8 s of its 40 s window.
+
 ## Changes in 0.3.6 (Relay in front of Chrome)
 
 **Česky.** Relay může zůstat v popředí a Chrome může být zakrytý nebo minimalizovaný. Windows

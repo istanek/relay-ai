@@ -54,6 +54,13 @@ page sees itself as visible and focused until sharing ends. Without rendering, a
 scroll moves the content directly instead of sending a wheel, and a screenshot that
 stalls is requested once more.
 
+Version 0.3.7 scales a captured page image so its longest side is at most 1600
+pixels, the size Relay uses for window sharing. A high-DPI screen no longer
+produces frames too large to send; a frame still too large after scaling is
+reported as `image_too_large` and pauses viewing without disconnecting the tab.
+While Relay is closed or not waiting for a page request, the extension checks at
+growing intervals up to every 8 seconds instead of every 2 seconds.
+
 The preview supports the page viewport: scroll, left click, text and a small set
 of keys. It cannot operate Chrome's address bar, OS/file dialogs or other tabs.
 Pinch zoom is unsupported; normal browser zoom and scrolling are supported.

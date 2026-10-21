@@ -2,6 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 import { getBot } from '../lib/bots.ts';
 import { createConversation, closeDb } from '../lib/db.ts';
@@ -231,6 +232,18 @@ test('a Chrome frame gap pauses stale pixels without disconnecting the paired ta
     stopSharedScreen(id); t.mock.timers.tick(60_000);
     assert.equal(bridge.active(),false,'explicit Stop is final');
   } finally { t.mock.timers.reset(); }
+});
+
+test('a frame too large to send pauses under its own name in the log',async()=>{
+  const {chat,bot,source,scope,bridge}=await setup();
+  const logs=tempWorkspace(); cleanup.push(()=>logs.cleanup()); process.env.SPARK_LOG_DIR=logs.path;
+  const id=startSharedScreen(chat.id,source.name,bot.id);
+  await request({...scope,id,action:'chromeCapture'});
+  bridge.capture=async()=>{throw Object.assign(new Error('Read unavailable'),{code:'chrome_read_unavailable',reason:'image_too_large'});};
+  assert.equal((await (await request({...scope,id,action:'chromeCapture'})).json()).paused,true);
+  const paused=readFileSync(join(logs.path,'spark-chat.log'),'utf8').trim().split('\n').map(line=>JSON.parse(line)).filter(entry=>entry.event==='screen.sharing.paused');
+  assert.deepEqual(paused.map(entry=>entry.reason),['chrome_image_too_large']);
+  assert.equal(bridge.active(),true);
 });
 
 test('a repeatedly unavailable Chrome capture waits within a bounded pause without replaying old frames',async()=>{

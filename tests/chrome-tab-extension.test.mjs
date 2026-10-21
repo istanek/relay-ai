@@ -7,7 +7,7 @@ import { createHash, createHmac } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import { createChromeTabBridge } from '../electron/chrome-tab-bridge.js';
 import { createChromeTabTrustStore } from '../electron/chrome-tab-trust.js';
-import { createRelayTabClient, allowedPage, parsePairCode, connectionErrorMessage } from '../extensions/relay-tab/client.js';
+import { createRelayTabClient, allowedPage, parsePairCode, connectionErrorMessage, jpegSize } from '../extensions/relay-tab/client.js';
 
 const origin = `chrome-extension://${'a'.repeat(32)}`;
 const rememberedToken = 't'.repeat(42) + 's';
@@ -78,10 +78,16 @@ async function setup(t, options = {}) {
     if (options.beforeFetch) await options.beforeFetch(url, init, fixture, bridge);
     return fetch(url, { ...init, headers: { ...init.headers, Origin: origin } });
   };
-  const client = createRelayTabClient({ chromeApi: fixture.api, fetchImpl: transport, commandTimeoutMs: options.commandTimeoutMs ?? 200 });
+  const client = createRelayTabClient({ chromeApi: fixture.api, fetchImpl: transport, commandTimeoutMs: options.commandTimeoutMs ?? 200, ...(options.scaleImage ? { scaleImage: options.scaleImage } : {}) });
   t.after(async () => { await client.dispose(); bridge.dispose(); });
   const pairing = await bridge.begin(); await client.connect(pairing.code);
   return { ...fixture, client, bridge, requests };
+}
+/** A JPEG that is only a header: SOI, JFIF, a baseline frame header of this size, EOI. Enough for jpegSize. */
+function jpegHeader(width, height) {
+  return Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+    0xff, 0xc0, 0x00, 0x11, 0x08, height >> 8, height & 0xff, width >> 8, width & 0xff, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01,
+    0xff, 0xd9]).toString('base64');
 }
 
 test('existing chosen tab stays selected, authenticated state is untouched, and only fixed CDP input is sent', async t => {
@@ -176,6 +182,35 @@ test('capture binds a stable page after a read-only navigation race', async t =>
   assert.equal(captures, 2, 'only read-only capture is retried');
   await f.bridge.execute(frame.target, { action: 'type', text: '42' });
   assert.equal(f.commands.filter(command => command.method === 'Input.insertText').length, 1);
+});
+
+test('a high-DPI frame is scaled whole to 1600 px; one still too large is named and keeps the tab connected', async t => {
+  // A 3840 px capture of an image-heavy page passed the 2 MB limit and paused sharing as read_unavailable (audit,
+  // 2026-10-21). Scaling the whole image keeps coordinates 0..1000 on the same viewport; nothing is clipped.
+  assert.deepEqual(jpegSize(Buffer.from(jpegHeader(3840, 2160), 'base64')), { width: 3840, height: 2160 });
+  assert.equal(jpegSize(Buffer.from('/9j/2Q==', 'base64')), null, 'no frame header: nothing to scale');
+  const scaled = [];
+  let output = jpegHeader(1600, 900);
+  const f = await setup(t, { scaleImage: async (data, width, height) => { scaled.push({ data, width, height }); return output; } });
+  f.state.hook = async method => method === 'Page.captureScreenshot' ? { data: jpegHeader(3840, 2160) } : undefined;
+  const frame = await f.bridge.capture();
+  assert.deepEqual(scaled, [{ data: jpegHeader(3840, 2160), width: 3840, height: 2160 }]);
+  assert.equal(frame.data, `data:image/jpeg;base64,${jpegHeader(1600, 900)}`);
+  await f.bridge.execute(frame.target, { action: 'click', x: 500, y: 500 });
+  const click = f.commands.find(command => command.method === 'Input.dispatchMouseEvent');
+  assert.deepEqual([click.params.x, click.params.y], [499.5, 399.5], 'the click still maps onto the CSS viewport');
+  f.state.hook = async method => method === 'Page.captureScreenshot' ? { data: jpegHeader(1600, 900) } : undefined;
+  await f.bridge.capture();
+  assert.equal(scaled.length, 1, 'a frame already within 1600 px is sent as captured');
+  f.state.hook = async method => method === 'Page.captureScreenshot' ? { data: jpegHeader(3840, 2160) } : undefined;
+  output = 'A'.repeat(2_000_000);
+  const screenshots = f.commands.filter(command => command.method === 'Page.captureScreenshot').length;
+  await assert.rejects(f.bridge.capture(), error => error.code === 'chrome_read_unavailable' && error.reason === 'image_too_large');
+  assert.equal(f.commands.filter(command => command.method === 'Page.captureScreenshot').length, screenshots + 1, 'the same page is not captured three times');
+  assert.equal(f.bridge.active(), true, 'an oversized frame pauses viewing; it does not disconnect the tab');
+  output = null;
+  f.state.hook = async method => method === 'Page.captureScreenshot' ? { data: jpegHeader(3840, 2160) } : undefined;
+  assert.equal((await f.bridge.capture()).data, `data:image/jpeg;base64,${jpegHeader(3840, 2160)}`, 'a worker that cannot scale sends the frame within the limit');
 });
 
 test('navigation between input subevents stops uncertain input while preserving viewing', async t => {
@@ -492,7 +527,7 @@ test('unsupported commands, internal pages and malformed pair codes never become
   const manifest = JSON.parse(readFileSync(new URL('../extensions/relay-tab/manifest.json', import.meta.url)));
   assert.equal(manifest.minimum_chrome_version, '120');
   assert.deepEqual(manifest.permissions, ['debugger', 'activeTab', 'storage', 'tabs', 'alarms']);
-  assert.equal(manifest.version, '0.3.6');
+  assert.equal(manifest.version, '0.3.7');
   assert.equal(manifest.externally_connectable, undefined); assert.equal(manifest.content_scripts, undefined);
 });
 
@@ -661,6 +696,21 @@ test('untrusted, absent and cancelled automatic invitations cannot inspect or at
     if (mode === 'cancelled') { await wait; await client.setAutomatic(false); release(); }
     assert.equal((await attempt).state, 'idle');
     assert.equal(fixture.queries.length, 0); assert.equal(fixture.attachments.length, 0);
+  }
+});
+
+test('an automatic probe says when Relay did not answer at all, so the watcher can back off', async t => {
+  for (const [mode, unreachable] of [['refused', true], ['no invitation', false], ['untrusted', false]]) {
+    const fixture = chromeFixture(), storage = pairingStorage({ relayPairing: { version: 1, endpoint: 'http://127.0.0.1:9000', trustToken: rememberedToken, automatic: true } });
+    fixture.api.storage = { local: storage.api };
+    const transport = rememberedTransport({ proof: body => mode === 'untrusted' ? 'x'.repeat(42) + 'w' : serverProof(body.challenge, 9000, origin, rememberedNonce, body.purpose) });
+    const fetchImpl = mode === 'refused' ? async () => { throw new TypeError('Failed to fetch'); }
+      : mode === 'no invitation' ? async () => Response.json({ error: 'Denied.' }, { status: 403 }) : transport.fetch;
+    const client = createRelayTabClient({ chromeApi: fixture.api, fetchImpl }); t.after(() => client.dispose());
+    const result = await client.tryAutomaticConnect();
+    assert.equal(result.state, 'idle', mode);
+    assert.equal(result.unreachable === true, unreachable, mode);
+    assert.equal(fixture.queries.length, 0, mode);
   }
 });
 

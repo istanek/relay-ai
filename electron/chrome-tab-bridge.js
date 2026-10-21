@@ -233,7 +233,8 @@ export function createChromeTabBridge({ onStop, onStart, trustStore, now = Date.
     reply(res, 200, {});
     if (data.ok !== true) {
       if (READ_OPERATIONS.has(pending.command.op) && data.error === 'read_unavailable') {
-        pending.finish(readFailure('read_unavailable')); return;
+        // 0.3.7 names a frame still too large after scaling in the detail only, so older Relay versions pause on it too.
+        pending.finish(readFailure(fixedDetail(data.detail) === 'capture:image_too_large' ? 'image_too_large' : 'read_unavailable')); return;
       }
       if (pending.command.op === 'execute' && data.error === 'input_interrupted') {
         // Navigation can follow the first event of an approved action. Keep the

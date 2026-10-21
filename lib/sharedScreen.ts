@@ -79,7 +79,7 @@ export function pauseSharedScreen(id: string, conversationId: string, botId?: st
 }
 function pauseShare(share: Share, reason: string) {
   if (share.pausedAt === undefined) {
-    const known = ["renderer_pause", "track_muted", "capture_timeout", "capture_unavailable", "minimized", "unavailable", "chrome_capture_gap", "chrome_read_unavailable"];
+    const known = ["renderer_pause", "track_muted", "capture_timeout", "capture_unavailable", "minimized", "unavailable", "chrome_capture_gap", "chrome_read_unavailable", "chrome_image_too_large"];
     log("warn", "screen.sharing.paused", { reason: known.includes(reason) ? reason : "unavailable", frameGeneration: share.frameGeneration, controlRevision: share.controlRevision ?? 0, controlEnabled: Boolean(share.control) });
     share.pausedAt = Date.now(); share.frameGeneration++;
   }

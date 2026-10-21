@@ -77,7 +77,8 @@ export async function screenRequest(request: Request) {
           // frame delivery clears stale images and input with a bounded pause.
           sharedScreenFrameGeneration(body.id, conversation.id, botId);
           if (code === "chrome_read_unavailable") {
-            pauseSharedScreen(body.id, conversation.id, botId, "chrome_read_unavailable");
+            const tooLarge = error && typeof error === "object" && "reason" in error && error.reason === "image_too_large";
+            pauseSharedScreen(body.id, conversation.id, botId, tooLarge ? "chrome_image_too_large" : "chrome_read_unavailable");
             return Response.json({ updated: false, paused: true, ...screenControlStatus(conversation.id, botId) }, { headers });
           }
           return Response.json({ updated: false, retrying: true, paused: !hasSharedScreen(conversation.id, botId), ...screenControlStatus(conversation.id, botId) }, { headers });
