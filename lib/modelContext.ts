@@ -4,6 +4,7 @@ import { fallbackThinking, knownBudget, knownTemplate, knownThinking, parseThink
 import { templateReasoning, type TemplateReasoning } from "./templateReasoning";
 import type { ModelThinking } from "./reasoningMenu";
 import { isLocalServerUrl } from "./localModelConnection";
+import { providerWords } from "./modelEndpointError";
 
 /** A llama.cpp chat template that renders a past turn's reasoning: "run" at least in the current tool loop, "all" also
  * across user messages (lib/reasoningEcho.ts). */
@@ -217,9 +218,9 @@ export async function menuThinking(endpoint: Endpoint, models: string[]): Promis
   return Object.keys(facts).length ? facts : undefined;
 }
 
-/** Recover only explicitly reported context capacities, never an arbitrary token count in an error. */
+/** Recover only explicitly reported context capacities, never an arbitrary token count in an error or the connection's name. */
 export function reportedContextLimit(error: unknown): number | undefined {
-  const text = String(error);
+  const text = providerWords(error);
   const raw = /(?:maximum context length(?: is| of)?|context (?:window|limit)(?: is| of)?)[^\d]{0,20}([\d,]+)/i.exec(text)?.[1]
     ?? /["']?n_ctx["']?\s*[:=]\s*(\d+)/i.exec(text)?.[1];
   return raw ? positive(Number(raw.replaceAll(",", ""))) : undefined;

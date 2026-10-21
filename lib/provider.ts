@@ -16,6 +16,7 @@ import { isTaskBudgetError } from "./taskCoordinator";
 import { assertImageInputSupported, hasImageInput, ImageInputUnsupportedError, isImageInputRejection } from "./imageInput";
 import { llamaToolSchema } from "./llamaToolSchema";
 import { InterruptedModelStreamError } from "./interruptedStream";
+import { ModelEndpointError } from "./modelEndpointError";
 import { markBudget, markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readBuild, readLlamaTimings, readOpenAiUsage, type TurnTelemetry } from "./turnTelemetry";
 import type { PastReasoning } from "./modelContext";
 import type { TemplateReasoning } from "./templateReasoning";
@@ -181,7 +182,8 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
       // Tailscale server). The run's banner reads both from here (lib/reviewPresentation.ts failureNotice). Only fetch's
       // own TypeError is the network; the task ledger's refusals keep their words.
       if (!(error instanceof TypeError)) throw error;
-      throw new Error(`Could not reach the model connection "${cfg.endpoint.label}" (${describeError(error).code ?? "connection failed"}).`, { cause: error });
+      const code = describeError(error).code ?? "connection failed";
+      throw new ModelEndpointError(`Could not reach the model connection "${cfg.endpoint.label}" (${code}).`, code, { cause: error });
     }
     if (response.ok && response.body) { if (telemetry) markHeaders(telemetry); return response; }
     const text = await response.text().catch(() => "");
@@ -237,7 +239,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     const hint = grammarRejected && projected
       ? " The tool schema was already reduced for llama.cpp, so this server build or model template rejects the tool grammar itself. From a source checkout, `node scripts/llama-grammar-check.mjs <base-url>` finds the offending tool against the loaded model."
       : "";
-    throw new Error(`Model endpoint "${cfg.endpoint.label}" returned ${response.status}. ${detail.slice(0, 500)}${hint}`);
+    throw new ModelEndpointError(`Model endpoint "${cfg.endpoint.label}" returned ${response.status}. ${detail.slice(0, 500)}${hint}`, detail.slice(0, 500));
   }
   throw new Error("Model endpoint accepted no supported request shape.");
 }

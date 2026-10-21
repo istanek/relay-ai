@@ -2,6 +2,7 @@ import { addMessage, updateMessage } from "./db";
 import { endCodeProgress } from "./codeProgress";
 import { reduceOutputReasoning, OUTPUT_RECOVERY_HINT, PROSE_CONTINUATION_HINT } from "./outputBudget";
 import { InterruptedModelStreamError } from "./interruptedStream";
+import { providerWords } from "./modelEndpointError";
 import { botIdentity } from "./botTypes";
 import { log } from "./log";
 import type { TurnConfig } from "./provider";
@@ -16,7 +17,7 @@ import type { OutputBudget, RecoveryCounters, RunContext, RunLedger, Speaker } f
  * arrive as thunks and are evaluated in the original conjunction order, so the
  * number of remainingMs() calls and SQLite reads does not change.
  */
-export const isContextRejection = (error: unknown): boolean => /context.{0,50}(length|window|limit|exceed)|too many tokens|maximum context/i.test(String(error));
+export const isContextRejection = (error: unknown): boolean => /context.{0,50}(length|window|limit|exceed)|too many tokens|maximum context/i.test(providerWords(error));
 
 export function canRecoverStream(error: unknown, gate: { aborted: boolean; final: boolean; streamRecoveries: number; round: number; maxRounds: number; summaryTimeReached: () => boolean; roundsRemaining: () => number }): error is InterruptedModelStreamError {
   return error instanceof InterruptedModelStreamError && !gate.aborted && !gate.final && gate.streamRecoveries < 1

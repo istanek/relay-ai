@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { streamTurn, resolveEndpoint, backendQuirks } from "../lib/provider.ts";
 import { sseData } from "../lib/sse.ts";
 import { fakeProvider, reply, useProvider } from "./helpers.mjs";
-import { modelContext } from "../lib/modelContext.ts";
+import { modelContext, reportedContextLimit } from "../lib/modelContext.ts";
+import { isContextRejection } from "../lib/runLoopTurn.ts";
 import { availableTools, executeTool } from "../lib/tools.ts";
 import { llamaToolSchema } from "../lib/llamaToolSchema.ts";
 const cleanups = [];
@@ -199,6 +200,22 @@ test("a refused request and an unreachable server name the connection they came 
   await assert.rejects(streamTurn([{ role: "user", content: "hi" }], cfg(), callbacks()), /^Error: Model endpoint "Test" returned 401\. \{"error"/);
   const closed = await setup(() => {}); await closed.close();
   await assert.rejects(streamTurn([{ role: "user", content: "hi" }], cfg(), callbacks()), error => /^Could not reach the model connection "Test" \(ECONNREFUSED\)\.$/.test(error.message) && error.cause instanceof Error);
+});
+
+// Review 2026-10-21: the name is the user's text. "GLM (context window 32768)" made a 401 or 429 look like a context
+// rejection, so the round was prepared again and retried, and a real one read its limit from the name.
+test("a context rejection and the limit it reports come from the server's words, never the connection's name", async () => {
+  const named = () => ({ ...cfg(), endpoint: { ...resolveEndpoint("test"), label: "GLM (context window 32768)" } });
+  const failure = () => streamTurn([{ role: "user", content: "hi" }], named(), callbacks()).then(() => null, error => error);
+  await setup((_body, response) => { response.writeHead(401); response.end('{"error":{"message":"Invalid proxy server token passed"}}'); });
+  const refused = await failure();
+  assert.match(refused.message, /^Model endpoint "GLM \(context window 32768\)" returned 401\./);
+  assert.equal(isContextRejection(refused), false);
+  await setup((_body, response) => { response.writeHead(400); response.end('{"error":{"message":"This model\'s maximum context length is 8192 tokens."}}'); });
+  const overflow = await failure();
+  assert.equal(isContextRejection(overflow), true); assert.equal(reportedContextLimit(overflow), 8192);
+  const closed = await setup(() => {}); await closed.close();
+  assert.equal(isContextRejection(await failure()), false);
 });
 
 test("llama.cpp metadata keeps system instructions first without changing tool pairs or images", async () => {
