@@ -1,5 +1,6 @@
 import { conversationFamily, db, getAgentState, getConversation, getConversationDelegation, listMessages, saveContract, savePlan, saveReasoningFrom, saveVerification } from "./db";
 import { activeRun } from "./runs";
+import { removeRunJournalFiles } from "./agentMemory";
 import { taskTransaction } from "./taskSchema";
 
 /**
@@ -28,6 +29,10 @@ export class RewindRefused extends Error {
 }
 
 const exists = (table: string) => Boolean(db().prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table));
+/** A learn_run result that saved and retired nothing (lib/learning.ts LearningOutcome); anything unreadable counts as a change. */
+function changedNoMemory(content: string) {
+  try { const outcome = JSON.parse(content) as { saved?: unknown; retired?: unknown }; return outcome.saved === 0 && outcome.retired === 0; } catch { return false; }
+}
 
 /** Why the latest exchange ending with user message `messageId` cannot be taken back, or "" when it can. */
 export function rewindRefusal(conversationId: string, messageId: string): string {
@@ -43,11 +48,21 @@ export function rewindRefusal(conversationId: string, messageId: string): string
   // A message delivered while the run was working (lib/steering.ts) is part of that run, not its start.
   if (rows.find(row => row.role === "user" && row.run_id === message.run_id) !== message) return "This message was added while the task was running; send a new message instead.";
   if (tail.some(row => row.run_id && row.run_id !== message.run_id)) return "Another task wrote after this message; send a new message instead.";
-  const called = tail.flatMap(row => row.role === "tool" ? [row.name] : (() => {
-    try { return (JSON.parse(row.tool_calls || "[]") as { function?: { name?: string } }[]).map(call => call.function?.name ?? ""); } catch { return ["unreadable"]; }
+  // learn_run is the harness's own step after a completed run (lib/execution.ts). It is written after nearly every
+  // answer that read anything - "no-new-lessons", or "unavailable" when a small model cannot answer in JSON - and only a
+  // lesson saved or a note retired outlives the exchange. Refusing every learn_run refused Edit and Regenerate for
+  // almost any answer that used a tool, saying lessons were saved when none were (review 2026-10-21).
+  const learnedNothing = new Set(tail.filter(row => row.role === "tool" && row.name === "learn_run" && changedNoMemory(row.content)).map(row => row.tool_call_id));
+  const called = tail.flatMap(row => row.role === "tool" ? (row.name === "learn_run" && learnedNothing.has(row.tool_call_id) ? [] : [row.name]) : (() => {
+    try {
+      return (JSON.parse(row.tool_calls || "[]") as { id?: string; function?: { name?: string } }[])
+        .filter(call => !(call.function?.name === "learn_run" && learnedNothing.has(call.id ?? ""))).map(call => call.function?.name ?? "");
+    } catch { return ["unreadable"]; }
   })());
   const acted = called.find(name => !READ_ONLY_TOOLS.has(name));
   if (acted !== undefined) return `This answer ${acted === "learn_run" ? "saved lessons for the bot" : "took actions"} that removing it would not undo; send a new message instead.`;
+  // A note linked to this message was saved during the exchange, whatever its rows say; its source would be lost.
+  if (db().prepare("SELECT 1 FROM agent_memories WHERE source_message_id=? LIMIT 1").get(messageId)) return "This answer saved lessons for the bot that removing it would not undo; send a new message instead.";
   const attempt = db().prepare("SELECT attempt_no, previous_run_id FROM task_attempts WHERE run_id=?").get(message.run_id) as { attempt_no: number; previous_run_id: string | null } | undefined;
   if (attempt && (attempt.attempt_no > 1 || attempt.previous_run_id)) return "A continued task cannot be edited; send a new message instead.";
   if (db().prepare("SELECT 1 FROM delegated_runs WHERE parent_run_id=? LIMIT 1").get(message.run_id)) return "This answer used other agents; send a new message instead.";
@@ -69,6 +84,10 @@ export function rewindLatestTurn(conversationId: string, messageId: string): { c
   const rows = listMessages(conversationId), at = rows.findIndex(row => row.id === messageId), message = rows[at];
   const removed = new Set(rows.slice(at).map(row => row.id)), kept = rows.slice(0, at);
   const task = (handle.prepare("SELECT task_id FROM task_attempts WHERE run_id=?").get(message.run_id) as { task_id: string } | undefined)?.task_id;
+  // The run's journal was also written to <agent home>/history and each bot's history (lib/agentMemory.ts), with the
+  // request and the answer. Deleting the run's row only took its database copy; the files kept the removed text, and a
+  // later deletion of the chat no longer finds the run to remove them by (review 2026-10-21). As the chat DELETE does.
+  removeRunJournalFiles(message.run_id);
   const removedMessages = taskTransaction(handle, () => {
     const count = handle.prepare("DELETE FROM messages WHERE conversation_id=? AND rowid >= (SELECT rowid FROM messages WHERE id=?)").run(conversationId, messageId).changes;
     if (exists("workspace_write_owners")) handle.prepare("DELETE FROM workspace_write_owners WHERE run_id=?").run(message.run_id);

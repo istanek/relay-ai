@@ -1,9 +1,10 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun, listMessages, listRuns, saveContract, saveReasoningFrom } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
+import { putAgentMemory, recordAgentJournal } from "../lib/agentMemory.ts";
 import { rewindLatestTurn, rewindRefusal } from "../lib/turnRewind.ts";
 import { prepareMessages } from "../lib/context.ts";
 import { resolveEndpoint } from "../lib/provider.ts";
@@ -115,6 +116,61 @@ test("a running task, a lesson saved, a continued task and summarised history ar
   const summarised = exchange(conversation, "Long one");
   db().prepare("INSERT INTO agent_state (conversation_id, omitted_ids) VALUES (?, ?)").run(conversation.id, JSON.stringify([summarised.asked.id]));
   assert.match(rewindRefusal(conversation.id, summarised.asked.id), /summarised/);
+});
+
+/** The two rows lib/execution.ts writes after a completed run whose bot had evidence to learn from. */
+const learnRun = (outcome, botId = "spark") => {
+  const id = `learn_fixture_${botId}`, snapshot = JSON.stringify({ id: botId });
+  return [
+    { role: "assistant", content: "", extra: { botSnapshot: snapshot, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "learn_run", arguments: "{}" } }]) } },
+    { role: "tool", content: JSON.stringify(outcome), extra: { botSnapshot: snapshot, toolCallId: id, name: "learn_run", detail: "", state: "done" } },
+  ];
+};
+
+test("an answer that used a tool can be taken back when learning after it saved nothing", async () => {
+  // Learning runs after nearly every answer that read anything and usually saves nothing; every such answer was
+  // refused as having "saved lessons" (review 2026-10-21).
+  const conversation = setup();
+  const nothing = exchange(conversation, "Search it", [...read("web_search"), ...learnRun({ saved: 0, retired: 0, status: "no-new-lessons" })]);
+  assert.equal(rewindRefusal(conversation.id, nothing.asked.id), "");
+  const response = await patch(conversation.id, { rewind: nothing.asked.id });
+  assert.equal(response.status, 200);
+  assert.equal(listMessages(conversation.id).length, 0, "its learning rows went with it");
+  const unavailable = exchange(conversation, "Read it", [...read("read_file"), ...learnRun({ saved: 0, retired: 0, status: "unavailable" })]);
+  assert.equal(rewindRefusal(conversation.id, unavailable.asked.id), "", "a small model that could not answer in JSON saved nothing either");
+});
+
+test("an answer after which lessons were saved or notes retired is still refused", () => {
+  for (const outcome of [{ saved: 1, retired: 0, status: "saved" }, { saved: 0, retired: 1, status: "saved" }, "not json"]) {
+    const conversation = setup();
+    const learned = exchange(conversation, "Teach it", [...read("web_search"), ...(typeof outcome === "string"
+      ? learnRun({}).map(row => row.role === "tool" ? { ...row, content: outcome } : row) : learnRun(outcome))]);
+    assert.match(rewindRefusal(conversation.id, learned.asked.id), /saved lessons for the bot/, JSON.stringify(outcome));
+    closeDb(); workspace.cleanup(); workspace = null;
+  }
+  // A learning call with no result row, and a note linked to the message whatever the rows say.
+  let conversation = setup();
+  const cut = exchange(conversation, "Teach it", [...read("web_search"), learnRun({ saved: 0, retired: 0 })[0]]);
+  assert.match(rewindRefusal(conversation.id, cut.asked.id), /saved lessons for the bot/);
+  conversation = createConversation("Linked", "spark");
+  const linked = exchange(conversation, "Teach it", [...read("web_search"), ...learnRun({ saved: 0, retired: 0, status: "no-new-lessons" })]);
+  putAgentMemory({ scope: "workspace", key: "learned:fixture", value: "A lesson saved during this exchange." }, workspace.path, { conversationId: conversation.id, runId: linked.run.id });
+  assert.match(rewindRefusal(conversation.id, linked.asked.id), /saved lessons for the bot/);
+});
+
+test("taking an exchange back removes its journal files, which the chat's deletion could no longer find", () => {
+  // The journal's files carry the request and the answer; the run row they are found by goes with the exchange.
+  const conversation = setup();
+  const first = exchange(conversation, "KEPT-REQUEST");
+  const latest = exchange(conversation, "PASTED-BY-MISTAKE", [{ role: "assistant", content: "An answer." }, ...learnRun({ saved: 0, retired: 0, status: "no-new-lessons" }, "fixer")]);
+  for (const run of [first.run, latest.run]) recordAgentJournal(run.id);
+  const home = process.env.SPARK_AGENT_HOME;
+  const files = id => [join(home, "history", `${id}.md`), join(home, "bots", "spark", "history", `${id}.md`), join(home, "bots", "fixer", "history", `${id}.md`)].filter(path => existsSync(path));
+  assert.equal(files(latest.run.id).length, 3, "the shared copy, and one per bot that spoke");
+  assert.match(readFileSync(files(latest.run.id)[0], "utf8"), /PASTED-BY-MISTAKE/);
+  rewindLatestTurn(conversation.id, latest.asked.id);
+  assert.deepEqual(files(latest.run.id), [], "no copy of the removed text is left on disk");
+  assert.equal(files(first.run.id).length, 2, "the kept exchange's journal stays");
 });
 
 test("the latest finished exchange offers Edit and Regenerate, which take it back before sending again", () => {
