@@ -5,7 +5,7 @@ export const STAGE_LABELS: Record<string, string> = {
   control_shared_window: "Controlling your shared window",
   computer_info: "Checking this computer", computer_files: "Reading an allowed folder",
   google_list_accounts: "Checking Google account access",
-  gmail_search: "Searching Gmail", gmail_read_messages: "Reading selected emails", gmail_read_thread: "Reading an email thread",
+  gmail_search: "Searching Gmail", gmail_read_messages: "Reading selected emails", gmail_read_thread: "Reading an email thread", gmail_read_attachment: "Reading an email attachment",
   drive_search: "Searching Google Drive", drive_read_document: "Reading a Google document",
   calendar_list_calendars: "Listing Google calendars", calendar_list_events: "Reading calendar events",
   handoff_to_bot: "Handing off to a teammate",
@@ -34,7 +34,7 @@ export const STAGE_LABELS: Record<string, string> = {
 export const STAGE_ICONS: Record<string, string> = {
   read_chrome_tab: "globe",
   computer_info: "chart", computer_files: "folder",
-  google_list_accounts: "list", gmail_search: "search", gmail_read_messages: "docs", gmail_read_thread: "docs",
+  google_list_accounts: "list", gmail_search: "search", gmail_read_messages: "docs", gmail_read_thread: "docs", gmail_read_attachment: "docs",
   drive_search: "search", drive_read_document: "docs", calendar_list_calendars: "list", calendar_list_events: "list",
   ensure_runtime: "chart",
   install_skill: "docs",
@@ -72,7 +72,7 @@ export const TOOL_GROUPS: { id: string; label: string; note: string; tools: stri
   { id: "memory", label: "Memory and history", note: "Long-term notes, the shared profile, past chats and conversation history.", tools: ["memory", "user_profile", "history_recall", "session_search"] },
   { id: "planning", label: "Planning and checks", note: "The plan, the task contract and completion checks.", tools: ["update_plan", "set_task_contract", "verify_task"] },
   { id: "setup", label: "Setup and integrations", note: "MCP servers, skills and their installation.", tools: ["mcp_list_servers", "mcp_list_tools", "mcp_call", "install_mcp_server", "install_skill", "read_skill"] },
-  { id: "accounts", label: "Google accounts", note: "Gmail, Drive and Calendar through granted accounts.", tools: ["google_list_accounts", "gmail_search", "gmail_read_messages", "gmail_read_thread", "drive_search", "drive_read_document", "calendar_list_calendars", "calendar_list_events"] },
+  { id: "accounts", label: "Google accounts", note: "Gmail, Drive and Calendar through granted accounts.", tools: ["google_list_accounts", "gmail_search", "gmail_read_messages", "gmail_read_thread", "gmail_read_attachment", "drive_search", "drive_read_document", "calendar_list_calendars", "calendar_list_events"] },
 ];
 export const ALL_TOOL_NAMES: ReadonlySet<string> = new Set(TOOL_GROUPS.flatMap(group => group.tools));
 /** The tool names of the named groups, in catalog-independent order. */

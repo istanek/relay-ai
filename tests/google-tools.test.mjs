@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { crc32 } from "node:zlib";
+import sharp from "sharp";
 import { createGoogleToolRunner, googleToolDefinitions, googleToolService } from "../lib/googleWorkspaceTools.ts";
 
 const account = { email: "reader@example.test", calendarIds: ["primary", "team@example.test"] };
@@ -14,11 +16,44 @@ function setup(handler, connected = account) {
     const value = await handler(url, calls.length, init);
     return value instanceof Response ? value : Response.json(value);
   } });
-  return { calls, run: (name, args = {}, signal) => run(name, { account_id: "account-1", ...args }, signal) };
+  return { calls, run: (name, args = {}, signal, caller) => run(name, { account_id: "account-1", ...args }, signal, caller) };
 }
+/** A one-page PDF with a text layer (the same shape tests/attachment-files.test.mjs uploads). */
+function textPdf(value) {
+  const stream = `BT /F1 18 Tf 20 60 Td (${value}) Tj ET`;
+  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 100] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+  let out = "%PDF-1.4\n";
+  const offsets = objects.map((object, index) => { const offset = Buffer.byteLength(out); out += `${index + 1} 0 obj\n${object}\nendobj\n`; return offset; });
+  const xref = Buffer.byteLength(out);
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map(offset => `${String(offset).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, "latin1");
+}
+/** A minimal DOCX: an uncompressed ZIP with the three parts a reader needs. */
+function docx(value) {
+  const files = {
+    "[Content_Types].xml": '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+    "_rels/.rels": '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+    "word/document.xml": `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>${value}</w:t></w:r></w:p></w:body></w:document>`,
+  };
+  const locals = [], centrals = [];
+  let offset = 0;
+  for (const [name, content] of Object.entries(files)) {
+    const data = Buffer.from(content), path = Buffer.from(name), local = Buffer.alloc(30), central = Buffer.alloc(46);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt32LE(crc32(data), 14); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(path.length, 26);
+    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6); central.writeUInt32LE(crc32(data), 16); central.writeUInt32LE(data.length, 20); central.writeUInt32LE(data.length, 24); central.writeUInt16LE(path.length, 28); central.writeUInt32LE(offset, 42);
+    locals.push(local, path, data); centrals.push(central, path); offset += 30 + path.length + data.length;
+  }
+  const directory = Buffer.concat(centrals), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(Object.keys(files).length, 8); end.writeUInt16LE(Object.keys(files).length, 10); end.writeUInt32LE(directory.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, directory, end]);
+}
+const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
 test("Google tool catalog is read-only and rejects unknown tools and arguments before transport", async () => {
-  assert.deepEqual(googleToolDefinitions.map(tool => tool.function.name), ["gmail_search", "gmail_read_messages", "gmail_read_thread", "drive_search", "drive_read_document", "calendar_list_calendars", "calendar_list_events"]);
+  assert.deepEqual(googleToolDefinitions.map(tool => tool.function.name), ["gmail_search", "gmail_read_messages", "gmail_read_thread", "gmail_read_attachment", "drive_search", "drive_read_document", "calendar_list_calendars", "calendar_list_events"]);
+  assert.equal(googleToolService("gmail_read_attachment"), "gmail");
   assert.equal(googleToolService("gmail_search"), "gmail"); assert.equal(googleToolService("constructor"), undefined);
   const { run, calls } = setup(() => { throw new Error("Unexpected network request"); });
   await assert.rejects(run("gmail_search", { query: "test", url: "https://evil.test" }), /Unknown.*argument/);
@@ -47,14 +82,28 @@ test("Gmail search fetches only requested metadata and preserves opaque paginati
 test("Gmail thread reads inline plain MIME, bounds content and never downloads attachments", async () => {
   const message = { id: "m1", threadId: "t1", payload: { mimeType: "multipart/mixed", parts: [
     { mimeType: "multipart/alternative", parts: [plain("Plain body čau"), { mimeType: "text/html", body: { data: encode("<p>Duplicate HTML</p>") } }] },
-    { filename: "private.pdf", mimeType: "application/pdf", body: { attachmentId: "attachment-one" } },
+    { partId: "1", filename: "private.pdf", mimeType: "application/pdf", body: { attachmentId: "attachment-one", size: 2048 } },
   ] } };
   const { run, calls } = setup(() => ({ messages: [message, { id: "m2", threadId: "t1", payload: plain("a".repeat(20_000)) }] }));
   const { result } = await run("gmail_read_thread", { thread_id: "t1" });
   assert.equal(calls.length, 1); assert.equal(calls[0].url.searchParams.get("format"), "full");
-  assert.equal(result.messages[0].text, "Plain body čau"); assert.deepEqual(result.messages[0].attachments, ["private.pdf"]);
+  // Listed with the partId gmail_read_attachment takes, never fetched by a thread read.
+  assert.equal(result.messages[0].text, "Plain body čau"); assert.deepEqual(result.messages[0].attachments, [{ partId: "1", filename: "private.pdf", mimeType: "application/pdf", size: 2048 }]);
   assert.equal(result.messages[1].text.length, 12_000); assert.equal(result.truncated, true);
   assert.match(result.attachmentNote, /not fetched/);
+});
+
+test("Gmail names the attachment reader only to a bot whose toolset has it", async () => {
+  const message = { id: "m1", threadId: "t1", payload: { mimeType: "multipart/mixed", parts: [plain("See attached"),
+    { partId: "1", filename: "report.pdf", mimeType: "application/pdf", body: { attachmentId: "attachment-one", size: 2048 } }] } };
+  for (const [name, args] of [["gmail_read_messages", { message_ids: ["m1"] }], ["gmail_read_thread", { thread_id: "t1" }]]) {
+    const { run } = setup(() => name === "gmail_read_thread" ? { messages: [message] } : message);
+    assert.match((await run(name, args)).result.attachmentNote, /read one with gmail_read_attachment/);
+    assert.match((await run(name, args, undefined, { offers: tool => tool === "gmail_read_attachment" })).result.attachmentNote, /read one with gmail_read_attachment/);
+    const { result } = await run(name, args, undefined, { offers: tool => tool !== "gmail_read_attachment" });
+    assert.doesNotMatch(result.attachmentNote, /gmail_read_attachment/); assert.match(result.attachmentNote, /cannot read them: if one matters, say it was not read/);
+    assert.equal(result.messages[0].attachments[0].filename, "report.pdf", "the listing itself stays");
+  }
 });
 
 test("Gmail completeness uses the cursor and exact query, never an approximate count", async () => {
@@ -145,13 +194,121 @@ test("Drive search preserves native Google Docs source links", async () => {
   assert.equal(result.files[0].url, "https://docs.google.com/document/d/doc-1/edit");
 });
 
-test("Drive refuses unsupported binary formats and disabled exports without fetching bytes", async () => {
-  for (const mimeType of ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.google-apps.spreadsheet", "application/vnd.google-apps.shortcut"]) {
+test("Drive refuses unsupported formats, disabled exports and oversized files without fetching bytes", async () => {
+  for (const mimeType of ["application/zip", "application/vnd.google-apps.drawing", "application/vnd.google-apps.shortcut", "image/png"]) {
     const { run, calls } = setup(() => ({ name: "Private", mimeType }));
-    await assert.rejects(run("drive_read_document", { file_id: "doc-1" }), /not supported yet/); assert.equal(calls.length, 1);
+    await assert.rejects(run("drive_read_document", { file_id: "doc-1" }), /not supported\. Native Google Docs, Sheets and Slides/); assert.equal(calls.length, 1);
   }
-  const { run, calls } = setup(() => ({ mimeType: "application/vnd.google-apps.document", capabilities: { canDownload: false } }));
-  await assert.rejects(run("drive_read_document", { file_id: "doc-1" }), /disabled/); assert.equal(calls.length, 1);
+  for (const mimeType of ["application/vnd.google-apps.document", "application/pdf"]) {
+    const { run, calls } = setup(() => ({ mimeType, capabilities: { canDownload: false } }));
+    await assert.rejects(run("drive_read_document", { file_id: "doc-1" }), /disabled/); assert.equal(calls.length, 1);
+  }
+  const { run, calls } = setup(() => ({ name: "Scan archive.pdf", mimeType: "application/pdf", size: String(10 * 1024 * 1024 + 1) }));
+  await assert.rejects(run("drive_read_document", { file_id: "doc-1" }), /Scan archive\.pdf is 10\.0 MB; PDF and DOCX files up to 10\.0 MB/); assert.equal(calls.length, 1);
+});
+
+test("Drive reads uploaded PDF and DOCX through the document reader, whole and bounded", async () => {
+  for (const [mimeType, bytes, expected] of [["application/pdf", textPdf("Quarterly plan for Prague"), "[page 1]\nQuarterly plan for Prague"], [DOCX, docx("Board minutes čau"), "Board minutes čau"]]) {
+    const { run, calls } = setup((_url, call) => call === 1 ? { id: "doc-1", name: "Report", mimeType, size: String(bytes.length) } : new Response(bytes, { headers: { "content-type": mimeType } }));
+    const outcome = await run("drive_read_document", { file_id: "doc-1" });
+    assert.equal(outcome.result.text, expected); assert.equal(outcome.result.truncated, false); assert.equal(outcome.images, undefined);
+    assert.equal(calls.length, 2); assert.equal(calls[1].url.pathname, "/drive/v3/files/doc-1"); assert.equal(calls[1].url.searchParams.get("alt"), "media");
+    assert.equal(outcome.result.url, "https://drive.google.com/file/d/doc-1/view");
+  }
+  // A damaged file says so instead of passing parser internals on.
+  const broken = setup((_url, call) => call === 1 ? { name: "Broken.pdf", mimeType: "application/pdf" } : new Response("not a pdf", { headers: { "content-type": "application/pdf" } }));
+  await assert.rejects(broken.run("drive_read_document", { file_id: "doc-1" }), /Broken\.pdf could not be read as PDF; it may be damaged or password-protected/);
+  // A file larger than its metadata said is cut off by the stream, not parsed half-read.
+  const lying = setup((_url, call) => call === 1 ? { name: "Big.pdf", mimeType: "application/pdf", size: "100" } : new Response(new Uint8Array(10 * 1024 * 1024 + 1), { headers: { "content-type": "application/pdf" } }));
+  await assert.rejects(lying.run("drive_read_document", { file_id: "doc-1" }), /safe size limit/);
+});
+
+test("Drive exports Sheets as CSV of the first sheet and Slides as text, with their own source links", async () => {
+  for (const [mimeType, exported, link] of [["application/vnd.google-apps.spreadsheet", "text/csv", "spreadsheets"], ["application/vnd.google-apps.presentation", "text/plain", "presentation"]]) {
+    const { run, calls } = setup((_url, call) => call === 1 ? { id: "doc-1", name: "Deck", mimeType } : new Response("Region,Sales\nPrague,12", { headers: { "content-type": `${exported}; charset=utf-8` } }));
+    const { result } = await run("drive_read_document", { file_id: "doc-1" });
+    assert.equal(calls[1].url.pathname, "/drive/v3/files/doc-1/export"); assert.equal(calls[1].url.searchParams.get("mimeType"), exported);
+    assert.equal(result.text, "Region,Sales\nPrague,12"); assert.equal(result.url, `https://docs.google.com/${link}/d/doc-1/edit`);
+    if (exported === "text/csv") assert.match(result.coverage, /only the first sheet/); else assert.equal(result.coverage, undefined);
+  }
+  const wrong = setup((_url, call) => call === 1 ? { mimeType: "application/vnd.google-apps.spreadsheet" } : new Response("<html>", { headers: { "content-type": "text/html" } }));
+  await assert.rejects(wrong.run("drive_read_document", { file_id: "doc-1" }), /unexpected document format/);
+});
+
+test("Gmail reads a listed attachment by partId through attachments.get, and refuses others before downloading", async () => {
+  const attachmentId = `ANGjdJ_${"x".repeat(400)}`, pdf = textPdf("Invoice 2026-104");
+  const message = { id: "m1", threadId: "t1", payload: { mimeType: "multipart/mixed", partId: "", parts: [
+    { partId: "0", mimeType: "text/plain", body: { data: encode("See attached") } },
+    { partId: "1", filename: "invoice.pdf", mimeType: "application/octet-stream", body: { attachmentId, size: pdf.length } },
+    { partId: "2", filename: "notes.csv", mimeType: "text/csv", body: { data: encode("a,b\n1,2"), size: 7 } },
+    { partId: "3", filename: "archive.zip", mimeType: "application/zip", body: { attachmentId: "zip-1", size: 100 } },
+    { partId: "4", filename: "huge.pdf", mimeType: "application/pdf", body: { attachmentId: "huge-1", size: 10 * 1024 * 1024 + 1 } },
+  ] } };
+  const { run, calls } = setup(url => url.pathname.includes("/attachments/") ? { attachmentId, size: pdf.length, data: pdf.toString("base64url") } : message);
+  const { result, images } = await run("gmail_read_attachment", { message_id: "m1", part_id: "1" });
+  assert.equal(result.text, "[page 1]\nInvoice 2026-104"); assert.equal(result.filename, "invoice.pdf"); assert.equal(result.mimeType, "application/pdf");
+  assert.equal(result.threadId, "t1"); assert.match(result.url, /#all\/t1$/); assert.equal(images, undefined);
+  assert.deepEqual(calls.map(call => call.url.pathname), ["/gmail/v1/users/me/messages/m1", `/gmail/v1/users/me/messages/m1/attachments/${attachmentId}`]);
+  assert.equal(calls[0].url.searchParams.get("format"), "full");
+  // Data Gmail returned inline needs no second request.
+  const inline = await run("gmail_read_attachment", { message_id: "m1", part_id: "2" });
+  assert.equal(inline.result.text, "a,b\n1,2"); assert.equal(calls.length, 3);
+  await assert.rejects(run("gmail_read_attachment", { message_id: "m1", part_id: "3" }), /archive\.zip \(application\/zip\) is not a format this reads/);
+  await assert.rejects(run("gmail_read_attachment", { message_id: "m1", part_id: "4" }), /huge\.pdf is 10\.0 MB/);
+  await assert.rejects(run("gmail_read_attachment", { message_id: "m1", part_id: "0" }), /no attachment with that partId/);
+  await assert.rejects(run("gmail_read_attachment", { message_id: "m1", part_id: "9" }), /no attachment with that partId/);
+  assert.equal(calls.length, 7, "each refusal read only the message, never the attachment");
+  for (const part_id of ["../1", "1/attachments", "a"]) await assert.rejects(run("gmail_read_attachment", { message_id: "m1", part_id }), /part_id must be/);
+  await assert.rejects(run("gmail_read_attachment", { message_id: "../m1", part_id: "1" }), /resource ID/);
+  assert.equal(calls.length, 7);
+});
+
+test("Gmail image attachments come back as checked, resized pictures; a malformed attachment ID is never requested", async () => {
+  // Wider than the model view: what reaches the model is decoded and scaled down, never the bytes as they came.
+  const png = await sharp({ create: { width: 3000, height: 600, channels: 3, background: "#2a6" } }).png().toBuffer();
+  const truncated = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000", "hex");
+  const message = { id: "m1", threadId: "t1", payload: { partId: "", mimeType: "multipart/mixed", parts: [
+    { partId: "1", filename: "photo.png", mimeType: "image/png", body: { attachmentId: "img-1", size: png.length } },
+    { partId: "2", filename: "drawing.svg", mimeType: "image/svg+xml", body: { attachmentId: "svg-1", size: 10 } },
+    { partId: "3", filename: "odd.pdf", mimeType: "application/pdf", body: { attachmentId: "bad/../id", size: 10 } },
+    { partId: "4", filename: "broken.png", mimeType: "image/png", body: { attachmentId: "img-2", size: truncated.length } },
+  ] } };
+  const { run, calls } = setup(url => url.pathname.endsWith("/img-2") ? { data: truncated.toString("base64url") } : url.pathname.includes("/attachments/") ? { data: png.toString("base64url") } : message);
+  const { result, images } = await run("gmail_read_attachment", { message_id: "m1", part_id: "1" });
+  assert.equal(images.length, 1); assert.equal(images[0].kind, "image"); assert.equal(images[0].mime, "image/webp");
+  const viewed = await sharp(Buffer.from(images[0].data.split(",")[1], "base64")).metadata();
+  assert.equal(viewed.format, "webp"); assert.equal(viewed.width, 1536); assert.equal(viewed.height, 307);
+  assert.match(images[0].note, /3000 × 600; model view 1536 × 307/);
+  assert.deepEqual(result.pictures, ["photo.png"]); assert.equal(result.text, "");
+  await assert.rejects(run("gmail_read_attachment", { message_id: "m1", part_id: "2" }), /not a format this reads/);
+  await assert.rejects(run("gmail_read_attachment", { message_id: "m1", part_id: "3" }), /invalid response/);
+  // Bytes that only claim to be a picture are refused, not handed on.
+  await assert.rejects(run("gmail_read_attachment", { message_id: "m1", part_id: "4" }), /Gmail: broken\.png: Image could not be decoded safely/);
+  assert.equal(calls.filter(call => call.url.pathname.includes("/attachments/")).length, 2);
+});
+
+test("Pictures reach only a model that takes images: an image is refused before download, a scan says why it cannot be read", async () => {
+  const png = await sharp({ create: { width: 40, height: 30, channels: 3, background: "#000" } }).png().toBuffer(), scan = textPdf("");
+  const message = { id: "m1", threadId: "t1", payload: { partId: "", mimeType: "multipart/mixed", parts: [
+    { partId: "1", filename: "photo.png", mimeType: "image/png", body: { attachmentId: "img-1", size: png.length } },
+    { partId: "2", filename: "scan.pdf", mimeType: "application/pdf", body: { attachmentId: "pdf-1", size: scan.length } },
+    { partId: "3", filename: "notes.txt", mimeType: "text/plain", body: { data: encode("Plain notes"), size: 11 } },
+  ] } };
+  let asked = 0;
+  const textOnly = { acceptsImages: async () => { asked++; return false; } }, vision = { acceptsImages: async () => true };
+  const { run, calls } = setup(url => url.pathname.endsWith("/img-1") ? { data: png.toString("base64url") } : url.pathname.endsWith("/pdf-1") ? { data: scan.toString("base64url") } : message);
+  await assert.rejects(run("gmail_read_attachment", { message_id: "m1", part_id: "1" }, undefined, textOnly), /Gmail: photo\.png is an image, and this model does not take images\. Choose an image-capable model/);
+  assert.equal(calls.filter(call => call.url.pathname.includes("/attachments/")).length, 0, "nothing was downloaded");
+  await assert.rejects(run("gmail_read_attachment", { message_id: "m1", part_id: "2" }, undefined, textOnly), /Gmail: scan\.pdf has no text layer, so it can only be read as pictures of its pages, and this model does not take images/);
+  // Text needs no image input, and nobody asks.
+  asked = 0;
+  assert.equal((await run("gmail_read_attachment", { message_id: "m1", part_id: "3" }, undefined, textOnly)).result.text, "Plain notes"); assert.equal(asked, 0);
+  const scanned = await run("gmail_read_attachment", { message_id: "m1", part_id: "2" }, undefined, vision);
+  assert.deepEqual(scanned.result.pictures, ["scan.pdf (page 1)"]); assert.equal(scanned.images[0].mime, "image/webp"); assert.match(scanned.images[0].note, /^scanned, 1 page; /);
+
+  const drive = setup(url => url.searchParams.get("alt") === "media" ? new Response(scan, { headers: { "content-type": "application/pdf" } }) : { id: "doc-1", name: "Scan", mimeType: "application/pdf", size: String(scan.length) });
+  await assert.rejects(drive.run("drive_read_document", { file_id: "doc-1" }, undefined, textOnly), /Google Drive: Scan has no text layer.*does not take images/);
+  assert.equal((await drive.run("drive_read_document", { file_id: "doc-1" }, undefined, vision)).images[0].mime, "image/webp");
 });
 
 test("Drive text streaming stops at the byte budget and clearly marks truncation", async () => {

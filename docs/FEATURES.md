@@ -341,7 +341,10 @@ fresh checks itself before completion, even when the worker reports success.
 ### Google Workspace
 
 Gmail, Drive and Docs, Calendar — **read and search only**. Nothing sends mail, edits a document
-or creates an event. Access is per-account and per-bot, and a bot may not forward one account's
+or creates an event. It reads Google Docs, Slides and Sheets (the first sheet), PDF and Word files
+in Drive, and the PDF, Word, text and picture attachments of an email, up to 10 MB each. Pictures (an image
+attachment, the pages of a scanned PDF) need a model that takes images; another model says it cannot read them,
+and the chat goes on working. Access is per-account and per-bot, and a bot may not forward one account's
 contents to another bot unless the task needs it.
 
 ### Images
@@ -405,6 +408,16 @@ nothing in an answer can be read as a command.
 Install a skill (a packaged set of instructions) or connect an MCP server, and its tools become
 available to the bots you give them to. The agent can install these itself, with your approval,
 from documentation it has actually read.
+
+**Servers that sign in with OAuth** (most hosted ones) show **Sign in** in Settings > Accounts and
+MCP. It opens the server's own sign-in page in your browser; when you approve, the app registers
+itself with the server and keeps the tokens encrypted on this computer, renewing them as they expire.
+Nothing is typed into the chat. A server whose sign-in does not let apps register themselves, or does
+not use PKCE, says so and stays unconnected; use a bearer token if it offers one. **Sign out** forgets
+the tokens here and asks the server to revoke them. When the server stops accepting the sign-in, it shows
+**Needs sign-in** with **Sign in** again; when only its sign-in server did not answer, it keeps the sign-in
+and says to try later. A sign-in you finish while an agent is working does not interrupt it. Sign-in needs
+the desktop app.
 
 **ComfyUI is already there, switched off.** Settings > Accounts and MCP lists it, pointed at the
 usual `http://127.0.0.1:8188`. Start ComfyUI, choose Edit, turn on **Enabled for agent** and save,

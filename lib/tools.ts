@@ -283,6 +283,14 @@ const received = (value: unknown) => value === null ? "null" : Array.isArray(val
 const EMPTY_MEANS_DEFAULT: Record<string, string[]> = { list_files: ["path"], search_files: ["path"], read_skill: ["file"] };
 const blank = (value: unknown) => typeof value === "string" && !value.trim();
 
+/** Whether the speaking model takes images, as its server reports it (lib/modelContext.ts); unknown counts as yes. */
+async function modelTakesImages(context: ToolContext): Promise<boolean> {
+  const { resolveEndpoint, contextLimit } = await import("./provider");
+  const { modelContext } = await import("./modelContext");
+  const endpoint = resolveEndpoint(context.endpoint || context.bot?.endpoint);
+  return (await modelContext(endpoint, context.model || context.bot?.model || endpoint.model || "", contextLimit(endpoint), context.signal)).supportsImages !== false;
+}
+
 export const executeTool: ToolRunner = async (name, args, context) => {
   args = structuredClone(args);
   context.signal?.throwIfAborted();
@@ -327,7 +335,9 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   if (googleService) {
     const accountId = String(args.account_id);
     assertGoogleToolAccess(accountId, googleService, context.conversationId, context.bot?.id);
-    const outcome = await executeGoogleTool(name, args, context.signal);
+    // A Gmail result names the attachment reader only to a bot that has it, and a picture reaches only a model that takes it.
+    const outcome = await executeGoogleTool(name, args, context.signal, {
+      offers: tool => availableTools(context.bot, context.conversationId).some(item => item.function.name === tool), acceptsImages: () => modelTakesImages(context) });
     context.signal?.throwIfAborted();
     assertGoogleToolAccess(accountId, googleService, context.conversationId, context.bot?.id);
     recordGoogleSource(context.conversationId, accountId, googleService);
@@ -549,17 +559,11 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     }
     case "view_shared_screen": {
       pinBrowserTarget(context.conversationId, context.bot?.id);
-      const { resolveEndpoint, contextLimit } = await import("./provider");
-      const { modelContext } = await import("./modelContext");
-      const endpoint = resolveEndpoint(context.endpoint || context.bot?.endpoint);
-      if ((await modelContext(endpoint, context.model || context.bot?.model || endpoint.model || "", contextLimit(endpoint), context.signal)).supportsImages === false) throw new Error("This model does not support images. Choose an image-capable model in the model picker, then read the screen again.");
+      if (!(await modelTakesImages(context))) throw new Error("This model does not support images. Choose an image-capable model in the model picker, then read the screen again.");
       return readSharedScreen(context.conversationId, context.signal, context.bot?.id);
     }
     case "read_chrome_tab": {
-      const { resolveEndpoint, contextLimit } = await import("./provider");
-      const { modelContext } = await import("./modelContext");
-      const endpoint = resolveEndpoint(context.endpoint || context.bot?.endpoint);
-      if ((await modelContext(endpoint, context.model || context.bot?.model || endpoint.model || "", contextLimit(endpoint), context.signal)).supportsImages === false) throw new Error("This model does not support images. Choose an image-capable model before reading the Chrome tab.");
+      if (!(await modelTakesImages(context))) throw new Error("This model does not support images. Choose an image-capable model before reading the Chrome tab.");
       if (!context.bot?.id) throw new Error("Choose the active bot before reading a Chrome tab.");
       const screen = await readChromeTab({ ...context, botId: context.bot.id });
       pinBrowserTarget(context.conversationId, context.bot.id);

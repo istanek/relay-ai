@@ -365,6 +365,8 @@ function apiService(url: URL): GoogleService {
   if ([...url.searchParams.keys()].some(key => ["access_token", "oauth_token", "$method", "method", "callback"].includes(key.toLowerCase()))) throw new Error("Google API URL is not allowed.");
   if (/\/(send|modify|trash|untrash|batchDelete|batchModify)$/.test(url.pathname)) throw new Error("Google API URL is not allowed.");
   if (["gmail.googleapis.com", "www.googleapis.com"].includes(url.hostname) && /^\/gmail\/v1\/users\/me\/(messages|threads)(\/[A-Za-z0-9_-]+)?$/.test(url.pathname)) return "gmail";
+  // users.messages.attachments.get, the one read gmail_read_attachment adds.
+  if (["gmail.googleapis.com", "www.googleapis.com"].includes(url.hostname) && /^\/gmail\/v1\/users\/me\/messages\/[A-Za-z0-9_-]+\/attachments\/[A-Za-z0-9_-]+$/.test(url.pathname)) return "gmail";
   if (["www.googleapis.com", "drive.googleapis.com"].includes(url.hostname) && /^\/drive\/v3\/files(\/[A-Za-z0-9_-]+(\/export)?)?$/.test(url.pathname)) return "drive";
   if (["www.googleapis.com", "calendar.googleapis.com"].includes(url.hostname) && (/^\/calendar\/v3\/users\/me\/calendarList$/.test(url.pathname) || /^\/calendar\/v3\/calendars\/[^/]+\/events$/.test(url.pathname))) return "calendar";
   throw new Error("Google API URL is not allowed.");

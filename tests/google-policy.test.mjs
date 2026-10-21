@@ -112,6 +112,35 @@ test("successful reads record provenance and revocation blocks context before a 
   assert.equal(calls, 1);
 });
 
+test("Gmail reads follow the calling bot's toolset and the run model's image input", async () => {
+  const { account, conversation } = setup();
+  const values = new Map();
+  globalThis.__sparkChatGoogleSecureStorage = { isAvailable: () => true, encrypt: value => { const key = `encrypted-${values.size}`; values.set(key, value); return key; }, decrypt: key => values.get(key) };
+  writeGoogleCredential(account.id, { accessToken: "fixture-token", refreshToken: "fixture-refresh", expiresAt: Date.now() + 3600000 });
+  const message = { id: "m1", threadId: "t1", payload: { partId: "", mimeType: "multipart/mixed", parts: [
+    { partId: "0", mimeType: "text/plain", body: { data: Buffer.from("See attached").toString("base64url") } },
+    { partId: "1", filename: "photo.png", mimeType: "image/png", body: { attachmentId: "img-1", size: 100 } }] } };
+  const downloads = [];
+  globalThis.fetch = async url => {
+    const address = new URL(String(url));
+    // The run's model server (llama.cpp /props) says the model has no image input.
+    if (address.pathname === "/props") return Response.json({ modalities: { vision: false } });
+    if (address.hostname !== "gmail.googleapis.com") return new Response("", { status: 404 });
+    if (address.pathname.includes("/attachments/")) { downloads.push(address.pathname); return Response.json({ data: "" }); }
+    return Response.json(message);
+  };
+  await withGoogleRun(conversation.id, "spark", async () => {
+    const bot = getBot(), read = context => executeTool("gmail_read_messages", { account_id: account.id, message_ids: ["m1"] }, { conversationId: conversation.id, ...context });
+    assert.match((await read({ bot })).result.data.attachmentNote, /read one with gmail_read_attachment/);
+    // A toolset saved before gmail_read_attachment existed keeps its list, and its results do not send the bot to it.
+    const listed = (await read({ bot: { ...bot, tools: ["gmail_read_messages"] } })).result.data.attachmentNote;
+    assert.doesNotMatch(listed, /gmail_read_attachment/); assert.match(listed, /cannot read them/);
+    await assert.rejects(executeTool("gmail_read_attachment", { account_id: account.id, message_id: "m1", part_id: "1" }, { conversationId: conversation.id, bot }),
+      /Gmail: photo\.png is an image, and this model does not take images/);
+    assert.deepEqual(downloads, [], "the picture was refused before any bytes moved");
+  });
+});
+
 test("worker access is the parent/recipient intersection and survives Continue", async () => {
   const { account, conversation, save } = setup();
   account.grants.find(grant => grant.botId === "researcher").services.push("gmail"); save();

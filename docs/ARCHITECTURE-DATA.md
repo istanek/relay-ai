@@ -456,9 +456,10 @@ isolated tests. The production runner uses the real Google transport.
 | --- | --- |
 | `google_list_accounts` | Only accounts/services authorized for this run; identifiers and email, no credentials. |
 | `gmail_search` | Up to 20 results; Gmail search syntax; message IDs plus bounded headers/snippet metadata, not just a count. |
-| `gmail_read_thread` | At most 20 messages; bounded extracted plain text, at most 12,000 characters/message within a 60,000-character total. Does not mark read; no remote images or attachment contents. |
+| `gmail_read_thread` | At most 20 messages; bounded extracted plain text, at most 12,000 characters/message within a 60,000-character total. Does not mark read; no remote images. Attachments are listed (partId, filename, type, size), not fetched. |
+| `gmail_read_attachment` | One listed attachment by message ID and `partId`. The message is read first; type and size are checked before `users.messages.attachments.get` (the only added allowlisted path). PDF/DOCX via `lib/extract.ts`, text decoded, PNG/JPEG/GIF/WebP returned as pictures; at most 10 MB, read whole; text bounded to 60,000 characters. Every picture (an image, a scan's pages) passes `attachmentImageEvidence` (`lib/imageEvidence.ts`: decoded, type-checked, at most 1536 px a side, WebP); for a model whose server reports no image input an image is refused before download and a scan with an explanation, since a picture in the history would fail every later turn. |
 | `drive_search` | Literal phrase escaped into the fixed Drive query; up to 25 files; metadata/links and page token. No arbitrary raw query. |
-| `drive_read_document` | Native Google Docs or uploaded plain text only; respects download/export restriction. PDF, DOCX, Sheets and Slides are unsupported. Bounded streamed text and explicit truncation. |
+| `drive_read_document` | Respects download/export restriction. Native Docs and Slides export as `text/plain`, Sheets as `text/csv` (first sheet only, stated in `coverage`); uploaded plain text streams with truncation; uploaded PDF and DOCX up to 10 MB are downloaded whole (`alt=media`, size checked from metadata first and while streaming) and read by `lib/extract.ts`, a scan as up to five page pictures, checked and refused like `gmail_read_attachment`'s. Other types are refused before any bytes move. |
 | `calendar_list_calendars` | At most 100 calendars/page with enabled flag. |
 | `calendar_list_events` | Selected calendars only; up to 50 events/page; explicit RFC3339 time bounds, positive interval no more than 366 days, recurring instances/timezones retained. |
 
@@ -664,8 +665,38 @@ remain errors in the result.
 after user-requested setup. It refuses secret values in the agent-facing setup
 path, preserves an existing different configuration, and tests readiness by
 discovering tools rather than invoking a server action. Requirements needing
-credentials remain visibly incomplete. Generic MCP OAuth is **not implemented**;
-an OAuth configuration is saved as `needs_oauth`, not claimed connected.
+credentials remain visibly incomplete. An OAuth configuration is saved as
+`needs_oauth` and never claimed connected until the user signs in.
+
+[`lib/mcpOAuth.ts`](../lib/mcpOAuth.ts) implements MCP OAuth 2.1 sign-in for
+remote (HTTP/SSE) servers through the SDK's `auth()`. Settings → Sign in probes
+the server for its `WWW-Authenticate` challenge (resource metadata URL and
+scope), discovers the protected-resource (RFC 9728) and authorization-server
+(RFC 8414) metadata, refuses a server that does not advertise PKCE `S256` or
+whose endpoints are not HTTPS (plain HTTP only when the MCP server itself is on
+loopback), registers a public client (RFC 7591, `token_endpoint_auth_method:
+none`) for a one-use `http://127.0.0.1:<port>/callback` listener, and opens the
+authorization URL through the main-process bridge
+`__sparkChatOpenMcpAuthorization` (https, or http to loopback, only). The
+callback checks Host, path, one-use state and an RFC 9207 `iss`, then exchanges
+the code with the PKCE verifier and the RFC 8707 resource. Client registration,
+tokens and discovered metadata are one record per server in the settings table
+(`mcp_oauth.v1.<id>`), encrypted with the OS key store bridge that
+`lib/secretStore.ts` uses and bound to the exact MCP URL; without that store
+sign-in is refused. A connection only refreshes on 401 (serialized per server,
+so a rotating refresh token is spent once); it never registers a client or opens
+a browser, and a refused refresh leaves the server as `needs_oauth`. So does a
+server that turns the saved tokens away even after a refresh, or with no refresh
+token to try: the record is marked refused (`refusedAt`), no longer counts as
+signed in and is kept, unsent, only so removal can still revoke it. A refresh
+that got no answer or a server error keeps the sign-in and says so. A bearer
+token saved before the server was switched to OAuth is never sent with it. A
+sign-in that completes while an agent runs leaves the open session in place
+(its requests read the new tokens) until the first connection made with no agent
+running. Editing the URL or authentication, Sign out and removal forget the
+record and attempt RFC 7009 revocation. Not supported: servers without dynamic
+client registration (pre-registered client IDs), client ID metadata documents,
+and stdio servers.
 
 [`lib/mcpRuntime.ts`](../lib/mcpRuntime.ts) prepares private Node/npx or
 Python/uvx helper environments for recognized launchers. npm install scripts

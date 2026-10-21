@@ -130,6 +130,13 @@ function installSecureStorage() {
     if (url.origin !== "https://accounts.google.com" || url.pathname !== "/o/oauth2/v2/auth" || url.username || url.password) throw new Error("Invalid Google authorization URL.");
     await shell.openExternal(url.toString());
   };
+  // An MCP server's own sign-in page (lib/mcpOAuth.ts): its host is the server's choice, so only the scheme is fixed.
+  // openExternal hands any scheme to the OS, and a custom protocol handler is not a web page.
+  globalThis.__sparkChatOpenMcpAuthorization = async value => {
+    const url = new URL(value), local = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+    if (!(url.protocol === "https:" || (url.protocol === "http:" && local)) || url.username || url.password) throw new Error("Invalid MCP authorization URL.");
+    await shell.openExternal(url.toString());
+  };
 }
 
 /** An ephemeral port, so two copies of the app never fight over one. */
