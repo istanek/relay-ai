@@ -21,6 +21,7 @@ import ApprovalMode from "./ApprovalMode";
 import CodingWorkerActivity from "./CodingWorkerActivity";
 import Dictation from "./Dictation";
 import { useDialogFocus } from "./useDialogFocus";
+import { deferredDeletes } from "@/lib/undoableDelete";
 import { ATTACHMENT_ACCEPT } from "@/lib/attachmentTypes";
 import AgentProfile from "./AgentProfile";
 import { ExportObsidianButton } from "./ObsidianSettings";
@@ -150,6 +151,9 @@ function AttachmentChips({ items, onRemove }: { items: Attachment[]; onRemove?: 
     </ul>
   );
 }
+
+/** A chat on its way out (lib/undoableDelete.ts): wasActive reopens it on Undo. */
+type PendingChatDelete = { id: string; title: string; forget: boolean; wasActive: boolean };
 
 type ChatTurnProps = {
   turn: Turn; bot: BotProfile; historical: boolean; canContinue: boolean;
@@ -1089,8 +1093,28 @@ export default function Home() {
    * Deleting a chat does not unlearn what it taught: `agent_memories` keeps its rows and only forgets where they
    * came from, which is the point of a memory that outlives a chat - and a surprise to anybody who deleted the chat
    * to be rid of what was in it. So a chat that taught something asks first and offers to forget it too. One that
-   * taught nothing has nothing to say, and goes straight away as it always did.
+   * taught nothing has nothing to say, and goes straight away.
+   *
+   * Either way it leaves the list at once and is deleted UNDO_DELETE_MS later, with Undo until then: one click on ×
+   * used to delete the chat, its runs and its undo snapshots for good (lib/undoableDelete.ts, audit 2026-10-21).
    */
+  const removeRef = useRef(removeConversation);
+  useLayoutEffect(() => { removeRef.current = removeConversation; });
+  const [pendingDelete, setPendingDelete] = useState<PendingChatDelete | null>(null);
+  const deletes = useMemo(() => deferredDeletes<PendingChatDelete>(item => void removeRef.current(item.id, item.forget), setPendingDelete), []);
+  useEffect(() => {
+    // A window closing within the Undo time still deletes what was asked; keepalive lets the request outlive the page.
+    const leave = () => { const item = deletes.take(); if (item) void fetch(`/api/conversations/${encodeURIComponent(item.id)}${item.forget ? "?forget=1" : ""}`, { method: "DELETE", keepalive: true }).catch(() => {}); };
+    window.addEventListener("pagehide", leave);
+    return () => window.removeEventListener("pagehide", leave);
+  }, [deletes]);
+  const scheduleRemove = useCallback((item: Omit<PendingChatDelete, "wasActive">) => {
+    const wasActive = activeIdRef.current === item.id;
+    // The chat being read leaves the screen with it, as after a deletion; Undo opens it again.
+    if (wasActive) { detachView(); setActiveId(null); }
+    deletes.schedule({ ...item, wasActive });
+  }, [deletes, detachView, setActiveId]);
+  const undoRemove = () => { const item = deletes.undo(); if (item?.wasActive) void openConversation(item.id); };
   const askToRemove = useCallback(async (id: string, title: string) => {
     if (running || !canLeaveEditor()) return;
     let learned = { memories: 0, keys: [] as string[] };
@@ -1098,10 +1122,10 @@ export default function Home() {
       const response = await fetch(`/api/conversations/${id}?memories=1`, { cache: "no-store" });
       if (response.ok) learned = await response.json();
     } catch { /* Unreadable: delete as before rather than block on a count. */ }
-    if (!learned.memories) { void removeConversation(id); return; }
+    if (!learned.memories) { scheduleRemove({ id, title, forget: false }); return; }
     setForgetToo(false);
     setChatToDelete({ id, title, memories: learned.memories, keys: learned.keys || [] });
-  }, [running, canLeaveEditor, removeConversation]);
+  }, [running, canLeaveEditor, scheduleRemove]);
 
   useEffect(() => {
     const timer = setInterval(() => void loadConversations(), 2000);
@@ -1343,7 +1367,7 @@ export default function Home() {
             <button type="button" className="sp-rail-item" aria-current={tasksOpen ? "page" : undefined} onClick={() => openBotTasks()}><Glyph name="list" /><span>Tasks</span></button>
             <button type="button" className="sp-rail-item" aria-expanded={teamOpen} onClick={() => setTeamOpen(true)} disabled={botSaving || routingBusy || (running && !runId)}><Glyph name="spark" /><span>Your team</span></button>
             <div className="sp-rail-label sp-bot-chat-label"><BotAvatar bot={activeBot} />{activeBot.name} chats</div>
-            {conversations.filter(conversation => (conversation.bot_id || "spark") === activeBotId || conversation.handoffBotIds?.includes(activeBotId)).map((conversation) =>
+            {conversations.filter(conversation => conversation.id !== pendingDelete?.id && ((conversation.bot_id || "spark") === activeBotId || conversation.handoffBotIds?.includes(activeBotId))).map((conversation) =>
               renaming === conversation.id ? (
                 <form key={conversation.id} className="sp-rename-form" onSubmit={event => { event.preventDefault(); void commitRename(conversation.id); }}>
                 <input
@@ -1545,7 +1569,7 @@ export default function Home() {
           </p>
           <footer>
             <button type="button" data-autofocus onClick={() => setChatToDelete(null)}>Cancel</button>
-            <button type="button" className="sp-delete-model-confirm" onClick={() => { const target = chatToDelete; setChatToDelete(null); void removeConversation(target.id, forgetToo); }}>
+            <button type="button" className="sp-delete-model-confirm" onClick={() => { const target = chatToDelete; setChatToDelete(null); scheduleRemove({ id: target.id, title: target.title, forget: forgetToo }); }}>
               {forgetToo ? "Delete and forget" : "Delete chat"}
             </button>
           </footer>
@@ -1609,6 +1633,7 @@ export default function Home() {
         </div>
       )}
 
+      {pendingDelete && <div className="sp-undo-toast" role="status"><span>Deleted “{pendingDelete.title}”{pendingDelete.forget ? " and what it taught" : ""}.</span><button type="button" onClick={undoRemove}>Undo</button><button type="button" className="sp-undo-now" onClick={deletes.flush}>Delete now</button></div>}
       {chatSearchOpen && <ChatSearch onSelect={openSearchResult} onClose={() => setChatSearchOpen(false)} />}
     </ResizableChatLayout>
     </CodeReviewContext.Provider>

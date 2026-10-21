@@ -123,6 +123,11 @@
 .pf-run-notice[data-tone="error"] { border-color: #6c363f; }
 .pf-run-notice[data-tone="warning"] { border-color: #6b5a2c; }
 .pf-run-notice p { margin: 0; }
+/* A deleted chat's last ten seconds: Undo (lib/undoableDelete.ts). */
+.pf-undo-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 14px; max-width: min(520px, calc(100vw - 32px)); padding: 10px 12px 10px 16px; border: 1px solid var(--pf-border); border-radius: 10px; background: var(--pf-surface); color: var(--pf-text); box-shadow: 0 10px 30px #0006; font-size: 13px; }
+.pf-undo-toast > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-undo-toast > button { flex-shrink: 0; border: 1px solid var(--pf-accent); border-radius: 7px; background: none; color: var(--pf-accent); padding: 5px 12px; font: inherit; font-weight: 600; cursor: pointer; }
+.pf-undo-toast > .pf-undo-now { border-color: transparent; color: var(--pf-muted); font-weight: 400; }
 .pf-approval { border: 1px solid #6b598f; background: #292333; border-radius: 12px; padding: 15px 18px; margin-bottom: 12px; overflow-y: auto; min-height: 0; }
 .pf-approval-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 7px; }
 .pf-approval-heading .pf-eyebrow { color: var(--pf-accent); font-size: 9px; }

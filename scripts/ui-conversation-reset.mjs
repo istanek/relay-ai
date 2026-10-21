@@ -159,8 +159,10 @@ try {
   await bot("Elon").click(); await page.getByText("partial reply", { exact: true }).waitFor();
   holdList = true;
   await waitFor(() => pendingList, "A pre-delete sidebar response must be held");
-  await page.getByRole("button", { name: "Delete partial task", exact: true }).click(); await clean();
-  assert.ok(deleted.includes("partial")); assert.equal(await input.inputValue(), "");
+  // A deleted chat waits ten seconds for Undo (lib/undoableDelete.ts); Delete now in its toast sends it at once.
+  const deleteNow = () => page.getByRole("button", { name: "Delete now", exact: true }).click();
+  await page.getByRole("button", { name: "Delete partial task", exact: true }).click(); await deleteNow(); await clean();
+  await waitFor(() => deleted.includes("partial"), "Delete now must send the DELETE"); assert.equal(await input.inputValue(), "");
   await capture("deleted-chat-clean.png");
   await pendingList(); pendingList = null;
   await page.waitForTimeout(150);
@@ -177,14 +179,14 @@ try {
 
   // A stopped image action with an unknown outcome keeps its evidence until the user explicitly reviews it.
   await open("stopped-image");
-  await page.getByRole("button", { name: "Delete stopped-image task", exact: true }).click();
-  const recovery = page.getByRole("dialog", { name: "Review before deleting chat", exact: true });
+  await page.getByRole("button", { name: "Delete stopped-image task", exact: true }).click(); await deleteNow();
+  const recovery =page.getByRole("dialog", { name: "Review before deleting chat", exact: true });
   await recovery.waitFor(); assert.ok((await recovery.innerText()).includes(unknownReason));
   assert.ok((await recovery.innerText()).includes("generate_image"));
   assert.deepEqual(reviewedRuns, [], "Attempting deletion must not automatically release an unknown action");
   await recovery.getByRole("button", { name: "Cancel deletion", exact: true }).last().click();
   assert.ok(snapshots.has("stopped-image")); assert.deepEqual(reviewedRuns, []);
-  await page.getByRole("button", { name: "Delete stopped-image task", exact: true }).click(); await recovery.waitFor();
+  await page.getByRole("button", { name: "Delete stopped-image task", exact: true }).click(); await deleteNow(); await recovery.waitFor();
   await recovery.getByRole("button", { name: "Open chat to inspect", exact: true }).click();
   await recovery.waitFor({ state: "hidden" }); await page.getByText("stopped-image reply", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Review and finish deleting", exact: true }).click(); await recovery.waitFor();
@@ -199,7 +201,7 @@ try {
   await open("forget-image"); await page.getByRole("button", { name: "Delete forget-image task", exact: true }).click();
   const confirmation = page.getByRole("dialog", { name: "Delete chat", exact: true }); await confirmation.waitFor();
   await confirmation.getByRole("checkbox", { name: "Also forget what was learned here", exact: true }).check();
-  await confirmation.getByRole("button", { name: "Delete and forget", exact: true }).click(); await recovery.waitFor();
+  await confirmation.getByRole("button", { name: "Delete and forget", exact: true }).click(); await deleteNow(); await recovery.waitFor();
   await recovery.getByRole("button", { name: "Open chat to inspect", exact: true }).click();
   await recovery.waitFor({ state: "hidden" }); await page.getByText("forget-image reply", { exact: true }).waitFor();
   await page.locator(".sp-receipt > summary").click();
@@ -212,13 +214,13 @@ try {
   assert.ok(deleteAttempts.filter(attempt => attempt.id === "forget-image").every(attempt => attempt.forget), "Recovery must preserve the selected memory deletion scope");
 
   // Other server conflicts retain their actionable reason instead of the old generic retry message.
-  await open("delete-denied"); await page.getByRole("button", { name: "Delete delete-denied task", exact: true }).click();
+  await open("delete-denied"); await page.getByRole("button", { name: "Delete delete-denied task", exact: true }).click(); await deleteNow();
   await page.getByText("Stop the running agent and its workers before deleting this conversation.", { exact: true }).waitFor();
   assert.ok(snapshots.has("delete-denied")); assert.equal(await recovery.count(), 0);
 
   // DELETE can finish after the user has already selected a different chat.
   await open("delete-race"); holdDelete = "delete-race";
-  await page.getByRole("button", { name: "Delete delete-race task", exact: true }).click();
+  await page.getByRole("button", { name: "Delete delete-race task", exact: true }).click(); await deleteNow();
   await waitFor(() => pendingDelete, "DELETE must be waiting");
   await open("other"); await pendingDelete(); pendingDelete = null;
   await rail("delete-race").waitFor({ state: "hidden" });

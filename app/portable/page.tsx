@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useReducer, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "@/lib/chatView";
@@ -8,6 +8,7 @@ import { toTurns, type ConversationSnapshot, type Turn } from "@/lib/chatTurns";
 import { sseData } from "@/lib/sse";
 import { detectLanguage } from "@/lib/responseLanguage";
 import { CONTINUE_PROMPT, continuePrompt, runNotice } from "@/lib/reviewPresentation";
+import { deferredDeletes } from "@/lib/undoableDelete";
 import type { Attachment, Conversation, StreamEvent } from "@/lib/types";
 import PortableSettings from "./PortableSettings";
 import PortableApproval from "./PortableApproval";
@@ -189,6 +190,29 @@ export default function PortablePage() {
     }
   };
 
+  // One click on × deleted at once. The chat now leaves the list and is deleted UNDO_DELETE_MS later, with Undo until
+  // then (lib/undoableDelete.ts, audit 2026-10-21); the chat on screen leaves it as after a deletion.
+  const removeRef = useRef(removeConversation);
+  removeRef.current = removeConversation;
+  const [pendingDelete, setPendingDelete] = useState<{ chat: Conversation; wasActive: boolean } | null>(null);
+  const deletes = useMemo(() => deferredDeletes<{ chat: Conversation; wasActive: boolean }>(item => void removeRef.current(item.chat), setPendingDelete), []);
+  useEffect(() => {
+    const leave = () => { const item = deletes.take(); if (item) void fetch(`/api/conversations/${encodeURIComponent(item.chat.id)}`, { method: "DELETE", keepalive: true }).catch(() => {}); };
+    window.addEventListener("pagehide", leave);
+    return () => window.removeEventListener("pagehide", leave);
+  }, [deletes]);
+  const scheduleRemove = (chat: Conversation) => {
+    if (deleteLock.current || (activeIdRef.current === chat.id ? busy || sendLock.current : chat.running)) return;
+    const wasActive = activeIdRef.current === chat.id;
+    if (wasActive) {
+      void screenShare.current?.stop({ reason: "chat_changed" });
+      navigation.current++; activeIdRef.current = null; setActiveId(null); setDraft(""); setImages([]);
+      dispatch({ type: "detach" }); following.current = true;
+    }
+    deletes.schedule({ chat, wasActive });
+  };
+  const undoRemove = () => { const item = deletes.undo(); if (item?.wasActive && config) void loadConversation(item.chat.id, config.bot.id); };
+
   const attachImages = async (files: File[], clipboard = false) => {
     if (!files.length || busy || uploadLock.current || view.conversationLoading || deletingActive || !config?.configured) return;
     if (files.length + images.length > 20) { setError("Attach at most 20 images."); return; }
@@ -286,16 +310,17 @@ export default function PortablePage() {
   if (startupError) return <main className="pf-shell pf-unavailable"><div className="pf-empty-mark"><Shield /></div><h1>Fixer is unavailable</h1><p role="alert">{startupError}</p><p>Open the app with its portable launcher, then try again.</p><button onClick={() => location.reload()}>Retry</button></main>;
   if (!config) return <main className="pf-shell pf-unavailable"><div className="pf-empty-mark"><Shield /></div><p role="status">Opening Fixer…</p></main>;
   const title = view.openedConversation?.title || "New chat";
+  const listed = conversations.filter(chat => chat.id !== pendingDelete?.chat.id);
   return <main className="pf-shell">
     <aside className="pf-sidebar"><div className="pf-brand"><span className="pf-brand-mark"><FixerAvatar image={config.bot.avatarImage} /></span><div><strong>{config.bot.name}</strong><span>PORTABLE</span></div></div>
       <button type="button" className="pf-new-chat" disabled={busy} onClick={newChat}><span aria-hidden="true">＋</span> New chat</button>
       <span className="pf-eyebrow pf-history-label">CONVERSATIONS</span>
-      <nav className="pf-history" aria-label="Conversations">{conversations.length ? conversations.map(chat => {
+      <nav className="pf-history" aria-label="Conversations">{listed.length ? listed.map(chat => {
         const running = activeId === chat.id ? busy : chat.running;
         const deleting = deletingId === chat.id;
         return <div key={chat.id} className="pf-history-row" aria-busy={deleting || undefined}>
           <button type="button" className="pf-history-open" disabled={busy || deleting} aria-current={activeId === chat.id ? "page" : undefined} onClick={() => { setDraft(""); void loadConversation(chat.id, config.bot.id); }}><span>{chat.title}</span>{running && <i aria-label="Running" />}</button>
-          <button type="button" className="pf-icon-button pf-history-delete" aria-label={`Delete chat: ${chat.title}`} disabled={Boolean(running) || deletingId !== null} onClick={() => void removeConversation(chat)}>
+          <button type="button" className="pf-icon-button pf-history-delete" aria-label={`Delete chat: ${chat.title}`} disabled={Boolean(running) || deletingId !== null} onClick={() => scheduleRemove(chat)}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
           </button>
         </div>;
@@ -337,6 +362,7 @@ export default function PortablePage() {
         <div className="pf-composer-note"><span>Enter to send · Shift+Enter for a new line · Ctrl+V pastes an image</span><span>{config.bot.computerAccess.commands === "ask" ? "Every command asks" : "Read-only"}</span></div>
       </div>
     </section>
+    {pendingDelete && <div className="pf-undo-toast" role="status"><span>Deleted “{pendingDelete.chat.title}”.</span><button type="button" onClick={undoRemove}>Undo</button><button type="button" className="pf-undo-now" onClick={deletes.flush}>Delete now</button></div>}
     {settings && <PortableSettings config={config} onClose={() => setSettings(false)} onSaved={next => { setConfig(next); setSettings(false); setError(""); }} />}
   </main>;
 }

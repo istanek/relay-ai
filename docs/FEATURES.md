@@ -40,6 +40,9 @@ or make your own, up to 20.
 | **Fixer** | Computer diagnostics, Windows ARM64 compatibility, installation troubleshooting and repairs you approve. Starts read-only. |
 
 The bot menu in the header switches between them, and each keeps its own list of conversations.
+**×** beside a chat removes it from the list at once and deletes it ten seconds later; until then
+**Undo** at the bottom of the window brings it back, and **Delete now** deletes it straight away.
+Fixer's chat list works the same way.
 The settings icon beside the bot opens its profile, instructions, model, collaboration and tools tabs.
 The header activity overview shows working tasks, new results and approvals needing attention;
 select an entry to open its chat. **Your team** and **Tasks** are also available in the sidebar.

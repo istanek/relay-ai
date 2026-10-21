@@ -105,7 +105,7 @@ An approved command runs with your normal Windows account privileges. The read-o
 
 ## Files and portability
 
-The conversation list has a small **×** beside each chat. A running chat must be stopped before deletion. Deleting another chat keeps the current draft; failed deletion leaves the chat in place. The exported Fixer portrait is included in the chat, app window and executable icon.
+The conversation list has a small **×** beside each chat. It removes the chat from the list at once and deletes it ten seconds later; **Undo** brings it back until then and **Delete now** deletes it straight away. A running chat must be stopped before deletion. Deleting another chat keeps the current draft; failed deletion leaves the chat in place. The exported Fixer portrait is included in the chat, app window and executable icon.
 
 A fresh complete export receives a unique export ID and prepares a separate local copy. Keep its runtime, launcher and manifests together; do not mix files from different builds. Existing local copies keep their chats and settings. To restore a connection into a new copy, import the encrypted connection JSON with its export password.
 
