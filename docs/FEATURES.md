@@ -111,6 +111,9 @@ current frame to the bot before its first answer. You can ask to summarize the
 visible article without repeating "look at my shared screen". Explicitly supplied
 material takes precedence, and the bot must obtain missing portions before claiming
 to have read a whole article.
+In a long screen-sharing chat, once the context fills, earlier frames are named
+instead of sent again, before any earlier message is shortened or dropped. The
+newest frames keep their pixels.
 The Windows picker labels windows with their application when available and lists
 minimized windows separately. Returning to the open picker refreshes the list;
 already selectable windows do not also appear under Restore. **Restore** opens only

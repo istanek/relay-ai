@@ -26,10 +26,36 @@ import { log } from "./log";
 export function estimateTokens(messages: Message[]): number {
   let images = 0;
   const text = JSON.stringify(messages, (key, value) => {
-    if (key === "image_url") { images += 1; return { url: "[image]" }; }
+    if (key === "image_url") { images += imageTokens(typeof value?.url === "string" ? value.url : ""); return { url: "[image]" }; }
     return value;
   });
-  return Math.ceil(Buffer.byteLength(text, "utf8") / 3) + images * 4096;
+  return Math.ceil(Buffer.byteLength(text, "utf8") / 3) + images;
+}
+
+/**
+ * One image's tokens, from the size in its own header: about one per 750 pixels (Qwen-VL's 28-pixel patches and Claude's
+ * published rate agree) plus some framing, never above the flat 4,096 every image used to count. A frame the app prepared
+ * (lib/imageEvidence.ts) is a WebP at most 1536 px on its longer edge, about 1,800 tokens: at 4,096 a screen-sharing run's
+ * estimate was 37% above what the server counted (2026-10-20, 73,684 against 53,864), and compaction started early.
+ * An image whose header says nothing usable keeps the flat figure.
+ */
+export function imageTokens(url: string): number {
+  const size = imageSize(url);
+  return size ? Math.min(4096, Math.max(128, Math.ceil(size.width * size.height / 750) + 64)) : 4096;
+}
+function imageSize(url: string): { width: number; height: number } | null {
+  const comma = url.indexOf(",");
+  if (!url.startsWith("data:") || comma < 0 || !url.slice(0, comma).endsWith(";base64")) return null;
+  const head = Buffer.from(url.slice(comma + 1, comma + 65), "base64");
+  let size: { width: number; height: number } | null = null;
+  if (head.length >= 24 && head.readUInt32BE(0) === 0x89504e47 && head.toString("ascii", 12, 16) === "IHDR") size = { width: head.readUInt32BE(16), height: head.readUInt32BE(20) };
+  else if (head.length >= 30 && head.toString("ascii", 0, 4) === "RIFF" && head.toString("ascii", 8, 12) === "WEBP") {
+    const chunk = head.toString("ascii", 12, 16);
+    if (chunk === "VP8X") size = { width: 1 + head.readUIntLE(24, 3), height: 1 + head.readUIntLE(27, 3) };
+    else if (chunk === "VP8 " && head[23] === 0x9d && head[24] === 0x01 && head[25] === 0x2a) size = { width: head.readUInt16LE(26) & 0x3fff, height: head.readUInt16LE(28) & 0x3fff };
+    else if (chunk === "VP8L" && head[20] === 0x2f) { const bits = head.readUInt32LE(21); size = { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 }; }
+  }
+  return size && size.width > 0 && size.height > 0 && size.width <= 65535 && size.height <= 65535 ? size : null;
 }
 
 export function reducerConfig() {
@@ -81,7 +107,8 @@ async function reduceObservations(conversationId: string, handles: string[], sig
   return rows.length;
 }
 
-type ArgumentArchive = { handle: string; content: string };
+/** tool: what the archive records, when it is not a recorded call's arguments (a packed image frame). */
+type ArgumentArchive = { handle: string; content: string; tool?: string };
 /** A unit as a compaction step packs it: its observations and its large recorded write/edit arguments as excerpts.
  * handles: observations it packs; archives: argument archives it creates or packs. */
 type Packing = { messages: Message[]; packed: number; handles: string[]; archives: ArgumentArchive[] };
@@ -113,6 +140,12 @@ function argumentArchive(call: ToolCall, messageId: string, conversationId: stri
     note: "Original requested arguments, not proof of execution or current file contents. Check the matching tool result and read the current file before editing." });
   for (const field of large) args[field] = historicalArgumentReference(handle);
   return { handle, content, call: { ...call, function: { ...call.function, arguments: JSON.stringify(args) } } };
+}
+
+/** The record of a tool image's packed view: its marker that the frame is named, not carried, in this conversation. */
+function frameArchive(conversationId: string, attachmentId: string, tool: string, name: string): ArgumentArchive {
+  return { handle: `frame_${createHash("sha256").update(`${conversationId}\0${attachmentId}`).digest("hex")}`, tool: "tool_image_frame",
+    content: JSON.stringify({ kind: "tool_image_frame", attachment_id: attachmentId, tool, name, note: "The pixels of this tool image are no longer sent with each request. They are not in this record." }) };
 }
 
 /**
@@ -163,6 +196,7 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
   // impossible (the forced pass in planContext), so withholding `pack` here is what makes that true rather
   // than a comment: an attachment the user just sent reaches the model whole or the request fails loudly.
   const newestUserId = [...rows].reverse().find(row => row.role === "user")?.id;
+  const newestToolRow = [...rows].reverse().find(row => row.role === "assistant" && row.tool_calls)?.id;
   let pending = current && !current.runId && current.block ? current.block : undefined;
   if (pending !== undefined && !rows.some(row => row.id === current?.anchor)) {
     units.push(blockUnit([pending], "current", "block:current"));
@@ -246,10 +280,25 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
         const imageParts = calls.flatMap((call: { id: string }) => {
           const result = results.get(call.id);
           if (!result || result.state !== "done") return [];
-          return attachments.filter(file => file.message_id === result.id && file.kind === "image" && file.data).flatMap(file => [
-            { type: "text" as const, text: `Tool image evidence from ${result.name} (${call.id}): ${file.name} (attachment_id: ${file.id}). This is the tool's visual result, not a new user request.${["view_shared_screen", "read_chrome_tab", "control_shared_window"].includes(result.name) && !file.workspace_path ? " Its image pixels are supplied directly below; this name labels an inline screen frame, not a workspace file for view_image. You can inspect these retained pixels after sharing ends, but they are historical evidence, not a current view or permission to act. For a current view, use view_shared_screen when available." : ""}` },
-            { type: "image_url" as const, image_url: { url: file.data } },
-          ]);
+          return attachments.filter(file => file.message_id === result.id && file.kind === "image" && file.data).flatMap(file => {
+            const screen = ["view_shared_screen", "read_chrome_tab", "control_shared_window"].includes(result.name) && !file.workspace_path;
+            // Every earlier frame went out again with every request, and a frame could not be packed at all: only units
+            // with archives could, so compaction dropped text history before a single frame (2026-10-20, a run growing
+            // by 3-4k tokens a round). Packed, a frame is named instead of carried, recorded like an argument archive so
+            // every later request renders it the same way; the pixels stay in the attachment row.
+            // The newest tool group's images are what the model is looking at now, and a frame's pixels cannot be read
+            // back: even the forced pass, which may shorten that group's text, leaves them whole.
+            const archive = mode === "full" || row.id === newestToolRow ? undefined : frameArchive(conversationId, file.id, result.name, file.name);
+            const packed = archive ? getObservation(archive.handle)?.packed_at != null : false;
+            if (archive && (packed || pack)) {
+              if (!packed) archives.push(archive);
+              return [{ type: "text" as const, text: `Tool image evidence from ${result.name} (${call.id}): ${file.name} (attachment_id: ${file.id}). Its pixels were left out to make room.${screen ? " It was a screen frame, historical and not a current view; for a current view, use view_shared_screen when available." : file.workspace_path ? " view_image can open it again." : ""}` }];
+            }
+            return [
+              { type: "text" as const, text: `Tool image evidence from ${result.name} (${call.id}): ${file.name} (attachment_id: ${file.id}). This is the tool's visual result, not a new user request.${screen ? " Its image pixels are supplied directly below; this name labels an inline screen frame, not a workspace file for view_image. You can inspect these retained pixels after sharing ends, but they are historical evidence, not a current view or permission to act. For a current view, use view_shared_screen when available." : ""}` },
+              { type: "image_url" as const, image_url: { url: file.data } },
+            ];
+          });
         });
         if (imageParts.length) messages.push({ role: "user", content: imageParts });
         if (row.runtime_note) messages.push(note(row.runtime_note));
@@ -495,7 +544,7 @@ async function compact(conversationId: string, requestIndex: number, cfg: TurnCo
   let packedCount = 0, reduced = 0;
   for (const unit of plan.packs) {
     for (const archive of unit.packing!.archives) if (!getObservation(archive.handle)) {
-      addObservation({ handle: archive.handle, conversation_id: conversationId, tool: "historical_tool_arguments", content: archive.content, bytes: Buffer.byteLength(archive.content), first_request: requestIndex });
+      addObservation({ handle: archive.handle, conversation_id: conversationId, tool: archive.tool ?? "historical_tool_arguments", content: archive.content, bytes: Buffer.byteLength(archive.content), first_request: requestIndex });
     }
     const handles = [...unit.packing!.handles, ...unit.packing!.archives.map(archive => archive.handle)];
     markObservationsPacked(handles, requestIndex); packedCount += handles.length;
