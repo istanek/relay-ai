@@ -1,7 +1,7 @@
 // Observe real MV3 fetch headers using an isolated Chrome profile. This opens no
 // user tabs, captures no images, and never attaches a debugger to a page.
 import http from 'node:http';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 
@@ -52,4 +52,6 @@ try {
   await context?.close();
   server.closeAllConnections();
   await new Promise(resolve => server.close(resolve));
+  // Profiles piled up in tests/.tmp (audit 2026-10-21, item 23); result.json is the evidence and stays.
+  await rm(path.join(root, 'profile'), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
 }

@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, writeFile, copyFile, unlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, copyFile, rm, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { createChromeTabBridge } from '../electron/chrome-tab-bridge.js';
 import { createChromeTabTrustStore } from '../electron/chrome-tab-trust.js';
@@ -283,4 +283,7 @@ try {
   await writeFile(path.join(root, 'result.json'), JSON.stringify({ chromeVersion: browserVersion, sources, results, stops, events }, null, 2));
   console.log(`Lifecycle evidence: ${path.relative(process.cwd(), path.join(root, 'result.json'))}`);
   await bridge.dispose(); await closeBrowser(); fixture.closeAllConnections(); await new Promise(resolve => fixture.close(resolve));
+  // The profile is tens of MB per run and 31 of them had piled up in tests/.tmp (audit 2026-10-21, item 23);
+  // result.json beside it is the evidence and stays.
+  await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
 }

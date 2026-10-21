@@ -2,7 +2,7 @@
 // client only reports readiness; it cannot read tabs, capture or send input.
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 
@@ -52,4 +52,6 @@ try {
   console.log(JSON.stringify(result));
 } finally {
   await context?.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
+  // Profiles piled up in tests/.tmp (audit 2026-10-21, item 23); result.json is the evidence and stays.
+  await rm(path.join(root, 'profile'), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
 }
