@@ -14,6 +14,17 @@ afterEach(() => {
   Object.assign(process.env, original);
 });
 
+/**
+ * Engine updates are Windows behaviour: the app installs llama.cpp only there, so only there is there a newer build to
+ * offer. Tests of that behaviour say so, rather than assume the host - on a Mac they all failed, since the catalog is
+ * never read there (macOS preview, 18 Oct 2026). The platform is restored after each test.
+ */
+function on(platform) {
+  const actual = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { ...actual, value: platform });
+  cleanups.push(() => Object.defineProperty(process, "platform", actual));
+}
+
 /** An installed engine: the executable and the record install() writes beside it. */
 function installed(record) {
   const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
@@ -64,6 +75,7 @@ test("with no executable at all there is nothing to report", () => {
 });
 
 test("a newer build is an update, the same build is not, and an unreadable catalog is neither", async () => {
+  on("win32");
   installed({ release: "b10360", arch: "arm64", backend: "cpu", installed: Date.now() });
   const ask = async latest => {
     delete globalThis.sparkRuntimeCatalog;
@@ -93,6 +105,7 @@ const upstream = (release, published) => { globalThis.sparkRuntimeCatalog = { at
 
 test("the daily check records how long the installed engine has been sitting there, not only that a newer one exists", async () => {
   const day = 86_400_000, installedAt = Date.now() - 40 * day;
+  on("win32");
   installed({ release: "b10360", arch: "arm64", backend: "cpu", installed: installedAt });
   upstream("b11903", "2026-10-01T00:00:00Z");
   const check = await checkEngineUpdate(Date.now());
@@ -105,6 +118,7 @@ test("the daily check records how long the installed engine has been sitting the
 
 test("the check holds for a day, and clears itself once the engine is current", async () => {
   const now = Date.now();
+  on("win32");
   installed({ release: "b10360", arch: "arm64", backend: "cpu", installed: now - 86_400_000 });
   upstream("b11903");
   await checkEngineUpdate(now);
@@ -115,6 +129,16 @@ test("the check holds for a day, and clears itself once the engine is current", 
   upstream("b12000");
   assert.equal(await checkEngineUpdate(now + 2 * 86_400_000), null);
   assert.equal(lastEngineCheck(), null);
+});
+
+test("a Mac is never offered the Windows engine, even with a newer build in the catalog cache", async () => {
+  // The installer stays Windows-only; a cached catalog from anywhere must not turn into an update offer there.
+  on("darwin");
+  installed({ release: "b10360", arch: "arm64", backend: "cpu", installed: Date.now() - 40 * 86_400_000 });
+  upstream("b12000");
+  const status = await runtimeUpdateStatus();
+  assert.equal(status.latest, null); assert.equal(status.updatable, false);
+  assert.equal(await checkEngineUpdate(Date.now()), null);
 });
 
 test("a hand-placed engine is never called behind, because replacing it was never ours to offer", async () => {

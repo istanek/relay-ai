@@ -446,7 +446,7 @@ function createWindow(url) {
     window.webContents.on('render-process-gone', stopSharing);
     powerMonitor.on('suspend', stopSharing);
     powerMonitor.on('lock-screen', stopSharing);
-    window.once('closed', () => { transports.picker.reset(); chrome.dispose(); globalThis.__sparkChromeTabs = undefined; globalThis.__sparkChromeExtensionArchive = undefined; globalThis.__sparkChromeRequestTab = undefined; globalThis.__sparkChromeCancelRequest = undefined; globalThis.__sparkScreenPicker = undefined; globalThis.__sparkWindowInput = undefined; globalThis.__sparkScreenRequestFrame = undefined; powerMonitor.removeListener('suspend', stopSharing); powerMonitor.removeListener('lock-screen', stopSharing); });
+    window.once('closed', () => { transports.picker.reset(); void chrome.dispose(); globalThis.__sparkChromeTabs = undefined; globalThis.__sparkChromeExtensionArchive = undefined; globalThis.__sparkChromeRequestTab = undefined; globalThis.__sparkChromeCancelRequest = undefined; globalThis.__sparkScreenPicker = undefined; globalThis.__sparkWindowInput = undefined; globalThis.__sparkScreenRequestFrame = undefined; powerMonitor.removeListener('suspend', stopSharing); powerMonitor.removeListener('lock-screen', stopSharing); });
   }
   window.once("closed", () => {
     if (mainWindow === window) mainWindow = null;
@@ -542,7 +542,8 @@ function showFailure(error) {
   );
 }
 
-app.whenReady().then(async () => {
+// Startup reports its own failures (showFailure below); nothing else waits for it.
+void app.whenReady().then(async () => {
   process.env.SPARK_CHAT_CONFIG_FILE ??= join(app.getPath("userData"), "config.env");
   if (!portable) loadConfig();
   else globalThis.__sparkChatConfigFiles = Object.freeze([]);
@@ -566,8 +567,9 @@ app.whenReady().then(async () => {
   installTaskPausedAlert();
 
   const splash = createSplash();
+  let serverUrl = null;
   try {
-    const url = await startServer();
+    const url = serverUrl = await startServer();
     tellSplash(splash, 70, "Opening the workspace…");
     desktopLog("info", "app.started", { url, version: app.getVersion(), packaged: app.isPackaged, arch: process.arch, electron: process.versions.electron, buildDir: process.env.SPARK_BUILD_DIR || ".next" });
     const window = createWindow(url);
@@ -585,7 +587,16 @@ app.whenReady().then(async () => {
 
   app.on("activate", () => {
     // Hidden readers and offscreen agent browsers are windows too; only the app window counts here.
-    if (!mainWindow || mainWindow.isDestroyed()) void startServer().then(createWindow);
+    if (mainWindow && !mainWindow.isDestroyed()) return;
+    // The server that is already running. Starting another picked a new port and session token, and server.js is
+    // a cached import, so nothing listened there: a Dock click with only an auxiliary window open waited 30 s and
+    // threw (macOS preview, 18 Oct 2026). With no server, startup failed and already said so.
+    if (!serverUrl) return;
+    try { createWindow(serverUrl); }
+    catch (error) {
+      desktopLog("error", "app.reopen_failed", { error: String(error?.message ?? error).slice(0, 500) });
+      showFailure(error);
+    }
   });
 });
 
@@ -632,7 +643,7 @@ app.on("before-quit", (event) => {
 
 app.on("window-all-closed", () => { if (!startupInProgress) app.quit(); });
 // After sleep the server's fetch transport still holds connections from before the network changed (lib/networkReset.ts).
-app.whenReady().then(() => {
+void app.whenReady().then(() => {
   powerMonitor.on("suspend", () => desktopLog("info", "app.suspend"));
   for (const event of ["resume", "unlock-screen"]) powerMonitor.on(event, () => {
     desktopLog("info", `app.${event}`);

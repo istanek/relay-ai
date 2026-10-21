@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { commandEnvironment } from "./commandEnvironment";
 import { getSetting } from "./db";
@@ -16,6 +16,21 @@ export function findDevelopmentExecutable(runtime: DevelopmentRuntime): string |
     const path = join(directory, name + (process.platform === "win32" ? ".exe" : ""));
     if (/[/\\]WindowsApps[/\\]/i.test(path)) continue;
     try { if (statSync(path).isFile()) return path; } catch { /* Not installed. */ }
+  }
+  return null;
+}
+/**
+ * npm's CLI for a Node executable. Windows and the official zips keep it beside node.exe; Unix installs keep it in
+ * <prefix>/lib/node_modules/npm, and Homebrew's or nvm's bin/node is usually a symlink into that prefix. Only the
+ * Windows layout was tried, so on a Mac every coding project check said npm was missing (macOS preview, 18 Oct 2026).
+ */
+export function findNpmCli(node: string): string | null {
+  const executables = [node];
+  try { const real = realpathSync(node); if (real !== node) executables.push(real); } catch { /* No such file: nothing beside it either. */ }
+  for (const exe of executables) {
+    for (const cli of [join(dirname(exe), "node_modules", "npm", "bin", "npm-cli.js"), join(dirname(exe), "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")]) {
+      if (existsSync(cli)) return cli;
+    }
   }
   return null;
 }

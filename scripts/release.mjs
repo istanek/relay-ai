@@ -7,6 +7,7 @@ import { build, Platform, Arch } from "electron-builder";
 import { auditRelease, secretNeedles } from "./release-audit.mjs";
 import { auditNsisExtraction, configureNsisCompression } from "./nsis-extraction.mjs";
 import { preparePortableExport } from "./prepare-portable-export.mjs";
+import { buildStampProblems, readBuildStamp, sourceIdentity, writeBuildStamp } from "./release-stamp.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -56,13 +57,23 @@ async function nativePackage(name, destination) {
   await run(existsSync(systemTar) ? systemTar : "tar", ["-xzf", archive, "-C", destination, "--strip-components", "1"]);
 }
 
+const identity = sourceIdentity(root), buildDir = join(root, ".next-release");
 if (!process.argv.includes("--skip-build")) {
   const env = { ...process.env, SPARK_BUILD_DIR: ".next-release" };
   await run(process.execPath, [join(root, "node_modules/next/dist/bin/next"), "build"], { env });
   await run(process.execPath, [join(root, "scripts/bundle.mjs")], { env });
+  writeBuildStamp(buildDir, identity, manifest.version);
+} else {
+  // A server.js was the only check, and the version below was then written over whatever build was there.
+  const problems = buildStampProblems(buildDir, identity, manifest.version);
+  if (problems.length) throw new Error(`--skip-build refused: ${problems.join("; ")}. Run without --skip-build.`);
 }
 const source = join(root, ".next-release", "standalone");
 if (!existsSync(join(source, "server.js"))) throw new Error("Missing isolated release build. Run without --skip-build first.");
+const stamp = readBuildStamp(buildDir);
+// Every manifest says which source and build it is, so an installer can be traced back to a commit.
+const origin = { commit: stamp.commit, dirty: stamp.dirty, sourceDigest: stamp.sourceDigest, buildId: stamp.buildId };
+console.log(`Packaging ${manifest.version}, BUILD_ID ${stamp.buildId}, commit ${stamp.commit ?? "unknown"}${stamp.dirty ? " with uncommitted changes" : ""}.`);
 const secrets = secretNeedles(root);
 for (const arch of arches) {
   const stage = join(work, `app-${platform}-${arch}`);
@@ -123,7 +134,7 @@ for (const arch of arches) {
   }
   if (JSON.parse(readFileSync(join(stage, "package.json"), "utf8")).version !== manifest.version) throw new Error("The staged app version does not match this release.");
   const files = auditRelease(stage, secrets);
-  writeFileSync(join(output, `manifest-${platform}-${arch}.json`), JSON.stringify({ version: manifest.version, platform, arch, files }, null, 2));
+  writeFileSync(join(output, `manifest-${platform}-${arch}.json`), JSON.stringify({ version: manifest.version, platform, arch, ...origin, files }, null, 2));
   console.log(`Audited ${files.length} files for ${platform} ${arch}.`);
   let packagedFiles, portableExportFiles;
   const config = {
@@ -185,7 +196,7 @@ for (const arch of arches) {
   if (!packagedFiles) throw new Error("The packaged payload was not audited.");
   if (platform === "darwin") packagedFiles = auditRelease(join(output, arch === "arm64" ? "mac-arm64" : "mac", "Relay AI.app/Contents/Resources/app"), secrets);
   if (platform === "win32" && !portableExportFiles) throw new Error("The portable export support was not audited.");
-  writeFileSync(join(output, `manifest-${platform}-${arch}.json`), JSON.stringify({ version: manifest.version, platform, arch, files: packagedFiles,
+  writeFileSync(join(output, `manifest-${platform}-${arch}.json`), JSON.stringify({ version: manifest.version, platform, arch, ...origin, files: packagedFiles,
     ...(portableExportFiles ? { portableExport: { root: "resources/portable-export", files: portableExportFiles } } : {}) }, null, 2));
 }
 const artifacts = readdirSync(output).filter(name => name.startsWith(`Relay-AI-${manifest.version}-`) && /\.(?:exe|dmg|zip)$/.test(name));

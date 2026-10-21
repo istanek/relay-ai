@@ -216,11 +216,33 @@ npm run build
 npx electron .
 ```
 
+The installed app does not run on the `node` that runs these commands: its server
+runs on Electron's own Node (24.21 in Electron 44.4), and the two behave
+differently in places (on 24, `fs.rmSync` with `recursive` deletes what a junction
+inside the folder points to). A git worktree whose `node_modules` is a junction to
+the main checkout's is such a folder: remove the junction itself (`rmdir
+node_modules`) before deleting the worktree, or a tool on Node 24 empties the shared
+`node_modules`. `npm test -- --electron-node` runs the suite on
+Electron's Node; use it before a release. `npm run typecheck` also checks the
+desktop JavaScript listed in `tsconfig.checkjs.json`, and `npm run lint` applies
+the promise rules to `electron/` and `extensions/`.
+
 Tests use isolated storage and mock providers; they do not establish the quality of
-a particular external model. Optional Electron UI checks use Playwright; set
-`SPARK_PLAYWRIGHT_MODULE` to its `index.mjs`, then run a script such as
-`node scripts/ui-autonomy.mjs`. The GitLab pipeline runs the suite and the type
-check on every branch push and merge request (`verify` job, Windows runner).
+a particular external model. The Electron UI checks open the real app on fixtures
+through Playwright, a devDependency (only its `_electron`, so no browser download).
+Build once, then run them in turn against that build:
+`SPARK_BUILD_DIR=.next-check npm run build`, then
+`SPARK_BUILD_DIR=.next-check npm run test:ui`. Name checks to run only those
+(`npm run test:ui -- chat`); `npm run test:ui -- --list` shows which run by
+default, which only when named, and which need a packaged EXE or other input.
+Run them, and the real-Chrome `scripts/check-chrome-*.mjs`, outside a coding
+agent's sandbox: sandboxed Chromium cannot reach `%APPDATA%` and leaves folders
+with garbage names in its working folder. The test shell (`scripts/ui-shell.cjs`)
+therefore runs from its own profile folder without spellcheck, and the Chrome
+checks from their own `tests/.tmp` run folder.
+The GitLab pipeline has a `verify` job (lint, suite, type check) for a Windows
+ARM64 runner. No runner is registered yet, so it is manual: start it from the
+pipeline once one is (docs/WINDOWS-ARM64-RUNNER.md).
 
 ### Logs
 
@@ -252,8 +274,20 @@ The release process builds into `.next-release`, stages an explicit set of runti
 files, installs the target architecture's locked native dependencies with integrity
 verification, checks for private data/known build credentials, then writes artifacts,
 file manifests and `SHA256SUMS.txt` to `dist/`. It leaves the normal `.next` app build
-and user profiles intact. `--skip-build` reuses a release build and is intended only
-for retrying packaging without source changes.
+and user profiles intact. `--skip-build` reuses a release build for retrying
+packaging, and is refused unless that build's stamp names this version and the same
+runtime sources. Each manifest records the commit and BUILD_ID it was built from;
+[releasing](docs/RELEASING.md) describes the versioned prepare/deliver scripts.
+
+Nothing removes local builds by itself: preview stages in `.release`, `.next-*`
+builds, old installers and test folders stay until deleted, at about 1 GB per
+stage. `npm run clean:builds` lists what could go and how much space it would free,
+and deletes nothing; `npm run clean:builds -- --delete` deletes exactly that list.
+It always keeps `.release/chrome-browser-build`, `.next-preview` (which
+`Start-Local-Fix.cmd` runs, however long ago it was built), the newest release
+stage, every file directly in `.release` (handoff ZIPs, proofs), every proof JSON,
+folders with a `.git`, and anything changed in the last three days. The header of
+`scripts/clean-local-builds.mjs` has the full rules.
 
 Windows test packages are unsigned; Mac previews use ad-hoc signing without Apple
 notarization. Trusted publisher signing/notarization for wider deployment

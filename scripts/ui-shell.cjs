@@ -3,8 +3,14 @@ const { app, BrowserWindow } = require('electron');
 // "A JavaScript error occurred in the main process" dialog popping up on the desktop of whoever runs the checks.
 process.on('uncaughtException', error => { console.error('[ui-shell]', error); });
 app.setPath('userData', process.env.SPARK_UI_PROFILE);
+// Chromium puts some per-user data relative to its working folder when it cannot reach %APPDATA%: run inside an
+// agent's sandbox from the repository root, it left a Microsoft folder and garbage-named ones there, again and again
+// (audit 2026-10-21, item 39). This run's own profile folder is the working folder instead, and a test window has
+// nothing to spell-check.
+require('node:fs').mkdirSync(process.env.SPARK_UI_PROFILE, { recursive: true });
+process.chdir(process.env.SPARK_UI_PROFILE);
 app.whenReady().then(async () => {
-  const window = new BrowserWindow({ width: 1360, height: 1000, show: false, webPreferences: { backgroundThrottling: false, contextIsolation: true, nodeIntegration: false } });
+  const window = new BrowserWindow({ width: 1360, height: 1000, show: false, webPreferences: { backgroundThrottling: false, contextIsolation: true, nodeIntegration: false, spellcheck: false } });
   // Read once: requests still in flight while the check closes the app would otherwise touch a destroyed window.
   const contentsId = window.webContents.id;
 

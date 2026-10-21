@@ -9,12 +9,12 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, writeFile, copyFile, unlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, copyFile, rm, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { createChromeTabBridge } from '../electron/chrome-tab-bridge.js';
 import { createChromeTabTrustStore } from '../electron/chrome-tab-trust.js';
 
-const executablePath = process.argv.find(value => /chrome\.exe$/i.test(value)) || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const executablePath = path.resolve(process.argv.find(value => /chrome\.exe$/i.test(value)) || 'C:/Program Files/Google/Chrome/Application/chrome.exe');
 const durationOption = process.argv.find(value => value.startsWith('--soak-ms='));
 const idleMs = durationOption ? Number(durationOption.split('=')[1]) : process.argv.includes('--quick') ? 6_000 : 300_000;
 const restartCycles = Number(process.argv.find(value => value.startsWith('--restart-cycles='))?.split('=')[1] || 1);
@@ -126,11 +126,12 @@ function protocol(ws) {
 }
 async function launch() {
   await unlink(path.join(profile, 'DevToolsActivePort')).catch(() => {});
+  // Its own run folder as the working folder: Chrome leaves per-user data there when it cannot reach %APPDATA%.
   browser = spawn(executablePath, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--enable-unsafe-extension-debugging', '--no-first-run', '--no-default-browser-check', '--no-proxy-server',
     '--disable-background-networking', '--disable-component-update', '--disable-default-apps',
     '--host-resolver-rules=MAP relay-mv3-fixture.test 127.0.0.1, MAP other-relay-mv3-fixture.test 127.0.0.1',
-    'about:blank'], { windowsHide: true, stdio: 'ignore' });
+    'about:blank'], { windowsHide: true, stdio: 'ignore', cwd: root });
   const portInfo = await waitFor(async () => { try { return await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8'); } catch { return false; } }, 20_000, 'isolated Chrome startup');
   const [port, endpoint] = portInfo.trim().split(/\r?\n/);
   socket = new WebSocket(`ws://127.0.0.1:${port}${endpoint}`);
@@ -283,4 +284,7 @@ try {
   await writeFile(path.join(root, 'result.json'), JSON.stringify({ chromeVersion: browserVersion, sources, results, stops, events }, null, 2));
   console.log(`Lifecycle evidence: ${path.relative(process.cwd(), path.join(root, 'result.json'))}`);
   await bridge.dispose(); await closeBrowser(); fixture.closeAllConnections(); await new Promise(resolve => fixture.close(resolve));
+  // The profile is tens of MB per run and 31 of them had piled up in tests/.tmp (audit 2026-10-21, item 23);
+  // result.json beside it is the evidence and stays.
+  await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
 }

@@ -2,11 +2,11 @@
 // client only reports readiness; it cannot read tabs, capture or send input.
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 
-const executablePath = process.argv[2] || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const executablePath = path.resolve(process.argv[2] || 'C:/Program Files/Google/Chrome/Application/chrome.exe');
 await mkdir('tests/.tmp', { recursive: true });
 const root = await mkdtemp(path.resolve('tests/.tmp/chrome-watcher-'));
 const extensionPath = path.join(root, 'extension'); await mkdir(extensionPath);
@@ -34,6 +34,9 @@ const waitFor = async (predicate, ms) => {
   const deadline = Date.now() + ms;
   while (!predicate()) { if (Date.now() >= deadline) throw new Error('The isolated automatic watcher did not recover in time.'); await new Promise(resolve => setTimeout(resolve, 100)); }
 };
+// Chrome inherits the working folder and leaves per-user data there when it cannot reach %APPDATA%; every path
+// from here on is absolute, so this run's folder can be it rather than the repository root.
+process.chdir(root);
 try {
   context = await chromium.launchPersistentContext(path.join(root, 'profile'), { executablePath, headless: true,
     timeout: 20000, ignoreDefaultArgs: ['--disable-extensions'], args: ['--enable-unsafe-extension-debugging', '--no-first-run', '--no-default-browser-check'] });
@@ -52,4 +55,6 @@ try {
   console.log(JSON.stringify(result));
 } finally {
   await context?.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
+  // Profiles piled up in tests/.tmp (audit 2026-10-21, item 23); result.json is the evidence and stays.
+  await rm(path.join(root, 'profile'), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
 }

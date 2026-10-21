@@ -11,14 +11,16 @@
     "dev": "next dev",
     "build": "next build && node scripts/bundle.mjs",
     "start": "next start",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.checkjs.json",
     "test": "node scripts/test.mjs",
+    "test:ui": "node scripts/ui-checks.mjs",
     "app": "npm run build && electron .",
     "app:dev": "node scripts/dev-app.mjs",
     "dist": "node scripts/release.mjs --win",
     "icon": "node scripts/make-icon.mjs",
     "dist:mac": "node scripts/release.mjs --mac",
     "release:audit": "node scripts/release-audit.mjs",
+    "clean:builds": "node scripts/clean-local-builds.mjs",
     "lint": "eslint ."
   },
   "dependencies": {
@@ -48,6 +50,7 @@
     "electron-builder": "^26.0.12",
     "eslint": "^10.12.0",
     "eslint-plugin-react-hooks": "^7.1.1",
+    "playwright": "1.63.0",
     "typescript": "5.9.3",
     "typescript-eslint": "^8.71.1"
   },

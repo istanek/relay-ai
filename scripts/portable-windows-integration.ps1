@@ -75,9 +75,24 @@ function Temp-Json($Value) {
     $temporary.Add($path)
     return $path
 }
+# Defender or the indexer opening a file the moment it is written makes Replace/Move fail with "Unable to remove
+# the file to be replaced" or "being used by another process": registration aborted and uninstall showed its Retry
+# dialog on a recipient's PC, where nobody can help (full test runs, 19 Oct 2026). The handle is gone within
+# milliseconds, so a few short waits turn that into an ordinary write; lib/replaceFile.ts retries the same race.
+# A file held for longer still fails after about 300 ms, as before.
+function Retry-Busy([scriptblock]$Operation) {
+    $waits = @(20,40,60,80,100)
+    for ($attempt = 0; ; $attempt++) {
+        try { & $Operation; return }
+        catch [IO.IOException], [UnauthorizedAccessException] {
+            if ($attempt -ge $waits.Count) { throw }
+            Start-Sleep -Milliseconds $waits[$attempt]
+        }
+    }
+}
 function Save-State {
     $pending = Temp-Json $state
-    [IO.File]::Replace((Native $pending),(Native $statePath),[NullString]::Value)
+    Retry-Busy { [IO.File]::Replace((Native $pending),(Native $statePath),[NullString]::Value) }
 }
 function Publish([string]$From, [string]$To) {
     Assert-Plain ([IO.Path]::GetDirectoryName($To))
@@ -85,8 +100,8 @@ function Publish([string]$From, [string]$To) {
     if (Exists $To) {
         Assert-Plain $To $true
         $backup = Join-Path $management ('.rollback-' + [Guid]::NewGuid().ToString('N') + '.tmp')
-        [IO.File]::Replace((Native $From),(Native $To),(Native $backup))
-    } else { [IO.File]::Move((Native $From),(Native $To)) }
+        Retry-Busy { [IO.File]::Replace((Native $From),(Native $To),(Native $backup)) }
+    } else { Retry-Busy { [IO.File]::Move((Native $From),(Native $To)) } }
     $published.Add([PSCustomObject]@{ path=$To; backup=$backup; hash=(Hash $To) })
 }
 function Valid-Id([string]$Id) { return $Id -cmatch '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$' }
@@ -349,7 +364,7 @@ try {
                         $markerPath = Join-Path $plan.root 'local-copy.json'; $tempMarker = Join-Path $plan.root ('.removal-' + [Guid]::NewGuid().ToString('N') + '.tmp')
                         Write-New $tempMarker (($mark | ConvertTo-Json) + "`n")
                         $temporary.Add($tempMarker)
-                        [IO.File]::Replace((Native $tempMarker),(Native $markerPath),[NullString]::Value)
+                        Retry-Busy { [IO.File]::Replace((Native $tempMarker),(Native $markerPath),[NullString]::Value) }
                     }
                     # Keep the identity markers until the rest of this copy is gone,
                     # so a partial failure can be safely retried.
@@ -408,7 +423,7 @@ try {
         }
         for ($index=$published.Count-1; $index -ge 0; $index--) {
             $entry = $published[$index]
-            try { if ((Hash $entry.path) -ceq $entry.hash) { if ($entry.backup) { [IO.File]::Replace((Native $entry.backup),(Native $entry.path),[NullString]::Value) } else { [IO.File]::Delete((Native $entry.path)) } } } catch { }
+            try { if ((Hash $entry.path) -ceq $entry.hash) { if ($entry.backup) { Retry-Busy { [IO.File]::Replace((Native $entry.backup),(Native $entry.path),[NullString]::Value) } } else { [IO.File]::Delete((Native $entry.path)) } } } catch { }
         }
     }
     foreach ($entry in $published) { if ($entry.backup -and $registrationCommitted) { $temporary.Add($entry.backup) } }

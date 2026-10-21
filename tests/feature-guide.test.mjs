@@ -1,14 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { generated, guideForApp, GUIDE_MODULE, GUIDE_SOURCE, notesSource } from "../scripts/bundle-feature-guide.mjs";
+import { generated, guideForApp, GUIDE_MODULE, GUIDE_SOURCE, lf, notesSource } from "../scripts/bundle-feature-guide.mjs";
 import { FEATURE_GUIDE, RELEASE_NOTES } from "../lib/featureGuide.ts";
 
 test("the guide and the release notes in the app are the ones in the repository", () => {
   // docs/ is kept out of the installer by the release audit, so both are bundled as source. Two copies
   // drift: this fails until scripts/bundle-feature-guide.mjs has been re-run after an edit.
-  assert.equal(readFileSync(GUIDE_MODULE, "utf8"), generated(readFileSync(GUIDE_SOURCE, "utf8"), readFileSync(notesSource(), "utf8")),
+  // The module's own line endings are the checkout's too (CRLF under core.autocrlf), so they are not a drift.
+  assert.equal(lf(readFileSync(GUIDE_MODULE, "utf8")), generated(readFileSync(GUIDE_SOURCE, "utf8"), readFileSync(notesSource(), "utf8")),
     "docs/FEATURES.md or this version's release notes changed: run `node scripts/bundle-feature-guide.mjs`");
+});
+
+test("the bundle is the same whichever line endings the checkout gave the documents", () => {
+  // A clean clone of v2.1.0 failed the test above on unchanged code: the bundle had been made from a CRLF
+  // FEATURES.md and LF notes, and every other checkout differed in one of the two (audit 2026-10-21, item 2).
+  const markdown = "# Guide\n\nSee [the notes](RELEASE.md).\n";
+  const notes = "# Relay AI 9.9.9\n\n- one\n";
+  const crlf = text => text.replace(/\n/g, "\r\n");
+  const expected = generated(markdown, notes);
+  for (const [guide, release] of [[crlf(markdown), notes], [markdown, crlf(notes)], [crlf(markdown), crlf(notes)]]) {
+    assert.equal(generated(guide, release), expected);
+  }
+  assert.doesNotMatch(expected, /\\r/, "no carriage return reaches the bundled strings");
+  assert.doesNotMatch(FEATURE_GUIDE + RELEASE_NOTES, /\r/, "the committed bundle was made from normalised text");
 });
 
 test("About carries this version's own notes, so an update can say what changed", () => {

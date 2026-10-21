@@ -8,6 +8,46 @@ Do not remove the private-data/credential audit to make a build pass.
 After changing the version or its release notes, run
 `node scripts/bundle-feature-guide.mjs` before testing/building. This updates the
 notes embedded in Settings > About; the feature-guide tests enforce that they match.
+Re-run it after the *last* edit to the notes: the tagged 2.1.0 notes gained a
+"Final checks" line after bundling, so About shipped different text from the tag.
+Results that should not ship belong in a file the bundler does not read. Line
+endings do not count as a change: the bundler and the test read both documents as
+LF, and `.gitattributes` checks text out as LF (batch files as CRLF).
+
+## From a commit to dist/<version>
+
+The release scripts used to live in `.release`, which is gitignored, one copy per
+version with this computer's path written in; nobody else could reproduce a
+release and no installer named its commit. The versioned flow, for a release:
+
+1. Commit everything, then `node scripts/prepare-release-stage.mjs`. It copies the
+   tracked files into a fresh `.release/relay-ai-<version>-build`, hard-links
+   `node_modules`, isolates the Next tracing root and writes `release-source.json`
+   (commit, file hashes). It refuses uncommitted runtime changes; a preview of
+   work in progress uses `--name=<stage> --allow-dirty`.
+2. In the stage: `npm run dist`, then `node scripts/audit-release-architecture.mjs`.
+   `scripts/release.mjs` writes `.next-release/relay-build.json` (version, commit,
+   source digest, BUILD_ID) after building, and puts commit, BUILD_ID and whether
+   the tree was dirty into every `manifest-*.json`.
+3. In the checkout: `node scripts/deliver-release.mjs`. It copies the installers to
+   `dist/<version>` only when every manifest names the stage's commit, BUILD_ID and
+   source digest and says the build was not dirty (a stage edited after it was
+   prepared is refused), the checksums match and the architecture audit passed,
+   and never overwrites.
+4. `node scripts/publish-gitlab-release.mjs` publishes `dist/<version>`, and only
+   while it holds the files step 3's `.release/release-<version>-delivery-proof.json`
+   lists, byte for byte; `dist/` itself is what a checkout's own `npm run dist`
+   leaves. It refuses installers whose manifests name a commit other than the tag's,
+   or a dirty tree, and downloads every upload again to compare its SHA-256.
+   `SPARK_RELEASE_OUT=<folder>` publishes another folder, which no proof covers.
+
+`--skip-build` repackages an existing `.next-release` only when its stamp matches:
+same version, same BUILD_ID, and the same runtime sources (`app`, `lib`, `electron`,
+`extensions`, `public`, `build`, the root config files and the scripts that build
+and package the installer, such as `release.mjs`, `bundle.mjs` and the Fixer's
+`portable-*.ps1`, compared by content, so a docs-only commit does not force a
+rebuild). The same list decides whether a tree is dirty. A build without a stamp,
+such as any made before this, is refused.
 
 `scripts/release.mjs` creates separate architecture-specific artifacts and verifies
 the native canvas/sharp dependencies against `package-lock.json` integrity values.
@@ -26,8 +66,10 @@ is not implied by a successful package build.
 
 The pipeline defaults to one native Windows ARM64 runner tagged `windows-arm64`.
 `verify` checks host/native-module architecture, lint, tests and TypeScript on
-branch, merge-request and tag pipelines. Duplicate branch/MR push pipelines are
-suppressed. Node.js 22.13+ and Windows PowerShell are required; Electron's binary
+branch, merge-request and tag pipelines. No runner is registered yet, so `verify`
+is manual until the CI/CD variable `WINDOWS_RUNNER_READY` is `true`; until then a
+pipeline waits for someone to start it instead of staying pending. Duplicate
+branch/MR push pipelines are suppressed. Node.js 22.13+ and Windows PowerShell are required; Electron's binary
 is not downloaded for verification. See [Windows ARM64 runner setup](WINDOWS-ARM64-RUNNER.md)
 for account isolation, prerequisites, registration and the first-run checklist.
 No runner or service is provisioned by committing the pipeline.

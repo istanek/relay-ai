@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { resolveInside, startWorkspaceCommand } from "./workspace";
-import { findDevelopmentExecutable } from "./runtimePaths";
+import { findDevelopmentExecutable, findNpmCli } from "./runtimePaths";
 import { excerpt } from "./limits";
 import type { AcceptanceCheck, CheckResult, Emit } from "./types";
 
@@ -59,7 +59,7 @@ export function planProjectChecks(paths: string[], root: string, contractCommand
     plan.inputs.push(inputAt(path, root)); pinned.add(path);
   };
   const node = findDevelopmentExecutable("node"), python = findDevelopmentExecutable("python");
-  const npm = node && join(dirname(node), "node_modules", "npm", "bin", "npm-cli.js");
+  const npm = node && findNpmCli(node);
   for (const path of code.slice(0, 32)) {
     try {
       pin(path);

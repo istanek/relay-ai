@@ -14,7 +14,8 @@ import reactHooks from "eslint-plugin-react-hooks";
  * - a value that is written and never read, which usually means a rename only half happened
  * - the hook rules, where the effect that silently keeps stale state comes from
  *
- * Widen it when these are at zero and staying there. `npm run lint` is not in CI yet for the same reason.
+ * Widen it when these are at zero and staying there. `npm run lint` runs in the GitLab `verify` job
+ * (manual until a Windows runner is registered, see .gitlab-ci.yml), so a new rule has to be at zero first.
  */
 export default tseslint.config(
   {
@@ -37,6 +38,20 @@ export default tseslint.config(
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrors: "none" }],
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "warn",
+    },
+  },
+  // The desktop shell and the Chrome extension are plain JavaScript and had no rule at all: `eslint --print-config
+  // electron/main.js` listed none, on the code with the most churn and the most promises nobody awaits (audit
+  // 2026-10-21, item 40). They get the two promise rules, with types from tsconfig.desktop.json.
+  {
+    files: ["electron/**/*.js", "extensions/**/*.js"],
+    extends: [tseslint.configs.base],
+    languageOptions: {
+      parserOptions: { project: ["./tsconfig.desktop.json"], tsconfigRootDir: import.meta.dirname },
+    },
+    rules: {
+      "@typescript-eslint/no-floating-promises": "error",
+      "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: false }],
     },
   },
   // Tests and scripts carry about thirty leftover imports and bindings from edits that only half happened. None of

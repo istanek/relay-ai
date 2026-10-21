@@ -68,10 +68,26 @@ test("CI packaging cannot bypass verification and does not require a second Wind
     assert.ok(job.resource_group);
   }
   assert.deepEqual(pipeline["windows-preview"].tags, pipeline.verify.tags);
-  assert.deepEqual(pipeline.verify.rules, [{ when: "on_success" }]);
+  assert.equal(pipeline.verify.rules.at(-1).allow_failure, undefined, "a failed verify must still stop packaging");
   assert.ok(pipeline.verify.script.some(line => line.includes("--native-modules")));
   assert.ok(pipeline["windows-preview"].script.some(line => line.includes("audit-release-architecture.mjs --arch=$env:BUILD_ARCH")));
   assert.ok(pipeline.verify.artifacts.paths.includes("tests/.tmp/ci-host-proof.json"));
+});
+
+test("verify waits to be started until the project says a Windows runner exists", () => {
+  // With no runner registered, an automatic verify left every push with a pipeline pending forever (audit
+  // 2026-10-21, item 25). Same limited grammar as the workflow rules above.
+  const verifyWhen = env => {
+    for (const rule of pipeline.verify.rules) {
+      const part = rule.if && /^\$([A-Z_]+) == "([^"]+)"$/.exec(rule.if);
+      assert.ok(!rule.if || part, `Unsupported verify condition: ${rule.if}`);
+      if (!part || env[part[1]] === part[2]) return rule.when;
+    }
+    return "never";
+  };
+  assert.equal(verifyWhen({}), "manual");
+  assert.equal(verifyWhen({ WINDOWS_RUNNER_READY: "false" }), "manual");
+  assert.equal(verifyWhen({ WINDOWS_RUNNER_READY: "true" }), "on_success");
 });
 
 test("Mac packaging performs its own checks without waiting for a Windows runner", () => {

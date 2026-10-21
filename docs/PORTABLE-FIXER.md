@@ -75,7 +75,9 @@ When data is retained, launching the same complete USB export reinstalls its
 verified runtime and reconnects it to that local data. It does not restore an
 API key previously removed with **Forget saved key**. A running application or
 locked file must be closed before uninstall can finish; an incomplete removal
-keeps its uninstall registration so it can be retried.
+keeps its uninstall registration so it can be retried. A file that antivirus or
+the search indexer holds only for a moment is not such a lock: registration and
+uninstall retry each file replacement for about 300 ms before reporting it.
 
 ## Reuse the NVIDIA Inference key from Relay AI
 

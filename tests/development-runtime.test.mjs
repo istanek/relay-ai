@@ -1,10 +1,10 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, writeFileSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, readdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { join, delimiter } from "node:path";
+import { dirname, join, delimiter } from "node:path";
 import { closeDb, setSetting } from "../lib/db.ts";
-import { developmentEnvironment } from "../lib/runtimePaths.ts";
+import { developmentEnvironment, findNpmCli } from "../lib/runtimePaths.ts";
 import { developmentRelease, developmentHome, ensureDevelopmentRuntime } from "../lib/developmentRuntime.ts";
 import { tempWorkspace } from "./helpers.mjs";
 import { skillInstallPlan, downloadSkillSource } from "../lib/skillInstall.ts";
@@ -62,6 +62,22 @@ test("Rate-limited GitHub falls back to the selected ZIP folder without extracti
   await assert.rejects(downloadSkillSource("owner/repo", "grill-me", join(root, "unsafe"), new AbortController().signal), /Unsafe/);
   entries = [entries[0], { name: "repo/skills/grill-me/link", attributes: 0xa1ff0000 }];
   await assert.rejects(downloadSkillSource("owner/repo", "grill-me", join(root, "link"), new AbortController().signal), /links/);
+});
+test("npm is found beside node on Windows and in the Unix prefix, through a linked bin folder", () => {
+  // On the Mac every coding project check reported npm missing: only node's own folder was tried, and Homebrew/nvm
+  // keep npm in <prefix>/lib/node_modules with bin/node a link into the Cellar (macOS preview, 18 Oct 2026).
+  const root = setup(), cli = (...parts) => join(root, ...parts, "node_modules", "npm", "bin", "npm-cli.js");
+  const touch = path => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, ""); return path; };
+  touch(join(root, "win", "node.exe")); const windowsCli = touch(cli("win"));
+  assert.equal(findNpmCli(join(root, "win", "node.exe")), windowsCli);
+  touch(join(root, "usr", "bin", "node")); const prefixCli = touch(cli("usr", "lib"));
+  assert.equal(findNpmCli(join(root, "usr", "bin", "node")), join(root, "usr", "bin", "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"));
+  assert.ok(existsSync(prefixCli));
+  // brew/bin -> Cellar/node/24/bin; npm is only in the Cellar's own lib. A junction needs no privilege on Windows.
+  touch(join(root, "Cellar", "node", "24", "bin", "node")); touch(cli("Cellar", "node", "24", "lib"));
+  mkdirSync(join(root, "brew")); symlinkSync(join(root, "Cellar", "node", "24", "bin"), join(root, "brew", "bin"), "junction");
+  assert.equal(realpathSync(findNpmCli(join(root, "brew", "bin", "node"))), realpathSync(cli("Cellar", "node", "24", "lib")));
+  assert.equal(findNpmCli(join(root, "nowhere", "node")), null);
 });
 test("Command environments prepend managed runtimes and only this project's venv without changing global PATH", () => {
   const root = setup(), node = join(root, "managed", "node.exe"), venv = join(root, ".venv"), bin = join(venv, process.platform === "win32" ? "Scripts" : "bin");
