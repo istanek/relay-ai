@@ -349,6 +349,10 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-settings-tabs button { text-align: left; background: none; border: 0; border-radius: 7px; color: var(--sp-muted); padding: 11px 10px; font-size: 11px; line-height: 1.5; }
 .sp-settings-tabs button[aria-current=page] { background: var(--sp-selected); color: var(--sp-accent); }
 .sp-settings-tabs button:hover { background: var(--sp-inset); }
+/* A section with unsaved edits, and the question Settings asks before closing over them (app/AgentSettings.tsx). */
+.sp-settings-unsaved { color: var(--sp-accent); font-weight: 700; }
+.sp-settings-leave { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; width: 100%; }
+.sp-settings-leave > span { color: var(--sp-ink); }
 .sp-settings-content { grid-column: 2; grid-row: 1; min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; }
 .sp-settings-content > header { display: flex; justify-content: space-between; align-items: center; gap: 15px; margin: 4px 0 12px; }
 .sp-settings-content > header h2 { font-size: 17px; margin: 0; font-weight: 600; }

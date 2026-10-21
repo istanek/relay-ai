@@ -307,6 +307,15 @@ export default function Home() {
     if (!reviewLocked.current) return true;
     dispatch({ type: "notice", notice: "Save or cancel editing before closing this file or changing views. Your edits are still here." }); return false;
   }, []);
+  // Settings with unsaved edits is not closed under them by a chat, a new chat, Tasks or a file: it asks to save or
+  // discard them first (leaveAsked), and the click is repeated after. A key typed there used to vanish this way.
+  const settingsDirty = useRef(false);
+  const [settingsLeaveAsked, setSettingsLeaveAsked] = useState(0);
+  const onSettingsDirty = useCallback((dirty: boolean) => { settingsDirty.current = dirty; }, []);
+  const canLeaveSettings = useCallback(() => {
+    if (!settingsDirty.current) return true;
+    setSettingsLeaveAsked(value => value + 1); return false;
+  }, []);
   const openChatSearch = useCallback(() => {
     if (routingBusy || botSaving || (running && !runId) || !canLeaveEditor()) return;
     setChatSearchOpen(true);
@@ -335,10 +344,10 @@ export default function Home() {
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const openReview = useCallback((target: ReviewTarget) => {
-    if (!canLeaveEditor()) return;
+    if (!canLeaveEditor() || !canLeaveSettings()) return;
     reviewOpener.current = document.activeElement as HTMLElement | null;
     dispatch({ type: "reviewOpened", target }); setAgentSettingsOpen(false);
-  }, [canLeaveEditor]);
+  }, [canLeaveEditor, canLeaveSettings]);
   const closeReview = useCallback(() => {
     if (!canLeaveEditor()) return;
     dispatch({ type: "previewClosed" });
@@ -663,7 +672,7 @@ export default function Home() {
 
   const openConversation = useCallback(
     async (id: string, viewBotId?: string, targetMessageId?: string | null) => {
-      if (!canLeaveEditor()) return false;
+      if (!canLeaveEditor() || !canLeaveSettings()) return false;
       setAgentSettingsOpen(false);
       const navigation = detachView(); setActiveId(id); dispatch({ type: "loading", loading: true });
       try {
@@ -698,12 +707,13 @@ export default function Home() {
       } catch (error) { if (navigation === navigationRef.current) setUploadError((error as Error).message); return false; }
       finally { if (navigation === navigationRef.current) dispatch({ type: "loading", loading: false }); }
     },
-    [detachView, canLeaveEditor, showAutomaticReview, jumpToLatest, setActiveId],
+    [detachView, canLeaveEditor, canLeaveSettings, showAutomaticReview, jumpToLatest, setActiveId],
   );
 
   const openSearchResult = async (result: ChatSearchResult): Promise<string | null> => {
     if (routingBusy || botSaving || (running && !runId)) return "Wait for the current task to start before changing chats.";
     if (!canLeaveEditor()) return "Save or cancel the file edit before opening another chat.";
+    if (!canLeaveSettings()) return "Save or discard the changes in Settings before opening another chat.";
     setTasksOpen(false);
     const opened = await openConversation(result.conversationId, result.botId, result.messageId);
     if (!opened) return "Could not open this result. The chat or message may have been deleted. Search again.";
@@ -712,14 +722,14 @@ export default function Home() {
   };
 
   const newConversation = useCallback(() => {
-    if (!canLeaveEditor()) return;
+    if (!canLeaveEditor() || !canLeaveSettings()) return;
     setAgentSettingsOpen(false);
     detachView();
     setActiveId(null);
     inputRef.current?.focus();
-  }, [detachView, canLeaveEditor, setActiveId]);
+  }, [detachView, canLeaveEditor, canLeaveSettings, setActiveId]);
   const selectBot = (id: string) => {
-    if (!canLeaveEditor()) return;
+    if (!canLeaveEditor() || !canLeaveSettings()) return;
     if (activeId) lastBotChats.current[activeBotId] = activeId;
     setActiveBotId(id); setTasksOpen(false); setTaskToEdit(undefined);
     try { localStorage.setItem("spark-chat.bot", id); } catch { /* Optional UI preference. */ }
@@ -728,7 +738,7 @@ export default function Home() {
     else newConversation();
   };
   const openBotTasks = (id?: string) => {
-    if (!canLeaveEditor()) return;
+    if (!canLeaveEditor() || !canLeaveSettings()) return;
     setTaskToEdit(id); setTasksOpen(true); setAgentSettingsOpen(false);
   };
 
@@ -1402,7 +1412,7 @@ export default function Home() {
 
         <main className="sp-main">
       {tasksOpen && <TasksPanel key={`${activeBotId}:${taskToEdit || "list"}`} bot={activeBot} initialTaskId={taskToEdit} endpoints={endpoints ?? []} choice={choice} workspace={workspace?.root} onClose={() => setTasksOpen(false)} onOpenConversation={id => { if (canLeaveEditor()) { setTasksOpen(false); void openConversation(id); } }} />}
-      {agentSettingsOpen && <AgentSettings selectedConnectionId={pickedModel?.endpoint} onBotsImported={setBots} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setAgentSettingsOpen(false); void openConversation(id); }} localModels={localModelsPanel} localConnection={localConnection} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} section={settingsSection} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { catalogRequest.current?.abort(); setLocalConnection(null); setSettingsRevision(value => value + 1); }} />}
+      {agentSettingsOpen && <AgentSettings selectedConnectionId={pickedModel?.endpoint} onBotsImported={setBots} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { void openConversation(id); }} leaveAsked={settingsLeaveAsked} onDirtyChange={onSettingsDirty} localModels={localModelsPanel} localConnection={localConnection} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} section={settingsSection} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { catalogRequest.current?.abort(); setLocalConnection(null); setSettingsRevision(value => value + 1); }} />}
           {deleteRecovery && <DeleteConversationRecovery key={`${deleteRecovery.id}:${deleteRecovery.forget}`} recovery={deleteRecovery} disabled={running}
             onClose={() => setDeleteRecovery(null)} onOpenConversation={id => { setTasksOpen(false); void openConversation(id); }} onRetry={() => removeConversation(deleteRecovery.id, deleteRecovery.forget)} />}
           <ResizableReviewLayout hidden={agentSettingsOpen || tasksOpen} panel={reviewTarget && <CodeReview target={reviewTarget} onClose={closeReview} onEditLockChange={onEditLockChange} notice={reviewNotice} />}>
@@ -1504,7 +1514,7 @@ export default function Home() {
         </main>
       </div>
 
-      {botEditor && <BotSettings key={botEditor === "new" ? "new" : botEditor.id} bot={botEditor === "new" ? undefined : botEditor} bots={bots} endpoints={endpoints ?? []} memory={botEditor === "new" ? undefined : <AgentProfile botId={botEditor.id} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setBotEditor(null); setAgentSettingsOpen(false); void openConversation(id); }} />} onClose={() => setBotEditor(null)} onSaved={(updated, saved) => { setBots(updated); setBotEditor(null); if (botEditor === "new") { setActiveBotId(saved.id); setTasksOpen(false); try { localStorage.setItem("spark-chat.bot", saved.id); } catch { /* Optional UI preference. */ } newConversation(); } }} />}
+      {botEditor && <BotSettings key={botEditor === "new" ? "new" : botEditor.id} bot={botEditor === "new" ? undefined : botEditor} bots={bots} endpoints={endpoints ?? []} memory={botEditor === "new" ? undefined : <AgentProfile botId={botEditor.id} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setBotEditor(null); void openConversation(id); }} />} onClose={() => setBotEditor(null)} onSaved={(updated, saved) => { setBots(updated); setBotEditor(null); if (botEditor === "new") { setActiveBotId(saved.id); setTasksOpen(false); try { localStorage.setItem("spark-chat.bot", saved.id); } catch { /* Optional UI preference. */ } newConversation(); } }} />}
       {workspaceBrowserOpen && <WorkspaceBrowser onReviewFile={target => { setWorkspaceBrowserOpen(false); openReview(target); }} runId={shownRun?.id} onClose={() => setWorkspaceBrowserOpen(false)} onChangeFolder={() => { setWorkspaceBrowserOpen(false); setWorkspaceOpen(true); }} />}
       {routingProposal && <RoutingConfirmation proposal={routingProposal} onDecide={decideRouting} />}
       {deleteCandidate && <div ref={deleteModelDialog} tabIndex={-1} className="sp-modal" role="dialog" aria-modal="true" aria-label={deleteCandidate.external ? "Hide external model" : "Delete downloaded model"}>

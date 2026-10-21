@@ -504,8 +504,11 @@ Point the app at whatever you have:
   to read the local client's status and choose a device. Pick Ollama, llama.cpp,
   vLLM, LM Studio or an OpenAI-compatible server, adjust its URL/port, test the
   model list, then **Save settings** to include the filled form. **Add connection**
-  lets you prepare several servers before saving. Drafts survive section switches;
-  saved models appear in the picker without restarting. Manual URLs work even when
+  lets you prepare several servers before saving. Drafts survive section switches,
+  and a section with unsaved edits is marked with a dot. Closing Settings (Escape, ×,
+  Done) or opening a chat, a new chat or Tasks while edits are unsaved asks you to
+  **Save settings**, **Discard changes** or **Keep editing** first; Escape inside a
+  field never closes Settings. Saved models appear in the picker without restarting. Manual URLs work even when
   local device discovery is unavailable. See [setup and troubleshooting](TAILSCALE.md).
 
 The model picker is per bot, and remembers. Differences between backends — whether a server
