@@ -1248,6 +1248,9 @@ export default function Home() {
   const pinnedElsewhere = shownRun?.workspace && workspace?.root && !samePath(shownRun.workspace, workspace.root) ? workspace.root : "";
   const visibleTurns = useMemo(() => botConversationTurns(turns, activeBotId, conversationOwner), [turns, activeBotId, conversationOwner]);
   const lastVisibleTurnId = visibleTurns.at(-1)?.id;
+  // Opening a chat clears the old one before its messages arrive. That gap showed the empty greeting and its
+  // suggestions, which reads as "this chat is empty"; it shows placeholder lines instead (audit 2026-10-21).
+  const loadingChat = conversationLoading && Boolean(activeId) && visibleTurns.length === 0;
   useEffect(() => {
     if (!searchTarget || searchFocused.current === searchTarget || chatSearchOpen || conversationLoading
       || searchTarget.conversationId !== activeId || searchTarget.navigation !== navigationRef.current) return;
@@ -1398,7 +1401,7 @@ export default function Home() {
           {deleteRecovery && <DeleteConversationRecovery key={`${deleteRecovery.id}:${deleteRecovery.forget}`} recovery={deleteRecovery} disabled={running}
             onClose={() => setDeleteRecovery(null)} onOpenConversation={id => { setTasksOpen(false); void openConversation(id); }} onRetry={() => removeConversation(deleteRecovery.id, deleteRecovery.forget)} />}
           <ResizableReviewLayout hidden={agentSettingsOpen || tasksOpen} panel={reviewTarget && <CodeReview target={reviewTarget} onClose={closeReview} onEditLockChange={onEditLockChange} notice={reviewNotice} />}>
-          <div className={cx("sp-panel", visibleTurns.length === 0 && !delegation && !historicalBotView && "sp-chat-empty")}>
+          <div className={cx("sp-panel", visibleTurns.length === 0 && !loadingChat && !delegation && !historicalBotView && "sp-chat-empty")}>
             {delegation && <div className="sp-delegated-session" role="region" aria-label="Delegated session">
               <div><strong>Delegated session · Read-only</strong><small>{running ? "Live work updates here. " : ""}Continue or stop this task in the parent chat.</small></div>
               <button type="button" onClick={() => void openConversation(delegation.parentConversationId)}>← Back to parent chat</button>
@@ -1408,7 +1411,7 @@ export default function Home() {
             <div className="sp-stream" ref={stick.scrollerRef}>
               <div className={cx("sp-stream-content", visibleTurns.length === 0 && "empty")} ref={stick.contentRef}>
               {visibleTurns.length === 0 ? (
-                null
+                loadingChat ? <div className="sp-transcript-loading" role="status"><span className="sp-visually-hidden">Loading chat…</span><i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" /></div> : null
               ) : (
                 visibleTurns.map(turn => <ChatTurn key={turn.id} turn={turn} bot={activeBot} historical={historicalBotView} coding={turn.id === lastVisibleTurnId ? displayedCoding ?? undefined : undefined} searchMessageId={searchTarget?.conversationId === activeId ? searchTarget.messageId : undefined}
                   canContinue={!delegation && !running && turn.id === lastVisibleTurnId} onOpenBot={openBotView} onReviewFile={openReview}
@@ -1426,7 +1429,7 @@ export default function Home() {
             {!historicalBotView && running && contract && <p className="sp-context-note">Task: {contract.objective}</p>}
             {historicalBotView && <div className="sp-delegated-context"><div><strong>Task transferred to {bots.find(bot => bot.id === conversationOwner)?.name || conversationOwner}</strong><small>This is {activeBot.name}'s handoff history. Continue in the recipient's chat.</small></div><button type="button" onClick={() => activeId && void openConversation(activeId)}>Open current task</button></div>}
             {!delegation && !historicalBotView && <div className="sp-composer-wrap">
-              {visibleTurns.length === 0 && (                <div className="sp-intro">
+              {visibleTurns.length === 0 && !loadingChat && (                <div className="sp-intro">
                   <span className="sp-intro-spark"><BotAvatar bot={activeBot} /></span><h1>What shall we work on?</h1>
                   <p>
                     {activeBot.name} · {activeBot.description}
@@ -1484,7 +1487,7 @@ export default function Home() {
                     aria-label={running ? "Stop agent" : "Send message"}><span aria-hidden="true">{running ? stopping || !runId ? "…" : "■" : "↑"}</span></button>
                 </div>
               </div>
-              {visibleTurns.length === 0 && !draft.trim() && pending.length === 0 && <div className="sp-start-suggestions" aria-label="Start a conversation">
+              {visibleTurns.length === 0 && !loadingChat && !draft.trim() && pending.length === 0 && <div className="sp-start-suggestions" aria-label="Start a conversation">
                 {[["Explore a topic", "Help me research "], ["Build something", "Help me build "], ["Work with a file", "Help me work with this file: "]].map(([label, text]) => <button type="button" key={label} disabled={routingBusy || conversationLoading} onClick={() => { setDraft(text); inputRef.current?.focus(); }}>{label}</button>)}
               </div>}
               {shownCodingTeam && <div className="sp-coding-mode" role="status"><span>{shownCodingWorker} writes code · {shownCodingReviewer} reviews</span></div>}

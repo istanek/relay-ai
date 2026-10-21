@@ -18,6 +18,9 @@ export type ResponseStep = { id: string; label: string; detail?: string; icon?: 
  */
 export type ResponsePart = { id: string; bot: BotIdentity; content: string; thinking: string; handoff?: BotHandoff; steps?: ResponseStep[]; withdrawn?: string; corrected?: string };
 
+/** Characters of prose from which a finished turn keeps an earlier round on screen instead of folding it away. */
+export const SUBSTANTIAL_PROSE = 400;
+
 /**
  * Keep conversation output separate from the agent's intermediate rounds.
  * A newly started empty round must not replace the latest meaningful update.
@@ -26,11 +29,16 @@ export type ResponsePart = { id: string; bot: BotIdentity; content: string; thin
  * While the run is still working, every round it has written stays on screen in the order it was written: watching
  * a long task meant reading one sentence with everything the agent had said folded away behind "Run activity", and
  * the sentence changed each round so there was nothing to follow. A finished turn folds back to its answer, with
- * the rounds that led there in the history, because by then they are history.
+ * the rounds that led there in the history, because by then they are history - except a round of SUBSTANTIAL_PROSE
+ * or more, which was an answer in its own right and stays where it was read.
  */
 export function presentResponses(parts: ResponsePart[], live = false) {
   let latest = -1;
   parts.forEach((part, index) => { if (part.content.trim() && !part.withdrawn) latest = index; });
+  // A round long enough to have been read as an answer stays an answer. Folding it at the end of the turn was the
+  // disappearing answer once more: a long reply, a tool call, then "Hotovo", and the reply went into Run activity
+  // while it was being read (audit 2026-10-21). A one-line preamble ("Let me check the files.") still folds.
+  const substantial = (part: ResponsePart) => part.content.trim().length >= SUBSTANTIAL_PROSE;
   // A round that only called a tool wrote nothing, and its steps hang on that wordless round: judging a round by its
   // prose alone dropped it, and the steps with it. Live, a round counts if it said something or did something.
   const shows = (part: ResponsePart, index: number) => live
@@ -39,14 +47,14 @@ export function presentResponses(parts: ResponsePart[], live = false) {
     // run was still working, and again when the turn finished - which is the disappearing answer read as a bug.
     // A round the reviewer flagged stays beside the correction that follows it. Folding it into the run history at the
     // end of the turn was the same disappearance by another route: the reader watched it go after reading it.
-    : index === latest || Boolean(part.withdrawn) || Boolean(part.corrected);
+    : index === latest || Boolean(part.withdrawn) || Boolean(part.corrected) || substantial(part);
   const visible = parts.flatMap((part, index) => shows(part, index) || part.handoff
-    ? [{ ...part, content: live || index === latest || part.withdrawn || part.corrected ? part.content : "", thinking: "" }]
+    ? [{ ...part, content: live || index === latest || part.withdrawn || part.corrected || substantial(part) ? part.content : "", thinking: "" }]
     : []);
   const history = parts.flatMap((part, index) => {
     // Nothing is in both places: while live the rounds are on screen, so only the reasoning behind them is left here.
     if (part.withdrawn || part.corrected) return [];
-    const content = live || index === latest ? "" : part.content;
+    const content = live || index === latest || substantial(part) ? "" : part.content;
     return content.trim() || part.thinking.trim() ? [{ id: part.id, bot: part.bot, content, thinking: part.thinking }] : [];
   });
   return { visible, history, activeMessageId: parts.at(-1)?.id };

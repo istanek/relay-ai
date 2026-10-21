@@ -400,7 +400,8 @@ When a run needs you, Windows shows a notification and the taskbar icon flashes.
 While the agent works, the transcript shows each round as it is written, with the steps it took
 printed underneath the words that led to them — one line each, nothing to open. Tool images
 appear as they are produced. When the run finishes, the rounds fold back into the answer and the
-full list moves into **Run details**, together with: files changed, which acceptance checks
+full list moves into **Run details**; an earlier round long enough to be an answer itself (about
+400 characters or more) stays on screen above the last one. Run details also has: files changed, which acceptance checks
 passed, tokens and speed, and the full run record as a download.
 
 **Stop** ends a run at any point, and what it already did is kept. A run that hit its output

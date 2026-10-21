@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { presentResponses } from "../lib/responsePresentation.ts";
+import { readFileSync } from "node:fs";
+import { presentResponses, SUBSTANTIAL_PROSE } from "../lib/responsePresentation.ts";
 
 const spark = { id: "spark", name: "Spark", avatar: "S", color: "#888" };
 const mia = { id: "mia", name: "Mia", avatar: "M", color: "#999" };
@@ -98,4 +99,32 @@ test("a withdrawn round does not take the place of the answer when it is the onl
   assert.deepEqual(done.visible.map(item => item.id), ["only"], "shown, but as a withdrawal rather than as the answer");
   assert.equal(done.visible[0].withdrawn, "Replaced: the provider interrupted this response.");
   assert.deepEqual(done.history.map(item => item.id), ["quiet"]);
+});
+
+test("a long answer followed by a tool call and a closing line stays on screen when the turn finishes", () => {
+  // The owner read the long reply while the run worked, the run then checked something and said "Hotovo", and the
+  // finished turn folded the reply into Run activity: the disappearing answer once more (audit 2026-10-21).
+  const long = "Analýza konfigurace: ".padEnd(SUBSTANTIAL_PROSE + 20, "podrobné vysvětlení ");
+  const rounds = [
+    part("preamble", "Podívám se do konfigurace.", "plan"),
+    { ...part("long", long, "reasoning behind it"), steps: [{ id: "s1", label: "Reading a file", state: "done" }] },
+    part("closing", "Hotovo."),
+  ];
+  const done = presentResponses(rounds);
+  assert.deepEqual(done.visible.map(item => item.id), ["long", "closing"], "the long reply and the last line are both answers");
+  assert.equal(done.visible[0].content, long);
+  assert.deepEqual(done.history.map(item => [item.id, item.content]), [["preamble", "Podívám se do konfigurace."], ["long", ""]],
+    "the short preamble still folds; the long reply leaves only its reasoning in the activity");
+  assert.equal(done.history[1].thinking, "reasoning behind it");
+});
+
+test("a chat being opened shows placeholder lines, not the empty greeting", () => {
+  // openConversation clears the old turns before the new ones arrive, and the gap showed "What shall we work on?" with
+  // its suggestions - an empty chat, for as long as the request took. app/page.tsx has no component harness here, so
+  // this pins the wiring at the source.
+  const page = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /const loadingChat = conversationLoading && Boolean\(activeId\) && visibleTurns\.length === 0;/);
+  assert.match(page, /loadingChat \? <div className="sp-transcript-loading" role="status">/);
+  assert.match(page, /visibleTurns\.length === 0 && !loadingChat && \(\s*<div className="sp-intro">/, "no greeting while loading");
+  assert.match(page, /visibleTurns\.length === 0 && !loadingChat && !draft\.trim\(\)[^>]*sp-start-suggestions/, "no start suggestions while loading");
 });
