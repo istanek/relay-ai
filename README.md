@@ -243,7 +243,7 @@ agent's sandbox: sandboxed Chromium cannot reach `%APPDATA%` and leaves folders
 with garbage names in its working folder. Every check therefore starts Electron
 in a folder of its own run, usually the profile (pass `cwd: launchFolder(...)` from
 `tests/helpers.mjs` to `_electron.launch`; `tests/repo-hygiene.test.mjs` fails a
-launch without a cwd or with the repository root as one), the test shell
+launch whose cwd is not such a folder), the test shell
 (`scripts/ui-shell.cjs`) runs without spellcheck, and the Chrome checks run from
 their own `tests/.tmp` run folder.
 The GitLab pipeline has a `verify` job (lint, suite, type check) for a Windows
