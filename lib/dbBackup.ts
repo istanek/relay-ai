@@ -194,17 +194,33 @@ export function resumeBackupRemoval() {
   startRemovals();
 }
 
+/** A failed run is tried again after 2, 4, 8, 16 and 32 s; after that the request waits for the next start. */
+const RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 16_000, 32_000];
+const retries = shared as typeof shared & { sparkBackupRemovalRetry?: { attempts: number; timer?: ReturnType<typeof setTimeout> } };
+const retry = () => retries.sparkBackupRemovalRetry ??= { attempts: 0 };
+
 function startRemovals() {
   const state = removal();
   if (state.work) return;
-  state.work = runRemovals().finally(() => {
+  const again = retry(); clearTimeout(again.timer); again.timer = undefined;
+  state.work = runRemovals().then(succeeded => {
     state.work = null;
+    if (!succeeded) {
+      // Never straight away: a write that failed (a locked or closed database, a full disk) fails again at once, and a
+      // run without a backup to rewrite never yields, so restarting from here spun the event loop - and with it every
+      // window - until the app was killed (review 2026-10-21). The request stays saved for the next start either way.
+      const delay = RETRY_DELAYS_MS[again.attempts++];
+      if (delay !== undefined) { again.timer = setTimeout(startRemovals, delay); again.timer.unref?.(); }
+      return;
+    }
+    again.attempts = 0;
     // Asked for in the moment between the last pass and this.
     if (state.status.requested > state.status.done) startRemovals();
   });
 }
 
-async function runRemovals() {
+/** Whether every request it found was taken out; false when a step failed and the requests are still saved. */
+async function runRemovals(): Promise<boolean> {
   const state = removal();
   try {
     for (let requests = pendingRemovals(); requests.length; requests = pendingRemovals()) {
@@ -212,10 +228,15 @@ async function runRemovals() {
       // Those just done; one asked for during the pass is left for the next.
       setSetting(PENDING, JSON.stringify(pendingRemovals().slice(requests.length)));
       state.status = { ...state.status, done: upTo, passes: [...state.status.passes, { ...result, upTo, finished: Date.now() }].slice(-PASSES_KEPT) };
-      log("info", "db.backup_chat_removed", { conversations: requests.reduce((sum, request) => sum + request.ids.length, 0), checked: result.checked, removed: result.removed, failed: result.failed.length });
+      log("info", "db.backup_chat_removed", { conversations: requests.reduce((sum, request) => sum + request.ids.length, 0), checked: result.checked, removed: result.removed.length, failed: result.failed.length });
     }
+    // Nothing is saved any more, so every request numbered so far is settled - also one whose saved list could not be
+    // read, which the next start picks up. Synchronous with the read above, so no new request falls in between.
+    state.status = { ...state.status, done: state.status.requested };
+    return true;
   } catch (error) {
     log("warn", "db.backup_chat_remove_failed", { error: String((error as Error)?.message ?? error).slice(0, 200) });
+    return false;
   } finally { state.status = { ...state.status, running: null }; }
 }
 

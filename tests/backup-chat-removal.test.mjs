@@ -334,3 +334,24 @@ test("the portable Fixer takes no daily backups, which is why its Undo toast off
   const portable = startup.indexOf('process.env.SPARK_PORTABLE_FIXER === "1"');
   assert.ok(portable > 0 && startup.indexOf("return;", portable) < startup.indexOf("startScheduler()"), "the scheduler, which takes the copies, never starts in Fixer");
 });
+
+test("a removal whose saved state cannot be written waits and retries instead of spinning the app", async () => {
+  // Review 2026-10-21: quitting closes the database while a removal runs (electron/main.js before-quit), and a locked
+  // or full profile fails the same write. The removal restarted itself at once, without a single await, so the event
+  // loop - every window - froze until the process was killed.
+  setup();
+  const { doomed } = backups();
+  const response = await remove(doomed.id, "?backups=1");
+  assert.equal(response.status, 200);
+  // What the quit path does: close the handle while the pass is still rewriting the copies, and leave it cached.
+  const handle = globalThis.sparkChatDb; handle.close();
+  const started = Date.now();
+  await settleBackupRemoval();
+  // A spinning loop would never let this timer run.
+  const tick = await new Promise(resolve => setTimeout(() => resolve(Date.now() - started), 50));
+  assert.ok(tick < 5_000, `the event loop answered after ${tick} ms`);
+  assert.ok(backupRemovalStatus().done < backupRemovalStatus().requested, "the request is not reported as done");
+  const failures = readFileSync(join(workspace.path, "logs", "spark-chat.log"), "utf8").split("\n").filter(line => line.includes("db.backup_chat_remove_failed")).length;
+  assert.ok(failures >= 1 && failures <= 2, `tried ${failures} time(s) so far, then waits (2 s, 4 s, ...) instead of looping`);
+  globalThis.sparkChatDb = undefined; // the afterEach closeDb() must not close it twice
+});
