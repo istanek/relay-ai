@@ -136,7 +136,10 @@ permits those inputs, including Enter, in the current shared window for this bot
 and chat until control stops. It starts off and is not remembered after restart.
 Turning it off restores individual approvals and cancels any pending action under
 the previous permission. It does not change shell-command approvals or give
-administrator access. **Stop control** keeps the read-only stream; **Stop sharing**
+administrator access. In a terminal window (Windows Terminal, PowerShell, cmd,
+WSL, SSH and similar), typing and Enter still ask each time, because they can
+run commands; the approval says when the typed text is a command that would also
+pause a shell command in Auto mode. **Stop control** keeps the read-only stream; **Stop sharing**
 revokes both. The agent must inspect a fresh frame before acting and inspect the
 result afterwards. An accepted input is not proof that a page moved: the agent
 must compare the next image. Cancellation messages name the actual action and

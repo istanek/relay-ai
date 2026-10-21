@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { attachmentImageEvidence } from "./imageEvidence";
 import { log } from "./log";
+import { destructiveCommand } from "./commandSafety";
 
 export type ScreenPicker = { availability?(): Promise<{ available: boolean; reason?: string }>; restorableWindows?(): { token: string; name: string; application: string }[]; restore?(token: string): Promise<unknown>; sources(): Promise<{ id: string; name: string }[]>; select(id: string): void | Promise<void>; reset(): void; active(): boolean; target?(): { id: string; name: string } | null; monitorExcludesApp?: boolean };
 export type ScreenAction = { action: "scroll" | "click" | "type" | "fill" | "key"; frame_id: string; x?: number; y?: number; steps?: number; text?: string; key?: string };
@@ -11,7 +12,7 @@ type Thumbnail = { width: number; height: number; pixels: Buffer };
 type ThumbnailSlot = { promise: Promise<Thumbnail | null>; value?: Thumbnail | null };
 type Share = { id: string; conversationId: string; botId?: string; source: string; chrome?: boolean; updated: number; data?: string; frameThumbnail?: ThumbnailSlot; frameTarget?: Record<string, unknown>; frameRevision: number; frameGeneration: number; pausedAt?: number;
   inputVerification?: { minimumRevision: number | null; requestId?: string }; frameWaiters?: Set<() => void>;
-  observed?: { id: string; data: string; capturedAt: number; target?: Record<string, unknown>; thumbnail?: ThumbnailSlot }; control?: { sourceId: string; target: Record<string, unknown>; abort: AbortController; staleFailures: number; expiredFailures?: number; readPauses?: number; lastReadPauseAt?: number; inputApproval: ScreenInputApproval }; controlRevision?: number; busy?: boolean };
+  observed?: { id: string; data: string; capturedAt: number; target?: Record<string, unknown>; thumbnail?: ThumbnailSlot }; control?: { sourceId: string; target: Record<string, unknown>; abort: AbortController; staleFailures: number; expiredFailures?: number; readPauses?: number; lastReadPauseAt?: number; inputApproval: ScreenInputApproval; shellHost?: boolean }; controlRevision?: number; busy?: boolean };
 // A live stream does not make an old observation actionable indefinitely.
 const ACTION_OBSERVATION_MAX_AGE = 60_000;
 const SESSION_INPUT_OBSERVATION_MAX_AGE = 15_000;
@@ -243,10 +244,13 @@ export async function readSharedScreen(conversationId: string, signal?: AbortSig
 }
 
 export function hasScreenControl(conversationId?: string, botId?: string) { return Boolean(conversationId && current(conversationId, botId)?.control); }
-export function screenControlStatus(conversationId: string, botId?: string): { controlEnabled: boolean; inputApproval: ScreenInputApproval } {
+export function screenControlStatus(conversationId: string, botId?: string): { controlEnabled: boolean; inputApproval: ScreenInputApproval; terminal?: true } {
   const control = current(conversationId, botId)?.control;
-  return { controlEnabled: Boolean(control), inputApproval: control?.inputApproval ?? "each_action" };
+  return { controlEnabled: Boolean(control), inputApproval: control?.inputApproval ?? "each_action", ...(control?.shellHost ? { terminal: true as const } : {}) };
 }
+// Windows whose typed text and Enter run commands: terminal hosts, consoles and shells, by their process executable.
+const SHELL_HOSTS = /^(?:windowsterminal|wt|openconsole|conhost|cmd|powershell|powershell_ise|pwsh|wsl|wslhost|bash|sh|zsh|ssh|mintty|putty|kitty|alacritty|wezterm|wezterm-gui|tabby|hyper|conemu|conemu64|cmder)\.exe$/i;
+export const shellHostWindow = (executable: unknown) => typeof executable === "string" && SHELL_HOSTS.test(executable.split(/[\\/]/).pop() ?? "");
 export async function setScreenControl(id: string, conversationId: string, botId: string, enabled: boolean, inputApproval: ScreenInputApproval = "each_action") {
   if (inputApproval !== "each_action" && inputApproval !== "session") throw new Error("Choose per-action or session approval for window input.");
   const share = current(conversationId, botId);
@@ -260,7 +264,8 @@ export async function setScreenControl(id: string, conversationId: string, botId
   if (!(source?.id.startsWith("window:") || source?.id.startsWith("chrome:")) || !host.__sparkWindowInput) throw new Error("Control requires a shared Windows window or a connected Chrome tab. Select a window instead of a monitor.");
   const target = await host.__sparkWindowInput.inspect(source.id);
   if (current(conversationId, botId) !== share || share.controlRevision !== revision || screenPicker()?.target?.()?.id !== source.id) throw new Error("The shared window changed. Enable control again.");
-  share.control = { sourceId: source.id, target, abort: new AbortController(), staleFailures: 0, inputApproval };
+  share.control = { sourceId: source.id, target, abort: new AbortController(), staleFailures: 0, inputApproval,
+    ...(source.id.startsWith("window:") && shellHostWindow(target?.executable) ? { shellHost: true } : {}) };
 }
 
 type StaleReason = "missing_frame" | "frame_id_mismatch" | "expired" | "pixels_changed" | "read_replaced";
@@ -334,7 +339,14 @@ export function prepareScreenAction(conversationId: string, botId: string | unde
   // key relies on the extension's document, viewport and scroll binding instead.
   // Native identity/bounds/focus checks apply to both modes.
   const approvedAction = Object.freeze({ ...action });
-  const requiresApproval = approvedAction.action !== "scroll" && control.inputApproval !== "session";
+  // A session grant on a terminal let the agent, or text injected into what it read, type and Enter any command with
+  // none of the checks run_command applies even in Auto mode (audit, 2026-10-21; NEXT-ROUND.md: "Terminal typing must
+  // preserve command approval requirements"). There, typing and Enter always ask, and typed text that run_command
+  // would pause on says why in the approval.
+  const terminalInput = control.shellHost === true && (approvedAction.action === "type" || approvedAction.action === "key" && approvedAction.key === "Enter");
+  const requiresApproval = approvedAction.action !== "scroll" && (control.inputApproval !== "session" || terminalInput);
+  const commandRisk = terminalInput && approvedAction.action === "type" && approvedAction.text ? destructiveCommand(approvedAction.text) : null;
+  const warning = terminalInput ? `This window is a terminal: ${approvedAction.action === "type" ? "typed text" : "Enter"} can run a command, so it is approved one action at a time even when clicks, typing and keys are allowed for the session.${commandRisk ? ` ${commandRisk.reason} Matched: ${commandRisk.match}` : ""}` : undefined;
   // Session input needs an observation at most 15 s old - 15 s that a model answering in 13-18 s could not meet. A
   // Chrome binding from extension 0.3.5 also carries the root scroll position, which the extension re-checks with the
   // document and viewport before the first input event (the bridge marks it scrollBound, electron/chrome-tab-bridge.js;
@@ -369,7 +381,7 @@ export function prepareScreenAction(conversationId: string, botId: string | unde
   if (screenPicker()?.target?.()?.id !== control.sourceId) throw new Error(`${approvedAction.action} canceled before ${requiresApproval ? "approval" : "preparation"}: the shared window changed. No ${approvedAction.action} was sent. Enable control again.`);
   share.busy = true;
   const abort = signal ? AbortSignal.any([signal, control.abort.signal]) : control.abort.signal;
-  return { source: share.source, signal: abort, requiresApproval, immediateFrame: Boolean(host.__sparkScreenRequestFrame),
+  return { source: share.source, signal: abort, requiresApproval, ...(warning ? { warning } : {}), immediateFrame: Boolean(host.__sparkScreenRequestFrame),
     async restoreFocus() {
       const restored = await bridge.restoreFocus?.(control.target, abort);
       abort.throwIfAborted();

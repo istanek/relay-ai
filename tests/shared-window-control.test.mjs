@@ -664,6 +664,49 @@ test('a Chrome type or key under per-action approval relies on the scroll-bound 
   assert.deepEqual(calls.map(call=>call.action.action),['key']);
 });
 
+test('in a terminal window, session input still asks for typing and Enter, and says when the text is a risky command', async () => {
+  // One "Allow clicks, typing and keys without asking" on PowerShell let the agent, or text injected into it, type and
+  // Enter any command with none of run_command's checks (audit, 2026-10-21).
+  const {bot,chat,id,temp,calls,data}=await setup();
+  globalThis.__sparkWindowInput.inspect=async()=>({hwnd:'123',pid:123,executable:'C:\\Program Files\\WindowsApps\\Microsoft.WindowsTerminal_1.21\\WindowsTerminal.exe'});
+  await setScreenControl(id,chat.id,bot.id,true,'session');
+  assert.deepEqual(screenControlStatus(chat.id,bot.id),{controlEnabled:true,inputApproval:'session',terminal:true});
+  const read=async()=>{ for (let n=0;n<2;n++) updateSharedScreen(id,chat.id,data,bot.id); return (await readSharedScreen(chat.id,undefined,bot.id)).result.frame_id; };
+  for (const [action,asks] of [[{action:'type',text:'dir'},true],[{action:'key',key:'Enter'},true],[{action:'key',key:'Tab'},false],[{action:'click',x:500,y:500},false],[{action:'scroll',x:500,y:500,steps:1},false]]) {
+    const operation=prepareScreenAction(chat.id,bot.id,{...action,frame_id:await read()});
+    assert.equal(operation.requiresApproval,asks,JSON.stringify(action));
+    assert.equal(Boolean(operation.warning),asks,JSON.stringify(action)); operation.release();
+  }
+  const risky=prepareScreenAction(chat.id,bot.id,{action:'type',text:'Stop-Process -Name chrome -Force',frame_id:await read()});
+  assert.match(risky.warning,/^This window is a terminal: typed text can run a command.*Ends processes this task did not start.*Matched: Stop-Process/); risky.release();
+  // The warning reaches the approval card with the action itself.
+  const entry=beginRun(chat.id,temp.path,'test','test-model');
+  cleanup.push(()=>{stopRun(entry.run.id);finishRun(entry.run.id,'stopped');entry.dispose();});
+  const context={bot,conversationId:chat.id,runId:entry.run.id,workspace:temp.path,signal:entry.controller.signal};
+  const typing=executeTool('control_shared_window',{action:'type',text:'Stop-Process -Name chrome -Force',frame_id:await read()},context);
+  const approval=await pending(chat.id);
+  assert.match(approval.args.warning,/Matched: Stop-Process/); assert.equal(approval.args.text,'Stop-Process -Name chrome -Force');
+  decideApproval(approval.id,entry.run.id,false); await assert.rejects(typing);
+  assert.equal(calls.length,0,'nothing was typed');
+  // Any other window keeps session input as granted.
+  globalThis.__sparkWindowInput.inspect=async()=>({hwnd:'123',pid:123,executable:'C:\\Windows\\System32\\notepad.exe'});
+  await setScreenControl(id,chat.id,bot.id,true,'session');
+  assert.deepEqual(screenControlStatus(chat.id,bot.id),{controlEnabled:true,inputApproval:'session'});
+  const notepad=prepareScreenAction(chat.id,bot.id,{action:'type',text:'Stop-Process -Name chrome -Force',frame_id:await read()});
+  assert.equal(notepad.requiresApproval,false); assert.equal(notepad.warning,undefined); notepad.release();
+});
+
+test('terminal hosts are recognised by their executable, not by a window title', async () => {
+  const { shellHostWindow } = await import('../lib/sharedScreen.ts');
+  for (const path of ['C:\\Windows\\System32\\conhost.exe','C:\\Windows\\System32\\cmd.exe','C:\\Program Files\\PowerShell\\7\\pwsh.exe','C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe','C:\\Windows\\System32\\wsl.exe','C:\\Program Files\\Git\\usr\\bin\\mintty.exe','C:\\Windows\\System32\\OpenSSH\\ssh.exe','C:/x/WindowsTerminal.exe','C:\\x\\OpenConsole.exe'])
+    assert.equal(shellHostWindow(path),true,path);
+  for (const path of ['C:\\Windows\\System32\\notepad.exe','C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe','C:\\x\\cmd.exe.bak','C:\\x\\mycmd.exe',undefined,42])
+    assert.equal(shellHostWindow(path),false,String(path));
+  const page=readFileSync(new URL('../app/ScreenShare.tsx',import.meta.url),'utf8');
+  assert.match(page,/\{terminal && <small role="note">This window is a terminal: typing and Enter can run commands, so they still ask each time\.<\/small>\}/);
+  assert.match(page,/setTerminal\(status\.controlEnabled && status\.terminal === true\);/);
+});
+
 test('a failing in-flight native action never revokes a replacement user grant or restores stopped control', async () => {
   for(const replace of [true,false]) {
     const {bot,chat,id,calls,data}=await setup(); await setScreenControl(id,chat.id,bot.id,true);
