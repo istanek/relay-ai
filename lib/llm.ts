@@ -320,11 +320,12 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
 
   try {
     const users = rowsAtStart.filter(row => row.role === "user");
-    // The checkable-outcome question needs nothing that happens before the first round, so it is asked now and read where
-    // the block is written; the screen observation, the request brief and the skill advice run meanwhile. One after
-    // another they kept the user waiting for seconds before the first request (audit 2026-10-21). It never rejects, so a
-    // run that fails meanwhile leaves nothing unhandled; when the brief asks for a clarification, its answer is not read.
-    const checkablePending = checkableOutcomeNote().catch(() => "");
+    // The checkable-outcome question needs nothing that happens before the first round, so it is asked as soon as its
+    // answer will be read, and read where the block is written; the screen observation, the request brief and the skill
+    // advice run meanwhile. One after another they kept the user waiting for seconds before the first request (audit
+    // 2026-10-21). It never rejects, so a run that fails meanwhile leaves nothing unhandled.
+    let checkablePending: Promise<string> | undefined;
+    const askCheckable = () => checkablePending ??= checkableOutcomeNote().catch(() => "");
     // An explicitly shared source is the target of otherwise underspecified
     // requests such as "summarize the article". Observe it before the first
     // provider round rather than asking the model to spend a round discovering
@@ -337,6 +338,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     // never follows tab switches in the middle of the ongoing turn.
     const selectCurrentChrome = !options.scheduled && !isWorker() && shouldSelectCurrentChromeTab(conversationId, speaker.bot.id);
     const observeTool = selectCurrentChrome ? "read_chrome_tab" : sharedTarget ? "view_shared_screen" : undefined;
+    // The first message of a new chat may get only a clarification, which never reads that answer: there the question
+    // waits for the brief below, so no metered request is made for nothing (review 2026-10-21).
+    if (options.resume || options.scheduled || isWorker() || sharedTarget || users.length !== 1 || listAttachments([users[0].id]).length) void askCheckable();
     if (!options.resume && observeTool && cfg.supportsImages !== false && users.length
       && !listAttachments([users.at(-1)!.id]).length
       && availableTools(speaker.bot, conversationId).some(tool => tool.function.name === observeTool)) {
@@ -356,6 +360,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       clarificationChromeRead = clarifyOnly && cfg.supportsImages !== false
         && availableTools(speaker.bot, conversationId, cfg.supportsImages).some(tool => tool.function.name === "read_chrome_tab");
     }
+    if (!clarifyOnly) void askCheckable();
     if (options.resume && (existingContract?.checks.length || hasVerifiableArtifacts(conversationId, options.runId)) && !verificationIsCurrent(conversationId, root)) {
       await runResumeVerification({ ctx, speaker, ledger, verdict });
     }
@@ -377,7 +382,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     const startJudgment = [clarifyOnly ? clarificationChromeRead
       ? "This new chat has no identified target yet. If the user means the page or form they are using in their already paired Chrome, you may call read_chrome_tab once to identify it. Otherwise ask one short clarification question in their language. No other tool or action is permitted until this read succeeds. Do not infer a previous project's task, open a substitute browser, or claim to have inspected or completed anything without evidence."
       : "The current request has no identified target in this new chat. Ask one short clarification question in the user's language. No tools may run in this turn; do not claim to have inspected, repaired or completed anything."
-      : await checkablePending, assistance].filter(Boolean).join("\n\n");
+      : await askCheckable(), assistance].filter(Boolean).join("\n\n");
     // After the resume verification, so the recovery packet reports the current check results.
     blockParts = { startJudgment, runStart, taskState: taskRecoveryInstruction(options.runId, { atRunStart: true }), memoryChanges: heads.get(startBot)?.changes ?? "",
       contract: startState.contract, plan: startState.plan, scheduled: options.scheduled ? scheduledRunInstruction(options.scheduled) : "",

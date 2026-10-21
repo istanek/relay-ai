@@ -145,6 +145,24 @@ test("the checkable-outcome question is in flight while the skill advice is aske
   assert.match(firstBlock(provider), /set_task_contract with the objective and the acceptance criteria/, "and its answer still reaches the block");
 });
 
+test("a fresh chat that only gets a clarification is not asked the checkable-outcome question", async () => {
+  // Review 2026-10-21: it was sent before the brief was known, and its answer thrown away when the brief asked to clarify.
+  const { provider, jev } = await setup((_body, response) => reply(response, { content: "Which file do you mean?" }), { request_brief: "missing_target" });
+  await run("Please fix the problem we talked about before, it still does not work at all.");
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(jev.requests.filter(item => item.questions.request_brief).length, 1);
+  assert.match(firstBlock(provider), /Ask one short clarification question/);
+  assert.equal(starts(jev).length, 0, "no metered question whose answer nothing reads");
+  // An existing chat's follow-up is never a clarification: there it is still asked before anything else is awaited.
+  const conversation = createConversation("Existing work", "spark");
+  addMessage(conversation.id, "user", "Fix the save button in notes-app.html.");
+  addMessage(conversation.id, "assistant", "The save handler has an error.");
+  const entry = beginRun(conversation.id, process.env.AGENT_WORKSPACE, "test", "test-model");
+  addMessage(conversation.id, "user", "Please fix the problem we talked about before, it still does not work at all.", { runId: entry.run.id });
+  await executeRun(entry, () => {});
+  assert.equal(starts(jev).length, 1);
+});
+
 test("an abstention is not a yes", async () => {
   const { provider, judge } = await setup(ANSWER);
   judge.values = { checkable_outcome: 0.6 };
