@@ -425,10 +425,13 @@ same generic sentence every run gets.
 **Edit and resend** (the pencil under your latest message) and **Regenerate** (under the latest
 answer) take that exchange out of the chat — the message, the answer and its run record — and send
 the text again, edited or as it was, so neither a typo nor a poor answer stays in the context of
-every later request. They are offered on the latest finished exchange without attachments. Only an
-exchange that changed nothing outside the chat can be taken back: one that wrote files, ran
-commands, saved lessons, used other agents, continued an earlier task, or whose history was
-already summarised says so, and a new message is the way on.
+every later request; its entry in the bot's history files goes with it. They are offered on the
+latest finished exchange without attachments. Only an exchange that changed nothing outside the
+chat can be taken back: one that wrote files, ran commands, saved or retired lessons, used other
+agents, continued an earlier task, or whose history was already summarised says so, and a new
+message is the way on. Searching and reading are fine, and so is the automatic lesson check after
+an answer when it saved nothing. An edit ends when another exchange follows (**Continue**, say);
+**Cancel edit** clears the box only if you have not changed the text.
 
 ---
 

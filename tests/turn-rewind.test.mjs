@@ -173,13 +173,32 @@ test("taking an exchange back removes its journal files, which the chat's deleti
   assert.equal(files(first.run.id).length, 2, "the kept exchange's journal stays");
 });
 
+test("an edit ends once another exchange follows it, and Cancel edit keeps text the user changed", async () => {
+  // Edit, then Continue: the edit stayed, every later send tried to replace a message that was no longer the latest and
+  // was refused, and Cancel edit - the only way out - emptied the box of what had been typed since (review 2026-10-21).
+  const conversation = setup();
+  const edited = exchange(conversation, "Stopped at a limit");
+  exchange(conversation, "Continue the previous task.", undefined, { resume: true });
+  const response = await patch(conversation.id, { rewind: edited.asked.id });
+  assert.equal(response.status, 409, "a refusal, which ends the edit on the page");
+  assert.match((await response.json()).error, /Only the latest message/);
+  const page = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /const latestQuestionId = visibleTurns\.at\(-1\)\?\.questionMessageId, editedMessageId = editingHere \? editing\?\.messageId : undefined;/);
+  assert.match(page, /if \(editedMessageId && !conversationLoading && visibleTurns\.length && latestQuestionId !== editedMessageId\) setEditing\(null\);/, "another exchange ends the edit");
+  assert.match(page, /refused: response\.status === 409/);
+  assert.match(page, /if \(failure\) \{ setUploadError\(failure\); if \(refused\) setEditing\(null\); return; \}/, "so does a refusal");
+  assert.match(page, /setEditing\(\{ conversationId, messageId: turn\.questionMessageId, text: turn\.question \}\);/);
+  assert.match(page, /onClick=\{\(\) => \{ if \(draft === editing\?\.text\) setDraft\(""\); setEditing\(null\); \}\}>Cancel edit<\/button>/);
+  assert.doesNotMatch(page, /setEditing\(null\); setDraft\(""\); \}\}>Cancel edit/);
+});
+
 test("the latest finished exchange offers Edit and Regenerate, which take it back before sending again", () => {
   // app/page.tsx has no component harness here, so this pins its wiring at the source.
   const page = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
   assert.match(page, /body: JSON\.stringify\(\{ rewind: messageId, \.\.\.\(check \? \{ check: true \} : \{\}\) \}\)/);
   assert.match(page, /aria-label="Edit and resend"/);
   assert.match(page, />Regenerate<\/button>/);
-  assert.match(page, /const \{ failure \} = await rewind\(target\.conversationId, target\.messageId\);\s*if \(failure\)/, "Edit takes the exchange back before sending");
+  assert.match(page, /const \{ failure, refused \} = await rewind\(target\.conversationId, target\.messageId\);\s*if \(failure\)/, "Edit takes the exchange back before sending");
   assert.match(page, /void sendRef\.current\(undefined, content \|\| turn\.question\)/, "Regenerate sends the same words as a new message");
   assert.match(page, /onEdit=\{canRewind\(turn\) \? editLast : undefined\} onRegenerate=\{canRewind\(turn\) \? regenerateLast : undefined\}/);
   assert.match(page, /editingHere \? sendEdited\(\) : send\(\)/, "Enter and Send both go through it while editing");

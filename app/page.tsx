@@ -1102,13 +1102,14 @@ export default function Home() {
    * ordinary new message - routing, budget and approvals as for any other. An exchange that acted outside the chat
    * is refused there with its reason, before anybody spends time editing it.
    */
-  const [editing, setEditing] = useState<{ conversationId: string; messageId: string } | null>(null);
-  const rewind = useCallback(async (conversationId: string, messageId: string, check = false): Promise<{ failure: string; content: string }> => {
+  // text: what the edit put in the box, so Cancel edit empties it only while it still says just that.
+  const [editing, setEditing] = useState<{ conversationId: string; messageId: string; text: string } | null>(null);
+  const rewind = useCallback(async (conversationId: string, messageId: string, check = false): Promise<{ failure: string; content: string; refused?: boolean }> => {
     try {
       const response = await fetch(`/api/conversations/${encodeURIComponent(conversationId)}`, { method: "PATCH", headers: { "content-type": "application/json" },
         body: JSON.stringify({ rewind: messageId, ...(check ? { check: true } : {}) }) });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) return { failure: typeof data.error === "string" ? data.error : "The last message could not be taken back.", content: "" };
+      if (!response.ok) return { failure: typeof data.error === "string" ? data.error : "The last message could not be taken back.", content: "", refused: response.status === 409 };
       if (check) return { failure: typeof data.refusal === "string" ? data.refusal : "", content: "" };
       // The taken-back turn leaves the screen before the new one arrives.
       const snapshot = await fetch(`/api/conversations/${encodeURIComponent(conversationId)}`, { cache: "no-store" })
@@ -1122,7 +1123,7 @@ export default function Home() {
     if (!conversationId || !turn.questionMessageId) return;
     const { failure } = await rewind(conversationId, turn.questionMessageId, true);
     if (failure) { setUploadError(failure); return; }
-    setEditing({ conversationId, messageId: turn.questionMessageId });
+    setEditing({ conversationId, messageId: turn.questionMessageId, text: turn.question });
     setDraft(turn.question); inputRef.current?.focus();
   }, [rewind, setDraft]);
   const regenerateLast = useCallback(async (turn: Turn) => {
@@ -1134,12 +1135,13 @@ export default function Home() {
     // The same words as a new message; sendRef, because the taken-back turn has just changed the page's state.
     if (activeIdRef.current === conversationId) void sendRef.current(undefined, content || turn.question);
   }, [rewind]);
-  // Sending while editing takes the old exchange back first; a failure keeps the edited text in the box.
+  // Sending while editing takes the old exchange back first; a failure keeps the edited text in the box. One the server
+  // refuses can never replace that exchange, so the edit ends there and the next send is an ordinary new message.
   const sendEdited = async () => {
     const target = editing;
     if (!target || target.conversationId !== activeId) { setEditing(null); return send(); }
-    const { failure } = await rewind(target.conversationId, target.messageId);
-    if (failure) { setUploadError(failure); return; }
+    const { failure, refused } = await rewind(target.conversationId, target.messageId);
+    if (failure) { setUploadError(failure); if (refused) setEditing(null); return; }
     setEditing(null);
     return sendRef.current();
   };
@@ -1351,6 +1353,13 @@ export default function Home() {
   const canRewind = (turn: Turn) => turn.id === lastVisibleTurnId && turn.done && !running && !delegation && !historicalBotView
     && Boolean(turn.questionMessageId && turn.run && !turn.run.coding && !turn.attachments.length);
   const editingHere = Boolean(editing && editing.conversationId === activeId);
+  // An edit replaces the chat's latest exchange. Once another exchange follows it - Continue pressed after Edit, a queued
+  // message - the edit is stale: sending was refused, and only Cancel edit, which emptied the box, got out of it
+  // (review 2026-10-21). It ends when the edited message is no longer the latest one shown.
+  const latestQuestionId = visibleTurns.at(-1)?.questionMessageId, editedMessageId = editingHere ? editing?.messageId : undefined;
+  useEffect(() => {
+    if (editedMessageId && !conversationLoading && visibleTurns.length && latestQuestionId !== editedMessageId) setEditing(null);
+  }, [editedMessageId, conversationLoading, visibleTurns.length, latestQuestionId]);
   useEffect(() => {
     if (!searchTarget || searchFocused.current === searchTarget || chatSearchOpen || conversationLoading
       || searchTarget.conversationId !== activeId || searchTarget.navigation !== navigationRef.current) return;
@@ -1562,7 +1571,7 @@ export default function Home() {
                   <AttachmentChips items={pending} onRemove={id => setPending(current => current.filter(item => item.id !== id))} />
                   {uploading && <p className="sp-staged-note">Reading…</p>}{uploadError && <p className="sp-staged-error" role="alert">{uploadError}</p>}
                 </div>}
-                {editingHere && <div className="sp-editing-note" role="status"><span>Editing your last message. Sending it replaces that message and its answer.</span><button type="button" onClick={() => { setEditing(null); setDraft(""); }}>Cancel edit</button></div>}
+                {editingHere && <div className="sp-editing-note" role="status"><span>Editing your last message. Sending it replaces that message and its answer.</span><button type="button" onClick={() => { if (draft === editing?.text) setDraft(""); setEditing(null); }}>Cancel edit</button></div>}
                 {queued.length > 0 && <div className="sp-queued" role="list" aria-label="Queued messages">
                   {queued.map(item => <div key={item.id} className="sp-queued-item" role="listitem"><span className="sp-queued-label">Queued</span><span className="sp-queued-text">{item.content}</span><button type="button" aria-label="Remove queued message" onClick={() => void removeQueued(item.id)}>×</button></div>)}
                   <div className="sp-queued-footer"><small>{shownCodingTeam ? "The coding team" : activeBot.name} reads {queued.length === 1 ? "this" : "these"} at the next step.</small><button type="button" className="sp-queued-now" onClick={() => void sendNow()}>Send now</button></div>
