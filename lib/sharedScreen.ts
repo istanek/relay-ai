@@ -32,10 +32,13 @@ const CHROME_CONTROL_READ_PAUSES = 3;
 const CHROME_READ_PAUSE_WINDOW_MS = 2 * 60_000;
 // Approved input used to need a byte-identical JPEG, while frames refresh every 3 s: a blinking caret or a spinner
 // anywhere in the window cancelled the approved action, which pushed users from per-action approval, the safest mode,
-// to session input (audit, 2026-10-21). Frames are now compared as small greyscale copies made when they arrive: a
+// to session input (audit, 2026-10-21). Frames are now compared as small colour copies made when they arrive: a
 // click or fill needs the area around its point unchanged, a native type or key nearly the whole frame. A comparison
-// that is not ready, or a frame that cannot be decoded, counts as changed.
+// that is not ready, or a frame that cannot be decoded, counts as changed. Colour, not greyscale: a green "Save" and a
+// red "Delete" button of the same shape can be one grey level apart (review, 2026-10-21); a pixel changes when any of
+// its channels does.
 const THUMBNAIL_SIDE = 400;
+const THUMBNAIL_CHANNELS = 3;
 const PIXEL_DELTA = 24;
 const POINT_RADIUS = 20; // thumbnail pixels: 5% of the frame each way, a button and its neighbourhood
 const POINT_CHANGED_SHARE = 0.02;
@@ -47,8 +50,8 @@ function thumbnail(data: string): ThumbnailSlot {
       const input = sharp(Buffer.from(data.slice(data.indexOf(",") + 1), "base64"), { limitInputPixels: 40_000_000 });
       const { width, height } = await input.metadata();
       if (!width || !height) return null;
-      const pixels = await input.greyscale().resize(THUMBNAIL_SIDE, THUMBNAIL_SIDE, { fit: "fill" }).raw().toBuffer();
-      return pixels.length === THUMBNAIL_SIDE * THUMBNAIL_SIDE ? { width, height, pixels } : null;
+      const pixels = await input.removeAlpha().toColourspace("srgb").resize(THUMBNAIL_SIDE, THUMBNAIL_SIDE, { fit: "fill" }).raw().toBuffer();
+      return pixels.length === THUMBNAIL_SIDE * THUMBNAIL_SIDE * THUMBNAIL_CHANNELS ? { width, height, pixels } : null;
     } catch { return null; }
   })().then(value => (slot.value = value));
   return slot;
@@ -60,7 +63,10 @@ function framesAlike(a: Thumbnail | null | undefined, b: Thumbnail | null | unde
   const [x0, x1, y0, y1] = point ? [Math.max(0, cx - POINT_RADIUS), Math.min(last, cx + POINT_RADIUS), Math.max(0, cy - POINT_RADIUS), Math.min(last, cy + POINT_RADIUS)] : [0, last, 0, last];
   let changed = 0;
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-    if (Math.abs(a.pixels[y * THUMBNAIL_SIDE + x] - b.pixels[y * THUMBNAIL_SIDE + x]) > PIXEL_DELTA) changed++;
+    const at = (y * THUMBNAIL_SIDE + x) * THUMBNAIL_CHANNELS;
+    for (let channel = 0; channel < THUMBNAIL_CHANNELS; channel++) {
+      if (Math.abs(a.pixels[at + channel] - b.pixels[at + channel]) > PIXEL_DELTA) { changed++; break; }
+    }
   }
   return changed <= (x1 - x0 + 1) * (y1 - y0 + 1) * (point ? POINT_CHANGED_SHARE : FRAME_CHANGED_SHARE);
 }
@@ -372,7 +378,7 @@ export function prepareScreenAction(conversationId: string, botId: string | unde
     if (observed && Date.now() - observed.capturedAt > observationMaxAge()) return "expired";
     if (observed && requiresApproval && !(chromeBound && !aimed) && !samePixels()) return "pixels_changed";
   };
-  // Comparisons read the frames' greyscale copies, made within milliseconds of each frame; settle them before deciding.
+  // Comparisons read the frames' small colour copies, made within milliseconds of each frame; settle them before deciding.
   // Only an unfinished copy is awaited, so an action with nothing to compare runs on without yielding.
   const unsettled = () => observed && observed.data !== share.data
     ? [observed.thumbnail, share.frameThumbnail].filter(slot => slot && slot.value === undefined).map(slot => slot!.promise) : [];

@@ -647,6 +647,24 @@ test('per-action approval tolerates a caret or spinner away from the point, but 
   assert.throws(()=>prepareScreenAction(chat.id,bot.id,{action:'click',x:500,y:500,frame_id:unreadable}),/\[pixels_changed\]/);
 });
 
+test('per-action approval sees a recoloured control at the point even when its brightness is the same', async () => {
+  // Review 2026-10-21: frames were compared in greyscale, where a green #2e7d32 "Save" and a red #d03030 "Delete" of the
+  // same shape are one grey level apart, so the approved click went to the changed control.
+  const {bot,chat,id,calls}=await setup(); await setScreenControl(id,chat.id,bot.id,true);
+  const [green,greenBlinked,red]=await Promise.all([windowFrame(caret,[160,60,'#2e7d32',720,420]),windowFrame([160,60,'#2e7d32',720,420]),
+    windowFrame(caret,[160,60,'#d03030',720,420])]);
+  const attempt=async data=>{
+    for (let n=0;n<2;n++) updateSharedScreen(id,chat.id,green,bot.id); await settled();
+    const frame_id=(await readSharedScreen(chat.id,undefined,bot.id)).result.frame_id;
+    updateSharedScreen(id,chat.id,data,bot.id); await settled();
+    const operation=prepareScreenAction(chat.id,bot.id,{action:'click',x:500,y:500,frame_id});
+    try { await operation.execute(); } finally { operation.release(); }
+  };
+  await attempt(greenBlinked);
+  await assert.rejects(attempt(red),/click canceled before approval: the observed pixels changed \[pixels_changed\]/);
+  assert.equal(calls.length,1);
+});
+
 test('a Chrome type or key under per-action approval relies on the scroll-bound binding, not on pixels', async () => {
   const {bot,chat,id,calls}=await setup();
   globalThis.__sparkScreenPicker.target=()=>({id:'chrome:fixture',name:'Fixture tab'});
