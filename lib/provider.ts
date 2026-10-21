@@ -177,7 +177,11 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
       signal?.throwIfAborted();
       log("warn", "provider.fetch_failed", { endpoint: cfg.endpoint.id, attempt: retries + 1, ...describeError(error) });
       if (retries++ < 2) { await wait(300 * retries, signal); continue; }
-      throw error;
+      // A bare "fetch failed" named neither the connection nor the reason (2026-10-17: three connect timeouts on the
+      // Tailscale server). The run's banner reads both from here (lib/reviewPresentation.ts failureNotice). Only fetch's
+      // own TypeError is the network; the task ledger's refusals keep their words.
+      if (!(error instanceof TypeError)) throw error;
+      throw new Error(`Could not reach the model connection "${cfg.endpoint.label}" (${describeError(error).code ?? "connection failed"}).`, { cause: error });
     }
     if (response.ok && response.body) { if (telemetry) markHeaders(telemetry); return response; }
     const text = await response.text().catch(() => "");
@@ -233,7 +237,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     const hint = grammarRejected && projected
       ? " The tool schema was already reduced for llama.cpp, so this server build or model template rejects the tool grammar itself. From a source checkout, `node scripts/llama-grammar-check.mjs <base-url>` finds the offending tool against the loaded model."
       : "";
-    throw new Error(`Model endpoint returned ${response.status}. ${detail.slice(0, 500)}${hint}`);
+    throw new Error(`Model endpoint "${cfg.endpoint.label}" returned ${response.status}. ${detail.slice(0, 500)}${hint}`);
   }
   throw new Error("Model endpoint accepted no supported request shape.");
 }
@@ -259,11 +263,24 @@ export async function streamTurn(messages: Message[], cfg: TurnConfig, options: 
   try { return await streamCompatible(messages, cfg, options, telemetry); } finally { markEnd(telemetry); }
 }
 
+/**
+ * A connection that drops while the answer streams (a socket reset, undici's "terminated") ends the stream the way a
+ * missing completion marker does: nothing executable arrived, and the run loop may continue once from the last completed
+ * action (InterruptedModelStreamError) instead of failing with the transport's bare message. Only the reads are caught
+ * here; an error the loop body throws, such as an error event from the provider, passes through unchanged.
+ */
+async function* untilDropped(payloads: AsyncGenerator<string>, cfg: TurnConfig, signal?: AbortSignal): AsyncGenerator<string> {
+  try { yield* payloads; } catch (error) {
+    signal?.throwIfAborted();
+    log("warn", "provider.stream_dropped", { endpoint: cfg.endpoint.id, model: cfg.model, ...describeError(error) });
+  }
+}
+
 async function streamCompatible(messages: Message[], cfg: TurnConfig, options: StreamCallbacks, telemetry: TurnTelemetry): Promise<TurnResult> {
   const response = await request(cfg, messages, true, options.signal, offeredTools(options), telemetry);
   const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "", telemetry };
   const partials = new Map<number, ToolCall>();
-  for await (const payload of sseData(response.body!, options.signal)) {
+  for await (const payload of untilDropped(sseData(response.body!, options.signal), cfg, options.signal)) {
     options.signal?.throwIfAborted();
     if (payload.trim() === "[DONE]") break;
     let parsed;

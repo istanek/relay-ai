@@ -31,6 +31,11 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
   // tokensPerSecond divides by the whole run, tools and review included; the model's own rate is shown beside it when measured.
   const generation = typeof stats?.speed?.decodeTps === "number" ? stats.speed.decodeTps : null;
   if (!run && !stats && !error) return null;
+  // A run the reviewer held back resumes with what the reviewer said, not with the same sentence every other run gets.
+  // Beside the banner that tells the owner to use it, not inside the closed details; and not at all where it would meet
+  // the same refused key or missing setting again (runNotice canContinue).
+  const continueButton = (notice ? notice.canContinue !== false : run?.status === "needs_review") && onContinue
+    ? <button type="button" className="sp-continue" onClick={() => onContinue(brief ?? undefined)}>{brief ? "Continue and address the review" : "Continue task"}</button> : null;
   return <div className="sp-run-result">
     {!!receipt?.changes.length && run && onReviewFile && <div className="sp-changed-files" aria-label="Changed files">{Array.from(new Map(receipt.changes.map(change => [change.path, change])).values()).map(change =>
       <div className="sp-artifact-chip" key={change.path}><button type="button" className="sp-review-file" aria-label={`Review ${change.path}`} onClick={() => onReviewFile({ kind: "file", path: change.path, root: run.workspace, runId: run.id, sha256: change.sha256, changeId: change.changeId, view: isMarkdown(change.path) || isImage(change.path) || !change.changeId ? "current" : "changes" })}><span aria-hidden="true">‹/›</span><span>{change.path}</span><small>{isMarkdown(change.path) || isImage(change.path) ? "Preview" : change.changeId ? "Changes" : "Review"}</small></button><OpenFileButton target={{ kind: "file", path: change.path, root: run.workspace, runId: run.id }} /></div>
@@ -45,7 +50,8 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
         <div className="sp-artifact-chip" key={picture.path}><button type="button" className="sp-review-file" aria-label={`Preview ${picture.path}`} onClick={() => onReviewFile({ kind: "file", path: picture.path, root: run.workspace, runId: run.id, sha256: picture.sha256 })}><span aria-hidden="true">▣</span><span>{picture.path}</span><small>Preview</small></button><OpenFileButton target={{ kind: "file", path: picture.path, root: run.workspace, runId: run.id }} /></div>
       )}</div>;
     })()}
-    {notice && <div className="sp-run-outcome" data-tone={notice.tone} role="status"><span className="sp-outcome-icon" aria-hidden="true">{notice.tone === "error" ? "!" : notice.tone === "warning" ? "ⓘ" : "○"}</span><span><strong>{notice.title}</strong><span> · {notice.message}</span></span><button type="button" onClick={() => setOpen(value => !value)}>{open ? "Hide details" : "View details"}</button></div>}
+    {notice && <div className="sp-run-outcome" data-tone={notice.tone} role="status"><span className="sp-outcome-icon" aria-hidden="true">{notice.tone === "error" ? "!" : notice.tone === "warning" ? "ⓘ" : "○"}</span><span><strong>{notice.title}</strong><span> · {notice.message}</span></span><button type="button" onClick={() => setOpen(value => !value)}>{open ? "Hide details" : "View details"}</button>{continueButton}</div>}
+    {!notice && continueButton}
     <details className="sp-receipt" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
       <summary>Run details{steps > 0 && ` · ${steps} step${steps === 1 ? "" : "s"}`}{review && <span className="sp-review-note" data-tone={review.tone}>{review.label}</span>}</summary>
       {/* Why the badge says what it says, in the open details rather than in a tooltip nobody can keep on screen. It
@@ -56,12 +62,10 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
       {open && run && <TaskOversight run={run} initialUsage={receipt?.jevUsage} />}
       {run?.status === "running" && <p role="status">The agent is working. Results update here as each step finishes.</p>}
       {run && run.status !== "running" && <ExportObsidianButton kind="report" runId={run.id} label="Export report to Obsidian" />}
-      {(run?.error || error) && !isReviewReason(run?.error || error, receipt?.semanticReview) && <p className="sp-run-error-detail">{run?.error || error}</p>}
+      {(run?.error || error) && !isReviewReason(run?.error || error, receipt?.semanticReview) && <p className="sp-run-error-detail"><strong>Technical detail:</strong> {run?.error || error}</p>}
       {stats && <p className="sp-stats">{stats.model} on {stats.endpoint} · {stats.completionTokens} tokens{stats.estimated && " (estimated)"}{generation !== null
         ? <> · <span>{generation} tok/s generation</span> · <span>{stats.tokensPerSecond} tok/s overall</span></>
         : ` · ${stats.tokensPerSecond} tok/s`} · {(stats.ms / 1000).toFixed(1)}s</p>}
-      {/* A run the reviewer held back resumes with what the reviewer said, not with the same sentence every other run gets. */}
-      {(notice || run?.status === "needs_review") && onContinue && <button type="button" className="sp-continue" onClick={() => onContinue(brief ?? undefined)}>{brief ? "Continue and address the review" : "Continue task"}</button>}
       {receipt && <><p>{codingWorkers.length
         ? <>{receipt.changes.length} main-bot changes · {workerChanges} recorded worker change{workerChanges === 1 ? "" : "s"}{unknownWorkerChanges && " · some worker records unavailable"}</>
         : <>{receipt.changes.length} file changes</>} · {verification?.results.length ? verification.passed ? `${verification.results.length} checks passed` : "Checks failed" : "No acceptance checks run"}</p>

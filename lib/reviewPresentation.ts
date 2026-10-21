@@ -416,9 +416,44 @@ export function continuationBrief(review?: SemanticReview | null): string | null
   return parts.filter(Boolean).join(" ");
 }
 
-/** Presentation only: keep inconclusive review distinct from an execution failure. */
-export function runNotice(run?: AgentRun, error?: string | null): { tone: "error" | "warning" | "neutral"; title: string; message: string } | null {
-  if (run?.status === "failed") return { tone: "error", title: "Task failed", message: "The agent could not finish this task." };
+/**
+ * What broke in a failed run, in the owner's terms, and whether Continue can help. Every failure used to read "The agent
+ * could not finish this task": on 2026-10-17 the Tailscale server timed out ("fetch failed"), on 2026-10-19 the gateway
+ * refused the key (a 401 and escaped JSON), and neither banner named the connection, the cause or a next step. The raw
+ * text stays in Run details as the technical detail. A refused key or a missing model fails again on Continue, so
+ * those hide it. The connection's name comes from the provider's own message (lib/provider.ts).
+ */
+export function failureNotice(reason: string): { title: string; message: string; canContinue: boolean } {
+  const connection = (label?: string) => label ? `The model connection “${label}”` : "The model connection";
+  const http = /Model endpoint(?: "([^"]+)")? returned (\d{3})\b/.exec(reason);
+  if (http) {
+    const status = Number(http[2]), named = connection(http[1]);
+    if (status === 401 || status === 403) return { title: "Model connection refused", message: `${named} rejected its API key. Replace the key in Settings → Connections, then start the task again.`, canContinue: false };
+    if (status === 404) return { title: "Model not found", message: `${named} does not serve this model. Choose another model, or check the model ID in Settings → Connections.`, canContinue: false };
+    if (status === 429 || status >= 500) return { title: "Model server error", message: `${named} answered ${status}${status === 429 ? ", busy or over its quota" : ""}. Continue once it is available again.`, canContinue: true };
+    const parameter = /[`'"]?\b(temperature|top_p|reasoning_effort|max_tokens|max_completion_tokens|tools|chat_template_kwargs|think)\b[`'"]?[^\n.]{0,40}\b(?:deprecated|not supported|unsupported|not permitted)/i.exec(reason)?.[1];
+    return { title: "Request rejected", message: `${named} rejected the request${parameter ? `: it does not accept ${parameter}` : ""} (${status}). The technical detail is in Run details.`, canContinue: true };
+  }
+  const unreachable = /Could not reach the model connection "([^"]+)"/.exec(reason);
+  if (unreachable || /\bfetch failed\b|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT/.test(reason)) {
+    return { title: "Model server unreachable", message: `${connection(unreachable?.[1])} did not answer. Check that its server is running (the local model, or the Tailscale connection to it), then continue.`, canContinue: true };
+  }
+  if (/model stream ended before a completion marker/i.test(reason)) return { title: "Model stream interrupted", message: "The model stopped in the middle of its answer. Continue picks up from the last completed action.", canContinue: true };
+  return { title: "Task failed", message: "The agent could not finish this task. The technical detail is in Run details.", canContinue: true };
+}
+
+/**
+ * The last tool failure only the user can resolve: a setting (a refused key) or a boundary (a path outside the workspace).
+ * An explained blocker carries Jev's sentence, which names neither: 15 runs from 2026-10-16 waited for review "explaining
+ * a blocker" while the blocker was the app's own (the search key, a paused share).
+ */
+function userSideBlocker(receipt: RunReceipt | null): RunReceipt["failures"][number] | undefined {
+  return [...(receipt?.failures ?? [])].reverse().find(failure => failure.class === "configuration" || failure.class === "policy");
+}
+
+/** Presentation only: keep inconclusive review distinct from an execution failure. canContinue false: Continue would meet the same failure. */
+export function runNotice(run?: AgentRun, error?: string | null): { tone: "error" | "warning" | "neutral"; title: string; message: string; canContinue?: boolean } | null {
+  if (run?.status === "failed") return { tone: "error", ...failureNotice(run.error || error || "") };
   let receipt: RunReceipt | null = null;
   try { receipt = JSON.parse(run?.receipt || "null"); } catch { /* Older records may lack a receipt. */ }
   const reason = run?.error || error || "";
@@ -434,11 +469,14 @@ export function runNotice(run?: AgentRun, error?: string | null): { tone: "error
           ? "The main bot has not delegated the coding task to its worker yet."
           : detail };
   }
-  if (error && !isReviewReason(error, receipt?.semanticReview)) return { tone: "error", title: "Task failed", message: "The agent could not finish this task." };
+  if (error && !isReviewReason(error, receipt?.semanticReview)) return { tone: "error", ...failureNotice(error) };
   if (receipt?.verification?.passed === false) return { tone: "error", title: "Checks failed", message: "One or more acceptance checks did not pass." };
   if (run?.status === "needs_review") {
     const review = receipt?.semanticReview;
     if (review?.status === "concern") return { tone: "warning", title: "Review needed", message: review.detail };
+    // Led by what blocked it when that was a setting or a boundary; Continue cannot change a setting.
+    const blocker = review && reviewAnswers(review).addresses_request?.decision === "explains_blocker" ? userSideBlocker(receipt) : undefined;
+    if (blocker) return { tone: "warning", title: blocker.class === "configuration" ? "Blocked by a setting" : "Blocked by a boundary", message: blocker.detail, canContinue: blocker.class !== "configuration" };
     // An explained blocker speaks for itself in the answer; a lean toward a problem is why the run waits for the user.
     if (review && abstentionLeans(review).length) return { tone: "warning", title: "Review needed", message: reviewReason(review) };
     if (review?.status === "uncertain" || review?.status === "unavailable") return null;

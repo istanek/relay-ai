@@ -181,6 +181,26 @@ test("an interrupted stream keeps its delivered text but does not retry the requ
   assert.equal(fake.requests.length, 1);
 });
 
+test("a connection dropped mid-stream is an interrupted stream, not the transport's bare message, and an error event still passes through", async () => {
+  const fake = await setup((_body, response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.write('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n');
+    setTimeout(() => response.socket.destroy(), 50);
+  });
+  let text = "";
+  await assert.rejects(streamTurn([{ role: "user", content: "hi" }], cfg(), { ...callbacks(), onDelta: delta => text += delta }), { name: "InterruptedModelStreamError" });
+  assert.equal(text, "partial"); assert.equal(fake.requests.length, 1, "the run loop decides about recovery; the request is not replayed here");
+  await setup((_body, response) => { response.writeHead(200, { "content-type": "text/event-stream" }); response.end(`data: ${JSON.stringify({ error: { message: "Upstream overloaded" } })}\n\n`); });
+  await assert.rejects(streamTurn([{ role: "user", content: "hi" }], cfg(), callbacks()), error => error.name === "Error" && /Upstream overloaded/.test(error.message));
+});
+
+test("a refused request and an unreachable server name the connection they came from", async () => {
+  await setup((_body, response) => { response.writeHead(401); response.end('{"error":{"message":"Invalid proxy server token passed"}}'); });
+  await assert.rejects(streamTurn([{ role: "user", content: "hi" }], cfg(), callbacks()), /^Error: Model endpoint "Test" returned 401\. \{"error"/);
+  const closed = await setup(() => {}); await closed.close();
+  await assert.rejects(streamTurn([{ role: "user", content: "hi" }], cfg(), callbacks()), error => /^Could not reach the model connection "Test" \(ECONNREFUSED\)\.$/.test(error.message) && error.cause instanceof Error);
+});
+
 test("llama.cpp metadata keeps system instructions first without changing tool pairs or images", async () => {
   const fake = await fakeProvider((body, response, _count, request) => {
     if (request.url === "/props") return response.end(JSON.stringify({ chat_template: "fixture", default_generation_settings: { n_ctx: 32768 } }));

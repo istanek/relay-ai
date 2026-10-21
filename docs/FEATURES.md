@@ -408,6 +408,11 @@ limit or was held back by the reviewer offers **Continue**, which picks up from 
 same generic sentence every run gets. The chat shows a small **Continued** marker for it, and
 the reply stays in the language you were writing in.
 
+A run that failed says what broke and where: which model connection refused its key or did not
+answer, and what to do about it, with the raw error under **Technical detail** in Run details.
+**Continue** sits in that banner, and is left out where it would only meet the same refused key or
+missing setting again.
+
 ---
 
 ## Memory
