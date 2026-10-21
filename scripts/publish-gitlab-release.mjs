@@ -8,6 +8,9 @@
  *   node scripts/publish-gitlab-release.mjs [--dry] [--notes docs/RELEASE-<version>.md]
  *   node scripts/publish-gitlab-release.mjs --replace    rebuild of an already published version
  *
+ * The files come from dist/<version>, as scripts/deliver-release.mjs left it and its delivery proof lists them;
+ * SPARK_RELEASE_OUT=<folder> publishes another folder instead, without that check.
+ *
  * `--replace` is for the case where a published build has to be corrected and the owner decides
  * against a new version number: it overwrites the stored files and updates the release description
  * instead of refusing. The asset links keep their URLs, so they serve the new bytes. Whoever
@@ -25,6 +28,7 @@ import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { request } from "node:https";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { deliveredRelease } from "./deliver-release.mjs";
 import { releaseCommit } from "./release-stamp.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -37,11 +41,21 @@ const remote = spawnSync("git", ["remote", "get-url", "origin"], { cwd: root, en
 const url = new URL(remote), host = url.host, projectPath = url.pathname.replace(/^\//, "").replace(/\.git$/, "");
 const api = `https://${host}/api/v4/projects/${encodeURIComponent(projectPath)}`;
 
-const distDir = resolve(process.env.SPARK_RELEASE_OUT || join(root, "dist"));
-const files = [
+const names = [
   `Relay-AI-${version}-windows-x64-setup.exe`, `Relay-AI-${version}-windows-arm64-setup.exe`,
   "SHA256SUMS.txt", "manifest-win32-x64.json", "manifest-win32-arm64.json",
-].map(name => join(distDir, name));
+];
+// What scripts/deliver-release.mjs put in dist/<version> and proved, not whatever dist/ holds. SPARK_RELEASE_OUT names
+// another folder, which nothing proves.
+let distDir;
+if (process.env.SPARK_RELEASE_OUT) {
+  distDir = resolve(process.env.SPARK_RELEASE_OUT);
+  console.warn(`Publishing ${distDir} (SPARK_RELEASE_OUT), which no delivery proof covers.`);
+} else {
+  try { distDir = deliveredRelease({ root, version, names }); }
+  catch (error) { console.error(error.message); process.exit(2); }
+}
+const files = names.map(name => join(distDir, name));
 for (const file of files) if (!existsSync(file)) { console.error(`Missing release file: ${file}`); process.exit(2); }
 if (!existsSync(notesPath)) { console.error(`Missing release notes: ${notesPath}`); process.exit(2); }
 const sha256 = path => createHash("sha256").update(readFileSync(path)).digest("hex");

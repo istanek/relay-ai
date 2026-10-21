@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { dirname, join } from "node:path";
 import { BUILD_INPUTS, buildStampProblems, releaseCommit, sourceIdentity, writeBuildStamp } from "../scripts/release-stamp.mjs";
 import { prepareStage } from "../scripts/prepare-release-stage.mjs";
-import { deliverRelease } from "../scripts/deliver-release.mjs";
+import { deliveredRelease, deliverRelease } from "../scripts/deliver-release.mjs";
 import { tempWorkspace } from "./helpers.mjs";
 
 const write = (path, text) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); };
@@ -181,6 +181,34 @@ test("delivery copies only the installers of the stage's commit and BUILD_ID, an
   assert.throws(() => deliverRelease({ root }), /prepared with uncommitted changes/);
   writeFileSync(manifest("x64"), JSON.stringify({ ...JSON.parse(original), dirty: true, sourceDigest: "e".repeat(64) }));
   assert.equal(deliverRelease({ root, allowDirty: true }).passed, true, "a preview says so on both commands, and is delivered");
+});
+
+test("publishing takes dist/<version> as delivery left it, not whatever dist/ holds", t => {
+  // Step 3 wrote dist/<version>, step 4 read dist/: the documented flow stopped at "Missing release file", or published
+  // a checkout's own `npm run dist` of the same version (review of item 27, 21 Oct 2026).
+  const { root, git } = checkout(t);
+  git("remote", "add", "origin", "https://gitlab.invalid/team/relay.git");
+  for (const name of ["publish-gitlab-release.mjs", "deliver-release.mjs", "release-stamp.mjs"]) {
+    write(join(root, "scripts", name), readFileSync(new URL(`../scripts/${name}`, import.meta.url)));
+  }
+  const names = ["Relay-AI-9.9.9-windows-x64-setup.exe", "Relay-AI-9.9.9-windows-arm64-setup.exe", "SHA256SUMS.txt", "manifest-win32-x64.json", "manifest-win32-arm64.json"];
+  for (const name of names) write(join(root, "dist", name), `checkout build ${name}`);
+  const env = { ...process.env }; delete env.SPARK_RELEASE_OUT;
+  // It stops before the notes, the stored credential and the network.
+  const publish = spawnSync(process.execPath, [join(root, "scripts", "publish-gitlab-release.mjs"), "--dry"], { cwd: root, encoding: "utf8", windowsHide: true, env, timeout: 60_000 });
+  assert.equal(publish.status, 2, publish.stdout + publish.stderr);
+  assert.match(publish.stderr, /9\.9\.9 has not been delivered \(.*release-9\.9\.9-delivery-proof\.json is missing\)/);
+
+  const target = join(root, "dist", "9.9.9");
+  const files = names.slice(0, 3).map(name => {
+    const bytes = Buffer.from(`delivered ${name}`); write(join(target, name), bytes);
+    return { file: name, bytes: bytes.length, sha256: sha256(bytes) };
+  });
+  write(join(root, ".release", "release-9.9.9-delivery-proof.json"), JSON.stringify({ version: "9.9.9", passed: true, target, files }));
+  assert.equal(deliveredRelease({ root, version: "9.9.9", names: names.slice(0, 3) }), target);
+  assert.throws(() => deliveredRelease({ root, version: "9.9.9", names }), /manifest-win32-x64\.json was not delivered/);
+  write(join(target, names[0]), "swapped after delivery");
+  assert.throws(() => deliveredRelease({ root, version: "9.9.9", names: names.slice(0, 3) }), /Relay-AI-9\.9\.9-windows-x64-setup\.exe is not the file that was delivered/);
 });
 
 test("all manifests of a release must name one commit", () => {

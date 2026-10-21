@@ -71,6 +71,27 @@ export function deliverRelease({ root, stage, arches = ["arm64", "x64"], allowDi
   return proof;
 }
 
+/**
+ * dist/<version>, once it is checked to still hold `names` exactly as deliverRelease copied them. Publishing reads
+ * this: it read dist/ itself, which this script never writes and a checkout's own `npm run dist` does, so the documented
+ * prepare/deliver/publish flow stopped at "Missing release file", or published whatever installers dist/ held
+ * (review of item 27, 21 Oct 2026). The 2.1.0 scripts this replaced published from dist/2.1.0 only.
+ */
+export function deliveredRelease({ root, version, names }) {
+  root = resolve(root);
+  const target = join(root, "dist", version), proofPath = join(root, ".release", `release-${version}-delivery-proof.json`);
+  if (!existsSync(proofPath)) throw new Error(`${version} has not been delivered (${proofPath} is missing). Run node scripts/deliver-release.mjs first.`);
+  const proof = readJson(proofPath);
+  if (!proof.passed || proof.version !== version) throw new Error(`${proofPath} is not a passed delivery of ${version}.`);
+  const delivered = new Map(proof.files.map(file => [file.file, file.sha256]));
+  for (const name of names) {
+    if (!delivered.has(name)) throw new Error(`${name} was not delivered to ${target}.`);
+    const path = join(target, name);
+    if (!existsSync(path) || sha256(readFileSync(path)) !== delivered.get(name)) throw new Error(`${path} is not the file that was delivered.`);
+  }
+  return target;
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const option = name => process.argv.find(value => value.startsWith(`--${name}=`))?.slice(name.length + 3);
   const proof = deliverRelease({ root: dirname(dirname(fileURLToPath(import.meta.url))), stage: option("stage"),

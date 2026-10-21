@@ -34,8 +34,12 @@ release and no installer named its commit. The versioned flow, for a release:
    source digest and says the build was not dirty (a stage edited after it was
    prepared is refused), the checksums match and the architecture audit passed,
    and never overwrites.
-4. `node scripts/publish-gitlab-release.mjs` refuses installers whose manifests name
-   a commit other than the tag's, or a dirty tree.
+4. `node scripts/publish-gitlab-release.mjs` publishes `dist/<version>`, and only
+   while it holds the files step 3's `.release/release-<version>-delivery-proof.json`
+   lists, byte for byte; `dist/` itself is what a checkout's own `npm run dist`
+   leaves. It refuses installers whose manifests name a commit other than the tag's,
+   or a dirty tree, and downloads every upload again to compare its SHA-256.
+   `SPARK_RELEASE_OUT=<folder>` publishes another folder, which no proof covers.
 
 `--skip-build` repackages an existing `.next-release` only when its stamp matches:
 same version, same BUILD_ID, and the same runtime sources (`app`, `lib`, `electron`,
