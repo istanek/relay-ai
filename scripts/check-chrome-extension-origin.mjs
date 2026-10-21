@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 
-const executablePath = process.argv[2] || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const executablePath = path.resolve(process.argv[2] || 'C:/Program Files/Google/Chrome/Application/chrome.exe');
 await mkdir('tests/.tmp', { recursive: true });
 const root = await mkdtemp(path.resolve('tests/.tmp/chrome-origin-'));
 const extensionPath = path.join(root, 'extension');
@@ -30,6 +30,9 @@ await writeFile(path.join(extensionPath, 'worker.js'), `fetch('http://127.0.0.1:
   credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer'
 }).catch(() => {});`);
 let context;
+// Chrome inherits the working folder and leaves per-user data there when it cannot reach %APPDATA%; every path
+// from here on is absolute, so this run's folder can be it rather than the repository root.
+process.chdir(root);
 try {
   context = await chromium.launchPersistentContext(path.join(root, 'profile'), {
     executablePath, headless: true, timeout: 20000, ignoreDefaultArgs: ['--disable-extensions'],

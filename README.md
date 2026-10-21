@@ -224,6 +224,11 @@ Build once, then run them in turn against that build:
 `SPARK_BUILD_DIR=.next-check npm run test:ui`. Name checks to run only those
 (`npm run test:ui -- chat`); `npm run test:ui -- --list` shows which run by
 default, which only when named, and which need a packaged EXE or other input.
+Run them, and the real-Chrome `scripts/check-chrome-*.mjs`, outside a coding
+agent's sandbox: sandboxed Chromium cannot reach `%APPDATA%` and leaves folders
+with garbage names in its working folder. The test shell (`scripts/ui-shell.cjs`)
+therefore runs from its own profile folder without spellcheck, and the Chrome
+checks from their own `tests/.tmp` run folder.
 The GitLab pipeline has a `verify` job (lint, suite, type check) for a Windows
 ARM64 runner. No runner is registered yet, so it is manual: start it from the
 pipeline once one is (docs/WINDOWS-ARM64-RUNNER.md).

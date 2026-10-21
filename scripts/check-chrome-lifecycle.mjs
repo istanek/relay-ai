@@ -14,7 +14,7 @@ import path from 'node:path';
 import { createChromeTabBridge } from '../electron/chrome-tab-bridge.js';
 import { createChromeTabTrustStore } from '../electron/chrome-tab-trust.js';
 
-const executablePath = process.argv.find(value => /chrome\.exe$/i.test(value)) || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const executablePath = path.resolve(process.argv.find(value => /chrome\.exe$/i.test(value)) || 'C:/Program Files/Google/Chrome/Application/chrome.exe');
 const durationOption = process.argv.find(value => value.startsWith('--soak-ms='));
 const idleMs = durationOption ? Number(durationOption.split('=')[1]) : process.argv.includes('--quick') ? 6_000 : 300_000;
 const restartCycles = Number(process.argv.find(value => value.startsWith('--restart-cycles='))?.split('=')[1] || 1);
@@ -126,11 +126,12 @@ function protocol(ws) {
 }
 async function launch() {
   await unlink(path.join(profile, 'DevToolsActivePort')).catch(() => {});
+  // Its own run folder as the working folder: Chrome leaves per-user data there when it cannot reach %APPDATA%.
   browser = spawn(executablePath, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--enable-unsafe-extension-debugging', '--no-first-run', '--no-default-browser-check', '--no-proxy-server',
     '--disable-background-networking', '--disable-component-update', '--disable-default-apps',
     '--host-resolver-rules=MAP relay-mv3-fixture.test 127.0.0.1, MAP other-relay-mv3-fixture.test 127.0.0.1',
-    'about:blank'], { windowsHide: true, stdio: 'ignore' });
+    'about:blank'], { windowsHide: true, stdio: 'ignore', cwd: root });
   const portInfo = await waitFor(async () => { try { return await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8'); } catch { return false; } }, 20_000, 'isolated Chrome startup');
   const [port, endpoint] = portInfo.trim().split(/\r?\n/);
   socket = new WebSocket(`ws://127.0.0.1:${port}${endpoint}`);

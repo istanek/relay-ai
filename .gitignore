@@ -27,6 +27,8 @@ credentials*
 # Source helper, not a credentials file.
 !lib/credentials.ts
 tests/.tmp/
+# Windows shortcuts point at one machine's folders, and previews.lnk carried a local path and host into GitLab.
+*.lnk
 .claude/
 .codex/
 .agents/
