@@ -216,6 +216,14 @@ npm run build
 npx electron .
 ```
 
+The installed app does not run on the `node` that runs these commands: its server
+runs on Electron's own Node (24.21 in Electron 44.4), and the two behave
+differently in places (on 24, `fs.rmSync` with `recursive` deletes what a junction
+inside the folder points to). `npm test -- --electron-node` runs the suite on
+Electron's Node; use it before a release. `npm run typecheck` also checks the
+desktop JavaScript listed in `tsconfig.checkjs.json`, and `npm run lint` applies
+the promise rules to `electron/` and `extensions/`.
+
 Tests use isolated storage and mock providers; they do not establish the quality of
 a particular external model. The Electron UI checks open the real app on fixtures
 through Playwright, a devDependency (only its `_electron`, so no browser download).

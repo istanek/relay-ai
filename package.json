@@ -11,7 +11,7 @@
     "dev": "next dev",
     "build": "next build && node scripts/bundle.mjs",
     "start": "next start",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.checkjs.json",
     "test": "node scripts/test.mjs",
     "test:ui": "node scripts/ui-checks.mjs",
     "app": "npm run build && electron .",

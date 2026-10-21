@@ -1,0 +1,13 @@
+{
+  // Types for the plain JavaScript that ships beside the Next app: the Electron shell (electron/) and the Chrome
+  // extension (extensions/). tsconfig.json covers only .ts/.tsx, so `npm run lint` gave these files no rule that
+  // needs types (audit 2026-10-21, item 40). eslint.config.mjs lints them with this project. It checks no types
+  // itself; tsconfig.checkjs.json does that for the files that already pass.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "incremental": false,
+    "checkJs": false
+  },
+  "include": ["electron/**/*.js", "extensions/**/*.js"],
+  "exclude": ["node_modules"]
+}

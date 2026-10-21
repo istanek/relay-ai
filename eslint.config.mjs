@@ -40,6 +40,20 @@ export default tseslint.config(
       "react-hooks/exhaustive-deps": "warn",
     },
   },
+  // The desktop shell and the Chrome extension are plain JavaScript and had no rule at all: `eslint --print-config
+  // electron/main.js` listed none, on the code with the most churn and the most promises nobody awaits (audit
+  // 2026-10-21, item 40). They get the two promise rules, with types from tsconfig.desktop.json.
+  {
+    files: ["electron/**/*.js", "extensions/**/*.js"],
+    extends: [tseslint.configs.base],
+    languageOptions: {
+      parserOptions: { project: ["./tsconfig.desktop.json"], tsconfigRootDir: import.meta.dirname },
+    },
+    rules: {
+      "@typescript-eslint/no-floating-promises": "error",
+      "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: false }],
+    },
+  },
   // Tests and scripts carry about thirty leftover imports and bindings from edits that only half happened. None of
   // them does any harm, and fixing thirty files to make a new check go green teaches nothing. They are warnings, so
   // `npm run lint` passes on shipped code and still shows the backlog; clear each one when its file is next touched,
