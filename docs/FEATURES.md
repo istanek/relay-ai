@@ -195,6 +195,11 @@ asking** for this session. These operations stay in the connected tab without
 bringing Chrome to the front. Chrome's debugger notification banner is expected.
 **Stop control** ends input; **Stop sharing** disconnects the tab. Grants belong
 to this chat and bot and do not survive restarting the app.
+When Chrome briefly supplies no image, the tab shows **Sharing paused** but keeps
+tab control: the old image is dropped and nothing is sent until the page has been
+read again. Control ends if that pause lasts over 30 seconds, an action was under
+way, or a fourth such pause comes without a successful action in between (within
+two minutes of the previous one). **Stop control** stays available while paused.
 
 Same-origin navigation and reload preserve the connection, with a new image bound
 to the resulting page before more input. Cross-origin navigation, closing the tab

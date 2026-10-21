@@ -100,6 +100,12 @@ Relay teď pozná staré rozšíření. Porovná verzi, kterou hlásí každé n
 (expected X, running Y)". Samotné přepsání souborů nestačí: Chrome běží se starým kódem, dokud
 nedáš **Reload**.
 
+Krátký výpadek snímku z Chromu už nebere povolení ovládat tab (20. 10. se sdílení za 50 s
+sedmkrát pozastavilo a uživatel musel ovládání sedmkrát znovu zapnout). Pauza dál zahodí starý
+obrázek, takže nic se nepošle, dokud Relay stránku znovu nepřečte. Povolení skončí, když pauza
+trvá déle než 30 s, když zrovna probíhala akce, nebo při čtvrté takové pauze za sebou bez úspěšné
+akce mezi nimi. **Stop control** jde během pauzy použít.
+
 **English.**
 
 - Capture: a frame whose longest side exceeds 1600 px is scaled whole (OffscreenCanvas in the
@@ -118,6 +124,13 @@ nedáš **Reload**.
   the `relay-chrome-extension` event and from `/api/screen` capabilities (`chromeExtension`), so
   it stays visible after that tab disconnects. Reading and input are not refused; the banner only
   names the cause before old extension code can look like a new Relay bug.
+- Read pauses keep the control grant (`lib/sharedScreen.ts`): `chrome_read_unavailable`,
+  `chrome_capture_gap` and `chrome_image_too_large` drop the image, the observation and any
+  post-input barrier, but not `share.control`. While paused, `control_shared_window` answers with
+  the paused message without counting a stale attempt. The grant still ends with an action in
+  flight (`busy`), a pause over 30 s (`screen.control.revoked` `pause_too_long`, checked on the next
+  access), the fourth read pause each within two minutes of the last without a successful action,
+  or any other pause reason. Native windows always lose control on a pause.
 
 ## Changes in 0.3.6 (Relay in front of Chrome)
 

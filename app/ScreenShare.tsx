@@ -295,10 +295,17 @@ export default forwardRef<ScreenShareHandle, {
         setChromePair(null); setSharing(source.name); setPicker(null); setPending(false); setPaused(false);
         let refreshing = false, requestedFrame: string | undefined;
         const sessionIsCurrent = () => fresh() && session.current === active && !active.controller.signal.aborted;
-        const showChromePaused = () => {
+        // A read pause can keep tab control on the server (lib/sharedScreen.ts): show the grant it reports, so the user
+        // can still stop it, and drop it only when the server did. `current`: no control change raced this answer.
+        const showChromePaused = (status?: ControlStatus, current = false) => {
           active.paused = true;
+          setPaused(true); setPreview("");
+          if (status?.controlEnabled) {
+            if (current) { setControl(true); setInputApproval(status.inputApproval === "session" ? "session" : "each_action"); }
+            return;
+          }
           controlChange.current = { revision: controlChange.current.revision + 1, pending: false };
-          setPaused(true); setPreview(""); setControl(false); setInputApproval("each_action"); setControlPending(false);
+          setControl(false); setInputApproval("each_action"); setControlPending(false);
         };
         const refresh = async () => {
           if (!sessionIsCurrent() || refreshing) return;
@@ -311,7 +318,7 @@ export default forwardRef<ScreenShareHandle, {
             if (status.retrying && !status.paused) { requestedFrame = requestedFrame ?? requestId; return; }
             if (status.paused) {
               requestedFrame = requestedFrame ?? requestId;
-              showChromePaused();
+              showChromePaused(status, !controlWasPending && !controlChange.current.pending && controlChange.current.revision === controlTicket);
             } else {
               if (!status.updated || !status.data) throw new Error("Chrome did not return a fresh tab image.");
               active.paused = false; setPaused(false); setPreview(status.data);
@@ -331,8 +338,11 @@ export default forwardRef<ScreenShareHandle, {
               if (error instanceof TypeError || error instanceof DOMException && error.name === "TimeoutError") {
                 // A timed-out read must not turn into an explicit disconnect.
                 // Stop/scope changes still abort the session synchronously.
-                requestedFrame = requestedFrame ?? requestId; showChromePaused();
-                await request({ action: "pause", id: active.id, conversationId, botId, reason: "chrome_read_unavailable" }, active.controller.signal).catch(() => {});
+                requestedFrame = requestedFrame ?? requestId;
+                active.paused = true; setPaused(true); setPreview("");
+                const pauseTicket = controlChange.current.revision;
+                const paused = await request<ControlStatus>({ action: "pause", id: active.id, conversationId, botId, reason: "chrome_read_unavailable" }, active.controller.signal).catch(() => undefined);
+                if (sessionIsCurrent()) showChromePaused(paused, !controlChange.current.pending && controlChange.current.revision === pauseTicket);
               } else { await stop({ reason: "capture_failed" }); onError(error instanceof Error ? error.message : "Chrome tab sharing ended. Browser pairing is still saved."); }
             }
           } finally {
@@ -503,7 +513,8 @@ export default forwardRef<ScreenShareHandle, {
 
   const changeControl = async (enabled: boolean, nextInputApproval: InputApproval = "each_action") => {
     const active = session.current;
-    if (!active?.id || active.paused || controlChange.current.pending) return;
+    // Stopping control stays possible during a pause, which may keep a Chrome tab's grant; enabling waits for an image.
+    if (!active?.id || active.paused && enabled || controlChange.current.pending) return;
     controlChange.current = { revision: controlChange.current.revision + 1, pending: true };
     const controlTicket = controlChange.current.revision;
     setControlPending(true); onError("");
@@ -544,12 +555,12 @@ export default forwardRef<ScreenShareHandle, {
       {extensionOutdated && <span role="alert">{chromeExtensionOutdatedBanner(extensionOutdated.expected, extensionOutdated.running)} <a href="/api/chrome-extension" download>Download extension</a></span>}
       {modelSupportsImages === false && <span>This model cannot read images. {onChooseModel && <button type="button" onClick={onChooseModel}>Choose a vision model</button>}</span>}
       {sharing && <div className="rs-screen-live" data-paused={paused}>
-        <div className="rs-screen-context" role="status"><span className="rs-screen-dot" /><span>{paused ? "Sharing paused: " : chromeSharing ? "Sharing Chrome tab: " : "Sharing: "}{sharing}<small>{paused ? chromeSharing ? "No fresh tab image. Keep the connected tab open. Viewing resumes when it is available; enable control again if needed." : "No new image. Restore the shared window within 5 minutes to resume viewing. Enable control again if needed." : control ? inputApproval === "session" ? "Scrolling, clicks, typing and keys allowed until control is stopped." : "Scrolling allowed; clicks, typing and keys need approval." : "Read-only · updates every 3 seconds."}</small>{chromeSharing && !paused && <small>Uses your connected Chrome tab without bringing Chrome to the front.</small>}{offersControl && !control && !paused && <small>Allow control for scrolling until stopped. Clicks, typing and keys ask by default.</small>}</span></div>
+        <div className="rs-screen-context" role="status"><span className="rs-screen-dot" /><span>{paused ? "Sharing paused: " : chromeSharing ? "Sharing Chrome tab: " : "Sharing: "}{sharing}<small>{paused ? chromeSharing ? control ? "No fresh tab image. Keep the connected tab open. Viewing resumes when it is available. Tab control stays allowed for up to 30 seconds; nothing is sent until Relay has read the page again." : "No fresh tab image. Keep the connected tab open. Viewing resumes when it is available; enable control again if needed." :"No new image. Restore the shared window within 5 minutes to resume viewing. Enable control again if needed." : control ? inputApproval === "session" ? "Scrolling, clicks, typing and keys allowed until control is stopped." : "Scrolling allowed; clicks, typing and keys need approval." : "Read-only · updates every 3 seconds."}</small>{chromeSharing && !paused && <small>Uses your connected Chrome tab without bringing Chrome to the front.</small>}{offersControl && !control && !paused && <small>Allow control for scrolling until stopped. Clicks, typing and keys ask by default.</small>}</span></div>
         <div className="rs-screen-controls" role="group" aria-label="Shared screen actions">
           <button type="button" onClick={() => void stop()}>Stop sharing</button>
-          {offersControl && <button type="button" disabled={controlPending || paused} onClick={() => void changeControl(!control)}>{controlPending ? "Preparing…" : control ? "Stop control" : chromeSharing ? "Allow tab control" : "Allow window control"}</button>}
+          {offersControl && <button type="button" disabled={controlPending || paused && !control} onClick={() => void changeControl(!control)}>{controlPending ? "Preparing…" : control ? "Stop control" : chromeSharing ? "Allow tab control" : "Allow window control"}</button>}
           {offersControl && control && <div className="rs-screen-permission">
-            <label><input type="checkbox" checked={inputApproval === "session"} disabled={controlPending} onChange={event => void changeControl(true, event.target.checked ? "session" : "each_action")} /><span>Allow clicks, typing and keys without asking</span></label>
+            <label><input type="checkbox" checked={inputApproval === "session"} disabled={controlPending || paused} onChange={event => void changeControl(true, event.target.checked ? "session" : "each_action")} /><span>Allow clicks, typing and keys without asking</span></label>
             <small>Only this {chromeSharing ? "tab" : "window"}, until you stop control.</small>
           </div>}
         </div>
