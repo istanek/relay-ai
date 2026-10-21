@@ -307,15 +307,30 @@ stop the pause):
   have the model fetch an address of its sender's with mailbox text in the
   query, without a click, even in Ask mode, where `fetch_page` never asks.
 - **Running.** `run_command`, `install_mcp_server`, `install_skill`,
-  `ensure_runtime` and `mcp_call` when the chat holds Google content, and in a
-  scheduled (unattended) run, or a worker of one, once that run has read a web
-  page, search results, the browser, a Chrome tab or an MCP result. Nobody is
-  watching a scheduled run, and in Auto mode such a run used to run whatever a
-  page asked for unless the destructive-command checks above matched it.
+  `ensure_runtime` and `mcp_call`, and any other call that runs a command
+  (`write_file` or `edit_file` with a `verify_command`, `verify_task` with
+  command checks, including the one the run starts on its own before it ends),
+  when the chat holds Google content, and in a scheduled (unattended) run, or a
+  worker of one, once that run's task has read a web page, search results, the
+  browser, a Chrome tab or an MCP result. The task is the scheduled run and
+  every delegated or coding worker below it: what a worker read reaches the
+  parent in its answer, and the parent's brief carries what it read down to a
+  worker. A call that ended in an error counts too, since an MCP server's or a
+  page's error text is theirs. Nobody is watching a scheduled run, and in Auto
+  mode such a run used to run whatever a page asked for unless the
+  destructive-command checks above matched it.
 
 A delegated research worker cannot show a card in the parent chat, so it is
 refused instead and told to hand the address back. Rejecting stops the run, as
 for any other action.
+
+A scheduled run waits at most 15 minutes on a card that only this rule raised
+(`UNATTENDED_APPROVAL_MS` in `lib/toolApprovals.ts`). The scheduler runs one
+scheduled task at a time and a waiting run's time limit stops, so an unanswered
+card used to hold every other schedule until someone came back. Unanswered, the
+card expires and the run stops as if rejected, with the reason in the task's
+last error; it counts as a failed run, so a recurring task pauses itself after
+three in a row. A card Ask mode would show anyway keeps waiting, as before.
 
 Deliberately not covered, so ordinary work does not turn into a stream of
 questions: `web_search` and `x_search` queries (they reach only the configured

@@ -389,8 +389,11 @@ Two modes, in **Settings → Agent → Coding approvals**:
 **After untrusted content, in either mode.** Mail, documents and web pages can contain instructions
 written by someone else. Once a chat holds Gmail, Drive or Calendar content, it asks before fetching
 or opening a web address you did not name yourself, before any MCP tool call, and before commands and
-installs. A scheduled task that has read the web asks before commands and installs too. The card says
-why it paused.
+installs, including a check command run after a file change and the task's acceptance checks. A
+scheduled task that has read the web, itself or through a teammate it delegated to, asks before
+commands and installs too. The card says why it paused. A scheduled task waits 15 minutes for an
+answer to such a card; unanswered, it stops without the action, so your other scheduled tasks are not
+held up.
 
 An approval card offers **Approve once**, **Approve and stop asking** and **Reject and stop**.
 "Approve and stop asking" switches to Auto from the card itself, without opening settings and

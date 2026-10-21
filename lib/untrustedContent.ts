@@ -18,10 +18,11 @@ import type { CommandRisk } from "./types";
  *
  * - Carrying out. In a chat that holds Gmail, Drive or Calendar content: fetch_page or a browser `open` of a web
  *   address whose host the user's own message does not name, and every mcp_call.
- * - Running. run_command, install_mcp_server, install_skill, ensure_runtime and mcp_call, when the chat holds
+ * - Running. run_command, install_mcp_server, install_skill, ensure_runtime and mcp_call, and any other call that runs
+ *   a command (write_file or edit_file with a verify_command, verify_task with command checks), when the chat holds
  *   Google content, or when an unattended (scheduled) run has read a web page, search results, the browser, a
- *   Chrome tab or an MCP result. Nobody is watching a scheduled run, and its answer is the only place a surprise
- *   would show.
+ *   Chrome tab or an MCP result - the run itself or any other run of its task. Nobody is watching a scheduled run,
+ *   and its answer is the only place a surprise would show.
  *
  * Not covered, and said so in the docs: web_search and x_search queries (they go to the configured search provider,
  * not to an address the content chose), a link the browser follows by a click, and commands in an interactive Auto run
@@ -50,16 +51,34 @@ export function unattendedRun(runId?: string): boolean {
   return false;
 }
 
-/** The first tool in this run whose result was outside text, or null. */
-export function untrustedResultInRun(conversationId: string, runId?: string): string | null {
+/**
+ * The first tool in this run's task whose result was outside text, or null. The task is the run that started it and
+ * every worker below (delegate_tasks, dispatch_coding_worker), whichever of them is asking: a worker's rows are in its
+ * own chat, and its answer carries what it read up to the parent, as the parent's brief carries it down to a worker
+ * (2026-10-21; until then only the asking run's own rows counted). A call that ended in an error counts too: an MCP
+ * server's or a page's error text is theirs.
+ */
+export function untrustedResultInRun(runId?: string): string | null {
   if (!runId) return null;
-  const row = db().prepare(`SELECT name FROM messages WHERE conversation_id=? AND run_id=? AND role='tool' AND state='done' AND name IN (${UNTRUSTED_RESULT_TOOLS.map(() => "?").join(",")}) ORDER BY rowid LIMIT 1`)
-    .get(conversationId, runId, ...UNTRUSTED_RESULT_TOOLS) as { name: string } | undefined;
+  let root = runId;
+  for (let depth = 0; depth < 8; depth++) {
+    const parent = (db().prepare("SELECT parent_run_id FROM delegated_runs WHERE run_id=?").get(root) as { parent_run_id: string } | undefined)?.parent_run_id;
+    if (!parent) break;
+    root = parent;
+  }
+  const row = db().prepare(`WITH RECURSIVE task(id, depth) AS (SELECT ?, 0 UNION SELECT d.run_id, task.depth + 1 FROM delegated_runs d JOIN task ON d.parent_run_id=task.id WHERE task.depth < 8)
+    SELECT m.name FROM task JOIN runs r ON r.id=task.id JOIN messages m ON m.conversation_id=r.conversation_id AND m.run_id=r.id
+    WHERE m.role='tool' AND m.state IN ('done','error') AND m.name IN (${UNTRUSTED_RESULT_TOOLS.map(() => "?").join(",")}) ORDER BY m.rowid LIMIT 1`)
+    .get(root, ...UNTRUSTED_RESULT_TOOLS) as { name: string } | undefined;
   return row?.name ?? null;
 }
 
-/** Why this call pauses for the user, in either approval mode, because of what the chat or run has read; or null. */
-export function untrustedContentRisk(tool: string, args: Record<string, unknown>, context: { conversationId: string; runId?: string }): CommandRisk | null {
+/**
+ * Why this call pauses for the user, in either approval mode, because of what the chat or run has read; or null.
+ * `commands` are the commands the call would run (lib/toolApprovals.ts actionCommands): a write_file's verify_command
+ * and a contract's command check run as surely as run_command does.
+ */
+export function untrustedContentRisk(tool: string, args: Record<string, unknown>, context: { conversationId: string; runId?: string }, commands: readonly string[] = []): CommandRisk | null {
   const google = hasGoogleSources(context.conversationId);
   if (google) {
     const target = webTarget(tool, args);
@@ -68,8 +87,8 @@ export function untrustedContentRisk(tool: string, args: Record<string, unknown>
     }
     if (tool === "mcp_call") return { kind: "untrusted-content", match: `${String(args.server)} / ${String(args.tool)}`, reason: `This chat holds ${GOOGLE}, and an MCP tool can send what it is given anywhere.` };
   }
-  if (!RUNNERS.has(tool)) return null;
+  if (!RUNNERS.has(tool) && !commands.length) return null;
   if (google) return { kind: "untrusted-content", match: GOOGLE, reason: `This chat holds ${GOOGLE}, which can contain instructions written by someone else.` };
-  const source = unattendedRun(context.runId) ? untrustedResultInRun(context.conversationId, context.runId) : null;
+  const source = unattendedRun(context.runId) ? untrustedResultInRun(context.runId) : null;
   return source ? { kind: "untrusted-content", match: `${source} result`, reason: "This scheduled run has read outside content that can contain instructions written by someone else, and nobody is watching it." } : null;
 }
