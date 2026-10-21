@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { detectLanguage, responseLanguage } from "../lib/responseLanguage.ts";
 import { responseLanguageReminder } from "../lib/prompts.ts";
+import { CONTINUE_PROMPT, isContinuePrompt } from "../lib/continuePrompt.ts";
+import { continuationBrief } from "../lib/reviewPresentation.ts";
 
 const code = text => detectLanguage(text)?.code ?? null;
 
@@ -60,4 +62,17 @@ test("the reminder names the language, and falls back to the old wording when it
   // Unknown is the behaviour this replaced: ask the model, never guess a language at it.
   assert.match(responseLanguageReminder(null), /match the language of the latest user-authored request/);
   assert.match(responseLanguageReminder(), /match the language of the latest user-authored request/);
+});
+
+test("Continue's own English sentence does not switch a Czech chat to English", () => {
+  // The audit's reproduction (2026-10-21): with the Continue row this returned en, without it cs.
+  const czech = "Můžeš mi prosím shrnout tu stránku?";
+  assert.equal(responseLanguage([czech, CONTINUE_PROMPT])?.code, "cs");
+  const brief = continuationBrief({ status: "concern", detail: "The answer claims the file was written; no write appears in the evidence.", model: "jev", probabilities: {}, coverage: "complete", inputHash: "x", ms: 1, usage: null });
+  assert.ok(isContinuePrompt(brief), "the reviewer's brief is Continue's sentence too");
+  assert.equal(responseLanguage([czech, brief])?.code, "cs");
+  assert.equal(responseLanguage([czech, CONTINUE_PROMPT, "ok"])?.code, "cs", "nor does it count in the history of a later turn");
+  assert.equal(responseLanguage(["Please summarise this page for me.", CONTINUE_PROMPT])?.code, "en");
+  assert.equal(responseLanguage([czech, CONTINUE_PROMPT, "Now answer in English, please."])?.code, "en", "the user's own English still decides");
+  assert.equal(isContinuePrompt("Continue the previous task from its current state."), false, "only the app's exact sentences are passed over");
 });

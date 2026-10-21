@@ -1,5 +1,6 @@
 import type { AgentRun, CoverageGap, ReviewAnswer, ReviewThresholds, ReviewWeek, SemanticReview, RunReceipt } from "./types";
 import { blockingGaps } from "./reviewCoverage";
+import { REVIEW_CONTINUE_LEAD } from "./continuePrompt";
 
 /**
  * Routing thresholds shared by the verdict and the UI, stored in every receipt
@@ -403,7 +404,7 @@ export function continuationBrief(review?: SemanticReview | null): string | null
   if (review.status !== "concern" && !leaning.length && !notShown.length) return null;
 
   const parts = [
-    "Continue the previous task. The independent reviewer did not pass this result, so address its points first.",
+    REVIEW_CONTINUE_LEAD,
     leaning.length ? `It leans toward a problem on: ${leanList(review, leaning)}.` : "",
     notShown.length ? `The evidence did not show: ${notShown.join("; ")}.` : "",
     review.status === "concern" && review.detail ? `Its concern: ${review.detail}` : "",

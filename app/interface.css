@@ -163,6 +163,8 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-said { display: block; width: fit-content; max-width: 88%; margin: 0 0 26px auto; padding: 12px 17px; border-radius: 14px 14px 4px 14px; background: var(--sp-said); font-size: 13px; line-height: 1.65; }
 .sp-prompt { width: fit-content; max-width: 88%; margin: 0 0 24px auto; }
 .sp-prompt .sp-said { max-width: 100%; margin: 0; }
+.sp-prompt .sp-continued { padding: 4px 12px; color: var(--sp-muted); font-size: 11px; }
+.sp-continued summary { cursor: pointer; }
 .sp-message-actions { display: flex; margin-top: 5px; }
 .sp-prompt .sp-message-actions { justify-content: flex-end; }
 .sp-message-actions button { padding: 4px 7px; border: 0; border-radius: 5px; background: transparent; color: var(--sp-muted); font: inherit; font-size: 11px; cursor: pointer; }

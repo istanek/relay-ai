@@ -405,7 +405,8 @@ passed, tokens and speed, and the full run record as a download.
 **Stop** ends a run at any point, and what it already did is kept. A run that hit its output
 limit or was held back by the reviewer offers **Continue**, which picks up from the partial answer
 — and when the reviewer held it, continues with what the reviewer actually said rather than the
-same generic sentence every run gets.
+same generic sentence every run gets. The chat shows a small **Continued** marker for it, and
+the reply stays in the language you were writing in.
 
 ---
 
