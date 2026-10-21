@@ -13,6 +13,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "node scripts/test.mjs",
+    "test:ui": "node scripts/ui-checks.mjs",
     "app": "npm run build && electron .",
     "app:dev": "node scripts/dev-app.mjs",
     "dist": "node scripts/release.mjs --win",
@@ -49,6 +50,7 @@
     "electron-builder": "^26.0.12",
     "eslint": "^10.12.0",
     "eslint-plugin-react-hooks": "^7.1.1",
+    "playwright": "1.63.0",
     "typescript": "5.9.3",
     "typescript-eslint": "^8.71.1"
   },
