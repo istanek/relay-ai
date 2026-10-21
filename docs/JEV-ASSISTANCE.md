@@ -54,6 +54,15 @@ changes while waiting invalidate the suggestion. The stable system prompt head
 is unchanged; the note lives in the per-run context. This does not implement
 selective loading or claim prompt-cache savings.
 
+The check runs while the model is still being discovered, alongside the
+checkable-outcome judgment; neither needs what discovery finds. Two things
+still come before it. The request brief of a new chat's first message comes
+first, because a clarification gets no suggestion and the check spends a
+metered request. An automatic shared-screen or Chrome observation also comes
+first, because a successful Chrome read takes `read_chrome_tab` out of the
+catalog the suggestion is built from. `tests/run-start-timing.test.mjs`
+measures the order against slow fakes.
+
 ## Uncertainty
 
 Choice parsing rejects missing, non-finite, out-of-range and non-normalized

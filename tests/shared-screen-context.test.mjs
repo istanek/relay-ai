@@ -133,6 +133,40 @@ test('a paired current-page request reads the active Chrome tab before the first
   assert.equal(attempts, 1, 'one preflight selection for the explicit current-page request');
 });
 
+test('the skill advice waits for the automatic Chrome read, whose result changes the catalog it is built from', async () => {
+  // Run start 2026-10-21: the advice is now asked before discovery, but not before an observation. A successful read
+  // takes read_chrome_tab out of the catalog and brings view_shared_screen in, and advice whose catalog changed while
+  // it waited is thrown away; asked before the read it would always have come back "unavailable".
+  const fixture = await setup({ share: false, judge: true, requestText: 'Precti tenhle web a shrn mi jeho hlavni body do kratkeho seznamu.' });
+  const order = [], judgeFetch = globalThis.fetch;
+  let shortlist;
+  globalThis.fetch = async (url, options = {}) => {
+    if (!String(url).startsWith('https://judge.example')) return judgeFetch(url, options);
+    const body = JSON.parse(options.body);
+    if (!body.questions.tool_group) return judgeFetch(url, options);
+    order.push('advice'); shortlist = body;
+    return Response.json(jevAnswers(body, { tool_group: 'screen' }));
+  };
+  const data = 'data:image/jpeg;base64,' + (await sharp({ create: { width: 80, height: 40, channels: 3, background: '#3965b8' } }).jpeg().toBuffer()).toString('base64');
+  globalThis.__sparkChromeTabs = { hasRemembered: () => true };
+  globalThis.__sparkChromeRequestTab = request => {
+    globalThis.__sparkScreenPicker = { active: () => true, target: () => ({ id: 'chrome:fixture', name: 'Selected fixture' }), reset: () => globalThis.__sparkScreenStop?.() };
+    const id = startSharedScreen(request.conversationId, 'Selected fixture', request.botId);
+    updateSharedScreen(id, request.conversationId, data, request.botId);
+    completeChromeRead(request.requestId, request.conversationId, request.botId, id);
+    order.push('read');
+  };
+  const entry = beginRun(fixture.conversation.id, process.env.AGENT_WORKSPACE, 'test', 'test-model');
+  try { await fixture.run({ runId: entry.run.id, signal: entry.controller.signal }); }
+  finally { finishRun(entry.run.id, 'completed'); entry.dispose(); }
+  assert.deepEqual(order, ['read', 'advice']);
+  assert.match(shortlist.questions.tool_group.criteria.screen, /view_shared_screen/);
+  assert.doesNotMatch(shortlist.questions.tool_group.criteria.screen, /read_chrome_tab/, 'the catalog as the read left it');
+  const stage = fixture.events.find(event => event.type === 'stage' && event.label === 'Choosing useful skills with Jev');
+  assert.match(stage?.detail ?? '', /Optional suggestion prepared/, JSON.stringify(stage));
+  assert.match(JSON.stringify(fixture.requests[0].messages), /Optional Jev suggestion/);
+});
+
 test('ordinary Czech follow-ups check the active paired tab before the first model round and preserve input permission only for the same tab', async () => {
   const fixture = await setup({ share: false, requestText: 'Projdi web banky a popis nabizene pujcky.' });
   const data = 'data:image/jpeg;base64,' + (await sharp({ create: { width: 80, height: 40, channels: 3, background: '#b86539' } }).jpeg().toBuffer()).toString('base64');
