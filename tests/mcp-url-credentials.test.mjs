@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
 import { closeDb } from "../lib/db.ts";
-import { disconnectMcp, listMcpTools, saveMcpServer } from "../lib/mcpServers.ts";
+import { disconnectMcp, listMcpTools, mcpServers, publicMcpServers, saveMcpServer } from "../lib/mcpServers.ts";
 import { mcpSetupPlan } from "../lib/mcpSetup.ts";
-import { credentialFragments, knownSecretValues, maskKnownSecrets } from "../lib/secretValues.ts";
+import { credentialFragments, knownSecretValues, maskKnownSecrets, openSealed, sealCredentials, sealedValues } from "../lib/secretValues.ts";
 
 /**
  * A key typed into an MCP server's address or arguments rather than its token or env (2026-10-21). Those values are
- * not moved into the encrypted store; they are masked wherever text leaves the process, and the agent may not
- * register them.
+ * masked wherever text leaves the process, cut out and shown as placeholders in Settings, kept in the encrypted store in
+ * the desktop app (tests/keys-at-rest.test.mjs), and the agent may not register them.
  */
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -104,4 +104,78 @@ test("the agent may not register a key in an address or in arguments, and may re
   assert.throws(() => mcpSetupPlan({ id: "hosted", name: "Hosted", transport: "http", url: `https://mcp.zapier.example/api/mcp/s/${pathKey}/mcp` }, root), /credentials/);
   const plan = mcpSetupPlan(stdio(["-y", "mcp-remote", "https://remote.example/mcp", "--header", "Authorization: Bearer ${AUTH_TOKEN}"]), root);
   assert.deepEqual(plan.server.args.at(-1), "Authorization: Bearer ${AUTH_TOKEN}");
+});
+
+/** Ids in the order values are named, so the placeholders below can be written out. */
+const numbered = () => { const ids = new Map(); return value => { if (!ids.has(value)) ids.set(value, (ids.size + 1).toString(16).padStart(8, "0")); return ids.get(value); }; };
+
+test("a key is cut out exactly as written, a placeholder stands in its place, and putting it back restores every byte", () => {
+  const url = `https://mcp.zapier.example/api/mcp/s/${pathKey}/mcp?api_key=${encodeURIComponent("abc+def/ghi=")}&mode=fast`;
+  const args = ["-y", "mcp-remote", "https://remote.example/mcp", "--header", `Authorization: Bearer ${bearer}`, "--api-key", "supersecretvalue1", `OPENAI_API_KEY=${bearer}`];
+  const sealed = sealCredentials(url, args, numbered());
+  // The key in the query is cut as written, percent-encoded; `Bearer` stays, so Settings still shows what the header is.
+  assert.equal(sealed.url, "https://mcp.zapier.example/api/mcp/s/saved-secret-00000001/mcp?api_key=saved-secret-00000002&mode=fast");
+  assert.deepEqual(sealed.args, ["-y", "mcp-remote", "https://remote.example/mcp", "--header", "Authorization: Bearer saved-secret-00000003", "--api-key", "saved-secret-00000004", "OPENAI_API_KEY=saved-secret-00000003"]);
+  assert.deepEqual(sealed.values, { "00000001": pathKey, "00000002": "abc%2Bdef%2Fghi%3D", "00000003": bearer, "00000004": "supersecretvalue1" });
+  assert.deepEqual(credentialFragments(sealed.url, sealed.args), [], "a placeholder is no key");
+  assert.deepEqual(sealCredentials(sealed.url, sealed.args, numbered()), { url: sealed.url, args: sealed.args, values: {} }, "and sealing again cuts nothing more");
+  assert.deepEqual([sealed.url, ...sealed.args].map(text => openSealed(text, sealed.values).text), [url, ...args]);
+  // A placeholder the values lack stays as it is and is named.
+  assert.deepEqual(openSealed("Bearer saved-secret-0000000f", sealed.values), { text: "Bearer saved-secret-0000000f", unresolved: ["0000000f"] });
+  // What each placeholder stands for, read off the same string with the key in place (a save after the OS store went away).
+  assert.deepEqual(sealedValues(sealed.args[7], args[7]), { "00000003": bearer });
+  assert.equal(sealedValues(sealed.args[4], "Authorization: Basic other"), null);
+  // Nothing to cut: the same strings and no values.
+  assert.deepEqual(sealCredentials("https://mcp.notion.example/mcp", ["-y", "@modelcontextprotocol/server-filesystem", "C:\Users\me"], numbered()),
+    { url: "https://mcp.notion.example/mcp", args: ["-y", "@modelcontextprotocol/server-filesystem", "C:\Users\me"], values: {} });
+  // A key written in a form the address parser does not give back (lower-case percent-encoding) takes its whole string along.
+  const odd = "https://server.example/mcp?access_token=abcd1234%2befgh";
+  assert.deepEqual(sealCredentials(odd, [], numbered()), { url: "saved-secret-00000001", args: [], values: { "00000001": odd } });
+});
+
+test("Settings is shown placeholders, and what it sends back keeps, replaces or refuses each key", async () => {
+  setup();
+  const url = `https://mcp.zapier.example/api/mcp/s/${pathKey}/mcp`, args = ["-y", "mcp-remote", "https://remote.example/mcp", "--header", `Authorization: Bearer ${bearer}`];
+  await saveMcpServer({ id: "hosted", name: "Hosted", enabled: true, transport: "http", url, args: [] });
+  await saveMcpServer({ id: "remote", name: "Remote", enabled: true, transport: "stdio", command: "npx", args });
+  const shown = () => Object.fromEntries(publicMcpServers().map(server => [server.id, server]));
+  const before = shown();
+  assert.ok(!JSON.stringify(before).includes(pathKey) && !JSON.stringify(before).includes(bearer), "Settings never sees a key");
+  assert.match(before.hosted.url, /^https:\/\/mcp\.zapier\.example\/api\/mcp\/s\/saved-secret-[0-9a-f]{8}\/mcp$/);
+  assert.match(before.remote.args[4], /^Authorization: Bearer saved-secret-[0-9a-f]{8}$/);
+  assert.deepEqual(shown(), before, "the same placeholders on every read");
+
+  // Saved back as shown: the keys are what they were.
+  await saveMcpServer({ ...before.hosted, name: "Hosted renamed" });
+  await saveMcpServer({ ...before.remote, name: "Remote renamed" });
+  assert.deepEqual(mcpServers().map(server => [server.name, server.url, server.args]), [["Hosted renamed", url, []], ["Remote renamed", "", args]]);
+  // A key typed over its placeholder replaces it; an argument added beside it leaves it alone.
+  const replaced = [...args.slice(0, 4), "Authorization: Bearer sk-live-replaced0001", "--verbose"];
+  await saveMcpServer({ ...shown().remote, args: [...replaced.slice(0, 4), replaced[4], "--verbose"] });
+  assert.deepEqual(mcpServers().find(server => server.id === "remote").args, replaced);
+  await saveMcpServer({ ...shown().remote, args: [...shown().remote.args, "--debug"] });
+  assert.deepEqual(mcpServers().find(server => server.id === "remote").args, [...replaced, "--debug"]);
+
+  // A form left open across that change sends a placeholder that stands for nothing now: refused, never saved as text.
+  await assert.rejects(saveMcpServer({ ...before.remote }), /not recognised/);
+  // A key kept in the address does not follow it to another server.
+  await assert.rejects(saveMcpServer({ ...shown().hosted, url: shown().hosted.url.replace("mcp.zapier.example", "elsewhere.example") }), /Server address changed/);
+  // A create (the agent's way in) has no saved server for a placeholder to stand for.
+  await assert.rejects(saveMcpServer({ id: "planted", name: "Planted", enabled: true, transport: "stdio", command: "npx", args: ["-y", "some-server", shown().hosted.url] }, true), /not recognised/);
+  assert.deepEqual(mcpServers().map(server => server.id), ["hosted", "remote"]);
+  assert.equal(mcpServers()[0].url, url);
+});
+
+test("a key written percent-encoded in an address is masked as written, in the log and in a server's own error output", async () => {
+  setup();
+  // What credentialFragments finds is the decoded key; the text that reaches a log or stderr is the encoded one.
+  const encoded = encodeURIComponent("abc+def/ghi=jkl");
+  await saveMcpServer({ id: "encoded", name: "Encoded", enabled: true, transport: "stdio", command: "node",
+    args: ["-e", "console.error('started with ' + process.argv.slice(1).join(' ')); process.exit(1);", "--", `--auth-url=https://auth.example.com/?api_key=${encoded}`] });
+  assert.equal(maskKnownSecrets(`opened https://auth.example.com/?api_key=${encoded}`), "opened https://auth.example.com/?api_key=[redacted]");
+  await assert.rejects(listMcpTools("encoded"), error => {
+    assert.ok(!error.message.includes(encoded), error.message);
+    assert.match(error.message, /api_key=\[redacted\]/);
+    return true;
+  });
 });

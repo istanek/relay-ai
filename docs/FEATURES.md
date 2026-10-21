@@ -419,6 +419,12 @@ the tokens here and asks the server to revoke them. When the server stops accept
 and says to try later. A sign-in you finish while an agent is working does not interrupt it. Sign-in needs
 the desktop app.
 
+**A key written into a server's address or arguments** — a hosted URL with the key in it,
+`--api-key=…`, an `Authorization: Bearer …` header — is kept with your other keys, not in the
+configuration file. Settings shows `saved-secret-…` where it stands: leave that in place to keep the
+key, or type the key over it to replace it. Change the server's address and a key kept in it has to
+be typed again, as with a bearer token.
+
 **ComfyUI is already there, switched off.** Settings > Accounts and MCP lists it, pointed at the
 usual `http://127.0.0.1:8188`. Start ComfyUI, choose Edit, turn on **Enabled for agent** and save,
 then choose Connect, and the app fetches what the server needs on its own; nothing is downloaded

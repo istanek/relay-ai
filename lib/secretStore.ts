@@ -1,14 +1,17 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { log } from "./log";
+import { credentialFragments, openSealed, sealCredentials, sealedIds, sealedMark, sealedValues } from "./secretValues";
 
 /**
  * Keys at rest. The keys the app saves (connection keys LLM_<ID>_KEY, Jev, search, Hugging Face, and each MCP server's
- * token and env values) are encrypted with the operating system's key store: Electron's safeStorage, which is DPAPI on
- * Windows and the Keychain on macOS, through the bridge electron/main.js installs for the Google vault too.
- * config.secrets.json beside config.env holds only ciphertext. config.env keeps a marker in place of each key
- * (`NAME=saved-encrypted:NAME`) and the MCP servers' configuration with markers in place of their token and env values.
+ * token, env values and any key written into its address or arguments) are encrypted with the operating system's key
+ * store: Electron's safeStorage, which is DPAPI on Windows and the Keychain on macOS, through the bridge
+ * electron/main.js installs for the Google vault too. config.secrets.json beside config.env holds only ciphertext.
+ * config.env keeps a marker in place of each key (`NAME=saved-encrypted:NAME`) and the MCP servers' configuration with
+ * markers in place of their token and env values and a `saved-secret-<id>` placeholder where a key stood in an address
+ * or an argument (lib/secretValues.ts, 2026-10-21).
  * Decrypted keys live in this process's memory, in process.env where every reader has always found them; a model's
  * commands never get them (lib/commandEnvironment.ts).
  *
@@ -146,10 +149,35 @@ function setAside(t: Target) {
 }
 const keptAside = (t: Target) => { try { return readdirSync(dirname(t.file)).filter(name => UNREADABLE.test(name)).sort().reverse().slice(0, 8); } catch { return []; } };
 
-// ---- MCP: the configuration stays in config.env, each server's token and env values go into the store.
-type McpSecrets = Record<string, { token?: string; env?: Record<string, string> }>;
-type McpServerLike = { id?: unknown; token?: unknown; env?: unknown };
+// ---- MCP: the configuration stays in config.env, each server's token, env values and the keys cut out of its address
+// and arguments (`fragments`, by placeholder id) go into the store.
+type McpSecret = { token?: string; env?: Record<string, string>; fragments?: Record<string, string> };
+type McpSecrets = Record<string, McpSecret>;
+type McpServerLike = { id?: unknown; token?: unknown; env?: unknown; url?: unknown; args?: unknown };
 const MCP_MARK = secretMarker(MCP);
+const textList = (value: unknown): value is string[] => Array.isArray(value) && value.every(entry => typeof entry === "string");
+/** Whether a server has an address or arguments as text, where a key may be written. */
+const sealable = (item: McpServerLike) => typeof item.url === "string" || textList(item.args);
+/**
+ * One server's address and arguments against the keys the store holds for it: each placeholder takes the value stored
+ * under its id (one the store lacks stays, counted in `unopened`), then every key in them is cut out again. A value
+ * keeps its id while it stays the same, so a start or a save that changes nothing writes the same bytes; a new value
+ * gets an id no placeholder has used. `plain`: a key was written there as text, which this moves into the store.
+ */
+function sealMcp(item: McpServerLike, stored: Record<string, string>) {
+  const url = typeof item.url === "string" ? item.url : "", args = textList(item.args) ? item.args : [];
+  const openedUrl = openSealed(url, stored), openedArgs = args.map(arg => openSealed(arg, stored));
+  const unopened = new Set([...openedUrl.unresolved, ...openedArgs.flatMap(arg => arg.unresolved)]).size;
+  const used = new Set([...Object.keys(stored), ...sealedIds(url), ...args.flatMap(sealedIds)]), given = new Map<string, string>();
+  const idFor = (value: string) => {
+    let id = given.get(value) ?? Object.keys(stored).find(key => stored[key] === value);
+    while (!id) { const fresh = randomBytes(4).toString("hex"); if (!used.has(fresh)) id = fresh; }
+    used.add(id); given.set(value, id);
+    return id;
+  };
+  const sealed = sealCredentials(openedUrl.text, openedArgs.map(arg => arg.text), idFor);
+  return { url: sealed.url, args: sealed.args, realUrl: openedUrl.text, realArgs: openedArgs.map(arg => arg.text), values: sealed.values, unopened, plain: credentialFragments(url, args).length > 0 };
+}
 function decodeList(raw: string): McpServerLike[] | null {
   try { const list: unknown = JSON.parse(Buffer.from(raw, "base64").toString("utf8")); return Array.isArray(list) ? list : null; } catch { return null; }
 }
@@ -159,8 +187,9 @@ function parseSecrets(raw: string | undefined): McpSecrets {
 }
 /**
  * One MCP configuration as a writer gave it, against the secrets the store holds: plain values move into the secrets,
- * markers take the stored value, an empty token or a missing env name removes it, a server that left the list takes its
- * secrets along. `config` has markers only, `joined` the real values (and a marker where none is stored).
+ * markers take the stored value, an empty token or a missing env name removes it, a key no longer in the address or
+ * arguments is dropped, a server that left the list takes its secrets along. `config` has markers only, `joined` the
+ * real values (and a marker where none is stored).
  */
 function mergeMcp(raw: string, stored: McpSecrets) {
   const list = decodeList(raw);
@@ -170,7 +199,7 @@ function mergeMcp(raw: string, stored: McpSecrets) {
   let moved = 0, unopened = 0;
   for (const item of list) {
     if (!item || typeof item !== "object" || typeof item.id !== "string") { config.push(item); joined.push(item); continue; }
-    const id = item.id, before = stored[id] ?? {}, after: { token?: string; env?: Record<string, string> } = {};
+    const id = item.id, before = stored[id] ?? {}, after: McpSecret = {};
     const marked = { ...item } as McpServerLike & Record<string, unknown>, real = { ...item } as McpServerLike & Record<string, unknown>;
     if (typeof item.token === "string" && item.token) {
       const value = isSecretMarker(item.token) ? before.token : item.token;
@@ -188,7 +217,15 @@ function mergeMcp(raw: string, stored: McpSecrets) {
       }
       marked.env = markedEnv; real.env = realEnv;
     }
-    if (after.token !== undefined || after.env) secrets[id] = after;
+    if (sealable(item)) {
+      const sealed = sealMcp(item, before.fragments ?? {});
+      if (sealed.plain) moved++;
+      unopened += sealed.unopened;
+      if (typeof item.url === "string") { marked.url = sealed.url; real.url = sealed.realUrl; }
+      if (textList(item.args)) { marked.args = sealed.args; real.args = sealed.realArgs; }
+      if (Object.keys(sealed.values).length) after.fragments = sealed.values;
+    }
+    if (after.token !== undefined || after.env || after.fragments) secrets[id] = after;
     config.push(marked); joined.push(real);
   }
   return { config: encodeList(config), joined: encodeList(joined), secrets, moved, unopened };
@@ -245,7 +282,8 @@ function forgetMarkers(): string[] {
   }
   // MCP markers stay in the configuration (lib/mcpServers.ts never uses one), so a save keeps them.
   const servers = process.env[MCP] ? decodeList(process.env[MCP]) : null;
-  if (servers?.some(server => isSecretMarker(server?.token) || Object.values(server?.env && typeof server.env === "object" ? server.env as Record<string, unknown> : {}).some(isSecretMarker))) unopened.push(MCP);
+  if (servers?.some(server => isSecretMarker(server?.token) || Object.values(server?.env && typeof server.env === "object" ? server.env as Record<string, unknown> : {}).some(isSecretMarker)
+    || sealedIds(server?.url).length > 0 || (textList(server?.args) && server.args.some(arg => sealedIds(arg).length > 0)))) unopened.push(MCP);
   return unopened.sort();
 }
 
@@ -305,6 +343,8 @@ export function loadSecrets(): SecretProtection {
           const into = current[id] ??= {};
           if (secret.token !== undefined && into.token === undefined) { into.token = secret.token; recovered.push(`${MCP}:${id}`); }
           for (const [env, entry] of Object.entries(secret.env ?? {})) if ((into.env ??= {})[env] === undefined) { into.env[env] = entry; recovered.push(`${MCP}:${id}`); }
+          // An id is never given to another value, so a placeholder still in config.env takes the one it was made for.
+          for (const [fragment, entry] of Object.entries(secret.fragments ?? {})) if ((into.fragments ??= {})[fragment] === undefined) { into.fragments[fragment] = entry; recovered.push(`${MCP}:${id}`); }
         }
         putMcp(stored, current);
         // A first-version store's whole MCP list (SPARK_MCP_SERVERS) comes back as such and is converted below.
@@ -404,7 +444,8 @@ export function loadSecrets(): SecretProtection {
  * After the store failed to save: a key it already holds unchanged keeps its line (a marker) and memory, so a failure never
  * turns stored keys back into plain text; a key that is new or changed is written as plain text, which a later start
  * moves; a blank removes a stored key only when the user cleared it (config.env's blank then removes it at that start).
- * MCP tokens and env values the store holds unchanged become markers again; new ones stay as given.
+ * MCP tokens, env values and keys in an address or arguments the store holds unchanged become markers and placeholders
+ * again; new ones stay as given.
  */
 function plainWrites(names: string[], values: Record<string, string>, current: Record<string, string>, skip: Set<string>, removals: Set<string>,
   file: Map<string, string | null | undefined>, env: Record<string, string>) {
@@ -423,7 +464,8 @@ function plainWrites(names: string[], values: Record<string, string>, current: R
 }
 /**
  * What the store holds as far as this process knows, for a save after the OS store went away mid-session (it cannot be
- * decrypted then): the value in memory of each key config.env marks, and of each MCP token and env value it marks.
+ * decrypted then): the value in memory of each key config.env marks, of each MCP token and env value it marks, and of
+ * each key a placeholder in an MCP address or argument stands for.
  * loadSecrets and every save since put exactly those into memory, so an unchanged key keeps its marker and only a key
  * that is new or changed is written as plain text (plainWrites).
  */
@@ -439,11 +481,17 @@ function remembered(recorded: Recorded): Record<string, string> {
       for (const item of decodeList(line.value) ?? []) {
         const real = typeof item?.id === "string" ? memory.get(item.id) : undefined;
         if (!real) continue;
-        const kept: { token?: string; env?: Record<string, string> } = {};
+        const kept: McpSecret = {};
         if (isSecretMarker(item.token) && isKeyValue(String(real.token ?? ""))) kept.token = String(real.token);
         const env = item.env && typeof item.env === "object" ? item.env as Record<string, unknown> : {}, realEnv = real.env && typeof real.env === "object" ? real.env as Record<string, unknown> : {};
         for (const [name, value] of Object.entries(env)) if (isSecretMarker(value) && typeof realEnv[name] === "string" && isKeyValue(realEnv[name] as string)) (kept.env ??= {})[name] = realEnv[name] as string;
-        if (kept.token !== undefined || kept.env) secrets[item.id as string] = kept;
+        // A placeholder's key is what memory has where config.env has the placeholder; one memory still holds as such did not open.
+        const pairs: [unknown, unknown][] = [[item.url, real.url], ...(textList(item.args) && textList(real.args) && item.args.length === real.args.length ? item.args.map((arg, index) => [arg, (real.args as string[])[index]] as [unknown, unknown]) : [])];
+        for (const [sealed, text] of pairs) {
+          if (typeof sealed !== "string" || typeof text !== "string" || !sealedIds(sealed).length) continue;
+          for (const [id, value] of Object.entries(sealedValues(sealed, text) ?? {})) if (!sealedIds(value).length) (kept.fragments ??= {})[id] = value;
+        }
+        if (kept.token !== undefined || kept.env || kept.fragments) secrets[item.id as string] = kept;
       }
       putMcp(current, secrets);
       continue;
@@ -456,7 +504,10 @@ function remembered(recorded: Recorded): Record<string, string> {
   return current;
 }
 
-/** A configuration with a marker for each token and env value the store holds as it is; new or changed values stay. */
+/**
+ * A configuration with a marker for each token and env value the store holds as it is, and a placeholder wherever the
+ * address or arguments still have a key it holds; new or changed values stay.
+ */
 function markStoredMcp(raw: string, stored: McpSecrets): string | null {
   const list = decodeList(raw);
   if (!list) return null;
@@ -466,6 +517,15 @@ function markStoredMcp(raw: string, stored: McpSecrets): string | null {
     if (typeof item.token === "string" && item.token && item.token === before.token) out.token = MCP_MARK;
     if (item.env && typeof item.env === "object" && !Array.isArray(item.env)) {
       out.env = Object.fromEntries(Object.entries(item.env as Record<string, unknown>).map(([name, value]) => [name, typeof value === "string" && value && value === before.env?.[name] ? MCP_MARK : value]));
+    }
+    // One pass, longest first, as sealCredentials cuts: a placeholder already put in is never searched again.
+    const fragments = Object.entries(before.fragments ?? {}).filter(([, value]) => typeof value === "string" && value).sort(([, a], [, b]) => b.length - a.length);
+    if (fragments.length) {
+      const ids = new Map(fragments.map(([id, value]) => [value, id] as const).reverse());
+      const pattern = new RegExp(fragments.map(([, value]) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g");
+      const mark = (text: string) => text.replace(pattern, value => sealedMark(ids.get(value)!));
+      if (typeof item.url === "string") out.url = mark(item.url);
+      if (textList(item.args)) out.args = item.args.map(mark);
     }
     return out;
   }));

@@ -8,6 +8,8 @@ type Server = { id: string; name: string; enabled: boolean; transport: "stdio" |
 const SIGN_IN_STATE: Record<string, string> = { pending: "Waiting for you to finish signing in in your browser…", exchanging: "Finishing sign-in…", connected: "Signed in.", cancelled: "Sign-in was cancelled.", expired: "Sign-in expired. Choose Sign in to try again." };
 type Skill = { id: string; name: string; description: string; path: string; enabled: boolean; error: string; compatibility: SkillCompatibility | null; canDeleteFiles?: boolean };
 type Data = { servers: Server[]; skills: Skill[]; skillsHome: string; canBrowse: boolean };
+// lib/secretValues.ts: where a saved key stands in a server's URL or arguments; the key itself never reaches this page.
+const SAVED_KEY = /saved-secret-[0-9a-f]{8}/, SAVED_KEY_NOTE = "saved-secret-… stands for a key saved for this server. Leave it where it is to keep the key, or type the key over it to replace it.";
 const emptyServer = (): Server => ({ id: `mcp_${Date.now().toString(36)}`, name: "", enabled: true, transport: "http", url: "", command: "", args: [], cwd: "" });
 
 export default function IntegrationsSettings({ section }: { section: "mcp" | "skills" }) {
@@ -66,10 +68,12 @@ export default function IntegrationsSettings({ section }: { section: "mcp" | "sk
           <label className="sp-agent-field"><span>Arguments (JSON array)</span><input value={args} onChange={event => setArgs(event.target.value)} /></label>
           <label className="sp-agent-field"><span>Working directory (optional)</span><input value={server.cwd} onChange={event => setServer({ ...server, cwd: event.target.value })} /></label>
           <label className="sp-agent-field"><span>Environment (JSON object; blank keeps saved values)</span><textarea spellCheck={false} autoComplete="off" value={env} placeholder={server.envNames?.length ? `Saved: ${server.envNames.join(", ")}` : '{"API_KEY":"…"}'} onChange={event => setEnv(event.target.value)} /></label>
-          <p className="sp-modal-note">Only add a server you trust. Connecting launches its executable. It runs with your account's permissions. Put keys in Environment, which the desktop app stores encrypted; arguments are stored as plain text.</p>
+          <p className="sp-modal-note">Only add a server you trust. Connecting launches its executable. It runs with your account's permissions. Put keys in Environment, which the desktop app stores encrypted. A key in the arguments is kept the same way.</p>
+          {SAVED_KEY.test(args) && <p className="sp-modal-note">{SAVED_KEY_NOTE}</p>}
         </> : <>
           <label className="sp-agent-field"><span>Authentication</span><select aria-label="MCP authentication" value={server.authentication || "none"} onChange={event => setServer({ ...server, authentication: event.target.value as Server["authentication"] })}><option value="none">No required authentication</option><option value="bearer">Bearer token</option><option value="oauth">OAuth sign-in</option></select></label>
           <label className="sp-agent-field"><span>MCP URL</span><input placeholder="https://server.example/mcp" value={server.url} onChange={event => setServer({ ...server, url: event.target.value })} /></label>
+          {SAVED_KEY.test(server.url) && <p className="sp-modal-note">{SAVED_KEY_NOTE}</p>}
           <label className="sp-agent-field"><span>Bearer token</span><input type="password" autoComplete="new-password" value={token} placeholder={server.tokenConfigured ? "Saved · enter to replace" : "Optional"} onChange={event => setToken(event.target.value)} /></label>
           {server.tokenConfigured && <label className="sp-agent-field"><span>Remove saved token</span><input type="checkbox" checked={removeToken} onChange={event => setRemoveToken(event.target.checked)} /></label>}
         </>}

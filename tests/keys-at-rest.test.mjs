@@ -2,6 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
 import { configPath, loadSecrets, protectionNote, scanConfig, secretMarker, secretProtection, SECRET_STORE_FILE } from "../lib/secretStore.ts";
@@ -16,7 +17,7 @@ import { diagnosticsReport } from "../lib/diagnostics.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
 import { listModels } from "../lib/modelDiscovery.ts";
 import { connectionSettings, connectionConfigValues } from "../lib/connections.ts";
-import { mcpServers, publicMcpServers, saveMcpServer, removeMcpServer } from "../lib/mcpServers.ts";
+import { listMcpTools, mcpRequirements, mcpServers, publicMcpServers, saveMcpServer, removeMcpServer } from "../lib/mcpServers.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
 import { exportBotBundle, previewBotImport } from "../lib/botTransfer.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
@@ -780,6 +781,122 @@ test("the MCP token and env values go into the store by server id; config.env ke
     delete process.env.SPARK_MCP_SERVERS; mainLoad(profile.config); start();
     assert.equal(mcpServers()[0].token, profile.key("bearer"));
   });
+});
+
+// A key written into an MCP server's address or arguments instead of its token or env (2026-10-21): cut out by
+// sealCredentials (lib/secretValues.ts), kept in the store under its placeholder's id, put back only in memory.
+const SEALED = /saved-secret-[0-9a-f]{8}/g;
+const remoteServer = (key, args = ["-y", "mcp-remote", "https://remote.invalid/mcp", "--header", `Authorization: Bearer ${key("bearer")}`]) =>
+  ({ id: "remote", name: "Remote", enabled: true, transport: "stdio", url: "", command: "npx", args, cwd: "", env: {}, token: "" });
+
+test("a key in an MCP server's address or arguments moves into the store too: config.env and Settings get a placeholder, the server gets the key", async () => {
+  const requests = [];
+  const listener = createServer((request, response) => { requests.push(request.url); response.writeHead(404).end(); });
+  await new Promise(resolve => listener.listen(0, "127.0.0.1", resolve));
+  cleanups.push(() => new Promise(resolve => listener.close(resolve)));
+  const profile = desktop(), { key } = profile, argv = join(profile.root, "argv.json"), base = `http://127.0.0.1:${listener.address().port}`;
+  const hostedUrl = `${base}/api/mcp/s/${key("path0123456789")}/mcp?api_key=${encodeURIComponent(`${key("query")}+/=`)}&mode=fast`;
+  const remoteArgs = ["-e", `require("node:fs").writeFileSync(${JSON.stringify(argv)}, JSON.stringify(process.argv)); process.exit(1)`, "--",
+    "--header", `Authorization: Bearer ${key("bearer")}`, `--api-key=${key("flag")}`, `SERVICE_API_KEY=${key("variable")}`];
+  const servers = [
+    { id: "hosted", name: "Hosted", enabled: true, transport: "http", url: hostedUrl, command: "", args: [], cwd: "", env: {}, token: "" },
+    { ...remoteServer(key, remoteArgs), command: "node" },
+  ];
+  // As an earlier build left them: the keys as text in config.env. The next start moves them.
+  writeFileSync(profile.config, [...TWO_CONNECTIONS, `SPARK_MCP_SERVERS=${encodeMcp(servers)}`, ""].join("\n"));
+  assert.deepEqual(restart(profile).migrated, ["SPARK_MCP_SERVERS"]);
+  assert.ok(!readFileSync(profile.config, "utf8").includes(profile.marker), "config.env holds no key, in an address or an argument either");
+  const marked = decodeMcp(confValue(profile, "SPARK_MCP_SERVERS"));
+  assert.equal(marked[0].url.replace(SEALED, "…"), `${base}/api/mcp/s/…/mcp?api_key=…&mode=fast`);
+  assert.deepEqual(marked[1].args.map(arg => arg.replace(SEALED, "…")), [...remoteArgs.slice(0, 4), "Authorization: Bearer …", "--api-key=…", "SERVICE_API_KEY=…"]);
+  const stored = JSON.parse(storeValues(profile).SPARK_MCP_SECRETS);
+  assert.deepEqual(Object.values(stored.hosted.fragments).sort(), [encodeURIComponent(`${key("query")}+/=`), key("path0123456789")].sort(), "each key as written");
+  assert.deepEqual(Object.values(stored.remote.fragments).sort(), [key("bearer"), key("flag"), key("variable")].sort());
+  assert.deepEqual(mcpServers().map(server => [server.url, server.args]), servers.map(server => [server.url, server.args]), "memory has them as written");
+  assert.ok(!JSON.stringify(publicMcpServers()).includes(profile.marker), "Settings is shown placeholders, never a key");
+
+  // A second start changes no byte: a key keeps its id while it stays the same.
+  const config = readFileSync(profile.config), store = readFileSync(profile.store);
+  assert.deepEqual(restart(profile).migrated, []);
+  assert.deepEqual([readFileSync(profile.config), readFileSync(profile.store)], [config, store]);
+
+  // Launched or connected, the server gets the keys as written; an error the server answers with carries none.
+  await assert.rejects(listMcpTools("remote"));
+  const launched = JSON.parse(readFileSync(argv, "utf8"));
+  for (const arg of remoteArgs.slice(3)) assert.ok(launched.includes(arg), arg);
+  await assert.rejects(listMcpTools("hosted"), error => { assert.ok(!error.message.includes(profile.marker), error.message); return true; });
+  assert.ok(requests.includes(hostedUrl.slice(base.length)), JSON.stringify(requests));
+
+  // Saved from Settings as shown and renamed: every key stays, and config.env keeps the same placeholders.
+  await saveMcpServer({ ...publicMcpServers()[1], name: "Remote renamed" });
+  assert.deepEqual(mcpServers()[1].args, remoteArgs);
+  assert.deepEqual(decodeMcp(confValue(profile, "SPARK_MCP_SERVERS"))[1].args, marked[1].args);
+  // A key typed in Settings goes into the store at once; ones taken out leave it.
+  await saveMcpServer({ ...publicMcpServers()[1], args: [...publicMcpServers()[1].args.slice(0, 5), `--api-key=${key("typed")}`] });
+  assert.ok(!readFileSync(profile.config, "utf8").includes(profile.marker), "a key typed now is never written to config.env");
+  assert.deepEqual(Object.values(JSON.parse(storeValues(profile).SPARK_MCP_SECRETS).remote.fragments).sort(), [key("bearer"), key("typed")].sort());
+  assert.deepEqual(mcpServers()[1].args, [...remoteArgs.slice(0, 5), `--api-key=${key("typed")}`]);
+  assert.ok(!Object.values(JSON.parse(storeValues(profile).SPARK_MCP_SECRETS)).some(secret => JSON.stringify(secret).includes(key("flag"))));
+});
+
+test("an OS store that goes away mid-session: a save keeps the placeholder of each key it holds, a new one waits in plain text for the next start", async () => {
+  const profile = desktop(), { key } = profile, remote = remoteServer(key);
+  writeFileSync(profile.config, [...TWO_CONNECTIONS, `SPARK_MCP_SERVERS=${encodeMcp([remote])}`, ""].join("\n"));
+  restart(profile);
+  const sealed = decodeMcp(confValue(profile, "SPARK_MCP_SERVERS"))[0].args, storeBefore = readFileSync(profile.store);
+  profile.storage.state.available = false;
+  // Settings renames it and adds a key to its arguments.
+  await saveMcpServer({ ...publicMcpServers()[0], name: "Renamed", args: [...publicMcpServers()[0].args, `--api-key=${key("added")}`] });
+  const written = decodeMcp(confValue(profile, "SPARK_MCP_SERVERS"))[0];
+  assert.deepEqual(written.args, [...sealed, `--api-key=${key("added")}`], "the stored key keeps its placeholder; the new one is plain until a start moves it");
+  assert.ok(!readFileSync(profile.config, "utf8").includes(key("bearer")));
+  assert.deepEqual(readFileSync(profile.store), storeBefore, "the store is not touched while it cannot be opened");
+  assert.deepEqual(mcpServers()[0].args, [...remote.args, `--api-key=${key("added")}`], "memory has what is in use");
+
+  profile.storage.state.available = true;
+  assert.deepEqual(restart(profile).migrated, ["SPARK_MCP_SERVERS"]);
+  assert.ok(!readFileSync(profile.config, "utf8").includes(profile.marker));
+  assert.deepEqual(mcpServers().map(server => [server.name, server.args]), [["Renamed", [...remote.args, `--api-key=${key("added")}`]]]);
+});
+
+test("a placeholder whose key did not open is kept through saves, counts as missing, and opens again at the next good start", async () => {
+  const profile = desktop(), { key } = profile, remote = remoteServer(key);
+  writeFileSync(profile.config, [...TWO_CONNECTIONS, `SPARK_MCP_SERVERS=${encodeMcp([remote])}`, ""].join("\n"));
+  restart(profile);
+  profile.storage.state.available = false;
+  const closed = restart(profile);
+  assert.deepEqual([closed.reason, closed.unopened], ["unavailable", ["SPARK_MCP_SERVERS"]]);
+  const server = mcpServers()[0];
+  assert.match(server.args[4], /^Authorization: Bearer saved-secret-[0-9a-f]{8}$/);
+  // Never launched with the placeholder in the key's place.
+  assert.deepEqual(mcpRequirements(server).missing, ["the key in its arguments"]);
+  assert.equal(publicMcpServers()[0].status, "needs_credentials");
+  await assert.rejects(listMcpTools("remote"), /Add the key in its arguments in Settings/);
+  // Saved from Settings meanwhile: the placeholder is kept, so the key is not lost; one it never had is refused.
+  await saveMcpServer({ ...publicMcpServers()[0], name: "Renamed" });
+  assert.equal(decodeMcp(confValue(profile, "SPARK_MCP_SERVERS"))[0].args[4], server.args[4]);
+  await assert.rejects(saveMcpServer({ ...publicMcpServers()[0], args: [...publicMcpServers()[0].args, "--token=saved-secret-0123abcd"] }), /not recognised/);
+
+  profile.storage.state.available = true;
+  assert.deepEqual(restart(profile).unopened, []);
+  assert.deepEqual(mcpServers().map(item => [item.name, item.args]), [["Renamed", remote.args]]);
+  assert.deepEqual(mcpRequirements(mcpServers()[0]).missing, []);
+});
+
+test("a key in an MCP server's arguments comes back from a store kept aside, by the id config.env still names", () => {
+  const profile = desktop(), { key } = profile, remote = remoteServer(key), original = profile.storage;
+  writeFileSync(profile.config, [...TWO_CONNECTIONS, `SPARK_MCP_SERVERS=${encodeMcp([remote])}`, ""].join("\n"));
+  restart(profile);
+  const sealed = confValue(profile, "SPARK_MCP_SERVERS");
+  // The profile on another computer: the store is kept aside, the placeholder stays in config.env and opens nothing.
+  const elsewhere = restart(profile, { storage: fakeSafeStorage() });
+  assert.deepEqual([elsewhere.unreadable, elsewhere.unopened], [true, ["SPARK_MCP_SERVERS"]]);
+  assert.equal(confValue(profile, "SPARK_MCP_SERVERS"), sealed);
+  // Back on the first: the kept store opens and gives the key back.
+  const back = restart(profile, { storage: original });
+  assert.deepEqual([back.recovered, back.unopened], [["SPARK_MCP_SERVERS:remote"], []]);
+  assert.deepEqual(mcpServers()[0].args, remote.args);
+  assert.ok(!readFileSync(profile.config, "utf8").includes(profile.marker));
 });
 
 test("1.0.6 on the same profile: its saves keep every key it did not change, a key entered there replaces the stored one, its removals remove", () => {

@@ -35,8 +35,8 @@ main-process bridges. OAuth decrypt/encrypt is not exposed to renderer IPC.
 | Location | Authoritative contents | Selection and lifetime |
 | --- | --- | --- |
 | Profile SQLite database | Conversations, raw model/tool history, attachments, runs, task state, schedules, notes, journals, settings | `SPARK_CHAT_DB`; installed desktop default is `userData/spark-chat.db`. Plain server fallback is `cwd/data/spark-chat.db`. |
-| Profile `config.env` | Model/search/image/TypeSafe connection configuration and the MCP configuration; in the desktop app no key values, only `saved-encrypted:NAME` markers and the blank a removal writes | Electron defaults `SPARK_CHAT_CONFIG_FILE` to the profile file. Generic server default for writes is `.env.local`, where keys stay plain text. |
-| Profile `config.secrets.json` | Saved keys (`LLM_<ID>_KEY`, `TYPESAFE_API_KEY`, `SEARCH_*_KEY`, `HF_TOKEN`, MCP tokens and env values by server ID) as one Electron `safeStorage` ciphertext (DPAPI on Windows, Keychain on macOS) | Beside the profile `config.env`, desktop app only; see "Keys at rest" below. Bound to this OS user and the profile's `Local State` key: it does not decrypt on another computer or after `Local State` is deleted, and 1.0.6 and older cannot read it. |
+| Profile `config.env` | Model/search/image/TypeSafe connection configuration and the MCP configuration; in the desktop app no key values, only `saved-encrypted:NAME` markers, `saved-secret-<id>` placeholders where an MCP address or argument held a key, and the blank a removal writes | Electron defaults `SPARK_CHAT_CONFIG_FILE` to the profile file. Generic server default for writes is `.env.local`, where keys stay plain text. |
+| Profile `config.secrets.json` | Saved keys (`LLM_<ID>_KEY`, `TYPESAFE_API_KEY`, `SEARCH_*_KEY`, `HF_TOKEN`, MCP tokens, env values and keys cut out of an address or arguments, by server ID) as one Electron `safeStorage` ciphertext (DPAPI on Windows, Keychain on macOS) | Beside the profile `config.env`, desktop app only; see "Keys at rest" below. Bound to this OS user and the profile's `Local State` key: it does not decrypt on another computer or after `Local State` is deleted, and 1.0.6 and older cannot read it. |
 | Agent home | Shared `SOUL.md`/`USER.md`, generated memory mirrors, per-bot journal mirrors, skills, private helper-runtime directories; `tmp/uploads` holds attachment originals between upload and send | `SPARK_AGENT_HOME`, otherwise `agent` beside the database. In-memory database mode has no agent directory. Pending uploads are deleted when sent (whatever the save setting), or after a day: swept at app start, hourly and on the next upload. |
 | Selected workspace | User artifacts, code and generated output files; sent chat attachments in `attachments/` | SQLite `workspace.root`, then `AGENT_WORKSPACE`, then `~/Spark Workspace`. A run captures its workspace path. |
 | Optional Obsidian vault | Explicit exports and opt-in task-completion snapshots | User-selected existing canonical folder, saved as `obsidian.vault`. It is independent of the database and workspace. |
@@ -133,19 +133,35 @@ configured ACL.
   `SPARK_*` names, plus the token and every non-empty env value inside
   `SPARK_MCP_SERVERS` (a path or a log level too: which env values are secret
   is not knowable). `LLM_<ID>_CONTEXT_TOKENS` does not count.
-- **Not moved: a key inside an MCP server's address or arguments.** A hosted
-  server's URL with a key in its path or query, or `--header "Authorization:
-  Bearer …"`, `--api-key=…` or `NAME_KEY=…` among a stdio server's arguments,
-  stays in `SPARK_MCP_SERVERS` in `config.env` as plain text. Since 2026-10-21
-  `credentialFragments` (`lib/secretValues.ts`) finds them, so they are masked
-  like any key in the log, Diagnostics, receipts, exports and MCP error text,
-  and `install_mcp_server` refuses them (a `${NAME}` reference with
+- **A key inside an MCP server's address or arguments** (since 2026-10-21): a
+  hosted server's URL with a key in its path or query, or `--header
+  "Authorization: Bearer …"`, `--api-key=…` or `NAME_KEY=…` among a stdio
+  server's arguments. `credentialFragments` (`lib/secretValues.ts`) finds them;
+  `sealCredentials` cuts each one out exactly as written (percent-encoded in an
+  address, say) and puts a `saved-secret-<id>` placeholder in its place. The
+  store keeps the cut text under `fragments` in that server's `SPARK_MCP_SECRETS`
+  entry, by id, and `config.env` keeps the address and arguments with the
+  placeholders. Memory has them as written, so the launch or the connection
+  gets the key; Settings is shown placeholders of its own (ids derived per
+  process from the value), and one it sends back stands for the key it
+  replaced. A placeholder that stands for nothing the server has is refused on
+  save, so an agent's create cannot point one at a stored key, and a key kept
+  in a URL whose origin changes must be typed again, like a token. An id is
+  never given to another value, so a placeholder that is moved, copied or left
+  over (a failed write, 1.0.6 copying the configuration) restores exactly what
+  it replaced, or nothing. One the store does not open stays in place: the
+  server reports the key as missing and is not launched, and a save keeps the
+  placeholder. A key a parsed address gives back in a form not written as such
+  takes its whole string into the store. Plain keys move at the next start, or
+  the next save of the MCP list. The keys are also masked like any key in the
+  log, Diagnostics, receipts, exports and MCP error text, as found and as
+  written, and `install_mcp_server` refuses them (a `${NAME}` reference with
   `required_env` is accepted). What a key is called or where to get one is not
   a key: a flag ending in `env`, `var`, `name`, `url`, `uri`, `endpoint`,
   `issuer` or `authority` (`--api-key-env`, `--auth-url`, `--authority`), or a
   value that is a variable's name (`OPENAI_API_KEY`); an address is still
-  searched for a key inside it. Settings still saves what the user types there;
-  moving these values into the store is not implemented.
+  searched for a key inside it. Not found, so not moved: a key in a bare URL
+  argument that no credential flag names (`mcp-remote https://…?token=…`).
 - **Where:** `config.secrets.json` beside the profile `config.env`:
   `{format, version, cipher, data}` where `data` is one `safeStorage`
   ciphertext of the name/value map (MCP secrets under `SPARK_MCP_SECRETS`, by
@@ -155,7 +171,8 @@ configured ACL.
   before anything drops a plain copy.
 - **Markers:** `config.env` keeps `NAME=saved-encrypted:NAME` for each stored
   key, and `SPARK_MCP_SERVERS` keeps the whole MCP configuration with that
-  marker in place of each token and env value. Every Settings save rewrites
+  marker in place of each token and env value (and a placeholder for a key in
+  an address or arguments, above). Every Settings save rewrites
   all connection and search keys from memory, in this build and in 1.0.6; a
   writer that cannot open the store (1.0.6, a start without the OS store, a
   store another program holds) copies the marker back instead of writing
@@ -751,7 +768,7 @@ demonstrated exploits:
 | Bot to bot | Notes/history selection, teammate checks, read-only workers, Google grant intersections | Shared OS process/files/tools and owner Settings APIs. Arbitrary commands/MCP are more powerful than built-in file-path gates. |
 | Workspace file tools | `resolveInside()` checks lexical and real paths; atomic writes, hashes and size limits | `run_command` is not an OS filesystem/network sandbox. Prompt restrictions cannot substitute for one. |
 | Sensitive Google content | Explicit service/bot grant checks, provenance propagation, blocked auxiliary learning/review, metadata-only automatic backup | Main provider receives authorized tool output; explicit owner exports retain visible text; arbitrary external tools have no universal provenance tracking. |
-| Secrets at rest | Native safeStorage for Google credentials and, in the desktop app, for every saved key and MCP token (`config.secrets.json`); `config.env` holds markers, no key; keys omitted from UI summaries, exports and Diagnostics | DPAPI/Keychain protect against copies and reading files as text, not against a process running as the same user. Without the bridge or when encryption fails, keys stay plain text in `config.env`. Transcripts are not encrypted. Redaction is by known value and pattern, partial by design. |
+| Secrets at rest | Native safeStorage for Google credentials and, in the desktop app, for every saved key, MCP token and key in an MCP address or argument (`config.secrets.json`); `config.env` holds markers, no key; keys omitted from UI summaries, exports and Diagnostics | DPAPI/Keychain protect against copies and reading files as text, not against a process running as the same user. Without the bridge or when encryption fails, keys stay plain text in `config.env`. Transcripts are not encrypted. Redaction is by known value and pattern, partial by design. |
 | History and deletion | Cascades for conversations/runs, preserved notes with detached sources | Google settings keys can remain orphaned; files/Obsidian snapshots remain; no complete retention/secure-erasure policy. |
 | Learned knowledge | Per-bot scope, bounded supported quotes, provenance and deduplication | An exact quote does not validate a lesson's inference. No model training, measured learning-quality evaluation or confidence-calibration loop. |
 | Backup | Opt-in, bounded destinations, nonfatal failures, content-addressed snapshots | No cross-resource atomic DB/files/vault transaction, durable retry or synchronized deletions. |
