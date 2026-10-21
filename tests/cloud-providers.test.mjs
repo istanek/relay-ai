@@ -11,6 +11,8 @@ import { saveConfigValues } from "../lib/credentials.ts";
 import { systemPrompt } from "../lib/prompts.ts";
 import { createConversation, addMessage, closeDb, listMessages } from "../lib/db.ts";
 import { runChat } from "../lib/llm.ts";
+import { failureNotice } from "../lib/reviewPresentation.ts";
+import { isContextRejection } from "../lib/runLoopTurn.ts";
 import { fakeProvider, tempWorkspace, useProvider, reply } from "./helpers.mjs";
 
 const initial = { ...process.env }, cleanups = [];
@@ -129,6 +131,18 @@ test("Claude never returns cut-off, malformed or incomplete tool actions and doe
   const abort = new AbortController(); abort.abort();
   await assert.rejects(streamTurn([{ role: "user", content: "Hi" }], cfg(), { ...callbacks(), signal: abort.signal }), /abort/i);
   assert.equal(fake.requests.length, 4);
+});
+
+// Review 2026-10-21: "Anthropic returned 401." read as a generic failure, without the connection and with Continue.
+test("a refused Claude key names its connection in the run's banner and is not offered Continue", async () => {
+  setup();
+  await mock((_body, response) => { response.writeHead(401, { "content-type": "application/json" }); response.end('{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}'); });
+  const claude = { ...cfg(), endpoint: { ...resolveEndpoint("test"), label: "Claude (200k context window)" } };
+  const error = await streamTurn([{ role: "user", content: "Hi" }], claude, callbacks()).then(() => null, failure => failure);
+  assert.match(error.message, /^Model endpoint "Claude \(200k context window\)" returned 401\. \{"type":"error"/);
+  assert.deepEqual(failureNotice(error.message), { title: "Model connection refused", canContinue: false,
+    message: "The model connection “Claude (200k context window)” rejected its API key. Replace the key in Settings → Connections, then start the task again." });
+  assert.equal(isContextRejection(error), false, "the connection's name is not the server's words");
 });
 
 test("OpenAI, xAI and OpenRouter use compatible hosted request shapes and bearer authentication", async () => {
