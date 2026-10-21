@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
-import { closeDb, createConversation, finishRun, getAgentState, listMessages, saveContract, saveVerification } from "../lib/db.ts";
+import { addAttachment, addMessage, closeDb, createConversation, finishRun, getAgentState, listMessages, saveContract, saveVerification } from "../lib/db.ts";
+import { buildReceipt } from "../lib/receipts.ts";
+import { receiptReviewSummary } from "../lib/reviewPresentation.ts";
 import { beginRun } from "../lib/runs.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
 import { bots, getBot } from "../lib/bots.ts";
@@ -231,4 +233,34 @@ test("a reviewer outage leaves a completed run completed, while an advisory conc
   Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: blocker.url });
   assert.equal(await evaluateFinalAnswer(blocked.deps, blocked.round("I could not open the repository: access denied.")), "break", "An explained blocker is routed to the user, not repaired.");
   assert.equal(blocked.calls.retract, 0); assert.equal(blocked.verdict.status, "needs_review"); assert.match(blocked.verdict.finalReason, /explaining a blocker/);
+});
+
+// From 2026-10-16, 16 of 26 reviews had images omitted, and their abstentions held most screen-sharing runs for review.
+test("an answer resting on the shared screen alone is not sent to the text-only reviewer, and its receipt says so", async () => {
+  const s = setup();
+  const jev = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, { unsupported_completion: .72 }, "jev-test")))); cleanups.push(() => jev.close());
+  Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: jev.url });
+  const screen = (state = "done") => addMessage(s.conversation.id, "tool", JSON.stringify({ frame_id: "frame-one" }), { runId: s.ctx.runId, name: "view_shared_screen", state });
+  addAttachment(screen().id, { name: "synthetic-screen.jpg", mime: "image/jpeg", kind: "image", text: "", data: "data:image/jpeg;base64,FAKE_PIXELS" });
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round("The dialog now shows the saved settings.")), "break");
+  assert.equal(jev.requests.length, 0, "no metered review of pixels Jev never receives");
+  assert.equal(s.verdict.status, "completed"); assert.equal(s.verdict.finalReason, "");
+  const receipt = buildReceipt(s.ctx.runId);
+  assert.deepEqual(receipt.jevReview, { applicability: "not_applicable", reason: "screen_evidence" });
+  assert.deepEqual(receiptReviewSummary(receipt), { label: "Jev: Not checked", tone: "neutral", detail: receiptReviewSummary(receipt).detail });
+  assert.match(receiptReviewSummary(receipt).detail, /shared screen.*text only/);
+  process.env.TYPESAFE_ENABLED = "false";
+  assert.equal(buildReceipt(s.ctx.runId).jevReview, undefined, "nothing to say where Jev does not review answers");
+  process.env.TYPESAFE_ENABLED = "true";
+  // A failed action is text Jev can hold a claimed success against, so that run is still reviewed, lean and all.
+  addMessage(s.conversation.id, "tool", JSON.stringify({ error: "Focus changed; nothing was executed." }), { runId: s.ctx.runId, name: "control_shared_window", state: "error" });
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round("I clicked Save.", { storedId: "stored-2" })), "break");
+  assert.equal(jev.requests.length, 1); assert.equal(s.verdict.status, "needs_review");
+  // So is one with text sources beside the screen.
+  const research = setup();
+  Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: jev.url });
+  addAttachment(addMessage(research.conversation.id, "tool", "{}", { runId: research.ctx.runId, name: "read_chrome_tab", state: "done" }).id, { name: "tab.jpg", mime: "image/jpeg", kind: "image", text: "", data: "data:image/jpeg;base64,FAKE_PIXELS" });
+  addMessage(research.conversation.id, "tool", JSON.stringify({ results: [{ url: "https://example.org/a", snippet: "Figures" }] }), { runId: research.ctx.runId, name: "web_search", state: "done" });
+  assert.equal(await evaluateFinalAnswer(research.deps, research.round("The figures are in the article.")), "break");
+  assert.equal(jev.requests.length, 2);
 });

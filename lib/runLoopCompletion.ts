@@ -13,7 +13,7 @@ import { isPendingHandoffReply } from "./handoffContinuation";
 import { harnessSettings } from "./harnessSettings";
 import { reviewAnswer } from "./typesafe";
 import { reviewAnswers, reviewReason, reviewRoute } from "./reviewPresentation";
-import { codingReviewApplicability } from "./reviewApplicability";
+import { codingReviewApplicability, screenReviewApplicability } from "./reviewApplicability";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { classifyFailure } from "./failures";
 import { observeProgress } from "./runLoopDispatch";
@@ -190,7 +190,10 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   }
   // Both actual coding participants use the checks above and the orchestrator's
   // source review. Jev may still classify the initial request; it does not review their answers.
-  if (harnessSettings().typeSafeEnabled && ctx.runId && !codingReviewApplicability(ctx.runId) && !hasGoogleSources(ctx.conversationId)) {
+  // Nor an answer that rests on the shared screen alone, which a text-only reviewer cannot see (lib/reviewApplicability.ts).
+  const screenOnly = harnessSettings().typeSafeEnabled && ctx.runId && !codingReviewApplicability(ctx.runId) ? screenReviewApplicability(ctx.runId) : undefined;
+  if (screenOnly) log("info", "review.finished", { runId: ctx.runId, status: "not_applicable", skipped: screenOnly.reason, ms: 0 });
+  if (harnessSettings().typeSafeEnabled && ctx.runId && !codingReviewApplicability(ctx.runId) && !screenOnly && !hasGoogleSources(ctx.conversationId)) {
     const id = `jev_${storedId}`;
     addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "review_answer", arguments: "{}" } }]) });
     ctx.emit({ type: "stage", id, label: "Reviewing the answer with Jev", icon: "chart", state: "active" });

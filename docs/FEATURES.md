@@ -449,6 +449,10 @@ belongs to the main orchestrator and the actual tests. This does not mean the te
 checks and incomplete source review remain separate, visible outcomes. Ordinary chats and research
 keep their advisory Jev checks.
 
+Jev reads text only. An answer that rests on the shared screen or a Chrome tab alone, with no
+searched or fetched source and no failed action, is not sent to it and shows **Jev: Not checked**;
+check that result on screen yourself.
+
 For cited research, **Source checks** shows selected claims beside the recorded passages Jev saw.
 Each can be supported, contradicted or not shown by that passage. Missing evidence stays neutral;
 a strong contradiction can raise a review warning. This checks selected citations, not every fact

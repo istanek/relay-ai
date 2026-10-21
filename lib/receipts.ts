@@ -5,9 +5,10 @@ import type { RunReceipt } from "./types";
 import { taskContext } from "./taskCoordinator";
 import { operationsForRun } from "./toolOperations";
 import { codingStore, codingTask } from "./codingOrchestrationState";
-import { codingReviewApplicability } from "./reviewApplicability";
+import { codingReviewApplicability, screenReviewApplicability } from "./reviewApplicability";
 import { sourcePageIssue } from "./sourcePageQuality";
 import { jevUsageForRun } from "./jevUsage";
+import { harnessSettings } from "./harnessSettings";
 
 export function buildReceipt(runId: string): RunReceipt {
   const run = getRun(runId);
@@ -21,7 +22,8 @@ export function buildReceipt(runId: string): RunReceipt {
   // Preserve real judgments on older runs when their receipt is rebuilt.
   // N/A describes the workflow even if a coding run stopped or its checks failed.
   if (!receipt.semanticReview) {
-    const applicability = codingReviewApplicability(runId);
+    // Not checked for its screen evidence only says something where Jev reviews answers at all.
+    const applicability = codingReviewApplicability(runId) ?? (harnessSettings().typeSafeEnabled ? screenReviewApplicability(runId) : undefined);
     if (applicability) receipt.jevReview = applicability;
   }
   // Keep worker authorship separate from this run's changes. Only direct children belong to this receipt;

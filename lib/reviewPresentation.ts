@@ -307,6 +307,9 @@ export function receiptReviewSummary(receipt?: Pick<RunReceipt, "semanticReview"
   if (receipt?.jevReview?.applicability === "not_applicable" && receipt.jevReview.reason === "coding_orchestration") {
     return { label: "Jev: Not applicable", detail: "Code is checked by the orchestrator and tests. See their results below.", tone: "neutral" };
   }
+  if (receipt?.jevReview?.applicability === "not_applicable" && receipt.jevReview.reason === "screen_evidence") {
+    return { label: "Jev: Not checked", detail: "This answer rests on the shared screen, and Jev reads text only, so it was not sent for review. Check the result on screen.", tone: "neutral" };
+  }
   return null;
 }
 export function runReviewSummary(run?: Pick<AgentRun, "receipt"> | null): ReturnType<typeof reviewSummary> {
