@@ -35,7 +35,9 @@ export const CHROME_END_CAUSES: Readonly<Record<string, string>> = Object.freeze
 /** What a page or the server may report about a read that did not complete. A closed set: nothing free-form reaches the model. */
 export type ChromeReadReason =
   | "busy" | "not_visible" | "expired" | "user_stopped" | "chat_changed" | "model_changed" | "cancelled"
-  | "app_interrupted" | "not_paired" | "pairing_ended" | "capture_failed" | "sharing_ended" | "no_frame" | "unavailable";
+  | "app_interrupted" | "not_paired" | "pairing_ended" | "capture_failed" | "sharing_ended" | "no_frame" | "unavailable"
+  // Server-side only (lib/chromeAuto.ts), from what the bridge saw while no tab connected.
+  | "pairing_unknown" | "no_contact";
 
 export type ChromeReadEnd = { reason: ChromeReadReason; code?: string };
 
@@ -51,6 +53,14 @@ export function chromeEndCode(code: unknown): string | undefined {
 export const CHROME_READ_NEXT = " The page was not read. Do not retry automatically or switch to another browser: do not open the private browser tool, a browser CLI or native input as a substitute. Tell the user in their language what happened and what they can do, then wait for their reply.";
 const SAVED = " Browser pairing is still saved; a new request can connect the active tab again.";
 const REPAIR = " Pair the browser again in Share screen > Pair Chrome browser before the next page request.";
+
+/**
+ * What Share screen says while Chrome runs an older Relay Tab than this Relay bundles (electron/chrome-tab-bridge.js).
+ * Replacing the extension's files is not enough: Chrome keeps the old code until Reload.
+ */
+export function chromeExtensionOutdatedBanner(expected: string, running: string): string {
+  return `Reload Relay Tab in chrome://extensions (expected ${expected}, running ${running === "unreported" ? "an older version" : running}). Chrome keeps running the old extension until you choose Reload. If its folder still has the old files, replace them with the download first.`;
+}
 
 /** The banner the page shows when sharing ends, from the same table the model's sentence uses. */
 export function chromeEndBanner(code: unknown): string {
@@ -82,6 +92,10 @@ export function chromeReadFailure(reason: unknown, code?: unknown): string | und
     case "pairing_ended": return `Chrome tab reading failed because Relay's one-time Chrome connection request ended before the tab connected.${SAVED}${CHROME_READ_NEXT}`;
     case "capture_failed": return `Chrome tab reading failed because the connected tab did not return its first page image, so Relay closed the tab connection.${SAVED}${CHROME_READ_NEXT}`;
     case "no_frame": return `Chrome tab reading failed because the tab connected, but Chrome did not supply a page image within 40 seconds.${SAVED}${CHROME_READ_NEXT}`;
+    // Neither may claim that pairing is saved: after Forget in the extension, or with the extension paired to Fixer or
+    // another Relay, it is not, and saying so sent the user the wrong way (audit, 2026-10-21).
+    case "pairing_unknown": return `Chrome tab reading did not start because the Relay Tab extension answered with a pairing this Relay does not know: it was removed, or that Chrome is paired with another Relay or Fixer.${REPAIR}${CHROME_READ_NEXT}`;
+    case "no_contact": return `Chrome tab reading did not start because the Relay Tab extension never contacted Relay during the page request. Check that Chrome is running with Relay Tab enabled and automatic reading turned on. If it still does not connect, the extension may be paired with another Relay or Fixer, or its pairing was removed: then pair the browser again in Share screen > Pair Chrome browser.${CHROME_READ_NEXT}`;
     default: return undefined;
   }
 }

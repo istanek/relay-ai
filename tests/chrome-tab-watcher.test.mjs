@@ -17,7 +17,7 @@ function fixture(initial = {}) {
   const api = { runtime: { onStartup: event(), onInstalled: event() },
     storage: { local: { async get(key) { reads.push(key); } } },
     alarms: { onAlarm: event(), async create(...args) { alarms.push(['create', ...args]); }, async clear(name) { alarms.push(['clear', name]); } } };
-  const client = { async ready() {}, status: () => ({ ...status }), async tryAutomaticConnect() { probes.push(probes.length); await hook?.(); } };
+  const client = { async ready() {}, status: () => ({ ...status }), async tryAutomaticConnect() { probes.push(probes.length); return hook?.(); } };
   const watcher = createAutomaticTabWatcher({ chromeApi: api, client,
     setTimeoutImpl(fn, delay) { const id = ++next; timers.set(id, { fn, delay }); return id; }, clearTimeoutImpl(id) { timers.delete(id); } });
   return { status, timers, probes, reads, alarms, api, client, watcher, set hook(value) { hook = value; },
@@ -62,6 +62,23 @@ test('closed Relay is a quiet bounded retry and disabling automatic connection c
   f.status.automatic = false; f.watcher.wake(); await f.tick();
   assert.equal(f.probes.length, 1); assert.equal(f.timers.size, 0);
   assert.deepEqual(f.alarms.at(-1), ['clear', 'relay-tab-automatic']);
+});
+
+test('refused connections back off to 8 s and any answer from Relay restores the 2 s pace', async t => {
+  // Relay listens only while a page request waits: a closed or idle Relay refused every 2 s probe, about 43,000 a day
+  // (audit, 2026-10-21). The cap keeps a page request answered well inside its 40 s window.
+  const f = fixture(); t.after(() => f.watcher.dispose());
+  f.hook = () => ({ state: 'idle', unreachable: true });
+  const delays = [];
+  f.watcher.start();
+  for (let n = 0; n < 5; n++) { await f.tick(); delays.push([...f.timers.values()][0].delay); }
+  assert.deepEqual(delays, [4000, 8000, 8000, 8000, 8000]);
+  f.hook = () => ({ state: 'idle' });
+  await f.tick(); assert.equal([...f.timers.values()][0].delay, 2000, 'Relay answered: no invitation now, but it is running');
+  f.hook = () => ({ state: 'idle', unreachable: true });
+  await f.tick(); assert.equal([...f.timers.values()][0].delay, 4000, 'a new run of refusals starts again from the bottom');
+  f.status.state = 'connected';
+  await f.tick(); assert.equal([...f.timers.values()][0].delay, 2000, 'a live session is an answer too');
 });
 
 test('startup, install and the recovery alarm wake a restarted worker without opening a popup', async t => {

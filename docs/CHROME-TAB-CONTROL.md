@@ -86,6 +86,82 @@ positions and focus are checked before every input event. It never edits page va
 through JavaScript. Tab/blur and form submission remain separate actions; inspect
 a fresh frame after recalculation before claiming the result.
 
+## Changes in 0.3.7 (2026-10-21 audit)
+
+**Česky.** Rozšíření zmenší snímek stránky tak, aby delší strana měla nejvýš 1600 px (celý obraz,
+nic se neořízne, souřadnice 0..1000 platí dál). Na displeji s vysokým DPI byl snímek přes 2 MB,
+Relay ho odmítl jako nečitelný a sdílení pozastavil. Snímek, který je příliš velký i po zmenšení,
+se hlásí jako `image_too_large`: sdílení se pozastaví, tab zůstane připojený. Když Relay neběží nebo
+nečeká na čtení stránky, rozšíření se ptá po 4 a pak po 8 s místo stále po 2 s.
+
+Relay teď pozná staré rozšíření. Porovná verzi, kterou hlásí každé nové připojení, s verzí v
+`manifest.json`, kterou sám přibaluje. Když běží starší (nebo žádnou nehlásí, 0.3.0-0.3.4), zapíše
+`chrome.extension.outdated` a ve Share screen ukáže „Reload Relay Tab in chrome://extensions
+(expected X, running Y)". Samotné přepsání souborů nestačí: Chrome běží se starým kódem, dokud
+nedáš **Reload**.
+
+Krátký výpadek snímku z Chromu už nebere povolení ovládat tab (20. 10. se sdílení za 50 s
+sedmkrát pozastavilo a uživatel musel ovládání sedmkrát znovu zapnout). Pauza dál zahodí starý
+obrázek, takže nic se nepošle, dokud Relay stránku znovu nepřečte. Povolení skončí, když pauza
+trvá déle než 30 s, když se zrovna odesílal vstup, nebo při čtvrté takové pauze za sebou bez úspěšné
+akce mezi nimi. Pauza během čekání na schválení nebo při čtení snímku po akci povolení nebere;
+schválenou akci ale zruší (nepočítá se jako zastaralý pokus) a agent musí stránku přečíst znovu.
+**Stop control** jde během pauzy použít.
+
+Spárování: **Forget pairing** v rozšíření se k Relay dostane jen tehdy, když Relay zrovna čeká na
+čtení stránky; jinak popup napíše, že to Relay nepotvrdil. V Relay je nové **Share screen > Forget
+paired browsers**, které zapomene všechny spárované prohlížeče na straně Relay. Když na požadavek
+o stránku žádný tab neodpoví, Relay už netvrdí „spárování je uložené": řekne, jestli se rozšíření
+vůbec neozvalo, nebo se ozvalo se spárováním, které Relay nezná (bylo odebráno nebo je Chrome
+spárovaný s jiným Relay či Fixerem), a že je potřeba spárovat znovu.
+
+Schvalování jednotlivých akcí už nezruší blikající kurzor ani malý spinner jinde v okně: kliknutí a
+vyplnění pole vyžadují nezměněné okolí bodu, psaní a klávesy v nativním okně téměř celý snímek
+beze změny; v Chromu s rozšířením 0.3.5+ psaní a klávesy hlídá rozšíření (dokument, viewport, posun).
+
+**English.**
+
+- Capture: a frame whose longest side exceeds 1600 px is scaled whole (OffscreenCanvas in the
+  worker; never clipped, so normalized coordinates keep their meaning). A frame still over 2 MB is
+  not captured again within the same read; it is posted as `read_unavailable` with detail
+  `capture:image_too_large`, so an older Relay pauses as before and this one logs
+  `screen.sharing.paused` with reason `chrome_image_too_large`.
+- Watcher: a probe that Relay did not answer at all (`tryAutomaticConnect` returns
+  `unreachable: true`) doubles the next wait, 4 s then 8 s at most; any answer, including a
+  refused proof or a live session, restores 2 s. About 10,800 instead of 43,000 refused loopback
+  connections a day; a page request is still picked up within 8 s of its 40 s window.
+- Outdated extension: `electron/main.js` reads the bundled `extensions/relay-tab/manifest.json`
+  version (`bundledExtensionVersion`) and passes it to the bridge. Each new session compares the
+  reported version numerically (no version counts as older). An older one logs
+  `chrome.extension.outdated` `{ expected, running }`, and the page shows the Reload banner from
+  the `relay-chrome-extension` event and from `/api/screen` capabilities (`chromeExtension`), so
+  it stays visible after that tab disconnects. Reading and input are not refused; the banner only
+  names the cause before old extension code can look like a new Relay bug.
+- Read pauses keep the control grant (`lib/sharedScreen.ts`): `chrome_read_unavailable`,
+  `chrome_capture_gap` and `chrome_image_too_large` drop the image, the observation and any
+  post-input barrier, but not `share.control`. While paused, `control_shared_window` answers with
+  the paused message without counting a stale attempt. The grant still ends with input in flight
+  (`inputInFlight`, only around the bridge's `execute`; `busy` also spans the approval wait and the
+  result frame read, and a pause there keeps the grant - the approved action is canceled by the
+  `frameGeneration` check, not counted as `read_replaced`), a pause over 30 s (`screen.control.revoked` `pause_too_long`, checked on the next
+  access), the fourth read pause each within two minutes of the last without a successful action,
+  or any other pause reason. Native windows always lose control on a pause.
+- Pairing truth: the bridge records, per automatic invitation, whether the extension asked for a
+  proof (`invitation()`: `none`, `rejected` for a credential this Relay does not know, `accepted`),
+  kept after the invitation ends. `lib/chromeAuto.ts` words a read that no tab answered from it
+  (`no_contact`, `pairing_unknown` in `lib/chromeReadEnd.ts`), only for the invitation that request
+  began (`chromeInvitationProof`). `/api/screen` `chromeForget` stops a Chrome share and calls
+  `forgetBrowsers()` (trust store `forgetAll`, port kept). The extension's `forget()` reports
+  `forget_unconfirmed` when `/forget` did not answer OK.
+- Approval tolerance (`lib/sharedScreen.ts`): each frame gets a 400 x 400 RGB copy when it
+  arrives (sharp, about 10-20 ms). Where an approved action used to need a byte-identical JPEG, a
+  click or fill now needs at most 2% of the pixels changed (by more than 24 levels in any colour
+  channel; greyscale let a same-brightness red button replace a green one) within 5%
+  of the frame around its point, and a native type or key at most 0.1% across the frame. A copy
+  that is not ready or a frame that cannot be decoded counts as changed; after approval the copies
+  are awaited first. A Chrome type or key with a scroll-bound binding is not compared at all: the
+  extension re-checks document, viewport and scroll before input, as in session mode.
+
 ## Changes in 0.3.6 (Relay in front of Chrome)
 
 **Česky.** Relay může zůstat v popředí a Chrome může být zakrytý nebo minimalizovaný. Windows

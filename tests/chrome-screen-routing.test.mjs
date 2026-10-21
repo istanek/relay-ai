@@ -2,12 +2,13 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 import { getBot } from '../lib/bots.ts';
 import { createConversation, closeDb } from '../lib/db.ts';
 import { screenRequest } from '../lib/screenRoute.ts';
 import { beginChromePair, cancelChromePair, chromePairStatus } from '../lib/chromeTab.ts';
-import { startSharedScreen, stopSharedScreen, setScreenControl, readSharedScreen, prepareScreenAction, hasScreenControl, hasSelectedSharedScreen, hasSharedScreen } from '../lib/sharedScreen.ts';
+import { startSharedScreen, stopSharedScreen, pauseSharedScreen, setScreenControl, readSharedScreen, prepareScreenAction, hasScreenControl, hasSelectedSharedScreen, hasSharedScreen } from '../lib/sharedScreen.ts';
 import { combineScreenTransports } from '../electron/screen-transports.js';
 import sharp from 'sharp';
 
@@ -219,10 +220,11 @@ test('a Chrome frame gap pauses stale pixels without disconnecting the paired ta
     assert.equal(bridge.active(),true,'stale pixels must not disconnect the debugger/paired tab');
     assert.equal(hasSelectedSharedScreen(chat.id,bot.id),true);
     assert.equal(hasSharedScreen(chat.id,bot.id),false);
-    assert.equal(hasScreenControl(chat.id,bot.id),false);
+    assert.equal(hasScreenControl(chat.id,bot.id),true,'a prepared action that sent nothing yet does not end a kept grant');
     await assert.rejects(readSharedScreen(chat.id,undefined,bot.id),/paused/);
-    await assert.rejects(action.execute()); action.release();
-    t.mock.timers.tick(30_000);
+    await assert.rejects(action.execute(),/sharing paused meanwhile/); action.release();
+    t.mock.timers.tick(30_001);
+    assert.equal(hasScreenControl(chat.id,bot.id),false,'a pause over 30 s does');
     const response=await request({...scope,id,action:'chromeCapture'});
     assert.equal(response.status,200); assert.equal((await response.json()).data,data);
     assert.equal(hasSharedScreen(chat.id,bot.id),true);
@@ -231,6 +233,144 @@ test('a Chrome frame gap pauses stale pixels without disconnecting the paired ta
     stopSharedScreen(id); t.mock.timers.tick(60_000);
     assert.equal(bridge.active(),false,'explicit Stop is final');
   } finally { t.mock.timers.reset(); }
+});
+
+const unreadable=async()=>{throw Object.assign(new Error('Read unavailable'),{code:'chrome_read_unavailable'});};
+
+test('a Chrome read pause keeps the control grant, and no input is sent until the page has been read again',async()=>{
+  // 20 October: a failed read about every 12 s paused sharing 7 times in 50 s, each pause revoked control and the owner
+  // enabled it again 7 times (audit, 2026-10-21).
+  const {chat,bot,source,scope,bridge,calls}=await setup();
+  const id=startSharedScreen(chat.id,source.name,bot.id), capture=bridge.capture;
+  await request({...scope,id,action:'chromeCapture'});
+  await setScreenControl(id,chat.id,bot.id,true,'session');
+  const before=await readSharedScreen(chat.id,undefined,bot.id);
+  bridge.capture=unreadable;
+  const status=await (await request({...scope,id,action:'chromeCapture'})).json();
+  assert.deepEqual([status.paused,status.controlEnabled,status.inputApproval],[true,true,'session']);
+  assert.equal(hasScreenControl(chat.id,bot.id),true);
+  assert.throws(()=>prepareScreenAction(chat.id,bot.id,{action:'click',x:500,y:500,frame_id:before.result.frame_id}),/^Error: click was not sent\. Chrome screen sharing is paused/);
+  assert.equal(globalThis.__sparkScreenShare.control.staleFailures,0,'waiting for an image is not a stale attempt');
+  await assert.rejects(readSharedScreen(chat.id,undefined,bot.id),/paused/);
+  bridge.capture=capture;
+  assert.equal((await (await request({...scope,id,action:'chromeCapture'})).json()).controlEnabled,true,'viewing resumes with the grant');
+  assert.throws(()=>prepareScreenAction(chat.id,bot.id,{action:'click',x:500,y:500,frame_id:before.result.frame_id}),/\[missing_frame\]/,'the image from before the pause authorizes nothing');
+  const after=await readSharedScreen(chat.id,undefined,bot.id);
+  const click=prepareScreenAction(chat.id,bot.id,{action:'click',x:500,y:500,frame_id:after.result.frame_id});
+  await click.execute(); click.release();
+  assert.deepEqual(calls.map(call=>call.action),['click'],'no re-enabling was needed');
+  // Anything but a read hiccup still ends it: input in flight, or a Chrome source that is no longer there.
+  for (let n=0;n<2;n++) await request({...scope,id,action:'chromeCapture'}); // the frames after that input
+  const frame=await readSharedScreen(chat.id,undefined,bot.id);
+  const scroll=prepareScreenAction(chat.id,bot.id,{action:'scroll',x:500,y:500,steps:1,frame_id:frame.result.frame_id});
+  let sent; const sending=new Promise(resolve=>{sent=resolve;}), execute=bridge.execute;
+  bridge.execute=(target,action,signal)=>new Promise((resolve,reject)=>{sent(); signal.addEventListener('abort',()=>reject(signal.reason),{once:true});});
+  const scrolling=scroll.execute(); await sending;
+  bridge.capture=unreadable; await request({...scope,id,action:'chromeCapture'});
+  await assert.rejects(scrolling); scroll.release(); bridge.execute=execute;
+  assert.equal(hasScreenControl(chat.id,bot.id),false,'a pause while input is in flight never keeps its grant');
+  bridge.capture=capture; await request({...scope,id,action:'chromeCapture'});
+  await setScreenControl(id,chat.id,bot.id,true);
+  pauseSharedScreen(id,chat.id,bot.id,'unavailable');
+  assert.equal(hasScreenControl(chat.id,bot.id),false,'an unavailable tab is not a read hiccup');
+});
+
+test('a read pause during the approval wait or the result read keeps the grant, and the canceled action is not a stale attempt',async()=>{
+  // Review 2026-10-21: the grant was dropped whenever an action was pending (share.busy), which spans the approval card
+  // and the post-action frame read. One failed read there - about every 12 s on 20 October - revoked control again.
+  const {chat,bot,source,scope,bridge,calls}=await setup();
+  const id=startSharedScreen(chat.id,source.name,bot.id), capture=bridge.capture;
+  const pause=async()=>{bridge.capture=unreadable; return (await request({...scope,id,action:'chromeCapture'})).json();};
+  const resume=async()=>{bridge.capture=capture; return (await request({...scope,id,action:'chromeCapture'})).json();};
+  await resume(); await setScreenControl(id,chat.id,bot.id,true);
+  const prepare=async()=>prepareScreenAction(chat.id,bot.id,{action:'click',x:500,y:500,frame_id:(await readSharedScreen(chat.id,undefined,bot.id)).result.frame_id});
+  let click=await prepare();
+  assert.equal(click.requiresApproval,true);
+  assert.equal((await pause()).controlEnabled,true,'paused while the approval card is open');
+  await assert.rejects(click.execute(),/^Error: click canceled after approval: sharing paused meanwhile\. No click was sent\. Chrome screen sharing is paused/);
+  click.release(); await resume();
+  click=await prepare();
+  await pause(); await resume();
+  await assert.rejects(click.execute(),/^Error: click canceled after approval: sharing paused meanwhile\. No click was sent\. Read the shared screen again/,'a pause that already ended');
+  click.release();
+  assert.equal(hasScreenControl(chat.id,bot.id),true);
+  assert.equal(globalThis.__sparkScreenShare.control.staleFailures,0,'neither cancellation is a stale attempt');
+  assert.equal(calls.length,0);
+  click=await prepare();
+  await click.execute();
+  assert.equal((await pause()).controlEnabled,true,'paused while Relay reads the result frame, after the input was sent');
+  click.release();
+  assert.deepEqual(calls.map(call=>call.action),['click']);
+});
+
+test('a kept Chrome grant ends after 30 s of pause, or at the fourth read pause in a row without a successful action',async t=>{
+  const {chat,bot,source,scope,bridge}=await setup();
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()});
+  try {
+    const id=startSharedScreen(chat.id,source.name,bot.id), capture=bridge.capture;
+    const pause=async()=>{bridge.capture=unreadable; return (await request({...scope,id,action:'chromeCapture'})).json();};
+    const resume=async()=>{bridge.capture=capture; return (await request({...scope,id,action:'chromeCapture'})).json();};
+    await resume(); await setScreenControl(id,chat.id,bot.id,true);
+    assert.equal((await pause()).controlEnabled,true);
+    t.mock.timers.tick(30_000); assert.equal(hasScreenControl(chat.id,bot.id),true,'30 s is within the bound');
+    t.mock.timers.tick(1_000); assert.equal(hasScreenControl(chat.id,bot.id),false,'a longer pause ends the grant');
+    assert.equal((await resume()).controlEnabled,false,'and recovery does not restore it');
+    await setScreenControl(id,chat.id,bot.id,true);
+    for (let n=1;n<=3;n++) { assert.equal((await pause()).controlEnabled,true,`pause ${n}`); await resume(); }
+    assert.equal((await pause()).controlEnabled,false,'the fourth read pause in a row ends it');
+    await resume(); await setScreenControl(id,chat.id,bot.id,true);
+    for (let n=1;n<=3;n++) { await pause(); await resume(); }
+    const frame=await readSharedScreen(chat.id,undefined,bot.id);
+    const scroll=prepareScreenAction(chat.id,bot.id,{action:'scroll',x:500,y:500,steps:1,frame_id:frame.result.frame_id});
+    await scroll.execute(); scroll.release();
+    assert.equal((await pause()).controlEnabled,true,'a successful action starts the count again');
+    await resume();
+    for (let n=1;n<=2;n++) { await pause(); await resume(); }
+    // Healthy frames for over two minutes: the next pause is not "in a row" with the earlier ones.
+    for (let n=0;n<13;n++) { t.mock.timers.tick(10_000); await resume(); }
+    assert.equal((await pause()).controlEnabled,true,'pauses more than two minutes apart do not add up');
+  } finally { t.mock.timers.reset(); }
+});
+
+test('Forget paired browsers in Relay stops a Chrome share and forgets every browser; the page offers it with a confirmation',async()=>{
+  const {chat,bot,source,scope,bridge}=await setup();
+  let remembered=true, forgotten=0;
+  bridge.forgetBrowsers=()=>{forgotten++; bridge.reset(); remembered=false; return 2;}; bridge.hasRemembered=()=>remembered;
+  const id=startSharedScreen(chat.id,source.name,bot.id);
+  await request({...scope,id,action:'chromeCapture'});
+  const response=await request({action:'chromeForget'});
+  assert.equal(response.status,200); assert.deepEqual(await response.json(),{forgotten:2,chromeBrowserPaired:false});
+  assert.equal(forgotten,1); assert.equal(hasSelectedSharedScreen(chat.id,bot.id),false,'the Chrome share ended with its trust');
+  assert.equal((await request({action:'chromeForget'},'https://evil.example')).status,403,'only the app itself can ask');
+  delete bridge.forgetBrowsers;
+  assert.equal((await request({action:'chromeForget'})).status,400);
+  const page=readFileSync(new URL('../app/ScreenShare.tsx',import.meta.url),'utf8');
+  assert.match(page,/request<\{ chromeBrowserPaired\?: boolean \}>\(\{ action: "chromeForget" \}\)/);
+  assert.match(page,/onClick=\{\(\) => setForgetConfirm\(true\)\}>Forget paired browsers<\/button>/,'one click only asks');
+  assert.match(page,/Each must be paired again with a new code\. <button type="button" disabled=\{pending\} onClick=\{\(\) => void forgetBrowsers\(\)\}>Forget<\/button>/);
+  assert.doesNotMatch(page,/your browser pairing is saved/,'a page request nobody answered no longer claims the pairing is saved');
+});
+
+test('the page shows a grant the server kept through a read pause, and Stop control works while paused',()=>{
+  // app/ScreenShare.tsx has no component harness here; these pin its wiring at the source.
+  const page=readFileSync(new URL('../app/ScreenShare.tsx',import.meta.url),'utf8');
+  assert.match(page,/const showChromePaused = \(status\?: ControlStatus, current = false\) => \{[^]*?if \(status\?\.controlEnabled\) \{/,'a kept grant is not cleared in the page');
+  assert.match(page,/showChromePaused\(status, !controlWasPending/,'the capture answer decides');
+  assert.match(page,/showChromePaused\(paused, !controlChange\.current\.pending/,'and so does the answer to a page-side pause');
+  assert.match(page,/if \(!active\?\.id \|\| active\.paused && enabled \|\| controlChange\.current\.pending\) return;/,'only enabling waits for an image');
+  assert.match(page,/disabled=\{controlPending \|\| paused && !control\}/);
+});
+
+test('a frame too large to send pauses under its own name in the log',async()=>{
+  const {chat,bot,source,scope,bridge}=await setup();
+  const logs=tempWorkspace(); cleanup.push(()=>logs.cleanup()); process.env.SPARK_LOG_DIR=logs.path;
+  const id=startSharedScreen(chat.id,source.name,bot.id);
+  await request({...scope,id,action:'chromeCapture'});
+  bridge.capture=async()=>{throw Object.assign(new Error('Read unavailable'),{code:'chrome_read_unavailable',reason:'image_too_large'});};
+  assert.equal((await (await request({...scope,id,action:'chromeCapture'})).json()).paused,true);
+  const paused=readFileSync(join(logs.path,'spark-chat.log'),'utf8').trim().split('\n').map(line=>JSON.parse(line)).filter(entry=>entry.event==='screen.sharing.paused');
+  assert.deepEqual(paused.map(entry=>entry.reason),['chrome_image_too_large']);
+  assert.equal(bridge.active(),true);
 });
 
 test('a repeatedly unavailable Chrome capture waits within a bounded pause without replaying old frames',async()=>{

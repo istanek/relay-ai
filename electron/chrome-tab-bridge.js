@@ -11,6 +11,13 @@ const RESULT_END_REASONS = new Set(['target_changed', 'protected_target', 'trans
 /** Only fixed labels reach the log: `op:step`, lower-case words. Anything else is dropped. */
 const fixedDetail = value => typeof value === 'string' && /^[a-z_]{1,24}:[a-z_]{1,40}$/.test(value) ? value : undefined;
 const fixedVersion = value => typeof value === 'string' && /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(value) ? value : 'unreported';
+/** Numerically older than `expected` (0.3.10 is newer than 0.3.9), or no version reported at all (0.3.0-0.3.4). */
+function olderExtension(running, expected) {
+  if (running === 'unreported') return true;
+  const a = running.split('.').map(Number), b = expected.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i];
+  return false;
+}
 const equalSecret = (a, b) => typeof a === 'string' && typeof b === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const failure = () => new Error('Chrome tab connection ended. Ask Relay to read the current page again using the paired browser, then inspect it before further input. No action is retried automatically.');
 const readFailure = reason => Object.assign(new Error('The selected Chrome tab is temporarily not supplying an image. Sharing is still connected; wait for a fresh frame.'), { code: 'chrome_read_unavailable', reason });
@@ -47,8 +54,19 @@ function validSnapshot(value) {
 /** Each share requires a scoped invitation from a user-requested page read.
  * Remembered browser credentials never restore an old share or input grant.
  * Input is a fixed operation, never an arbitrary CDP command. */
-export function createChromeTabBridge({ onStop, onStart, trustStore, now = Date.now, pairTtlMs = 120_000, commandTimeoutMs = 10_000, pollTimeoutMs = 18_000 } = {}) {
+export function createChromeTabBridge({ onStop, onStart, trustStore, now = Date.now, pairTtlMs = 120_000, commandTimeoutMs = 10_000, pollTimeoutMs = 18_000, expectedExtensionVersion } = {}) {
   let server, port, pairing, session, revision = 0, disposed = false, serial = Promise.resolve();
+  // Chrome keeps running an extension's old code after its files are replaced, until Reload in chrome://extensions. Twice
+  // (0.3.3/0.3.4, 0.3.5/0.3.6) that made old extension behaviour look like a new Relay bug and cost a day; on 20 October
+  // every share still reported 0.3.5 while 0.3.6 was under test. The version Relay bundles (electron/main.js reads its
+  // manifest) is compared with the one each new session reports. The last result outlives its session, so Share screen
+  // can still say so after the tab disconnected.
+  const expected = fixedVersion(expectedExtensionVersion);
+  let extension = null;
+  // What the extension did during the latest invitation, kept after it ends: 'none' (it never asked for a proof),
+  // 'rejected' (its saved credential is not one this Relay knows) or 'accepted'. A page request that timed out used to
+  // say "browser pairing is remembered" in every case, also after Forget or when the extension was paired with Fixer.
+  let invitation = null;
   let closingListeners = Promise.resolve();
   let pendingListen;
   const sockets = new Set(), bindings = new Map(), proofs = new Map();
@@ -161,6 +179,7 @@ export function createChromeTabBridge({ onStop, onStart, trustStore, now = Date.
         || (purpose !== 'forget' && (session || pairing?.browserOnly)) || (purpose === 'automatic_connect' && (!pairing?.automatic || pairing.automaticClaimed))) return reply(res, 403, { error: 'Denied.' });
       const nonce = randomBytes(32).toString('base64url');
       const proof = trustStore?.prove(origin, data?.credentialId, data?.challenge, port, nonce, purpose);
+      if (purpose === 'automatic_connect' && invitation && invitation.proof !== 'accepted') invitation.proof = proof ? 'accepted' : 'rejected';
       if (!proof) return reply(res, 403, { error: 'Denied.' });
       if (purpose === 'automatic_connect') pairing.automaticClaimed = true;
       proofs.set(nonce, { origin, id: data.credentialId, challenge: data.challenge, purpose, revision, expiresAt: now() + 30_000 });
@@ -198,7 +217,8 @@ export function createChromeTabBridge({ onStop, onStart, trustStore, now = Date.
       proofs.clear();
       session = { startedAt: now(), extensionVersion: fixedVersion(data?.version), token: randomBytes(32).toString('base64url'), credentialId, origin, retiredReads: new Set(), retiredInputs: new Set(), inputRevision: 0, id: `chrome:${randomUUID()}`, name: `Chrome — ${data.name.replace(/[\x00-\x1f\x7f]/g, '').slice(0, 200) || 'Selected tab'}` };
       touch(session);
-      try { onStart?.({ sourceId: session.id, automatic: data?.automatic === true, extensionVersion: session.extensionVersion }); } catch { /* Logging must never refuse a connection. */ }
+      if (expected !== 'unreported') extension = Object.freeze({ expected, running: session.extensionVersion, outdated: olderExtension(session.extensionVersion, expected) });
+      try { onStart?.({ sourceId: session.id, automatic: data?.automatic === true, extensionVersion: session.extensionVersion, ...(extension ? { expectedExtensionVersion: expected, extensionOutdated: extension.outdated } : {}) }); } catch { /* Logging must never refuse a connection. */ }
       return reply(res, 200, { token: session.token, ...(trustToken ? { trustToken } : {}), source: { id: session.id, name: session.name } });
     }
     if (session !== s) return reply(res, 410, { error: 'Connection ended.' });
@@ -233,7 +253,8 @@ export function createChromeTabBridge({ onStop, onStart, trustStore, now = Date.
     reply(res, 200, {});
     if (data.ok !== true) {
       if (READ_OPERATIONS.has(pending.command.op) && data.error === 'read_unavailable') {
-        pending.finish(readFailure('read_unavailable')); return;
+        // 0.3.7 names a frame still too large after scaling in the detail only, so older Relay versions pause on it too.
+        pending.finish(readFailure(fixedDetail(data.detail) === 'capture:image_too_large' ? 'image_too_large' : 'read_unavailable')); return;
       }
       if (pending.command.op === 'execute' && data.error === 'input_interrupted') {
         // Navigation can follow the first event of an approved action. Keep the
@@ -327,6 +348,7 @@ export function createChromeTabBridge({ onStop, onStart, trustStore, now = Date.
       if (disposed) throw new Error('Chrome bridge is closed.');
       if (automatic && browserOnly) throw new Error('Choose either browser pairing or a current-tab request.');
       end(); const version = revision;
+      invitation = automatic ? { proof: 'none' } : null;
       // Reuse the saved loopback port only after the previous listener and its
       // pending long poll have closed. Never probe ports or contact another app.
       await closingListeners;
@@ -362,6 +384,12 @@ export function createChromeTabBridge({ onStop, onStart, trustStore, now = Date.
     status() { return session ? { state: 'connected', source: { id: session.id, name: session.name } } : pairing && now() < pairing.expiresAt ? { state: pairing.complete ? 'paired' : 'pairing' } : { state: 'idle' }; },
     active: () => Boolean(session),
     hasRemembered() { try { return Boolean(trustStore?.hasTrusted()); } catch { return false; } },
+    /** The bundled and the running extension version as of the latest session, or null before one connected. */
+    extension: () => extension,
+    /** The latest automatic invitation's proof outcome ('none' | 'rejected' | 'accepted'), or null. */
+    invitation: () => invitation && { proof: invitation.proof },
+    /** Relay's own Forget. Ends any share or invitation first, then removes every remembered browser. */
+    forgetBrowsers() { end(); return trustStore?.forgetAll?.() ?? 0; },
     target: () => session ? { id: session.id, name: session.name } : null,
     availability: async () => ({ available: Boolean(session), ...(session ? {} : { reason: 'unavailable' }) }),
     async currentTab(signal) {

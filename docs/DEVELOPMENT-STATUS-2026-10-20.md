@@ -242,6 +242,16 @@ A second review of those fixes (three areas, two skeptics per finding) confirmed
 
 Not covered by the guard: `run_command` launching a browser, an MCP browser server, `fetch_page`
 of a known URL, and the coding worker. None appeared in this incident.
+Covered since 2026-10-21 (audit item 15): a pinned turn refuses `run_command` lines that open a
+browser, a web address or an HTML file and `mcp_call` to a browser-driving server, before any
+approval (`lib/browserTarget.ts` `browserLaunch`, `browserDriverServer`); delegated and coding workers
+inherit their parent turn's pin; `fetch_page` results in a pinned turn carry a "separate, logged-out
+copy" note. Detection is a list of launch forms, not a sandbox. Review fixes the same day: launches
+inside `{ }` blocks, assignments, `cmd /c "..."`, `-Command`/`-c` and `iex` bodies, a page run as a
+command (`.\dist\index.html`, `& "report.html"`), `.url` files and dev-server `--open`/`-o` are
+recognised; command acceptance checks are refused in `set_task_contract` and `verify_task`; a browser
+executable or `agent-browser` only counts in command position, so `tasklist /FI "IMAGENAME eq
+chrome.exe"` or `Test-Path ...\msedge.exe` run.
 
 ## The cause of `operation_failed`, found with 0.3.5 (evening)
 

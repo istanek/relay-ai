@@ -12,6 +12,13 @@ function crc32(bytes) {
   }
   return (crc ^ 0xffffffff) >>> 0;
 }
+/** The version of the extension this build ships, from its own manifest; undefined if it cannot be read. */
+export function bundledExtensionVersion(folder) {
+  try {
+    const version = JSON.parse(readFileSync(join(folder, 'manifest.json'), 'utf8'))?.version;
+    return typeof version === 'string' && /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(version) ? version : undefined;
+  } catch { return undefined; }
+}
 export function chromeExtensionArchive(folder) {
   const local = [], central = []; let offset = 0;
   for (const filename of extensionFiles) {

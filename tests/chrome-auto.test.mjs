@@ -394,6 +394,45 @@ test('the page reports the causes it alone can see: an unusable pairing, and a s
   assert.match(disconnected, /onError\(.*chromeEndBanner\(reason\)\)/s, 'and the user sees the cause');
 });
 
+test('a page request no tab answered says what the extension did, not that pairing is remembered', async t => {
+  // After Forget in the extension, or with that Chrome paired to Fixer, every automatic read waited and then said
+  // "browser pairing is remembered", sending the user the wrong way (audit, 2026-10-21).
+  const cases = [['rejected', /answered with a pairing this Relay does not know: it was removed, or that Chrome is paired with another Relay or Fixer\. Pair the browser again/],
+    ['none', /never contacted Relay during the page request.*may be paired with another Relay or Fixer, or its pairing was removed/],
+    ['accepted', /one-time Chrome connection request ended before the tab connected/]];
+  for (const [proof, expected] of cases) {
+    const f = await setup();
+    f.bridge.invitation = () => ({ proof });
+    const pending = readChromeTab(f.context), request = f.calls[0];
+    const rejected = pending.then(() => assert.fail('no tab connected'), error => error);
+    assert.equal((await api({ conversationId: request.conversationId, botId: request.botId, pairingId: request.requestId, action: 'chromePair', automatic: true })).status, 200);
+    // The page's own 40 s limit reports pairing_ended.
+    assert.equal(completeChromeRead(request.requestId, f.chat.id, f.bot.id, undefined, 'pairing_ended'), true);
+    const error = await rejected;
+    assert.match(error.message, expected, proof);
+    if (proof !== 'accepted') assert.doesNotMatch(error.message, /pairing is (remembered|still saved)/, proof);
+  }
+  // The server's own 40 s timer words it the same way.
+  const f = await setup();
+  f.bridge.invitation = () => ({ proof: 'rejected' });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  try {
+    const pending = readChromeTab(f.context), request = f.calls[0];
+    const rejected = pending.then(() => assert.fail('no tab connected'), error => error);
+    assert.equal((await api({ conversationId: request.conversationId, botId: request.botId, pairingId: request.requestId, action: 'chromePair', automatic: true })).status, 200);
+    t.mock.timers.tick(40_000);
+    assert.match((await rejected).message, /a pairing this Relay does not know/);
+  } finally { t.mock.timers.reset(); }
+  // A record from another request's invitation is never used.
+  const other = await setup();
+  other.bridge.invitation = () => ({ proof: 'rejected' });
+  const pending = readChromeTab(other.context), request = other.calls[0];
+  const rejected = pending.then(() => assert.fail('no tab connected'), error => error);
+  assert.equal(completeChromeRead(request.requestId, other.chat.id, other.bot.id, undefined, 'pairing_ended'), true);
+  assert.match((await rejected).message, /one-time Chrome connection request ended/, 'this request never began an invitation');
+  assert.doesNotMatch(readFileSync(new URL('../lib/chromeAuto.ts', import.meta.url), 'utf8'), /Browser pairing is remembered/);
+});
+
 test('the route forwards a whitelisted end code, and an unknown one never reaches the model as text', async () => {
   const { chromeReadFailure } = await import('../lib/chromeReadEnd.ts');
   for (const [code, expected] of [['tab_closed', /the shared tab was closed \[tab_closed\]/], ['https://private.invalid/?q=secret', undefined]]) {

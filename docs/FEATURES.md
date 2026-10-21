@@ -139,7 +139,13 @@ permits those inputs, including Enter, in the current shared window for this bot
 and chat until control stops. It starts off and is not remembered after restart.
 Turning it off restores individual approvals and cancels any pending action under
 the previous permission. It does not change shell-command approvals or give
-administrator access. **Stop control** keeps the read-only stream; **Stop sharing**
+administrator access. In a terminal window (Windows Terminal, PowerShell, cmd,
+WSL, SSH and similar), typing and Enter still ask each time, because they can
+run commands; the approval says when the typed text is a command that would also
+pause a shell command in Auto mode. In an editor with a terminal panel (VS Code,
+Cursor, Visual Studio, JetBrains IDEs and similar), Enter still asks each time:
+Relay cannot tell whether the terminal panel has focus, nor check the line typed
+there, so look at the window before approving. **Stop control** keeps the read-only stream; **Stop sharing**
 revokes both. The agent must inspect a fresh frame before acting and inspect the
 result afterwards. An accepted input is not proof that a page moved: the agent
 must compare the next image. Cancellation messages name the actual action and
@@ -155,11 +161,17 @@ side-by-side control buttons. Static page contents do not by themselves pause
 sharing; Windows window availability is checked separately from frame delivery.
 Scroll and input explicitly allowed for the session tolerate changing pixels,
 such as a blinking caret, with the same window and control grant. Session clicks,
-typing and keys require an observation no older than 15 seconds. In a Chrome tab
+typing and keys require an observation no older than 15 seconds; typing and Enter
+in a terminal window, which ask each time, have the 60 seconds of an individual
+approval. In a Chrome tab
 with extension 0.3.5 or newer, which re-checks the page's scroll position before input,
 typing and keys accept an observation up to 60 seconds old, and clicks and fills
-too while the page still shows exactly the observed pixels. Individual
-click/type/key approvals still require unchanged pixels. Moved/resized windows or revoked permission
+too while the page still looks the same around the point. Individual
+click/type/key approvals still require the observed view: unchanged around the
+point of a click or fill, nearly unchanged across a native window for typing and
+keys. A blinking caret or a small spinner elsewhere no longer cancels them; in such
+a Chrome tab, typing and keys rely on the extension's page and scroll check
+instead. Moved/resized windows or revoked permission
 require a new inspection or grant. Two stale attempts pause control, as do three
 expired observations without a successful action between them; any native
 input error also pauses it because input may have partly executed. Viewing remains
@@ -186,6 +198,16 @@ and this option enabled once. Manual connection remains available.
 profile or Relay/Fixer installation/profile may need a new code; use **Pair
 another browser** in the app and **Use pairing code** in the extension. A rare
 collision on the saved local port can also require pairing again.
+Relay hears the extension's **Forget pairing** only while it waits for a page
+request, so the extension says when Relay did not confirm it. **Forget paired
+browsers** in Relay's Share screen removes every paired browser on Relay's side.
+A page request that no tab answered says whether the extension never contacted
+Relay, or answered with a pairing Relay does not know (removed, or the browser is
+paired with another Relay or Fixer); then pair again.
+After you replace the extension's files, Chrome keeps running the old version
+until you choose **Reload** in `chrome://extensions`. When a tab connects through
+an older extension than the app bundles, Relay logs it and shows **Reload Relay
+Tab in chrome://extensions** with the expected and the running version.
 
 The preview uses that existing tab, including its current sign-in, and starts
 read-only. **Allow tab control** enables repeated scrolling. Clicks, typing and
@@ -194,6 +216,13 @@ asking** for this session. These operations stay in the connected tab without
 bringing Chrome to the front. Chrome's debugger notification banner is expected.
 **Stop control** ends input; **Stop sharing** disconnects the tab. Grants belong
 to this chat and bot and do not survive restarting the app.
+When Chrome briefly supplies no image, the tab shows **Sharing paused** but keeps
+tab control: the old image is dropped and nothing is sent until the page has been
+read again. Control ends if that pause lasts over 30 seconds, comes while input
+is being sent, or is the fourth such pause without a successful action in between
+(within two minutes of the previous one). A pause while an approval is open keeps
+control, but cancels the approved action: the agent reads the page again and asks
+anew. **Stop control** stays available while paused.
 
 Same-origin navigation and reload preserve the connection, with a new image bound
 to the resulting page before more input. Cross-origin navigation, closing the tab
@@ -201,7 +230,13 @@ or detaching the debugger disconnects. A later read request connects read-only;
 uncertain input is never replayed or implicitly recovered by reconnecting.
 Chrome internal/protected pages and
 loopback application pages are unavailable. A connection error does not switch to
-native desktop input. This preview still needs physical Chrome extension checks
+native desktop input. While your Chrome tab or shared window is the page of the
+current request, the agent cannot open another browser in its place: not the
+built-in browser, and not a browser, web address or HTML file through a shell
+command, an acceptance check or an MCP browser server, also from a coding worker.
+Commands that only name a browser, such as checking whether chrome.exe runs,
+still run. A page it fetches
+itself is marked as a separate, logged-out copy. This preview still needs physical Chrome extension checks
 in both applications; the automated fixture uses an isolated app-owned tab.
 See the [installation guide](CHROME-TAB-CONTROL.md).
 

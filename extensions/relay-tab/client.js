@@ -42,6 +42,7 @@ export function connectionErrorMessage(cause) {
     case 'disconnected': return 'The connection request was canceled. Try again from Relay when you are ready.';
     case 'operation_timeout': return 'Chrome did not respond in time. Wait for the page to finish loading, then try again.';
     case 'pairing_timeout': return 'Chrome did not finish connecting in time. Try again; if it keeps waiting, reload the Relay extension in chrome://extensions.';
+    case 'forget_unconfirmed': return 'Pairing removed from this browser. Relay did not confirm it, so it may still list this browser: in Relay, choose Share screen > Forget paired browsers.';
     default: return 'Could not connect to Relay. Keep the updated Relay app running. For first pairing, use its Pair Chrome browser code; no website needs to be open.';
   }
 }
@@ -96,6 +97,50 @@ const scrollAt = `function(x, y, deltaY) {
   return target.scrollTop !== before;
 }`;
 const SCREENSHOT = { format: 'jpeg', quality: 65, fromSurface: true, captureBeyondViewport: false };
+// Chrome captures in device pixels: a high-DPI screen gives a 3840 px frame, and an image-heavy page then passed the
+// 2 MB limit and paused sharing as read_unavailable (audit, 2026-10-21). Relay shows the model at most 1536 px anyway,
+// and its native frames are 1600 px (app/ScreenShare.tsx). The whole image is scaled, never clipped, so coordinates
+// 0..1000 still cover the same viewport.
+const MAX_FRAME_SIDE = 1600;
+
+/** Width and height from a JPEG's frame header, or null. Reads markers only; no pixel is decoded here. */
+export function jpegSize(bytes) {
+  if (bytes?.[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  for (let i = 2; i + 8 < bytes.length;) {
+    if (bytes[i] !== 0xff) return null;
+    const marker = bytes[i + 1];
+    if (marker === 0xff) { i++; continue; }
+    if (marker === 0x01 || marker >= 0xd0 && marker <= 0xd8) { i += 2; continue; }
+    const length = bytes[i + 2] << 8 | bytes[i + 3];
+    if (length < 2) return null;
+    // SOF0-SOF15, except DHT (C4), JPG (C8) and DAC (CC), which share the range.
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      const height = bytes[i + 5] << 8 | bytes[i + 6], width = bytes[i + 7] << 8 | bytes[i + 8];
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    i += 2 + length;
+  }
+  return null;
+}
+const base64Bytes = value => Uint8Array.from(atob(value), character => character.charCodeAt(0));
+function bytesBase64(bytes) {
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+}
+/** The worker's own scaler (OffscreenCanvas). Returns base64 JPEG, or null where the platform cannot scale. */
+async function scaleJpeg(data, width, height) {
+  if (typeof OffscreenCanvas !== 'function' || typeof createImageBitmap !== 'function') return null;
+  const scale = MAX_FRAME_SIDE / Math.max(width, height);
+  const bitmap = await createImageBitmap(new Blob([base64Bytes(data)], { type: 'image/jpeg' }));
+  try {
+    const canvas = new OffscreenCanvas(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
+    const context = canvas.getContext('2d');
+    if (!context) return null;
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return bytesBase64(new Uint8Array(await (await canvas.convertToBlob({ type: 'image/jpeg', quality: SCREENSHOT.quality / 100 })).arrayBuffer()));
+  } finally { bitmap.close?.(); }
+}
 
 const fillFieldCheck = `function(x, y, focused, selected) {
   if (!(this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement)
@@ -133,7 +178,7 @@ const fillFrameCheck = `function(x, y, focused) {
 
 /** Extension-only controller. Tests inject Chrome and HTTP; no arbitrary page JavaScript,
  * native input, active-tab switching, cookie access or arbitrary CDP transport. */
-export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi = globalThis.crypto, now = Date.now, commandTimeoutMs = 6000, pairingTimeoutMs = 20_000 } = {}) {
+export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi = globalThis.crypto, now = Date.now, commandTimeoutMs = 6000, pairingTimeoutMs = 20_000, scaleImage = scaleJpeg } = {}) {
   let current, revision = 0, lastError = '', disposed = false, lifecycle = Promise.resolve(), nativeOwner, remembered = null;
   let storageLifecycle = Promise.resolve(), automaticProbe, pendingMutation = 0, automaticGeneration = 0, automaticBlocked = false, connecting, browserPairing;
   const storage = chromeApi.storage?.local;
@@ -446,6 +491,22 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
     try { return await read(s, command); }
     finally { delete s.readDeadline; }
   }
+  // Scaled only after the second snapshot matched: the binding describes the page the pixels came from, and scaling
+  // the whole image changes neither. A platform that cannot scale keeps the full image under the same size limit.
+  async function frameData(s, raw) {
+    let encoded = typeof raw === 'string' ? raw : '';
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) throw error('image_unavailable');
+    const size = jpegSize(base64Bytes(encoded.slice(0, 65_536)));
+    if (size && Math.max(size.width, size.height) > MAX_FRAME_SIDE) {
+      let scaled = null;
+      try { scaled = await chromeOperation(s, () => scaleImage(encoded, size.width, size.height)); }
+      catch (cause) { if (cause?.code === 'disconnected') throw cause; }
+      if (typeof scaled === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(scaled)) encoded = scaled;
+    }
+    const data = `data:image/jpeg;base64,${encoded}`;
+    if (data.length > MAX_FRAME) throw error('image_too_large');
+    return data;
+  }
   async function read(s, command) {
     if (command.op === 'current_tab') {
       try {
@@ -466,12 +527,11 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
         const after = await snapshot(s);
         // A page that only scrolled during the capture is named apart: it is still moving, not gone (see poll).
         if (!sameSnapshot(before, after)) throw error(sameSnapshot(before, after, false) ? 'page_scrolled' : 'frame_changed');
-        const data = `data:image/jpeg;base64,${image?.data ?? ''}`;
-        if (data.length > MAX_FRAME || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(data)) throw error('image_unavailable');
-        return { data, snapshot: after };
+        return { data: await frameData(s, image?.data), snapshot: after };
       } catch (failure) {
         check(s);
-        if (failure?.code === 'protected_target') throw failure;
+        // Another attempt would capture the same oversized page; it is reported as itself instead (see poll).
+        if (failure?.code === 'protected_target' || failure?.code === 'image_too_large') throw failure;
         cause = failure;
       }
       if (attempt === 2 || now() + 75 >= deadline) break;
@@ -497,7 +557,9 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
           // read_unavailable it paused the share and revoked control - which binding the scroll position in 0.3.5 made
           // happen on every scroll that outlasted the three attempts (review, 2026-10-20). Every Relay version retries it.
           const scrolling = command.op === 'capture' && cause?.code === 'page_scrolled';
-          const readUnavailable = !scrolling && ['capture', 'inspect', 'current_tab'].includes(command.op) && ['read_unavailable', 'frame_changed', 'page_scrolled', 'action_revoked'].includes(cause?.code);
+          // An oversized frame goes out as read_unavailable, which every Relay version pauses on rather than disconnects;
+          // its detail (capture:image_too_large) names it for a Relay that knows the code.
+          const readUnavailable = !scrolling && ['capture', 'inspect', 'current_tab'].includes(command.op) && ['read_unavailable', 'frame_changed', 'page_scrolled', 'action_revoked', 'image_too_large'].includes(cause?.code);
           const recoverable = scrolling || readUnavailable
             || command.op === 'execute' && ['input_interrupted', 'action_revoked'].includes(cause?.code)
             || command.op === 'execute' && !command.inputStarted && ['stale_target', 'field_not_editable'].includes(cause?.code);
@@ -729,12 +791,16 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
       const pairing = remembered, expectedRevision = revision, generation = automaticGeneration, abort = new AbortController();
       automaticProbe = abort;
       const timer = setTimeout(() => abort.abort(), 2000);
+      // Relay listens only while it waits for a page request, so a refused connection is the usual idle answer. The
+      // watcher backs off on it (watcher.js); any answer from Relay, even a refusal of the proof, is not one.
+      let answered = false;
       try {
         // No tab query, debugger attach or page metadata before mutual proof of
         // a fresh request from the paired app. An absent invitation is idle.
         const authentication = await proveServer(pairing, 'automatic_connect', async (path, payload) => {
           const response = await fetchImpl(pairing.endpoint + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
             signal: abort.signal, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer' });
+          answered = true;
           const text = await response.text();
           if (!response.ok || text.length > 65_536) throw error('reconnect_failed');
           return JSON.parse(text);
@@ -743,7 +809,7 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
           || revision !== expectedRevision || remembered !== pairing || !remembered.automatic) return { state: 'idle' };
         automaticProbe = undefined;
         return await controller.connect(undefined, { automaticRequest: true, authentication, revision: expectedRevision, pairing, generation });
-      } catch { return { state: 'idle' }; }
+      } catch { return answered ? { state: 'idle' } : { state: 'idle', unreachable: true }; }
       finally { clearTimeout(timer); if (automaticProbe === abort) automaticProbe = undefined; }
     },
     async setAutomatic(enabled) {
@@ -786,8 +852,10 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
           remembered = null;
         }));
         if (!trusted) return;
-        // Local forgetting succeeds even if Relay is closed. No automatic retry.
+        // Local forgetting succeeds even if Relay is closed. No automatic retry. Relay listens only while it waits for
+        // a page request, so it usually cannot hear this: say so, and where Relay forgets on its own side.
         const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 2000);
+        let confirmed = false;
         try {
           const authentication = await proveServer(trusted, 'forget', async (path, payload) => {
             const response = await fetchImpl(trusted.endpoint + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
@@ -797,10 +865,14 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
             return JSON.parse(text);
           });
           if (abort.signal.aborted) return;
-          await fetchImpl(trusted.endpoint + '/forget', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(authentication),
+          const response = await fetchImpl(trusted.endpoint + '/forget', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(authentication),
             signal: abort.signal, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer' });
+          confirmed = response.ok;
         } catch { /* The credential is already gone from this browser. */ }
-        finally { clearTimeout(timer); }
+        finally {
+          clearTimeout(timer);
+          if (!confirmed && !remembered) lastError = connectionErrorMessage(error('forget_unconfirmed'));
+        }
       } finally { pendingMutation--; }
     },
     async dispose() {

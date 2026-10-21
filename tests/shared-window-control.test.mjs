@@ -468,7 +468,9 @@ test('per-action input retains its sixty-second observation limit for an approva
   t.mock.timers.enable({apis:['Date'],now:Date.now()});
   await setScreenControl(id,chat.id,bot.id,true);
   let frame=await readSharedScreen(chat.id,undefined,bot.id);
-  globalThis.__sparkScreenShare.observed.capturedAt-=60_000;
+  // Exactly 60 s by the mocked clock: this frame arrived in setup, before the mock, so subtracting from its own time
+  // made it older than 60 s whenever a millisecond passed in between.
+  globalThis.__sparkScreenShare.observed.capturedAt=Date.now()-60_000;
   const op=prepareScreenAction(chat.id,bot.id,{action:'type',text:'125.50',frame_id:frame.result.frame_id});
   assert.equal(op.requiresApproval,true);
   assert.equal((await op.execute()).sent,true); op.release();
@@ -601,6 +603,175 @@ test('a successful action clears the stale streak; native failure pauses control
   updateSharedScreen(id,chat.id,data,bot.id); updateSharedScreen(id,chat.id,data,bot.id);
   frame=await readSharedScreen(chat.id,undefined,bot.id);
   assert.throws(()=>prepareScreenAction(chat.id,bot.id,{action:'scroll',frame_id:frame.result.frame_id,x:500,y:500,steps:-2}),/user must enable/);
+});
+
+/** A 1600 x 900 window: a button at (500, 500) of 1000, and optional extras drawn over it. */
+async function windowFrame(...extras) {
+  const box = (width, height, background, left, top) => ({ input: { create: { width, height, channels: 3, background } }, left, top });
+  const image = sharp({ create: { width: 1600, height: 900, channels: 3, background: '#ffffff' } })
+    .composite([box(160, 60, '#2050a0', 720, 420), ...extras.map(extra => box(...extra))]).jpeg({ quality: 65 });
+  return 'data:image/jpeg;base64,' + (await image.toBuffer()).toString('base64');
+}
+const caret = [2, 24, '#000000', 200, 200];
+const settled = () => globalThis.__sparkScreenShare.frameThumbnail.promise;
+
+test('per-action approval tolerates a caret or spinner away from the point, but not a change at it', async () => {
+  // Approvals used to need a byte-identical JPEG while frames refresh every 3 s: a blinking caret anywhere cancelled
+  // the approved click, pushing users to session input (audit, 2026-10-21).
+  const {bot,chat,id,calls}=await setup(); await setScreenControl(id,chat.id,bot.id,true);
+  const [steady,blinked,spinner,changedButton,dialog]=await Promise.all([windowFrame(caret),windowFrame(),windowFrame(caret,[24,24,'#808080',1300,150]),
+    windowFrame(caret,[160,60,'#d03030',720,420]),windowFrame(caret,[700,400,'#404040',450,250])]);
+  // Twice: an action asks for a fresh frame after it before the next observation (the post-input barrier).
+  const observe=async()=>{ for (let n=0;n<2;n++) updateSharedScreen(id,chat.id,steady,bot.id); await settled(); return (await readSharedScreen(chat.id,undefined,bot.id)).result.frame_id; };
+  const show=async data=>{ updateSharedScreen(id,chat.id,data,bot.id); await settled(); };
+  const attempt=async (action,data)=>{
+    const frame_id=await observe(); await show(data);
+    const operation=prepareScreenAction(chat.id,bot.id,{...action,frame_id});
+    try { assert.equal(operation.requiresApproval,true); await operation.execute(); } finally { operation.release(); }
+  };
+  await attempt({action:'click',x:500,y:500},blinked);
+  await attempt({action:'click',x:500,y:500},spinner);
+  await attempt({action:'type',text:'42'},blinked);
+  assert.deepEqual(calls.map(call=>call.action.action),['click','click','type'],'none of these changed what the action aims at');
+  await assert.rejects(attempt({action:'click',x:500,y:500},changedButton),/click canceled before approval: the observed pixels changed \[pixels_changed\]/);
+  await assert.rejects(attempt({action:'type',text:'42'},dialog),/\[pixels_changed\]/,'a native type needs nearly the whole frame unchanged');
+  assert.equal(calls.length,3);
+  // A change that lands after approval is caught too, with copies made only after the decision.
+  await setScreenControl(id,chat.id,bot.id,true);
+  const frame_id=await observe();
+  const operation=prepareScreenAction(chat.id,bot.id,{action:'click',x:500,y:500,frame_id});
+  updateSharedScreen(id,chat.id,changedButton,bot.id);
+  await assert.rejects(operation.execute(),/click canceled after approval: the observed pixels changed \[pixels_changed\]/); operation.release();
+  // A frame that cannot be decoded is never "alike".
+  const unreadable=await observe(); updateSharedScreen(id,chat.id,'data:image/jpeg;base64,YQ==',bot.id); await settled();
+  assert.throws(()=>prepareScreenAction(chat.id,bot.id,{action:'click',x:500,y:500,frame_id:unreadable}),/\[pixels_changed\]/);
+});
+
+test('per-action approval sees a recoloured control at the point even when its brightness is the same', async () => {
+  // Review 2026-10-21: frames were compared in greyscale, where a green #2e7d32 "Save" and a red #d03030 "Delete" of the
+  // same shape are one grey level apart, so the approved click went to the changed control.
+  const {bot,chat,id,calls}=await setup(); await setScreenControl(id,chat.id,bot.id,true);
+  const [green,greenBlinked,red]=await Promise.all([windowFrame(caret,[160,60,'#2e7d32',720,420]),windowFrame([160,60,'#2e7d32',720,420]),
+    windowFrame(caret,[160,60,'#d03030',720,420])]);
+  const attempt=async data=>{
+    for (let n=0;n<2;n++) updateSharedScreen(id,chat.id,green,bot.id); await settled();
+    const frame_id=(await readSharedScreen(chat.id,undefined,bot.id)).result.frame_id;
+    updateSharedScreen(id,chat.id,data,bot.id); await settled();
+    const operation=prepareScreenAction(chat.id,bot.id,{action:'click',x:500,y:500,frame_id});
+    try { await operation.execute(); } finally { operation.release(); }
+  };
+  await attempt(greenBlinked);
+  await assert.rejects(attempt(red),/click canceled before approval: the observed pixels changed \[pixels_changed\]/);
+  assert.equal(calls.length,1);
+});
+
+test('a Chrome type or key under per-action approval relies on the scroll-bound binding, not on pixels', async () => {
+  const {bot,chat,id,calls}=await setup();
+  globalThis.__sparkScreenPicker.target=()=>({id:'chrome:fixture',name:'Fixture tab'});
+  const [steady,dialog]=await Promise.all([windowFrame(caret),windowFrame(caret,[700,400,'#404040',450,250])]);
+  for (const [scrollBound,allowed] of [[true,true],[false,false]]) {
+    const target={relayTransport:'chrome',binding:{sourceId:'chrome:fixture',binding:`document-${scrollBound}`,...(scrollBound?{scrollBound}:{})}};
+    for (let n=0;n<2;n++) updateSharedScreen(id,chat.id,steady,bot.id,undefined,target);
+    await setScreenControl(id,chat.id,bot.id,true);
+    const frame_id=(await readSharedScreen(chat.id,undefined,bot.id)).result.frame_id;
+    updateSharedScreen(id,chat.id,dialog,bot.id,undefined,target); await settled();
+    const prepare=()=>prepareScreenAction(chat.id,bot.id,{action:'key',key:'Tab',frame_id});
+    if (allowed) { const operation=prepare(); await operation.execute(); operation.release(); }
+    else assert.throws(prepare,/\[pixels_changed\]/,'extension 0.3.4 binds no scroll position: pixels decide');
+  }
+  assert.deepEqual(calls.map(call=>call.action.action),['key']);
+});
+
+test('in a terminal window, session input still asks for typing and Enter, and says when the text is a risky command', async () => {
+  // One "Allow clicks, typing and keys without asking" on PowerShell let the agent, or text injected into it, type and
+  // Enter any command with none of run_command's checks (audit, 2026-10-21).
+  const {bot,chat,id,temp,calls,data}=await setup();
+  globalThis.__sparkWindowInput.inspect=async()=>({hwnd:'123',pid:123,executable:'C:\\Program Files\\WindowsApps\\Microsoft.WindowsTerminal_1.21\\WindowsTerminal.exe'});
+  await setScreenControl(id,chat.id,bot.id,true,'session');
+  assert.deepEqual(screenControlStatus(chat.id,bot.id),{controlEnabled:true,inputApproval:'session',terminal:true});
+  const read=async()=>{ for (let n=0;n<2;n++) updateSharedScreen(id,chat.id,data,bot.id); return (await readSharedScreen(chat.id,undefined,bot.id)).result.frame_id; };
+  for (const [action,asks] of [[{action:'type',text:'dir'},true],[{action:'key',key:'Enter'},true],[{action:'key',key:'Tab'},false],[{action:'click',x:500,y:500},false],[{action:'scroll',x:500,y:500,steps:1},false]]) {
+    const operation=prepareScreenAction(chat.id,bot.id,{...action,frame_id:await read()});
+    assert.equal(operation.requiresApproval,asks,JSON.stringify(action));
+    assert.equal(Boolean(operation.warning),asks,JSON.stringify(action)); operation.release();
+  }
+  const risky=prepareScreenAction(chat.id,bot.id,{action:'type',text:'Stop-Process -Name chrome -Force',frame_id:await read()});
+  assert.match(risky.warning,/^This window is a terminal: typed text can run a command.*Ends processes this task did not start.*Matched: Stop-Process/); risky.release();
+  // The warning reaches the approval card with the action itself.
+  const entry=beginRun(chat.id,temp.path,'test','test-model');
+  cleanup.push(()=>{stopRun(entry.run.id);finishRun(entry.run.id,'stopped');entry.dispose();});
+  const context={bot,conversationId:chat.id,runId:entry.run.id,workspace:temp.path,signal:entry.controller.signal};
+  const typing=executeTool('control_shared_window',{action:'type',text:'Stop-Process -Name chrome -Force',frame_id:await read()},context);
+  const approval=await pending(chat.id);
+  assert.match(approval.args.warning,/Matched: Stop-Process/); assert.equal(approval.args.text,'Stop-Process -Name chrome -Force');
+  decideApproval(approval.id,entry.run.id,false); await assert.rejects(typing);
+  assert.equal(calls.length,0,'nothing was typed');
+  // Any other window keeps session input as granted.
+  globalThis.__sparkWindowInput.inspect=async()=>({hwnd:'123',pid:123,executable:'C:\\Windows\\System32\\notepad.exe'});
+  await setScreenControl(id,chat.id,bot.id,true,'session');
+  assert.deepEqual(screenControlStatus(chat.id,bot.id),{controlEnabled:true,inputApproval:'session'});
+  const notepad=prepareScreenAction(chat.id,bot.id,{action:'type',text:'Stop-Process -Name chrome -Force',frame_id:await read()});
+  assert.equal(notepad.requiresApproval,false); assert.equal(notepad.warning,undefined); notepad.release();
+});
+
+test('in a terminal, typing and Enter approved over 15 s after the screen read still run: they ask, so they have the per-action bound', async () => {
+  // Review 2026-10-21: they kept session input's 15 s bound, so the user's own decision time expired them - approved after
+  // 20 s, canceled as [expired] "before execution", and three such approvals ended control.
+  const {bot,chat,id,temp,calls,data}=await setup();
+  globalThis.__sparkWindowInput.inspect=async()=>({hwnd:'123',pid:123,executable:'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'});
+  await setScreenControl(id,chat.id,bot.id,true,'session');
+  const entry=beginRun(chat.id,temp.path,'test','test-model');
+  cleanup.push(()=>{stopRun(entry.run.id);finishRun(entry.run.id,'stopped');entry.dispose();});
+  const context={bot,conversationId:chat.id,runId:entry.run.id,workspace:temp.path,signal:entry.controller.signal};
+  const read=async()=>{ for (let n=0;n<2;n++) updateSharedScreen(id,chat.id,data,bot.id); return (await readSharedScreen(chat.id,undefined,bot.id)).result.frame_id; };
+  const approveAfter=async(action,ms)=>{
+    const sending=executeTool('control_shared_window',{...action,frame_id:await read()},context);
+    const approval=await pending(chat.id);
+    globalThis.__sparkScreenShare.observed.capturedAt-=ms;
+    decideApproval(approval.id,entry.run.id,true);
+    return sending;
+  };
+  for (const action of [{action:'type',text:'git status'},{action:'key',key:'Enter'}])
+    assert.equal((await approveAfter(action,20_000)).result.sent,true,JSON.stringify(action));
+  assert.deepEqual(calls.map(call=>call.action.action),['type','key']);
+  await assert.rejects(approveAfter({action:'type',text:'dir'},60_001),/^Error: type canceled after approval: the observed frame expired \[expired\]\. No type was sent/);
+  assert.equal(calls.length,2);
+});
+
+test('terminal hosts are recognised by their executable, not by a window title', async () => {
+  const { shellHostWindow } = await import('../lib/sharedScreen.ts');
+  for (const path of ['C:\\Windows\\System32\\conhost.exe','C:\\Windows\\System32\\cmd.exe','C:\\Program Files\\PowerShell\\7\\pwsh.exe','C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe','C:\\Windows\\System32\\wsl.exe','C:\\Program Files\\Git\\usr\\bin\\mintty.exe','C:\\Windows\\System32\\OpenSSH\\ssh.exe','C:/x/WindowsTerminal.exe','C:\\x\\OpenConsole.exe'])
+    assert.equal(shellHostWindow(path),true,path);
+  for (const path of ['C:\\Windows\\System32\\notepad.exe','C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe','C:\\x\\cmd.exe.bak','C:\\x\\mycmd.exe',undefined,42])
+    assert.equal(shellHostWindow(path),false,String(path));
+  const page=readFileSync(new URL('../app/ScreenShare.tsx',import.meta.url),'utf8');
+  assert.match(page,/\{terminal && <small role="note">\{terminal === "shell" \? "This window is a terminal: typing and Enter can run commands, so they still ask each time\." : "This window can show a terminal panel: Enter can run a command there, so it still asks each time\."\}<\/small>\}/);
+  assert.match(page,/const terminalKind = \(status: ControlStatus\) => !status\.controlEnabled \? null : status\.terminal === true \? "shell" : status\.integratedTerminal === true \? "editor" : null;/);
+  assert.equal(page.match(/setTerminal\(terminalKind\(status\)\);/g)?.length,2,'both the frame and the control answers decide');
+});
+
+test('in an editor that can show a terminal panel, session input still asks for Enter, and only for Enter', async () => {
+  // Review 2026-10-21: only stand-alone terminals were recognised, so VS Code shared with session input let the agent,
+  // or text injected into what it read, type a command into its terminal panel and press Enter unasked.
+  const {bot,chat,id,calls,data}=await setup();
+  const { terminalIdeWindow } = await import('../lib/sharedScreen.ts');
+  for (const path of ['C:\\Users\\fixture\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe','C:\\x\\Code - Insiders.exe','C:\\x\\Cursor.exe',
+    'C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\Common7\\IDE\\devenv.exe','C:\\x\\idea64.exe','C:\\x\\pycharm64.exe','C:\\x\\rider64.exe'])
+    assert.equal(terminalIdeWindow(path),true,path);
+  for (const path of ['C:\\Windows\\System32\\notepad.exe','C:\\x\\codex.exe','C:\\x\\Code.exe.bak','C:\\x\\WindowsTerminal.exe',undefined])
+    assert.equal(terminalIdeWindow(path),false,String(path));
+  globalThis.__sparkWindowInput.inspect=async()=>({hwnd:'123',pid:123,executable:'C:\\Users\\fixture\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe'});
+  await setScreenControl(id,chat.id,bot.id,true,'session');
+  assert.deepEqual(screenControlStatus(chat.id,bot.id),{controlEnabled:true,inputApproval:'session',integratedTerminal:true});
+  const read=async()=>{ for (let n=0;n<2;n++) updateSharedScreen(id,chat.id,data,bot.id); return (await readSharedScreen(chat.id,undefined,bot.id)).result.frame_id; };
+  for (const [action,asks] of [[{action:'key',key:'Enter'},true],[{action:'type',text:'git status'},false],[{action:'key',key:'Tab'},false],[{action:'click',x:500,y:500},false]]) {
+    const operation=prepareScreenAction(chat.id,bot.id,{...action,frame_id:await read()});
+    assert.equal(operation.requiresApproval,asks,JSON.stringify(action));
+    if (asks) assert.match(operation.warning,/^This window can show a terminal panel, where Enter runs the line typed there, so Enter is approved one action at a time/);
+    else assert.equal(operation.warning,undefined,JSON.stringify(action));
+    operation.release();
+  }
+  assert.equal(calls.length,0);
 });
 
 test('a failing in-flight native action never revokes a replacement user grant or restores stopped control', async () => {

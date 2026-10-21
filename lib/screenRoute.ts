@@ -25,7 +25,7 @@ export async function screenRequest(request: Request) {
       const model = config?.connection.model || (typeof body.model === "string" ? body.model : endpoint.model);
       if (!model) throw new Error("Choose a model before sharing the screen.");
       const facts = await modelContext(endpoint, model, contextLimit(endpoint), AbortSignal.timeout(8000));
-      return Response.json({ supportsImages: facts.supportsImages ?? null, windowControlSupported: windowControlSupported(), chromeTabSupported: Boolean(chromeTabBridge()), chromeBrowserPaired: chromeTabBridge()?.hasRemembered?.() === true, monitorExcludesApp: screenPicker()?.monitorExcludesApp === true }, { headers });
+      return Response.json({ supportsImages: facts.supportsImages ?? null, windowControlSupported: windowControlSupported(), chromeTabSupported: Boolean(chromeTabBridge()), chromeBrowserPaired: chromeTabBridge()?.hasRemembered?.() === true, chromeExtension: chromeTabBridge()?.extension?.() ?? null, monitorExcludesApp: screenPicker()?.monitorExcludesApp === true }, { headers });
     }
     const picker = screenPicker();
     if (!picker) throw new Error("Screen sharing requires the updated desktop application.");
@@ -39,6 +39,13 @@ export async function screenRequest(request: Request) {
       return Response.json({ restored: true }, { headers });
     }
     if (body?.action === "select" && typeof body.sourceId === "string") { await picker.select(body.sourceId); return Response.json({ selected: true }, { headers }); }
+    if (body?.action === "chromeForget") {
+      // The extension's own Forget reaches Relay only while Relay waits for a page request, so Relay forgets on its own.
+      const bridge = chromeTabBridge();
+      if (!bridge?.forgetBrowsers) throw new Error("Forgetting paired browsers requires the updated desktop application.");
+      if (picker.target?.()?.id.startsWith("chrome:")) stopSharedScreen();
+      return Response.json({ forgotten: bridge.forgetBrowsers(), chromeBrowserPaired: bridge.hasRemembered?.() === true }, { headers });
+    }
     const conversation = typeof body?.conversationId === "string" && getConversation(body.conversationId);
     const botId = typeof body.botId === "string" ? body.botId : config?.bot.id;
     if (!conversation || !botId || conversation.bot_id !== botId || (config && botId !== config.bot.id)) throw new Error("Choose a chat belonging to the selected bot before sharing.");
@@ -77,7 +84,8 @@ export async function screenRequest(request: Request) {
           // frame delivery clears stale images and input with a bounded pause.
           sharedScreenFrameGeneration(body.id, conversation.id, botId);
           if (code === "chrome_read_unavailable") {
-            pauseSharedScreen(body.id, conversation.id, botId, "chrome_read_unavailable");
+            const tooLarge = error && typeof error === "object" && "reason" in error && error.reason === "image_too_large";
+            pauseSharedScreen(body.id, conversation.id, botId, tooLarge ? "chrome_image_too_large" : "chrome_read_unavailable");
             return Response.json({ updated: false, paused: true, ...screenControlStatus(conversation.id, botId) }, { headers });
           }
           return Response.json({ updated: false, retrying: true, paused: !hasSharedScreen(conversation.id, botId), ...screenControlStatus(conversation.id, botId) }, { headers });

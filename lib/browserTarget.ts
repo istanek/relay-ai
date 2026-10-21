@@ -1,10 +1,11 @@
-import { db, getConversation } from "./db";
+import { db, getConversation, getConversationDelegation } from "./db";
 import { hasSelectedSharedScreen, screenPicker } from "./sharedScreen";
 import { isWorker } from "./workerPolicy";
 
 /** `requestedOnly`: this user turn called read_chrome_tab, but no tab is selected for it - the read failed, was
- * cancelled, or its sharing ended before a frame arrived. The turn is pinned all the same. */
-export type BrowserTarget = Readonly<{ kind: "chrome" | "window" | "screen"; connected: boolean; requestedOnly?: true }>;
+ * cancelled, or its sharing ended before a frame arrived. The turn is pinned all the same. `inherited`: a delegated or
+ * coding worker, pinned by its parent's turn. */
+export type BrowserTarget = Readonly<{ kind: "chrome" | "window" | "screen"; connected: boolean; requestedOnly?: true; inherited?: true }>;
 type Entry = { userMessageId: string; kind: BrowserTarget["kind"] };
 const MAX_SCOPES = 256;
 const host = globalThis as typeof globalThis & { __sparkBrowserTargets?: Map<string, Entry> };
@@ -49,7 +50,18 @@ const CHROME_RETRY = "This user turn asked for the user's paired Chrome tab with
  * data. `connected` means a scoped source remains selected, not that its image
  * is fresh or input is allowed. Call before initial capture/catalog creation. */
 export function pinBrowserTarget(conversationId?: string, botId?: string): BrowserTarget | undefined {
-  if (!conversationId || !botId || isWorker()) return;
+  if (!conversationId || !botId) return;
+  if (isWorker()) {
+    // A worker has no user turn of its own; it works inside its parent's. A coding worker has browser and run_command,
+    // and returning early here left both open while its parent's turn was pinned (audit, 2026-10-21).
+    const parent = getConversationDelegation(conversationId);
+    const parentBot = parent ? getConversation(parent.parentConversationId)?.bot_id : undefined;
+    const pinned = parent && parentBot ? pinTurn(parent.parentConversationId, parentBot) : undefined;
+    return pinned && { ...pinned, inherited: true };
+  }
+  return pinTurn(conversationId, botId);
+}
+function pinTurn(conversationId: string, botId: string): BrowserTarget | undefined {
   if (getConversation(conversationId)?.bot_id !== botId) return;
   const userMessageId = turnUserMessage(conversationId);
   const key = JSON.stringify([conversationId, botId]);
@@ -81,8 +93,9 @@ export const hasSelectedBrowserTarget = (conversationId?: string, botId?: string
 export function browserTargetDescription(conversationId?: string, botId?: string, chromeReadOffered = false): string | undefined {
   const target = pinBrowserTarget(conversationId, botId);
   if (!target) return;
-  if (target.requestedOnly) return chromeReadOffered ? CHROME_RETRY : CHROME_REQUESTED;
   const source = target.kind === "chrome" ? "Chrome tab" : target.kind === "window" ? "shared window" : "shared screen";
+  if (target.inherited) return `The user turn this task belongs to uses the user's own ${source}. As a worker you cannot see or control it, and the browser tool, a browser CLI, a URL or HTML file opened in another browser, or a page fetched separately are not substitutes for it. Do not open them, and do not present workspace files or earlier projects as that page. Report to the parent what you need from the page.`;
+  if (target.requestedOnly) return chromeReadOffered ? CHROME_RETRY : CHROME_REQUESTED;
   return target.connected
     ? `The user selected a ${source} for this turn. Use view_shared_screen to inspect that source and control_shared_window only with its separate user grant. The browser tool creates a different private browser; do not open it or a browser CLI as a substitute, including when the user names a URL. If the selected source is paused, unavailable or lacks control permission, explain that limitation and ask the user to restore the source or enable the required control. Do not switch browsers to work around it.`
     : `The ${source} selected for this user turn is no longer shared. Its disappearance does not authorize a replacement browser or a retry of input. Do not use browser or a browser CLI to continue this task. Explain that the selected source disconnected and ask the user to reconnect it or explicitly start a new request with another browser. Earlier images are historical evidence, not a current page or control permission.`;
@@ -94,3 +107,63 @@ export function assertBrowserTarget(conversationId?: string, botId?: string, chr
   const description = browserTargetDescription(conversationId, botId, chromeReadOffered);
   if (description) throw Object.assign(new Error(description), { code: "browser_target_selected" });
 }
+
+// The pin used to bind only the browser tool. A model that ignored the note could still open another browser, an old
+// workspace page or a URL through run_command - unprompted in Auto mode, where commandSafety lets `start index.html`
+// or `Start-Process https://...` through - or an MCP server that drives a browser (audit, 2026-10-21).
+const LAUNCHER = String.raw`(?:start(?:-process)?|saps|invoke-item|ii|explorer(?:\.exe)?|xdg-open|wslview|open|rundll32(?:\.exe)?\s+url\.dll,\w+)`;
+const PAGE = String.raw`\.(?:x?html?|svg|url)`;
+const OPENED = String.raw`(?:https?:\/\/|file:\/\/|www\.|microsoft-edge:|[^\s"'|;&<>]*${PAGE}(?![\w.]))`;
+const BROWSER = String.raw`(?:chrome|msedge|firefox|brave|opera|vivaldi|iexplore|chromium)`;
+// Where a command starts: the line, a statement, a pipeline stage, a block or subexpression (`if (...) { ... }`,
+// `$(...)`), or the body of cmd /c, a shell's -c/-Command or Invoke-Expression. Missing `{`, `=` and those bodies let
+// `& { Start-Process https://... }` or `cmd /c "start ..."` through, and matching a browser's .exe anywhere refused
+// `tasklist /FI "IMAGENAME eq chrome.exe"` while repairing Chrome (review, 2026-10-21).
+const STATEMENT = String.raw`(?:^|[;&|({\n]|\bcmd(?:\.exe)?(?:\s+\/\w+)*?\s+\/[ck]\b|\s-c(?:ommand)?\s|\b(?:invoke-expression|iex)\s)\s*`;
+const END = String.raw`(?=$|[\s;&|)}])`;
+// A browser by name or path, unquoted or quoted: `msedge`, `chrome.exe`, `"C:\Program Files\...\chrome.exe"`.
+const BROWSER_PROGRAM = String.raw`(?:"[^"\n]*[\\\/]|'[^'\n]*[\\\/]|["']|[^\s"'|;&<>(){}]*[\\\/])?${BROWSER}(?:\.exe)?["']?${END}`;
+const BROWSER_LAUNCH = [
+  // A launcher verb in command position, or assigned (`$p = Start-Process ...`), whose statement opens a web address or an HTML file.
+  new RegExp(String.raw`(?:${STATEMENT}|=\s*)["']?(${LAUNCHER}\s[^;&|\n]*${OPENED}[^\s"'|;&<>)}]*)`, "i"),
+  // A browser run directly, through `&`, or as what a launcher verb starts. Naming one elsewhere (tasklist, Test-Path,
+  // Get-Item) launches nothing.
+  new RegExp(String.raw`${STATEMENT}(${BROWSER_PROGRAM})|(?:${STATEMENT}|=\s*)["']?(${LAUNCHER}\s+(?:-\w+\s+)*(?:(?:""|'')\s+)?${BROWSER_PROGRAM})`, "i"),
+  // A page itself in command position, which PowerShell and cmd open in the default browser: `.\dist\index.html`,
+  // `& "C:\out\report.html"`. Quoted only after `&` or cmd /c: alone, a quoted string is just a value in PowerShell.
+  new RegExp(String.raw`${STATEMENT}((?<=(?:&|\/[ck])\s*)(?:"[^"\n]*${PAGE}"|'[^'\n]*${PAGE}')|(?:\.\s+)?[^\s"'|;&<>(){}]*${PAGE})${END}`, "i"),
+  // .NET's process start with a web address or an HTML file.
+  new RegExp(String.raw`\[(?:system\.)?diagnostics\.process\]::start\s*\([^;\n]*${OPENED}`, "i"),
+  // Dev servers told to open a browser: `npx vite --open`, `ng serve -o`, `npx http-server -o`.
+  new RegExp(String.raw`[^;&|\n]*\s--open(?:=\S*)?(?=$|[\s;&|)}"'])|\b(?:http-server|ng(?:\.cmd)?\s+serve)\b[^;&|\n]*\s-o(?=$|[\s;&|)}"'])`, "i"),
+  // Browser automation run as a command, not a file or package that only bears its name.
+  new RegExp(String.raw`${STATEMENT}((?:(?:npx|bunx|pnpm(?:\s+(?:dlx|exec))?|yarn(?:\s+dlx)?)\s+(?:-\S+\s+)*)?agent-browser(?:\.cmd)?)${END}`, "i"),
+  /\bplaywright(?:\.cmd)?\s+(?:open|codegen|cr|ff|wk|screenshot|pdf)\b|\blighthouse(?:\.cmd)?\s+(?:https?:|www\.)|\bpython[\d.]*(?:\.exe)?\s+-m\s+webbrowser\b/i,
+];
+/** The part of a run_command line that opens a browser, a web address or an HTML file, or null. */
+export function browserLaunch(command: string): string | null {
+  const text = command.replace(/\^(?=[^\r\n])/g, "");
+  for (const pattern of BROWSER_LAUNCH) {
+    const match = pattern.exec(text);
+    if (match) return (match.slice(1).find(Boolean) ?? match[0]).trim().replace(/^[;&|({]\s*/, "").slice(0, 120);
+  }
+  return null;
+}
+/** The first command acceptance check that would open a browser: verify_task runs it through the same shell. */
+export function acceptanceCheckLaunch(checks: unknown): string | null {
+  for (const check of Array.isArray(checks) ? checks as { kind?: unknown; target?: unknown }[] : []) {
+    const launch = check?.kind === "command" ? browserLaunch(String(check.target)) : null;
+    if (launch) return launch;
+  }
+  return null;
+}
+/** An MCP server that drives a browser, judged by its name and launch line. */
+export const browserDriverServer = (server: { id: string; name: string; command?: string; args?: string[]; url?: string }) =>
+  /playwright|puppeteer|selenium|webdriver|chrome|browser/i.test([server.id, server.name, server.command ?? "", ...(server.args ?? []), server.url ?? ""].join(" "));
+/** Refuses run_command or mcp_call that would open another browser while this turn is pinned. `what` names the part. */
+export function assertNoSubstituteBrowser(what: string, conversationId?: string, botId?: string, chromeReadOffered = false): void {
+  const description = browserTargetDescription(conversationId, botId, chromeReadOffered);
+  if (description) throw Object.assign(new Error(`Not run: ${what} would open another browser, a web address or an HTML file. ${description}`), { code: "browser_target_selected" });
+}
+/** fetch_page in a pinned turn: what came back is Relay's own copy, not the user's page. */
+export const SEPARATE_COPY_NOTE = "Relay fetched this page itself, without the user's sign-in, cookies, form entries or scroll position. It is a separate, logged-out copy, not the user's selected Chrome tab or window, and may differ from what they see; do not present it as their page.";
