@@ -42,9 +42,10 @@ test("first sentence plays before finalization and newly arriving sentences pref
   f.requests[0].succeed(); await tick();
   assert.equal(f.audio[0].paused, false);
   assert.equal(speakingState().phase, "playing");
-  updateStreamingSpeech("incremental", "First sentence. Unfinished becomes second. Third sentence. Final tail");
+  updateStreamingSpeech("incremental", "First sentence. Unfinished becomes second. Third");
   assert.deepEqual(f.requests.map(item => item.text), ["First sentence.", "Unfinished becomes second."]);
   f.requests[1].succeed(); await tick();
+  updateStreamingSpeech("incremental", "First sentence. Unfinished becomes second. Third sentence. Final tail");
   assert.equal(f.requests.length, 2, "do not prepare a third blob ahead of playing audio");
   assert.equal(f.audio.length, 1, "never play concurrent voices");
   f.audio[0].end(); await tick();
@@ -59,6 +60,23 @@ test("first sentence plays before finalization and newly arriving sentences pref
   f.requests[3].succeed(); await tick();
   f.audio[3].end(); assert.equal(await complete, "completed");
   assert.equal(speakingState(), null);
+});
+
+test("sentences that arrive while a piece plays go out as one request, and the first request stays one sentence", async t => {
+  // A request per sentence was a pause after each and a synthesis slower than the clip it made (audit 2026-10-21).
+  const f = fixture(t);
+  const complete = startStreamingSpeech("coalesced");
+  updateStreamingSpeech("coalesced", "První věta. Druhá věta. Třetí věta.");
+  assert.deepEqual(f.requests.map(item => item.text), ["První věta."], "the first sound waits for one sentence only");
+  f.requests[0].succeed(); await tick();
+  assert.deepEqual(f.requests.map(item => item.text), ["První věta.", "Druhá věta. Třetí věta."]);
+  updateStreamingSpeech("coalesced", "První věta. Druhá věta. Třetí věta. Čtvrtá věta, 21. října. Pátá.", { done: true });
+  f.requests[1].succeed(); f.audio[0].end(); await tick();
+  assert.equal(f.requests[2].text, "Čtvrtá věta, 21. října. Pátá.");
+  f.audio[1].end(); await tick();
+  f.requests[2].succeed(); await tick();
+  f.audio[2].end();
+  assert.equal(await complete, "completed");
 });
 
 test("Stop cancels synthesis, audio and idle gaps, and later tokens never restart a reading", async t => {

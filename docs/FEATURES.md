@@ -331,8 +331,10 @@ With automatic reading enabled in **Settings > Voice**, complete sentences start
 the agent is still writing. Reasoning, tool arguments and code blocks are skipped. Stop, leaving
 the chat or sending a new request cancels the automatic queue. A small Stop icon appears only
 while speech is being prepared or played; there is no repeated Read aloud action on idle replies.
-The voice provider still needs time to synthesise each audio piece. Opening an old chat does not
-start reading it. Audio is discarded when playback stops.
+The voice provider still needs time to synthesise each audio piece. The first piece is one sentence,
+so the first sound comes quickly; sentences that finish while a piece plays are sent together. A
+date such as "21. října" and abbreviations such as "např.", "tj." or "s.r.o." do not end a sentence.
+Opening an old chat does not start reading it. Audio is discarded when playback stops.
 
 Prompts and responses use an overlapping-squares Copy icon with an accessible label and tooltip.
 Successful copying briefly shows a checkmark; a clipboard failure is also indicated.

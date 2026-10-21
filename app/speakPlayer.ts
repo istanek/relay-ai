@@ -1,6 +1,6 @@
 "use client";
 
-import { MAX_SPOKEN, SpeechSourceChangedError, StreamingSpeechChunks, speechChunks } from "@/lib/speechChunks";
+import { MAX_SPOKEN, SpeechSourceChangedError, StreamingSpeechChunks, nextSpeechRequest, speechChunks } from "@/lib/speechChunks";
 
 /** One cancellable reading for the window, including gaps while an answer is still being written. */
 export type Speaking = { id: string; playing: boolean; phase: "waiting" | "synthesizing" | "playing" };
@@ -16,6 +16,8 @@ type Playback = Speaking & {
   done: boolean;
   wake: (() => void) | null;
   prefetch: Promise<Blob> | null;
+  /** Whether the first request has gone: it alone is never merged with the sentences queued behind it. */
+  requested: boolean;
   completion: Promise<SpeechCompletion>;
   resolve: (reason: SpeechCompletion) => void;
   reject: (failure: unknown) => void;
@@ -124,7 +126,8 @@ function playBlob(blob: Blob, playback: Playback): Promise<void> {
 /** Exactly one pending synthesis, including a sentence that arrives while current audio plays. */
 function prefetch(playback: Playback) {
   if (!active(playback) || playback.prefetch || !playback.chunks.length) return;
-  playback.prefetch = synthesise(playback.chunks.shift()!, playback.controller.signal);
+  playback.prefetch = synthesise(nextSpeechRequest(playback.chunks, !playback.requested)!, playback.controller.signal);
+  playback.requested = true;
   // Playback may fail before the runner awaits this promise; consume and report its rejection either way.
   playback.prefetch.catch(failure => { if (active(playback)) finish(playback, failure); });
 }
@@ -163,7 +166,7 @@ function begin(id: string, chunks: string[], streaming: boolean): Playback {
   const playback: Playback = {
     id, playing: false, phase: "waiting", controller: new AbortController(), audio: null,
     chunks, splitter: streaming ? new StreamingSpeechChunks() : null, done: !streaming,
-    wake: null, prefetch: null, completion, resolve, reject,
+    wake: null, prefetch: null, requested: false, completion, resolve, reject,
   };
   current = playback;
   announce();
