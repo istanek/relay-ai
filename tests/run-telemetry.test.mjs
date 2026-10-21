@@ -100,6 +100,8 @@ test("a run logs one capacity line and one round line per request, numbers and i
   assert.equal(rounds[0].build, "b6123-8a1f2c3", "The build is named once, on its first sighting."); assert.equal(rounds[1].build, undefined);
   assert.deepEqual([rounds[1].promptTokens, rounds[1].cachedTokens, rounds[1].prefillTokens], [247880, 240950, 6930]);
   assert.equal(rounds[0].calls, 1); assert.equal(rounds[0].finish, "tool_calls"); assert.equal(rounds[1].textChars, ANSWER.length); assert.equal(rounds[1].thinkChars, THINKING.length);
+  assert.equal(rounds[0].names, "list_files"); assert.equal(rounds[1].names, undefined);
+  assert.match(rounds[0].catalog, /^[0-9a-f]{8}$/); assert.equal(rounds[1].catalog, rounds[0].catalog); assert.equal(rounds[1].catalogChanged, undefined);
   const finished = fixture.events("run.finished", runId)[0];
   assert.equal(finished.contextLimit, 32768); assert.equal(finished.outputCeiling, 512); assert.equal(finished.ctxSource, "setting");
   assert.equal(finished.cacheHitPct, Math.round(100 * 240950 / (241880 + 247880))); assert.equal(typeof finished.learnMs, "number"); assert.equal(finished.cutoffs, 0);
@@ -241,6 +243,23 @@ test("a fully populated round line stays under 650 bytes and survives the scrubb
     assert.ok(Buffer.byteLength(line) < 650, `${Buffer.byteLength(line)} bytes: ${line}`);
     assert.equal(scrub(line), line);
   }
+});
+
+test("a round line names its calls, repeats folded, and flags a tool catalog that changed since the previous request", async () => {
+  // 2026-10-20: rounds 7-11 of one run were near-identical and the log could not say which tool repeated, and the
+  // catalog went from 29 to 30 to 28 tools mid-run without a trace.
+  const fixture = await setup(() => {});
+  const speed = newSpeedLedger(), call = name => ({ id: "c", type: "function", function: { name, arguments: "{}" } });
+  const cfg = { endpoint: { id: "test", label: "x", baseUrl: "http://127.0.0.1:1/v1", type: "openai", apiKey: "" }, model: "m", enableThinking: true, temperature: 0.3, maxTokens: 512, contextTokens: 32768 };
+  const round = (index, catalog, calls) => recordRound(speed, { runId: "telemetry-names", round: index, cfg, prepareMs: 1, tools: catalog.length, catalog, telemetry: newTurnTelemetry(),
+    content: "", reasoning: "", prepared: { messages: [{ role: "user", content: "u" }], estimatedTokens: 10 }, turn: { toolCalls: calls, finishReason: "tool_calls" }, kind: "tool" });
+  round(0, ["read_file", "web_search"], [call("read_file"), call("read_file"), call("read_file"), call("web_search"), call("read_file")]);
+  round(1, ["read_file", "web_search"], [call("read_file")]);
+  round(2, ["read_file"], [call("read_file"), call("bad name\n{\"x\":1}")]);
+  const rows = fixture.events("run.round", "telemetry-names");
+  assert.deepEqual(rows.map(row => row.names), ["read_file*3,web_search,read_file", "read_file", "read_file,bad?name???x??1?"]);
+  assert.deepEqual(rows.map(row => row.catalogChanged), [undefined, undefined, 1]);
+  assert.equal(rows[0].catalog, rows[1].catalog); assert.notEqual(rows[1].catalog, rows[2].catalog);
 });
 
 test("Low on a llama-server that caps thinking: each round line names the budget sent and the thinking tokens streamed, and the run keeps both", async () => {

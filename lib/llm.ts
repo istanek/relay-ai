@@ -461,7 +461,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       let turn: TurnResult, cutOffTool = false, cutOff: { name: string; argumentChars: number }[] = [];
       // One run.round line per request, from the request's own telemetry record.
       const record = (facts: { kind?: RoundKind; outcome?: RoundOutcome; turn?: TurnResult }) => recordRound(ledger.speed, { runId: options.runId, round, cfg, prepared, prepareMs,
-        tools: callbacks.tools?.length ?? 0, telemetry: callbacks.telemetry, content, reasoning, cutOff, ...facts });
+        tools: callbacks.tools?.length ?? 0, catalog: callbacks.tools?.map(tool => tool.function.name), telemetry: callbacks.telemetry, content, reasoning, cutOff, ...facts });
       try {
         try { turn = await requestTurn(); }
         catch (error) {
