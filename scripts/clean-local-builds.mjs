@@ -54,7 +54,14 @@ export function compareVersions(a, b) {
  * package's own audit.json inside node_modules or .next is not evidence anyone wrote.
  */
 function scan(path) {
-  const result = { bytes: 0, shared: 0, files: 0, newest: 0, proofs: [], proofDirs: new Set(), git: false };
+  // `careful`: folders holding a proof or a link somewhere inside, which deletion walks entry by entry.
+  const result = { bytes: 0, shared: 0, files: 0, newest: 0, proofs: [], careful: new Set(), git: false };
+  const mark = current => {
+    for (let parent = dirname(current); parent.length >= path.length; parent = dirname(parent)) {
+      result.careful.add(parent);
+      if (parent === path) break;
+    }
+  };
   const walk = (current, buildOutput) => {
     const info = lstatSync(current);
     if (info.isSymbolicLink() || !info.isDirectory()) {
@@ -63,13 +70,8 @@ function scan(path) {
       result.files++;
       // A hard-linked file frees nothing until its last link goes.
       if (info.nlink > 1) result.shared += info.size; else result.bytes += info.size;
-      if (!info.isSymbolicLink() && !buildOutput && PROOF.test(current)) {
-        result.proofs.push(current);
-        for (let parent = dirname(current); parent.length >= path.length; parent = dirname(parent)) {
-          result.proofDirs.add(parent);
-          if (parent === path) break;
-        }
-      }
+      if (info.isSymbolicLink()) mark(current);
+      else if (!buildOutput && PROOF.test(current)) { result.proofs.push(current); mark(current); }
       return;
     }
     for (const entry of readdirSync(current)) {
@@ -102,7 +104,7 @@ export function planCleanup({ root, now = Date.now(), keepDays = 3, tmpDays = 14
     if (found.git) return kept(path, "contains a .git");
     if (found.newest > cutoff) return kept(path, `changed ${age(now - found.newest)} ago`);
     plan.remove.push({ path, relative: relative(root, path), kind, bytes: found.bytes, shared: found.shared, files: found.files,
-      newest: found.newest, proofs: found.proofs, proofDirs: found.proofDirs, note: extra });
+      newest: found.newest, proofs: found.proofs, careful: found.careful, note: extra });
   };
 
   const release = join(root, ".release");
@@ -149,10 +151,13 @@ export function applyCleanup(plan) {
   const remove = (path, item) => {
     const info = lstatSync(path, { throwIfNoEntry: false });
     if (!info) return;
-    if (info.isSymbolicLink()) return unlinkSync(path);
+    // The link itself. A junction is a directory to Windows, so unlink may refuse it; rmdir removes only the link.
+    if (info.isSymbolicLink()) { try { return unlinkSync(path); } catch { return rmdirSync(path); } }
     if (!info.isDirectory()) { if (!item.proofs.includes(path)) unlinkSync(path); return; }
-    // Only a folder with a proof somewhere inside is walked file by file; the rest go in one call.
-    if (!item.proofDirs.has(path)) return rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    // Folders with no proof and no link inside go in one call. The others are walked: Electron 44's Node (24.21)
+    // rmSync({ recursive }) deletes what a junction inside the tree points to, which Node 22 does not
+    // (scratch repro, 21 Oct 2026), so a recursive rm never meets a link here.
+    if (!item.careful.has(path)) return rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     for (const entry of readdirSync(path)) remove(join(path, entry), item);
     if (!readdirSync(path).length) rmdirSync(path);
   };
