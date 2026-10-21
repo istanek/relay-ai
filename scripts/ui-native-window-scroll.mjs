@@ -72,7 +72,7 @@ let application, overlay;
 const results = [];
 try {
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
-  application = await _electron.launch({ args: [main], env });
+  application = await _electron.launch({ args: [main], cwd: output, env });
   const first = await application.firstWindow();
   await first.waitForFunction(() => Boolean(window.events));
   const identity = await application.evaluate(() => {
@@ -82,7 +82,7 @@ try {
   // Electron's Windows launcher may have a different PID from its app process.
   // Verify the app entry before accepting the HWND/PID obtained from that app.
   assert.equal(resolve(identity.entry), main);
-  overlay = await _electron.launch({ args: [overlayMain], env });
+  overlay = await _electron.launch({ args: [overlayMain], cwd: output, env });
   await overlay.firstWindow();
   assert.notEqual(await overlay.evaluate(() => process.pid), identity.pid, 'Overlay and target must be separate processes');
   const scripts = [{ name: 'source', text: source }, ...(compare ? [{ name: 'current_production', text: readFileSync(resolve('electron/window-input.ps1'), 'utf8') }] : [])];

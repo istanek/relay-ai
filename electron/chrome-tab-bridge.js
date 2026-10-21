@@ -51,9 +51,22 @@ function validSnapshot(value) {
     && value.viewport.width <= 16384 && value.viewport.height <= 16384 && value.viewport.scale <= 10;
 }
 
+/** What the bridge uses of electron/chrome-tab-trust.js. Written out rather than imported: that file does not pass
+ * checkJs yet, and main.js hands in a wrapper that loads the store on first use.
+ * @typedef {{ getPort: () => number | undefined, setPort: (port: number) => void, hasTrusted: () => boolean,
+ *   remember: (origin: string, token: string) => string,
+ *   prove: (origin: string, credentialId: string, challenge: string, port: number, nonce: string, purpose: string) => string | undefined,
+ *   verifyProof: (origin: string, credentialId: string, challenge: string, port: number, nonce: string, purpose: string, proof: string) => boolean,
+ *   revokeCredential: (origin: string, credentialId: string) => boolean, forgetAll?: () => number }} ChromeTabTrust */
+
 /** Each share requires a scoped invitation from a user-requested page read.
  * Remembered browser credentials never restore an old share or input grant.
- * Input is a fixed operation, never an arbitrary CDP command. */
+ * Input is a fixed operation, never an arbitrary CDP command.
+ * Without a trust store nothing is remembered.
+ * @param {{ onStop?: (event: { sourceId: string, reason: string } & Record<string, unknown>) => void,
+ *   onStart?: (event: { sourceId: string, automatic: boolean, extensionVersion: string, expectedExtensionVersion?: string, extensionOutdated?: boolean }) => void,
+ *   trustStore?: ChromeTabTrust, now?: () => number,
+ *   pairTtlMs?: number, commandTimeoutMs?: number, pollTimeoutMs?: number, expectedExtensionVersion?: string }=} options */
 export function createChromeTabBridge({ onStop, onStart, trustStore, now = Date.now, pairTtlMs = 120_000, commandTimeoutMs = 10_000, pollTimeoutMs = 18_000, expectedExtensionVersion } = {}) {
   let server, port, pairing, session, revision = 0, disposed = false, serial = Promise.resolve();
   // Chrome keeps running an extension's old code after its files are replaced, until Reload in chrome://extensions. Twice
@@ -374,7 +387,8 @@ export function createChromeTabBridge({ onStop, onStart, trustStore, now = Date.
           await listen(0); // A collision needs a fresh pairing code, never a scan.
         }
         if (server !== listening || revision !== version) { listening.close(); throw failure(); }
-        port = listening.address().port; trustStore?.setPort(port);
+        // Bound to a TCP port just above, so the address is never a pipe name (string) or null.
+        port = /** @type {import('node:net').AddressInfo} */ (listening.address()).port; trustStore?.setPort(port);
       } catch (cause) { if (server === listening) end(); throw cause; }
       const code = `${port}.${randomBytes(16).toString('hex')}`, expiresAt = now() + pairTtlMs;
       pairing = { code, expiresAt, automatic: automatic === true, browserOnly: browserOnly === true, attempts: 0, timer: setTimeout(() => { if (pairing?.code === code) end(); }, pairTtlMs) };

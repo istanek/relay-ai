@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { appWindow, buildDirectory, fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory, fakeProvider, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 
 // Real UI + API + SQLite persistence with an isolated profile and no model files.
 // Launching and reopening never uses the person's profile or runs inference.
@@ -28,7 +28,7 @@ writeFileSync(launcher, `import(${JSON.stringify(pathToFileURL(join(root, "elect
 const errors = [], saved = [], launches = [];
 let app, page;
 const start = async () => {
-  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], cwd: root, env, timeout: 60000 });
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
   page = await appWindow(app); page.setDefaultTimeout(15000);
   // An empty library opens Get models. Keep its unrelated catalog/hardware
   // request local too; the preference itself still uses the real API/database.

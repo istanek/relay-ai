@@ -99,7 +99,7 @@ try {
     if (judgeEnabled) Object.assign(env, { TYPESAFE_ENABLED: 'true', TYPESAFE_API_KEY: 'owned-browser-fixture-key', TYPESAFE_BASE_URL: provider.url });
     if (portable) Object.assign(env, { SPARK_PORTABLE_FIXER: '1', SPARK_PORTABLE_ROOT: profile });
     app = await _electron.launch({ executablePath: resolve('node_modules/electron/dist/electron.exe'),
-      args: [join(stage, 'electron/main.js')], cwd: stage, env, timeout: 60_000 });
+      args: [join(stage, 'electron/main.js')], cwd: profile, env, timeout: 60_000 });
     app.process().stderr.on('data', chunk => {
       process.stderr.write(chunk);
       if (/ECONNRESET|uncaughtException/.test(chunk.toString())) runtimeDiagnostics.push({ app: label, phase: lifecyclePhase, category: 'connection-reset' });

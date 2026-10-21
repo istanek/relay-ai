@@ -125,7 +125,7 @@ async function until(predicate, message, timeout = 3000) {
 }
 try {
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
-  app = await _electron.launch({ args: [main], env });
+  app = await _electron.launch({ args: [main], cwd: output, env });
   await until(() => app.evaluate(() => Boolean(globalThis.fixture?.ready)), 'Fixture did not load', 15_000);
   const before = await fixtureState();
   assert.equal(before.targetVisible, false, 'CDP target must remain hidden');

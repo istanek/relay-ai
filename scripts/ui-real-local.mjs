@@ -5,7 +5,7 @@ import { join, dirname, resolve, relative, isAbsolute } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { desktopApiFetch } from "./desktop-api.mjs";
-import { appWindow, buildDirectory } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory, launchFolder } from "../tests/helpers.mjs";
 
 // Real main.js/server/UI, with no provider configured and no response stubs.
 // This verifies local interactions only; it is not model/service validation.
@@ -33,7 +33,7 @@ const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MO
 const proof = { application: "electron/main.js", sourceVersion: JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version, buildDirectory: env.SPARK_BUILD_DIR, mockedResponses: false, providerRequests: false, userConfigCopied: false, profile, workspace, checks: {} }, errors = [];
 let app;
 try {
-  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env });
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env });
   const page = await appWindow(app); page.setDefaultTimeout(20000); page.on("pageerror", error => errors.push(error.message));
   await page.emulateMedia({ reducedMotion: "reduce" });
   const input = page.getByRole("textbox", { name: "Message", exact: true }); await input.waitFor();

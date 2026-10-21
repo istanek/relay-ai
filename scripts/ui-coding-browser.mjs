@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { appWindow, buildDirectory, fakeProvider, jevAnswers, reply } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory, fakeProvider, jevAnswers, reply, launchFolder } from "../tests/helpers.mjs";
 
 /** A coding worker's real browser in electron/main.js (not the browserless ui-shell).
  * Isolated source checkout/profile/workspace, loopback mock models and mock Jev.
@@ -132,7 +132,7 @@ const until = async (predicate, description, timeout = 90000) => {
 };
 try {
   const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
-  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env, timeout: 60000 });
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
   page = await appWindow(app); page.setDefaultTimeout(30000); page.on("pageerror", error => errors.push(error.message));
   page.on("request", request => { const url = new URL(request.url()); if (url.pathname === "/api/browser" || url.pathname === "/api/browser/frame") browserQueries.push(Object.fromEntries(url.searchParams)); });
   const api = path => page.evaluate(async path => { const response = await fetch(path, { cache: "no-store" }); if (!response.ok) throw new Error(`API ${path}: ${response.status}`); return response.json(); }, path);

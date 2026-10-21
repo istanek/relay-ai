@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import sharp from "sharp";
 import { desktopApiFetch } from "./desktop-api.mjs";
-import { appWindow, buildDirectory } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory, launchFolder } from "../tests/helpers.mjs";
 
 // Actual main.js, database, HTTP and renderer. Only the saved conversation data
 // is synthetic; no route/provider stubs, model calls or private history copies.
@@ -25,7 +25,7 @@ const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MO
 const proof = { sourceVersion: JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version, buildDirectory: env.SPARK_BUILD_DIR, application: "electron/main.js", history: "synthetic isolated database fixture", routeStubs: false, modelCalls: false, clipboardWritten: false, checks: {}, passed: false };
 let app;
 try {
-  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], env });
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env });
   const page = await appWindow(app), errors = []; page.setDefaultTimeout(20000); page.on("pageerror", error => errors.push(error.message));
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
   const base = new URL(page.url()).origin, fetch = await desktopApiFetch(app, base);

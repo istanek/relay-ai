@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { appWindow, buildDirectory, fakeProvider, tempWorkspace } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory, fakeProvider, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 
 // Startup/click diagnostics only: isolated small profile, mock model catalog,
 // actual native Electron window, own-surface captures. No inference or user data.
@@ -34,7 +34,7 @@ import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`)
 let app;
 const errors = [], clicks = [], started = Date.now();
 try {
-  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], cwd: root, env, timeout: 60000 });
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
   const page = await appWindow(app), httpWindowAt = Date.now();
   page.on("pageerror", error => errors.push(error.message));
   await page.evaluate(() => {

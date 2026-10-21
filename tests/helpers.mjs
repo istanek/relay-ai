@@ -49,6 +49,19 @@ export function tempWorkspace() {
 }
 
 /**
+ * The working folder for an `_electron.launch`: `path` made absolute and created if it is missing. Chromium that
+ * cannot reach %APPDATA% (inside an agent's sandbox) puts per-user data under its working folder, and launched from
+ * the repository root it left a Microsoft folder and garbage-named ones there (audit 2026-10-21, item 39). Pass the
+ * run's own profile folder, the one scripts/ui-shell.cjs moves into anyway, so nothing new appears in a workspace
+ * the check lists. tests/repo-hygiene.test.mjs fails a launch whose cwd is not a folder of its own run.
+ */
+export function launchFolder(path) {
+  const folder = resolve(path);
+  mkdirSync(folder, { recursive: true });
+  return folder;
+}
+
+/**
  * The app window, not the splash. `electron/main.js` opens a splash first and closes it once the app window is
  * ready, so `firstWindow()` hands back a window that is about to disappear. The app window is the one on http.
  */

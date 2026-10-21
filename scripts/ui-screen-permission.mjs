@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 const profile = mkdtempSync(join(tmpdir(), 'fixer-screen-permission-'));
-const app = await _electron.launch({ args: [resolve('tests/fixtures/electron-screen-permission.mjs'), `--user-data-dir=${profile}`] });
+const app = await _electron.launch({ args: [resolve('tests/fixtures/electron-screen-permission.mjs'), `--user-data-dir=${profile}`], cwd: profile });
 try {
   const page = await app.firstWindow();
   await page.waitForURL('**/portable');

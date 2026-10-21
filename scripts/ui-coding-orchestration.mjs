@@ -6,7 +6,7 @@ import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { appWindow, buildDirectory, fakeProvider, jevAnswers, reply, tempWorkspace } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory, fakeProvider, jevAnswers, reply, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 // Use an isolated source-only checkout and its fresh build/bundle. This never calls a live model.
@@ -177,7 +177,7 @@ async function start() {
   const team = [main, worker, colleague, specialist];
   for (const profile of team) await api("/api/bots", { ...profile, teammates: team.filter(other => other.id !== profile.id).map(other => other.id) });
   const electronEnv = { ...env, SPARK_UI_URL: url, SPARK_UI_PROFILE: join(temp.path, "profile"), SPARK_UI_RECORD_NAVIGATION: "1" }; delete electronEnv.ELECTRON_RUN_AS_NODE;
-  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")], env: electronEnv });
+  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")], cwd: launchFolder(electronEnv.SPARK_UI_PROFILE), env: electronEnv });
   page = await appWindow(app); page.on("pageerror", error => errors.push(error.message));
   // The test shell loads the production navigation guard in Node and records external requests locally.
   page.on("request", request => {
