@@ -217,10 +217,16 @@ npx electron .
 ```
 
 Tests use isolated storage and mock providers; they do not establish the quality of
-a particular external model. Optional Electron UI checks use Playwright; set
-`SPARK_PLAYWRIGHT_MODULE` to its `index.mjs`, then run a script such as
-`node scripts/ui-autonomy.mjs`. The GitLab pipeline runs the suite and the type
-check on every branch push and merge request (`verify` job, Windows runner).
+a particular external model. The Electron UI checks open the real app on fixtures
+through Playwright, a devDependency (only its `_electron`, so no browser download).
+Build once, then run them in turn against that build:
+`SPARK_BUILD_DIR=.next-check npm run build`, then
+`SPARK_BUILD_DIR=.next-check npm run test:ui`. Name checks to run only those
+(`npm run test:ui -- chat`); `npm run test:ui -- --list` shows which run by
+default, which only when named, and which need a packaged EXE or other input.
+The GitLab pipeline has a `verify` job (lint, suite, type check) for a Windows
+ARM64 runner. No runner is registered yet, so it is manual: start it from the
+pipeline once one is (docs/WINDOWS-ARM64-RUNNER.md).
 
 ### Logs
 

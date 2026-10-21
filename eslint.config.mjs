@@ -14,7 +14,8 @@ import reactHooks from "eslint-plugin-react-hooks";
  * - a value that is written and never read, which usually means a rename only half happened
  * - the hook rules, where the effect that silently keeps stale state comes from
  *
- * Widen it when these are at zero and staying there. `npm run lint` is not in CI yet for the same reason.
+ * Widen it when these are at zero and staying there. `npm run lint` runs in the GitLab `verify` job
+ * (manual until a Windows runner is registered, see .gitlab-ci.yml), so a new rule has to be at zero first.
  */
 export default tseslint.config(
   {

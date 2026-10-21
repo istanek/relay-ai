@@ -25,8 +25,14 @@ verify:
   stage: verify
   tags:
     - $WINDOWS_RUNNER_TAG
+  # No runner was registered (still true on 2026-10-21), so an automatic verify left every push with a pipeline
+  # pending forever, which read like a status. It is manual until the project sets the CI/CD variable
+  # WINDOWS_RUNNER_READY=true after registering one (docs/WINDOWS-ARM64-RUNNER.md). Not allow_failure: packaging
+  # needs a verify that passed, and an allowed failure would count as one.
   rules:
-    - when: on_success
+    - if: $WINDOWS_RUNNER_READY == "true"
+      when: on_success
+    - when: manual
   interruptible: true
   timeout: 45 minutes
   cache:

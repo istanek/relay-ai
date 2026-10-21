@@ -31,8 +31,10 @@ is not implied by a successful package build.
 
 The pipeline defaults to one native Windows ARM64 runner tagged `windows-arm64`.
 `verify` checks host/native-module architecture, lint, tests and TypeScript on
-branch, merge-request and tag pipelines. Duplicate branch/MR push pipelines are
-suppressed. Node.js 22.13+ and Windows PowerShell are required; Electron's binary
+branch, merge-request and tag pipelines. No runner is registered yet, so `verify`
+is manual until the CI/CD variable `WINDOWS_RUNNER_READY` is `true`; until then a
+pipeline waits for someone to start it instead of staying pending. Duplicate
+branch/MR push pipelines are suppressed. Node.js 22.13+ and Windows PowerShell are required; Electron's binary
 is not downloaded for verification. See [Windows ARM64 runner setup](WINDOWS-ARM64-RUNNER.md)
 for account isolation, prerequisites, registration and the first-run checklist.
 No runner or service is provisioned by committing the pipeline.

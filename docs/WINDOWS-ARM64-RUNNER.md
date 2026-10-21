@@ -117,7 +117,11 @@ must capture only the application's own window.
 
 ## Pipeline behavior and acceptance
 
-`verify` runs automatically on branch pushes, merge requests and tags. An open MR
+Until a runner is registered, `verify` is a manual job: with nothing to pick it
+up, an automatic one left every push with a pipeline pending forever. After
+registering the runner, set the CI/CD variable `WINDOWS_RUNNER_READY` to `true`
+(Settings > CI/CD > Variables); from then on `verify` runs automatically on
+branch pushes, merge requests and tags. An open MR
 suppresses its duplicate branch **push** pipeline, using `CI_OPEN_MERGE_REQUESTS`.
 Manual or triggered branch pipelines still work.
 [GitLab workflow rules](https://docs.gitlab.com/ci/yaml/workflow/).
