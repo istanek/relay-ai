@@ -25,6 +25,7 @@ import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { request } from "node:https";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { releaseCommit } from "./release-stamp.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2), dry = args.includes("--dry"), replace = args.includes("--replace");
@@ -82,6 +83,13 @@ const project = await call("");
 console.log(`Project ${project.path_with_namespace} (id ${project.id}), tag ${tag}, ${files.length} files, notes ${notesPath}${dry ? " [dry run]" : ""}`);
 const tags = await call(`/repository/tags/${encodeURIComponent(tag)}`).catch(() => null);
 if (!tags) { console.error(`Tag ${tag} is not on the remote yet. Push it first.`); process.exit(2); }
+// The installers name the commit they were built from (scripts/release-stamp.mjs); it has to be the tag's. Builds
+// from before the stamp name none, and only a warning can be given for those.
+const payloads = files.filter(file => /manifest-[^\\/]+\.json$/.test(file)).map(file => JSON.parse(readFileSync(file, "utf8")));
+const built = releaseCommit(payloads);
+if (built && built !== tags.commit?.id) { console.error(`These installers were built from ${built}, but ${tag} is ${tags.commit?.id}. Publish the build of the tagged commit.`); process.exit(2); }
+if (payloads.some(payload => payload.dirty)) { console.error(`These installers were built with uncommitted changes; a release is a commit.`); process.exit(2); }
+if (!built) console.warn(`The manifests do not say which commit they were built from; nothing ties these installers to ${tag}.`);
 const existing = await call(`/releases/${encodeURIComponent(tag)}`).catch(() => null);
 if (existing && !replace) { console.error(`Release ${tag} already exists (${existing.assets?.links?.length ?? 0} links). Releases are immutable here; bump the version instead, or pass --replace to overwrite this one deliberately.`); process.exit(2); }
 if (existing) console.log(`Replacing the published ${tag} (${existing.assets?.links?.length ?? 0} links): stored files are overwritten and whoever downloaded the old build has different bytes under the same version.`);

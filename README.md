@@ -258,8 +258,10 @@ The release process builds into `.next-release`, stages an explicit set of runti
 files, installs the target architecture's locked native dependencies with integrity
 verification, checks for private data/known build credentials, then writes artifacts,
 file manifests and `SHA256SUMS.txt` to `dist/`. It leaves the normal `.next` app build
-and user profiles intact. `--skip-build` reuses a release build and is intended only
-for retrying packaging without source changes.
+and user profiles intact. `--skip-build` reuses a release build for retrying
+packaging, and is refused unless that build's stamp names this version and the same
+runtime sources. Each manifest records the commit and BUILD_ID it was built from;
+[releasing](docs/RELEASING.md) describes the versioned prepare/deliver scripts.
 
 Nothing removes local builds by itself: preview stages in `.release`, `.next-*`
 builds, old installers and test folders stay until deleted, at about 1 GB per

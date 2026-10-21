@@ -1,0 +1,149 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { buildStampProblems, releaseCommit, sourceIdentity, writeBuildStamp } from "../scripts/release-stamp.mjs";
+import { prepareStage } from "../scripts/prepare-release-stage.mjs";
+import { deliverRelease } from "../scripts/deliver-release.mjs";
+import { tempWorkspace } from "./helpers.mjs";
+
+const write = (path, text) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); };
+const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
+
+/** A one-commit checkout with the files a stage needs. */
+function checkout(t) {
+  const temp = tempWorkspace(); t.after(() => temp.cleanup());
+  const root = join(temp.path, "repo");
+  const git = (...args) => {
+    const result = spawnSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args],
+      { cwd: root, encoding: "utf8", windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  write(join(root, "package.json"), JSON.stringify({ name: "spark-chat", version: "9.9.9" }));
+  write(join(root, "package-lock.json"), JSON.stringify({ packages: { "": {} } }));
+  write(join(root, "next.config.ts"), "const nextConfig: NextConfig = {\n  output: \"standalone\",\n};\n");
+  write(join(root, "lib", "a.ts"), "export const a = 1;\n");
+  write(join(root, "docs", "guide.md"), "# Guide\n");
+  write(join(root, "Start-Local-Fix.cmd"), "@echo off\r\n");
+  write(join(root, "node_modules", "pkg", "index.js"), "module.exports = 1;\n");
+  write(join(root, ".gitignore"), "node_modules/\n.release/\n.next-release/\n");
+  git("init", "-q"); git("add", "-A"); git("commit", "-q", "-m", "fixture");
+  return { root, temp, git, head: git("rev-parse", "HEAD") };
+}
+
+test("a build is stamped with its commit, and --skip-build is refused once the runtime sources change", t => {
+  const { root, git, head } = checkout(t);
+  const buildDir = join(root, ".next-release");
+  write(join(buildDir, "BUILD_ID"), "build-one");
+  const identity = sourceIdentity(root);
+  assert.equal(identity.commit, head); assert.equal(identity.dirty, false); assert.match(identity.sourceDigest, /^[a-f0-9]{64}$/);
+  assert.deepEqual(buildStampProblems(buildDir, identity, "9.9.9"), [`${buildDir} has no relay-build.json: it was built before builds were stamped, or by another script`]);
+  const stamp = writeBuildStamp(buildDir, identity, "9.9.9");
+  assert.equal(stamp.commit, head); assert.equal(stamp.buildId, "build-one");
+  assert.deepEqual(buildStampProblems(buildDir, sourceIdentity(root), "9.9.9"), []);
+
+  // Docs are not in the installer: editing and committing them leaves the build valid.
+  write(join(root, "docs", "guide.md"), "# Guide\n\nFinal checks: all passed.\n");
+  assert.equal(sourceIdentity(root).dirty, false);
+  git("commit", "-q", "-am", "notes");
+  assert.deepEqual(buildStampProblems(buildDir, sourceIdentity(root), "9.9.9"), []);
+
+  write(join(root, "lib", "a.ts"), "export const a = 2;\n");
+  const changed = sourceIdentity(root);
+  assert.equal(changed.dirty, true);
+  assert.match(buildStampProblems(buildDir, changed, "9.9.9").join(), /runtime sources changed since it was built \(built at [a-f0-9]{12}, now [a-f0-9]{12} with uncommitted changes\)/);
+  write(join(root, "lib", "a.ts"), "export const a = 1;\n");
+  // The case that would have shipped 1.5.0 code as 2.1.0.
+  assert.match(buildStampProblems(buildDir, sourceIdentity(root), "9.9.10").join(), /it was built as 9\.9\.9, this is 9\.9\.10/);
+  write(join(buildDir, "BUILD_ID"), "build-two");
+  assert.match(buildStampProblems(buildDir, sourceIdentity(root), "9.9.9").join(), /stamp is for BUILD_ID build-one, the folder holds build-two/);
+});
+
+test("a folder inside another checkout does not borrow that checkout's commit", t => {
+  const temp = tempWorkspace(); t.after(() => temp.cleanup());
+  write(join(temp.path, "lib", "a.ts"), "export const a = 1;\n");
+  assert.deepEqual(sourceIdentity(temp.path), { commit: null, dirty: null, sourceDigest: null, from: null });
+  write(join(temp.path, ".next-release", "BUILD_ID"), "x");
+  writeBuildStamp(join(temp.path, ".next-release"), sourceIdentity(temp.path), "9.9.9");
+  assert.match(buildStampProblems(join(temp.path, ".next-release"), sourceIdentity(temp.path), "9.9.9").join(), /source cannot be compared/);
+});
+
+test("the release script stamps every build, checks the stamp before --skip-build and puts it in each manifest", () => {
+  const source = readFileSync(new URL("../scripts/release.mjs", import.meta.url), "utf8");
+  assert.match(source, /"build"\], \{ env \}\);\n.*\n\s+writeBuildStamp\(buildDir, identity, manifest\.version\);/);
+  assert.match(source, /buildStampProblems\(buildDir, identity, manifest\.version\);\n\s+if \(problems\.length\) throw new Error\(`--skip-build refused/);
+  assert.equal(source.match(/platform, arch, \.\.\.origin, files/g).length, 2, "both manifest writes carry commit and BUILD_ID");
+});
+
+test("a prepared stage names its commit, hard-links node_modules and refuses uncommitted runtime changes", t => {
+  const { root, head } = checkout(t);
+  write(join(root, "lib", "a.ts"), "export const a = 2;\n");
+  assert.throws(() => prepareStage({ root, name: "stage", log: () => {} }), /Uncommitted runtime changes[\s\S]*lib\/a\.ts/);
+  assert.equal(existsSync(join(root, ".release", "stage")), false);
+  write(join(root, "lib", "a.ts"), "export const a = 1;\n");
+
+  const { dest, record } = prepareStage({ root, name: "stage", log: () => {} });
+  assert.equal(record.commit, head); assert.equal(record.dirty, false); assert.equal(record.version, "9.9.9");
+  assert.deepEqual(record.files.map(file => file.path), ["docs/guide.md", "lib/a.ts", "next.config.ts", "package-lock.json", "package.json"]);
+  assert.equal(existsSync(join(dest, "Start-Local-Fix.cmd")), false, "root launchers stay behind");
+  assert.match(readFileSync(join(dest, "next.config.ts"), "utf8"), /turbopack: \{ root: process\.cwd\(\) \},\n {2}outputFileTracingRoot: process\.cwd\(\),/);
+  assert.equal(statSync(join(dest, "node_modules", "pkg", "index.js")).ino, statSync(join(root, "node_modules", "pkg", "index.js")).ino, "hard-linked, not copied");
+  assert.deepEqual(JSON.parse(readFileSync(join(root, ".release", "stage-source-proof.json"), "utf8")), record);
+
+  const identity = sourceIdentity(dest);
+  assert.deepEqual(identity, { commit: head, dirty: false, sourceDigest: record.sourceDigest, from: "release-source.json" });
+  write(join(dest, "lib", "a.ts"), "export const a = 3;\n");
+  assert.equal(sourceIdentity(dest).dirty, true, "a stage edited after preparation is not its commit any more");
+  assert.throws(() => prepareStage({ root, name: "stage", log: () => {} }), /already exists/);
+
+  write(join(root, "lib", "new.ts"), "export const b = 1;\n");
+  const preview = prepareStage({ root, name: "preview", allowDirty: true, log: () => {} });
+  assert.equal(preview.record.dirty, true);
+  assert.ok(existsSync(join(preview.dest, "lib", "new.ts")), "a preview carries the uncommitted work");
+});
+
+test("delivery copies only the installers of the stage's commit and BUILD_ID, and never over a delivered release", t => {
+  const { root, head } = checkout(t);
+  const stage = join(root, ".release", "relay-ai-9.9.9-build"), dist = join(stage, "dist");
+  write(join(stage, "release-source.json"), JSON.stringify({ version: "9.9.9", commit: head, dirty: false, files: [] }));
+  write(join(stage, ".next-release", "BUILD_ID"), "build-one\n");
+  write(join(stage, "tests", ".tmp", "release-arch-proof.json"), JSON.stringify({ passed: true, architectures: [{ arch: "arm64", passed: true }, { arch: "x64", passed: true }] }));
+  const sums = [];
+  for (const arch of ["arm64", "x64"]) {
+    const name = `Relay-AI-9.9.9-windows-${arch}-setup.exe`, bytes = Buffer.from(`installer ${arch}`);
+    write(join(dist, name), bytes); write(join(dist, `${name}.blockmap`), "map"); sums.push(`${sha256(bytes)}  ${name}`);
+    write(join(dist, `manifest-win32-${arch}.json`), JSON.stringify({ version: "9.9.9", platform: "win32", arch, commit: head, dirty: false, buildId: "build-one", files: [] }));
+  }
+  write(join(dist, "SHA256SUMS.txt"), sums.join("\n") + "\n");
+  write(join(dist, "builder-debug.yml"), "not delivered");
+  const manifest = arch => join(dist, `manifest-win32-${arch}.json`), original = readFileSync(manifest("x64"));
+  const refused = (pattern, edit) => {
+    edit(); assert.throws(() => deliverRelease({ root }), pattern);
+    assert.equal(existsSync(join(root, "dist", "9.9.9")), false, "nothing is delivered before every check passed");
+    writeFileSync(manifest("x64"), original);
+  };
+  refused(/record different commits/, () => writeFileSync(manifest("x64"), JSON.stringify({ ...JSON.parse(original), commit: "0".repeat(40) })));
+  refused(/manifest-win32-x64\.json is BUILD_ID build-zero, the stage is build-one/, () => writeFileSync(manifest("x64"), JSON.stringify({ ...JSON.parse(original), buildId: "build-zero" })));
+  refused(/Relay-AI-9\.9\.9-windows-x64-setup\.exe does not match SHA256SUMS\.txt/, () => write(join(dist, "Relay-AI-9.9.9-windows-x64-setup.exe"), "swapped"));
+  write(join(dist, "Relay-AI-9.9.9-windows-x64-setup.exe"), "installer x64");
+
+  const proof = deliverRelease({ root });
+  assert.equal(proof.commit, head); assert.equal(proof.buildId, "build-one");
+  assert.deepEqual(proof.files.map(file => file.file).sort(), ["Relay-AI-9.9.9-windows-arm64-setup.exe", "Relay-AI-9.9.9-windows-arm64-setup.exe.blockmap",
+    "Relay-AI-9.9.9-windows-x64-setup.exe", "Relay-AI-9.9.9-windows-x64-setup.exe.blockmap", "SHA256SUMS.txt", "manifest-win32-arm64.json", "manifest-win32-x64.json"]);
+  assert.deepEqual(JSON.parse(readFileSync(join(root, ".release", "release-9.9.9-delivery-proof.json"), "utf8")), proof);
+  assert.throws(() => deliverRelease({ root }), /already exists; a delivered release is not overwritten/);
+
+  rmSync(join(root, "dist", "9.9.9"), { recursive: true });
+  write(join(stage, "release-source.json"), JSON.stringify({ version: "9.9.9", commit: head, dirty: true, files: [] }));
+  assert.throws(() => deliverRelease({ root }), /prepared with uncommitted changes/);
+});
+
+test("all manifests of a release must name one commit", () => {
+  assert.equal(releaseCommit([{ commit: "a".repeat(40) }, { commit: "a".repeat(40) }]), "a".repeat(40));
+  assert.equal(releaseCommit([{}, {}]), null, "builds from before the stamp name none");
+  assert.throws(() => releaseCommit([{ commit: "a".repeat(40) }, { commit: "b".repeat(40) }]), /record different commits/);
+});

@@ -14,6 +14,33 @@ Results that should not ship belong in a file the bundler does not read. Line
 endings do not count as a change: the bundler and the test read both documents as
 LF, and `.gitattributes` checks text out as LF (batch files as CRLF).
 
+## From a commit to dist/<version>
+
+The release scripts used to live in `.release`, which is gitignored, one copy per
+version with this computer's path written in; nobody else could reproduce a
+release and no installer named its commit. The versioned flow, for a release:
+
+1. Commit everything, then `node scripts/prepare-release-stage.mjs`. It copies the
+   tracked files into a fresh `.release/relay-ai-<version>-build`, hard-links
+   `node_modules`, isolates the Next tracing root and writes `release-source.json`
+   (commit, file hashes). It refuses uncommitted runtime changes; a preview of
+   work in progress uses `--name=<stage> --allow-dirty`.
+2. In the stage: `npm run dist`, then `node scripts/audit-release-architecture.mjs`.
+   `scripts/release.mjs` writes `.next-release/relay-build.json` (version, commit,
+   source digest, BUILD_ID) after building, and puts commit, BUILD_ID and whether
+   the tree was dirty into every `manifest-*.json`.
+3. In the checkout: `node scripts/deliver-release.mjs`. It copies the installers to
+   `dist/<version>` only when every manifest names the stage's commit and BUILD_ID,
+   the checksums match and the architecture audit passed, and never overwrites.
+4. `node scripts/publish-gitlab-release.mjs` refuses installers whose manifests name
+   a commit other than the tag's, or a dirty tree.
+
+`--skip-build` repackages an existing `.next-release` only when its stamp matches:
+same version, same BUILD_ID, and the same runtime sources (`app`, `lib`, `electron`,
+`extensions`, `public`, `build` and the root config files, compared by content, so a
+docs-only commit does not force a rebuild). A build without a stamp, such as any
+made before this, is refused.
+
 `scripts/release.mjs` creates separate architecture-specific artifacts and verifies
 the native canvas/sharp dependencies against `package-lock.json` integrity values.
 Windows x64 and ARM64 can both be packaged on a Windows host. macOS DMG/ZIP builds
