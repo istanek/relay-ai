@@ -51,7 +51,7 @@ test("turning off the final review keeps routing and request checks, and suggest
   assert.notEqual(await content(ctx, "An ordinary page."), null, "and the content check");
   assert.ok(purposes.length >= 2, JSON.stringify(purposes));
   // The completion gate reads the review switch, not Jev as a whole.
-  assert.match(readFileSync(new URL("../lib/runLoopCompletion.ts", import.meta.url), "utf8"), /if \(jevEnabled\("review"\) && ctx\.runId && !codingReviewApplicability/);
+  assert.match(readFileSync(new URL("../lib/runLoopCompletion.ts", import.meta.url), "utf8"), /const reviewable = jevEnabled\("review"\) && ctx\.runId && !codingReviewApplicability/);
 });
 
 test("each of the other two parts can be turned off on its own", async () => {

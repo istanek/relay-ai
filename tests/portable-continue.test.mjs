@@ -17,9 +17,12 @@ test("Continue sends what Relay AI sends: the reviewer's points when it held the
     detail: "The answer claims the driver was installed; no install appears in the evidence.", inputHash: "x", ms: 1, usage: null } }) };
   assert.match(continuePrompt(held), /no install appears in the evidence/);
   assert.equal(runNotice({ status: "stopped", error: "", receipt: "" })?.title, "Stopped");
-  // Relay AI's own Continue uses the same sentence, from the same place.
-  assert.match(read("app/page.tsx"), /import \{ CONTINUE_PROMPT \} from "@\/lib\/reviewPresentation";/);
+  // Relay AI's own Continue uses the same sentence, from the same place: lib/continuePrompt.ts, which
+  // lib/reviewPresentation.ts re-exports for Fixer.
+  assert.match(read("app/page.tsx"), /import \{ CONTINUE_PROMPT, isContinuePrompt \} from "@\/lib\/continuePrompt";/);
   assert.doesNotMatch(read("app/page.tsx"), /const CONTINUE_PROMPT = /);
+  assert.match(read("lib/reviewPresentation.ts"), /import \{ CONTINUE_PROMPT, REVIEW_CONTINUE_LEAD \} from "\.\/continuePrompt";[\s\S]*export \{ CONTINUE_PROMPT \};/);
+  assert.doesNotMatch(read("lib/reviewPresentation.ts"), /const CONTINUE_PROMPT = /);
 });
 
 test("a finished Fixer run says what happened and offers Continue on the latest turn, as the same task", () => {

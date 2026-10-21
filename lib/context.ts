@@ -509,8 +509,11 @@ export function requiredInputReserve(conversationId: string, _requestIndex: numb
   // planned reserve can be those few dozen tokens short of it. The compacted envelope a rebuilt or refitted memory leaves
   // even without room (compact()) is such overhead too.
   const overhead = framing + (optional === undefined ? 0 : ENVELOPE_TOKENS);
-  const unpaid = Math.ceil(Math.max(0, overhead - (optional === undefined ? 0 : memoryReserve)) / pressure);
-  return Math.min(reserve + unpaid, Math.max(reserve, limit - responseReserve));
+  const unpaid = Math.max(0, overhead - (optional === undefined ? 0 : memoryReserve));
+  // One rounding for the whole input: rounding the overhead up separately cost the response a token whenever both
+  // parts had a fraction (2026-10-21, a 1974-token response where 1975 were free).
+  const withOverhead = toolTokens + 1024 + Math.ceil((inputTokens + memoryReserve + unpaid) / pressure);
+  return Math.min(withOverhead, Math.max(reserve, limit - responseReserve));
 }
 
 /**

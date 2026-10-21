@@ -1,4 +1,5 @@
 import test, { afterEach } from 'node:test';
+import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { tempWorkspace, useProvider } from './helpers.mjs';
@@ -260,12 +261,18 @@ test('a coding worker inherits its parent turn\'s pin: no private browser, no br
 
 test('in a pinned turn fetch_page is labelled as a separate logged-out copy, and a browser-driving MCP server is refused', async t => {
   const f = setup();
-  // A public address literal: the label is under test here, not name resolution.
-  t.mock.method(globalThis, 'fetch', async () => new Response('Plain fixture text', { headers: { 'content-type': 'text/plain' } }));
-  const pinned = await executeTool('fetch_page', { url: 'https://93.184.215.14/page.txt' }, f.context);
+  // A local page the user's own message names: fetch_page reaches loopback only then (lib/pageFetch.ts). The label is
+  // under test here, not the network boundary.
+  const server = createServer((_request, response) => { response.writeHead(200, { 'content-type': 'text/plain' }); response.end('Plain fixture text'); });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}/page.txt`;
+  // A new user turn while the Chrome tab is still selected keeps the turn pinned.
+  addMessage(f.chat.id, 'user', `Compare it with ${url}.`);
+  const pinned = await executeTool('fetch_page', { url }, f.context);
   assert.match(pinned.result.note, /separate, logged-out copy, not the user's selected Chrome tab or window/);
-  const other = createConversation('Research elsewhere', f.bot.id); addMessage(other.id, 'user', 'Read this page.');
-  const plain = await executeTool('fetch_page', { url: 'https://93.184.215.14/page.txt' }, { ...f.context, conversationId: other.id, runId: undefined, signal: undefined });
+  const other = createConversation('Research elsewhere', f.bot.id); addMessage(other.id, 'user', `Read ${url}.`);
+  const plain = await executeTool('fetch_page', { url }, { ...f.context, conversationId: other.id, runId: undefined, signal: undefined });
   assert.equal(plain.result.note, undefined, 'only a pinned turn gets the label');
   const { browserDriverServer } = await import('../lib/browserTarget.ts');
   assert.equal(browserDriverServer({ id: 'playwright', name: 'Playwright', command: 'npx', args: ['@playwright/mcp@0.0.41'] }), true);
