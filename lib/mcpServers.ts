@@ -4,9 +4,11 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
+import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { saveConfigValues } from "./credentials";
 import { combinedSignal } from "./limits";
 import { prepareMcpLaunch } from "./mcpRuntime";
+import { cancelMcpAuthorization, mcpOAuthAuthorization, mcpOAuthFetch, mcpOAuthProvider, mcpOAuthSecrets, mcpOAuthSignedIn, signOutMcp, startMcpAuthorization } from "./mcpOAuth";
 import { isSecretMarker } from "./secretStore";
 import { builtInMcpServers, EVERY_BUILT_IN_HIDDEN, hiddenBuiltInMcpServers, isBuiltInMcpServer } from "./mcpBuiltIn";
 import { savePictures, type McpPicture } from "./mcpImages";
@@ -58,26 +60,38 @@ function usable(server: McpServerConfig): McpServerConfig {
 }
 /** Never let a configured secret reach a message, wherever the text came from - an exception or the server's own output. */
 function redact(text: string) {
-  for (const server of mcpServers()) for (const value of [server.token, ...Object.values(server.env)]) if (value && value.length >= 4) text = text.replaceAll(value, "[redacted]");
+  const servers = mcpServers();
+  for (const server of servers) for (const value of [server.token, ...Object.values(server.env)]) if (value && value.length >= 4) text = text.replaceAll(value, "[redacted]");
+  for (const value of mcpOAuthSecrets(servers.filter(server => server.authentication === "oauth"))) text = text.replaceAll(value, "[redacted]");
   return text;
 }
+/** OAuth applies to remote servers; a sign-in is bound to the URL it was made for (lib/mcpOAuth.ts). */
+const usesOAuth = (server: McpServerConfig) => server.authentication === "oauth" && server.transport !== "stdio";
 function safeError(error: unknown) {
+  if (error instanceof UnauthorizedError) return "The server did not accept the saved sign-in. Sign in again: Settings → Accounts and MCP → MCP servers → Sign in.";
   let message = redact(error instanceof Error ? error.message : String(error));
   return message.slice(0, 600);
 }
 export function mcpRequirements(configured: McpServerConfig) {
   const server = usable(configured), missing = (server.requiredEnv || []).filter(name => !server.env[name]?.trim());
   if (server.authentication === "bearer" && !server.token) missing.push("Bearer token");
-  return { missing, oauth: server.authentication === "oauth" };
+  // oauth: still needs an OAuth sign-in, which only the user starts (Settings → Sign in).
+  return { missing, oauth: server.authentication === "oauth" && !(usesOAuth(server) && mcpOAuthSignedIn(server.id, server.url)) };
 }
 export function publicMcpServers() {
-  return mcpServers().map(usable).map(({ token, env, ...server }) => ({ ...server, tokenConfigured: Boolean(token), envNames: Object.keys(env),
+  return mcpServers().map(usable).map(({ token, env, ...server }) => {
+    const requirements = mcpRequirements({ ...server, token, env }), authorization = mcpOAuthAuthorization(server.id);
+    return { ...server, tokenConfigured: Boolean(token), envNames: Object.keys(env),
     // Addresses and other plain settings, so Settings can show and edit them. saveMcpServer keeps credential-shaped
     // names out of this list, and every other environment value stays where it is.
     publicEnvValues: Object.fromEntries((server.publicEnv || []).map(name => [name, env[name] ?? ""])),
-    ...mcpRequirements({ ...server, token, env }),
-    status: mcpRequirements({ ...server, token, env }).oauth ? "needs_oauth" : mcpRequirements({ ...server, token, env }).missing.length ? "needs_credentials" : sessions().has(server.id) ? "connected" : connecting().has(server.id) ? "connecting" : errors().has(server.id) ? "error" : "disconnected",
-    error: errors().get(server.id) || "", tools: sessions().get(server.id)?.toolCount ?? 0 }));
+    ...requirements,
+    // Whether a sign-in is saved and how the latest one went; never a token.
+    // A sign-in that completed earlier says nothing once its tokens were refused and forgotten.
+    oauthSignedIn: server.authentication === "oauth" && !requirements.oauth, authorization: authorization?.status === "connected" && requirements.oauth ? null : authorization,
+    status: requirements.oauth ? "needs_oauth" : requirements.missing.length ? "needs_credentials" : sessions().has(server.id) ? "connected" : connecting().has(server.id) ? "connecting" : errors().has(server.id) ? "error" : "disconnected",
+    error: errors().get(server.id) || "", tools: sessions().get(server.id)?.toolCount ?? 0 };
+  });
 }
 function text(value: unknown, name: string, max = 2048) { if (typeof value !== "string" || value.length > max || value.includes("\0")) throw new Error(`Invalid ${name}.`); return value.trim(); }
 export async function saveMcpServer(value: Record<string, unknown>, createOnly = false) {
@@ -132,13 +146,30 @@ export async function saveMcpServer(value: Record<string, unknown>, createOnly =
   const next = stored.some(item => item.id === id) ? stored.map(item => item.id === id ? server : item) : [...stored, server];
   saveConfigValues({ SPARK_MCP_SERVERS: Buffer.from(JSON.stringify(next)).toString("base64") });
   await disconnectMcp(id); errors().delete(id);
+  // A sign-in belongs to the address and method it was made for: tokens are never sent to an edited URL.
+  if (previous && usesOAuth(previous) && (!usesOAuth(server) || server.url !== previous.url)) await signOutMcp(id, previous.url);
 }
 export async function removeMcpServer(id: string) {
   // Removing a built-in has to be remembered, or the next read would merge it straight back in.
-  const hidden = hiddenBuiltInMcpServers();
+  const hidden = hiddenBuiltInMcpServers(), previous = mcpServers().find(server => server.id === id);
   saveConfigValues({ SPARK_MCP_SERVERS: Buffer.from(JSON.stringify(storedMcpServers().filter(server => server.id !== id))).toString("base64"),
     ...(isBuiltInMcpServer(id) && !hidden.includes(id) ? { SPARK_MCP_HIDDEN: [...hidden, id].join(",") } : {}) });
   await disconnectMcp(id); errors().delete(id);
+  if (previous && usesOAuth(previous)) await signOutMcp(id, previous.url);
+}
+/** Settings → Sign in: opens the server's sign-in page; a completed sign-in drops any session made without it. */
+export async function startMcpSignIn(id: string) {
+  const server = mcpServers().find(item => item.id === id);
+  if (!server || !usesOAuth(server)) throw new Error("This server is not set to OAuth sign-in. Edit it and choose OAuth sign-in first.");
+  return startMcpAuthorization(server, async () => { await disconnectMcp(id); errors().delete(id); });
+}
+export function cancelMcpSignIn(id: string) { cancelMcpAuthorization(id); }
+/** Settings → Sign out: forgets the tokens on this device and asks the server to revoke them where it offers that. */
+export async function signOutMcpServer(id: string) {
+  const server = mcpServers().find(item => item.id === id);
+  if (!server) throw new Error("This MCP server is no longer configured.");
+  await disconnectMcp(id); errors().delete(id);
+  return signOutMcp(id, server.url);
 }
 export async function disconnectMcp(id?: string) {
   for (const key of id ? [id] : new Set([...sessions().keys(), ...connecting().keys()])) generations().set(key, (generations().get(key) || 0) + 1);
@@ -153,7 +184,7 @@ async function connection(id: string, signal?: AbortSignal): Promise<Session> {
   if (!configured) throw new Error("This MCP server is disabled or no longer configured.");
   const server = usable(configured);
   const requirements = mcpRequirements(server);
-  if (requirements.oauth) throw new Error("OAuth sign-in is not supported yet. The server is saved in Settings → Accounts and MCP → MCP servers, but is not connected.");
+  if (requirements.oauth) throw new Error(`${server.name} needs you to sign in: Settings → Accounts and MCP → MCP servers → ${server.name} → Sign in. Do not send credentials in chat.`);
   if (requirements.missing.length) throw new Error(`Add ${requirements.missing.join(", ")} in Settings → Accounts and MCP → MCP servers → ${server.name}. Do not send credentials in chat.`);
   const fingerprint = createHash("sha256").update(JSON.stringify(server)).digest("hex");
   const current = sessions().get(id); if (current?.fingerprint === fingerprint) return current;
@@ -171,12 +202,14 @@ async function connection(id: string, signal?: AbortSignal): Promise<Session> {
       const launch = server.transport === "stdio" ? await prepareMcpLaunch(server, setupSignal) : null;
       setupSignal.throwIfAborted();
       const auth: Record<string, string> = server.token ? { Authorization: `Bearer ${server.token}` } : {};
-      const secureFetch: typeof fetch = (url, init) => fetch(url, { ...init, redirect: "error" });
+      // A signed-in server gets its tokens from the provider, which refreshes them on a 401 and never starts a sign-in.
+      const oauth = usesOAuth(server) ? { authProvider: mcpOAuthProvider(server.id, server.url) } : {};
+      const secureFetch: typeof fetch = usesOAuth(server) ? mcpOAuthFetch(server.id, server.url) : (url, init) => fetch(url, { ...init, redirect: "error" });
       const transport = server.transport === "stdio" ? new ManagedStdioTransport({
         command: launch!.command, args: launch!.args,
         ...(server.cwd ? { cwd: server.cwd } : {}), env: launch!.env, stderr: "pipe", maxBufferSize: 4 * 1024 * 1024,
-      }) : server.transport === "sse" ? new SSEClientTransport(new URL(server.url), { requestInit: { headers: auth, redirect: "error" }, fetch: secureFetch })
-        : new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers: auth, redirect: "error" }, fetch: secureFetch, reconnectionOptions: { maxRetries: 0, maxReconnectionDelay: 1000, initialReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1 } });
+      }) : server.transport === "sse" ? new SSEClientTransport(new URL(server.url), { requestInit: { headers: auth, redirect: "error" }, fetch: secureFetch, ...oauth })
+        : new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers: auth, redirect: "error" }, fetch: secureFetch, ...oauth, reconnectionOptions: { maxRetries: 0, maxReconnectionDelay: 1000, initialReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1 } });
       // A local server that dies on startup says why on stderr and nothing at all over the protocol, where the client
       // reports only "Connection closed". Keep the last lines so the error can carry them.
       if (transport instanceof StdioClientTransport) transport.stderr?.on("data", chunk => {
@@ -189,7 +222,10 @@ async function connection(id: string, signal?: AbortSignal): Promise<Session> {
     } catch (error) {
       await client.close().catch(() => {});
       const said = redact(stderr.join("")).split(/[\r\n]+/).map(line => line.trim()).filter(Boolean).slice(-3).join(" · ").slice(0, 400);
-      const detail = said ? `${safeError(error)} — the server said: ${said}` : safeError(error);
+      // The saved sign-in no longer works (a refresh the server refused or could not answer): only the user can sign in again.
+      const unauthorized = usesOAuth(server) && (error instanceof UnauthorizedError || /\b401\b|client information must be saveable/i.test(error instanceof Error ? error.message : ""));
+      const detail = unauthorized ? `${server.name} did not accept the saved sign-in. Sign in again: Settings → Accounts and MCP → MCP servers → ${server.name} → Sign in.`
+        : said ? `${safeError(error)} — the server said: ${said}` : safeError(error);
       errors().set(id, detail); throw new Error(detail);
     }
     finally { if (opening().get(id) === client) opening().delete(id); if (controllers().get(id) === controller) controllers().delete(id); }

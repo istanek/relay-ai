@@ -352,6 +352,13 @@ Install a skill (a packaged set of instructions) or connect an MCP server, and i
 available to the bots you give them to. The agent can install these itself, with your approval,
 from documentation it has actually read.
 
+**Servers that sign in with OAuth** (most hosted ones) show **Sign in** in Settings > Accounts and
+MCP. It opens the server's own sign-in page in your browser; when you approve, the app registers
+itself with the server and keeps the tokens encrypted on this computer, renewing them as they expire.
+Nothing is typed into the chat. A server whose sign-in does not let apps register themselves, or does
+not use PKCE, says so and stays unconnected; use a bearer token if it offers one. **Sign out** forgets
+the tokens here and asks the server to revoke them. Sign-in needs the desktop app.
+
 **ComfyUI is already there.** Settings > Accounts and MCP lists it, pointed at the usual
 `http://127.0.0.1:8188`. Start ComfyUI, choose Connect, and the app fetches what the server needs on
 its own; nothing is downloaded before that. If yours runs on another machine or port, change the

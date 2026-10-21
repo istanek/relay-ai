@@ -51,7 +51,7 @@ test("Missing credentials save editable requirements; retry preserves secrets an
   await assert.rejects(registerMcpFromAgent({ ...input, args: ["different.js"] }, root), /preserved/); assert.equal(mcpServers()[0].env.SERVICE_API_KEY, "fixture-private-value");
 });
 
-test("Remote bearer and unsupported OAuth servers remain saved but never claim connection", async () => {
+test("Remote bearer and OAuth servers without a token or sign-in remain saved but never claim connection", async () => {
   const root = setup();
   for (const authentication of ["bearer", "oauth"]) {
     const result = await registerMcpFromAgent({ id: authentication, name: authentication, transport: "http", url: "http://127.0.0.1:1/mcp", authentication }, root);

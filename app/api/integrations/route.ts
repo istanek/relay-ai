@@ -1,6 +1,6 @@
 import { db } from "@/lib/db";
 import { sameOriginJson } from "@/lib/http";
-import { publicMcpServers, saveMcpServer, removeMcpServer, listMcpTools } from "@/lib/mcpServers";
+import { publicMcpServers, saveMcpServer, removeMcpServer, listMcpTools, startMcpSignIn, cancelMcpSignIn, signOutMcpServer } from "@/lib/mcpServers";
 import { addSkill, listSkills, skillsHome, updateSkill, removeSkill, previewSkill } from "@/lib/skills";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,7 +15,11 @@ export async function POST(request: Request) {
     const body = await request.json();
     if (body.action === "browse") { const folder = await picker()?.(String(body.path || skillsHome() || "")); return Response.json({ folder: folder ?? null }, { headers }); }
     if (body.action === "read-skill") return Response.json(previewSkill(String(body.id), typeof body.file === "string" ? body.file : undefined), { headers });
+    if (body.action === "mcp-oauth-cancel") { cancelMcpSignIn(String(body.id)); return Response.json(summary(), { headers }); }
+    // A completed sign-in or a sign-out replaces the server's session, so neither runs under an active agent.
     if (db().prepare("SELECT id FROM runs WHERE status = 'running' LIMIT 1").get()) return Response.json({ error: "Finish or stop active agents before changing integrations." }, { status: 409 });
+    if (body.action === "mcp-oauth-start") { const started = await startMcpSignIn(String(body.id)); return Response.json({ ...summary(), authorizationUrl: started.authorizationUrl }, { headers }); }
+    if (body.action === "mcp-oauth-signout") { const result = await signOutMcpServer(String(body.id)); return Response.json({ ...summary(), revoked: result.revoked }, { headers }); }
     if (body.action === "save-mcp") await saveMcpServer(body.server);
     else if (body.action === "remove-mcp") await removeMcpServer(String(body.id));
     else if (body.action === "test-mcp") { const tools = await listMcpTools(String(body.id), request.signal); return Response.json({ ...summary(), tools: tools.map(tool => ({ name: tool.name, description: tool.description })) }, { headers }); }

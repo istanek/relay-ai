@@ -652,8 +652,30 @@ remain errors in the result.
 after user-requested setup. It refuses secret values in the agent-facing setup
 path, preserves an existing different configuration, and tests readiness by
 discovering tools rather than invoking a server action. Requirements needing
-credentials remain visibly incomplete. Generic MCP OAuth is **not implemented**;
-an OAuth configuration is saved as `needs_oauth`, not claimed connected.
+credentials remain visibly incomplete. An OAuth configuration is saved as
+`needs_oauth` and never claimed connected until the user signs in.
+
+[`lib/mcpOAuth.ts`](../lib/mcpOAuth.ts) implements MCP OAuth 2.1 sign-in for
+remote (HTTP/SSE) servers through the SDK's `auth()`. Settings → Sign in probes
+the server for its `WWW-Authenticate` challenge (resource metadata URL and
+scope), discovers the protected-resource (RFC 9728) and authorization-server
+(RFC 8414) metadata, refuses a server that does not advertise PKCE `S256` or
+whose endpoints are not HTTPS (plain HTTP only when the MCP server itself is on
+loopback), registers a public client (RFC 7591, `token_endpoint_auth_method:
+none`) for a one-use `http://127.0.0.1:<port>/callback` listener, and opens the
+authorization URL through the main-process bridge
+`__sparkChatOpenMcpAuthorization` (https, or http to loopback, only). The
+callback checks Host, path, one-use state and an RFC 9207 `iss`, then exchanges
+the code with the PKCE verifier and the RFC 8707 resource. Client registration,
+tokens and discovered metadata are one record per server in the settings table
+(`mcp_oauth.v1.<id>`), encrypted with the OS key store bridge that
+`lib/secretStore.ts` uses and bound to the exact MCP URL; without that store
+sign-in is refused. A connection only refreshes on 401 (serialized per server,
+so a rotating refresh token is spent once); it never registers a client or opens
+a browser, and a refused refresh leaves the server as `needs_oauth`. Editing the
+URL or authentication, Sign out and removal forget the record and attempt RFC
+7009 revocation. Not supported: servers without dynamic client registration
+(pre-registered client IDs), client ID metadata documents, and stdio servers.
 
 [`lib/mcpRuntime.ts`](../lib/mcpRuntime.ts) prepares private Node/npx or
 Python/uvx helper environments for recognized launchers. npm install scripts
