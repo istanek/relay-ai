@@ -6,6 +6,7 @@
  * Other providers can be selected independently of the chat model.
  */
 
+import { createHash } from "node:crypto";
 import { combinedSignal } from "./limits";
 import { sourcePageIssue, type SourcePageIssue } from "./sourcePageQuality";
 
@@ -97,6 +98,7 @@ async function searchBrave(query: string, count: number, key: string, signal?: A
     signal: combinedSignal(signal, TIMEOUT_MS),
   });
 
+  if (response.status === 401 || response.status === 403) throw new SearchKeyRejectedError("Brave Search rejected the API key. Check it in Settings.");
   if (!response.ok) throw new Error(`Brave returned ${response.status}.`);
   const data = await response.json().catch(() => null);
 
@@ -151,14 +153,34 @@ export function searchReady() {
     : provider === "searxng" ? Boolean(process.env.SEARCH_SEARXNG_URL) : true;
 }
 
+/** A 401/403 from a keyed provider: the credentials, not the query or the network. Only Settings can change that. */
+export class SearchKeyRejectedError extends Error {}
+/**
+ * A search key its provider refused. From 2026-10-19 the owner's Ollama key was refused on every research run, yet
+ * web_search stayed on offer, each call cost a round, and Settings and the capabilities strip still said search was ready.
+ * Remembered per provider and for that exact key (a hash of it, never the key), so a replaced key or another provider no
+ * longer matches, and saving search settings clears it (app/api/agent-settings). In memory: after a restart the first
+ * search finds out again, and falls back in that same call. On globalThis so every route bundle sees the same record.
+ */
+type KeyRejection = { fingerprint: string; since: number; message: string };
+const shared = globalThis as typeof globalThis & { sparkSearchKeyRejections?: Map<string, KeyRejection> };
+const keyRejections = () => shared.sparkSearchKeyRejections ??= new Map();
+const PROVIDER_KEYS: Record<string, string[]> = { ollama: ["SEARCH_OLLAMA_KEY"], google: ["SEARCH_SERPER_KEY"], "google-cse": ["SEARCH_GOOGLE_KEY", "SEARCH_GOOGLE_CX"], brave: ["SEARCH_BRAVE_KEY"] };
+const keyFingerprint = (provider: string) => createHash("sha256").update((PROVIDER_KEYS[provider] ?? []).map(name => process.env[name]?.trim() ?? "").join("\0")).digest("hex");
+export function searchKeyRejection(provider = searchProvider()): { provider: string; since: number; message: string } | null {
+  const known = keyRejections().get(provider);
+  return known && known.fingerprint === keyFingerprint(provider) ? { provider, since: known.since, message: known.message } : null;
+}
+export function clearSearchKeyRejections(): void { keyRejections().clear(); }
+
 async function searchGoogle(query: string, count: number, signal?: AbortSignal): Promise<SearchResult[]> {
   const key = process.env.SEARCH_SERPER_KEY;
   if (!key) throw new Error("Add a Serper API key in Settings to search Google.");
   const response = await fetch("https://google.serper.dev/search", { method: "POST", redirect: "error",
     headers: { "content-type": "application/json", "X-API-KEY": key }, body: JSON.stringify({ q: query, num: Math.max(1, Math.min(10, count)) }),
     signal: combinedSignal(signal, TIMEOUT_MS) });
-  if (!response.ok) throw new Error(response.status === 401 || response.status === 403 ? "Google search via Serper rejected the API key. Check it in Settings."
-    : response.status === 429 ? "Google search via Serper reached its quota or rate limit." : `Google search via Serper returned ${response.status}.`);
+  if (response.status === 401 || response.status === 403) throw new SearchKeyRejectedError("Google search via Serper rejected the API key. Check it in Settings.");
+  if (!response.ok) throw new Error(response.status === 429 ? "Google search via Serper reached its quota or rate limit." : `Google search via Serper returned ${response.status}.`);
   const data = await response.json();
   if (!Array.isArray(data.organic)) {
     if (data.organic === undefined && !data.message && !data.error && data.searchParameters) return [];
@@ -180,7 +202,10 @@ async function searchGoogleCse(query: string, count: number, signal?: AbortSigna
   if (!response.ok) {
     const reasons = data?.error?.errors?.map((item: { reason?: string }) => item?.reason) || [];
     if (response.status === 429 || reasons.some((reason: string) => /quota|limit/i.test(reason))) throw new Error("Google Custom Search quota or rate limit reached. Check the project's daily quota in Google Cloud.");
-    if (response.status === 400 || response.status === 401 || response.status === 403) throw new Error("Google Custom Search rejected this request. Check the API key, engine ID and existing API access in Google Cloud.");
+    if (response.status === 400 || response.status === 401 || response.status === 403) {
+      const message = "Google Custom Search rejected this request. Check the API key, engine ID and existing API access in Google Cloud.";
+      throw response.status === 400 ? new Error(message) : new SearchKeyRejectedError(message);
+    }
     throw new Error(`Google Custom Search returned ${response.status}.`);
   }
   if (!Array.isArray(data?.items)) {
@@ -207,9 +232,8 @@ export async function searchOllama(query: string, count = 6, signal?: AbortSigna
     requestSignal.throwIfAborted();
     throw new Error("Could not reach Ollama web search (connection failed).");
   }
-  if (!response.ok) throw new Error(response.status === 401 || response.status === 403
-    ? "Ollama web search rejected the API key. Check your Ollama account key in Settings."
-    : response.status === 429 ? "Ollama web search reached its quota or rate limit." : `Ollama web search returned ${response.status}.`);
+  if (response.status === 401 || response.status === 403) throw new SearchKeyRejectedError("Ollama web search rejected the API key. Check your Ollama account key in Settings.");
+  if (!response.ok) throw new Error(response.status === 429 ? "Ollama web search reached its quota or rate limit." : `Ollama web search returned ${response.status}.`);
   let data;
   try { data = await response.json(); }
   catch { requestSignal.throwIfAborted(); throw new Error("Ollama web search returned an invalid response."); }
@@ -225,7 +249,37 @@ export async function searchOllama(query: string, count = 6, signal?: AbortSigna
 
 export async function search(query: string, count = 6, signal?: AbortSignal): Promise<SearchResult[]> {
   const provider = searchProvider();
+  try { return await searchWith(provider, query, count, signal); } catch (error) {
+    // The first refusal is kept, with its time, until the key changes or search settings are saved.
+    if (error instanceof SearchKeyRejectedError && !searchKeyRejection(provider)) keyRejections().set(provider, { fingerprint: keyFingerprint(provider), since: Date.now(), message: error.message });
+    throw error;
+  }
+}
 
+/**
+ * web_search as the agent gets it: the selected provider, or DuckDuckGo while that provider's key stands rejected, with
+ * a note that says so. The note asks the model to tell the user once, because only Settings can fix it; the provider is
+ * never changed silently, and the result names the one that answered.
+ */
+export async function agentSearch(query: string, count = 6, signal?: AbortSignal): Promise<{ results: SearchResult[]; provider: string; note?: string }> {
+  const provider = searchProvider();
+  let rejected = searchKeyRejection(provider)?.message;
+  if (!rejected) {
+    try { return { results: await search(query, count, signal), provider }; } catch (error) {
+      if (!(error instanceof SearchKeyRejectedError)) throw error;
+      rejected = error.message;
+    }
+  }
+  try {
+    return { results: await searchDuckDuckGo(query, count, signal), provider: "duckduckgo",
+      note: `${rejected} These results come from DuckDuckGo instead. Tell the user once that the key needs replacing in Settings > Jev, X & search; do not retry ${provider}.` };
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw new Error(`${rejected} The DuckDuckGo fallback failed as well: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+async function searchWith(provider: string, query: string, count: number, signal?: AbortSignal): Promise<SearchResult[]> {
   if (provider === "ollama") return searchOllama(query, count, signal);
   if (provider === "google") return searchGoogle(query, count, signal);
   if (provider === "google-cse") return searchGoogleCse(query, count, signal);

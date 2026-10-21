@@ -15,7 +15,7 @@ import { assertTaskContractMutable, recordTaskContract, markTaskAction } from ".
 import type { BotProfile, BotHandoff } from "./botTypes";
 import { RECALL_PAGE_BYTES, recall, splitHandle } from "./observations";
 import { listAttachments, listMessages, listObservations, saveContract, savePlan, saveVerification } from "./db";
-import { fetchPage, search, searchProvider } from "./search";
+import { agentSearch, fetchPage } from "./search";
 import { editWorkspaceFile, editWorkspaceLines, listWorkspace, readWorkspaceFile, runWorkspaceCommand, searchWorkspace, workspaceRoot, writeWorkspaceFile } from "./workspace";
 import { boundedNumber } from "./limits";
 import type { Attachment, Emit, PlanStep, TaskContract } from "./types";
@@ -486,13 +486,14 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       return { result: { ...verificationForModel(result), ...(!result.passed ? { error: "Acceptance checks failed. Inspect the evidence, fix the cause and verify again." } : {}) }, detail: `${result.results.filter(check => check.passed).length}/${result.results.length} checks passed` };
     }
     case "web_search": {
-      const results = await search(args.query as string, args.count as number | undefined, context.signal);
+      // A provider whose key was refused answers through DuckDuckGo, with a note, instead of costing a round (lib/search.ts).
+      const { results, provider, note } = await agentSearch(args.query as string, args.count as number | undefined, context.signal);
       // On-demand import avoids the typesafe -> provider -> tools catalog initialization cycle.
       const { prioritizeSearchResults } = await import("./searchRelevance");
       const ranked = await prioritizeSearchResults(args.query as string, results, context);
       const jev = ranked.relevance.status === "ranked" ? " · Jev relevance ranked" : ranked.relevance.status === "skipped" ? ""
         : ` · Jev relevance ${ranked.relevance.status}; provider order kept`;
-      return { result: { query: args.query, provider: searchProvider(), ...ranked }, detail: `${args.query} - ${results.length} results${jev}` };
+      return { result: { query: args.query, provider, ...(note ? { note } : {}), ...ranked }, detail: `${args.query} - ${results.length} results${note ? " · DuckDuckGo fallback: search key rejected" : ""}${jev}` };
     }
     case "x_search": {
       const result = await withXResearchPass(() => searchX(args as XSearchArgs, context.signal));

@@ -167,6 +167,8 @@ export type ConnectionSettings = {
   ollamaDiscovery?: boolean;
   searchProvider: "duckduckgo" | "brave" | "searxng" | "google" | "google-cse" | "ollama";
   ollamaSearchKeyConfigured?: boolean;
+  /** The selected provider refused its saved key (lib/search.ts); web_search uses DuckDuckGo until it is replaced. Read-only. */
+  searchKeyRejected?: { provider: string; since: number; message: string };
   ollamaSearchApiKey?: string;
   removeOllamaSearchKey?: boolean;
   googleKeyConfigured?: boolean;

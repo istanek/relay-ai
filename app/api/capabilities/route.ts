@@ -1,6 +1,6 @@
 import { browserAvailable } from "@/lib/browserGuidance";
 import { listObservations } from "@/lib/db";
-import { canRenderPages, searchProvider, searchReady } from "@/lib/search";
+import { canRenderPages, searchKeyRejection, searchProvider, searchReady } from "@/lib/search";
 import { listWorkspace, workspaceRoot } from "@/lib/workspace";
 import { xSearchConfigured } from "@/lib/xSearch";
 
@@ -25,6 +25,14 @@ function workspaceNote() {
   }
 }
 
+/** A refused key is not "ready": searches then come from DuckDuckGo until the key is replaced (lib/search.ts). */
+function searchNote() {
+  const provider = searchProvider();
+  const label = provider === "google" ? "Google · Serper" : provider === "google-cse" ? "Google · Custom Search" : provider === "ollama" ? "Ollama" : provider;
+  if (searchKeyRejection(provider)) return `${label} key rejected · DuckDuckGo until replaced in Settings`;
+  return searchReady() ? label : "set up in Settings";
+}
+
 export async function GET(request: Request) {
   const conversationId = new URL(request.url).searchParams.get("conversation") ?? "";
   const observations = conversationId ? listObservations(conversationId) : [];
@@ -32,7 +40,7 @@ export async function GET(request: Request) {
 
   return Response.json({
     capabilities: [
-      { id: "search", icon: "search", label: "Web search", note: searchReady() ? searchProvider() === "google" ? "Google · Serper" : searchProvider() === "google-cse" ? "Google · Custom Search" : searchProvider() === "ollama" ? "Ollama" : searchProvider() : "set up in Settings", ready: searchReady() },
+      { id: "search", icon: "search", label: "Web search", note: searchNote(), ready: searchReady() && !searchKeyRejection() },
       { id: "x-search", icon: "search", label: "X.com", note: xSearchConfigured() ? "configured · read-only" : "set up in Settings", ready: xSearchConfigured() },
       {
         id: "pages",

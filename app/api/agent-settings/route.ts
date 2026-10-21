@@ -3,6 +3,7 @@ import { resolveEndpoint, type Endpoint } from "@/lib/provider";
 import { legacyRequested, localServerConnection } from "@/lib/localModelConnection";
 import { minimumLocalWindow, reservedInputTokens } from "@/lib/localWindowMinimum";
 import { clearModelContextCache } from "@/lib/modelContext";
+import { clearSearchKeyRejections } from "@/lib/search";
 import { log } from "@/lib/log";
 import type { HarnessSettings } from "@/lib/types";
 import { typeSafeKeyConfigured, saveConfigValues, validateApiKey } from "@/lib/credentials";
@@ -72,8 +73,9 @@ export async function POST(request: Request) {
     if (Object.keys(values).length) saveConfigValues(values, cleared);
     // LLAMA_MAX_CTX now copies the local connection's window (lib/connections.ts). Only this key's own value is logged, when it changes.
     if (mirrored !== undefined && mirrored !== String(previous ?? "")) log("info", "config.llama_max_ctx_mirrored", { previous, window: Number(mirrored) || null });
-    // A connection's URL, key or type may have changed what its models report.
-    if (body.connections !== undefined) clearModelContextCache();
+    // A connection's URL, key or type may have changed what its models report. A search key refused earlier gets
+    // another chance too: the owner may have fixed the account rather than replaced the key (lib/search.ts).
+    if (body.connections !== undefined) { clearModelContextCache(); clearSearchKeyRejections(); }
     saveHarnessSettings(settings);
     return Response.json({ settings, connections: connectionSettings(), typeSafeKeyConfigured: typeSafeKeyConfigured(), ...keys() }, { headers: { "cache-control": "no-store" } });
   } catch (error) { return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 }); }
