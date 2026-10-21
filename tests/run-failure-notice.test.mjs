@@ -45,4 +45,8 @@ test("an explained blocker leads with the setting or boundary that blocked it", 
   assert.deepEqual(runNotice(run([{ tool: "read_file", class: "policy", detail: "Path is outside the workspace." }, { tool: "fetch_page", class: "transient", detail: "example.com returned 503." }])),
     { tone: "warning", title: "Blocked by a boundary", message: "Path is outside the workspace.", canContinue: true });
   assert.equal(runNotice(run([])), null, "a blocker the answer explains itself keeps no banner, as before");
+  // Review 2026-10-21: a path refused early in a run that ended on a login page named the wrong cause.
+  const passed = { tool: "read_file", class: "policy", detail: "Path is outside the workspace.", recovered: true };
+  assert.equal(runNotice(run([passed])), null, "a refusal a later call of the same tool got past does not lead the banner");
+  assert.equal(runNotice(run([{ tool: "web_search", class: "configuration", detail: key }, passed])).title, "Blocked by a setting", "the one still standing does");
 });

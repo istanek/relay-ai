@@ -267,7 +267,8 @@ export type RunReceipt = {
   /** background: left running by run_command (its run stops it), so the tool result has no exit code. */
   commands: { command: string; exitCode: number | null; timedOut: boolean; cancelled: boolean; background?: boolean }[];
   sources: { url: string; title: string }[];
-  failures: { tool: string; class: string; detail: string }[];
+  /** recovered: a later call of the same tool in this run succeeded. */
+  failures: { tool: string; class: string; detail: string; recovered?: true }[];
   contract: TaskContract | null; verification: Verification | null; semanticReview: SemanticReview | null; stats: RunStats | null;
 };
 export type AgentRun = {

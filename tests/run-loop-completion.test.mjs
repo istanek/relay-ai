@@ -265,6 +265,17 @@ test("an answer resting on the shared screen alone is not sent to the text-only 
   assert.equal(jev.requests.length, 2);
 });
 
+// Review 2026-10-21: the explained-blocker banner led with any earlier refusal, also one the run had got past.
+test("a receipt marks a failure that a later call of the same tool got past", () => {
+  const s = setup();
+  const tool = (name, state, detail) => addMessage(s.conversation.id, "tool", JSON.stringify(state === "done" ? { path: "notes.md" } : { error: detail }), { runId: s.ctx.runId, name, state, detail });
+  tool("read_file", "error", "Path is outside the workspace.");
+  tool("web_search", "error", "Ollama web search rejected the API key. Check your Ollama account key in Settings.");
+  tool("read_file", "done", "notes.md");
+  assert.deepEqual(buildReceipt(s.ctx.runId).failures.map(failure => [failure.tool, failure.class, failure.recovered ?? false]),
+    [["read_file", "policy", true], ["web_search", "configuration", false]]);
+});
+
 const frame = s => addAttachment(addMessage(s.conversation.id, "tool", JSON.stringify({ frame_id: "frame-one" }), { runId: s.ctx.runId, name: "view_shared_screen", state: "done" }).id,
   { name: "synthetic-screen.jpg", mime: "image/jpeg", kind: "image", text: "", data: "data:image/jpeg;base64,FAKE_PIXELS" });
 // Review 2026-10-21: every turn of a screen-sharing or Chrome chat opens with a frame (lib/llm.ts), so a frame next to

@@ -445,10 +445,11 @@ export function failureNotice(reason: string): { title: string; message: string;
 /**
  * The last tool failure only the user can resolve: a setting (a refused key) or a boundary (a path outside the workspace).
  * An explained blocker carries Jev's sentence, which names neither: 15 runs from 2026-10-16 waited for review "explaining
- * a blocker" while the blocker was the app's own (the search key, a paused share).
+ * a blocker" while the blocker was the app's own (the search key, a paused share). Not one the run got past with a later
+ * call of the same tool: a path refused early in a run that ended on a login page named the wrong cause (review 2026-10-21).
  */
 function userSideBlocker(receipt: RunReceipt | null): RunReceipt["failures"][number] | undefined {
-  return [...(receipt?.failures ?? [])].reverse().find(failure => failure.class === "configuration" || failure.class === "policy");
+  return [...(receipt?.failures ?? [])].reverse().find(failure => !failure.recovered && (failure.class === "configuration" || failure.class === "policy"));
 }
 
 /** Presentation only: keep inconclusive review distinct from an execution failure. canContinue false: Continue would meet the same failure. */

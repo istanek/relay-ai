@@ -49,6 +49,8 @@ export function buildReceipt(runId: string): RunReceipt {
   }
   for (const message of messages) {
     if (message.role !== "tool") continue;
+    // A failure a later call of the same tool got past did not block the run (lib/reviewPresentation.ts userSideBlocker).
+    if (message.state === "done") for (const failure of receipt.failures) if (failure.tool === message.name) failure.recovered = true;
     let result;
     try { result = JSON.parse(splitHandle(message.content).content); } catch { continue; }
     if (message.state === "error" || message.state === "stopped") receipt.failures.push({ tool: message.name, class: classifyFailure(message.detail).class, detail: message.detail });
