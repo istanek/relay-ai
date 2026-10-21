@@ -194,3 +194,21 @@ test("a refused key whose DuckDuckGo fallback fails too is a configuration failu
   assert.equal(calls, 1, "a quota is not a refused key: no fallback, nothing remembered"); assert.equal(searchKeyRejection(), null);
   assert.equal(classifyFailure("Google search via Serper rejected the API key. Check it in Settings.").class, "configuration");
 });
+
+// Review 2026-10-21: Google answers an unknown key with 400, which was a plain error: nothing remembered, no fallback.
+test("Google Custom Search's 400 for an invalid key is a refused key; another 400 is not", async () => {
+  setup(); Object.assign(process.env, { SEARCH_PROVIDER: "google-cse", SEARCH_GOOGLE_KEY: "test-google-key", SEARCH_GOOGLE_CX: "test-engine" });
+  const conversationId = createConversation("Search fixture").id, invalid = { error: { code: 400, message: "API key not valid. Please pass a valid API key.",
+    errors: [{ message: "API key not valid. Please pass a valid API key.", domain: "global", reason: "badRequest" }], status: "INVALID_ARGUMENT",
+    details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "API_KEY_INVALID", domain: "googleapis.com" }] } };
+  let body = invalid;
+  globalThis.fetch = async url => String(url).startsWith("https://customsearch.googleapis.com/") ? Response.json(body, { status: 400 }) : new Response(duckDuckGoPage, { headers: { "content-type": "text/html" } });
+  const first = await executeTool("web_search", { query: "Current research" }, { conversationId });
+  assert.equal(first.result.provider, "duckduckgo"); assert.match(first.result.note, /Google Custom Search rejected the API key/);
+  assert.equal(searchKeyRejection("google-cse").provider, "google-cse");
+  assert.equal(classifyFailure(searchKeyRejection("google-cse").message).class, "configuration");
+  clearSearchKeyRejections();
+  body = { error: { code: 400, message: "Request contains an invalid argument.", errors: [{ reason: "invalid" }], status: "INVALID_ARGUMENT" } };
+  await assert.rejects(executeTool("web_search", { query: "Current research" }, { conversationId }), /rejected this request\. Check the API key, engine ID/);
+  assert.equal(searchKeyRejection("google-cse"), null, "a wrong engine ID is not a refused key");
+});

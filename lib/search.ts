@@ -153,7 +153,7 @@ export function searchReady() {
     : provider === "searxng" ? Boolean(process.env.SEARCH_SEARXNG_URL) : true;
 }
 
-/** A 401/403 from a keyed provider: the credentials, not the query or the network. Only Settings can change that. */
+/** A 401/403 from a keyed provider, or Google's 400 for an invalid key: the credentials, not the query or the network. Only Settings can change that. */
 export class SearchKeyRejectedError extends Error {}
 /**
  * A search key its provider refused. From 2026-10-19 the owner's Ollama key was refused on every research run, yet
@@ -202,6 +202,12 @@ async function searchGoogleCse(query: string, count: number, signal?: AbortSigna
   if (!response.ok) {
     const reasons = data?.error?.errors?.map((item: { reason?: string }) => item?.reason) || [];
     if (response.status === 429 || reasons.some((reason: string) => /quota|limit/i.test(reason))) throw new Error("Google Custom Search quota or rate limit reached. Check the project's daily quota in Google Cloud.");
+    // Google answers a key it does not know with 400, not 401/403 (review 2026-10-21): API_KEY_INVALID in error.details,
+    // keyInvalid in older APIs. Any other 400 is the request itself, such as an engine ID, and is not remembered.
+    const details = Array.isArray(data?.error?.details) ? data.error.details.map((item: { reason?: string }) => item?.reason) : [];
+    if (response.status === 400 && [...reasons, ...details].some(reason => reason === "API_KEY_INVALID" || reason === "keyInvalid")) {
+      throw new SearchKeyRejectedError("Google Custom Search rejected the API key. Check it in Settings.");
+    }
     if (response.status === 400 || response.status === 401 || response.status === 403) {
       const message = "Google Custom Search rejected this request. Check the API key, engine ID and existing API access in Google Cloud.";
       throw response.status === 400 ? new Error(message) : new SearchKeyRejectedError(message);
