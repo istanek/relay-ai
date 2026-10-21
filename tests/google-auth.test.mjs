@@ -201,6 +201,15 @@ test("Parallel Google reads serialize refresh and attach credentials only to all
   assert.equal(reads, 2);
 });
 
+test("Gmail attachment reads are allowlisted as the one attachments.get GET, nothing around it", async () => {
+  setup(); seedAccount(); const paths = [];
+  mockGoogle(async url => { paths.push(url.pathname); return json({ size: 4, data: "dGVzdA" }); });
+  const response = await googleApiRequest("account-1", "https://gmail.googleapis.com/gmail/v1/users/me/messages/m1/attachments/ANGjdJ-long_id");
+  assert.deepEqual(await response.json(), { size: 4, data: "dGVzdA" });
+  for (const denied of ["https://gmail.googleapis.com/gmail/v1/users/me/messages/m1/attachments", "https://gmail.googleapis.com/gmail/v1/users/me/messages/m1/attachments/a1/delete", "https://gmail.googleapis.com/gmail/v1/users/me/threads/t1/attachments/a1", "https://gmail.googleapis.com/gmail/v1/users/me/messages/m1/attachments/a%2F1"]) await assert.rejects(googleApiRequest("account-1", denied), /not allowed/);
+  assert.deepEqual(paths, ["/gmail/v1/users/me/messages/m1/attachments/ANGjdJ-long_id"]);
+});
+
 test("Disconnect wins a refresh race, clears encrypted credentials and prevents resurrection", async () => {
   setup(); seedAccount({ expiresAt: 0 }); let finishRefresh;
   mockGoogle(async url => {

@@ -294,7 +294,8 @@ fresh checks itself before completion, even when the worker reports success.
 ### Google Workspace
 
 Gmail, Drive and Docs, Calendar — **read and search only**. Nothing sends mail, edits a document
-or creates an event. Access is per-account and per-bot, and a bot may not forward one account's
+or creates an event. It reads Google Docs, Slides and Sheets (the first sheet), PDF and Word files
+in Drive, and the PDF, Word, text and picture attachments of an email, up to 10 MB each. Access is per-account and per-bot, and a bot may not forward one account's
 contents to another bot unless the task needs it.
 
 ### Images

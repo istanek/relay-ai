@@ -443,9 +443,10 @@ isolated tests. The production runner uses the real Google transport.
 | --- | --- |
 | `google_list_accounts` | Only accounts/services authorized for this run; identifiers and email, no credentials. |
 | `gmail_search` | Up to 20 results; Gmail search syntax; message IDs plus bounded headers/snippet metadata, not just a count. |
-| `gmail_read_thread` | At most 20 messages; bounded extracted plain text, at most 12,000 characters/message within a 60,000-character total. Does not mark read; no remote images or attachment contents. |
+| `gmail_read_thread` | At most 20 messages; bounded extracted plain text, at most 12,000 characters/message within a 60,000-character total. Does not mark read; no remote images. Attachments are listed (partId, filename, type, size), not fetched. |
+| `gmail_read_attachment` | One listed attachment by message ID and `partId`. The message is read first; type and size are checked before `users.messages.attachments.get` (the only added allowlisted path). PDF/DOCX via `lib/extract.ts`, text decoded, PNG/JPEG/GIF/WebP returned as pictures; at most 10 MB, read whole; text bounded to 60,000 characters. |
 | `drive_search` | Literal phrase escaped into the fixed Drive query; up to 25 files; metadata/links and page token. No arbitrary raw query. |
-| `drive_read_document` | Native Google Docs or uploaded plain text only; respects download/export restriction. PDF, DOCX, Sheets and Slides are unsupported. Bounded streamed text and explicit truncation. |
+| `drive_read_document` | Respects download/export restriction. Native Docs and Slides export as `text/plain`, Sheets as `text/csv` (first sheet only, stated in `coverage`); uploaded plain text streams with truncation; uploaded PDF and DOCX up to 10 MB are downloaded whole (`alt=media`, size checked from metadata first and while streaming) and read by `lib/extract.ts`, a scan as up to five page pictures. Other types are refused before any bytes move. |
 | `calendar_list_calendars` | At most 100 calendars/page with enabled flag. |
 | `calendar_list_events` | Selected calendars only; up to 50 events/page; explicit RFC3339 time bounds, positive interval no more than 366 days, recurring instances/timezones retained. |
 
