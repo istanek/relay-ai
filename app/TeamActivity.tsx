@@ -44,7 +44,7 @@ export default function TeamActivity({ conversations, bots, visibleConversation,
   return <div ref={root} className="sp-team-activity" onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) setOpen(false); }} onKeyDown={event => {
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus(); }
   }}>
-    <button ref={trigger} type="button" className="sp-activity-trigger" aria-label={label} title={label} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+    <button ref={trigger} type="button" className="sp-activity-trigger" aria-label={label} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4" /></svg>
       {working > 0 && <span className="sp-activity-working">{working}<span className="sp-activity-word"> working</span></span>}
       {completed > 0 && <span className="sp-activity-completed">✓ {completed}</span>}

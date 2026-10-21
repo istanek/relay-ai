@@ -79,7 +79,6 @@ export default function ResizableReviewLayout({ children, panel, hidden }: {
       <div ref={handle} className="sp-review-resizer" role="separator" aria-label="Side panel width"
         aria-orientation="vertical" aria-controls={panelId} aria-valuemin={MIN_PANEL} aria-valuemax={maximum}
         aria-valuenow={width} aria-valuetext={`${width} pixels`} tabIndex={stacked ? -1 : 0}
-        title="Drag to resize · Left/Right to adjust · Double-click to reset"
         onPointerDown={event => {
           if (stacked || event.button !== 0 || drag.current) return;
           event.preventDefault();

@@ -1,7 +1,7 @@
 .rs-screen-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; container-type: inline-size; }
 .rs-screen-actions button, .rs-screen-picker button, .rs-screen-picker input { font: inherit; color: inherit; border: 1px solid var(--pf-border, var(--sp-line-strong, #555)); background: var(--pf-surface, var(--sp-surface, #171719)); border-radius: 8px; padding: 8px 12px; cursor: pointer; }
 .rs-screen-actions button:disabled, .rs-screen-picker button:disabled { opacity: .5; cursor: default; }
-.rs-screen-actions button:focus-visible, .rs-screen-picker button:focus-visible, .rs-screen-picker input:focus-visible { outline: 2px solid #b6a0ff; outline-offset: -2px; }
+.rs-screen-actions button:focus-visible, .rs-screen-picker button:focus-visible, .rs-screen-picker input:focus-visible { outline: 2px solid var(--pf-accent, var(--sp-accent, #b6a0ff)); outline-offset: -2px; }
 .rs-screen-dot { width: 8px; height: 8px; border-radius: 50%; background: #83d8a4; flex-shrink: 0; }
 .rs-screen-live[data-paused="true"] .rs-screen-dot { background: #e9bb68; }
 .rs-screen-picker .rs-screen-close { border: 0; background: none; font-size: 20px; }
@@ -17,7 +17,7 @@
 .rs-screen-permission { flex-basis: 100%; min-width: 0; font-size: 12px; }
 .rs-screen-permission label { display: flex; align-items: start; gap: 7px; cursor: pointer; line-height: 1.4; }
 .rs-screen-permission input { flex: 0 0 auto; margin: 2px 0 0; accent-color: var(--sp-accent, #b6a0ff); }
-.rs-screen-permission input:focus-visible { outline: 2px solid #b6a0ff; outline-offset: 2px; }
+.rs-screen-permission input:focus-visible { outline: 2px solid var(--pf-accent, var(--sp-accent, #b6a0ff)); outline-offset: 2px; }
 .rs-screen-permission small { margin-top: 4px; }
 .rs-screen-preview { display: block; width: 100%; max-width: 100%; max-height: min(320px, 38vh); object-fit: contain; border-radius: 8px; background: var(--pf-surface, var(--sp-surface, #171719)); }
 .rs-screen-overlay { position: fixed; inset: 0; z-index: 100; background: #0009; display: grid; place-items: center; padding: 20px; }
@@ -34,10 +34,10 @@
 .rs-chrome-pairing li { margin-bottom: 10px; }
 .rs-chrome-pair-another { margin: 16px 0; }
 .rs-chrome-pair-another summary { cursor: pointer; font-size: 13px; }
-.rs-chrome-pair-another summary:focus-visible { outline: 2px solid #b6a0ff; outline-offset: 2px; }
+.rs-chrome-pair-another summary:focus-visible { outline: 2px solid var(--pf-accent, var(--sp-accent, #b6a0ff)); outline-offset: 2px; }
 .rs-chrome-pairing a { color: var(--sp-accent, #b6a0ff); text-underline-offset: 3px; }
 .rs-chrome-pairing code { overflow-wrap: anywhere; }
 .rs-chrome-pair-code { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 16px; background: var(--pf-surface, var(--sp-surface, #171719)); border-radius: 10px; }
 .rs-chrome-pair-code code { font-size: 24px; font-weight: 600; letter-spacing: .12em; user-select: all; }
 .rs-chrome-pair-code button { display: flex; align-items: center; justify-content: center; padding: 8px; }
-.rs-chrome-pairing a:focus-visible, .rs-chrome-pair-code code:focus-visible { outline: 2px solid #b6a0ff; outline-offset: 2px; }
+.rs-chrome-pairing a:focus-visible, .rs-chrome-pair-code code:focus-visible { outline: 2px solid var(--pf-accent, var(--sp-accent, #b6a0ff)); outline-offset: 2px; }

@@ -35,7 +35,7 @@ export default function PortableApproval({ conversationId, runId }: { conversati
   };
   if (!approval) return pollError ? <p className="pf-error" role="alert">{pollError}</p> : null;
   return <section className="pf-approval" aria-label="Action approval">
-    <div className="pf-approval-heading"><span className="pf-eyebrow">WAITING FOR YOU</span><strong>Allow this action?</strong></div>
+    <div className="pf-approval-heading" role="alert"><span className="pf-eyebrow">WAITING FOR YOU</span><strong>Allow this action?</strong></div>
     <p><code>{approval.tool}</code><span className="pf-note"> · one action only</span></p>
     {approval.risk && <p className="pf-note">{approval.risk.reason}</p>}
     <dl><dt>Working folder</dt><dd>{approval.workspace}</dd></dl>

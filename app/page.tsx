@@ -20,6 +20,7 @@ import AgentSettings from "./AgentSettings";
 import ApprovalMode from "./ApprovalMode";
 import CodingWorkerActivity from "./CodingWorkerActivity";
 import Dictation from "./Dictation";
+import { useDialogFocus } from "./useDialogFocus";
 import { ATTACHMENT_ACCEPT } from "@/lib/attachmentTypes";
 import AgentProfile from "./AgentProfile";
 import { ExportObsidianButton } from "./ObsidianSettings";
@@ -36,7 +37,7 @@ import DeleteConversationRecovery, { type DeleteRecovery } from "./DeleteConvers
 import LocalModelsPage, { type LocalView } from "./LocalModelsPage";
 import ToolApproval from "./ToolApproval";
 import type { OfflineModel as LocalModel } from "@/lib/offlineModels";
-import TurnResponses, { StepRows } from "./TurnResponses";
+import TurnResponses, { replyLanguage, StepRows } from "./TurnResponses";
 import { botConversationTurns, handoffTakeoverIndex } from "@/lib/botConversationView";
 import CodeReview, { CodeReviewContext, CopyCodeButton, type ReviewTarget } from "./CodeReview";
 import { BrowserViewButton } from "./BrowserView";
@@ -188,7 +189,7 @@ const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, co
   const coding = turn.run?.coding ?? liveCoding;
   return <article className="sp-turn">
     {turn.question && <div className="sp-prompt" data-message-id={turn.questionMessageId} data-search-match={Boolean(searchMessageId && turn.questionMessageId === searchMessageId) || undefined}
-      tabIndex={searchMessageId && turn.questionMessageId === searchMessageId ? -1 : undefined}><p className="sp-said">{turn.question}</p><div className="sp-message-actions"><CopyCodeButton content={turn.question} label="Copy prompt" iconOnly /></div></div>}
+      tabIndex={searchMessageId && turn.questionMessageId === searchMessageId ? -1 : undefined}><p className="sp-said" lang={replyLanguage(turn.question)}>{turn.question}</p><div className="sp-message-actions"><CopyCodeButton content={turn.question} label="Copy prompt" iconOnly /></div></div>}
     <AttachmentChips items={turn.attachments} root={turn.run?.workspace} />
     {coding && turn.run && !historical
       ? <CodingWorkerActivity run={turn.run} parts={parts} running={!turn.done} workerId={coding.workerBotId} onOpenConversation={onOpenConversation} onOpenBot={onOpenBot} searchMessageId={searchMessageId} />
@@ -1293,6 +1294,10 @@ export default function Home() {
   const pickedModel = activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice;
   const serverUrl = (url: string) => url.replace("localhost", "127.0.0.1").replace(/\/+$/, "");
   const localSelected = Boolean(localServer?.model && pickedModel?.model === localServer.model && endpoints?.some(endpoint => endpoint.id === pickedModel.endpoint && serverUrl(endpoint.baseUrl) === serverUrl(localServer.baseUrl)));
+  // Focus into the page's own dialogs, kept there, Escape to close and back where it was (app/useDialogFocus.ts).
+  const deleteModelDialog = useDialogFocus(Boolean(deleteCandidate), localBusy === "delete" ? undefined : () => setDeleteCandidate(null));
+  const deleteChatDialog = useDialogFocus(Boolean(chatToDelete), () => setChatToDelete(null));
+  const workspaceDialog = useDialogFocus(workspaceOpen, () => setWorkspaceOpen(false));
   const localModelsPanel = <LocalModelsPage view={localView} onView={setLocalView} models={localModels} scanned={localScanned} server={localServer}
     busy={localBusy} failure={localServer?.error || localError} scanError={localScanError} refreshing={localRefreshing}
     running={running || conversations.some(chat => chat.running)} botName={activeBot.name} selected={localSelected}
@@ -1323,7 +1328,7 @@ export default function Home() {
             <button type="button" className="sp-rail-item sp-new-chat" onClick={() => { setTasksOpen(false); newConversation(); }} disabled={running && !runId}>
               <span className="sp-plus" aria-hidden="true">+</span><span>New chat</span>
             </button>
-            <button type="button" className="sp-search-chats" aria-label="Search chats" title="Search all chats (Ctrl+K)" disabled={routingBusy || botSaving || (running && !runId)} onClick={openChatSearch}><Glyph name="search" /><span>Search chats</span><kbd>Ctrl+K</kbd></button>
+            <button type="button" className="sp-search-chats" aria-label="Search chats" disabled={routingBusy || botSaving || (running && !runId)} onClick={openChatSearch}><Glyph name="search" /><span>Search chats</span><kbd>Ctrl+K</kbd></button>
             </div>
 
             <button type="button" className="sp-rail-item" aria-current={tasksOpen ? "page" : undefined} onClick={() => openBotTasks()}><Glyph name="list" /><span>Tasks</span></button>
@@ -1502,17 +1507,17 @@ export default function Home() {
       {botEditor && <BotSettings key={botEditor === "new" ? "new" : botEditor.id} bot={botEditor === "new" ? undefined : botEditor} bots={bots} endpoints={endpoints ?? []} memory={botEditor === "new" ? undefined : <AgentProfile botId={botEditor.id} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setBotEditor(null); setAgentSettingsOpen(false); void openConversation(id); }} />} onClose={() => setBotEditor(null)} onSaved={(updated, saved) => { setBots(updated); setBotEditor(null); if (botEditor === "new") { setActiveBotId(saved.id); setTasksOpen(false); try { localStorage.setItem("spark-chat.bot", saved.id); } catch { /* Optional UI preference. */ } newConversation(); } }} />}
       {workspaceBrowserOpen && <WorkspaceBrowser onReviewFile={target => { setWorkspaceBrowserOpen(false); openReview(target); }} runId={shownRun?.id} onClose={() => setWorkspaceBrowserOpen(false)} onChangeFolder={() => { setWorkspaceBrowserOpen(false); setWorkspaceOpen(true); }} />}
       {routingProposal && <RoutingConfirmation proposal={routingProposal} onDecide={decideRouting} />}
-      {deleteCandidate && <div className="sp-modal" role="dialog" aria-modal="true" aria-label={deleteCandidate.external ? "Hide external model" : "Delete downloaded model"}>
+      {deleteCandidate && <div ref={deleteModelDialog} tabIndex={-1} className="sp-modal" role="dialog" aria-modal="true" aria-label={deleteCandidate.external ? "Hide external model" : "Delete downloaded model"}>
         <div className="sp-modal-card">
           <header><h2>{deleteCandidate.external ? "Hide model from the list?" : "Delete downloaded model?"}</h2><button type="button" aria-label="Close delete confirmation" disabled={localBusy === "delete"} onClick={() => setDeleteCandidate(null)}>×</button></header>
           <p><strong>{deleteCandidate.name}</strong> · {gb(deleteCandidate.bytes)}</p>
           <p className="sp-modal-note">{deleteCandidate.external ? "The original file stays on disk for other applications. Show it again from Local models › Get models › Already on this computer." : "This permanently removes this library copy, including all weight shards and supporting files. Imported originals stay on disk and are hidden from this list; show them again from Local models › Get models › Already on this computer."}</p>
           <code className="sp-delete-model-path">{deleteCandidate.deleteDirectory || deleteCandidate.file}</code>
           {deleteError && <p role="alert" className="sp-modal-warn">{deleteError}</p>}
-          <footer><button type="button" disabled={localBusy === "delete"} onClick={() => setDeleteCandidate(null)}>Cancel</button><button type="button" className="sp-delete-model-confirm" disabled={localBusy === "delete"} onClick={() => void deleteModel()}>{localBusy === "delete" ? "Removing…" : deleteCandidate.external ? "Hide from list" : "Delete model files"}</button></footer>
+          <footer><button type="button" data-autofocus disabled={localBusy === "delete"} onClick={() => setDeleteCandidate(null)}>Cancel</button><button type="button" className="sp-delete-model-confirm" disabled={localBusy === "delete"} onClick={() => void deleteModel()}>{localBusy === "delete" ? "Removing…" : deleteCandidate.external ? "Hide from list" : "Delete model files"}</button></footer>
         </div>
       </div>}
-      {chatToDelete && <div className="sp-modal" role="dialog" aria-modal="true" aria-label="Delete chat">
+      {chatToDelete && <div ref={deleteChatDialog} tabIndex={-1} className="sp-modal" role="dialog" aria-modal="true" aria-label="Delete chat">
         <div className="sp-modal-card">
           <header><h2>Delete this chat?</h2><button type="button" aria-label="Close delete confirmation" onClick={() => setChatToDelete(null)}>×</button></header>
           <p><strong>{chatToDelete.title}</strong></p>
@@ -1530,7 +1535,7 @@ export default function Home() {
             found by the chat they came from, because deleting it clears that link.
           </p>
           <footer>
-            <button type="button" onClick={() => setChatToDelete(null)}>Cancel</button>
+            <button type="button" data-autofocus onClick={() => setChatToDelete(null)}>Cancel</button>
             <button type="button" className="sp-delete-model-confirm" onClick={() => { const target = chatToDelete; setChatToDelete(null); void removeConversation(target.id, forgetToo); }}>
               {forgetToo ? "Delete and forget" : "Delete chat"}
             </button>
@@ -1538,7 +1543,7 @@ export default function Home() {
         </div>
       </div>}
       {workspaceOpen && (
-        <div className="sp-modal" role="dialog" aria-modal="true" aria-label="Working folder">
+        <div ref={workspaceDialog} tabIndex={-1} className="sp-modal" role="dialog" aria-modal="true" aria-label="Working folder">
           <div className="sp-modal-card">
             <header>
               <h2>Working folder</h2>
@@ -1564,6 +1569,7 @@ export default function Home() {
             <label className="sp-folder-field">
               <span>Folder</span>
               <input
+                data-autofocus
                 value={workspaceDraft}
                 spellCheck={false}
                 onChange={(event) => setWorkspaceDraft(event.target.value)}

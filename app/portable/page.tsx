@@ -6,6 +6,7 @@ import remarkGfm from "remark-gfm";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "@/lib/chatView";
 import { toTurns, type ConversationSnapshot, type Turn } from "@/lib/chatTurns";
 import { sseData } from "@/lib/sse";
+import { detectLanguage } from "@/lib/responseLanguage";
 import type { Attachment, Conversation, StreamEvent } from "@/lib/types";
 import PortableSettings from "./PortableSettings";
 import PortableApproval from "./PortableApproval";
@@ -26,14 +27,14 @@ function Copy({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => { if (!copied && !failed) return; const timer = setTimeout(() => { setCopied(false); setFailed(false); }, 2000); return () => clearTimeout(timer); }, [copied, failed]);
-  return <button className="pf-icon-button pf-copy" type="button" title={failed ? "Could not copy" : copied ? "Copied" : "Copy"} aria-label={failed ? "Could not copy" : copied ? "Copied" : "Copy message"}
+  return <button className="pf-icon-button pf-copy" type="button" aria-label={failed ? "Could not copy" : copied ? "Copied" : "Copy message"}
     onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true)).catch(() => setFailed(true))}>
     {copied ? <span aria-hidden="true">✓</span> : <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></svg>}
   </button>;
 }
 
 function Markdown({ text }: { text: string }) {
-  return <div className="pf-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+  return <div className="pf-markdown" lang={detectLanguage(text.slice(0, 2000))?.code}><ReactMarkdown remarkPlugins={[remarkGfm]} components={{
     a: ({ href, children }) => /^https?:\/\//i.test(href ?? "") ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
     img: ({ alt }) => <span>{alt || "Image reference"}</span>,
   }}>{text}</ReactMarkdown></div>;
@@ -283,7 +284,7 @@ export default function PortablePage() {
         const deleting = deletingId === chat.id;
         return <div key={chat.id} className="pf-history-row" aria-busy={deleting || undefined}>
           <button type="button" className="pf-history-open" disabled={busy || deleting} aria-current={activeId === chat.id ? "page" : undefined} onClick={() => { setDraft(""); void loadConversation(chat.id, config.bot.id); }}><span>{chat.title}</span>{running && <i aria-label="Running" />}</button>
-          <button type="button" className="pf-icon-button pf-history-delete" aria-label={`Delete chat: ${chat.title}`} title={running ? "Stop this run before deleting the chat" : deleting ? "Deleting chat" : "Delete chat"} disabled={Boolean(running) || deletingId !== null} onClick={() => void removeConversation(chat)}>
+          <button type="button" className="pf-icon-button pf-history-delete" aria-label={`Delete chat: ${chat.title}`} disabled={Boolean(running) || deletingId !== null} onClick={() => void removeConversation(chat)}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
           </button>
         </div>;
@@ -291,7 +292,7 @@ export default function PortablePage() {
       <div className="pf-sidebar-bottom"><span className="pf-access-dot" />{config.bot.computerAccess.commands === "ask" ? "Repairs require approval" : "Read-only diagnostics"}</div>
     </aside>
     <section className="pf-main" aria-label="Portable chat">
-      <header className="pf-header"><div><h1>{title}</h1><span>{config.connection.model || "Connect a model to begin"}</span></div><button type="button" className="pf-icon-button" aria-label="Settings" title="Connection & access" disabled={busy} onClick={() => { void screenShare.current?.stop(); setSettings(true); }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6M15 14v6" /></svg></button></header>
+      <header className="pf-header"><div><h1>{title}</h1><span>{config.connection.model || "Connect a model to begin"}</span></div><button type="button" className="pf-icon-button" aria-label="Settings" disabled={busy} onClick={() => { void screenShare.current?.stop(); setSettings(true); }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6M15 14v6" /></svg></button></header>
       <div ref={transcript} className="pf-transcript" role="region" aria-label="Conversation" onScroll={event => { const node = event.currentTarget; following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 100; }}>
         {view.conversationLoading ? <p className="pf-note" role="status">Loading chat…</p> : !view.turns.length ? <div className="pf-empty"><span className="pf-empty-mark"><FixerAvatar image={config.bot.avatarImage} /></span><span className="pf-eyebrow">YOUR COMPUTER, UNDERSTOOD</span><h2>What needs fixing?</h2><p>Diagnose a problem, check your setup, or plan a repair.<br />You decide before any command runs.</p>{!config.configured && <button className="pf-primary" type="button" onClick={() => setSettings(true)}>Set up a connection</button>}</div> : view.turns.map(turn => <ConversationTurn key={turn.id} turn={turn} name={config.bot.name} avatarImage={config.bot.avatarImage} />)}
       </div>
@@ -318,10 +319,10 @@ export default function PortablePage() {
             void attachImages(pasted, true);
           }}
           disabled={!config.configured || view.conversationLoading || deletingActive} maxLength={200000} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!busy) event.currentTarget.form?.requestSubmit(); } }} />
-          <button type="button" className="pf-icon-button" aria-label="Attach image" title="Attach image or paste with Ctrl+V" disabled={!config.configured || busy || uploading || view.conversationLoading || deletingActive} onClick={() => fileInput.current?.click()}>+</button>
+          <button type="button" className="pf-icon-button" aria-label="Attach image" disabled={!config.configured || busy || uploading || view.conversationLoading || deletingActive} onClick={() => fileInput.current?.click()}>+</button>
           {busy ? <button type="button" className="pf-send pf-stop" aria-label="Stop run" disabled={!view.runId || view.stopping} onClick={() => void stop()}>{view.stopping ? "…" : "■"}</button> : <button type="submit" className="pf-send" aria-label="Send message" disabled={!config.configured || (!draft.trim() && !images.length) || uploading || view.conversationLoading || deletingActive}>↑</button>}
         </form>
-        <div className="pf-composer-note"><span>Enter to send · Shift+Enter for a new line</span><span>{config.bot.computerAccess.commands === "ask" ? "Every command asks" : "Read-only"}</span></div>
+        <div className="pf-composer-note"><span>Enter to send · Shift+Enter for a new line · Ctrl+V pastes an image</span><span>{config.bot.computerAccess.commands === "ask" ? "Every command asks" : "Read-only"}</span></div>
       </div>
     </section>
     {settings && <PortableSettings config={config} onClose={() => setSettings(false)} onSaved={next => { setConfig(next); setSettings(false); setError(""); }} />}

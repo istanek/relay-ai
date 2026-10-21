@@ -46,7 +46,8 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
   const title = handoff ? "Transfer this task?" : schedule ? (schedule.timing === "Once" ? "Schedule this task?" : "Schedule this recurring task?") : browser ? "Allow this browser request?" : request.risk ? "Approval required even in Auto mode" : "Approval required";
   const subtitle = handoff ? `${handoff.from.name} → ${handoff.to.name}` : schedule ? (schedule.requestedBy.id === schedule.bot.id ? `${schedule.bot.name}'s Tasks` : `${schedule.requestedBy.name} → ${schedule.bot.name}'s Tasks`) : browser ? `${STAGE_LABELS.browser} · external site` : STAGE_LABELS[request.tool] || request.tool;
   return <section className="sp-tool-approval" aria-label="Approval required">
-    <header><strong>{title}</strong><span>{subtitle}</span></header>
+    {/* Announced when it appears: a run waiting for you is not something to find by tabbing (audit 2026-10-21). */}
+    <header role="alert"><strong>{title}</strong><span>{subtitle}</span></header>
     {request.parentRunId && <p className="sp-modal-note">The coding worker is requesting this action. Your decision applies to its exact command and files.</p>}
     {handoff ? <><div className="sp-routing-bot"><BotAvatar bot={handoff.to} /><div><strong>{handoff.to.name}</strong><p>{handoff.reason}</p></div></div><p>Confirm to open this task with {handoff.to.name}, including its original request and history. Keeping {handoff.from.name} lets the current agent continue.</p></>
     : schedule ? <><div className="sp-routing-bot"><BotAvatar bot={schedule.bot} /><div><strong>{schedule.name}</strong><p>{schedule.timing} · first run {new Date(schedule.firstRun).toLocaleString()} · {schedule.model}</p></div></div>

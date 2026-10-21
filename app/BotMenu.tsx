@@ -32,7 +32,7 @@ export default function BotMenu({ bots, active, open, onOpen, disabled, onSelect
     <button ref={trigger} type="button" className="sp-bot-trigger" aria-label={`Choose bot: ${active.name}`} aria-expanded={open} aria-controls={id} disabled={disabled} onClick={() => onOpen(!open)}>
       <BotAvatar bot={active} /><span className="sp-bot-current"><strong>{active.name}</strong>{status(active.id) && <small className={`sp-activity-${status(active.id)}`}>{status(active.id) === "working" ? "Working" : status(active.id) === "completed" ? "Completed" : "Needs attention"}</small>}</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
     </button>
-    <button type="button" className="sp-header-bot-settings" aria-label="Bot settings" title={`Bot settings: ${active.name}`} disabled={disabled} onClick={() => { onOpen(false); onConfigure(active); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6M15 14v6" /></svg></button>
+    <button type="button" className="sp-header-bot-settings" aria-label="Bot settings" disabled={disabled} onClick={() => { onOpen(false); onConfigure(active); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6M15 14v6" /></svg></button>
     {open && <div className="sp-team-popover" id={id} role="region" aria-label="Your team">
       <header><strong>Your team</strong><button type="button" aria-label="Close team menu" onClick={close}>×</button></header>
       <nav aria-label="Bots">{bots.map(bot => <div className="sp-team-row" key={bot.id}>

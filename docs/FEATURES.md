@@ -342,7 +342,7 @@ date such as "21. října" and abbreviations such as "např.", "tj." or "s.r.o."
 When a task finishes while an earlier update is still being read, that update is read to the end and
 the answer after it; the Stop icon is then on the answer. Opening an old chat does not start reading it. Audio is discarded when playback stops.
 
-Prompts and responses use an overlapping-squares Copy icon with an accessible label and tooltip.
+Prompts and responses use an overlapping-squares Copy icon with an accessible label and no tooltip.
 Successful copying briefly shows a checkmark; a clipboard failure is also indicated.
 
 Windows' own synthesiser is there with no setup, so you can hear it working straight away — it is

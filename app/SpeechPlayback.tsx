@@ -27,7 +27,7 @@ export default function SpeechPlayback({ id, covers }: { id: string; covers?: re
   useEffect(() => {
     setError(firstError());
     return onSpeechError((messageId, message) => { if (ids.current.includes(messageId)) setError(message ?? ""); });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- firstError reads ids.current, which coverKey stands for.
+    // firstError reads ids.current, which coverKey stands for.
   }, [coverKey]);
 
   return <>
