@@ -8,13 +8,18 @@ import type { McpServerConfig } from "./mcpServers";
  * package into that server's private folder on the first Connect. The address is a public setting, so Settings shows
  * it and someone whose ComfyUI runs on another machine or port can change it there.
  *
+ * It ships disabled (2026-10-21). Enabled, it put mcp_list_tools in every catalog, and that tool asks for no
+ * approval: a model's tool discovery, in Ask mode too and on machines without ComfyUI, created a Python runtime,
+ * pip-installed uv and had uvx resolve a single-maintainer package and its unpinned dependencies from PyPI. Turning
+ * it on in Settings is the consent mcpRuntime.ts assumes; a saved copy, enabled or not, is left as it is.
+ *
  * They are merged into the list on every read rather than written into the configuration at startup: a profile that
  * has configured nothing should have an untouched `config.env`, and `scripts/ui-keys-at-rest.mjs` checks that a start
  * leaves every byte of it alone bar the key it migrates. Saving one stores a full copy, so an edit or a disable is
  * kept; removing one records its ID in `SPARK_MCP_HIDDEN`, so a delete is final too.
  */
 export const BUILT_IN_MCP_SERVERS: readonly McpServerConfig[] = [{
-  id: "comfyui", name: "ComfyUI", enabled: true, transport: "stdio",
+  id: "comfyui", name: "ComfyUI", enabled: false, transport: "stdio",
   // Pinned, both of them, and the first pin is why. hh-mcp-comfyui asks for `mcp[cli]>=1.6.0` with no upper bound and
   // has not been released since 2025-07-01; the SDK moved on, and 1.5.0 shipped `@latest`, which resolved to an `mcp`
   // whose FastMCP no longer takes the arguments this server passes it. The process died at startup every time.
