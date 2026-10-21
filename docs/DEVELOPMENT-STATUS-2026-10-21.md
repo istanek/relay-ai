@@ -42,20 +42,21 @@ rekurzivním mazání smaže i cíl junction.
 
 ## Verification
 
-- Full suite on Node 22: green (see the last commit's message for the exact count).
+- Full suite on Node 22 at the handoff: 2448 tests, 2443 passed, 4 skipped, 1 failed - a
+  load-sensitive test listed below, which passed 3 of 3 when run alone.
   Load-sensitive tests occasionally fail under parallel load and pass alone:
   portable-export-preparation, portable-local-launcher, portable-windows-integration,
   coding-orchestration, command-environment, chrome-tab-extension "forget followed by
   re-pairing", image-delegation "explicit image IDs or paths override..." ("Image changed
   while being read"). None of them is touched by today's changes.
 - Electron's Node 24 subset (remove-tree, runtime-update, speech-runtime, offline-models,
-  integrations, keys-at-rest): green.
+  integrations, keys-at-rest, backup-chat-removal): 98 tests, 96 passed, 2 skipped (real
+  symlinks need a privilege this account lacks; junctions are covered), 0 failed.
 - `npm run typecheck` (TypeScript and checkJs for desktop files) and `eslint .`: clean.
 - Every behaviour change has a test that was checked to fail without it.
 - Not verified here: a real Chrome with Relay in front on the owner's machine (0.3.6/0.3.7),
   the ComfyUI uvx resolution with `--exclude-newer` (needs PyPI), physical x64 screen input,
-  a macOS build, Czech dictation accuracy. UI checks (`npm run test:ui`) - see the section
-  "UI checks" at the end if it was filled in.
+  a macOS build, Czech dictation accuracy. UI checks: see "UI checks" below.
 
 ## Needs the owner
 
@@ -151,3 +152,34 @@ P1 = before the next release or hurting the owner now; P2 soon; P3 nice to have.
   `scripts/deliver-release.mjs` (see RELEASING.md).
 - Model-facing tool text lives in `lib/tools.ts`; user-facing guide text in
   `docs/FEATURES.md` - after editing it run `node scripts/bundle-feature-guide.mjs`.
+
+## UI checks (in progress at the handoff)
+
+`npm run test:ui -- --build-dir=.release/chrome-browser-build/.next-release` was running
+against the preview build (BUILD_ID `F_epV3FC7tiwU5qV0yBJr`) when this was pushed. The
+first 27 checks: 9 passed, 18 failed. The failures seen so far look like expectations that
+predate the 2.0.0 visual refresh rather than today's changes - ui-black-theme expects a pure
+black sidebar and gets `rgb(16, 16, 16)`, ui-design expects 13 px text and gets 12 px,
+ui-light-wallpaper does not find the wallpaper URL, ui-artifacts finds "Generating an image"
+twice in the run steps. Not yet established: the same checks against the 20 October build
+(before today's changes). A check that fails there too is older debt; one that fails only
+on the new build is a regression to fix. The SUITE list in scripts/ui-checks.mjs dates from
+2026-10-10 (48 of 50 passed then). Logs: `tests/.tmp/ui-checks/<name>.log`, summary.json.
+
+## The machine this was done on (C:\Code\spark-chat)
+
+- The main checkout is still at d39172d on this branch. A separate session's junction-safe
+  delete work was left uncommitted there; it is committed on the branch now (5896aa9), so
+  those working-copy edits can be dropped when the checkout is updated. Updating it removes
+  `previews.lnk` from the working copy (it is no longer tracked): copy it aside first and
+  put it back; `*.lnk` is ignored now.
+- The launcher `Spustit-Relay-AI-Nahled.cmd` in the main checkout still runs the 20 October
+  build. The current preview is in the integration worktree:
+  `C:\Code\spark-chat\.claude\worktrees\integrate\Spustit-Relay-AI-Nahled.cmd`.
+- Worktrees still present under `.claude\worktrees`: integrate, f-mcp, f-backups,
+  f-tooling, f-runstart, f-removetree (all merged into the branch), each with a
+  `node_modules` junction. Remove each junction with `cmd /c rmdir <worktree>\node_modules`
+  before `git worktree remove`. Next's standalone output under `.release\...\.next-release`
+  also contains links; remove a build folder with Node 22, never with Electron's Node.
+- Older preview builds kept in `.release`: `chrome-browser-build-bc7b59f` and
+  `chrome-browser-build-Kf6FnmzSGTEsmzHKGYzt2`. `npm run clean:builds` lists what can go.
