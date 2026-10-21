@@ -2,7 +2,7 @@
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { waitForScreenFrame, captureScreenFrame, NextScreenFrameTimeoutError, ScreenFrameUnavailableError } from "./screenFrames";
-import { chromeEndBanner, type ChromeReadEnd } from "@/lib/chromeReadEnd";
+import { chromeEndBanner, chromeExtensionOutdatedBanner, type ChromeReadEnd } from "@/lib/chromeReadEnd";
 
 type Source = { id: string; name: string };
 type RestorableWindow = { token: string; name: string; application: string };
@@ -50,6 +50,9 @@ export default forwardRef<ScreenShareHandle, {
   const [canControlWindow, setCanControlWindow] = useState(false);
   const [canShareChrome, setCanShareChrome] = useState(false);
   const [chromeBrowserPaired, setChromeBrowserPaired] = useState(false);
+  // An older Relay Tab still running after its files were replaced (electron/chrome-tab-bridge.js). Kept until a later
+  // session reports the bundled version, so the cause stays visible after that tab disconnects.
+  const [extensionOutdated, setExtensionOutdated] = useState<{ expected: string; running: string } | null>(null);
   const [chromePair, setChromePair] = useState<ChromeInvitation | null>(null);
   const [automaticPending, setAutomaticPending] = useState(false);
   const [codeCopied, setCodeCopied] = useState(false);
@@ -130,6 +133,15 @@ export default forwardRef<ScreenShareHandle, {
     window.addEventListener("relay-chrome-disconnected", disconnected);
     return () => window.removeEventListener("relay-chrome-disconnected", disconnected);
   }, [onError, stop]);
+  useEffect(() => {
+    const reported = (event: Event) => {
+      const detail = (event as CustomEvent<{ expected?: unknown; running?: unknown; outdated?: unknown }>).detail;
+      if (typeof detail?.expected !== "string" || typeof detail.running !== "string") return;
+      setExtensionOutdated(detail.outdated === true ? { expected: detail.expected, running: detail.running } : null);
+    };
+    window.addEventListener("relay-chrome-extension", reported);
+    return () => window.removeEventListener("relay-chrome-extension", reported);
+  }, []);
 
   const open = async (mode: "snapshot" | "live") => {
     if (disabled || pending || pickerOperation.current) return;
@@ -146,8 +158,9 @@ export default forwardRef<ScreenShareHandle, {
     onError("");
     setPicker(mode); setPending(true); setSources([]); setRestorable([]); setSourceError(""); setFilter("");
     try {
-      const capability = await request<{ supportsImages: boolean | null; windowControlSupported?: boolean; monitorExcludesApp?: boolean; chromeTabSupported?: boolean; chromeBrowserPaired?: boolean }>({ action: "capabilities", ...model });
+      const capability = await request<{ supportsImages: boolean | null; windowControlSupported?: boolean; monitorExcludesApp?: boolean; chromeTabSupported?: boolean; chromeBrowserPaired?: boolean; chromeExtension?: { expected: string; running: string; outdated: boolean } | null }>({ action: "capabilities", ...model });
       if (!mounted.current || revision.current !== ticket) return;
+      if (capability.chromeExtension) setExtensionOutdated(capability.chromeExtension.outdated ? { expected: capability.chromeExtension.expected, running: capability.chromeExtension.running } : null);
       setModelSupportsImages(capability.supportsImages ?? undefined);
       setCanControlWindow(capability.windowControlSupported === true);
       setMonitorExcludesApp(capability.monitorExcludesApp === true);
@@ -528,6 +541,7 @@ export default forwardRef<ScreenShareHandle, {
       {automaticPending && <div className="rs-screen-context" role="status"><span>Connecting to the active tab in your paired Chrome…</span><button type="button" onClick={() => void stop()}>Cancel tab connection</button></div>}
       {!sharing && <><button type="button" disabled={disabled || snapshotDisabled || pending || modelSupportsImages === false} onClick={() => void open("snapshot")}>Screenshot</button><button type="button" disabled={disabled || pending || modelSupportsImages === false} onClick={() => void open("live")}>Share screen</button></>}
       {!sharing && chromeBrowserPaired && !automaticPending && <span role="status">Chrome paired. Ask about your current page in chat.</span>}
+      {extensionOutdated && <span role="alert">{chromeExtensionOutdatedBanner(extensionOutdated.expected, extensionOutdated.running)} <a href="/api/chrome-extension" download>Download extension</a></span>}
       {modelSupportsImages === false && <span>This model cannot read images. {onChooseModel && <button type="button" onClick={onChooseModel}>Choose a vision model</button>}</span>}
       {sharing && <div className="rs-screen-live" data-paused={paused}>
         <div className="rs-screen-context" role="status"><span className="rs-screen-dot" /><span>{paused ? "Sharing paused: " : chromeSharing ? "Sharing Chrome tab: " : "Sharing: "}{sharing}<small>{paused ? chromeSharing ? "No fresh tab image. Keep the connected tab open. Viewing resumes when it is available; enable control again if needed." : "No new image. Restore the shared window within 5 minutes to resume viewing. Enable control again if needed." : control ? inputApproval === "session" ? "Scrolling, clicks, typing and keys allowed until control is stopped." : "Scrolling allowed; clicks, typing and keys need approval." : "Read-only · updates every 3 seconds."}</small>{chromeSharing && !paused && <small>Uses your connected Chrome tab without bringing Chrome to the front.</small>}{offersControl && !control && !paused && <small>Allow control for scrolling until stopped. Clicks, typing and keys ask by default.</small>}</span></div>

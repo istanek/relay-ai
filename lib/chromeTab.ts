@@ -3,6 +3,8 @@ import type { ScreenAction } from "./sharedScreen";
 export type ChromeTabBridge = {
   begin(options?: { automatic?: boolean; browserOnly?: boolean }): Promise<{ code: string; expiresAt: number; remembered?: boolean }>;
   hasRemembered?(): boolean;
+  /** The bundled and the running Relay Tab version as of the latest session (electron/chrome-tab-bridge.js). */
+  extension?(): { expected: string; running: string; outdated: boolean } | null;
   status(): { state: "idle" | "pairing" | "paired" | "connected"; source?: { id: string; name: string } };
   currentTab?(signal?: AbortSignal): Promise<boolean>;
   active(): boolean; target(): { id: string; name: string } | null;

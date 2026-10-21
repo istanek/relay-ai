@@ -7,7 +7,7 @@ import { createWindowInput } from "./window-input.js";
 import { createChromeTabBridge } from "./chrome-tab-bridge.js";
 import { createChromeTabTrustStore } from "./chrome-tab-trust.js";
 import { combineScreenTransports } from "./screen-transports.js";
-import { chromeExtensionArchive } from "./chrome-extension-package.js";
+import { bundledExtensionVersion, chromeExtensionArchive } from "./chrome-extension-package.js";
 import { createServer } from "node:net";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -398,8 +398,12 @@ function createWindow(url) {
       revoke: (origin, token) => trust().revoke(origin, token),
       prove: (...args) => trust().prove(...args), verifyProof: (...args) => trust().verifyProof(...args),
       revokeCredential: (origin, id) => trust().revokeCredential(origin, id),
-    }, onStart: ({ automatic, extensionVersion }) => {
+    }, expectedExtensionVersion: bundledExtensionVersion(join(projectRoot, 'extensions', 'relay-tab')),
+    onStart: ({ automatic, extensionVersion, expectedExtensionVersion, extensionOutdated }) => {
       desktopLog("info", "chrome.sharing.started", { automatic, extensionVersion });
+      // Replaced files keep running as old code until Reload in chrome://extensions; say so before it looks like a Relay bug.
+      if (extensionOutdated) desktopLog("warn", "chrome.extension.outdated", { expected: expectedExtensionVersion, running: extensionVersion });
+      if (expectedExtensionVersion && !window.isDestroyed()) void window.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent('relay-chrome-extension', { detail: ${JSON.stringify({ expected: expectedExtensionVersion, running: extensionVersion, outdated: extensionOutdated === true })} }))`).catch(() => {});
     }, onStop: ({ sourceId, reason, op, detail, ageMs, extensionVersion }) => {
       // Fixed codes only (no URL, title or pixels). op/detail/ageMs/extensionVersion are what the 20 October
       // operation_failed lacked: which step failed, how soon, and which extension was talking.

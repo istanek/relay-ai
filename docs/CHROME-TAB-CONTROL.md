@@ -94,6 +94,12 @@ Relay ho odmítl jako nečitelný a sdílení pozastavil. Snímek, který je př
 se hlásí jako `image_too_large`: sdílení se pozastaví, tab zůstane připojený. Když Relay neběží nebo
 nečeká na čtení stránky, rozšíření se ptá po 4 a pak po 8 s místo stále po 2 s.
 
+Relay teď pozná staré rozšíření. Porovná verzi, kterou hlásí každé nové připojení, s verzí v
+`manifest.json`, kterou sám přibaluje. Když běží starší (nebo žádnou nehlásí, 0.3.0-0.3.4), zapíše
+`chrome.extension.outdated` a ve Share screen ukáže „Reload Relay Tab in chrome://extensions
+(expected X, running Y)". Samotné přepsání souborů nestačí: Chrome běží se starým kódem, dokud
+nedáš **Reload**.
+
 **English.**
 
 - Capture: a frame whose longest side exceeds 1600 px is scaled whole (OffscreenCanvas in the
@@ -105,6 +111,13 @@ nečeká na čtení stránky, rozšíření se ptá po 4 a pak po 8 s místo st�
   `unreachable: true`) doubles the next wait, 4 s then 8 s at most; any answer, including a
   refused proof or a live session, restores 2 s. About 10,800 instead of 43,000 refused loopback
   connections a day; a page request is still picked up within 8 s of its 40 s window.
+- Outdated extension: `electron/main.js` reads the bundled `extensions/relay-tab/manifest.json`
+  version (`bundledExtensionVersion`) and passes it to the bridge. Each new session compares the
+  reported version numerically (no version counts as older). An older one logs
+  `chrome.extension.outdated` `{ expected, running }`, and the page shows the Reload banner from
+  the `relay-chrome-extension` event and from `/api/screen` capabilities (`chromeExtension`), so
+  it stays visible after that tab disconnects. Reading and input are not refused; the banner only
+  names the cause before old extension code can look like a new Relay bug.
 
 ## Changes in 0.3.6 (Relay in front of Chrome)
 

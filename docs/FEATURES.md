@@ -183,6 +183,10 @@ and this option enabled once. Manual connection remains available.
 profile or Relay/Fixer installation/profile may need a new code; use **Pair
 another browser** in the app and **Use pairing code** in the extension. A rare
 collision on the saved local port can also require pairing again.
+After you replace the extension's files, Chrome keeps running the old version
+until you choose **Reload** in `chrome://extensions`. When a tab connects through
+an older extension than the app bundles, Relay logs it and shows **Reload Relay
+Tab in chrome://extensions** with the expected and the running version.
 
 The preview uses that existing tab, including its current sign-in, and starts
 read-only. **Allow tab control** enables repeated scrolling. Clicks, typing and

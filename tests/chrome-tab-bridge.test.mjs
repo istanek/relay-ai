@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { createChromeTabBridge } from '../electron/chrome-tab-bridge.js';
 import { createChromeTabTrustStore } from '../electron/chrome-tab-trust.js';
 import { tempWorkspace } from './helpers.mjs';
@@ -397,6 +399,52 @@ test('input-interrupted receipts are not accepted for reads and disconnect diagn
   const legacy = [], old = await connected(t, { onStop: detail => legacy.push(detail) });
   await old.rpc('/disconnect', {});
   assert.equal(legacy[0].reason, 'legacy_extension_disconnected');
+});
+
+test('a session from an older or silent extension is reported as outdated against the bundled version', async t => {
+  // Chrome runs replaced extension files only after Reload. On 20 October every share still reported 0.3.5 while 0.3.6
+  // was the fix under test, and nothing in Relay said so (audit, 2026-10-21).
+  const cases = [['0.3.5', true], [undefined, true], ['0.3.7', false], ['0.3.10', false], ['0.4.0', false], ['0.2.9', true], ['1.0.0', false], ['not-a-version', true]];
+  for (const [version, outdated] of cases) {
+    const starts = [];
+    const bridge = createChromeTabBridge({ expectedExtensionVersion: '0.3.7', onStart: detail => starts.push(detail) }); t.after(() => bridge.dispose());
+    assert.equal(bridge.extension(), null, 'nothing is known before a session');
+    const pairing = await bridge.begin(), port = Number(pairing.code.split('.')[0]);
+    assert.equal((await call(port, '/pair', { code: pairing.code, name: 'Page', ...(version ? { version } : {}) })).status, 200);
+    const running = version && /^\d+\.\d+\.\d+$/.test(version) ? version : 'unreported';
+    assert.deepEqual(starts.map(({ extensionVersion, expectedExtensionVersion, extensionOutdated }) => ({ extensionVersion, expectedExtensionVersion, extensionOutdated })),
+      [{ extensionVersion: running, expectedExtensionVersion: '0.3.7', extensionOutdated: outdated }], String(version));
+    assert.deepEqual(bridge.extension(), { expected: '0.3.7', running, outdated }, String(version));
+    bridge.reset();
+    assert.deepEqual(bridge.extension(), { expected: '0.3.7', running, outdated }, 'the last result outlives its session, for Share screen');
+  }
+  // Without a readable bundled version nothing is compared or claimed.
+  const starts = [], bridge = createChromeTabBridge({ onStart: detail => starts.push(detail) }); t.after(() => bridge.dispose());
+  const pairing = await bridge.begin();
+  await call(Number(pairing.code.split('.')[0]), '/pair', { code: pairing.code, name: 'Page', version: '0.3.5' });
+  assert.equal(bridge.extension(), null); assert.equal('extensionOutdated' in starts[0], false);
+});
+
+test('Relay takes the expected extension version from the manifest it bundles, logs an outdated one and tells the page', async () => {
+  const { bundledExtensionVersion } = await import('../electron/chrome-extension-package.js');
+  const manifest = JSON.parse(readFileSync(new URL('../extensions/relay-tab/manifest.json', import.meta.url), 'utf8'));
+  assert.equal(bundledExtensionVersion(fileURLToPath(new URL('../extensions/relay-tab/', import.meta.url))), manifest.version);
+  assert.equal(bundledExtensionVersion(fileURLToPath(new URL('./', import.meta.url))), undefined, 'no manifest: no claim');
+  const main = readFileSync(new URL('../electron/main.js', import.meta.url), 'utf8');
+  assert.match(main, /expectedExtensionVersion: bundledExtensionVersion\(join\(projectRoot, 'extensions', 'relay-tab'\)\)/);
+  const onStart = main.slice(main.indexOf('onStart: ({ automatic, extensionVersion, expectedExtensionVersion, extensionOutdated }) => {'), main.indexOf('}, onStop:'));
+  assert.ok(onStart.length > 0 && onStart.length < 1500, 'the start handler is where this test expects it');
+  assert.match(onStart, /if \(extensionOutdated\) desktopLog\("warn", "chrome\.extension\.outdated", \{ expected: expectedExtensionVersion, running: extensionVersion \}\)/);
+  assert.match(onStart, /'relay-chrome-extension'/);
+  const { chromeExtensionOutdatedBanner } = await import('../lib/chromeReadEnd.ts');
+  assert.match(chromeExtensionOutdatedBanner('0.3.7', '0.3.5'), /^Reload Relay Tab in chrome:\/\/extensions \(expected 0\.3\.7, running 0\.3\.5\)\./);
+  assert.match(chromeExtensionOutdatedBanner('0.3.7', 'unreported'), /\(expected 0\.3\.7, running an older version\)/);
+  // app/ScreenShare.tsx has no component harness; pin that it shows this banner from both the live event and Share screen.
+  const page = readFileSync(new URL('../app/ScreenShare.tsx', import.meta.url), 'utf8');
+  assert.match(page, /window\.addEventListener\("relay-chrome-extension", reported\)/);
+  assert.match(page, /if \(capability\.chromeExtension\) setExtensionOutdated\(/);
+  assert.match(page, /\{extensionOutdated && <span role="alert">\{chromeExtensionOutdatedBanner\(extensionOutdated\.expected, extensionOutdated\.running\)\}/);
+  assert.match(readFileSync(new URL('../lib/screenRoute.ts', import.meta.url), 'utf8'), /chromeExtension: chromeTabBridge\(\)\?\.extension\?\.\(\) \?\? null/);
 });
 
 test('canceling an image read preserves the paired tab and discards its late result', async t => {

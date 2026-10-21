@@ -25,7 +25,7 @@ export async function screenRequest(request: Request) {
       const model = config?.connection.model || (typeof body.model === "string" ? body.model : endpoint.model);
       if (!model) throw new Error("Choose a model before sharing the screen.");
       const facts = await modelContext(endpoint, model, contextLimit(endpoint), AbortSignal.timeout(8000));
-      return Response.json({ supportsImages: facts.supportsImages ?? null, windowControlSupported: windowControlSupported(), chromeTabSupported: Boolean(chromeTabBridge()), chromeBrowserPaired: chromeTabBridge()?.hasRemembered?.() === true, monitorExcludesApp: screenPicker()?.monitorExcludesApp === true }, { headers });
+      return Response.json({ supportsImages: facts.supportsImages ?? null, windowControlSupported: windowControlSupported(), chromeTabSupported: Boolean(chromeTabBridge()), chromeBrowserPaired: chromeTabBridge()?.hasRemembered?.() === true, chromeExtension: chromeTabBridge()?.extension?.() ?? null, monitorExcludesApp: screenPicker()?.monitorExcludesApp === true }, { headers });
     }
     const picker = screenPicker();
     if (!picker) throw new Error("Screen sharing requires the updated desktop application.");

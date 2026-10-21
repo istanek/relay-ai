@@ -52,6 +52,14 @@ export const CHROME_READ_NEXT = " The page was not read. Do not retry automatica
 const SAVED = " Browser pairing is still saved; a new request can connect the active tab again.";
 const REPAIR = " Pair the browser again in Share screen > Pair Chrome browser before the next page request.";
 
+/**
+ * What Share screen says while Chrome runs an older Relay Tab than this Relay bundles (electron/chrome-tab-bridge.js).
+ * Replacing the extension's files is not enough: Chrome keeps the old code until Reload.
+ */
+export function chromeExtensionOutdatedBanner(expected: string, running: string): string {
+  return `Reload Relay Tab in chrome://extensions (expected ${expected}, running ${running === "unreported" ? "an older version" : running}). Chrome keeps running the old extension until you choose Reload. If its folder still has the old files, replace them with the download first.`;
+}
+
 /** The banner the page shows when sharing ends, from the same table the model's sentence uses. */
 export function chromeEndBanner(code: unknown): string {
   const known = chromeEndCode(code);
