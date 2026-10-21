@@ -212,3 +212,28 @@ test("a new engine build removes the one it replaced, unless a server is still r
   // delete.
   assert.equal(binaryInUse(join(runtimeHome(), "absent.exe")), false);
 });
+
+test("removing a replaced engine build takes a junction inside it, not the folder it points to", async () => {
+  const { runtimeHome, sweepSupersededRuntimes } = await import("../lib/nativeRuntime.ts");
+  const { existsSync, mkdirSync, symlinkSync } = await import("node:fs");
+  const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
+  Object.assign(process.env, { SPARK_CHAT_DB: join(temp.path, "db.sqlite"), SPARK_AGENT_HOME: join(temp.path, "agent") });
+  const build = name => {
+    const path = join(runtimeHome(), name);
+    mkdirSync(path, { recursive: true });
+    writeFileSync(join(path, "llama-server.exe"), "MZ");
+    writeFileSync(join(path, "spark-runtime.json"), "{}");
+    return path;
+  };
+  const keep = build("b11461-cuda-13.4-arm64-095e63d8"), old = build("b11457-cuda-13.4-arm64-84c2ef89");
+  // Someone's own folder linked into the old build. On Electron's Node 24.21 rmSync({ recursive }) emptied it.
+  // findServer refuses a build with a link in its first six levels, so this one sits below them, where only the
+  // delete reaches it.
+  const outside = join(temp.path, "outside"), deep = join(old, "a", "b", "c", "d", "e", "f");
+  mkdirSync(outside); writeFileSync(join(outside, "keep.txt"), "mine"); mkdirSync(deep, { recursive: true });
+  symlinkSync(outside, join(deep, "linked"), process.platform === "win32" ? "junction" : "dir");
+
+  sweepSupersededRuntimes(keep);
+  assert.equal(existsSync(old), false, "the replaced build, link and all");
+  assert.equal(existsSync(join(outside, "keep.txt")), true, "the folder the link pointed to");
+});

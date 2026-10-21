@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statfsSync, writeFileSync, rmSync, lstatSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statfsSync, writeFileSync, lstatSync } from "node:fs";
 import { open, unlink } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
@@ -8,6 +8,7 @@ import { agentHome } from "./agentMemory";
 import { commandEnvironment } from "./commandEnvironment";
 import { getSetting, setSetting } from "./db";
 import { log } from "./log";
+import { removeTreeSync } from "./removeTree";
 
 export type Asset = { name: string; size: number; digest: string; browser_download_url: string };
 export type Release = { tag_name: string; draft?: boolean; prerelease?: boolean; assets: Asset[] };
@@ -187,7 +188,7 @@ export function sweepSupersededRuntimes(keep: string) {
     let exe = "";
     try { exe = findServer(path); } catch { continue; } // Not the shape this installer leaves behind: not ours to delete.
     if (binaryInUse(exe)) { log("info", "runtime.build_in_use", { build: entry.name }); continue; }
-    try { rmSync(/* turbopackIgnore: true */ path, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); log("info", "runtime.removed_build", { build: entry.name }); }
+    try { removeTreeSync(path, { force: true, maxRetries: 3, retryDelay: 100 }); log("info", "runtime.removed_build", { build: entry.name }); }
     catch { /* An antivirus lock; the next update tries again. */ }
   }
 }
@@ -233,7 +234,7 @@ async function install(signal: AbortSignal) {
   } finally {
     // Only our unique staging folder, verified beneath the managed runtime root.
     if (stage && existsSync(stage) && resolve(stage).startsWith(resolve(runtimeHome()) + sep) && /^\.install-[a-f0-9-]+$/.test(stage.slice(stage.lastIndexOf(sep)+1)) && !lstatSync(stage).isSymbolicLink()) {
-      try { rmSync(/* turbopackIgnore: true */ stage,{recursive:true,force:true,maxRetries:3,retryDelay:100}); } catch { /* An antivirus lock can leave this hidden staging folder for manual cleanup. */ }
+      try { removeTreeSync(stage,{force:true,maxRetries:3,retryDelay:100}); } catch { /* An antivirus lock can leave this hidden staging folder for manual cleanup. */ }
     }
   }
 }

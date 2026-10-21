@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { addSkill, listSkills, skillsHome } from "./skills";
 import { commandEnvironment } from "./commandEnvironment";
 import { ensureDevelopmentRuntime, runDevelopmentHelper } from "./developmentRuntime";
+import { removeTreeSync } from "./removeTree";
 
 export const SKILLS_CLI_VERSION = "1.7.0";
 export function skillInstallPlan(repository: string, skill: string) {
@@ -143,7 +144,7 @@ export async function installSkill(repository: string, skill: string, workspace:
     return { skill: listSkills().find(item => item.id === id)!, repository: plan.repository, message: "Imported into Settings → Skills. Check enabled state and compatibility; importing does not run the skill." };
   } finally {
     if (resolve(stage).startsWith(resolve(home) + sep) && /^\.download-[a-f0-9-]+$/.test(stage.slice(stage.lastIndexOf(sep) + 1)) && existsSync(stage) && !lstatSync(stage).isSymbolicLink()) {
-      try { rmSync(stage, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch { /* Locked temporary files can be removed later. */ }
+      try { removeTreeSync(stage, { force: true, maxRetries: 3, retryDelay: 100 }); } catch { /* Locked temporary files can be removed later. */ }
     }
   }
 }

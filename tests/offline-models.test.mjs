@@ -44,6 +44,12 @@ test("delete removes one managed snapshot with all shards, preserves siblings an
   const response=await libraryAction(request({action:"delete-model",file:folder}));assert.equal(response.status,200);assert.equal((await response.json()).deleted,true);assert.equal(existsSync(folder),false);assert.ok(existsSync(sibling));assert.ok(existsSync(join(external,"original.gguf")));
   assert.equal((await(await GET()).json()).models.some(m=>m.file===folder),false);
 });
+test("delete removes a junction inside a snapshot as a link and keeps the folder it points to",async()=>{
+  // On Electron's Node 24.21 rmSync({recursive}) deletes through a junction; this delete must not, whichever rm it uses.
+  const root=await setup(),folder=snapshot(),outside=join(root,"shared-weights");mkdirSync(outside);writeFileSync(join(outside,"keep.safetensors"),"shared");
+  symlinkSync(outside,join(folder,"linked"),process.platform==="win32"?"junction":"dir");
+  await deleteOfflineModel(folder);assert.equal(existsSync(folder),false);assert.equal(existsSync(join(outside,"keep.safetensors")),true);
+});
 test("deleting an imported GGUF preserves its original and active/foreign requests cannot delete models",async()=>{
   const root=await setup(),folder=join(modelHome(),"imported","sample"),original=join(root,"original.gguf");mkdirSync(folder,{recursive:true});writeFileSync(original,"GGUF original");const file=join(folder,"model.gguf");writeFileSync(file,"GGUF copy");writeFileSync(join(folder,"spark-model.json"),JSON.stringify({importedFrom:[original]}));
   globalThis.sparkChatLlama={pid:process.pid,file,loading:null,error:null};await assert.rejects(deleteOfflineModel(file),/Stop the local/);delete globalThis.sparkChatLlama;

@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, renameSync, rmSync, statfsSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, renameSync, statfsSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { agentHome } from "./agentMemory";
 import { commandEnvironment } from "./commandEnvironment";
 import { setSetting } from "./db";
 import { assertNativePE, extractRuntimeZip, nativeArchitecture, saveVerifiedRuntime } from "./nativeRuntime";
+import { removeTreeSync } from "./removeTree";
 import { developmentEnvironment, findDevelopmentExecutable, findNpmCli, managedExecutable, type DevelopmentRuntime } from "./runtimePaths";
 import { resolveInside } from "./workspace";
 
@@ -88,7 +89,7 @@ async function install(runtime: DevelopmentRuntime, signal: AbortSignal): Promis
     const installed = join(destination, `${runtime}.exe`); setSetting(`development.${runtime}`, installed); return installed;
   } finally {
     if (resolve(stage).startsWith(resolve(home) + sep) && /^\.install-[a-f0-9-]+$/.test(stage.slice(stage.lastIndexOf(sep) + 1)) && existsSync(stage) && !lstatSync(stage).isSymbolicLink()) {
-      try { rmSync(stage, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch { /* Locked staging files remain for later cleanup. */ }
+      try { removeTreeSync(stage, { force: true, maxRetries: 3, retryDelay: 100 }); } catch { /* Locked staging files remain for later cleanup. */ }
     }
   }
 }

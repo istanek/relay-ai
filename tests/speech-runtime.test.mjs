@@ -129,7 +129,7 @@ test("a new build removes the one it replaced, and nothing else in the folder", 
   const { speechHome, sweepSupersededBuilds } = await import("../lib/speechInstall.ts");
   const { closeDb } = await import("../lib/db.ts");
   const { tempWorkspace } = await import("./helpers.mjs");
-  const { existsSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { existsSync, mkdirSync, symlinkSync, writeFileSync } = await import("node:fs");
   const temp = tempWorkspace();
   const before = { ...process.env };
   try {
@@ -150,9 +150,15 @@ test("a new build removes the one it replaced, and nothing else in the folder", 
     // Named right, with a record, but no executable in it: not the shape this installer leaves behind either.
     const empty = join(speechHome(), "b5200-cpu-arm64-feedface"); mkdirSync(empty); writeFileSync(join(empty, "spark-whisper.json"), "{}");
 
+    // The old build's models/ swapped for a junction to a shared model folder. Electron's Node 24.21 rmSync({ recursive })
+    // went through it and deleted the shared models.
+    const shared = join(temp.path, "shared-models"); mkdirSync(shared); writeFileSync(join(shared, "ggml-base.bin"), "weights");
+    symlinkSync(shared, join(old, "models"), process.platform === "win32" ? "junction" : "dir");
+
     sweepSupersededBuilds(keep);
     assert.equal(existsSync(keep), true, "the new build");
     assert.equal(existsSync(old), false, "the one it replaced");
+    assert.equal(existsSync(join(shared, "ggml-base.bin")), true, "the folder its models/ link pointed to");
     assert.equal(existsSync(join(speechHome(), ".audio")), true, "the scratch folder");
     assert.equal(existsSync(stranger), true, "a folder this installer did not name");
     assert.equal(existsSync(half), true, "a folder with no record");
