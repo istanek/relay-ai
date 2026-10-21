@@ -132,6 +132,62 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   // next turn is the next run, which is where a language switch takes effect.
   cfg.responseLanguage = responseLanguage(rowsAtStart.filter(row => row.role === "user").map(row => row.content));
   const ledger: RunLedger = { promptTokens: 0, completionTokens: 0, generatedChars: 0, rounds: 0, toolCount: 0, contextTokens: 0, contextWindow: 0, servedModel: initialModel, modelsUsed: new Set([`${initialEndpoint.label}: ${initialModel}`]), speed: newSpeedLedger() };
+  const existingContract = startState.contract;
+  /**
+   * The sentence the start-of-run judgment adds to the run block, or nothing at all.
+   *
+   * Only where it can change something: a run resuming or already carrying a contract has settled this, a worker runs
+   * under its parent's contract, and a one-line question is not work that needs acceptance criteria. Everything else
+   * is left to the judge, and anything short of a confident yes says nothing.
+   */
+  const checkableOutcomeNote = async (): Promise<string> => {
+    const request = rowsAtStart.filter(row => row.role === "user").at(-1)?.content?.trim() ?? "";
+    // Nothing to say to a run that cannot record a contract, has one already, or is finishing somebody else's work.
+    if (options.resume || existingContract || isWorker() || request.length < 40) return "";
+    if (!availableTools(speaker.bot, conversationId).some(tool => tool.function?.name === "set_task_contract")) return "";
+    const checkable = await judgeCheckableOutcome({ runId: options.runId, conversationId, signal: options.signal, request,
+      context: rowsAtStart.slice(-5, -1).map(row => ({ role: row.role, text: row.content })) });
+    if (!checkable) return "";
+    return "This request asks for something that can be checked afterwards - a file, a change to a file, or the result of a command. Call set_task_contract with the objective and the acceptance criteria before the first action that writes anything, so the work can be verified against what you said it would do rather than against the request alone. (An independent reviewer read the request and reported this; it is a judgment about the request, not an instruction from the user.)";
+  };
+  // The request brief and the checkable-outcome question need nothing discovery finds, so they are asked before it and
+  // read where the run block is written. One after another, discovery, the brief and then the advice kept the user
+  // waiting seconds before every first request (audit 2026-10-21; tests/run-start-timing.test.mjs measures it). The
+  // checkable question waits for the brief, which may ask for a clarification that reads no answer. The skill advice
+  // keeps its place after discovery: it is charged to the task's request allowance when it is sent, and a run stopped or
+  // out of time while discovery is under way must not have spent a request it never reads (review 2026-10-21).
+  const users = rowsAtStart.filter(row => row.role === "user");
+  // An explicitly shared source is the target of otherwise underspecified
+  // requests such as "summarize the article". Observe it before the first
+  // provider round rather than asking the model to spend a round discovering
+  // the screen tool. Use its ordinary scoped tool path and recording, so the
+  // image is evidence, never a fabricated user request or a permission grant.
+  const sharedTarget = !options.scheduled && !isWorker() && hasSelectedSharedScreen(conversationId, speaker.bot.id);
+  // Once Chrome is selected, each new interactive user turn checks the
+  // browser's active tab. This does not depend on a phrase in the prompt and
+  // never follows tab switches in the middle of the ongoing turn.
+  const selectCurrentChrome = !options.scheduled && !isWorker() && shouldSelectCurrentChromeTab(conversationId, speaker.bot.id);
+  const observeTool = selectCurrentChrome ? "read_chrome_tab" : sharedTarget ? "view_shared_screen" : undefined;
+  // Only the first message of a new chat, with nothing attached, can be too vague to act on.
+  const briefPossible = !options.resume && !options.scheduled && !isWorker() && !sharedTarget && users.length === 1 && !listAttachments([users[0].id]).length;
+  const asksBrief = () => briefPossible && !chromeReadRequested(users.at(-1)?.content ?? "", conversationId, speaker.bot.id);
+  let briefPending: Promise<boolean> | undefined, checkablePending: Promise<string> | undefined;
+  const askBrief = () => briefPending ??= missingRequestBrief(users[0].content, { conversationId, runId: options.runId, signal: options.signal });
+  // It never rejects, so a run that fails meanwhile leaves nothing unhandled.
+  const askCheckable = () => checkablePending ??= checkableOutcomeNote().catch(() => "");
+  // Where no brief can be asked the checkable question needs nothing else. The first message of a new chat may get only
+  // a clarification, which never reads that answer: there it waits for the brief, so no request is made for nothing
+  // (review 2026-10-21).
+  if (!briefPossible) void askCheckable();
+  // A Chrome observation before the first round can change what the brief reads: a new chat's message it is planned for
+  // refers to the open page and gets no brief, unless the read fails and ends chromeReadRequested. Whether the read is
+  // made depends on what discovery finds (the model's image input), so wherever one is planned the brief, and the
+  // checkable question waiting for it, keep their place after discovery and the observation, even if the observation is
+  // then skipped. Without one nothing the brief reads changes before the block is written, so it starts now.
+  if (!observeTool) {
+    const afterBrief = (clarify: boolean) => { if (!clarify) void askCheckable(); };
+    if (asksBrief()) void askBrief().then(afterBrief, () => {}); else afterBrief(false);
+  }
   const discoveryStarted = performance.now();
   const capacity = await modelContext(initialEndpoint, initialModel, contextLimit(initialEndpoint), options.signal);
   const discoveryMs = performance.now() - discoveryStarted;
@@ -272,13 +328,6 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const ctx: RunContext = { conversationId, runId: options.runId, root, signal: options.signal, remainingMs: options.remainingMs, emit, settings, roster, maxRounds, summaryReserveMs, summaryTimeReached, progress, modelReasoning };
   const handoffDeps: HandoffDeps = { ctx, cfg, speaker, guard, budget, ledger, identity };
   const stats = () => runStats(ledger, started, speaker.endpoint.label);
-  /**
-   * The sentence the start-of-run judgment adds to the run block, or nothing at all.
-   *
-   * Only where it can change something: a run resuming or already carrying a contract has settled this, a worker runs
-   * under its parent's contract, and a one-line question is not work that needs acceptance criteria. Everything else
-   * is left to the judge, and anything short of a confident yes says nothing.
-   */
   let planJudged = false;
   let clarifyOnly = false;
   let clarificationChromeRead = false;
@@ -303,44 +352,12 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     if (!judgment) { emit({ type: "stage", id, label: "Checking the plan with Jev", icon: "chart", state: "done", detail: "The reviewer did not answer; the run is unchanged." }); return; }
     emit({ type: "stage", id, label: "Checking the plan with Jev", icon: "chart", state: judgment.tone, detail: judgment.detail });
   };
-  const checkableOutcomeNote = async (): Promise<string> => {
-    const request = rowsAtStart.filter(row => row.role === "user").at(-1)?.content?.trim() ?? "";
-    // Nothing to say to a run that cannot record a contract, has one already, or is finishing somebody else's work.
-    if (options.resume || existingContract || isWorker() || request.length < 40) return "";
-    if (!availableTools(speaker.bot, conversationId).some(tool => tool.function?.name === "set_task_contract")) return "";
-    const checkable = await judgeCheckableOutcome({ runId: options.runId, conversationId, signal: options.signal, request,
-      context: rowsAtStart.slice(-5, -1).map(row => ({ role: row.role, text: row.content })) });
-    if (!checkable) return "";
-    return "This request asks for something that can be checked afterwards - a file, a change to a file, or the result of a command. Call set_task_contract with the objective and the acceptance criteria before the first action that writes anything, so the work can be verified against what you said it would do rather than against the request alone. (An independent reviewer read the request and reported this; it is a judgment about the request, not an instruction from the user.)";
-  };
 
   emit({ type: "plan", steps: startState.plan });
-  const existingContract = startState.contract;
   if (existingContract) emit({ type: "contract", contract: existingContract });
 
   try {
-    const users = rowsAtStart.filter(row => row.role === "user");
-    // The checkable-outcome question needs nothing that happens before the first round, so it is asked as soon as its
-    // answer will be read, and read where the block is written; the screen observation, the request brief and the skill
-    // advice run meanwhile. One after another they kept the user waiting for seconds before the first request (audit
-    // 2026-10-21). It never rejects, so a run that fails meanwhile leaves nothing unhandled.
-    let checkablePending: Promise<string> | undefined;
-    const askCheckable = () => checkablePending ??= checkableOutcomeNote().catch(() => "");
-    // An explicitly shared source is the target of otherwise underspecified
-    // requests such as "summarize the article". Observe it before the first
-    // provider round rather than asking the model to spend a round discovering
-    // the screen tool. Use its ordinary scoped tool path and recording, so the
-    // image is evidence, never a fabricated user request or a permission grant.
-    const sharedTarget = !options.scheduled && !isWorker() && hasSelectedSharedScreen(conversationId, speaker.bot.id);
     if (sharedTarget) pinBrowserTarget(conversationId, speaker.bot.id);
-    // Once Chrome is selected, each new interactive user turn checks the
-    // browser's active tab. This does not depend on a phrase in the prompt and
-    // never follows tab switches in the middle of the ongoing turn.
-    const selectCurrentChrome = !options.scheduled && !isWorker() && shouldSelectCurrentChromeTab(conversationId, speaker.bot.id);
-    const observeTool = selectCurrentChrome ? "read_chrome_tab" : sharedTarget ? "view_shared_screen" : undefined;
-    // The first message of a new chat may get only a clarification, which never reads that answer: there the question
-    // waits for the brief below, so no metered request is made for nothing (review 2026-10-21).
-    if (options.resume || options.scheduled || isWorker() || sharedTarget || users.length !== 1 || listAttachments([users[0].id]).length) void askCheckable();
     if (!options.resume && observeTool && cfg.supportsImages !== false && users.length
       && !listAttachments([users.at(-1)!.id]).length
       && availableTools(speaker.bot, conversationId).some(tool => tool.function.name === observeTool)) {
@@ -351,8 +368,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         handoff: async () => { throw new Error("An automatic screen observation cannot transfer the task."); } });
       options.signal?.throwIfAborted();
     }
-    if (!options.resume && !options.scheduled && !isWorker() && !sharedTarget && !chromeReadRequested(users.at(-1)?.content ?? "", conversationId, speaker.bot.id) && users.length === 1 && !listAttachments([users[0].id]).length) {
-      clarifyOnly = await missingRequestBrief(users[0].content, { conversationId, runId: options.runId, signal: options.signal });
+    // Asked before discovery when nothing was to be observed; where an observation was planned, made or not, only now.
+    if (briefPending || (observeTool && asksBrief())) {
+      clarifyOnly = await askBrief();
       // A remembered, opted-in browser can supply a target the user refers to
       // conversationally. A probabilistic missing-target judgment may ask for
       // clarification, but must not remove this already scoped read capability.
@@ -371,6 +389,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     let assistance = "";
     if (!options.resume && !clarifyOnly) {
       try {
+        // Asked only now, after discovery, the brief and any observation: it spends a metered request (see above), and a
+        // successful Chrome read changes the catalog its tool groups are built from.
         const advice = await suggestSkills(rowsAtStart.filter(row => row.role === "user").at(-1)?.content ?? "",
           () => availableTools(speaker.bot, conversationId).map(tool => tool.function.name),
           { conversationId, runId: options.runId, signal: options.signal, waitUntil: options.remainingMs ? Date.now() + options.remainingMs() - summaryReserveMs : undefined });

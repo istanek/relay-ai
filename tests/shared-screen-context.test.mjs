@@ -133,6 +133,61 @@ test('a paired current-page request reads the active Chrome tab before the first
   assert.equal(attempts, 1, 'one preflight selection for the explicit current-page request');
 });
 
+test('the skill advice waits for the automatic Chrome read, whose result changes the catalog it is built from', async () => {
+  // Run start 2026-10-21: the brief and the checkable question may now start before discovery; the advice still comes
+  // after the observation. A successful read takes read_chrome_tab out of the catalog and brings view_shared_screen in,
+  // and advice whose catalog changed while it waited is thrown away; asked before the read it would always have come
+  // back "unavailable".
+  const fixture = await setup({ share: false, judge: true, requestText: 'Precti tenhle web a shrn mi jeho hlavni body do kratkeho seznamu.' });
+  const order = [], judgeFetch = globalThis.fetch;
+  let shortlist;
+  globalThis.fetch = async (url, options = {}) => {
+    if (!String(url).startsWith('https://judge.example')) return judgeFetch(url, options);
+    const body = JSON.parse(options.body);
+    if (!body.questions.tool_group) return judgeFetch(url, options);
+    order.push('advice'); shortlist = body;
+    return Response.json(jevAnswers(body, { tool_group: 'screen' }));
+  };
+  const data = 'data:image/jpeg;base64,' + (await sharp({ create: { width: 80, height: 40, channels: 3, background: '#3965b8' } }).jpeg().toBuffer()).toString('base64');
+  globalThis.__sparkChromeTabs = { hasRemembered: () => true };
+  globalThis.__sparkChromeRequestTab = request => {
+    globalThis.__sparkScreenPicker = { active: () => true, target: () => ({ id: 'chrome:fixture', name: 'Selected fixture' }), reset: () => globalThis.__sparkScreenStop?.() };
+    const id = startSharedScreen(request.conversationId, 'Selected fixture', request.botId);
+    updateSharedScreen(id, request.conversationId, data, request.botId);
+    completeChromeRead(request.requestId, request.conversationId, request.botId, id);
+    order.push('read');
+  };
+  const entry = beginRun(fixture.conversation.id, process.env.AGENT_WORKSPACE, 'test', 'test-model');
+  try { await fixture.run({ runId: entry.run.id, signal: entry.controller.signal }); }
+  finally { finishRun(entry.run.id, 'completed'); entry.dispose(); }
+  assert.deepEqual(order, ['read', 'advice']);
+  assert.match(shortlist.questions.tool_group.criteria.screen, /view_shared_screen/);
+  assert.doesNotMatch(shortlist.questions.tool_group.criteria.screen, /read_chrome_tab/, 'the catalog as the read left it');
+  const stage = fixture.events.find(event => event.type === 'stage' && event.label === 'Choosing useful skills with Jev');
+  assert.match(stage?.detail ?? '', /Optional suggestion prepared/, JSON.stringify(stage));
+  assert.match(JSON.stringify(fixture.requests[0].messages), /Optional Jev suggestion/);
+});
+
+test('a planned Chrome read keeps the checkable question after discovery even when a text-only model skips the read', async () => {
+  // docs/JEV-ASSISTANCE.md (review 2026-10-21): whether the read is made is known only after discovery, so a new chat's
+  // current-page request gets no brief up front, and its checkable question waits for discovery and the read step.
+  const fixture = await setup({ share: false, judge: true, vision: false, requestText: 'Precti tenhle web a zapis jeho hlavni body do souboru notes.md.' });
+  const order = [], fixtureFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options = {}) => {
+    if (new URL(String(url)).pathname === '/props') { order.push('discovery'); await new Promise(resolve => setTimeout(resolve, 50)); order.push('discovered'); }
+    if (String(url).startsWith('https://judge.example')) order.push(...Object.keys(JSON.parse(options.body).questions).filter(id => ['request_brief', 'checkable_outcome'].includes(id)));
+    return fixtureFetch(url, options);
+  };
+  let reads = 0;
+  globalThis.__sparkChromeTabs = { hasRemembered: () => true };
+  globalThis.__sparkChromeRequestTab = () => { reads++; };
+  const entry = beginRun(fixture.conversation.id, process.env.AGENT_WORKSPACE, 'test', 'test-model');
+  try { await fixture.run({ runId: entry.run.id, signal: entry.controller.signal }); }
+  finally { finishRun(entry.run.id, 'completed'); entry.dispose(); }
+  assert.equal(reads, 0, 'a text-only model gets no automatic read');
+  assert.deepEqual(order, ['discovery', 'discovered', 'checkable_outcome'], 'no brief, and the checkable question only after discovery');
+});
+
 test('ordinary Czech follow-ups check the active paired tab before the first model round and preserve input permission only for the same tab', async () => {
   const fixture = await setup({ share: false, requestText: 'Projdi web banky a popis nabizene pujcky.' });
   const data = 'data:image/jpeg;base64,' + (await sharp({ create: { width: 80, height: 40, channels: 3, background: '#b86539' } }).jpeg().toBuffer()).toString('base64');
