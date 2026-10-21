@@ -12,6 +12,15 @@ changes below. The actual edited files and native build proofs have not yet been
 returned to the Windows checkout. These are reported findings, not fixes already
 merged here. Do not reuse the original ZIP as a corrected Mac build.
 
+Since re-implemented here on 21 October 2026 (written on Windows from these
+notes, not the Mac agent's files, and not yet built on a Mac): `findNpmCli()` in
+`lib/runtimePaths.ts` for project checks and runtime verification; engine-update
+tests that set the platform they test, plus one proving a Mac is never offered
+the Windows engine; a feature guide that bundles the same on CRLF and LF
+checkouts; and a Dock click that reopens the window on the running server
+instead of starting a second one. The Turbopack alias, CommonJS icon helper and
+build-folder findings below are still open.
+
 - npm discovery must support the Unix prefix layout
   `../lib/node_modules/npm/bin/npm-cli.js` and resolve launcher symlinks, in
   addition to the Windows layout. The Mac agent added `findNpmCli()` and used it

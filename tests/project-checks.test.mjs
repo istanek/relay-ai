@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, getRun, setSetting } from "../lib/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeTool } from "../lib/tools.ts";
@@ -9,7 +9,7 @@ import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts"
 import { decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
 import { verificationIsCurrent } from "../lib/artifactVerification.ts";
 import { planProjectChecks, runProjectChecks } from "../lib/projectChecks.ts";
-import { findDevelopmentExecutable } from "../lib/runtimePaths.ts";
+import { findDevelopmentExecutable, findNpmCli } from "../lib/runtimePaths.ts";
 import { verificationForModel } from "../lib/verification.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
@@ -78,7 +78,7 @@ test("compact verification keeps command failures and termination uncertainty wh
 });
 
 test("existing test, typecheck and build scripts run with bounded commands and no pre/post hooks", async t => {
-  if (!existsSync(join(dirname(process.execPath), "node_modules/npm/bin/npm-cli.js"))) return t.skip("Local test Node has no npm distribution");
+  if (!findNpmCli(process.execPath)) return t.skip("Local test Node has no npm distribution");
   const { root, ctx } = setup();
   writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: {
     typecheck: "node typecheck.cjs", test: "node test.cjs", build: "node build.cjs", pretest: "node forbidden.cjs", posttest: "node forbidden.cjs",

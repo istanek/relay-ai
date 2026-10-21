@@ -1,12 +1,12 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, renameSync, rmSync, statfsSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { agentHome } from "./agentMemory";
 import { commandEnvironment } from "./commandEnvironment";
 import { setSetting } from "./db";
 import { assertNativePE, extractRuntimeZip, nativeArchitecture, saveVerifiedRuntime } from "./nativeRuntime";
-import { developmentEnvironment, findDevelopmentExecutable, managedExecutable, type DevelopmentRuntime } from "./runtimePaths";
+import { developmentEnvironment, findDevelopmentExecutable, findNpmCli, managedExecutable, type DevelopmentRuntime } from "./runtimePaths";
 import { resolveInside } from "./workspace";
 
 // Curated official full distributions (not Python's embeddable distribution).
@@ -59,7 +59,9 @@ async function verify(runtime: DevelopmentRuntime, exe: string, signal: AbortSig
   const version = await run(exe, ["--version"], signal);
   const parsed = version.match(/^v(\d+)\.(\d+)/);
   if (!parsed || Number(parsed[1]) < 22 || (Number(parsed[1]) === 22 && Number(parsed[2]) < 20)) throw new Error("Node.js 22.20 or newer is required.");
-  await run(exe, [join(dirname(exe), "node_modules", "npm", "bin", "npm-cli.js"), "--version"], signal);
+  const npm = findNpmCli(exe);
+  if (!npm) throw new Error("npm was not found with this Node.js installation.");
+  await run(exe, [npm, "--version"], signal);
   return version;
 }
 async function install(runtime: DevelopmentRuntime, signal: AbortSignal): Promise<string> {
